@@ -13,7 +13,7 @@
 //! it passes every sample through untouched.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -30,6 +30,10 @@ const OVERLAP: f64 = 0.25;
 const RAMP_MS: f32 = 20.0;
 /// Frames between looks at the settings.
 const CONTROL_EVERY: u32 = 256;
+/// After a jump with the vocal turned down, the song is held silent this long at most while
+/// its vocal from there is made, then fades in: the singer doesn't come and go.
+const HOLD_SECS: f32 = 0.8;
+const FADE_IN_MS: f32 = 60.0;
 
 /// What the user set, and what `Sing` tells the UI and the limiter.
 pub struct Ctl {
@@ -38,10 +42,18 @@ pub struct Ctl {
     level: AtomicU32,
     track_ok: AtomicBool,
     engaged: AtomicBool,
+    /// The playing song's vocals didn't line up with it: it's left as it is.
+    mismatch: AtomicBool,
     /// How far off the song the vocals were, f32 bits (NaN: nothing new): for the log, which
     /// the audio thread doesn't write to itself.
     lined_up: AtomicU32,
     out_of_step: AtomicU32,
+    /// How long a jump waited for its vocal, in ms (negative: it gave up).
+    waited: AtomicU32,
+    /// The model chosen, by its place in `MODELS`.
+    model: AtomicU8,
+    /// Counts each turn on or off and each model chosen: a job from before is done with.
+    era: AtomicU32,
 }
 
 impl Ctl {
@@ -52,8 +64,12 @@ impl Ctl {
             level: AtomicU32::new(0x3e99_999a),
             track_ok: AtomicBool::new(true),
             engaged: AtomicBool::new(false),
+            mismatch: AtomicBool::new(false),
             lined_up: AtomicU32::new(NONE),
             out_of_step: AtomicU32::new(NONE),
+            waited: AtomicU32::new(NONE),
+            model: AtomicU8::new(super::DEFAULT_MODEL),
+            era: AtomicU32::new(0),
         }
     }
     /// Log what the audio thread noted since the last call (from another thread).
@@ -65,14 +81,24 @@ impl Ctl {
         if let Some(off) = take(&self.out_of_step) {
             log::warn!("sing: the vocals don't line up with the song (off by {off:.1}%), leaving it as it is");
         }
+        if let Some(ms) = take(&self.waited) {
+            if ms >= 0.0 {
+                log::debug!("sing: after the jump, the vocals were ready in {ms:.0} ms");
+            } else {
+                log::debug!("sing: after the jump, no vocals within {:.0} ms: the song as it is", -ms);
+            }
+        }
     }
     pub fn on(&self) -> bool {
         self.on.load(Ordering::Relaxed)
     }
     pub fn set_on(&self, on: bool) {
-        self.on.store(on, Ordering::Relaxed);
+        if self.on.swap(on, Ordering::Relaxed) != on {
+            self.era.fetch_add(1, Ordering::Relaxed);
+        }
         if !on {
             self.engaged.store(false, Ordering::Relaxed);
+            self.mismatch.store(false, Ordering::Relaxed);
         }
     }
     pub fn level(&self) -> f32 {
@@ -81,15 +107,32 @@ impl Ctl {
     pub fn set_level(&self, v: f32) {
         self.level.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
+    pub fn model(&self) -> u8 {
+        self.model.load(Ordering::Relaxed)
+    }
+    /// Whether it changed.
+    pub fn set_model(&self, i: u8) -> bool {
+        let changed = self.model.swap(i, Ordering::Relaxed) != i;
+        if changed {
+            self.era.fetch_add(1, Ordering::Relaxed);
+        }
+        changed
+    }
+    fn era(&self) -> u32 {
+        self.era.load(Ordering::Relaxed)
+    }
     pub fn track_ok(&self) -> bool {
         self.track_ok.load(Ordering::Relaxed)
     }
     pub fn engaged(&self) -> bool {
         self.engaged.load(Ordering::Relaxed)
     }
+    pub fn mismatch(&self) -> bool {
+        self.mismatch.load(Ordering::Relaxed)
+    }
     /// On, below 100%, but the vocal isn't turned down yet (still being made).
     pub fn preparing(&self) -> bool {
-        self.on() && self.level() < 1.0 && self.track_ok() && !self.engaged()
+        self.on() && self.level() < 1.0 && self.track_ok() && !self.engaged() && !self.mismatch()
     }
 }
 
@@ -116,6 +159,10 @@ pub struct Job {
     /// Seek the feeder's decoder to `base`, even to 0 (as the song's was).
     pub seek: bool,
     pub start: u64,
+    /// The model to make them with, by its place in `MODELS`.
+    pub model: u8,
+    /// `Ctl`'s count as it started: once that moves on, this job is done with.
+    pub era: u32,
     pub tx: Sender<Block>,
     /// The other end of `tx`: once cancelled, the feeder empties it so the blocks still in
     /// it are freed on its thread, not the audio thread.
@@ -175,6 +222,8 @@ pub struct Sing<S> {
     /// The channel within the frame being played.
     sub: usize,
     job: Option<JobEnd>,
+    /// The model the job (or the one that ended) makes its vocals with.
+    job_era: u32,
     /// The job ended (the song's end, or the worker failed): no restart before a seek.
     done: bool,
     /// The block covering `pos`, and the one after it.
@@ -192,6 +241,15 @@ pub struct Sing<S> {
     /// A block of this job matched what's playing; or one didn't.
     verified: bool,
     misaligned: bool,
+    /// The job was dropped for that: no other before a jump, turning it off and on, or
+    /// another model.
+    gave_up: bool,
+    /// After a jump: frames left to hold the song silent for its vocal, frames held so far,
+    /// and the song's level coming back (1 = untouched) and its step a frame.
+    hold: u64,
+    held: u64,
+    out: f32,
+    out_step: f32,
 }
 
 impl<S: rodio::Source> Sing<S> {
@@ -224,6 +282,7 @@ impl<S: rodio::Source> Sing<S> {
             pos: (skipped.as_secs_f64() * rate as f64).round() as u64,
             sub: 0,
             job: None,
+            job_era: ctl.era(),
             done: false,
             cur: None,
             ahead: None,
@@ -236,12 +295,35 @@ impl<S: rodio::Source> Sing<S> {
             mag: 0.0,
             verified: false,
             misaligned: false,
+            gave_up: false,
+            hold: 0,
+            held: 0,
+            out: 1.0,
+            out_step: 1.0 / (rate as f32 * FADE_IN_MS / 1000.0).max(1.0),
         };
         // Sing on: start on its vocals now, so a song queued to follow has them ready.
         if s.fits && ready() && ctl.on() {
             s.begin();
         }
+        // Opened mid-song (a jump that needed a new decoder, say), not where a song begins.
+        if !base.is_zero() {
+            s.hold_for_vocal();
+        }
         s
+    }
+
+    /// The vocal is to be turned down: a jump waits for it.
+    fn wanted(&self) -> bool {
+        self.fits && self.ctl.on() && (self.ready)() && self.ctl.level() < 1.0 && !self.misaligned && !self.done
+    }
+
+    /// From a new spot: silent until its vocal is in (or `HOLD_SECS`), then fade in.
+    fn hold_for_vocal(&mut self) {
+        if self.wanted() {
+            self.hold = (self.rate as f32 * HOLD_SECS) as u64;
+            self.held = 0;
+            self.out = 0.0;
+        }
     }
 
     fn begin(&mut self) {
@@ -251,7 +333,8 @@ impl<S: rodio::Source> Sing<S> {
         let cancel = Arc::new(AtomicBool::new(false));
         let started = Arc::new(AtomicBool::new(self.heard >= self.settle));
         let seek = self.sought || !self.base.is_zero();
-        (self.start_job)(Job { shared: self.shared.clone(), base: self.base, seek, start: self.pos, tx, drain: rx.clone(), recycle: rrx, cancel: cancel.clone(), started: started.clone(), ctl: self.ctl });
+        self.job_era = self.ctl.era();
+        (self.start_job)(Job { shared: self.shared.clone(), base: self.base, seek, start: self.pos, model: self.ctl.model(), era: self.job_era, tx, drain: rx.clone(), recycle: rrx, cancel: cancel.clone(), started: started.clone(), ctl: self.ctl });
         self.job = Some(JobEnd { rx, recycle: rtx, cancel, started });
     }
 
@@ -339,20 +422,36 @@ impl<S: rodio::Source> Sing<S> {
             self.ctl.track_ok.store(self.content_ok, Ordering::Relaxed);
         }
         let on = self.fits && self.ctl.on() && (self.ready)();
+        // Turned off and on again, or another model chosen: this job's vocal glides out,
+        // then a new one's comes in. (Its feeder may have stopped already, in a pause.)
+        let stale = |s: &Self| (s.job.is_some() || s.done) && s.job_era != s.ctl.era();
+        // Left at 100%, its feeder waits: once what it had made is played, let the job go,
+        // so turning the vocal down starts from here, not from where that feeder stopped.
+        let full = self.ctl.level() >= 1.0;
+        let used_up = full && self.job.is_some() && self.cur.is_none() && self.ahead.is_none();
+        // Its vocals don't line up with the song (it won't get better): once the vocal is all
+        // back, the job stops, and the song plays as it is.
+        if self.misaligned && self.job.is_some() && self.gain == 0.0 {
+            self.reset();
+            self.done = true;
+            self.gave_up = true;
+        }
         // Off: once the vocal is all back, let the job go, so turning it on again starts anew.
-        if !on && self.gain == 0.0 && (self.job.is_some() || self.done) {
+        if (!on || stale(self) || used_up) && self.gain == 0.0 && (self.job.is_some() || self.done) {
             self.reset();
             self.done = false;
+            self.gave_up = false;
         }
-        if on && self.job.is_none() && !self.done {
+        if on && self.job.is_none() && !self.done && !full {
             self.begin();
         }
         if playing && let Some(j) = &self.job {
             j.started.store(true, Ordering::Relaxed);
         }
-        self.want = if on && !self.misaligned { 1.0 - self.ctl.level() } else { 0.0 };
+        self.want = if on && !self.misaligned && !stale(self) { 1.0 - self.ctl.level() } else { 0.0 };
         if playing {
             self.ctl.engaged.store(self.gain > 0.0 || (self.want > 0.0 && self.verified && self.cur.is_some()), Ordering::Relaxed);
+            self.ctl.mismatch.store(on && self.gave_up, Ordering::Relaxed);
         }
     }
 
@@ -380,6 +479,22 @@ impl<S: rodio::Source> Sing<S> {
             }
             _ => 0.0,
         };
+        if self.hold > 0 {
+            self.hold -= 1;
+            self.held += 1;
+            let lined_up = self.verified && self.cur.is_some();
+            if lined_up {
+                // Turned down while still silent: the song comes in without the singer.
+                self.gain = target;
+            }
+            if lined_up || self.hold == 0 || !self.wanted() {
+                let ms = self.held as f32 * 1000.0 / self.rate as f32;
+                self.ctl.waited.store((if lined_up { ms } else { -ms }).to_bits(), Ordering::Relaxed);
+                self.hold = 0;
+            }
+        } else if self.out < 1.0 {
+            self.out = (self.out + self.out_step).min(1.0);
+        }
         if self.cur.is_none() {
             // Nothing to subtract: never reached with the glide still up (it ends with the
             // block), but the song is never left with a vocal it doesn't have.
@@ -410,6 +525,7 @@ impl<S: rodio::Source> Iterator for Sing<S> {
             }
             None => x,
         };
+        let out = if self.out < 1.0 { out * self.out } else { out };
         self.sub += 1;
         if self.sub == self.ch {
             self.sub = 0;
@@ -440,12 +556,14 @@ impl<S: rodio::Source> rodio::Source for Sing<S> {
         // A new spot: vocals from there, by a feeder seeking the same way.
         self.reset();
         self.done = false;
+        self.gave_up = false;
         self.base = pos;
         self.sought = true;
         self.pos = 0;
         self.sub = 0;
         self.heard = 0;
         self.countdown = 1;
+        self.hold_for_vocal();
         Ok(())
     }
 }
@@ -500,24 +618,25 @@ fn feed_song(job: &Job) -> anyhow::Result<()> {
             return Ok(());
         }
     }
-    let (seg, ov) = segment(super::DEFAULT_MODEL, rate);
+    let (seg, ov) = segment(&super::MODELS[job.model as usize], rate);
+    let gone = || job.cancel.load(Ordering::Relaxed) || !job.ctl.on() || job.ctl.era() != job.era;
     let mut first = true;
     let separate = |l: &[f32], r: &[f32]| {
         // Left at 100%: no work, so the worker goes idle and is stopped. And a song not
         // playing yet waits after its first segment.
-        let wait = |first: bool| !job.cancel.load(Ordering::Relaxed) && job.ctl.on() && (job.ctl.level() >= 1.0 || (!first && !job.started.load(Ordering::Relaxed)));
+        let wait = |first: bool| !gone() && (job.ctl.level() >= 1.0 || (!first && !job.started.load(Ordering::Relaxed)));
         while wait(first) {
             std::thread::sleep(Duration::from_millis(200));
         }
         first = false;
-        if !job.ctl.on() || job.cancel.load(Ordering::Relaxed) {
+        if gone() {
             anyhow::bail!("cancelled");
         }
-        super::separate(rate, l, r)
+        super::separate(rate, l, r, &|| !gone())
     };
     let res = run(&mut dec, ch, seg, ov, job.start, &job.cancel, separate, |b| send(job, b));
     match res {
-        Err(e) if job.cancel.load(Ordering::Relaxed) || !job.ctl.on() => {
+        Err(e) if gone() => {
             log::debug!("sing: feeder stopped: {e:#}");
             Ok(())
         }
@@ -555,7 +674,9 @@ pub fn run(
     mut separate: impl FnMut(&[f32], &[f32]) -> anyhow::Result<(Vec<f32>, Vec<f32>)>,
     mut emit: impl FnMut(Block) -> bool,
 ) -> anyhow::Result<()> {
-    let step = seg - ov;
+    // Whole blocks per step (a little more overlap): a short block mid-song would leave the
+    // glide too little room and click.
+    let step = if seg - ov >= BLOCK { (seg - ov) / BLOCK * BLOCK } else { seg - ov };
     let win = ola_window(seg, ov);
     let mut mix: Vec<f32> = Vec::with_capacity(seg * ch);
     let (mut acc_l, mut acc_r, mut wsum) = (vec![0f32; seg], vec![0f32; seg], vec![0f32; seg]);
@@ -728,9 +849,38 @@ mod tests {
         c.set_on(true);
         c.set_level(0.0);
         // Three frames off.
-        let (s, _) = sing(&song, 2, c, |v| v, 3);
+        let (s, jobs) = sing(&song, 2, c, |v| v, 3);
         assert!(s.zip(&song).all(|(a, b)| a.to_bits() == b.to_bits()));
         assert!(!c.engaged());
+        // It gives up on this song rather than make vocals that won't fit, and says so.
+        assert_eq!(jobs.lock().unwrap().len(), 1);
+        assert!(c.mismatch() && !c.preparing());
+        c.set_on(false);
+        assert!(!c.mismatch());
+    }
+
+    #[test]
+    fn every_block_but_the_last_is_whole_at_any_rate() {
+        // A short block mid-song leaves the glide no room: steps are whole blocks.
+        let m = &super::super::MODELS[super::super::DEFAULT_MODEL as usize];
+        for rate in [44_100, 48_000, 96_000] {
+            let (seg, ov) = segment(m, rate);
+            let frames = seg * 3 + 1234;
+            let mut src = std::iter::repeat_n(0.25f32, frames);
+            let mut blocks = Vec::new();
+            let sep = |l: &[f32], r: &[f32]| Ok((l.to_vec(), r.to_vec()));
+            run(&mut src, 1, seg, ov, 0, &AtomicBool::new(false), sep, |b| {
+                blocks.push((b.start, b.frames, b.voc.iter().all(|v| (v - 0.25).abs() < 1e-5)));
+                true
+            })
+            .unwrap();
+            let (last, rest) = blocks.split_last().unwrap();
+            assert!(rest.iter().all(|b| b.1 == BLOCK), "{rate} Hz");
+            assert!(last.1 <= BLOCK && blocks.iter().all(|b| b.2), "{rate} Hz");
+            // In order, none missing, up to the end.
+            assert!(blocks.windows(2).all(|w| w[0].0 + w[0].1 as u64 == w[1].0), "{rate} Hz");
+            assert_eq!(last.0 + last.1 as u64, frames as u64, "{rate} Hz");
+        }
     }
 
     #[test]
@@ -763,8 +913,131 @@ mod tests {
         assert_eq!(*jobs.lock().unwrap(), [(Duration::ZERO, 0), (Duration::from_secs(2), 0)]);
         let rest = &song[RATE as usize * 2 * 2..];
         assert_eq!(out.len(), rest.len());
-        let i = (BLOCK + 200) * 2;
+        // Silent while its first block is checked, then in at 50%, never with more vocal.
+        assert!(out[..BLOCK * 2].iter().all(|v| *v == 0.0));
+        let fade = (RATE as f32 * FADE_IN_MS / 1000.0) as usize;
+        // (Bar the song's last block: the vocal glides back at its end, as always.)
+        let till = out.len() - BLOCK * 2;
+        assert!(out[..till].iter().zip(rest).all(|(o, x)| o.abs() <= 0.5 * x.abs() + 1e-4));
+        let i = (BLOCK + fade + 10) * 2;
         assert!((out[i] - 0.5 * rest[i]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_jump_waits_a_moment_for_its_vocal_then_plays_on() {
+        let song = signal(RATE as usize * 4, 2);
+        let c = ctl();
+        c.set_on(true);
+        c.set_level(0.0);
+        // Opened mid-song, a feeder that never delivers: silent for `HOLD_SECS`, then the
+        // song as it is, faded in.
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let h = held.clone();
+        let s = Sing::with(buffer(&song[RATE as usize * 2..], 2), None, Duration::from_secs(2), Duration::ZERO, c, Arc::new(move |j: Job| h.lock().unwrap().push(j)), || true);
+        let out: Vec<f32> = s.collect();
+        let hold = (RATE as f32 * HOLD_SECS) as usize;
+        let fade = (RATE as f32 * FADE_IN_MS / 1000.0) as usize;
+        assert!(out[..(hold - 1) * 2].iter().all(|v| *v == 0.0));
+        let from = (hold + fade + 2) * 2;
+        assert!(out[from..].iter().zip(&song[RATE as usize * 2 + from..]).all(|(a, b)| a.to_bits() == b.to_bits()));
+        // Off, or at 100%: a jump is the song from there at once.
+        for (on, level) in [(false, 0.0), (true, 1.0)] {
+            c.set_on(on);
+            c.set_level(level);
+            let (mut s, _) = sing(&song, 2, c, |v| v, 0);
+            rodio::Source::try_seek(&mut s, Duration::from_secs(2)).unwrap();
+            assert!(s.zip(&song[RATE as usize * 2 * 2..]).all(|(a, b)| a.to_bits() == b.to_bits()), "on {on}, level {level}");
+        }
+    }
+
+    #[test]
+    fn another_model_chosen_mid_song_takes_over_without_a_jump() {
+        let song = signal(RATE as usize * 4, 2);
+        let c = ctl();
+        c.set_on(true);
+        c.set_level(0.3);
+        let models = Arc::new(Mutex::new(Vec::new()));
+        let (m, jobs) = (models.clone(), Arc::new(Mutex::new(Vec::new())));
+        let inner = starter(song.clone(), 2, |v| v, 0, jobs.clone());
+        let start: Starter = Arc::new(move |j: Job| {
+            m.lock().unwrap().push(j.model);
+            inner(j)
+        });
+        let mut s = Sing::with(buffer(&song, 2), None, Duration::ZERO, Duration::ZERO, c, start, || true);
+        let mut out: Vec<f32> = s.by_ref().take(RATE as usize * 2 * 2).collect();
+        let first = c.model();
+        assert!(c.set_model(1 - first));
+        out.extend(s.by_ref());
+        // The new model's job starts where the song is, once the old vocal has glided out.
+        assert_eq!(*models.lock().unwrap(), [first, 1 - first]);
+        assert!(jobs.lock().unwrap()[1].1 > RATE as u64 * 2);
+        // No jump on the way: the share kept moves a glide step a frame at most.
+        let kept: Vec<f32> = out.iter().zip(&song).step_by(2).filter(|(_, x)| x.abs() > 0.05).map(|(o, x)| o / x).collect();
+        assert!(kept.windows(2).all(|w| (w[1] - w[0]).abs() < 0.1));
+        // And it's down to the level again with the new one.
+        let i = out.len() - (BLOCK + 10) * 2;
+        assert!((out[i] - 0.3 * song[i]).abs() < 1e-4);
+    }
+
+    /// Like `starter`, but the first job makes only `first_secs` of vocals: its feeder
+    /// then waits for good (`hang`, as at 100%) or stops (as when Sing was turned off).
+    fn cut_starter(song: Vec<f32>, first_secs: usize, hang: bool, jobs: Started) -> Starter {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        Arc::new(move |job: Job| {
+            let n = jobs.lock().unwrap().len();
+            jobs.lock().unwrap().push((job.base, job.start));
+            let from = job.start as usize * 2;
+            let to = if n == 0 { (from + first_secs * RATE as usize * 2).min(song.len()) } else { song.len() };
+            let mut src = song[from.min(to)..to].iter().copied();
+            let sep = |l: &[f32], r: &[f32]| Ok((l.to_vec(), r.to_vec()));
+            run(&mut src, 2, 5000, 1250, job.start, &job.cancel, sep, |b| job.tx.try_send(b).is_ok()).unwrap();
+            if n == 0 && hang {
+                kept.lock().unwrap().push(job.tx.clone());
+            }
+        })
+    }
+
+    #[test]
+    fn turned_down_after_a_while_at_100_percent_it_starts_from_where_the_song_is() {
+        let song = signal(RATE as usize * 8, 2);
+        let c = ctl();
+        c.set_on(true);
+        c.set_level(0.0);
+        let jobs: Started = Arc::new(Mutex::new(Vec::new()));
+        let start = cut_starter(song.clone(), 2, true, jobs.clone());
+        let mut s = Sing::with(buffer(&song, 2), None, Duration::ZERO, Duration::ZERO, c, start, || true);
+        let mut out: Vec<f32> = s.by_ref().take(RATE as usize * 2).collect();
+        c.set_level(1.0);
+        out.extend(s.by_ref().take(RATE as usize * 2 * 3));
+        // Its feeder stopped at 2 s; the song is at 4 s now.
+        c.set_level(0.0);
+        out.extend(s.by_ref());
+        let jobs = jobs.lock().unwrap();
+        assert_eq!(jobs.len(), 2, "{jobs:?}");
+        assert!(jobs[1].1 >= RATE as u64 * 4 && jobs[1].1 < RATE as u64 * 4 + CONTROL_EVERY as u64, "{jobs:?}");
+        // And the vocal is out again soon after, not left in for the rest of the song.
+        let i = (RATE as usize * 4 + BLOCK * 2 + 400) * 2;
+        assert!(out[i].abs() < 1e-4, "{}", out[i]);
+    }
+
+    #[test]
+    fn off_and_on_again_while_paused_starts_a_new_job() {
+        let song = signal(RATE as usize * 6, 2);
+        let c = ctl();
+        c.set_on(true);
+        c.set_level(0.0);
+        let jobs: Started = Arc::new(Mutex::new(Vec::new()));
+        // The first feeder saw Sing off and stopped after what it had made.
+        let start = cut_starter(song.clone(), 2, false, jobs.clone());
+        let mut s = Sing::with(buffer(&song, 2), None, Duration::ZERO, Duration::ZERO, c, start, || true);
+        let mut out: Vec<f32> = s.by_ref().take(RATE as usize * 2).collect();
+        // Paused (nothing played): off, then on again.
+        c.set_on(false);
+        c.set_on(true);
+        out.extend(s.by_ref());
+        assert_eq!(jobs.lock().unwrap().len(), 2);
+        let i = out.len() - (BLOCK + 10) * 2;
+        assert!(out[i].abs() < 1e-4, "the vocal is out to the end: {}", out[i]);
     }
 
     #[test]

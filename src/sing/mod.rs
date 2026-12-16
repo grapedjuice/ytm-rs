@@ -14,7 +14,7 @@ pub mod source;
 pub mod worker;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -51,9 +51,10 @@ macro_rules! uvr {
     };
 }
 
-/// The models Sing can use (UVR's model_data.json for their parameters).
+/// The models Sing can use (UVR's model_data.json for their parameters), chosen in its card.
 pub static MODELS: [Model; 2] = [
-    // Takes out the lead vocal and keeps backing vocals: what singing along wants.
+    // Takes out the lead vocal and keeps backing vocals and harmonies. A doubled or layered
+    // lead can pass for backing and stay in.
     Model {
         id: "kara_2",
         file: "UVR_MDXNET_KARA_2.onnx",
@@ -81,10 +82,28 @@ pub static MODELS: [Model; 2] = [
     },
 ];
 
-pub static DEFAULT_MODEL: &Model = &MODELS[0];
+/// All vocals: it works on every song, where the lead-only model misses some.
+pub const DEFAULT_MODEL: u8 = 1;
 
 pub fn model(id: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.id == id)
+}
+
+/// The model chosen.
+pub fn current_model() -> &'static Model {
+    &MODELS[CTL.model() as usize]
+}
+
+/// Choose the model by its id (an unknown one is ignored). Songs playing move over to it, and
+/// the worker is started again with it for their next segment.
+pub fn set_model(id: &str) {
+    let Some(i) = MODELS.iter().position(|m| m.id == id) else { return };
+    if CTL.set_model(i as u8) {
+        log::info!("sing: using the {id} model");
+        install::refresh();
+        install::installed();
+        stop_worker(false);
+    }
 }
 
 /// Sing's folder in the app's data folder.
@@ -114,12 +133,14 @@ pub fn set_level(v: f32) {
 
 /// Turn Sing on or off. Off stops the worker at once, giving back its memory.
 pub fn set_on(on: bool) {
-    CTL.set_on(on);
     if on {
         *FAILED.lock().unwrap() = None;
+        // Started here first: the audio thread, which sees `on` next, mustn't start it.
         engine();
+        CTL.set_on(true);
     } else {
-        stop_worker();
+        CTL.set_on(false);
+        stop_worker(true);
     }
 }
 
@@ -138,6 +159,11 @@ pub fn preparing() -> bool {
     CTL.preparing() && failed().is_none()
 }
 
+/// The playing song's vocals didn't line up with it, so it's left as it is.
+pub fn out_of_step() -> bool {
+    CTL.mismatch()
+}
+
 pub fn failed() -> Option<String> {
     FAILED.lock().unwrap().clone()
 }
@@ -153,6 +179,13 @@ struct Engine {
     last_used: Mutex<Instant>,
     start: Instant,
     jobs: crossbeam_channel::Sender<source::Job>,
+    /// The model the running worker has loaded (`u8::MAX`: none yet).
+    worker_model: AtomicU8,
+    /// The model the segment going in is for: a worker started for it loads this one.
+    job_model: AtomicU8,
+    /// The worker was killed as Sing turned off: its connection is dropped before the next
+    /// segment, not taken for a crash (which would move Sing to the processor for good).
+    killed: AtomicBool,
 }
 
 /// A worker taking longer than this on one segment is hung (a GPU reset, say).
@@ -170,7 +203,12 @@ static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
     let engine = Arc::new_cyclic(|weak: &std::sync::Weak<Engine>| {
         let weak = weak.clone();
         let spawn = Box::new(move |ep| match weak.upgrade() {
-            Some(e) => client::spawn_child(ep, &e.child),
+            Some(e) => {
+                let m = e.job_model.load(Ordering::Relaxed);
+                let conn = client::spawn_child(ep, &MODELS[m as usize], &e.child)?;
+                e.worker_model.store(m, Ordering::Relaxed);
+                Ok(conn)
+            }
             None => anyhow::bail!("sing: shutting down"),
         });
         let on_fallback = Box::new(|| {
@@ -184,6 +222,9 @@ static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
             last_used: Mutex::new(Instant::now()),
             start: Instant::now(),
             jobs,
+            worker_model: AtomicU8::new(u8::MAX),
+            job_model: AtomicU8::new(CTL.model()),
+            killed: AtomicBool::new(false),
         }
     });
     // Each song's feeder on a thread of its own: they wait on downloads and the worker.
@@ -232,30 +273,74 @@ fn watch(e: &Engine) {
     }
 }
 
-fn stop_worker() {
-    if let Some(e) = LazyLock::get(&ENGINE)
-        && let Ok(mut c) = e.client.try_lock()
-    {
-        if c.running() {
-            log::info!("sing: stopping the worker (off)");
+/// Stop the worker now if it's free. `kill`: one busy with a segment is killed too (Sing
+/// turned off: nothing it's making is wanted); otherwise the watcher stops it right after.
+fn stop_worker(kill: bool) {
+    let Some(e) = LazyLock::get(&ENGINE) else { return };
+    match e.client.try_lock() {
+        Ok(mut c) => {
+            if c.running() {
+                log::info!("sing: stopping the worker (off)");
+            }
+            c.stop();
+            *e.child.lock().unwrap() = None;
         }
-        c.stop();
-        *e.child.lock().unwrap() = None;
+        Err(_) if kill => {
+            if let Some(c) = e.child.lock().unwrap().as_ref() {
+                log::info!("sing: stopping the worker mid-segment (off)");
+                e.killed.store(true, Ordering::SeqCst);
+                let _ = c.lock().unwrap_or_else(|p| p.into_inner()).kill();
+            }
+        }
+        Err(_) => {}
     }
-    // Otherwise a segment is in the worker: the watcher stops it right after.
 }
 
-/// A segment's vocal from the worker, starting it if needed.
-fn separate(rate: u32, l: &[f32], r: &[f32]) -> anyhow::Result<(Vec<f32>, Vec<f32>)> {
+/// A segment's vocal from the worker, starting it if needed. `wanted`: the song still wants
+/// it (looked at again once the worker is free: another song's segment may have been in it).
+fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyhow::Result<(Vec<f32>, Vec<f32>)> {
     let e = engine();
-    let mut c = e.client.lock().unwrap();
+    // Waited for without queuing: a song jumped in or left lets go of its segment at once,
+    // even while another's is in a hung worker.
+    let mut c = loop {
+        match e.client.try_lock() {
+            Ok(c) => break c,
+            Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) if !wanted() => anyhow::bail!("sing: cancelled"),
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    if !wanted() {
+        anyhow::bail!("sing: cancelled");
+    }
+    if e.killed.swap(false, Ordering::SeqCst) {
+        c.stop();
+    }
+    // Another model chosen since it started (a segment was in it as it was chosen).
+    let model = CTL.model();
+    if c.running() && e.worker_model.load(Ordering::Relaxed) != model {
+        c.stop();
+    }
+    // Before a worker loads them, its files are checked (once a session). Damaged and
+    // deleted, Sing offers its download again: not a failure of the worker.
+    if !c.running()
+        && let Err(err) = install::verify(&MODELS[model as usize])
+    {
+        if install::ready() && !install::running() {
+            *FAILED.lock().unwrap() = Some(format!("{err:#}"));
+        }
+        return Err(err);
+    }
+    e.job_model.store(model, Ordering::Relaxed);
     e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
     let t = Instant::now();
-    let res = c.separate(rate, l, r);
+    let res = c.separate(rate, l, r, wanted);
     log::debug!("sing: {:.1} s of song separated in {:.2} s", l.len() as f32 / rate as f32, t.elapsed().as_secs_f32());
     e.busy_since.store(0, Ordering::Relaxed);
     *e.last_used.lock().unwrap() = Instant::now();
     match &res {
+        // Stopped because it's no longer wanted: not a failure.
+        Err(_) if !wanted() => c.stop(),
         Err(err) => {
             c.stop();
             *FAILED.lock().unwrap() = Some(format!("{err:#}"));
@@ -290,26 +375,19 @@ pub fn disk_size() -> u64 {
 /// Turn Sing off and delete everything it downloaded.
 pub fn uninstall() -> std::io::Result<()> {
     set_on(false);
-    // A download going stops first (it checks between chunks).
-    install::cancel();
-    for _ in 0..100 {
-        if !install::running() {
-            break;
+    // A download going stops first, and none starts until it's all gone.
+    install::removing(|| {
+        // The worker's files are in use until it's gone.
+        for _ in 0..20 {
+            stop_worker(true);
+            if LazyLock::get(&ENGINE).is_none_or(|e| e.client.try_lock().is_ok_and(|c| !c.running())) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    // The worker's files are in use until it's gone.
-    for _ in 0..20 {
-        stop_worker();
-        if LazyLock::get(&ENGINE).is_none_or(|e| e.client.try_lock().is_ok_and(|c| !c.running())) {
-            break;
+        match std::fs::remove_dir_all(dir()) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
         }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let res = match std::fs::remove_dir_all(dir()) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        r => r,
-    };
-    install::refresh();
-    res
+    })
 }

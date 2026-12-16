@@ -43,6 +43,7 @@ fn main(args: &[OsString]) -> anyhow::Result<()> {
     let ep = Ep::from_arg(&ep.to_string_lossy()).ok_or_else(|| anyhow!("unknown ep {ep:?}"))?;
     let threads: usize = threads.to_string_lossy().parse().unwrap_or(2);
     lower_priority();
+    end_with_app();
 
     let mut sep = Mdx::load(&runtime, Path::new(model_file), model, ep, threads)?;
     let mut out = BufWriter::with_capacity(1 << 20, std::io::stdout().lock());
@@ -65,6 +66,23 @@ fn lower_priority() {
     // SAFETY: setpriority on this process only.
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+}
+
+/// A worker hung in the model (a GPU reset, say) ends when the app does, even one killed or
+/// crashed: its stdin closing only ends a worker waiting for a segment. On Windows the
+/// app's job object does this.
+fn end_with_app() {
+    #[cfg(unix)]
+    {
+        let parent = std::os::unix::process::parent_id();
+        let _ = std::thread::Builder::new().name("sing-parent".into()).spawn(move || {
+            while std::os::unix::process::parent_id() == parent {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            // SAFETY: ends this process at once, running nothing else.
+            unsafe { libc::_exit(1) };
+        });
     }
 }
 

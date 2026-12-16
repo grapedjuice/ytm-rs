@@ -1285,6 +1285,7 @@ impl App {
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let sing_on = get("sing_on").is_some_and(|v| v == "1");
+        let sing_model = get("sing_model");
         let app_icon = crate::appicon::load(backend.data_dir());
         let offline_playlist_scope = backend.playlist_cache_scope();
         let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
@@ -1847,6 +1848,9 @@ impl App {
         jam::dev_hooks(&mut app);
         // Sing as it was left; its worker only starts with the first song that needs it.
         crate::sing::set_level(app.sing_level as f32 / 100.0);
+        if let Some(m) = &sing_model {
+            crate::sing::set_model(m);
+        }
         if sing_on && crate::sing::install::installed() {
             crate::sing::set_on(true);
         }
@@ -3388,6 +3392,7 @@ impl App {
         storage.set_string("reverb_room", self.reverb_room.key().to_owned());
         storage.set_string("sing_level", self.sing_level.to_string());
         storage.set_string("sing_on", b(crate::sing::on()));
+        storage.set_string("sing_model", crate::sing::current_model().id.to_owned());
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("roman_only", b(self.roman_only));
         storage.set_string("show_trans", b(self.show_trans));

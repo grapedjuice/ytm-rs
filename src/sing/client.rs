@@ -87,15 +87,19 @@ impl Client {
     }
 
     /// A segment's vocal. A failing GPU worker is replaced by a CPU one; a failing CPU
-    /// worker is restarted once.
-    pub fn separate(&mut self, rate: u32, l: &[f32], r: &[f32]) -> anyhow::Result<(Vec<f32>, Vec<f32>)> {
+    /// worker is restarted once. Once `wanted` says no (Sing turned off, the song gone), it
+    /// stops trying: a worker killed for that didn't fail.
+    pub fn separate(&mut self, rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyhow::Result<(Vec<f32>, Vec<f32>)> {
         let mut last = None;
         for _ in 0..3 {
+            if !wanted() {
+                return Err(last.unwrap_or_else(|| anyhow::anyhow!("sing: cancelled")));
+            }
             let ep = self.ep();
             if self.conn.is_none() {
                 match (self.spawn)(ep) {
                     Ok(c) => self.conn = Some(c),
-                    Err(e) if ep != Ep::Cpu => {
+                    Err(e) if ep != Ep::Cpu && wanted() => {
                         self.fall_back(&e);
                         last = Some(e);
                         continue;
@@ -108,6 +112,9 @@ impl Client {
                 Ok(v) => return Ok(v),
                 Err(e) => {
                     self.conn = None;
+                    if !wanted() {
+                        return Err(e);
+                    }
                     if ep != Ep::Cpu {
                         self.fall_back(&e);
                     } else {
@@ -136,10 +143,62 @@ impl Drop for ChildConn {
     }
 }
 
+impl ChildConn {
+    /// How the worker ended, if it has (it may take a moment after its pipe breaks).
+    fn exit(&self) -> String {
+        for _ in 0..10 {
+            if let Ok(Some(s)) = self.child.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
+                return format!(" ({s})");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        String::new()
+    }
+}
+
 impl Conn for ChildConn {
     fn separate(&mut self, rate: u32, l: &[f32], r: &[f32]) -> anyhow::Result<(Vec<f32>, Vec<f32>)> {
-        proto::write_request(&mut self.stdin, rate, l, r).context("sing: write to the worker")?;
-        proto::read_vocal(&mut self.stdout, l.len()).context("sing: read from the worker")
+        let res = proto::write_request(&mut self.stdin, rate, l, r).context("sing: write to the worker").and_then(|()| proto::read_vocal(&mut self.stdout, l.len()).context("sing: read from the worker"));
+        res.map_err(|e| {
+            let exit = self.exit();
+            e.context(format!("sing: the worker stopped{exit}"))
+        })
+    }
+}
+
+/// Workers end with the app, even one that's hung when the app is killed or crashes: each is
+/// put in a job that ends its processes once the app's handle to it closes.
+#[cfg(windows)]
+fn end_with_app(child: &Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject};
+    // The job's handle, kept open as long as the app runs (0: it couldn't be made).
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let job = *JOB.get_or_init(|| {
+        // SAFETY: a new job object, set up with a struct of the size given.
+        let made = unsafe {
+            CreateJobObjectW(None, windows::core::PCWSTR::null()).and_then(|h| {
+                let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(h, JobObjectExtendedLimitInformation, (&raw const info).cast(), size_of_val(&info) as u32).map(|()| h).inspect_err(|_| {
+                    let _ = CloseHandle(h);
+                })
+            })
+        };
+        match made {
+            Ok(h) => h.0 as usize,
+            Err(e) => {
+                log::warn!("sing: no job object for the worker: {e}");
+                0
+            }
+        }
+    });
+    if job != 0 {
+        // SAFETY: the job's handle (never closed) and the child's, alive as `child` is.
+        if let Err(e) = unsafe { AssignProcessToJobObject(HANDLE(job as *mut _), HANDLE(child.as_raw_handle())) } {
+            log::warn!("sing: the worker isn't in the app's job: {e}");
+        }
     }
 }
 
@@ -150,17 +209,19 @@ pub fn threads() -> usize {
 
 /// Start a worker on `ep` and wait for it to load its model. `killer` gets its process,
 /// for a watchdog to kill a hung one (its pipes then end with an error).
-pub fn spawn_child(ep: Ep, killer: &Mutex<Option<Arc<Mutex<Child>>>>) -> anyhow::Result<Box<dyn Conn>> {
+pub fn spawn_child(ep: Ep, m: &super::Model, killer: &Mutex<Option<Arc<Mutex<Child>>>>) -> anyhow::Result<Box<dyn Conn>> {
     let dir = super::dir();
     let runtime = super::install::runtime_dir(&dir);
-    let model = super::install::model_path(&dir, super::DEFAULT_MODEL);
+    let model = super::install::model_path(&dir, m);
     let exe = std::env::current_exe().context("sing: the app's own path")?;
+    // The last worker's log is kept, for when it crashed.
+    let _ = std::fs::rename(dir.join("worker.log"), dir.join("worker.old.log"));
     let log = std::fs::File::create(dir.join("worker.log")).map(Stdio::from).unwrap_or_else(|_| Stdio::null());
     let mut cmd = Command::new(exe);
     cmd.arg(super::worker::FLAG)
         .arg(&runtime)
         .arg(&model)
-        .arg(super::DEFAULT_MODEL.id)
+        .arg(m.id)
         .arg(ep.arg())
         .arg(threads().to_string())
         .stdin(Stdio::piped())
@@ -174,16 +235,24 @@ pub fn spawn_child(ep: Ep, killer: &Mutex<Option<Arc<Mutex<Child>>>>) -> anyhow:
         cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     }
     let mut child = cmd.spawn().context("sing: start the worker")?;
+    #[cfg(windows)]
+    end_with_app(&child);
     let stdin = BufWriter::with_capacity(1 << 20, child.stdin.take().context("sing: worker stdin")?);
     let stdout = BufReader::with_capacity(1 << 20, child.stdout.take().context("sing: worker stdout")?);
     let child = Arc::new(Mutex::new(child));
     *killer.lock().unwrap() = Some(child.clone());
     let mut conn = ChildConn { child, stdin, stdout };
-    let got = proto::read_ready(&mut conn.stdout).with_context(|| format!("sing: the {} worker didn't start", ep.arg()))?;
+    let got = match proto::read_ready(&mut conn.stdout) {
+        Ok(got) => got,
+        Err(e) => {
+            let exit = conn.exit();
+            return Err(anyhow::Error::from(e).context(format!("sing: the {} worker didn't start{exit}", ep.arg())));
+        }
+    };
     if got != ep.code() {
         anyhow::bail!("sing: the worker started on {got}, not {}", ep.code());
     }
-    log::info!("sing: worker running on {}", ep.arg());
+    log::info!("sing: worker running on {} with {}", ep.arg(), m.id);
     Ok(Box::new(conn))
 }
 
@@ -230,27 +299,27 @@ mod tests {
     fn a_working_gpu_worker_is_kept() {
         let (mut c, spawned, fallbacks) = client(Some(None), false);
         for _ in 0..3 {
-            assert_eq!(c.separate(48_000, &[1.0], &[2.0]).unwrap(), (vec![0.5], vec![1.0]));
+            assert_eq!(c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap(), (vec![0.5], vec![1.0]));
         }
         assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl]);
         assert_eq!(fallbacks.load(Ordering::Relaxed), 0);
         // Stopped (Sing off, idle): the next segment starts it again.
         c.stop();
         assert!(!c.running());
-        c.separate(48_000, &[1.0], &[2.0]).unwrap();
+        c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
         assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::DirectMl]);
     }
 
     #[test]
     fn a_gpu_that_wont_start_falls_back_to_the_cpu() {
         let (mut c, spawned, fallbacks) = client(None, false);
-        assert_eq!(c.separate(48_000, &[1.0], &[2.0]).unwrap(), (vec![0.5], vec![1.0]));
+        assert_eq!(c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap(), (vec![0.5], vec![1.0]));
         assert_eq!(c.ep(), Ep::Cpu);
         assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::Cpu]);
         assert_eq!(fallbacks.load(Ordering::Relaxed), 1);
         // And stays there after a stop.
         c.stop();
-        c.separate(48_000, &[1.0], &[2.0]).unwrap();
+        c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
         assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::Cpu, Ep::Cpu]);
     }
 
@@ -259,10 +328,27 @@ mod tests {
         let (mut c, spawned, fallbacks) = client(Some(Some(2)), false);
         for _ in 0..5 {
             // No segment is lost to the crash.
-            assert_eq!(c.separate(48_000, &[1.0], &[2.0]).unwrap(), (vec![0.5], vec![1.0]));
+            assert_eq!(c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap(), (vec![0.5], vec![1.0]));
         }
         assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::Cpu]);
         assert_eq!(fallbacks.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_worker_stopped_because_it_isnt_wanted_is_no_failure() {
+        // Its pipe breaks as Sing is turned off: no CPU fallback, no retry.
+        let (mut c, spawned, fallbacks) = client(Some(Some(0)), false);
+        let wanted = std::sync::atomic::AtomicBool::new(true);
+        // Wanted as it starts, no longer once the segment failed.
+        let res = c.separate(48_000, &[1.0], &[2.0], &|| wanted.swap(false, Ordering::Relaxed));
+        assert!(res.is_err());
+        assert_eq!(c.ep(), Ep::DirectMl);
+        assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl]);
+        assert_eq!(fallbacks.load(Ordering::Relaxed), 0);
+        // Not wanted from the start: nothing is started.
+        let (mut c, spawned, _) = client(Some(None), false);
+        assert!(c.separate(48_000, &[1.0], &[2.0], &|| false).is_err());
+        assert!(spawned.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -274,14 +360,14 @@ mod tests {
             Ok(Box::new(Fake { left: None }) as Box<dyn Conn>)
         });
         let mut c = Client::new(spawn, Ep::DirectMl, true, Box::new(|| {}));
-        c.separate(44_100, &[0.0], &[0.0]).unwrap();
+        c.separate(44_100, &[0.0], &[0.0], &|| true).unwrap();
         assert_eq!(*s.lock().unwrap(), [Ep::Cpu]);
     }
 
     #[test]
     fn nothing_working_is_an_error_not_a_loop() {
         let (mut c, spawned, _) = client(None, true);
-        assert!(c.separate(48_000, &[1.0], &[2.0]).is_err());
+        assert!(c.separate(48_000, &[1.0], &[2.0], &|| true).is_err());
         assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::Cpu]);
     }
 }

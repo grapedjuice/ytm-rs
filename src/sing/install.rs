@@ -6,10 +6,12 @@
 //! 200 MB) for the one library wanted from each, so only that file's bytes are fetched:
 //! the zip's directory from its end, then the file's compressed bytes, by HTTP range.
 
+use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -98,16 +100,19 @@ pub fn model_path(dir: &Path, m: &Model) -> PathBuf {
     dir.join("models").join(m.file)
 }
 
-/// Everything Sing needs, and where each goes.
+/// Everything Sing needs with the chosen model, and where each goes.
 fn plan(dir: &Path) -> Vec<(PathBuf, Asset)> {
+    plan_for(dir, super::current_model())
+}
+
+fn plan_for(dir: &Path, m: &Model) -> Vec<(PathBuf, Asset)> {
     let Some(rt) = RUNTIME.as_ref() else { return Vec::new() };
-    let m = super::DEFAULT_MODEL;
     let model = Asset { file: m.file, url: m.url, entry: None, size: m.size, download: m.size, sha256: m.sha256 };
     rt.assets.iter().map(|a| (runtime_dir(dir).join(a.file), *a)).chain([(model_path(dir, m), model)]).collect()
 }
 
-/// The file is there at its size (its hash is checked as it's downloaded, and again by the
-/// next install).
+/// The file is there at its size (its hash is checked as it's downloaded, before its first
+/// use in each session, and again by the next install).
 fn in_place(p: &Path, a: &Asset) -> bool {
     p.metadata().is_ok_and(|m| m.is_file() && m.len() == a.size)
 }
@@ -124,8 +129,15 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 static DONE: AtomicU64 = AtomicU64::new(0);
 static TOTAL: AtomicU64 = AtomicU64::new(0);
 static ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// Files whose SHA-256 was checked this session.
+static CHECKED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+/// A file was found damaged (and deleted): the download is offered again to repair it.
+static DAMAGED: AtomicBool = AtomicBool::new(false);
+/// Sing's files are being removed: no install starts meanwhile.
+static REMOVING: AtomicBool = AtomicBool::new(false);
 
-/// Everything is in place (looked up once, then after each install or removal).
+/// Everything is in place for the chosen model (looked up once, then after each install,
+/// removal or change of model).
 pub fn installed() -> bool {
     match INSTALLED.load(Ordering::Relaxed) {
         0 => {
@@ -167,10 +179,76 @@ pub fn cancel() {
     CANCEL.store(true, Ordering::Relaxed);
 }
 
-/// Claim the install: `false` if one is going already (or Sing can't run here). The caller
-/// then runs [`run`].
+/// A file was damaged, so Sing has to be downloaded again.
+pub fn damaged() -> bool {
+    DAMAGED.load(Ordering::Relaxed)
+}
+
+fn sha256_of(p: &Path) -> std::io::Result<String> {
+    let mut sha = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(p)?, &mut sha)?;
+    Ok(format!("{:x}", sha.finalize()))
+}
+
+fn mark_checked(p: &Path) {
+    CHECKED.lock().unwrap().get_or_insert_default().insert(p.to_owned());
+}
+
+/// Check `m`'s files against their SHA-256 before their first use this session (a worker
+/// thread's job: it reads some 100 MB). A damaged one is deleted, and Sing counts as not
+/// installed, so the download is offered again.
+pub fn verify(m: &Model) -> anyhow::Result<()> {
+    verify_in(&super::dir(), m)
+}
+
+fn verify_in(dir: &Path, m: &Model) -> anyhow::Result<()> {
+    // A repair download may be putting them in place.
+    anyhow::ensure!(!running(), "sing: its download is going");
+    let mut bad = Vec::new();
+    let mut stuck = None;
+    for (path, asset) in plan_for(dir, m) {
+        if CHECKED.lock().unwrap().as_ref().is_some_and(|c| c.contains(&path)) {
+            continue;
+        }
+        match sha256_of(&path) {
+            Ok(sha) if sha == asset.sha256 => {
+                mark_checked(&path);
+                continue;
+            }
+            // Unreadable for now (a virus scanner has it open, say): not damaged.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(anyhow::Error::from(e).context(format!("sing: read {}", asset.file)));
+            }
+            res => log::warn!("sing: {} is damaged ({}), it has to be downloaded again", asset.file, res.map_or_else(|e| e.to_string(), |sha| format!("its SHA-256 is {sha}"))),
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Left in place at its size, it still counts as installed: said, not offered.
+            Err(e) => stuck = Some(anyhow::Error::from(e).context(format!("sing: remove the damaged {}", asset.file))),
+        }
+        bad.push(asset.file);
+    }
+    if bad.is_empty() {
+        return Ok(());
+    }
+    DAMAGED.store(true, Ordering::Relaxed);
+    refresh();
+    installed();
+    match stuck {
+        Some(e) => Err(e),
+        None => anyhow::bail!("sing: damaged: {}", bad.join(", ")),
+    }
+}
+
+/// Claim the install: `false` if one is going already, Sing's files are being removed (or
+/// Sing can't run here). The caller then runs [`run`].
 pub fn begin() -> bool {
     if RUNTIME.is_none() || RUNNING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    if REMOVING.load(Ordering::SeqCst) {
+        RUNNING.store(false, Ordering::SeqCst);
         return false;
     }
     CANCEL.store(false, Ordering::Relaxed);
@@ -180,13 +258,36 @@ pub fn begin() -> bool {
     true
 }
 
+/// Stop a download going (waiting until it has), and start none, while `remove` runs.
+pub fn removing<T>(remove: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+    REMOVING.store(true, Ordering::SeqCst);
+    cancel();
+    let mut res = Err(std::io::Error::other("a download is still going"));
+    // It stops within a moment: it watches for the cancel even while it waits on the network.
+    for _ in 0..300 {
+        if !RUNNING.load(Ordering::SeqCst) {
+            res = remove();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    *CHECKED.lock().unwrap() = None;
+    DAMAGED.store(false, Ordering::Relaxed);
+    refresh();
+    REMOVING.store(false, Ordering::SeqCst);
+    res
+}
+
 /// Download what's missing. After [`begin`].
 pub async fn run(http: reqwest::Client) {
     let res = install(&http, &super::dir()).await;
     refresh();
     installed();
     match res {
-        Ok(()) => log::info!("sing: installed"),
+        Ok(()) => {
+            DAMAGED.store(false, Ordering::Relaxed);
+            log::info!("sing: installed");
+        }
         Err(_) if CANCEL.load(Ordering::Relaxed) => log::info!("sing: install cancelled"),
         Err(e) => {
             log::warn!("sing: install failed: {e:#}");
@@ -201,13 +302,9 @@ async fn install(http: &reqwest::Client, dir: &Path) -> anyhow::Result<()> {
         if in_place(&path, &asset) {
             // Damaged since (or not the pinned file): downloaded again.
             let p = path.clone();
-            let sha = tokio::task::spawn_blocking(move || -> std::io::Result<String> {
-                let mut sha = Sha256::new();
-                std::io::copy(&mut std::fs::File::open(p)?, &mut sha)?;
-                Ok(format!("{:x}", sha.finalize()))
-            })
-            .await??;
+            let sha = tokio::task::spawn_blocking(move || sha256_of(&p)).await??;
             if sha == asset.sha256 {
+                mark_checked(&path);
                 continue;
             }
             log::warn!("sing: {} isn't the file it should be, downloading it again", asset.file);
@@ -220,9 +317,26 @@ async fn install(http: &reqwest::Client, dir: &Path) -> anyhow::Result<()> {
             let _ = std::fs::remove_file(&part);
             return Err(e.context(format!("{} from {}", asset.file, asset.url)));
         }
-        std::fs::rename(&part, &path)?;
+        if let Err(e) = std::fs::rename(&part, &path) {
+            let _ = std::fs::remove_file(&part);
+            return Err(anyhow::Error::from(e).context(format!("put {} in place", asset.file)));
+        }
+        mark_checked(&path);
     }
     Ok(())
+}
+
+/// `f`, unless the install is cancelled first (it may be waiting on a slow server).
+async fn or_cancel<T>(f: impl std::future::Future<Output = reqwest::Result<T>>) -> anyhow::Result<T> {
+    let cancelled = async {
+        while !CANCEL.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        r = f => Ok(r?),
+        () = cancelled => anyhow::bail!("cancelled"),
+    }
 }
 
 /// One file, checked, into `part`.
@@ -281,10 +395,10 @@ async fn get(http: &reqwest::Client, url: &str, range: Option<String>, limit: u6
     if let Some(r) = &range {
         req = req.header(reqwest::header::RANGE, format!("bytes={r}"));
     }
-    let mut resp = req.send().await?.error_for_status()?;
+    let mut resp = or_cancel(req.send()).await?.error_for_status()?;
     anyhow::ensure!(range.is_none() || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT, "the server sent all of the file, not the part asked for");
     let mut got = 0u64;
-    while let Some(chunk) = resp.chunk().await? {
+    while let Some(chunk) = or_cancel(resp.chunk()).await? {
         anyhow::ensure!(!CANCEL.load(Ordering::Relaxed), "cancelled");
         got += chunk.len() as u64;
         anyhow::ensure!(got <= limit, "the server sent more than {limit} bytes");
@@ -297,10 +411,10 @@ async fn get(http: &reqwest::Client, url: &str, range: Option<String>, limit: u6
 
 /// A small range, of at most `limit` bytes, not counted in the progress.
 async fn get_all(http: &reqwest::Client, url: &str, range: &str, limit: u64) -> anyhow::Result<Vec<u8>> {
-    let mut resp = http.get(url).header(reqwest::header::RANGE, format!("bytes={range}")).send().await?.error_for_status()?;
+    let mut resp = or_cancel(http.get(url).header(reqwest::header::RANGE, format!("bytes={range}")).send()).await?.error_for_status()?;
     anyhow::ensure!(resp.status() == reqwest::StatusCode::PARTIAL_CONTENT, "the server sent all of the file, not the part asked for");
     let mut out = Vec::new();
-    while let Some(chunk) = resp.chunk().await? {
+    while let Some(chunk) = or_cancel(resp.chunk()).await? {
         anyhow::ensure!(out.len() as u64 + chunk.len() as u64 <= limit, "the server sent more than {limit} bytes");
         out.extend_from_slice(&chunk);
     }
@@ -413,9 +527,26 @@ mod tests {
         if RUNTIME.is_none() {
             return assert!(plan.is_empty());
         }
-        assert!(plan.iter().any(|(p, _)| *p == model_path(dir, super::super::DEFAULT_MODEL)));
+        assert!(plan.iter().any(|(p, _)| *p == model_path(dir, super::super::current_model())));
         assert!(plan.iter().any(|(p, _)| *p == runtime_dir(dir).join(RUNTIME_LIB)));
         assert!(plan.iter().all(|(_, a)| a.sha256.len() == 64 && a.download > 0));
+    }
+
+    #[test]
+    fn a_damaged_file_is_deleted_before_its_first_use() {
+        let dir = std::env::temp_dir().join(format!("ytm-sing-verify-{}", std::process::id()));
+        let plan = plan(&dir);
+        if plan.is_empty() {
+            return;
+        }
+        for (p, a) in &plan {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, a.file).unwrap();
+        }
+        assert!(verify_in(&dir, super::super::current_model()).is_err());
+        assert!(damaged());
+        assert!(plan.iter().all(|(p, _)| !p.exists()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The real download (some 70 MB): `cargo test sing_downloads -- --ignored`.

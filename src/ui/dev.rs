@@ -209,6 +209,8 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
             Step::Alt(down) => {
                 ALT.store(*down, Ordering::Relaxed);
                 raw.events.push(egui::Event::ModifiersChanged(if *down { egui::Modifiers::ALT } else { egui::Modifiers::NONE }));
+                // As a real Alt comes: a key held down too.
+                raw.events.push(egui::Event::Key { key: egui::Key::AltLeft, physical_key: None, pressed: *down, repeat: false, modifiers: if *down { egui::Modifiers::ALT } else { egui::Modifiers::NONE } });
             }
             Step::Shot(name) => {
                 let path = std::path::Path::new(dev_var("YTM_SCRIPT_DIR").unwrap_or(".")).join(shot_file(name));

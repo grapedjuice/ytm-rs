@@ -1958,10 +1958,13 @@ const ALT_WAIT: f64 = 0.25;
 /// makes it a shortcut (Alt+Left goes back): nothing shows until it's let go. A click
 /// doesn't, so the graph it shows can be clicked to seek.
 fn alt_alone(ui: &Ui) -> bool {
-    // A key counts even when it went down and up within one frame (a quick Alt+Left).
+    // Alt itself comes as a key too (`AltLeft`), held down: not another one. A key counts
+    // even when it went down and up within one frame (a quick Alt+Left).
+    let not_alt = |k: &egui::Key| !matches!(k, egui::Key::AltLeft | egui::Key::AltRight);
     let (down, other, now) = ui.input(|i| {
         let m = i.modifiers;
-        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || !i.keys_down.is_empty() || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })), i.time)
+        let key = i.keys_down.iter().any(not_alt) || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if not_alt(key)));
+        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || key, i.time)
     });
     let id = egui::Id::unique("alt-alone-since");
     // When it went down, or never (infinity) once it was used with something else.

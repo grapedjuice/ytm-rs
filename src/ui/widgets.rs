@@ -2121,6 +2121,12 @@ fn on_checkbox(ui: &Ui, resp: &Response) -> bool {
     ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < resp.rect.left() + pad + 30.0)
 }
 
+/// Space reserved for a song row's duration or queue `×` button: omitted when neither is
+/// shown so titles aren't cut off by an empty gap after the like button (#1092).
+fn row_duration_width(has_duration: bool, queue_remove: bool) -> f32 {
+    if has_duration || queue_remove { 52.0 } else { 0.0 }
+}
+
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
     track_row_with_artist_links(ui, t, o, None, acts)
@@ -2147,7 +2153,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = 52.0;
+    let dur_w = row_duration_width(t.duration.is_some(), o.queue_remove.is_some());
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -4292,5 +4298,13 @@ mod artist_column_tests {
         for x in xs {
             assert_eq!(click_at(x, false), (false, true), "at {x}");
         }
+    }
+
+    #[test]
+    fn duration_space_is_reserved_only_when_used() {
+        assert_eq!(super::row_duration_width(false, false), 0.0);
+        assert_eq!(super::row_duration_width(true, false), 52.0);
+        assert_eq!(super::row_duration_width(false, true), 52.0);
+        assert_eq!(super::row_duration_width(true, true), 52.0);
     }
 }

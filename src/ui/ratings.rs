@@ -827,7 +827,7 @@ mod tests {
                 let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0))), time: Some(time), events, ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| {
                     row_middle = ui.cursor().min + vec2(100.0, look.height / 2.0);
-                    slot = ui.cursor().min + vec2(ui.available_width() - 41.0 - look.pad - 52.0 - 14.0, look.height / 2.0);
+                    slot = ui.cursor().min + vec2(ui.available_width() - 41.0 - look.pad - 14.0, look.height / 2.0);
                     played = widgets::track_row(ui, &track, &opts, &mut acts).clicked();
                 });
                 output.textures_delta.clear();

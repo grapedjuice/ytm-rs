@@ -1179,6 +1179,8 @@ fn search_box_layout(
 const MIN_BAND_SHADE: f32 = 0.55;
 
 pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
+    // Pinned, the window stays above others, whichever mode it starts in.
+    super::mini::apply_pinned(ui.ctx(), app.mini.pinned);
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
     // is now playing's: the button doesn't come back to the row meanwhile.
@@ -1282,6 +1284,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         if refresh_button(ui).clicked() {
             app.refresh();
+        }
+        let pinned = app.mini.pinned;
+        let pin_label = if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") };
+        if icon_button(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, 20.0, pin_label, pinned).clicked() {
+            app.mini.set_pinned(ui.ctx(), !pinned);
         }
         if show_logo && cfg!(target_os = "macos") {
             brand(app, ui);

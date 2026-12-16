@@ -49,6 +49,16 @@ impl QueueList {
             Target::Song(_) => None,
         }
     }
+
+    pub fn target(&self) -> Option<crate::model::Target> {
+        use crate::model::Target;
+        match self {
+            Self::Album(id) => Some(Target::Album(id.clone())),
+            Self::Playlist(id) => Some(Target::Playlist(id.clone())),
+            Self::Artist(id) => Some(Target::Artist(id.clone())),
+            Self::History | Self::Uploads | Self::Downloads | Self::Offline(_) => None,
+        }
+    }
 }
 
 /// Whether a click on the song playing, in the list `page` shows (`None`: not a list),
@@ -975,6 +985,18 @@ mod tests {
             let json = serde_json::to_string(&item).unwrap();
             let back: QueueList = serde_json::from_str(&json).unwrap();
             assert_eq!(back, item);
+        }
+    }
+
+    #[test]
+    fn queue_list_target_round_trip() {
+        use crate::model::Target;
+        for target in [Target::Album("AL1".into()), Target::Playlist("PL1".into()), Target::Artist("AR1".into())] {
+            let list = QueueList::of(&target).unwrap();
+            assert_eq!(list.target(), Some(target));
+        }
+        for list in [QueueList::History, QueueList::Uploads, QueueList::Downloads, QueueList::Offline("PL1".into())] {
+            assert_eq!(list.target(), None);
         }
     }
 

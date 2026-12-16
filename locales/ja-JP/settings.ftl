@@ -410,8 +410,6 @@ settings-autostart-failed = 自動起動の設定を変更できませんでし�
 settings-tray-click-plays = トレイアイコンをクリックして再生または一時停止
 settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウを前面に出す代わりに少し遅れて再生または一時停止します。ダブルクリック、または再生中の曲がないときのクリックでウィンドウを前面に出します。
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = トレイアイコンには GTK が必要ですが、起動できませんでした（{ $error }）。
-settings-tray-no-appindicator = トレイアイコンには AppIndicator ライブラリが必要ですがインストールされていません: Debian/Ubuntu では libayatana-appindicator3-1、Fedora では libayatana-appindicator-gtk3（Bazzite、Silverblue などのアトミック系では rpm-ostree install libayatana-appindicator-gtk3 を実行後に再起動）、Arch では libayatana-appindicator。
 settings-song-notifications-desc = ウィンドウが最小化されている、通知領域にある、またはほかのウィンドウの背後にあるとき、次の曲のタイトル、アーティスト、カバーを通知します。
 settings-song-notifications-unavailable = インストール版が必要です。Windows はスタート メニューにあるアプリの通知だけを表示します。
 settings-song-notifications = 曲の通知

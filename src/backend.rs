@@ -105,6 +105,8 @@ pub enum Req {
     ClearCustomLyrics { track: Track, edit: u64 },
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
+    /// YouTube's "Most replayed" graph of a video.
+    Heatmap { video_id: String },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `generation` comes
@@ -218,6 +220,7 @@ impl Req {
             Req::Delete { .. } | Req::KeptListed { .. } => crate::tr!("widget-delete-download"),
             Req::Lyrics { .. } | Req::ManualLyricsSearch { .. } | Req::SaveCustomLyrics { .. } | Req::ClearCustomLyrics { .. } => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
+            Req::Heatmap { .. } => crate::tr!("player-most-replayed"),
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
             Req::Art { .. } => crate::tr!("discord-album-art"),
@@ -258,7 +261,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -654,6 +657,8 @@ pub enum Resp {
     /// Unison alone: each source's credit.
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
+    /// `Ok(None)`: YouTube has no graph for it. `Err`: the lookup failed (offline, say).
+    Heatmap { video_id: String, heatmap: Result<Option<crate::heatmap::Heatmap>, String> },
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
@@ -1918,6 +1923,10 @@ impl Backend {
                 Req::Segments { video_id } => {
                     let segments = crate::sponsorblock::segments(&self.http(), &video_id).await?;
                     Resp::Segments { video_id, segments }
+                }
+                Req::Heatmap { video_id } => {
+                    let heatmap = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));
+                    Resp::Heatmap { video_id, heatmap }
                 }
                 Req::ArtistPicture { id, name } => {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;

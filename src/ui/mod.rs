@@ -966,6 +966,9 @@ pub struct App {
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: Option<std::time::Instant>,
+    /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
+    /// way, or when the video has none.
+    heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
@@ -1642,6 +1645,7 @@ impl App {
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
+            heatmaps: HashMap::new(),
             segment_skipped: None,
             ab_loop: None,
             loop_sought: None,

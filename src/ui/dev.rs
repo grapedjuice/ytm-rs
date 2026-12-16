@@ -134,7 +134,7 @@ pub(super) fn dev_screenshot(ctx: &egui::Context, now: f64) {
 
 /// Dev hook: `YTM_SCRIPT="<secs>:<step>;…"` drives a test window that has no mouse or
 /// keyboard, with seconds from the first frame. Steps: `m:x,y` moves the pointer, `c:x,y`
-/// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, `k:enter` Enter, `k:ArrowLeft` ←, and so on), `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
+/// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, `k:enter` Enter, `k:ArrowLeft` ←, and so on), `a:1` holds Alt down until `a:0`, `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
 pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     use std::sync::OnceLock;
     use std::time::Instant;
@@ -144,6 +144,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
         Resize(egui::Pos2),
         Text(&'static str),
         Key(egui::Key),
+        Alt(bool),
         Wheel(f32),
         Swipe(egui::TouchPhase, f32),
         Shot(&'static str),
@@ -153,6 +154,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     static START: OnceLock<Instant> = OnceLock::new();
     static STEPS: OnceLock<Vec<(f64, Step)>> = OnceLock::new();
     static NEXT: AtomicUsize = AtomicUsize::new(0);
+    static ALT: AtomicBool = AtomicBool::new(false);
     let steps = STEPS.get_or_init(|| {
         let point = |v: &str| v.split_once(',').and_then(|(x, y)| Some(egui::pos2(x.parse().ok()?, y.parse().ok()?)));
         let button = |kind: &str| if kind.starts_with('m') { egui::PointerButton::Middle } else { egui::PointerButton::Primary };
@@ -170,6 +172,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
                 ("r", Some(p)) => steps.push((at, Step::Resize(p))),
                 ("t", _) => steps.push((at, Step::Text(value))),
                 ("k", _) if let Some(key) = script_key(value) => steps.push((at, Step::Key(key))),
+                ("a", _) => steps.push((at, Step::Alt(value == "1"))),
                 ("w", _) if value.parse::<f32>().is_ok() => steps.push((at, Step::Wheel(value.parse().unwrap_or(0.0)))),
                 ("f", _) if value.parse::<f32>().is_ok() => {
                     // 6 moves 20 ms apart, then the fingers lift (Wayland's axis stop).
@@ -203,6 +206,12 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
                     raw.events.push(egui::Event::Key { key: *key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
                 }
             }
+            Step::Alt(down) => {
+                ALT.store(*down, Ordering::Relaxed);
+                raw.events.push(egui::Event::ModifiersChanged(if *down { egui::Modifiers::ALT } else { egui::Modifiers::NONE }));
+                // As a real Alt comes: a key held down too.
+                raw.events.push(egui::Event::Key { key: egui::Key::AltLeft, physical_key: None, pressed: *down, repeat: false, modifiers: if *down { egui::Modifiers::ALT } else { egui::Modifiers::NONE } });
+            }
             Step::Shot(name) => {
                 let path = std::path::Path::new(dev_var("YTM_SCRIPT_DIR").unwrap_or(".")).join(shot_file(name));
                 ctx.request_screenshot(move |img| {
@@ -217,6 +226,10 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
         }
     }
     NEXT.store(next, Ordering::Relaxed);
+    // Held, as a real Alt is: in the focused window.
+    if ALT.load(Ordering::Relaxed) {
+        raw.focused = true;
+    }
     // A repaint asked for here wouldn't last the frame: an idle window has to be kept going.
     static TICKING: AtomicBool = AtomicBool::new(false);
     if !TICKING.swap(true, Ordering::Relaxed) {

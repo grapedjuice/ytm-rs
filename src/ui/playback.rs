@@ -444,6 +444,7 @@ impl App {
         self.request_art();
         self.show_in_media(&shown);
         self.want_lyrics(shown);
+        self.request_heatmap();
     }
 
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
@@ -508,6 +509,7 @@ impl App {
         self.request_art();
         self.show_in_media(track);
         self.want_lyrics(track.clone());
+        self.request_heatmap();
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -830,11 +832,33 @@ impl App {
         }
     }
 
-    /// Lyrics and SponsorBlock segments for `playing`, which timing is its own.
+    /// Lyrics, SponsorBlock segments and the "Most replayed" graph for `playing`, which
+    /// timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
         self.want_lyrics(playing);
         self.segments = None;
         self.request_segments();
+        self.request_heatmap();
+    }
+
+    /// Ask YouTube for what plays' "Most replayed" graph, once a run. Not while a music
+    /// video's song version is being looked up: what plays isn't known yet.
+    fn request_heatmap(&mut self) {
+        if self.song_lookup() {
+            return;
+        }
+        let Some(id) = self.playing_id().filter(|id| crate::jam::is_video_id(id) && !self.heatmaps.contains_key(*id)).map(str::to_owned) else { return };
+        // A few hundred bytes each: a long run's worth is let go at once.
+        if self.heatmaps.len() >= 500 {
+            self.heatmaps.clear();
+        }
+        self.heatmaps.insert(id.clone(), None);
+        self.backend.request(Req::Heatmap { video_id: id });
+    }
+
+    /// What plays' "Most replayed" graph, when YouTube has one made for `secs` of it.
+    pub(super) fn heatmap(&self, secs: f32) -> Option<&crate::heatmap::Heatmap> {
+        self.heatmaps.get(self.playing_id()?)?.as_ref().filter(|h| h.fits(secs))
     }
 
     /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same

@@ -449,14 +449,24 @@ pub async fn suggestions(api: &Api, input: &str, auth: bool) -> anyhow::Result<(
     Ok((parse_suggestions(&v), parse_suggested_hits(&v)))
 }
 
-/// The answer's second section: what the typed words most likely mean, as rows.
+fn suggestion_items(v: &Value) -> Vec<&Value> {
+    let mut items = Vec::new();
+    for section in arr(&v["contents"]) {
+        items.extend(arr(&section["searchSuggestionsSectionRenderer"]["contents"]));
+        for child in arr(&section["sectionListRenderer"]["contents"]) {
+            items.extend(arr(&child["musicShelfRenderer"]["contents"]));
+        }
+    }
+    items
+}
+
 fn parse_suggested_hits(v: &Value) -> Vec<Card> {
     parse_suggested_hits_with(v, podcasts())
 }
 
 /// [`parse_suggested_hits`], with podcasts shown or not.
 fn parse_suggested_hits_with(v: &Value, podcasts: bool) -> Vec<Card> {
-    arr(&v["contents"][1]["searchSuggestionsSectionRenderer"]["contents"]).iter().filter_map(|i| suggested_hit(&i["musicResponsiveListItemRenderer"], podcasts)).collect()
+    suggestion_items(v).into_iter().filter_map(|i| suggested_hit(&i["musicResponsiveListItemRenderer"], podcasts)).collect()
 }
 
 /// An artist or album opens its page; a song, video or episode plays. Episodes only
@@ -489,9 +499,8 @@ fn suggested_hit(r: &Value, podcasts: bool) -> Option<Card> {
 }
 
 fn parse_suggestions(v: &Value) -> Vec<Suggestion> {
-    let items = &v["contents"][0]["searchSuggestionsSectionRenderer"]["contents"];
-    arr(items)
-        .iter()
+    suggestion_items(v)
+        .into_iter()
         .filter_map(|i| {
             let past = &i["historySuggestionRenderer"];
             let r = if past.is_null() { &i["searchSuggestionRenderer"] } else { past };
@@ -3632,22 +3641,25 @@ mod tests {
     #[test]
     fn past_searches_come_with_their_remove_token() {
         // Trimmed from a signed-in get_search_suggestions answer (October 2026).
-        let v = json!({"contents": [
-            {"searchSuggestionsSectionRenderer": {"contents": [
-                {"historySuggestionRenderer": {"suggestion": {"runs": [{"text": "lo", "bold": true}, {"text": "fi beats"}]},
-                    "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "tok"}},
-                    "navigationEndpoint": {"searchEndpoint": {"query": "lofi beats"}}}},
-                {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "lo"}, {"text": "ve songs"}]}}}
-            ]}},
+        let terms = json!([
+            {"historySuggestionRenderer": {"suggestion": {"runs": [{"text": "lo", "bold": true}, {"text": "fi beats"}]},
+                "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "tok"}},
+                "navigationEndpoint": {"searchEndpoint": {"query": "lofi beats"}}}},
+            {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "lo"}, {"text": "ve songs"}]}}}
+        ]);
+        let old = json!({"contents": [
+            {"searchSuggestionsSectionRenderer": {"contents": terms.clone()}},
             {"searchSuggestionsSectionRenderer": {"contents": [{"musicResponsiveListItemRenderer": {}}]}}
         ]});
-        assert_eq!(
-            parse_suggestions(&v),
-            [
-                Suggestion { text: "lofi beats".into(), forget: Some("tok".into()) },
-                Suggestion { text: "love songs".into(), forget: None },
-            ]
-        );
+        let new = json!({"contents": [{"sectionListRenderer": {"contents": [{"musicShelfRenderer": {
+            "contents": [terms[0].clone(), {"musicResponsiveListItemRenderer": {}}, terms[1].clone()]
+        }}]}}]});
+        let expected = [
+            Suggestion { text: "lofi beats".into(), forget: Some("tok".into()) },
+            Suggestion { text: "love songs".into(), forget: None },
+        ];
+        assert_eq!(parse_suggestions(&old), expected);
+        assert_eq!(parse_suggestions(&new), expected);
     }
 
     #[test]
@@ -3731,11 +3743,23 @@ mod tests {
         let album = json!({"musicResponsiveListItemRenderer": {"thumbnail": thumb, "navigationEndpoint": browse("MPREb_ram", "MUSIC_PAGE_TYPE_ALBUM"),
             "flexColumns": [col(json!([{"text": "Random Access Memories"}])),
                 col(json!([{"text": "Album"}, {"text": " • "}, {"text": "Daft Punk", "navigationEndpoint": daft}, {"text": " • "}, {"text": "2013"}]))]}});
+        let term = json!({"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "daft punk"}]}}});
         let answer = |rows: Vec<Value>| json!({"contents": [
-            {"searchSuggestionsSectionRenderer": {"contents": [{"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "daft punk"}]}}}]}},
+            {"searchSuggestionsSectionRenderer": {"contents": [term.clone()]}},
             {"searchSuggestionsSectionRenderer": {"contents": rows}}
         ]});
-        let hits = parse_suggested_hits(&answer(vec![artist, song("Song", "JhulBGMA7G4", "Harder, Better, Faster, Stronger", "401M plays"), album]));
+        let shelf = |rows: Vec<Value>| {
+            let mut items = vec![term.clone()];
+            items.extend(rows);
+            json!({"contents": [{"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": items}}]}}]})
+        };
+        let rows = vec![artist, song("Song", "JhulBGMA7G4", "Harder, Better, Faster, Stronger", "401M plays"), album];
+        let old = answer(rows.clone());
+        let new = shelf(rows);
+        let hits = parse_suggested_hits(&old);
+        assert_eq!(parse_suggested_hits(&new), hits);
+        assert_eq!(parse_suggestions(&old), parse_suggestions(&new));
+        assert_eq!(parse_suggestions(&new), [Suggestion { text: "daft punk".into(), forget: None }]);
         let shown: Vec<_> = hits.iter().map(|c| (c.title.as_str(), c.subtitle.as_str(), c.round)).collect();
         assert_eq!(
             shown,

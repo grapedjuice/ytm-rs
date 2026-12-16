@@ -171,7 +171,7 @@ fn main() -> eframe::Result {
         .with_fullsize_content_view(ui::titlebar_inset())
         .with_titlebar_shown(!ui::titlebar_inset())
         .with_title_shown(!ui::titlebar_inset())
-        .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons are valid PNGs"));
+        .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons decode"));
     if background {
         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
     }

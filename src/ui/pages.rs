@@ -4977,8 +4977,19 @@ fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
 /// Paint `v` into `rect`, from the ICO entry that fits its size in physical pixels.
 fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
     let px = (rect.width() * ui.ctx().pixels_per_point()).ceil() as u32;
-    let png = v.png(px);
-    egui::Image::from_bytes(format!("bytes://app-icon/{}-{}.png", v.id, png.len()), png).paint_at(ui, rect);
+    // A texture per entry, not per size asked for: zooming mostly lands on the same entry.
+    let w = v.entry_width(px);
+    let key = egui::Id::unique(("app-icon", v.id, w));
+    let tex = ui.ctx().data_mut(|d| d.get_temp::<egui::TextureHandle>(key)).or_else(|| {
+        let img = v.pixels(px)?;
+        let image = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
+        let tex = ui.ctx().load_texture(format!("app-icon-{}-{w}", v.id), image, egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(key, tex.clone()));
+        Some(tex)
+    });
+    if let Some(tex) = tex {
+        ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
 }
 
 /// A font setting: its default, a bundled face, or one installed on this PC.

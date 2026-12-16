@@ -74,3 +74,26 @@ pub(super) fn repaint_after(ctx: &egui::Context, gap: Duration) {
     let began = STATE.lock().unwrap().as_ref().map_or_else(Instant::now, |p| p.last);
     ctx.request_repaint_after(gap.saturating_sub(began.elapsed()));
 }
+
+/// Target interval for visible playback and the transition to or from Now playing.
+pub(super) fn playback_gap(smooth: bool, still: bool) -> Duration {
+    Duration::from_millis(if smooth { 16 } else if still { 100 } else { 33 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_playback_targets_60_fps_even_on_still_pages() {
+        for still in [false, true] {
+            assert_eq!(playback_gap(true, still), Duration::from_millis(16));
+        }
+    }
+
+    #[test]
+    fn default_playback_keeps_the_lower_rates() {
+        assert_eq!(playback_gap(false, false), Duration::from_millis(33));
+        assert_eq!(playback_gap(false, true), Duration::from_millis(100));
+    }
+}

@@ -920,6 +920,8 @@ pub struct App {
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
     smooth_scroll: bool,
+    /// Target 60 fps during visible playback, even on a still page.
+    smooth_playback: bool,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
@@ -1616,6 +1618,7 @@ impl App {
             spectrum_running: false,
             spectrum_setting: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
+            smooth_playback: get("smooth_playback").is_some_and(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
@@ -2640,12 +2643,8 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs_f64((t + hold - wall).max(0.0) + 0.01));
         }
         recognize::tick(self, ctx);
-        // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a
-        // page with something moving (the playing row's bars, a drifting background) run at
-        // ~30 fps so the seekbar glides; a still page at 10. The synced lyrics ask for 60 while they
-        // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
-        // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
-        // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
+        // By default, draw moving pages at ~30 fps and still ones at 10. Synced lyrics
+        // can ask for faster frames independently. Idle pages need no playback timer.
         let playing = self.playing();
         let np_progress = theme::anim_bool_timed(
             ctx,
@@ -2662,17 +2661,9 @@ impl eframe::App for App {
             if let Some(wait) = self.hidden_wait(playing) {
                 ctx.request_repaint_after(wait);
             }
-        } else if np_transition {
-            pace::repaint_after(ctx, Duration::from_millis(33));
-        } else if playing && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self) {
-            // Browsing with nothing moving but the progress line and the time: the line
-            // moves a few pixels a second, about one a frame at 10 fps.
-            pace::repaint_after(ctx, Duration::from_millis(100));
-        } else if playing {
-            // The progress line and the time glide with the extrapolated position
-            // (`position_smooth`), which needs a frame to show each step: at 4 fps it stepped.
-            // A line a few pixels a second needs no more than the now-playing view's 30.
-            pace::repaint_after(ctx, Duration::from_millis(33));
+        } else if np_transition || playing {
+            let still = !np_transition && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self);
+            pace::repaint_after(ctx, pace::playback_gap(self.smooth_playback, still));
         } else if self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -3329,6 +3320,7 @@ impl App {
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
+        storage.set_string("smooth_playback", b(self.smooth_playback));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));

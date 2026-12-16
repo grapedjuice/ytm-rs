@@ -3918,6 +3918,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             anim_speed_stepper(ui, &mut app.anim_speed);
         });
         divider(ui);
+        setting_row(ui, tr!("settings-smooth-playback"), Some(tr!("settings-smooth-playback-desc")), |ui| {
+            toggle(ui, &mut app.smooth_playback, tr!("settings-smooth-playback"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
             toggle(ui, &mut app.smooth_scroll, tr!("settings-smooth-scrolling"));
         });

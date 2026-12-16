@@ -77,7 +77,11 @@ pub(super) fn repaint_after(ctx: &egui::Context, gap: Duration) {
 
 /// Target interval for visible playback and the transition to or from Now playing.
 pub(super) fn playback_gap(smooth: bool, still: bool) -> Duration {
-    Duration::from_millis(if smooth { 16 } else if still { 100 } else { 33 })
+    if smooth { animation_gap(true) } else if still { Duration::from_millis(100) } else { Duration::from_millis(33) }
+}
+
+pub(super) fn animation_gap(high_refresh: bool) -> Duration {
+    Duration::from_millis(if high_refresh { 8 } else { 16 })
 }
 
 #[cfg(test)]
@@ -85,14 +89,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn smooth_playback_targets_60_fps_even_on_still_pages() {
+    fn high_refresh_targets_120_fps_even_on_still_pages() {
         for still in [false, true] {
-            assert_eq!(playback_gap(true, still), Duration::from_millis(16));
+            assert_eq!(playback_gap(true, still), Duration::from_millis(8));
         }
     }
 
     #[test]
     fn default_playback_keeps_the_lower_rates() {
+        assert_eq!(animation_gap(false), Duration::from_millis(16));
         assert_eq!(playback_gap(false, false), Duration::from_millis(33));
         assert_eq!(playback_gap(false, true), Duration::from_millis(100));
     }

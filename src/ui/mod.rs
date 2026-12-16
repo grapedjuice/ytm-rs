@@ -920,8 +920,8 @@ pub struct App {
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
     smooth_scroll: bool,
-    /// Target 60 fps during visible playback, even on a still page.
-    smooth_playback: bool,
+    /// Target 120 fps for playback and UI animations on high-refresh displays.
+    high_refresh: bool,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
@@ -1618,7 +1618,7 @@ impl App {
             spectrum_running: false,
             spectrum_setting: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
-            smooth_playback: get("smooth_playback").is_some_and(|v| v == "1"),
+            high_refresh: get("high_refresh").is_some_and(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
@@ -2663,7 +2663,7 @@ impl eframe::App for App {
             }
         } else if np_transition || playing {
             let still = !np_transition && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self);
-            pace::repaint_after(ctx, pace::playback_gap(self.smooth_playback, still));
+            pace::repaint_after(ctx, pace::playback_gap(self.high_refresh, still));
         } else if self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -3103,7 +3103,7 @@ impl eframe::App for App {
             self.wheel.stop();
         }
         self.autoscroll.tell(ctx);
-        frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
+        frame_pace(raw, std::mem::take(&mut self.full_rate_frame), self.high_refresh);
     }
 
     /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
@@ -3320,7 +3320,7 @@ impl App {
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
-        storage.set_string("smooth_playback", b(self.smooth_playback));
+        storage.set_string("high_refresh", b(self.high_refresh));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
@@ -3380,10 +3380,10 @@ const SESSION_KEY: &str = "session";
 const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
-/// asks for more: frames wait for 60 fps unless the listener is doing something that wants
+/// asks for more: frames wait for 60 or 120 fps unless the listener is doing something that wants
 /// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
 /// run at the screen's rate.
-fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
+fn frame_pace(raw: &egui::RawInput, full_rate: bool, high_refresh: bool) {
     use egui::Event as E;
     struct State {
         last: Option<std::time::Instant>,
@@ -3397,7 +3397,8 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
         || geometry_changed
         || mini::moving()
         || raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
-    if !acting && let Some(wait) = state.last.and_then(|l| Duration::from_millis(16).checked_sub(l.elapsed())) {
+    let gap = pace::animation_gap(high_refresh);
+    if !acting && let Some(wait) = state.last.and_then(|l| gap.checked_sub(l.elapsed())) {
         std::thread::sleep(wait);
     }
     state.last = Some(std::time::Instant::now());

@@ -144,9 +144,15 @@ impl Picked {
             }
         }
         self.cursor = Some(i);
+        // Outside the Select button's mode, unpicking the last row leaves selection mode,
+        // matching playlist selection.
+        if !self.mode && self.rows.is_empty() {
+            self.clear();
+        }
     }
 
-    /// Pick every row, or with some picked (all of them), none.
+    /// Pick every row, or with some picked (all of them), none: outside the Select button's
+    /// mode, that's the end of picking, as in a playlist.
     pub fn pick_all(&mut self, n: usize) {
         if self.rows.len() == n {
             self.rows.clear();
@@ -154,6 +160,9 @@ impl Picked {
             self.rows = (0..n).collect();
         }
         self.on = true;
+        if !self.mode && self.rows.is_empty() {
+            self.clear();
+        }
     }
 }
 
@@ -1377,6 +1386,36 @@ mod tests {
         q.drop_explicit();
         assert_eq!(ids(&q), ["a", "b", "d"]);
         assert_eq!(picked(&q), [0]);
+    }
+
+    #[test]
+    fn unpicking_the_last_queue_row_exits_selection_unless_select_mode_is_on() {
+        let mut sel = super::Picked::default();
+        sel.only(1);
+        assert!(sel.on && !sel.mode);
+        sel.pick(1, false);
+        assert!(!sel.on && sel.rows.is_empty() && sel.anchor.is_none());
+
+        // From the Select button: unpicking the last row stays in Select mode.
+        sel.start();
+        sel.pick(1, false);
+        sel.pick(1, false);
+        assert!(sel.on && sel.mode && sel.rows.is_empty());
+    }
+
+    #[test]
+    fn select_none_in_the_queue_exits_selection_unless_select_mode_is_on() {
+        let mut sel = super::Picked::default();
+        sel.only(1);
+        sel.pick_all(3);
+        assert_eq!(sel.rows, [0, 1, 2].into());
+        sel.pick_all(3);
+        assert_eq!(sel, super::Picked::default(), "Select none after a click's pick ends picking");
+
+        sel.start();
+        sel.pick_all(3);
+        sel.pick_all(3);
+        assert!(sel.on && sel.mode && sel.rows.is_empty(), "from the Select button, picking goes on");
     }
 
     fn picked(q: &Queue) -> Vec<usize> {

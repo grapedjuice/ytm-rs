@@ -296,6 +296,9 @@ pub(super) fn has_words(text: &str, query: &str) -> bool {
 
 /// Every word (folded) is somewhere in the song's title, artists or album, accents aside.
 fn matches(t: &Track, words: &[&str]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
     let title = fold(&t.title);
     let artists: Vec<String> = t.artists.iter().map(|a| fold(&a.name)).collect();
     let album = t.album.as_ref().map(|a| fold(&a.name));

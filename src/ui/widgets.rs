@@ -1411,6 +1411,13 @@ pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 
+/// [`menu_popup`] open while `open` is, for a dropdown inside another menu: egui keeps
+/// one menu open at a time, so opening this one the usual way would close that menu.
+pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> egui::Popup<'a> {
+    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp), *open);
+    egui::Popup::menu(resp).open_bool(open).frame(theme::menu_frame(&resp.ctx.global_style()))
+}
+
 /// A menu that a right-click anywhere on `resp` opens at the pointer, even over the
 /// buttons and links inside it, which take the click themselves. Any other click on
 /// it closes the menu.

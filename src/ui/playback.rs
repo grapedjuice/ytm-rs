@@ -994,6 +994,8 @@ impl App {
         self.audio.set_keep_pitch(self.keep_pitch);
         self.audio.set_pitch(if normal { 0 } else { self.transpose });
         self.audio.set_reverb(if normal { 0 } else { self.reverb }, self.reverb_room);
+        // Sing stays on in a jam: it's only what this computer hears.
+        crate::sing::set_level(self.sing_level as f32 / 100.0);
     }
 
     /// Speed, transpose or reverb moved off normal.

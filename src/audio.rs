@@ -29,7 +29,7 @@ pub enum AudioCmd {
     /// A decoder started mid-song (`at` > 0) is the seekable kind.
     Start { generation: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration },
     /// Queue the next song's pre-warmed `Tempo` source directly behind `after` for gapless playback.
-    QueueNext { after: u64, generation: u64, tempo: Box<tempo::Tempo<TrackDecoder>>, song_ms: Arc<AtomicU64>, shared: Arc<Shared>, fallback_duration_ms: u64 },
+    QueueNext { after: u64, generation: u64, tempo: Box<tempo::Tempo<crate::sing::Sing<TrackDecoder>>>, song_ms: Arc<AtomicU64>, shared: Arc<Shared>, fallback_duration_ms: u64 },
     /// Drop any queued gapless next track that hasn't started yet (queue/settings changed).
     ClearNext,
     /// Internal: the queued gapless track `generation` just started pulling samples.
@@ -1965,6 +1965,10 @@ impl Iterator for Bridge {
                     self.limiter.boost();
                 }
             }
+            // A song with its vocal turned down can peak where the vocal used to cancel out.
+            if crate::sing::engaged() {
+                self.limiter.boost();
+            }
         }
         Some(self.limiter.process(self.frame[channel], channel))
     }
@@ -2205,6 +2209,8 @@ fn run(
                 position_start = at + lead;
                 // The decoder's own rate, before the device's resampling.
                 let rate = rodio::Source::sample_rate(&decoder).get();
+                // Sing: started on the song's vocals from where it opened, the skipped lead included.
+                let decoder = crate::sing::Sing::new(decoder, Some(s.clone()), at, lead);
                 player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
@@ -2328,7 +2334,7 @@ fn run(
                 }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
-                let song = tempo(decoder, at, &song_ms);
+                let song = tempo(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), at, &song_ms);
                 if casting {
                     output.flush();
                 }

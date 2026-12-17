@@ -1863,9 +1863,14 @@ fn two_rows(items: &[Value]) -> Vec<Card> {
     items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect()
 }
 
-/// The token of a trailing "load more" item.
+/// The token of a trailing "load more" item: its command, or one of several. A playlist
+/// sorted by votes also refreshes a popup there for someone who can vote (#1074).
 fn item_token(items: &[Value]) -> Option<String> {
-    items.iter().find_map(|i| i["continuationItemRenderer"]["continuationEndpoint"]["continuationCommand"]["token"].as_str().map(str::to_owned))
+    items.iter().find_map(|i| {
+        let more = &i["continuationItemRenderer"]["continuationEndpoint"];
+        let commands = arr(&more["commandExecutorCommand"]["commands"]);
+        std::iter::once(more).chain(commands).find_map(|c| c["continuationCommand"]["token"].as_str()).map(str::to_owned)
+    })
 }
 
 pub async fn saved_playlists(api: &Api) -> anyhow::Result<Vec<Card>> {
@@ -4563,6 +4568,22 @@ mod tests {
         assert_eq!(p.artists[0].id.as_deref(), Some("UC0"));
         assert_eq!(p.tracks.len(), 1);
         assert_eq!(token.as_deref(), Some("NEXT"));
+    }
+
+    /// How a playlist sorted by votes names its next page to someone who can vote.
+    #[test]
+    fn a_next_page_token_among_other_commands() {
+        let song: Value = serde_json::from_str(PLAYLIST_ROW).unwrap();
+        let more = |commands: Value| json!({"continuationItemRenderer": {"continuationEndpoint": {"commandExecutorCommand": {"commands": commands}}}});
+        let next = json!({"continuationCommand": {"token": "NEXT", "request": "CONTINUATION_REQUEST_TYPE_BROWSE"}});
+        let votes = json!({"playlistVotingRefreshPopupCommand": {}});
+
+        for commands in [json!([votes, next]), json!([next, votes])] {
+            let (tracks, _, token) = list_page(&[song.clone(), more(commands)]);
+            assert_eq!(tracks.len(), 1);
+            assert_eq!(token.as_deref(), Some("NEXT"));
+        }
+        assert_eq!(list_page(&[song, more(json!([votes]))]).2, None);
     }
 
     fn release_grid_card(id: &str) -> Value {

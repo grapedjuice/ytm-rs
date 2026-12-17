@@ -58,7 +58,7 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
 ## Features
 
 **Listening**
-- **Your music feed:** Listen again, Quick picks, your mixes (My Supermix, Discover Mix and more) and mood filters, refreshed each time you open a page.
+- **Your music feed:** Listen again, Quick picks, your mixes (My Supermix, Discover Mix and more) and mood filters, refreshed with the refresh button or F5.
 - **Explore and search:** new releases, charts, and search across songs, albums, artists and playlists.
 - **Your library:** liked songs, saved albums and playlists, history and uploads. Upload your own songs from the Uploads tab or by dropping files on the window. Edit your own playlists, with a picture of your own as the cover. Turn on podcasts to see shows and episodes too.
 - **Song lists:** drag songs to reorder the queue and your own playlists, or drop them on a playlist in the sidebar to add them. A find box narrows any list to the songs that match.
@@ -108,8 +108,6 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
 ## Installation
 
 Downloads for every platform are on the [latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). Once installed, ytm-rs keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
-
-Free code signing for Windows provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the [code signing policy](CODE_SIGNING.md).
 
 Update checks use GitHub's API, which allows 60 requests an hour without a token, shared by everyone on your IP address. Behind a busy VPN, proxy or shared network, that can run out. If Settings says GitHub is limiting update checks, create a [personal access token](https://github.com/settings/personal-access-tokens/new) (it needs no permissions; public repositories only) and set it as the `YTM_GITHUB_TOKEN` environment variable. ytm-rs sends it only to `api.github.com`.
 
@@ -289,49 +287,8 @@ ytm-rs is licensed under [GPL-3.0](LICENSE).
 
 Thanks to everyone who has sent code, features and fixes to ytm-rs.
 
-<p>
-  <a href="https://github.com/grapedjuice"><img src="https://github.com/grapedjuice.png?size=96" width="48" height="48" alt="grapedjuice" title="grapedjuice" /></a>
-  <a href="https://github.com/Sukooo"><img src="https://github.com/Sukooo.png?size=96" width="48" height="48" alt="Sukooo" title="Sukooo" /></a>
-  <a href="https://github.com/Pelotrio"><img src="https://github.com/Pelotrio.png?size=96" width="48" height="48" alt="Pelotrio" title="Pelotrio" /></a>
-  <a href="https://github.com/Ninso112"><img src="https://github.com/Ninso112.png?size=96" width="48" height="48" alt="Ninso112" title="Ninso112" /></a>
-  <a href="https://github.com/vaultboee"><img src="https://github.com/vaultboee.png?size=96" width="48" height="48" alt="vaultboee" title="vaultboee" /></a>
-  <a href="https://github.com/PTKDrake"><img src="https://github.com/PTKDrake.png?size=96" width="48" height="48" alt="PTKDrake" title="PTKDrake" /></a>
-  <a href="https://github.com/jasdeep-dhillon"><img src="https://github.com/jasdeep-dhillon.png?size=96" width="48" height="48" alt="jasdeep-dhillon" title="jasdeep-dhillon" /></a>
-  <a href="https://github.com/eldezaki"><img src="https://github.com/eldezaki.png?size=96" width="48" height="48" alt="eldezaki" title="eldezaki" /></a>
-  <a href="https://github.com/DaJokni"><img src="https://github.com/DaJokni.png?size=96" width="48" height="48" alt="DaJokni" title="DaJokni" /></a>
-  <a href="https://github.com/munitkala"><img src="https://github.com/munitkala.png?size=96" width="48" height="48" alt="munitkala" title="munitkala" /></a>
-  <a href="https://github.com/akrameh"><img src="https://github.com/akrameh.png?size=96" width="48" height="48" alt="akrameh" title="akrameh" /></a>
-  <a href="https://github.com/badwatt"><img src="https://github.com/badwatt.png?size=96" width="48" height="48" alt="badwatt" title="badwatt" /></a>
-  <a href="https://github.com/faruktinaz"><img src="https://github.com/faruktinaz.png?size=96" width="48" height="48" alt="faruktinaz" title="faruktinaz" /></a>
-  <a href="https://github.com/JoaoMarcosSampaio"><img src="https://github.com/JoaoMarcosSampaio.png?size=96" width="48" height="48" alt="JoaoMarcosSampaio" title="JoaoMarcosSampaio" /></a>
-  <a href="https://github.com/LoserDenji"><img src="https://github.com/LoserDenji.png?size=96" width="48" height="48" alt="LoserDenji" title="LoserDenji" /></a>
-  <a href="https://github.com/mkasjanowicz"><img src="https://github.com/mkasjanowicz.png?size=96" width="48" height="48" alt="mkasjanowicz" title="mkasjanowicz" /></a>
-  <a href="https://github.com/vshlapakov"><img src="https://github.com/vshlapakov.png?size=96" width="48" height="48" alt="vshlapakov" title="vshlapakov" /></a>
-  <a href="https://github.com/vipu18"><img src="https://github.com/vipu18.png?size=96" width="48" height="48" alt="vipu18" title="vipu18" /></a>
-  <a href="https://github.com/kevdevrev"><img src="https://github.com/kevdevrev.png?size=96" width="48" height="48" alt="kevdevrev" title="kevdevrev" /></a>
-  <a href="https://github.com/Azilone"><img src="https://github.com/Azilone.png?size=96" width="48" height="48" alt="Azilone" title="Azilone" /></a>
-  <a href="https://github.com/almarzn"><img src="https://github.com/almarzn.png?size=96" width="48" height="48" alt="almarzn" title="almarzn" /></a>
-  <a href="https://github.com/Genesfi"><img src="https://github.com/Genesfi.png?size=96" width="48" height="48" alt="Genesfi" title="Genesfi" /></a>
-  <a href="https://github.com/niyoko"><img src="https://github.com/niyoko.png?size=96" width="48" height="48" alt="niyoko" title="niyoko" /></a>
-  <a href="https://github.com/PaoloLucas"><img src="https://github.com/PaoloLucas.png?size=96" width="48" height="48" alt="PaoloLucas" title="PaoloLucas" /></a>
-  <a href="https://github.com/nxfu"><img src="https://github.com/nxfu.png?size=96" width="48" height="48" alt="nxfu" title="nxfu" /></a>
-  <a href="https://github.com/pragyancreates"><img src="https://github.com/pragyancreates.png?size=96" width="48" height="48" alt="pragyancreates" title="pragyancreates" /></a>
-  <a href="https://github.com/cwrau"><img src="https://github.com/cwrau.png?size=96" width="48" height="48" alt="cwrau" title="cwrau" /></a>
-  <a href="https://github.com/Caffa"><img src="https://github.com/Caffa.png?size=96" width="48" height="48" alt="Caffa" title="Caffa" /></a>
-  <a href="https://github.com/IQDevloper"><img src="https://github.com/IQDevloper.png?size=96" width="48" height="48" alt="IQDevloper" title="IQDevloper" /></a>
-  <a href="https://github.com/BouwerDev"><img src="https://github.com/BouwerDev.png?size=96" width="48" height="48" alt="BouwerDev" title="BouwerDev" /></a>
-  <a href="https://github.com/keiko233"><img src="https://github.com/keiko233.png?size=96" width="48" height="48" alt="keiko233" title="keiko233" /></a>
-  <a href="https://github.com/alfa-reza"><img src="https://github.com/alfa-reza.png?size=96" width="48" height="48" alt="alfa-reza" title="alfa-reza" /></a>
-  <a href="https://github.com/Juanpalai"><img src="https://github.com/Juanpalai.png?size=96" width="48" height="48" alt="Juanpalai" title="Juanpalai" /></a>
-  <a href="https://github.com/smolpupperino"><img src="https://github.com/smolpupperino.png?size=96" width="48" height="48" alt="smolpupperino" title="smolpupperino" /></a>
-  <a href="https://github.com/Martoxdlol"><img src="https://github.com/Martoxdlol.png?size=96" width="48" height="48" alt="Martoxdlol" title="Martoxdlol" /></a>
-  <a href="https://github.com/lacioris"><img src="https://github.com/lacioris.png?size=96" width="48" height="48" alt="lacioris" title="lacioris" /></a>
-  <a href="https://github.com/weizhuangzhe0817"><img src="https://github.com/weizhuangzhe0817.png?size=96" width="48" height="48" alt="weizhuangzhe0817" title="weizhuangzhe0817" /></a>
-  <a href="https://github.com/JTZ-2002"><img src="https://github.com/JTZ-2002.png?size=96" width="48" height="48" alt="JTZ-2002" title="JTZ-2002" /></a>
-  <a href="https://github.com/anwarulislam"><img src="https://github.com/anwarulislam.png?size=96" width="48" height="48" alt="anwarulislam" title="anwarulislam" /></a>
-  <a href="https://github.com/NamekujiLSDs"><img src="https://github.com/NamekujiLSDs.png?size=96" width="48" height="48" alt="NamekujiLSDs" title="NamekujiLSDs" /></a>
-  <a href="https://github.com/cramangako"><img src="https://github.com/cramangako.png?size=96" width="48" height="48" alt="cramangako" title="cramangako" /></a>
-  <a href="https://github.com/Adiker"><img src="https://github.com/Adiker.png?size=96" width="48" height="48" alt="Adiker" title="Adiker" /></a>
-</p>
+<a href="https://github.com/grapedjuice/ytm-rs/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=grapedjuice/ytm-rs&columns=20&max=60" alt="Contributors" />
+</a>
 
 See everyone on the [contributors page](https://github.com/grapedjuice/ytm-rs/graphs/contributors).

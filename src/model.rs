@@ -287,8 +287,8 @@ pub struct Shelf {
     #[serde(default)]
     pub own: bool,
     /// The speed dial shelf (Listen again): told by its More button or its title opening
-    /// `FEmusic_listen_again`, not the title, which comes translated. Drawn in two rows
-    /// when it arrives as cards.
+    /// `FEmusic_listen_again`, or by its thumbnail being the account's own channel (`own`),
+    /// not the title, which comes translated. Drawn in two rows when it arrives as cards.
     #[serde(default)]
     pub speed_dial: bool,
     pub kind: ShelfKind,

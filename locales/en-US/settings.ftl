@@ -139,6 +139,10 @@ settings-pin-b = Pin B
 settings-pin-none = Nothing pinned
 settings-this-computer = This computer
 settings-on-your-network = On your network
+# Hovering a Sonos speaker in "Play on".
+settings-shift-click-group = Shift-click to play on it together with the Sonos speakers picked, or to take it out of them
+# Speakers playing together, as "Play on" names them: { $list } is the ones before, { $name } the next.
+settings-speakers-together = { $list } + { $name }
 settings-playing-on = Playing on { $name }
 # The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
 settings-play-on-picked = Play on: { $name }

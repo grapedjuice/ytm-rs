@@ -118,6 +118,11 @@ impl Ctl {
         }
         changed
     }
+    /// Songs drop the jobs they have and start new ones (Sing's files were damaged, or
+    /// repaired).
+    pub fn renew(&self) {
+        self.era.fetch_add(1, Ordering::Relaxed);
+    }
     fn era(&self) -> u32 {
         self.era.load(Ordering::Relaxed)
     }

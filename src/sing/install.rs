@@ -205,6 +205,7 @@ fn verify_in(dir: &Path, m: &Model) -> anyhow::Result<()> {
     // A repair download may be putting them in place.
     anyhow::ensure!(!running(), "sing: its download is going");
     let mut bad = Vec::new();
+    // Kept until the others are checked and Sing's state is up to date.
     let mut stuck = None;
     for (path, asset) in plan_for(dir, m) {
         if CHECKED.lock().unwrap().as_ref().is_some_and(|c| c.contains(&path)) {
@@ -217,7 +218,8 @@ fn verify_in(dir: &Path, m: &Model) -> anyhow::Result<()> {
             }
             // Unreadable for now (a virus scanner has it open, say): not damaged.
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(anyhow::Error::from(e).context(format!("sing: read {}", asset.file)));
+                stuck = Some(anyhow::Error::from(e).context(format!("sing: read {}", asset.file)));
+                continue;
             }
             res => log::warn!("sing: {} is damaged ({}), it has to be downloaded again", asset.file, res.map_or_else(|e| e.to_string(), |sha| format!("its SHA-256 is {sha}"))),
         }
@@ -230,11 +232,13 @@ fn verify_in(dir: &Path, m: &Model) -> anyhow::Result<()> {
         bad.push(asset.file);
     }
     if bad.is_empty() {
-        return Ok(());
+        return stuck.map_or(Ok(()), Err);
     }
     DAMAGED.store(true, Ordering::Relaxed);
     refresh();
     installed();
+    // Songs waiting on a job this ended start again once Sing is repaired.
+    super::CTL.renew();
     match stuck {
         Some(e) => Err(e),
         None => anyhow::bail!("sing: damaged: {}", bad.join(", ")),
@@ -285,7 +289,10 @@ pub async fn run(http: reqwest::Client) {
     installed();
     match res {
         Ok(()) => {
-            DAMAGED.store(false, Ordering::Relaxed);
+            // A repair: songs whose job ended on the damage start a new one.
+            if DAMAGED.swap(false, Ordering::Relaxed) {
+                super::CTL.renew();
+            }
             log::info!("sing: installed");
         }
         Err(_) if CANCEL.load(Ordering::Relaxed) => log::info!("sing: install cancelled"),

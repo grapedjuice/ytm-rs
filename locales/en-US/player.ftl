@@ -94,7 +94,7 @@ player-reset-lyrics = Reset to automatic lyrics
 # Sing: turns the singer down so you can sing along
 sing = Sing
 sing-tip = Sing along: turn the singer down
-sing-unavailable = Sing isn't available for podcasts and live streams
+sing-unavailable = Sing isn't available for podcasts, live streams, or tracks without a known length
 sing-intro = Sing turns the singer down so you can sing along, to any song.
 sing-download = It needs a one-time download of { $size }.
 sing-local = It runs on this computer: nothing is sent anywhere.

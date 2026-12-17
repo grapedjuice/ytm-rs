@@ -2795,6 +2795,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Playback => {
             settings_playback(app, ui);
             settings_tempo(app, ui);
+            settings_sources(app, ui);
         }
         SettingsTab::Sound => settings_sound(app, ui),
         SettingsTab::Equalizer => settings_equalizer(app, ui),
@@ -3133,6 +3134,185 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
         });
     });
+}
+
+/// A change to the list of the user's own audio sources, made on one of its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceChange {
+    Switch(usize, bool),
+    Swap(usize, usize),
+    Remove(usize),
+}
+
+impl SourceChange {
+    fn apply(self, list: &mut Vec<crate::sources::UserSource>) {
+        match self {
+            Self::Switch(i, on) => list[i].enabled = on,
+            Self::Swap(a, b) => list.swap(a, b),
+            Self::Remove(i) => drop(list.remove(i)),
+        }
+    }
+}
+
+/// Why an address can't be a source, in the app's language.
+fn source_error(e: crate::sources::AddError) -> &'static str {
+    use crate::sources::AddError::*;
+    match e {
+        BadAddress => tr!("settings-source-bad-address"),
+        Insecure => tr!("settings-source-insecure"),
+        Unreachable => tr!("settings-source-unreachable"),
+        NotAddOn => tr!("settings-source-not-a-source"),
+        NoSearch => tr!("settings-source-no-search"),
+        Declined => tr!("settings-source-declined"),
+    }
+}
+
+/// The user's sources, a row each in the order they're asked: its name and the host
+/// it's on (never the rest of its address, which can hold a token), with its switch and
+/// the buttons that move and remove it.
+fn source_rows(ui: &mut Ui, list: &[crate::sources::UserSource]) -> Option<SourceChange> {
+    let mut change = None;
+    for (i, s) in list.iter().enumerate() {
+        setting_row_wide(ui, &s.name, Some(&s.host()), 260.0, |ui| {
+            let mut on = s.enabled;
+            if toggle(ui, &mut on, &s.name).changed() {
+                change = Some(SourceChange::Switch(i, on));
+            }
+            if pill(ui, tr!("ui-remove"), None, false).clicked() {
+                change = Some(SourceChange::Remove(i));
+            }
+            if ui.add_enabled(i + 1 < list.len(), egui::Button::new("↓").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-lower")).clicked() {
+                change = Some(SourceChange::Swap(i, i + 1));
+            }
+            if ui.add_enabled(i > 0, egui::Button::new("↑").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-higher")).clicked() {
+                change = Some(SourceChange::Swap(i, i - 1));
+            }
+        });
+        divider(ui);
+    }
+    change
+}
+
+/// Save the user's sources as changed, and say so if they couldn't be. The playing song
+/// goes on as it is; the next one, fetched ahead by the old list, is fetched again.
+fn save_sources(app: &mut App, list: &[crate::sources::UserSource]) -> bool {
+    match crate::sources::save(app.backend.data_dir(), list) {
+        Ok(()) => {
+            app.clear_staged();
+            app.backend.sources_changed();
+            app.prefetch_next();
+            true
+        }
+        Err(e) => {
+            app.source_note = Some((false, tr!("settings-source-save-failed", error = format!("{e:#}"))));
+            false
+        }
+    }
+}
+
+/// Whether an address that checked out is asked about before it's kept: every one is,
+/// the first and each after it, unless it's in the list already (which is said instead).
+fn asks_before_adding(list: &[crate::sources::UserSource], source: &crate::sources::UserSource) -> bool {
+    !list.iter().any(|s| s.url == source.url)
+}
+
+/// Add a source whose address checked out (`sources::check`) to the end of the list,
+/// unless it's there already.
+pub(super) fn add_source(app: &mut App, source: crate::sources::UserSource) {
+    let mut list = crate::sources::current().to_vec();
+    if list.iter().any(|s| s.url == source.url) {
+        app.source_note = Some((false, tr!("settings-source-already-added").to_owned()));
+        return;
+    }
+    let added = tr!("settings-source-added", name = source.name.as_str(), host = source.host());
+    list.push(source);
+    if save_sources(app, &list) {
+        app.source_url.clear();
+        app.source_note = Some((true, added));
+    }
+}
+
+/// Settings › Playback › Sources: audio sources of the user's own, asked for a song
+/// before YouTube Music is. The app comes with none.
+fn settings_sources(app: &mut App, ui: &mut Ui) {
+    // An address whose check came back: each source is asked about before it's kept.
+    // Not while another dialog is open, which the question would take the place of; it
+    // waits for that one to close.
+    let checked = if app.dialog.is_some() { None } else { app.source_check.lock().unwrap().take_if(|c| c.is_some()).flatten() };
+    match checked {
+        Some(Ok(source)) if asks_before_adding(&crate::sources::current(), &source) => app.dialog = Some(super::Dialog::ConfirmSource(source)),
+        // In the list already, which it says.
+        Some(Ok(source)) => add_source(app, source),
+        Some(Err(e)) => app.source_note = Some((false, source_error(e).to_owned())),
+        None => {}
+    }
+    let list = crate::sources::current();
+    let (mut change, mut add) = (None, false);
+    settings_section(ui, tr!("settings-sources"), None, None, |ui| {
+        let note = if list.is_empty() { tr!("settings-sources-empty") } else { tr!("settings-sources-note") };
+        if filter_show(ui, note) {
+            ui.add_space(12.0);
+            widgets::note(ui, note, theme::regular(12.5), theme::text_dim());
+            ui.add_space(12.0);
+            divider(ui);
+        }
+        change = source_rows(ui, &list);
+        if !list.is_empty() {
+            setting_row(ui, tr!("settings-sources-downloads"), Some(tr!("settings-sources-downloads-desc")), |ui| {
+                let mut on = crate::sources::downloads();
+                if toggle(ui, &mut on, tr!("settings-sources-downloads")).changed() {
+                    crate::sources::set_downloads(on);
+                }
+            });
+            divider(ui);
+        }
+        // Shown with the rest in a search for it.
+        if !filter_hit(&format!("{} {note}", tr!("settings-source-address"))) {
+            return;
+        }
+        ui.add_space(12.0);
+        let checking = matches!(*app.source_check.lock().unwrap(), Some(None));
+        // Not before the saved list is read: there'd be nothing to add it to.
+        let ready = !checking && crate::sources::loaded() && !app.source_url.trim().is_empty();
+        let field = super::text_field(ui, tr!("settings-source-address"), &mut app.source_url, false, "https://");
+        add = ready && field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if checking {
+                widgets::loader(ui);
+                ui.add_space(8.0);
+                widgets::note(ui, tr!("settings-checking"), theme::regular(12.5), theme::text_dim());
+            } else {
+                add |= pill(ui, tr!("settings-source-add"), None, ready).clicked() && ready;
+                ui.add_space(8.0);
+                let note = if cfg!(windows) { tr!("settings-source-kept-note") } else { tr!("settings-source-kept-note-system") };
+                widgets::note(ui, note, theme::regular(12.5), theme::text_dim());
+            }
+        });
+        if let Some((ok, text)) = &app.source_note {
+            ui.add_space(8.0);
+            ui.label(RichText::new(text).font(theme::regular(12.5)).color(if *ok { theme::text_dim() } else { theme::RED }));
+        }
+        ui.add_space(12.0);
+    });
+    if let Some(change) = change {
+        let mut changed = list.to_vec();
+        change.apply(&mut changed);
+        if save_sources(app, &changed) {
+            app.source_note = None;
+        }
+    }
+    if add {
+        // Asked off this thread: the page stays as it is until the answer comes.
+        let (slot, b, pasted) = (app.source_check.clone(), app.backend.clone(), app.source_url.trim().to_owned());
+        app.source_note = None;
+        *slot.lock().unwrap() = Some(None);
+        app.backend.spawn(async move {
+            let checked = crate::sources::check(&pasted).await;
+            *slot.lock().unwrap() = Some(Some(checked));
+            b.wake();
+        });
+    }
 }
 
 /// Settings › Content & ratings: what's shown, and what a like or dislike does.
@@ -6551,5 +6731,98 @@ mod pinned_device_tests {
         assert_eq!(ids(Some(&(Destination::Local(Some("b".into())), "USB Headset".into()))), ["a", "c"]);
         // A pin on something that isn't a listed card hides nothing.
         assert_eq!(ids(Some(&(Destination::Local(None), String::new()))), ["a", "b", "c"]);
+    }
+}
+
+#[cfg(test)]
+mod source_settings_tests {
+    use super::*;
+    use crate::sources::{AddError, UserSource};
+
+    fn source(url: &str, name: &str) -> UserSource {
+        UserSource { url: url.to_owned(), name: name.to_owned(), id: name.to_lowercase(), enabled: true, allow_downloads: true }
+    }
+
+    /// All the text drawn for the rows of `list`, in a search for `q`.
+    fn rows_drawn(list: &[UserSource], q: &str) -> String {
+        fn text(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(all) => all.iter().for_each(|s| text(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        let mut output = ctx.run_ui(raw, |ui| {
+            FILTER.set(SettingsFilter { words: q.to_lowercase().split_whitespace().map(str::to_owned).collect(), ..Default::default() });
+            settings_section(ui, "Sources", None, None, |ui| assert_eq!(source_rows(ui, list), None));
+            FILTER.take();
+        });
+        output.textures_delta.clear();
+        let mut out = String::new();
+        output.shapes.iter().for_each(|s| text(&s.shape, &mut out));
+        out
+    }
+
+    #[test]
+    fn a_row_shows_a_source_s_name_and_host_and_never_its_address() {
+        let list = [source("https://user:hunter2@example.com/t0ken/abc?key=s3cret", "My server"), source("http://127.0.0.1:8080/priv4te", "Other one")];
+        let drawn = rows_drawn(&list, "");
+        for shown in ["My server", "example.com", "Other one", "127.0.0.1"] {
+            assert!(drawn.contains(shown), "{shown} isn't in {drawn:?}");
+        }
+        for secret in ["t0ken", "abc", "s3cret", "hunter2", "priv4te", "8080", "https://", "http://"] {
+            assert!(!drawn.contains(secret), "{secret} is in {drawn:?}");
+        }
+        // A search finds a source by its name or its host, and leaves the others out.
+        let drawn = rows_drawn(&list, "example.com");
+        assert!(drawn.contains("My server") && !drawn.contains("Other one"), "{drawn:?}");
+        let drawn = rows_drawn(&list, "other");
+        assert!(drawn.contains("127.0.0.1") && !drawn.contains("My server"), "{drawn:?}");
+        // With none, there are no rows.
+        assert!(!rows_drawn(&[], "").contains("example.com"));
+    }
+
+    #[test]
+    fn a_change_is_made_to_the_row_it_was_asked_of() {
+        let list = || vec![source("https://example.com/a", "A"), source("https://example.com/b", "B"), source("https://example.com/c", "C")];
+        let after = |change: SourceChange| {
+            let mut list = list();
+            change.apply(&mut list);
+            list.iter().map(|s| format!("{}{}", s.name, if s.enabled { "" } else { " off" })).collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(after(SourceChange::Switch(1, false)), "A, B off, C");
+        assert_eq!(after(SourceChange::Swap(0, 1)), "B, A, C");
+        assert_eq!(after(SourceChange::Swap(2, 1)), "A, C, B");
+        assert_eq!(after(SourceChange::Remove(0)), "B, C");
+    }
+
+    #[test]
+    fn every_source_is_asked_about_before_it_is_added() {
+        let (first, second) = (source("https://example.com/a", "A"), source("https://example.com/b", "B"));
+        assert!(asks_before_adding(&[], &first));
+        // Not only the first.
+        assert!(asks_before_adding(std::slice::from_ref(&first), &second));
+        assert!(asks_before_adding(&[first.clone(), source("https://example.com/c", "C")], &second));
+        // One that's there already isn't asked about: it isn't added.
+        assert!(!asks_before_adding(&[first.clone(), second], &first));
+        // The question says what the source gets, and whose address it sees.
+        let body = tr!("dialog-add-source-body", name = "My server", host = "example.com");
+        assert!(body.contains("My server (example.com)") && body.contains("title and artist") && body.contains("up next") && body.contains("download") && body.contains("proxy"), "{body}");
+        assert!(!body.contains("length"), "{body}");
+    }
+
+    #[test]
+    fn each_reason_an_address_cant_be_added_has_its_own_words() {
+        let all = [AddError::BadAddress, AddError::Insecure, AddError::Unreachable, AddError::NotAddOn, AddError::NoSearch, AddError::Declined].map(source_error);
+        for (i, text) in all.iter().enumerate() {
+            assert!(!text.is_empty() && !all[..i].contains(text), "{text:?}");
+            // Nothing that says where to get one.
+            assert!(!text.contains("example") && !text.contains("www"), "{text:?}");
+        }
     }
 }

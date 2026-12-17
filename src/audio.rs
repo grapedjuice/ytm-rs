@@ -252,9 +252,10 @@ impl AudioStatus {
         info.as_ref().filter(|(g, _)| *g == generation).map(|(_, i)| i.clone())
     }
 
-    /// `generation` starts playing from `shared`, decoded at `rate` Hz.
+    /// `generation` starts playing from `shared`, decoded at `rate` Hz. A file that turned
+    /// out, once opened, not to be what it was taken for (`Shared::seen`) is what it is.
     fn publish_info(&self, generation: u64, shared: &Shared, rate: u32) {
-        let info = shared.info().map(|i| crate::quality::StreamInfo { sample_rate: Some(rate).filter(|&r| r > 0), ..i.clone() });
+        let info = shared.info().map(|i| crate::quality::StreamInfo { codec: shared.seen().unwrap_or(i.codec), sample_rate: Some(rate).filter(|&r| r > 0), ..i.clone() });
         *self.stream_info.lock().unwrap() = info.map(|i| (generation, i));
     }
 
@@ -2210,8 +2211,8 @@ fn run(
                     cast.track_ready();
                 }
                 // 0 means the stream didn't say; keep the length the UI already knows.
-                if s.duration_ms > 0 {
-                    status.duration_ms.store(s.duration_ms, Ordering::Relaxed);
+                if s.length_ms() > 0 {
+                    status.duration_ms.store(s.length_ms(), Ordering::Relaxed);
                 }
                 length = status.duration();
                 quiet_from = None;
@@ -2226,7 +2227,7 @@ fn run(
                 // A new slot: a seek still being built for the last song keeps the old one.
                 prepared_seek = start_prepared_seek(&s, seekable);
                 ending_sent = false;
-                status.stream_ms.store(s.duration_ms, Ordering::Relaxed);
+                status.stream_ms.store(s.length_ms(), Ordering::Relaxed);
                 status.publish_info(generation, &s, rate);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
@@ -2296,11 +2297,11 @@ fn run(
                 tail = None;
                 ending_sent = false;
                 prepare_sent = false;
-                let dur_ms = if q.shared.duration_ms > 0 { q.shared.duration_ms } else { q.fallback_duration_ms };
+                let dur_ms = if q.shared.length_ms() > 0 { q.shared.length_ms() } else { q.fallback_duration_ms };
                 status.duration_ms.store(dur_ms, Ordering::Relaxed);
                 length = status.duration();
                 show_norm(&status, Some(&q.shared));
-                status.stream_ms.store(q.shared.duration_ms, Ordering::Relaxed);
+                status.stream_ms.store(q.shared.length_ms(), Ordering::Relaxed);
                 status.publish_info(q.generation, &q.shared, q.rate);
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
@@ -2573,9 +2574,10 @@ fn run(
                 }
                 // A seekable decoder already indexed the (fully downloaded) file. Without a
                 // device to take the seek, a new decoder (below) instead. Likewise for a
-                // podcast feed's file not all in memory: its seek reads at the new spot,
-                // which would wait on the download inside the device's callback.
-                let in_place = seekable && shared.as_ref().is_none_or(|s| !s.feed || s.is_complete());
+                // podcast feed's file, or one of the user's sources', not all in memory: its
+                // seek reads at the new spot, which would wait on the download inside the
+                // device's callback.
+                let in_place = seekable && shared.as_ref().is_none_or(|s| !(s.feed || s.own) || s.is_complete());
                 if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
                     position_start = pos;
@@ -3323,6 +3325,15 @@ mod tests {
         status.publish_info(4, &Shared::new(1, 0, None, false, false), 48_000);
         assert_eq!(status.stream_info(3), None);
         assert_eq!(status.stream_info(4), None);
+        // A podcast's file called .mp3 that its decoder found to be FLAC: shown as what it is.
+        let data = include_bytes!("testdata/ramp-16-44.flac");
+        let episode = Shared::feed(data.len() as u64, 600, false);
+        episode.set_info(StreamInfo::new(Codec::Mp3, None, Some(128), Origin::Podcast));
+        episode.put_for_test(0, bytes::Bytes::from_static(data));
+        crate::stream::decoder(episode.clone(), false).unwrap();
+        status.publish_info(5, &episode, 44_100);
+        let shown = status.stream_info(5).unwrap();
+        assert_eq!((shown.codec, shown.sample_rate, shown.origin), (Codec::Flac, Some(44_100), Origin::Podcast));
     }
 
     #[test]

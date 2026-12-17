@@ -47,6 +47,23 @@ fn as_song_version(play_songs: bool, setting: bool, choice: Option<bool>, music_
     has_song_version(play_songs, music_video, jam) && !video_on(setting, choice)
 }
 
+/// `t` as the user's own audio sources are asked for it (`sources::song`). Not in a jam,
+/// host's or guest's: everyone there hears the same recording, which is YouTube's.
+fn asked_of_sources(t: &Track, jam: bool) -> Option<crate::sources::Song> {
+    if jam { None } else { crate::sources::song(t) }
+}
+
+/// Whether a jam's host opens what plays again from YouTube: a source's file, or a
+/// play still opening, which says where it's from only once it plays.
+fn reopens_for_jam(buffering: bool, info: Option<&crate::quality::StreamInfo>) -> bool {
+    buffering || from_source(info)
+}
+
+/// Whether what plays is a file of one of the user's sources.
+fn from_source(info: Option<&crate::quality::StreamInfo>) -> bool {
+    info.is_some_and(|i| matches!(i.origin, crate::quality::Origin::Source { .. }))
+}
+
 /// Whether Now playing shows the Song/Video switch: a music video keeps its own; a song
 /// gets one while its music video plays or is known, or when this play chose a side;
 /// songs-only leaves a song without one unless that happened.
@@ -208,6 +225,31 @@ impl App {
     /// music video, or the song a music video stands in for.
     pub(super) fn heard_song(&self) -> Option<&Track> {
         self.playing_as().filter(|t| !t.has_video()).or(self.current())
+    }
+
+    /// A jam starts here or is joined: everyone in it hears YouTube's recording, so none
+    /// of the user's sources is played from (`asked_of_sources`). What was fetched or
+    /// staged ahead from one goes, and the playing song, if it's a source's file, opens
+    /// again from YouTube where it is. (After `play_listed_upload`, which may have opened
+    /// it again already: then what plays isn't a source's.) Only for the host: a guest's
+    /// song gives way to the room's once it's heard from, and opened again here it could
+    /// start after the room said to stop.
+    pub(super) fn off_sources_for_jam(&mut self) {
+        self.clear_staged();
+        self.backend.sources_changed();
+        if !self.jam.is_host() {
+            return;
+        }
+        self.prefetch_next();
+        if !reopens_for_jam(self.buffering, self.audio.status.stream_info(self.generation).as_ref()) {
+            return;
+        }
+        let at = self.current_at();
+        if self.playing() || self.buffering {
+            self.play_current_at(at, false);
+        } else {
+            self.resume_at = Some(at);
+        }
     }
 
     /// Play the current track as itself again, from where its stand-in is now: a music
@@ -783,7 +825,7 @@ impl App {
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of_current(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.song_lookup = song_of.is_some().then_some(self.generation);
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(from);
@@ -999,7 +1041,8 @@ impl App {
         let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
         self.audio.status.staged_gen.store(generation, Ordering::Release);
         self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None });
-        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms });
+        let ask = asked_of_sources(&track, self.jam.active());
+        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms, ask });
     }
 
     /// Drop any staged gapless next track (when the queue, repeat/shuffle, or settings change).
@@ -1294,7 +1337,7 @@ impl App {
         if let Some(t) = self.queue.upcoming()
             && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
         {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
+            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t), ask: asked_of_sources(t, self.jam.active()) });
         }
     }
 
@@ -1439,8 +1482,34 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, reopens_for_jam, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    #[test]
+    fn sources_arent_asked_in_a_jam() {
+        let song = Track { id: "v".into(), title: "Blue Monday".into(), artists: vec![crate::model::Link { name: "New Order".into(), id: None }], duration: Some(447), ..Default::default() };
+        assert_eq!(asked_of_sources(&song, false), crate::sources::song(&song));
+        assert!(asked_of_sources(&song, false).is_some());
+        // Host or guest: everyone hears the same recording.
+        assert_eq!(asked_of_sources(&song, true), None);
+        // What they're never asked for stays so.
+        assert_eq!(asked_of_sources(&Track { video: true, ..song }, false), None);
+    }
+
+    /// Joining or starting a jam opens the playing song again from YouTube only when
+    /// it's a source's file (`off_sources_for_jam`).
+    #[test]
+    fn a_jam_reopens_only_a_sources_file() {
+        use crate::quality::{Codec, Origin, StreamInfo};
+        let info = |origin| StreamInfo { codec: Codec::Flac, itag: None, kbps: None, bit_depth: Some(16), sample_rate: Some(44_100), origin };
+        assert!(from_source(Some(&info(Origin::Source { name: "My server".into() }))));
+        assert!(!from_source(Some(&info(Origin::Stream))));
+        assert!(!from_source(Some(&info(Origin::Downloaded { ext: "flac".into() }))));
+        assert!(!from_source(None), "nothing playing, or a play not started yet");
+        // A play still opening may be a source's, and isn't let through to the room.
+        assert!(reopens_for_jam(true, None) && reopens_for_jam(false, Some(&info(Origin::Source { name: "My server".into() }))));
+        assert!(!reopens_for_jam(false, Some(&info(Origin::Stream))) && !reopens_for_jam(false, None));
+    }
 
     #[test]
     fn stream_details_hide_on_cast_airplay_and_for_a_jam_guest() {

@@ -1,7 +1,9 @@
 //! Songs saved to disk: the audio as YouTube serves it, at the best quality the account
 //! gets, tagged with title, artists, album and cover, in the downloads folder. AAC in an
 //! .m4a, Opus in an .opus (Ogg), or converted to an .mp3 (`mp3.rs`), as the setting says.
-//! A downloaded song plays from its file, so it works offline.
+//! A downloaded song plays from its file, so it works offline. Where the listener has
+//! asked for it, a song comes from one of their own sources instead, and is saved as
+//! the file it gave (`save_original`): .flac, .wav, .m4a, .mp3, .opus or .oga.
 //!
 //! `downloads.json` in the data dir maps video ids to their files; a file that was
 //! moved or deleted just stops counting as downloaded. A downloaded song's lyrics are
@@ -845,7 +847,8 @@ fn from_tags(id: &str, path: &Path) -> Track {
     }
 }
 
-/// What a downloaded file's tags say, .m4a, .opus or .mp3.
+/// What a downloaded file's tags say, .m4a, .opus or .mp3 (or .flac or .wav, saved from
+/// one of the user's sources).
 #[derive(Default, Debug, PartialEq)]
 struct FileTags {
     title: Option<String>,
@@ -884,6 +887,9 @@ enum Container {
     /// Opus in Ogg.
     Opus,
     Mp3,
+    /// A file of one of the user's sources, saved as it came.
+    Flac,
+    Wav,
 }
 
 impl Container {
@@ -893,6 +899,8 @@ impl Container {
             "m4a" => Some(Self::M4a),
             "opus" => Some(Self::Opus),
             "mp3" => Some(Self::Mp3),
+            "flac" => Some(Self::Flac),
+            "wav" => Some(Self::Wav),
             _ => None,
         }
     }
@@ -903,7 +911,12 @@ impl Container {
         if audio.get(4..8) == Some(b"ftyp") {
             Some(Self::M4a)
         } else if audio.starts_with(b"OggS") {
-            Some(Self::Opus)
+            // An Ogg holding something else (FLAC) isn't tagged as an .opus is.
+            crate::stream::opus_container(audio).then_some(Self::Opus)
+        } else if audio.starts_with(b"fLaC") {
+            Some(Self::Flac)
+        } else if audio.starts_with(b"RIFF") && audio.get(8..12) == Some(b"WAVE") {
+            Some(Self::Wav)
         } else if crate::mp3::is_mp3(audio) {
             Some(Self::Mp3)
         } else {
@@ -916,14 +929,32 @@ impl Container {
             Self::M4a => "m4a",
             Self::Opus => "opus",
             Self::Mp3 => "mp3",
+            Self::Flac => "flac",
+            Self::Wav => "wav",
         }
     }
 }
 
 fn read_tags(path: &Path) -> anyhow::Result<FileTags> {
     let container = Container::of_path(path);
-    if container == Some(Container::Mp3) {
-        let tag = mp3_tags(path)?;
+    if container == Some(Container::Flac) {
+        let flac = Flac::read(path)?;
+        let tag = flac.comments();
+        let text = |key| tag.get(key).map(str::to_owned);
+        let pictures = || flac.blocks.iter().filter(|(kind, _)| *kind == Flac::PICTURE).filter_map(|(_, block)| flac_picture_of(block));
+        let front = pictures().find(|(kind, _, _)| *kind == 3).or_else(|| pictures().next());
+        return Ok(FileTags {
+            title: text(TITLE),
+            artists: tag.all(ARTIST).map(str::to_owned).collect(),
+            album: text(ALBUM),
+            track_nr: tag.get(TRACK_NUMBER).and_then(|n| n.split('/').next()?.trim().parse().ok()),
+            explicit: tag.get(ADVISORY) == Some("1"),
+            cover: front.map(|(_, _, data)| data.to_vec()),
+            lyrics: text(LYRICS),
+        });
+    }
+    if matches!(container, Some(Container::Mp3 | Container::Wav)) {
+        let tag = if container == Some(Container::Wav) { wav_tags(path)? } else { mp3_tags(path)? };
         let text = |id: &'static str| tag.get_text(&id3_id(id)).map(str::to_owned);
         let pictures = || tag.iter().filter_map(|f| match f {
             lofty::id3::v2::Frame::Picture(p) => Some(&p.picture),
@@ -1215,7 +1246,7 @@ fn tag_key(source: Option<Provider>) -> String {
 /// file that has none; None when the tag couldn't be written.
 fn tag_lyrics_locked(audio: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<Option<Provider>> {
     let source = chosen(video_id, set);
-    // Only .m4a, .opus and .mp3 files are tagged (title, cover and all).
+    // Only .m4a, .opus, .mp3, .flac and .wav files are tagged (title, cover and all).
     let Some(container) = Container::of_path(audio) else { return Some(source) };
     let want = {
         let c = CHOICE.read().unwrap();
@@ -1231,15 +1262,28 @@ fn tag_lyrics_locked(audio: &Path, video_id: &str, set: &LyricsSet, chosen: impl
     }
 }
 
-/// Set an .m4a, .opus or .mp3 file's lyrics tag to `want` (none: no tag), when it holds
+/// Set an .m4a, .opus, .mp3, .flac or .wav file's lyrics tag to `want` (none: no tag), when it holds
 /// something else. Written to a copy that then takes the file's place, as a download
 /// is: a write cut short (the app quit, the disk full) leaves the song as it was.
 fn write_lyrics(audio: &Path, container: Container, want: Option<&str>) -> anyhow::Result<()> {
     let part = audio.with_extension(format!("{}.lyrics.part", container.ext()));
     let written = (|| -> anyhow::Result<()> {
-        if container == Container::Mp3 {
+        if container == Container::Flac {
+            let mut flac = Flac::read(audio)?;
+            let mut tag = flac.comments();
+            if tag.get(LYRICS) == want && tag.all(LYRICS).count() <= 1 {
+                return Ok(());
+            }
+            tag.remove(LYRICS);
+            if let Some(w) = want {
+                tag.items.push((LYRICS.to_owned(), w.to_owned()));
+            }
+            flac.set_comments(&tag);
+            flac.write(audio, &part)?;
+        } else if matches!(container, Container::Mp3 | Container::Wav) {
             use lofty::prelude::*;
-            let mut tag = mp3_tags(audio)?;
+            let wav = container == Container::Wav;
+            let mut tag = if wav { wav_tags(audio)? } else { mp3_tags(audio)? };
             let has = tag.unsync_text().next().map(|l| l.content.as_ref());
             if has == want && tag.unsync_text().count() <= 1 {
                 return Ok(());
@@ -1248,8 +1292,12 @@ fn write_lyrics(audio: &Path, container: Container, want: Option<&str>) -> anyho
             if let Some(w) = want {
                 tag.insert(id3_lyrics(w));
             }
-            std::fs::copy(audio, &part)?;
-            tag.save_to_path(&part, id3_options())?;
+            if wav {
+                wav_write(audio, &part, &tag)?;
+            } else {
+                std::fs::copy(audio, &part)?;
+                tag.save_to_path(&part, id3_options())?;
+            }
         } else if container == Container::Opus {
             use lofty::prelude::*;
             let mut tag = opus_tags(audio)?;
@@ -1310,23 +1358,9 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.
 /// Returns the file. `stands_for`: the music video `t` is the song version of.
 pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
-    // One save at a time: two songs of the same name would otherwise both find it free,
-    // and two lists of the same name the same folder.
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    // A copy: the disk work below doesn't hold up the rest of the app.
-    let (mine, dirs, root) = {
-        let st = STATE.read().unwrap();
-        (st.index.get(&t.id).map(|e| (e.path.clone(), e.list.clone())), folders(&st.index), st.folder.clone())
-    };
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     // Saved again, a song of a list's folder goes back in it (it stays that list's).
-    let kept = mine.as_ref().and_then(|(p, list)| Some((p.parent()?, list.as_ref()?))).filter(|(d, _)| is_list_dir(d, &root));
-    let (folder, list) = match (kept, list) {
-        (Some((dir, id)), _) => (dir.to_path_buf(), Some(id.clone())),
-        (None, Some(l)) => (list_dir(&dirs, &root, l), Some(l.id.clone())),
-        (None, None) => (root, None),
-    };
-    std::fs::create_dir_all(&folder)?;
+    let place = place_for(t, list)?;
     // Opus comes as WebM, and is saved as Ogg, which other players and tag editors take.
     let given = Container::of_bytes(audio);
     let ogg = match given {
@@ -1335,16 +1369,6 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     };
     let container = given.or(ogg.as_ref().map(|_| Container::Opus));
     let ext = container.map_or("webm", Container::ext);
-    // A file already there for this song is replaced; another song's isn't.
-    let mine = mine.map(|(p, _)| p);
-    let stem = file_stem(t);
-    let mut path = folder.join(format!("{stem}.{ext}"));
-    let mut n = 2;
-    while path.exists() && Some(&path) != mine.as_ref() {
-        path = folder.join(format!("{stem} ({n}).{ext}"));
-        n += 1;
-    }
-    let part = path.with_extension(format!("{ext}.part"));
     let audio = match ogg {
         Some(ogg) => ogg,
         None if given == Some(Container::M4a) => crate::m4a::unfragment(audio).unwrap_or_else(|| {
@@ -1359,21 +1383,66 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         }),
         None => audio.to_vec(),
     };
+    save_as(t, ext, duration_ms, loudness_db, stands_for, place, |part| {
+        std::fs::write(part, &audio)?;
+        let tagged = match container {
+            Some(Container::M4a) => tag(part, t, cover, false),
+            Some(Container::Opus) => tag_opus(part, t, cover, false),
+            Some(Container::Mp3) => tag_mp3(part, t, cover),
+            // Only a source's file is one of these, and that's saved by `save_original`.
+            Some(Container::Flac | Container::Wav) | None => Ok(()),
+        };
+        if let Err(e) = tagged {
+            // Untagged audio still plays; keep it, as it was before a write cut short.
+            log::warn!("couldn't tag {}: {e:#}", part.display());
+            std::fs::write(part, &audio)?;
+        }
+        Ok(())
+    })
+}
+
+/// Where a song being saved goes: the folder, the list whose folder that is, and the
+/// file it has there already.
+type Place = (PathBuf, Option<String>, Option<PathBuf>);
+
+/// Where `t` is saved (`list`'s own folder, given one), with `save`'s lock held.
+fn place_for(t: &Track, list: Option<&ListFolder>) -> anyhow::Result<Place> {
+    let (mine, dirs, root) = {
+        let st = STATE.read().unwrap();
+        (st.index.get(&t.id).map(|e| (e.path.clone(), e.list.clone())), folders(&st.index), st.folder.clone())
+    };
+    let kept = mine.as_ref().and_then(|(p, list)| Some((p.parent()?, list.as_ref()?))).filter(|(d, _)| is_list_dir(d, &root));
+    let (folder, list) = match (kept, list) {
+        (Some((dir, id)), _) => (dir.to_path_buf(), Some(id.clone())),
+        (None, Some(l)) => (list_dir(&dirs, &root, l), Some(l.id.clone())),
+        (None, None) => (root, None),
+    };
+    std::fs::create_dir_all(&folder)?;
+    Ok((folder, list, mine.map(|(p, _)| p)))
+}
+
+/// One save at a time: two songs of the same name would otherwise both find it free,
+/// and two lists of the same name the same folder.
+static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// `save`, of a file `write` writes (to the `.part` it's given, which then takes the
+/// song's name): a write that fails leaves no file and nothing in the index.
+fn save_as(t: &Track, ext: &str, duration_ms: u64, loudness_db: Option<f32>, stands_for: Option<String>, (folder, list, mine): Place, write: impl FnOnce(&Path) -> anyhow::Result<()>) -> anyhow::Result<PathBuf> {
+    // A file already there for this song is replaced; another song's isn't.
+    let stem = file_stem(t);
+    let mut path = folder.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while path.exists() && Some(&path) != mine.as_ref() {
+        path = folder.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    let part = path.with_extension(format!("{ext}.part"));
     // A retag of the file this replaces doesn't land between.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    std::fs::write(&part, &audio)?;
-    let tagged = match container {
-        Some(Container::M4a) => tag(&part, t, cover),
-        Some(Container::Opus) => tag_opus(&part, t, cover),
-        Some(Container::Mp3) => tag_mp3(&part, t, cover),
-        None => Ok(()),
-    };
-    if let Err(e) = tagged {
-        // Untagged audio still plays; keep it, as it was before a write cut short.
-        log::warn!("couldn't tag {}: {e:#}", path.display());
-        std::fs::write(&part, &audio)?;
+    if let Err(e) = write(&part).and_then(|()| Ok(std::fs::rename(&part, &path)?)) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
     }
-    std::fs::rename(&part, &path)?;
     // Still holding the write lock: a delete can't take the file away before its entry is in.
     {
         let mut st = STATE.write().unwrap();
@@ -1652,8 +1721,18 @@ pub(crate) fn safe_name(name: &str, max: usize) -> String {
     }
 }
 
-fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
+fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>, scrub: bool) -> anyhow::Result<()> {
     let mut tag = mp4ameta::Tag::read_from_path(path)?;
+    // A source's file: what it came with stays, less whatever could hold an address.
+    if scrub {
+        tag.remove_comments();
+        tag.remove_descriptions();
+        tag.remove_lyrics();
+        tag.retain_strings(|_, text| !carries_address("", text));
+        if !t.artists.is_empty() {
+            tag.remove_artists();
+        }
+    }
     tag.set_title(&t.title);
     for (i, a) in t.artists.iter().enumerate() {
         if i == 0 {
@@ -1688,10 +1767,15 @@ fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
 }
 
 /// `tag`, for an .opus file: Vorbis comments, an ARTIST each, and the cover as a picture.
-fn tag_opus(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
+fn tag_opus(path: &Path, t: &Track, cover: Option<Vec<u8>>, scrub: bool) -> anyhow::Result<()> {
     use lofty::ogg::OggPictureStorage;
     use lofty::prelude::*;
     let mut tag = opus_tags(path)?;
+    // A source's file: what it came with stays, less whatever could hold an address.
+    if scrub {
+        let kept: Vec<(String, String)> = tag.take_items().filter(|(key, value)| !carries_address(key, value) && !key.eq_ignore_ascii_case(LYRICS) && (t.artists.is_empty() || !key.eq_ignore_ascii_case(ARTIST))).collect();
+        kept.into_iter().for_each(|(key, value)| tag.push(key, value));
+    }
     tag.insert(TITLE.to_owned(), t.title.clone());
     for a in &t.artists {
         tag.push(ARTIST.to_owned(), a.name.clone());
@@ -1723,9 +1807,16 @@ fn tag_opus(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()
 
 /// `tag`, for an .mp3 file: ID3v2.3 frames, the artists in one, and the cover as a picture.
 fn tag_mp3(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
-    use lofty::id3::v2::{Frame, TextInformationFrame};
     use lofty::prelude::*;
     let mut tag = mp3_tags(path)?;
+    id3_fill(&mut tag, t, cover);
+    tag.save_to_path(path, id3_options())?;
+    Ok(())
+}
+
+/// The song's fields and cover in an ID3v2 tag, an .mp3's or a .wav's.
+fn id3_fill(tag: &mut lofty::id3::v2::Id3v2Tag, t: &Track, cover: Option<Vec<u8>>) {
+    use lofty::id3::v2::{Frame, TextInformationFrame};
     let mut text = |id: &'static str, value: String| {
         tag.insert(Frame::Text(TextInformationFrame::new(id3_id(id), lofty::TextEncoding::UTF16, value)));
     };
@@ -1753,8 +1844,488 @@ fn tag_mp3(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()>
     if let (Some(c), Some(mime)) = (cover, mime) {
         tag.insert_picture(lofty::picture::Picture::unchecked(c).pic_type(lofty::picture::PictureType::CoverFront).mime_type(mime).build());
     }
-    tag.save_to_path(path, id3_options())?;
+}
+
+/// Whether a tag a source's file came with could hold an address or a token of the
+/// source's: a comment or the like, a field that names an address, or any value with
+/// one in it. Such tags aren't kept in a saved file.
+fn carries_address(key: &str, value: &str) -> bool {
+    let (key, value) = (key.to_ascii_uppercase(), value.to_ascii_lowercase());
+    matches!(key.as_str(), "COMMENT" | "DESCRIPTION" | "CONTACT" | "LICENSE") || key.contains("URL") || key.contains("WWW") || value.contains("://") || value.contains("www.")
+}
+
+/// Vorbis comments as a FLAC file holds them, in the file's order.
+#[derive(Default, Debug, PartialEq)]
+struct Comments {
+    vendor: String,
+    items: Vec<(String, String)>,
+}
+
+impl Comments {
+    fn parse(block: &[u8]) -> Option<Self> {
+        /// The next `n` bytes of what's `left`.
+        fn take<'a>(left: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+            let (bytes, rest) = left.split_at_checked(n)?;
+            *left = rest;
+            Some(bytes)
+        }
+        fn number(left: &mut &[u8]) -> Option<usize> {
+            Some(u32::from_le_bytes(take(left, 4)?.try_into().ok()?) as usize)
+        }
+        fn text(left: &mut &[u8]) -> Option<String> {
+            let n = number(left)?;
+            Some(String::from_utf8_lossy(take(left, n)?).into_owned())
+        }
+        let mut left = block;
+        let vendor = text(&mut left)?;
+        let count = number(&mut left)?;
+        let mut items = Vec::new();
+        for _ in 0..count {
+            let item = text(&mut left)?;
+            if let Some((key, value)) = item.split_once('=') {
+                items.push((key.to_owned(), value.to_owned()));
+            }
+        }
+        Some(Self { vendor, items })
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let text = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        text(&mut out, &self.vendor);
+        out.extend_from_slice(&(self.items.len() as u32).to_le_bytes());
+        for (key, value) in &self.items {
+            text(&mut out, &format!("{key}={value}"));
+        }
+        out
+    }
+
+    fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.items.iter().filter(move |(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.items.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.items.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
+    }
+
+    fn set(&mut self, key: &str, value: &str) {
+        self.remove(key);
+        self.items.push((key.to_owned(), value.to_owned()));
+    }
+}
+
+/// A FLAC file's metadata blocks (each its kind and what it holds), and where its audio
+/// starts. The audio itself is never read into memory: `write` copies it across as it
+/// is, so a file is retagged in a few tens of kilobytes however large it is.
+struct Flac {
+    blocks: Vec<(u8, Vec<u8>)>,
+    audio_at: u64,
+    /// Where its audio ends: the end of the file, or where tags stuck on after it start.
+    audio_end: u64,
+}
+
+impl Flac {
+    const STREAMINFO: u8 = 0;
+    const SEEKTABLE: u8 = 3;
+    const COMMENTS: u8 = 4;
+    const CUESHEET: u8 = 5;
+    const PICTURE: u8 = 6;
+    /// The most metadata read: a block is 16 MB at most, and a file has a few.
+    const MOST: u64 = 64 * 1024 * 1024;
+
+    fn read(path: &Path) -> anyhow::Result<Self> {
+        use std::io::{Read, Seek};
+        let mut file = std::fs::File::open(path)?;
+        // (One may come with an ID3 tag in front of it, or more tags after it.)
+        let (starts, audio_end) = audio_span(&mut file)?;
+        file.seek(std::io::SeekFrom::Start(starts))?;
+        let mut file = std::io::BufReader::new(file);
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic)?;
+        anyhow::ensure!(&magic == b"fLaC", "not a FLAC file");
+        let (mut blocks, mut audio_at) = (Vec::new(), starts + 4);
+        loop {
+            let mut head = [0; 4];
+            file.read_exact(&mut head)?;
+            let len = u32::from_be_bytes([0, head[1], head[2], head[3]]) as usize;
+            audio_at += 4 + len as u64;
+            anyhow::ensure!(audio_at - starts <= Self::MOST && audio_at <= audio_end, "too much metadata in a FLAC file");
+            let mut block = vec![0; len];
+            file.read_exact(&mut block)?;
+            blocks.push((head[0] & 0x7f, block));
+            if head[0] & 0x80 != 0 {
+                break;
+            }
+        }
+        anyhow::ensure!(blocks.first().is_some_and(|(kind, _)| *kind == Self::STREAMINFO), "a FLAC file that doesn't start with what it is");
+        Ok(Self { blocks, audio_at, audio_end })
+    }
+
+    fn comments(&self) -> Comments {
+        self.blocks.iter().find(|(kind, _)| *kind == Self::COMMENTS).and_then(|(_, block)| Comments::parse(block)).unwrap_or_default()
+    }
+
+    fn set_comments(&mut self, comments: &Comments) {
+        self.blocks.retain(|(kind, _)| *kind != Self::COMMENTS);
+        self.blocks.push((Self::COMMENTS, comments.bytes()));
+    }
+
+    /// The file `from` (which this was read from) with these blocks, at `to`: what the
+    /// stream is, its seek table and cue sheet as they were, the comments and pictures as
+    /// they are here, and every audio frame as it was. Padding and application blocks go,
+    /// and any tag of another kind stuck on before the file or after it.
+    fn write(&self, from: &Path, to: &Path) -> anyhow::Result<()> {
+        use std::io::{Read, Seek, Write};
+        let kept: Vec<&(u8, Vec<u8>)> = [Self::STREAMINFO, Self::SEEKTABLE, Self::CUESHEET, Self::COMMENTS, Self::PICTURE].iter().flat_map(|kind| self.blocks.iter().filter(move |(k, _)| k == kind)).collect();
+        let mut from = std::fs::File::open(from)?;
+        from.seek(std::io::SeekFrom::Start(self.audio_at))?;
+        let mut out = std::io::BufWriter::new(std::fs::File::create(to)?);
+        out.write_all(b"fLaC")?;
+        for (i, (kind, block)) in kept.iter().enumerate() {
+            anyhow::ensure!(block.len() < 1 << 24, "a FLAC block too large to write");
+            let last = if i + 1 == kept.len() { 0x80 } else { 0 };
+            out.write_all(&[kind | last])?;
+            out.write_all(&(block.len() as u32).to_be_bytes()[1..])?;
+            out.write_all(block)?;
+        }
+        let audio = self.audio_end - self.audio_at;
+        anyhow::ensure!(std::io::copy(&mut from.take(audio), &mut out)? == audio, "a FLAC file cut short");
+        out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        Ok(())
+    }
+}
+
+/// Where a file's audio starts and ends, between the tags that may be stuck on either
+/// end of one whatever kind of file it is: ID3v2 (or APE) before it; ID3v1, APE and
+/// Lyrics3 after it. None of those are kept in a file saved from a source.
+pub(crate) fn audio_span(file: &mut std::fs::File) -> std::io::Result<(u64, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let len = file.metadata()?.len();
+    let at = |file: &mut std::fs::File, from: u64, buf: &mut [u8]| -> std::io::Result<bool> {
+        if from + buf.len() as u64 > len {
+            return Ok(false);
+        }
+        file.seek(SeekFrom::Start(from))?;
+        file.read_exact(buf).map(|()| true)
+    };
+    let le = |b: &[u8]| u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let (mut start, mut end) = (0u64, len);
+    let mut b = [0u8; 32];
+    while at(file, start, &mut b)? {
+        let next = if b.starts_with(b"ID3") {
+            start + b[6..10].iter().fold(0u64, |n, b| n << 7 | u64::from(b & 0x7f)) + if b[5] & 0x10 != 0 { 20 } else { 10 }
+        } else if b.starts_with(b"APETAGEX") {
+            start + le(&b[12..16]) + 32
+        } else {
+            break;
+        };
+        if next > len {
+            break;
+        }
+        start = next;
+    }
+    loop {
+        let mut tag = [0u8; 3];
+        if end >= start + 128 && at(file, end - 128, &mut tag)? && &tag == b"TAG" {
+            end -= 128;
+        } else if end >= start + 32 && at(file, end - 32, &mut b)? && b.starts_with(b"APETAGEX") {
+            // (Its size counts its footer, and not the header it may have as well.)
+            let size = le(&b[12..16]) + if b[23] & 0x80 != 0 { 32 } else { 0 };
+            if size < 32 || end - start < size {
+                break;
+            }
+            end -= size;
+        } else if end >= start + 15 && at(file, end - 15, &mut b[..15])? && &b[6..15] == b"LYRICS200" {
+            let Some(size) = std::str::from_utf8(&b[..6]).ok().and_then(|n| n.parse::<u64>().ok()).map(|n| n + 15).filter(|n| end - start >= *n) else { break };
+            end -= size;
+        } else {
+            break;
+        }
+    }
+    Ok((start, end))
+}
+
+/// The .mp3 file `from` with `tag` for its ID3v2 tag, at `to`: the tag, then the audio
+/// as it was, copied across without being held in memory. Whatever tags the file had
+/// on either end (`audio_span`) aren't copied.
+fn mp3_write(from: &Path, to: &Path, tag: &lofty::id3::v2::Id3v2Tag) -> anyhow::Result<()> {
+    use lofty::prelude::*;
+    use std::io::{Read, Seek};
+    let mut file = std::fs::File::open(from)?;
+    let (start, end) = audio_span(&mut file)?;
+    anyhow::ensure!(end > start, "an MP3 file with no audio");
+    file.seek(std::io::SeekFrom::Start(start))?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(to)?);
+    if !tag.is_empty() {
+        tag.dump_to(&mut out, id3_options())?;
+    }
+    anyhow::ensure!(std::io::copy(&mut file.take(end - start), &mut out)? == end - start, "an MP3 file cut short");
+    out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     Ok(())
+}
+
+/// A FLAC picture block for a front cover.
+fn flac_picture(mime: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 64);
+    out.extend_from_slice(&3u32.to_be_bytes());
+    out.extend_from_slice(&(mime.len() as u32).to_be_bytes());
+    out.extend_from_slice(mime.as_bytes());
+    // No description; its size, depth and colors left for the reader to find.
+    out.extend_from_slice(&[0; 20]);
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// What a FLAC picture block holds: the kind of picture (3: front cover), what kind of
+/// image it says it is, and the image.
+fn flac_picture_of(block: &[u8]) -> Option<(u32, &str, &[u8])> {
+    let be = |at: usize| Some(u32::from_be_bytes(block.get(at..at + 4)?.try_into().ok()?) as usize);
+    let mime_len = be(4)?;
+    let mime = std::str::from_utf8(block.get(8..8 + mime_len)?).ok()?;
+    let desc_at = 8 + mime_len;
+    let data_at = desc_at + 4 + be(desc_at)? + 16;
+    let data = block.get(data_at + 4..(data_at + 4).checked_add(be(data_at)?)?)?;
+    Some((be(0)? as u32, mime, data))
+}
+
+/// What kind of image a cover is, as tags name it: JPEG or PNG, or none for anything else.
+fn cover_mime(cover: &[u8]) -> Option<&'static str> {
+    match cover.get(..4) {
+        Some([0xff, 0xd8, ..]) => Some("image/jpeg"),
+        Some([0x89, b'P', b'N', b'G']) => Some("image/png"),
+        _ => None,
+    }
+}
+
+/// `tag`, for a source's .flac file, written to `to`: Vorbis comments and the cover as
+/// a picture. What the file said of itself stays, less the fields set here and whatever
+/// could hold an address (`carries_address`; a picture that's a link, not an image).
+fn tag_flac(from: &Path, to: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
+    let mut flac = Flac::read(from)?;
+    let mut tag = flac.comments();
+    tag.items.retain(|(key, value)| !carries_address(key, value));
+    // The vendor string is the source's to fill as it likes: nothing of it is kept.
+    tag.vendor.clear();
+    tag.set(TITLE, &t.title);
+    if !t.artists.is_empty() {
+        tag.remove(ARTIST);
+        tag.items.extend(t.artists.iter().map(|a| (ARTIST.to_owned(), a.name.clone())));
+    }
+    if let Some(a) = t.artists.first() {
+        tag.set(ALBUM_ARTIST, &a.name);
+    }
+    if let Some(album) = &t.album {
+        tag.set(ALBUM, &album.name);
+    }
+    if let Some(n) = t.track_nr {
+        tag.set(TRACK_NUMBER, &n.to_string());
+    }
+    if t.explicit {
+        tag.set(ADVISORY, "1");
+    }
+    // The lyrics tag is the app's to write (`write_lyrics`), from the lyrics it finds.
+    tag.remove(LYRICS);
+    flac.set_comments(&tag);
+    match cover.as_deref().and_then(|c| Some((cover_mime(c)?, c))).filter(|(_, c)| c.len() < (1 << 24) - 64) {
+        Some((mime, cover)) => {
+            flac.blocks.retain(|(kind, _)| *kind != Flac::PICTURE);
+            flac.blocks.push((Flac::PICTURE, flac_picture(mime, cover)));
+        }
+        None => flac.blocks.retain(|(kind, block)| *kind != Flac::PICTURE || flac_picture_of(block).is_some_and(|(_, mime, _)| mime != "-->")),
+    }
+    flac.write(from, to)
+}
+
+/// A .wav file's ID3v2 tag (empty when it has none).
+fn wav_tags(path: &Path) -> anyhow::Result<lofty::id3::v2::Id3v2Tag> {
+    use lofty::prelude::*;
+    let mut file = std::fs::File::open(path)?;
+    let wav = lofty::iff::wav::WavFile::read_from(&mut file, lofty::config::ParseOptions::new().read_properties(false))?;
+    Ok(wav.id3v2().cloned().unwrap_or_default())
+}
+
+/// The .wav file `from` with `tag` for its ID3v2 tag, at `to`: the chunks it takes to
+/// play it, as they were and in order (what the samples are, how many, and the samples,
+/// copied across without being held in memory); then the tag in an `id3 ` chunk, where
+/// players that read tags in a WAV look for it. Every other chunk is a note of some
+/// kind (the tag it had, its lists of text, what a broadcaster or a recorder wrote of
+/// it), which may hold anything, and isn't kept.
+fn wav_write(from: &Path, to: &Path, tag: &lofty::id3::v2::Id3v2Tag) -> anyhow::Result<()> {
+    use lofty::prelude::*;
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut file = std::fs::File::open(from)?;
+    let size = file.metadata()?.len();
+    let mut head = [0; 12];
+    file.read_exact(&mut head)?;
+    anyhow::ensure!(&head[..4] == b"RIFF" && &head[8..] == b"WAVE", "not a WAV file");
+    // Each chunk kept: its name, where what it holds starts, and how long that is.
+    let (mut chunks, mut at) = (Vec::new(), 12u64);
+    while at + 8 <= size {
+        let mut head = [0; 8];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head)?;
+        let (id, mut len) = ([head[0], head[1], head[2], head[3]], u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as u64);
+        let starts = at + 8;
+        // Samples written as they came, their length never filled in: the rest of the file.
+        if &id == b"data" && (len == 0 || starts + len > size) {
+            len = size - starts;
+        }
+        anyhow::ensure!(starts + len <= size, "a WAV file cut short");
+        if matches!(&id, b"fmt " | b"fact" | b"data") {
+            chunks.push((id, starts, len));
+        }
+        at = starts + len + (len & 1);
+    }
+    anyhow::ensure!(chunks.iter().any(|(id, _, _)| id == b"data"), "a WAV file with no samples");
+    let mut id3 = Vec::new();
+    if !tag.is_empty() {
+        tag.dump_to(&mut id3, id3_options())?;
+    }
+    let padded = |len: u64| 8 + len + (len & 1);
+    let total = 4 + chunks.iter().map(|(_, _, len)| padded(*len)).sum::<u64>() + if id3.is_empty() { 0 } else { padded(id3.len() as u64) };
+    let total = u32::try_from(total).map_err(|_| anyhow::anyhow!("a WAV file too large to tag"))?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(to)?);
+    out.write_all(b"RIFF")?;
+    out.write_all(&total.to_le_bytes())?;
+    out.write_all(b"WAVE")?;
+    for (id, starts, len) in chunks {
+        out.write_all(&id)?;
+        out.write_all(&(len as u32).to_le_bytes())?;
+        file.seek(SeekFrom::Start(starts))?;
+        anyhow::ensure!(std::io::copy(&mut (&mut file).take(len), &mut out)? == len, "a WAV file cut short");
+        if len & 1 == 1 {
+            out.write_all(&[0])?;
+        }
+    }
+    if !id3.is_empty() {
+        out.write_all(b"id3 ")?;
+        out.write_all(&(id3.len() as u32).to_le_bytes())?;
+        out.write_all(&id3)?;
+        if id3.len() & 1 == 1 {
+            out.write_all(&[0])?;
+        }
+    }
+    out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    Ok(())
+}
+
+/// Take out of a tag a source's file came with whatever could hold an address: comments,
+/// links, private and binary frames, and any text with one in it.
+fn id3_scrub(tag: &mut lofty::id3::v2::Id3v2Tag) {
+    use lofty::id3::v2::Frame;
+    let out: Vec<String> = tag
+        .iter()
+        .filter(|frame| {
+            let id = frame.id_str();
+            id.starts_with('W')
+                || matches!(id, "COMM" | "PRIV" | "GEOB" | "UFID" | "USER" | "OWNE" | "COMR" | "LINK" | "ENCR" | "USLT" | "SYLT")
+                || match frame {
+                    Frame::Text(text) => carries_address("", &text.value),
+                    Frame::UserText(text) => carries_address(&text.description, &text.content),
+                    _ => false,
+                }
+        })
+        .map(|frame| frame.id_str().to_owned())
+        .collect();
+    for id in out {
+        tag.remove(&lofty::id3::v2::FrameId::Valid(std::borrow::Cow::Owned(id))).for_each(drop);
+    }
+}
+
+/// The largest file of a source's that's read into memory to be saved: one that's laid
+/// out again whole (Opus in WebM, as YouTube's is), which is a few megabytes a song.
+pub const WHOLE_MOST: u64 = 64 * 1024 * 1024;
+
+/// The largest .m4a of a source's that's saved: tagging one (`mp4ameta`) may read all
+/// that comes after its tags into memory to move it along when they grow.
+const M4A_MOST: u64 = 256 * 1024 * 1024;
+
+/// Save the file `original`, which one of the user's sources gave for the song `t`
+/// (checked to be it, and all of it), as it is: the same audio, bit for bit, in the
+/// container it came in, with the song's tags and cover in place of its own (`tag_flac`,
+/// `wav_write`, and as a download from YouTube is tagged for the rest). A large FLAC,
+/// WAV or MP3 file is copied across from disk, never held in memory; Opus in WebM is
+/// read whole (`WHOLE_MOST` at most), and an .m4a may be as it's tagged (`M4A_MOST`).
+/// An error, and nothing saved, for a kind of file that isn't saved or one whose tags
+/// can't be set: what it came with may say where it's from. FLAC in Ogg is one: its
+/// tags aren't rewritten here, and any of its pages could hold an address.
+pub fn save_original(t: &Track, original: &Path, duration_ms: u64, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
+    use std::io::{Read, Seek};
+    let size = std::fs::metadata(original)?.len();
+    let mut head = Vec::new();
+    {
+        // What it is, by how it starts after any tag stuck on in front of it (a FLAC
+        // file with an ID3 tag is a FLAC file).
+        let mut file = std::fs::File::open(original)?;
+        let (starts, _) = audio_span(&mut file)?;
+        file.seek(std::io::SeekFrom::Start(starts))?;
+        file.take(64 * 1024).read_to_end(&mut head)?;
+    }
+    let container = Container::of_bytes(&head);
+    let webm = head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+    if webm {
+        // Opus as YouTube sends it: saved as that is, as a tagged .opus.
+        anyhow::ensure!(size <= WHOLE_MOST, "too large a WebM file to save");
+        return save(t, &std::fs::read(original)?, duration_ms, None, cover, stands_for, list);
+    }
+    let Some(container) = container else { anyhow::bail!("not a kind of file that's saved") };
+    let ext = container.ext();
+    anyhow::ensure!(!matches!(container, Container::M4a) || size <= M4A_MOST, "too large an .m4a file to save");
+    // Written whole and tagged first, in the downloads folder under a name of this
+    // save's own, with no lock held: it's a copy of a file that may be large, and other
+    // songs are saved, retagged and deleted meanwhile. Then, as any save, it takes the
+    // song's name under the locks, which is a rename.
+    static WRITTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let root = STATE.read().unwrap().folder.clone();
+    std::fs::create_dir_all(&root)?;
+    let n = WRITTEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let ready = root.join(format!("{}.{}-{n}.{ext}.part", safe_name(&t.id, 40), std::process::id()));
+    // Gone however this ends: an error copying it (the disk full, say) as much as one
+    // tagging or saving it. Once saved it has been renamed, and there's nothing to take.
+    struct Gone<'a>(&'a Path);
+    impl Drop for Gone<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0);
+        }
+    }
+    let _gone = Gone(&ready);
+    let part = &ready;
+    let written = match container {
+        Container::Flac => tag_flac(original, part, t, cover),
+        Container::Wav => {
+            let mut tag = wav_tags(original).unwrap_or_default();
+            id3_scrub(&mut tag);
+            id3_fill(&mut tag, t, cover);
+            wav_write(original, part, &tag)
+        }
+        Container::M4a => {
+            std::fs::copy(original, part)?;
+            tag(part, t, cover, true)
+        }
+        Container::Opus => {
+            std::fs::copy(original, part)?;
+            tag_opus(part, t, cover, true)
+        }
+        Container::Mp3 => {
+            let mut tag = mp3_tags(original).unwrap_or_default();
+            id3_scrub(&mut tag);
+            id3_fill(&mut tag, t, cover);
+            mp3_write(original, part, &tag)
+        }
+    };
+    written.and_then(|()| {
+        let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let place = place_for(t, list)?;
+        save_as(t, ext, duration_ms, None, stands_for, place, |part| Ok(std::fs::rename(&ready, part)?))
+    })
 }
 
 #[cfg(test)]
@@ -2108,6 +2679,103 @@ mod tests {
             assert_eq!(read_tags(&m).unwrap().title.as_deref(), Some("M"));
         }
 
+        // A file of one of the user's sources is saved as it came: the same audio in the
+        // same container, the song's tags and cover in place of its own, and nothing
+        // left in it that could say where it's from.
+        {
+            use rodio::Source;
+            let from = dir.join("from-a-source");
+            let given = |name: &str, bytes: &[u8]| {
+                std::fs::write(&from, bytes).unwrap();
+                let t = Track { id: name.into(), title: name.into(), artists: vec![link("A")], ..Default::default() };
+                save_original(&t, &from, 1_000, Some(png.clone()), None, None)
+            };
+            let plays = |id: &str, codec: crate::quality::Codec, label: &str, pill: &str, bytes: &[u8]| {
+                let info = open(id).unwrap().info().cloned().unwrap();
+                assert_eq!((info.codec, info.origin_label().as_str(), info.short().as_deref()), (codec, label, Some(pill)));
+                let was: Vec<f32> = crate::stream::decoder(crate::stream::Shared::from_bytes(bytes.to_vec(), 0, None), true).unwrap().collect();
+                let mut d = crate::stream::decoder(open(id).unwrap(), false).unwrap();
+                let (rate, channels) = (d.sample_rate().get() as usize, d.channels().get() as usize);
+                let now: Vec<f32> = d.by_ref().collect();
+                assert!(!was.is_empty() && was == now, "{id}: every sample as the source's file has it");
+                // And seeks, to the sample.
+                let at = was.len() / channels / 2;
+                d.try_seek(std::time::Duration::from_secs_f64(at as f64 / rate as f64)).unwrap();
+                let rest: Vec<f32> = d.collect();
+                assert!(rest.len().abs_diff(was.len() - at * channels) <= channels && rest[..] == was[was.len() - rest.len()..], "{id}: sought to its middle");
+            };
+            let flac = given("fl", SOURCE_FLAC).unwrap();
+            assert_eq!(flac, music.join("A - fl.flac"));
+            assert_eq!(read_tags(&flac).unwrap(), FileTags { title: Some("fl".into()), artists: vec!["A".into()], cover: Some(png.clone()), ..Default::default() });
+            plays("fl", crate::quality::Codec::Flac, "Downloaded (.flac)", "FLAC · 24-bit · 96 kHz", SOURCE_FLAC);
+            // One with an ID3 tag in front of it is a FLAC file all the same, saved without it.
+            let fronted = given("fi", &[&b"ID3\x04\0\0\0\0\x02\x00"[..], &[0; 256], SOURCE_FLAC].concat()).unwrap();
+            assert_eq!(fronted, music.join("A - fi.flac"));
+            assert!(std::fs::read(&fronted).unwrap().starts_with(b"fLaC"));
+            plays("fi", crate::quality::Codec::Flac, "Downloaded (.flac)", "FLAC · 24-bit · 96 kHz", SOURCE_FLAC);
+            let m4a = given("al", SOURCE_ALAC).unwrap();
+            assert_eq!(m4a, music.join("A - al.m4a"));
+            assert_eq!((read_tags(&m4a).unwrap().title.as_deref(), cover("al").as_deref()), (Some("al"), Some(&png[..])));
+            plays("al", crate::quality::Codec::Alac, "Downloaded (.m4a)", "ALAC · 24-bit · 48 kHz", SOURCE_ALAC);
+            let wav = given("wv", &source_wav()).unwrap();
+            assert_eq!(wav, music.join("A - wv.wav"));
+            assert_eq!((read_tags(&wav).unwrap().title.as_deref(), cover("wv").as_deref()), (Some("wv"), Some(&png[..])));
+            plays("wv", crate::quality::Codec::Wav, "Downloaded (.wav)", "WAV · 16-bit · 48 kHz", &source_wav());
+            // An MP3 with a tag of its source's: the audio stays, the tag's addresses go.
+            {
+                use lofty::id3::v2::{Frame, Id3v2Tag, TextInformationFrame};
+                use lofty::tag::TagExt;
+                let mut tag = Id3v2Tag::default();
+                let text = |id: &'static str, value: &str| Frame::Text(TextInformationFrame::new(id3_id(id), lofty::TextEncoding::UTF16, value.to_owned()));
+                tag.insert(text("TENC", "an encoder"));
+                tag.insert(text("TCOP", "see https://example.com/t0ken"));
+                tag.insert(id3_lyrics("https://example.com/t0ken"));
+                let mut theirs = Vec::new();
+                tag.dump_to(&mut theirs, id3_options()).unwrap();
+                theirs.extend_from_slice(&mp3);
+                let saved = given("m3", &theirs).unwrap();
+                assert_eq!(saved, music.join("A - m3.mp3"));
+                assert!(audio_of(&saved) == mp3, "the audio is the source's");
+                let tag = mp3_tags(&saved).unwrap();
+                assert_eq!((tag.get_text(&id3_id("TENC")), tag.get_text(&id3_id("TCOP")), tag.unsync_text().count()), (Some("an encoder"), None, 0));
+                assert_eq!(read_tags(&saved).unwrap().title.as_deref(), Some("m3"));
+            }
+            // Lyrics go in each kind's own tag, and the audio is still what it was.
+            {
+                use crate::lyrics::{Line, Lyrics, Sync};
+                let line = Line { start: 500, dur: 1000, text: "la".into(), ..Default::default() };
+                let set = LyricsSet { sources: vec![Lyrics { lines: vec![line], sync: Sync::Line, provider: Provider::LrclibSynced, language: None, songwriters: vec![], unison: None }], ..Default::default() };
+                for (id, file) in [("fl", &flac), ("wv", &wav), ("al", &m4a)] {
+                    save_lyrics(id, &set);
+                    assert_eq!(read_tags(file).unwrap().lyrics.as_deref(), Some("[00:00.50]la\n[00:01.50]"), "{id}");
+                    assert_eq!((read_tags(file).unwrap().title.as_deref(), cover(id).as_deref()), (Some(id), Some(&png[..])), "{id}");
+                }
+                plays("fl", crate::quality::Codec::Flac, "Downloaded (.flac)", "FLAC · 24-bit · 96 kHz", SOURCE_FLAC);
+                plays("wv", crate::quality::Codec::Wav, "Downloaded (.wav)", "WAV · 16-bit · 48 kHz", &source_wav());
+                plays("al", crate::quality::Codec::Alac, "Downloaded (.m4a)", "ALAC · 24-bit · 48 kHz", SOURCE_ALAC);
+            }
+            // What isn't a kind of file that's saved, FLAC in an Ogg (whose tags aren't
+            // rewritten here, so any page of it could say where it's from, past the
+            // first ones too), and an .m4a whose tags can't be set once it's copied,
+            // aren't: no file, no part of one, nothing listed.
+            let files = || std::fs::read_dir(&music).unwrap().count();
+            let before = files();
+            assert!(given("no", b"not audio at all, whatever it was called").is_err());
+            assert!(given("og", SOURCE_OGG_FLAC).is_err());
+            let mut tagged = SOURCE_OGG_FLAC.to_vec();
+            tagged.extend(std::iter::repeat_n(0, 128 * 1024).chain(b"url=https://example.com/t0ken".iter().copied()));
+            assert!(given("ot", &tagged).is_err());
+            assert!(given("bm", b"\0\0\0\x14ftypM4A \0\0\0\0M4A not an mp4 past this").is_err());
+            assert_eq!(files(), before);
+            assert!(path("no").is_none() && path("og").is_none() && path("ot").is_none() && path("bm").is_none());
+            // The index says which file is each song's, and nothing of any source.
+            let index = std::fs::read_to_string(dir.join("downloads.json")).unwrap();
+            assert!(index.contains("A - fl.flac") && !index.contains("example.com") && !index.contains("t0ken") && !index.contains("from-a-source"));
+            // Deleted like any other download.
+            assert_eq!(delete("wv").unwrap(), Some(wav.clone()));
+            assert!(!wav.exists() && path("wv").is_none());
+        }
+
         // Kept playlists and playback agree about a video whose song alone was saved.
         let vc = video("vc");
         assert!(can_play(&vc, true, false));
@@ -2210,6 +2878,221 @@ mod tests {
     /// 1.01 s of stereo Opus in WebM, as YouTube sends it (see `opus::tests`).
     const OPUS_WEBM: &[u8] = include_bytes!("testdata/opus.webm");
 
+    /// Files as one of the user's sources may give them.
+    const SOURCE_FLAC: &[u8] = include_bytes!("testdata/ramp-24-96.flac");
+    const SOURCE_ALAC: &[u8] = include_bytes!("testdata/ramp-24-48.m4a");
+    const SOURCE_OGG_FLAC: &[u8] = include_bytes!("testdata/flac-16-44.oga");
+
+    /// Half a second of 16-bit 48 kHz stereo in a WAV: its samples, and the notes a file
+    /// may come with: what made it, with an address in it, what a broadcaster and a
+    /// recorder write, and a chunk no one knows.
+    fn source_wav() -> Vec<u8> {
+        let samples: Vec<u8> = (0..24_000i32).flat_map(|n| [(n % 500 - 250) as i16, (250 - n % 500) as i16]).flat_map(i16::to_le_bytes).collect();
+        let info = b"INFOICMT\x1a\0\0\0https://example.com/t0ken\0";
+        let chunks: [(&[u8; 4], &[u8]); 6] = [
+            (b"fmt ", b"\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0"),
+            (b"bext", b"made at example.com for t0ken"),
+            (b"LIST", info),
+            (b"data", &samples),
+            (b"iXML", b"<BWFXML><NOTE>https://example.com/t0ken</NOTE></BWFXML>"),
+            (b"odd ", b"abc"),
+        ];
+        let mut out = b"RIFF\0\0\0\0WAVE".to_vec();
+        for (id, body) in chunks {
+            out.extend_from_slice(id);
+            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            out.extend_from_slice(body);
+            out.resize(out.len() + body.len() % 2, 0);
+        }
+        let size = (out.len() - 8) as u32;
+        out[4..8].copy_from_slice(&size.to_le_bytes());
+        out
+    }
+
+    /// A folder of a test's own.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-downloads-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A .flac of a source's is tagged by rewriting what comes before its audio: every
+    /// frame after that is the same byte, the tags it came with that could hold an
+    /// address are gone, and the rest stay.
+    #[test]
+    fn a_sources_flac_is_tagged_around_its_audio() {
+        let dir = scratch("flac");
+        let (theirs, ours) = (dir.join("theirs.flac"), dir.join("ours.flac"));
+        std::fs::write(&theirs, SOURCE_FLAC).unwrap();
+        // As a source may send it: its own comments, and two pictures, one a link.
+        let plain = Flac::read(&theirs).unwrap();
+        let audio = SOURCE_FLAC[plain.audio_at as usize..].to_vec();
+        let mut flac = Flac::read(&theirs).unwrap();
+        let said = [("ARTIST", "Someone Else"), ("comment", "from https://example.com/t0ken"), ("PURL", "t0ken"), ("ENCODER", "an encoder"), ("ISRC", "GB0000000000"), ("NOTE", "www.example.com"), ("LYRICS", "theirs")];
+        flac.set_comments(&Comments { vendor: "a vendor".into(), items: said.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect() });
+        flac.blocks.push((Flac::PICTURE, flac_picture("-->", b"https://example.com/t0ken.jpg")));
+        flac.write(&theirs, &dir.join("said.flac")).unwrap();
+        std::fs::rename(dir.join("said.flac"), &theirs).unwrap();
+        let link = |name: &str| Link { name: name.into(), id: None };
+        let t = Track { id: "f".into(), title: "F".into(), artists: vec![link("A"), link("B")], album: Some(link("Album")), track_nr: Some(3), explicit: true, ..Default::default() };
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(4, 4, image::Rgb([30, 90, 220])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+
+        // With no cover to give it, its own picture stays unless it's a link.
+        tag_flac(&theirs, &ours, &t, None).unwrap();
+        assert_eq!(read_tags(&ours).unwrap().cover, None);
+        tag_flac(&theirs, &ours, &t, Some(png.clone())).unwrap();
+        let bytes = std::fs::read(&ours).unwrap();
+        let tagged = Flac::read(&ours).unwrap();
+        assert!(bytes[tagged.audio_at as usize..] == audio[..], "every frame as it came");
+        assert_eq!(tagged.blocks[0], plain.blocks[0], "and what the stream is");
+        let text = String::from_utf8_lossy(&bytes[..tagged.audio_at as usize]).to_lowercase();
+        assert!(!text.contains("example.com") && !text.contains("t0ken") && !text.contains("theirs") && !text.contains("someone else"), "{text}");
+        let comments = tagged.comments();
+        assert_eq!((comments.vendor.as_str(), comments.get("encoder"), comments.get("ISRC"), comments.get(ALBUM_ARTIST)), ("", Some("an encoder"), Some("GB0000000000"), Some("A")), "the source's vendor string isn't kept");
+        let tags = FileTags { title: Some("F".into()), artists: vec!["A".into(), "B".into()], album: Some("Album".into()), track_nr: Some(3), explicit: true, cover: Some(png.clone()), lyrics: None };
+        assert_eq!(read_tags(&ours).unwrap(), tags);
+        // Other readers find the same in it.
+        {
+            use lofty::prelude::*;
+            let read = lofty::read_from_path(&ours).unwrap();
+            let tag = read.primary_tag().unwrap();
+            assert_eq!((tag.title().as_deref(), tag.album().as_deref(), tag.pictures().len()), (Some("F"), Some("Album"), 1));
+            assert_eq!(read.properties().sample_rate(), Some(96_000));
+        }
+        // Tags of other kinds stuck on either end of it (ID3 in front, which doesn't
+        // stop it being FLAC; ID3v1 and APE after) go, and the audio between stays.
+        {
+            let front = [&b"ID3\x03\0\0\0\0\x02\x10"[..], b"TCOP\0\0\0\x1a\0\0\0https://example.com/t0ken", &[0; 236]].concat();
+            let mut ape = [&b"APETAGEX\xd0\x07\0\0"[..], &73u32.to_le_bytes(), &1u32.to_le_bytes(), &[0, 0, 0, 0xa0], &[0; 8]].concat();
+            ape.extend_from_slice(b"\x19\0\0\0\0\0\0\0Comment\0https://example.com/t0ken");
+            ape.extend_from_slice(&[&b"APETAGEX\xd0\x07\0\0"[..], &73u32.to_le_bytes(), &1u32.to_le_bytes(), &[0, 0, 0, 0x80], &[0; 8]].concat());
+            assert_eq!(ape.len(), 32 + 73);
+            let id3v1 = [&b"TAGt0ken at example.com"[..], &[0; 105]].concat();
+            let stuck = dir.join("stuck.flac");
+            std::fs::write(&stuck, [&front[..], SOURCE_FLAC, &ape, &id3v1].concat()).unwrap();
+            assert_eq!(audio_span(&mut std::fs::File::open(&stuck).unwrap()).unwrap(), (front.len() as u64, (front.len() + SOURCE_FLAC.len()) as u64));
+            let (bare, clean) = (dir.join("bare.flac"), dir.join("clean.flac"));
+            std::fs::write(&bare, SOURCE_FLAC).unwrap();
+            tag_flac(&stuck, &clean, &t, Some(png.clone())).unwrap();
+            tag_flac(&bare, &stuck, &t, Some(png.clone())).unwrap();
+            assert!(std::fs::read(&clean).unwrap() == std::fs::read(&stuck).unwrap(), "the same file as one that came bare");
+            std::fs::remove_file(&bare).unwrap();
+            // An MP3's are told the same way, each kind alone or together.
+            let mp3 = [&[0xff, 0xfb, 0x90, 0x64][..], &[0x55; 2_000]].concat();
+            for (name, before, after) in [("none", vec![], vec![]), ("ID3v1", vec![], id3v1.clone()), ("APE", vec![], ape.clone()), ("all", front.clone(), [&ape[..], &id3v1].concat())] {
+                std::fs::write(&stuck, [&before[..], &mp3, &after].concat()).unwrap();
+                let out = dir.join("clean.mp3");
+                mp3_write(&stuck, &out, &Default::default()).unwrap();
+                assert!(std::fs::read(&out).unwrap() == mp3, "{name}");
+                std::fs::remove_file(&out).unwrap();
+            }
+            std::fs::remove_file(&stuck).unwrap();
+            std::fs::remove_file(&clean).unwrap();
+        }
+        // Its lyrics are set and taken away the same way.
+        write_lyrics(&ours, Container::Flac, Some("la")).unwrap();
+        assert_eq!(read_tags(&ours).unwrap(), FileTags { lyrics: Some("la".into()), ..read_tags(&ours).unwrap() });
+        write_lyrics(&ours, Container::Flac, None).unwrap();
+        assert_eq!(read_tags(&ours).unwrap(), tags);
+        let bytes = std::fs::read(&ours).unwrap();
+        assert!(bytes[Flac::read(&ours).unwrap().audio_at as usize..] == audio[..]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no part left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A .wav of a source's keeps every chunk but its notes, which may say anything, and
+    /// has the song's tags after them, where they're looked for.
+    #[test]
+    fn a_sources_wav_is_tagged_after_its_samples() {
+        let dir = scratch("wav");
+        let (theirs, ours) = (dir.join("theirs.wav"), dir.join("ours.wav"));
+        let wav = source_wav();
+        std::fs::write(&theirs, &wav).unwrap();
+        let t = Track { id: "w".into(), title: "W".into(), artists: vec![Link { name: "A".into(), id: None }], ..Default::default() };
+        let mut tag = wav_tags(&theirs).unwrap();
+        id3_scrub(&mut tag);
+        id3_fill(&mut tag, &t, None);
+        wav_write(&theirs, &ours, &tag).unwrap();
+        let bytes = std::fs::read(&ours).unwrap();
+        let data = |file: &[u8]| {
+            let at = file.windows(4).position(|w| w == b"data").unwrap();
+            file[at..at + 8 + 96_000].to_vec()
+        };
+        assert!(data(&bytes) == data(&wav), "every sample as it came");
+        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize, bytes.len() - 8);
+        // Only what it takes to play it, and the tag.
+        let chunks = |file: &[u8]| {
+            let (mut ids, mut at) = (Vec::new(), 12);
+            while at + 8 <= file.len() {
+                let len = u32::from_le_bytes(file[at + 4..at + 8].try_into().unwrap()) as usize;
+                ids.push(String::from_utf8_lossy(&file[at..at + 4]).into_owned());
+                at += 8 + len + len % 2;
+            }
+            ids
+        };
+        assert_eq!(chunks(&bytes), ["fmt ", "data", "id3 "]);
+        assert!(!bytes.windows(11).any(|w| w == b"example.com") && !bytes.windows(5).any(|w| w == b"t0ken"));
+        assert_eq!(read_tags(&ours).unwrap(), FileTags { title: Some("W".into()), artists: vec!["A".into()], ..Default::default() });
+        // Tagged again (its lyrics, say), it has one tag still, and the same samples.
+        write_lyrics(&ours, Container::Wav, Some("la")).unwrap();
+        let again = std::fs::read(&ours).unwrap();
+        assert_eq!(read_tags(&ours).unwrap().lyrics.as_deref(), Some("la"));
+        assert!(data(&again) == data(&wav));
+        assert_eq!(chunks(&again), ["fmt ", "data", "id3 "]);
+        // Other readers find the same in it.
+        {
+            use lofty::prelude::*;
+            let read = lofty::read_from_path(&ours).unwrap();
+            assert_eq!((read.primary_tag().unwrap().title().as_deref(), read.properties().sample_rate()), (Some("W"), Some(48_000)));
+        }
+        // One whose samples were never counted, as a file written as it's made is.
+        let mut open_ended = wav.clone();
+        let at = open_ended.windows(4).position(|w| w == b"data").unwrap();
+        open_ended.truncate(at + 8 + 96_000);
+        open_ended[at + 4..at + 8].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(&theirs, &open_ended).unwrap();
+        wav_write(&theirs, &ours, &tag).unwrap();
+        assert!(data(&std::fs::read(&ours).unwrap())[8..] == data(&wav)[8..]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An .m4a of a source's keeps its audio, and loses the tags that could hold an address.
+    #[test]
+    fn a_sources_m4a_loses_the_tags_that_could_say_where_its_from() {
+        let dir = scratch("m4a");
+        let file = dir.join("theirs.m4a");
+        std::fs::write(&file, SOURCE_ALAC).unwrap();
+        let mut theirs = mp4ameta::Tag::read_from_path(&file).unwrap();
+        theirs.set_comment("from https://example.com/t0ken");
+        theirs.set_copyright("see www.example.com");
+        theirs.set_artist("Someone Else");
+        theirs.set_genre("Synth-pop");
+        theirs.write_to_path(&file).unwrap();
+        let t = Track { id: "a".into(), title: "T".into(), artists: vec![Link { name: "A".into(), id: None }], ..Default::default() };
+        tag(&file, &t, None, true).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(11).any(|w| w == b"example.com") && !bytes.windows(5).any(|w| w == b"t0ken"));
+        let ours = mp4ameta::Tag::read_from_path(&file).unwrap();
+        assert_eq!((ours.title(), ours.artists().collect::<Vec<_>>(), ours.genre()), (Some("T"), vec!["A"], Some("Synth-pop")));
+        let samples = |bytes: &[u8]| crate::stream::decoder(crate::stream::Shared::from_bytes(bytes.to_vec(), 0, None), true).unwrap().collect::<Vec<f32>>();
+        assert!(samples(&bytes) == samples(SOURCE_ALAC) && !samples(&bytes).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_file_is_told_by_its_name_and_by_whats_in_it() {
+        for (name, kind) in [("a.m4a", Some(Container::M4a)), ("a.opus", Some(Container::Opus)), ("a.mp3", Some(Container::Mp3)), ("a.flac", Some(Container::Flac)), ("a.wav", Some(Container::Wav)), ("a.oga", None), ("a.webm", None)] {
+            assert_eq!(Container::of_path(Path::new(name)), kind, "{name}");
+        }
+        assert_eq!(Container::of_bytes(SOURCE_FLAC), Some(Container::Flac));
+        assert_eq!(Container::of_bytes(&source_wav()), Some(Container::Wav));
+        assert_eq!(Container::of_bytes(SOURCE_ALAC), Some(Container::M4a));
+        assert_eq!(Container::of_bytes(SOURCE_OGG_FLAC), None);
+        assert!(carries_address("Comment", "") && carries_address("WWWAUDIOFILE", "") && carries_address("ISRC", "see HTTPS://example.com") && !carries_address("ISRC", "GB0000000000"));
+    }
+
     /// An Ogg file's packets after its two header packets: the audio.
     fn ogg_audio(file: &Path) -> Vec<Vec<u8>> {
         let mut r = ogg::reading::PacketReader::new(std::fs::File::open(file).unwrap());
@@ -2229,7 +3112,7 @@ mod tests {
         let link = |name: &str| Link { name: name.into(), id: None };
         let t = Track { id: "o".into(), title: "Song".into(), artists: vec![link("A"), link("B")], album: Some(link("Album")), track_nr: Some(3), explicit: true, ..Default::default() };
         let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 5000]].concat();
-        tag_opus(&file, &t, Some(jpeg.clone())).unwrap();
+        tag_opus(&file, &t, Some(jpeg.clone()), false).unwrap();
         let tags = FileTags {
             title: Some("Song".into()),
             artists: vec!["A".into(), "B".into()],
@@ -2382,7 +3265,7 @@ mod tests {
         let (audio, file) = (dir.join("song.opus"), dir.join("lyrics").join("o.json"));
         std::fs::write(&audio, crate::opus::webm_to_ogg(OPUS_WEBM).unwrap()).unwrap();
         let t = Track { id: "o".into(), title: "Song".into(), ..Default::default() };
-        tag_opus(&audio, &t, None).unwrap();
+        tag_opus(&audio, &t, None, false).unwrap();
         let line = |text: &str| Line { start: 0, dur: 1000, text: text.into(), ..Default::default() };
         let custom = LyricsSet { sources: vec![Lyrics { lines: vec![line("mine")], sync: Sync::None, provider: Provider::LocalPlain, language: None, songwriters: vec![], unison: None }], ..Default::default() };
         let local = |_: &str, _: &LyricsSet| Some(Provider::LocalPlain);

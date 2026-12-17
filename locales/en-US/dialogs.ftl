@@ -7,6 +7,11 @@ dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist
 dialog-delete-upload-title = Delete upload?
 dialog-delete-upload = Delete upload
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Add this source?
+dialog-add-source = Add source
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) will be sent the title and artist of the songs you play and the ones up next, and of the ones you download if you switch on Download from sources, and can see your IP address, or your proxy's if you use one. ytm-rs doesn't provide or check sources. Only add ones you trust and have the right to use.
 dialog-name = Name
 dialog-my-playlist = My playlist
 dialog-search-playlists = Search your playlists

@@ -178,8 +178,9 @@ fn start_with(app: &mut App, code: String) {
     fresh(app, true);
     app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app)));
     // Guests get the host's exact upload: a song version standing in for a music video
-    // goes back to the video, from the same point.
+    // goes back to the video, from the same point. And YouTube's, not a source's file.
     app.play_listed_upload();
+    app.off_sources_for_jam();
 }
 
 pub fn join(app: &mut App, code: &str) {
@@ -197,6 +198,7 @@ pub fn join(app: &mut App, code: &str) {
     fresh(app, false);
     app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app)));
     app.play_listed_upload();
+    app.off_sources_for_jam();
 }
 
 /// Leave the room (the host ends it for everyone). Playback carries on locally.

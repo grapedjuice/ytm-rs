@@ -1,6 +1,6 @@
 # Privacy
 
-ytm-rs has no accounts of its own and collects nothing about you. It only talks to the services below, and only for the features that need them:
+ytm-rs has no accounts of its own and collects nothing about you. It only talks to the services below and to audio sources you add yourself, and only for the features that need them:
 
 - **YouTube Music and Google** (`music.youtube.com`, `youtube.com`, `youtubei.googleapis.com`, `googlevideo.com`, `googleusercontent.com`, `accounts.google.com`) for browsing, playback, likes, playlists, uploads and sign-in. Your sign-in cookie stays on your PC, in Credential Manager, Keychain or your keyring.
 - **Lyrics cache** (`ytm-rs-lyrics.grapedjuice.workers.dev`, a Cloudflare Worker run by the maintainer) is asked first for Better Lyrics' lyrics, and passes the request on to Better Lyrics (below) when it doesn't have them. It receives the song's YouTube ID, title, artist, album and length, and Cloudflare sees your IP address, which the cache uses only to limit requests. It keeps the lyrics it gets per song, not per user, and logs no IP addresses and no song names. If it can't be reached, there are no Better Lyrics for that song, and the app doesn't contact Better Lyrics' server itself (nor open a verification window) unless you set `YTM_LYRICS_DIRECT=1`.
@@ -15,5 +15,6 @@ ytm-rs has no accounts of its own and collects nothing about you. It only talks 
 - **GitHub** (`github.com`, `api.github.com`) to check for and download app updates (you can turn this off in **Settings › About › Updates**), and to download `yt-dlp` when an age-restricted song is played on an account without Premium.
 - **Discord**, through the Discord app on your PC, when **Show what I'm playing on Discord** is on.
 - **AirPlay speakers on your local network**, only when **Settings › Playback › Find speakers on your network** is on: the app looks for them (mDNS), and the one you pick in Play on receives the music you play, the app's name and your PC's network address. Nothing leaves your local network.
+- **Audio sources you add** (the addresses you enter in **Settings › Playback › Sources**), only after you add one. ytm-rs includes none, and with none in the list nothing is contacted. When you enter an address, it's asked what it is and sent one fixed test search (a public-domain piece, none of your songs) to check that it answers. Each source that's switched on receives the title and artist of the songs you play and the ones up next, to find their audio, and, with **Download from sources** switched on, of the songs you download (the ones downloaded automatically too), and sees your IP address, or your proxy's if you use one, as does the server the audio then comes from. A source's address stays on your PC, in Credential Manager, Keychain or your keyring, or, if it can't be used, in a file only you can read.
 
 The app itself sends no analytics, telemetry or crash reports.

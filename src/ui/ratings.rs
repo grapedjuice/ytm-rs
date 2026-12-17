@@ -808,7 +808,7 @@ mod tests {
         use SongRating::*;
 
         let track = Track { id: "audio".into(), title: "Song".into(), stands_for: Some("video".into()), ..Default::default() };
-        let opts = widgets::RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false };
+        let opts = widgets::RowOpts { number: None, show_album: false, plays_col: false, dur_w: 0.0, current: false, playing: false, accent: Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false, hidden: false, artist_col: false };
         let look = &crate::preset::active().app.row_look;
         // The neutral rating is only known after the account's reply.
         for (rating, icons) in [(None, true), (Some(Indifferent), true), (Some(Like), true), (Some(Dislike), true), (Some(Indifferent), false)] {
@@ -827,7 +827,7 @@ mod tests {
                 let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0))), time: Some(time), events, ..Default::default() };
                 let mut output = ctx.run_ui(input, |ui| {
                     row_middle = ui.cursor().min + vec2(100.0, look.height / 2.0);
-                    slot = ui.cursor().min + vec2(ui.available_width() - 41.0 - look.pad - 52.0 - 14.0, look.height / 2.0);
+                    slot = ui.cursor().min + vec2(ui.available_width() - 41.0 - look.pad - 14.0, look.height / 2.0);
                     played = widgets::track_row(ui, &track, &opts, &mut acts).clicked();
                 });
                 output.textures_delta.clear();

@@ -204,6 +204,29 @@ settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
 
+## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. ytm-rs comes with none.
+
+settings-sources = Sources
+settings-sources-empty = Add an audio source of your own, and songs play from it when it has them. ytm-rs doesn't provide any sources.
+settings-sources-note = Asked in this order, before YouTube Music. Changes apply from the next song.
+settings-sources-downloads = Download from sources
+settings-sources-downloads-desc = Songs you download come from your sources when they have them. The original file is kept unless downloads are set to MP3. Lossless files can be ten times the size or more, including songs downloaded automatically.
+settings-source-address = Source address
+settings-source-add = Add
+settings-source-kept-note = The address is kept in Windows Credential Manager, or, if it can't be used, in a file only you can read.
+settings-source-kept-note-system = The address is kept in the system's keyring, or, if it can't be used, in a file only you can read.
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+settings-source-added = Added { $name } ({ $host }).
+# Under the source address, when it can't be added.
+settings-source-bad-address = That isn't an address a source can have.
+settings-source-insecure = Use an https:// address. Plain http:// only works on this computer or your home network.
+settings-source-unreachable = Couldn't connect to that address. It may be down, or blocked by your network or internet provider.
+settings-source-not-a-source = That address didn't answer as a source does.
+settings-source-no-search = That source can't look up songs, so it can't be used.
+settings-source-declined = This source doesn't accept requests from ytm-rs.
+settings-source-already-added = That source is already in your list.
+settings-source-save-failed = Couldn't save your sources: { $error }
+
 ## Music videos
 
 settings-music-videos = Music videos
@@ -356,6 +379,8 @@ settings-mini-autohide = Auto-hide controls
 settings-mini-swipe = Swipe to a corner
 settings-mini-swipe-desc = A two-finger touchpad swipe over the mini player sends it to a screen corner, instead of changing the volume.
 settings-mini-autohide-desc = In lyrics mode, the top bar and player controls slide away, leaving only the lyrics. They come back while you point at the mini player.
+settings-mini-translation = Show lyric translations
+settings-mini-translation-desc = When translation is on in Lyrics, show the translation below each line on the card or in its place on the pill.
 settings-mini-pill-extended = Keep the pill extended in lyrics mode
 settings-mini-pill-extended-desc = The mini player stays at its hovered width while lyrics are showing, giving the line more room. Pointing at it still shows the controls.
 settings-mini-cover-bg = Cover art background
@@ -686,3 +711,9 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+
+settings-sing-desc = Sing's download: { $size }
+settings-sing-none = Not downloaded
+settings-sing-remove = Remove
+settings-sing-removed = Removed Sing's download
+settings-sing-remove-failed = Couldn't remove all of Sing's download: { $error }

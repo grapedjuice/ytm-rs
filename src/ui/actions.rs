@@ -1008,9 +1008,13 @@ fn next_pin(current: &crate::destination::Destination, a: Option<super::Pin>, b:
 }
 
 /// Whether a link to it opens for others: an uploaded album's or artist's page opens
-/// only for the account that uploaded it.
+/// only for the account that uploaded it, and an artist's songs in a library only for its.
 pub(super) fn shareable(target: &Target) -> bool {
-    !matches!(target, Target::Album(id) | Target::Artist(id) if crate::ytm::uploaded(id))
+    match target {
+        Target::Album(id) | Target::Artist(id) => !crate::ytm::uploaded(id),
+        Target::Playlist(id) => !crate::ytm::library_artist(id),
+        Target::Song(_) => true,
+    }
 }
 
 fn share_url(target: &Target, plain: bool) -> String {
@@ -1399,7 +1403,9 @@ mod share_tests {
     fn uploaded_albums_and_artists_have_no_link_to_share() {
         assert!(!shareable(&Target::Artist("FEmusic_library_privately_owned_artist_detaila_po_CICr2crg7OWpchIIY29sZHBsYXk".into())));
         assert!(!shareable(&Target::Album("FEmusic_library_privately_owned_release_detailb_po_CICr2crg7OWpchIOZ2hvc3Qgc3Rvcmllcw".into())));
+        assert!(!shareable(&Target::Playlist("MPLAUC123".into())));
         assert!(shareable(&Target::Artist("UC123".into())));
+        assert!(shareable(&Target::Playlist("PL123".into())));
         assert!(shareable(&Target::Album("MPRE123".into())));
     }
 }

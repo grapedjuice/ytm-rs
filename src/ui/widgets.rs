@@ -1411,6 +1411,13 @@ pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 
+/// [`menu_popup`] open while `open` is, for a dropdown inside another menu: egui keeps
+/// one menu open at a time, so opening this one the usual way would close that menu.
+pub fn menu_popup_bool<'a>(resp: &Response, open: &'a mut bool) -> egui::Popup<'a> {
+    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp), *open);
+    egui::Popup::menu(resp).open_bool(open).frame(theme::menu_frame(&resp.ctx.global_style()))
+}
+
 /// A menu that a right-click anywhere on `resp` opens at the pointer, even over the
 /// buttons and links inside it, which take the click themselves. Any other click on
 /// it closes the menu.
@@ -1478,26 +1485,37 @@ pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
 /// A menu row that opens `contents` beside the menu, on hover or click; an arrow at its
 /// end says so. Looks like [`menu_action`]'s rows, and what it opens like [`menu_popup`].
 pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
-    use egui::containers::menu::{MenuConfig, SubMenu};
     let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
+    show_submenu(ui, &response, contents);
+}
+
+/// Opens `contents` beside the menu from the row `response`, on hover or click, framed
+/// and animated like [`menu_popup`]. Every submenu in the app goes through here.
+pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOnce(&mut Ui)) {
+    use egui::containers::menu::{MenuConfig, SubMenu};
     let id = SubMenu::id_from_widget_id(response.id);
     // The menu's own rows below this one keep the time it opened, so they don't slide in
     // again with the submenu's.
     let menu_opened = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened")));
-    popup_extras(ui.ctx(), id, submenu_open(ui, id));
+    popup_extras(ui.ctx(), id, submenu_open_id(ui, id));
     // egui frames a submenu with the window's fill; the menu's frame differs from it only there.
     let config = MenuConfig::find(ui).style(|s: &mut egui::Style| {
         egui::containers::menu::menu_style(s);
         s.visuals.window_fill = theme::menu_fill();
     });
-    SubMenu::new().config(config).show(ui, &response, contents);
+    SubMenu::new().config(config).show(ui, response, contents);
     if let Some(since) = menu_opened {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), since));
     }
 }
 
+/// Whether the submenu that the row `response` opens is open.
+pub(super) fn submenu_open(ui: &Ui, response: &Response) -> bool {
+    submenu_open_id(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id))
+}
+
 /// Whether the submenu `id` is open: egui keeps that in the menu, not with its popups.
-fn submenu_open(ui: &Ui, id: egui::Id) -> bool {
+fn submenu_open_id(ui: &Ui, id: egui::Id) -> bool {
     egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(id))
 }
 
@@ -1521,7 +1539,7 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let lit = response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
+    let lit = response.hovered() || (opens && submenu_open(ui, &response));
     if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
@@ -1917,6 +1935,9 @@ pub struct RowOpts {
     /// Leave room for a plays column, whether or not this song has a count: set for a
     /// whole list, so its album and plays columns line up from row to row.
     pub plays_col: bool,
+    /// The duration column's width, whether or not this song has one: set for a whole list
+    /// (`list_dur_w`), so its album column lines up from row to row.
+    pub dur_w: f32,
     pub current: bool,
     pub playing: bool,
     pub accent: Color32,
@@ -2030,11 +2051,13 @@ pub fn double_click_to_play(ui: &Ui) -> bool {
 }
 
 /// Whether `resp` should play the track row. With Double-click to play on (unless `pick`
-/// is choosing a song for another action): a double click, or Enter or a screen reader's
-/// press on the row, as those have no second click. Otherwise any click.
+/// is choosing a song for another action): a double click, a single click on the cover's
+/// play icon, or Enter or a screen reader's press on the row, as those have no second click.
+/// Otherwise any click. The cover plays on its first click only: the second of a double one
+/// would play the song again, which pauses it.
 pub fn row_activated(ui: &Ui, resp: &Response, pick: bool) -> bool {
     if !pick && double_click_to_play(ui) {
-        resp.double_clicked() || keyed(resp)
+        if on_play_icon(ui, resp) { !resp.double_clicked() } else { resp.double_clicked() || keyed(resp) }
     } else {
         resp.clicked()
     }
@@ -2074,6 +2097,8 @@ pub struct Click {
     pub double: bool,
     /// On the row's checkbox.
     pub on_box: bool,
+    /// On the cover's (or track number's) play icon while not selecting.
+    pub on_play: bool,
     pub command: bool,
     pub shift: bool,
 }
@@ -2086,13 +2111,16 @@ pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bo
     // Only the mouse clicks the checkbox: Enter or a screen reader's press plays the row
     // wherever the pointer rests.
     let on_box = selecting && resp.clicked_by(egui::PointerButton::Primary) && on_checkbox(ui, resp);
-    let click = Click { clicked: resp.clicked(), mouse: resp.clicked_by(egui::PointerButton::Primary), double: resp.double_clicked(), on_box, command: mods.command, shift: mods.shift };
+    let on_play = !selecting && on_play_icon(ui, resp);
+    let click = Click { clicked: resp.clicked(), mouse: resp.clicked_by(egui::PointerButton::Primary), double: resp.double_clicked(), on_box, on_play, command: mods.command, shift: mods.shift };
     row_click_does(click, !pick && double_click_to_play(ui), selecting, mode)
 }
 
 /// What `c` does on a song row: with Double-click to play (`double_to_play`) a mouse click
-/// picks the row alone and a double one plays it, as in a file list, and Ctrl and Shift
-/// still add to the picks. Without, a click plays unless songs are being picked.
+/// picks the row alone and a double one plays it, as in a file list, except clicking the
+/// cover's play icon plays at once (its first click only: a second play of the song playing
+/// pauses it); Ctrl and Shift still add to the picks. Without, a click plays unless songs are
+/// being picked.
 pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
     let plain = !c.command && !c.shift;
     // The checkbox takes the mouse's clicks only, and with Double-click to play not the
@@ -2107,10 +2135,20 @@ pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: boo
     if !plain {
         RowClick::default()
     } else if double_to_play {
-        RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
+        if c.on_play && !selecting {
+            RowClick { pick: None, play: !c.double }
+        } else {
+            RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
+        }
     } else {
         RowClick { pick: None, play: c.clicked && !selecting }
     }
+}
+
+/// Whether the pointer clicked the cover's (or track number's) play icon on `resp`.
+fn on_play_icon(ui: &Ui, resp: &Response) -> bool {
+    resp.clicked_by(egui::PointerButton::Primary)
+        && ui.data(|d| d.get_temp::<bool>(resp.id.with("on-play"))).unwrap_or(false)
 }
 
 /// Whether the pointer is on a picking song row's checkbox, which leads the row.
@@ -2121,10 +2159,33 @@ fn on_checkbox(ui: &Ui, resp: &Response) -> bool {
     ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < resp.rect.left() + pad + 30.0)
 }
 
+/// A song lasting this long or more shows "10:00:00", which needs a wider column.
+const TEN_HOURS: u32 = 36_000;
+
 /// A song row's duration column: room for "59:59" and "9:59:59", and a little more for a
 /// length of ten hours or more ("10:00:00"), which would run into the like button.
-fn time_col_w(duration: Option<u32>) -> f32 {
-    if duration.is_some_and(|d| d >= 36_000) { 64.0 } else { 52.0 }
+fn time_col_w(secs: u32) -> f32 {
+    if secs >= TEN_HOURS { 64.0 } else { 52.0 }
+}
+
+/// Space for a song row's duration or the queue's `×` that takes its place: the list's
+/// `dur_w` (see `list_dur_w`), and the usual room for the × in a list without durations.
+fn row_duration_width(dur_w: f32, queue_remove: bool) -> f32 {
+    if queue_remove { dur_w.max(time_col_w(0)) } else { dur_w }
+}
+
+/// A list's `RowOpts::dur_w`: room for its longest duration, the same on every row so its
+/// columns line up, and none when no song has one, so titles aren't cut off by an empty gap
+/// after the like button (#1092).
+pub fn list_dur_w<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
+    let mut w = 0.0_f32;
+    for d in tracks.into_iter().filter_map(|t| t.duration) {
+        w = w.max(time_col_w(d));
+        if d >= TEN_HOURS {
+            break;
+        }
+    }
+    w
 }
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
@@ -2153,7 +2214,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = time_col_w(t.duration);
+    let dur_w = row_duration_width(o.dur_w, o.queue_remove.is_some());
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -2206,7 +2267,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         checkbox(ui, base.id.with("pick"), pos2(x + 10.0, cy), on, resp.hovered(), resp.is_pointer_button_down_on());
         x += 30.0;
     }
-    if let Some(n) = o.number {
+    let play_rect = if let Some(n) = o.number {
         let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
         if bars {
             equalizer(ui, slot.shrink(4.0), o.time, bars_on, theme::with_alpha(o.accent, opacity));
@@ -2216,6 +2277,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             ui.painter().text(slot.center(), Align2::CENTER_CENTER, n.to_string(), theme::regular(14.0), theme::with_alpha(theme::text_dim(), opacity));
         }
         x += 36.0;
+        slot
     } else {
         let img = Rect::from_min_size(pos2(x, cy - rl.thumb_px / 2.0), Vec2::splat(rl.thumb_px));
         let tr = rl.thumb_radius.unwrap_or_else(theme::thumb_radius);
@@ -2240,6 +2302,13 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, h));
         }
         x += rl.thumb_px + 14.0;
+        img
+    };
+    if resp.clicked_by(egui::PointerButton::Primary) {
+        let on_play = o.selected.is_none()
+            && !o.pick
+            && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| play_rect.contains(p));
+        ui.data_mut(|d| d.insert_temp(resp.id.with("on-play"), on_play));
     }
     let right = rect.right() - 41.0 - rl.pad;
     let dim = theme::with_alpha(theme::text_dim(), rl.byline_alpha * opacity);
@@ -3626,7 +3695,7 @@ mod time_tests {
                 let font = egui::FontId::proportional(13.0);
                 let width = |s: &str| super::time_galley(ui, s, font.clone(), egui::Color32::WHITE).rows[0].row.size.x;
                 for (secs, s) in [(3599, "59:59"), (35_999, "9:59:59"), (36_000, "10:00:00"), (86_399, "23:59:59")] {
-                    let room = super::time_col_w(Some(secs));
+                    let room = super::time_col_w(secs);
                     assert!(width(s) + 2.0 <= room, "{s}: {} in {room}", width(s));
                 }
             });
@@ -3958,6 +4027,7 @@ mod double_click_tests {
             number: None,
             show_album: false,
             plays_col: false,
+            dur_w: 52.0,
             current: false,
             playing: false,
             accent: egui::Color32::RED,
@@ -4057,13 +4127,29 @@ mod double_click_tests {
     }
 
     #[test]
-    fn with_double_click_to_play_a_double_click_on_the_cover_plays_and_keeps_the_row_picked() {
+    fn with_double_click_to_play_a_click_on_the_cover_plays_without_picking() {
         let mut h = Harness::new(true);
-        let at = h.on_box();
-        assert!(!h.click_at(at, Modifiers::NONE), "the first click picks the row, which shows its checkbox there");
+        let at = Pos2::new(h.mid.x - 180.0, h.mid.y);
+        assert!(h.click_at(at, Modifiers::NONE), "clicking the cover's play icon plays on a single click");
+        assert!(h.sel.rows.is_empty(), "and does not enter selection mode");
+    }
+
+    #[test]
+    fn with_double_click_to_play_a_double_click_on_the_cover_plays_once() {
+        let mut h = Harness::new(true);
+        let at = Pos2::new(h.mid.x - 180.0, h.mid.y);
+        assert!(h.click_at(at, Modifiers::NONE), "the first click plays");
+        // A second Play of the song playing would pause it.
+        assert!(!h.click_at(at, Modifiers::NONE), "the second click of the double one doesn't play it again");
+        assert!(h.sel.rows.is_empty(), "nor picks it");
+    }
+
+    #[test]
+    fn with_double_click_to_play_ctrl_click_on_the_cover_still_picks() {
+        let mut h = Harness::new(true);
+        let at = Pos2::new(h.mid.x - 180.0, h.mid.y);
+        assert!(!h.click_at(at, Modifiers::COMMAND), "Ctrl-click on the cover still picks");
         assert_eq!(h.sel.rows, [0].into());
-        assert!(h.click_at(at, Modifiers::NONE), "the second click lands on the new checkbox, yet plays");
-        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
     }
 
     #[test]
@@ -4144,10 +4230,15 @@ mod double_click_tests {
         let shift = Click { shift: true, ..mouse() };
         let keyed = Click { clicked: true, ..Click::default() };
         let on_box = Click { on_box: true, ..mouse() };
-        // Double-click to play: a click picks the row alone, a double one plays it.
+        let on_play = Click { on_play: true, ..mouse() };
+        // Double-click to play: a click picks the row alone, a double one plays it, and
+        // clicking the cover's play icon plays on a single click when not selecting.
         assert_eq!(row_click_does(mouse(), true, false, false), RowClick { pick: only, play: false });
         assert_eq!(row_click_does(mouse(), true, true, false), RowClick { pick: only, play: false });
         assert_eq!(row_click_does(double, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(on_play, true, false, false), RowClick { pick: None, play: true });
+        assert_eq!(row_click_does(Click { double: true, ..on_play }, true, false, false), RowClick { pick: None, play: false });
+        assert_eq!(row_click_does(Click { command: true, ..on_play }, true, false, false), RowClick { pick: toggle, play: false });
         assert_eq!(row_click_does(keyed, true, true, false), RowClick { pick: None, play: true });
         // Ctrl and Shift add to the picks, the checkbox toggles, and the Select button's
         // mode picks with every click, a double one too.
@@ -4326,6 +4417,32 @@ mod artist_column_tests {
         for x in xs {
             assert_eq!(click_at(x, false), (false, true), "at {x}");
         }
+    }
+
+    #[test]
+    fn duration_space_is_reserved_only_when_used() {
+        assert_eq!(super::row_duration_width(0.0, false), 0.0);
+        assert_eq!(super::row_duration_width(52.0, false), 52.0);
+        assert_eq!(super::row_duration_width(0.0, true), 52.0);
+        assert_eq!(super::row_duration_width(52.0, true), 52.0);
+        assert_eq!(super::row_duration_width(64.0, true), 64.0);
+    }
+
+    #[test]
+    fn a_list_with_some_durations_keeps_its_columns_lined_up() {
+        use crate::model::Track;
+        let timed = Track { duration: Some(200), ..Track::default() };
+        let untimed = Track { duration: None, ..Track::default() };
+        let long = Track { duration: Some(36_000), ..Track::default() };
+        // Any song with a duration: every row keeps the space, so the album column lines up.
+        assert_eq!(super::list_dur_w([&timed, &untimed]), 52.0);
+        assert_eq!(super::list_dur_w([&untimed, &timed]), 52.0);
+        // One of ten hours or more: every row gets its wider column, before it or after.
+        assert_eq!(super::list_dur_w([&timed, &long, &untimed]), 64.0);
+        assert_eq!(super::list_dur_w([&long, &timed]), 64.0);
+        // None has one (the home page's songs with play counts): no row keeps it.
+        assert_eq!(super::list_dur_w([&untimed, &untimed]), 0.0);
+        assert_eq!(super::list_dur_w(std::iter::empty::<&Track>()), 0.0);
     }
 }
 

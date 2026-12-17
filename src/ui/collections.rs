@@ -12,11 +12,26 @@ use super::pages::thousands;
 use super::queue::{Entry, QueueFill, QueueList, Row};
 use super::{App, Dialog};
 
+/// "Playing from" for a playlist: a podcast's id says it's one, so this holds after a
+/// restart too, before its page is opened again.
+fn playlist_label(id: &str, opened_show: bool) -> &'static str {
+    if opened_show || crate::ytm::is_show(id) {
+        crate::tr!("player-playing-podcast")
+    } else {
+        crate::tr!("player-playing-playlist")
+    }
+}
+
 impl App {
     /// What the queue was started from, while the song playing is one of it: what kind
     /// of thing it is, its name, and where it opens.
     pub(super) fn playing_from(&self) -> Option<(&'static str, String, Target)> {
         let source = self.queue_source.as_ref().filter(|_| !self.queue.plays_elsewhere())?;
+        let (label, name) = self.source_label_and_name(source)?;
+        Some((label, name, source.clone()))
+    }
+
+    pub(super) fn source_label_and_name(&self, source: &Target) -> Option<(&'static str, String)> {
         let current = self.current();
         // Played straight from its card: the name came with its songs.
         let played = || self.played_title.as_ref().filter(|(t, _)| t == source).map(|(_, n)| n.clone());
@@ -33,12 +48,7 @@ impl App {
                     list.iter().find(|c| matches!(&c.target, Target::Playlist(p) if p == id)).map(|c| c.title.clone())
                 };
                 let opened = self.opened(id);
-                let label = if opened.is_some_and(|o| o.c.is_show()) {
-                    crate::tr!("player-playing-podcast")
-                } else {
-                    crate::tr!("player-playing-playlist")
-                };
-                (label, opened.map(|o| o.c.title.clone()).or_else(played).or_else(sidebar)?)
+                (playlist_label(id, opened.is_some_and(|o| o.c.is_show())), opened.map(|o| o.c.title.clone()).or_else(played).or_else(sidebar)?)
             }
             Target::Album(id) => {
                 let from_song = || current?.album.as_ref().filter(|a| a.id.as_deref() == Some(id.as_str())).map(|a| a.name.clone());
@@ -50,7 +60,7 @@ impl App {
             }
             Target::Song(_) => return None,
         };
-        (!name.trim().is_empty()).then(|| (label, name, source.clone()))
+        (!name.trim().is_empty()).then_some((label, name))
     }
 
     /// Load an album or playlist, unless a load of it is under way. `changed`: if one is,
@@ -684,7 +694,7 @@ pub(super) fn keep_made(listed: &mut Vec<Card>, made: &mut Vec<(Card, std::time:
 mod tests {
     use super::super::lists::Lists;
     use super::super::queue::{Entry, Queue, Repeat};
-    use super::{own_row_in, pinned_first, same_rows, with_count};
+    use super::{own_row_in, pinned_first, playlist_label, same_rows, with_count};
     use crate::backend::Collection;
     use crate::model::{Card, Target, Track};
 
@@ -697,6 +707,14 @@ mod tests {
         // Sorted some other way, the rest keep that order.
         assert_eq!(pinned_first(&pinned, &cards, [2, 1, 0, 3]), [3, 1, 2, 0]);
         assert_eq!(pinned_first(&[], &cards, 0..4), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_podcast_plays_from_a_podcast_before_its_page_opens() {
+        // After a restart nothing is open: the saved id alone says it's a show.
+        assert_eq!(playlist_label("MPSPPL123", false), crate::tr!("player-playing-podcast"));
+        assert_eq!(playlist_label("PL123", false), crate::tr!("player-playing-playlist"));
+        assert_eq!(playlist_label("PL123", true), crate::tr!("player-playing-podcast"));
     }
 
     #[test]

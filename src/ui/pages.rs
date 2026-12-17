@@ -149,6 +149,7 @@ impl Rows {
             number,
             show_album,
             plays_col: t.plays.is_some(),
+            dur_w: widgets::list_dur_w([t]),
             current: self.current.is(&t.id),
             playing: self.playing,
             accent: self.accent,
@@ -319,6 +320,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
     let cols = ((avail + 16.0) / (360.0 + 16.0)).round().max(1.0);
     let col_w = ((avail + 16.0) / cols - 16.0).max(1.0);
     let mut picked = None;
+    let dur_w = widgets::list_dur_w(tracks.iter().copied());
     let (_, reached_end) = h_scroll(ui, id, nudge, tracks.len().div_ceil(rows.max(1)), col_w, 16.0, |ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
         for (c, col) in tracks.chunks(rows.max(1)).enumerate() {
@@ -326,7 +328,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
                 ui.set_width(col_w);
                 ui.vertical(|ui| {
                     for (i, t) in col.iter().enumerate() {
-                        let o = rows_ctx.opts(liked, t, None, false);
+                        let o = RowOpts { dur_w, ..rows_ctx.opts(liked, t, None, false) };
                         let resp = arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts));
                         if widgets::row_activated(ui, &resp, rows_ctx.transfer_pick) {
                             picked = Some(c * rows + i);
@@ -384,6 +386,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
     let plays_col = tracks.iter().any(|t| t.plays.is_some());
+    let dur_w = widgets::list_dur_w(tracks);
     // Only the whole list in its own order has an order to change. Hidden explicit songs
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
     let reordered = find.reordered(page);
@@ -405,6 +408,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 selected: selecting.then(|| sel.rows.contains(&i)),
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
+                dur_w,
                 album_artists,
                 artist_col,
                 ..rows.opts(liked, t, number(i, t), show_album)
@@ -1154,12 +1158,13 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             });
             ui.add_space(8.0);
             let plays_col = tracks.iter().take(4).any(|t| t.plays.is_some());
+            let dur_w = widgets::list_dur_w(tracks.iter().copied().take(4));
             let g = arrive::group(ui, "search-songs");
             for (i, t) in tracks.iter().copied().take(4).enumerate() {
                 // Its own scope, so a picked-up row dims alone.
                 ui.push_id(i, |ui| {
                     row_drag::grip(ui, drag, ids("songs"), i, t);
-                    let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
+                    let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, false) };
                     let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
                     if widgets::row_activated(ui, &resp, pick) {
                         acts.push(play(t));
@@ -1196,10 +1201,11 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         }
         ui.add_space(10.0);
         let plays_col = videos.iter().take(VIDEOS_SHOWN).any(|t| t.plays.is_some());
+        let dur_w = widgets::list_dur_w(videos.iter().copied().take(VIDEOS_SHOWN));
         for (i, t) in videos.iter().copied().take(VIDEOS_SHOWN).enumerate() {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
-                let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
+                let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, false) };
                 let resp = track_row(ui, t, &o, acts);
                 if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
@@ -1215,11 +1221,12 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         }
         ui.add_space(10.0);
         let plays_col = tracks.iter().skip(4).any(|t| t.plays.is_some());
+        let dur_w = widgets::list_dur_w(tracks.iter().copied().skip(4));
         let g = arrive::group(ui, "search-more");
         for (i, t) in tracks.iter().copied().skip(4).enumerate() {
             ui.push_id(("more", i), |ui| {
                 row_drag::grip(ui, drag, ids("more"), i, t);
-                let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, true) };
+                let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, true) };
                 let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
                 if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
@@ -1237,10 +1244,11 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         ui.add_space(26.0);
         ui.label(RichText::new(crate::tr!("nav-episodes")).font(theme::bold(24.0)));
         ui.add_space(10.0);
+        let dur_w = widgets::list_dur_w(episodes.iter().copied().take(6));
         for (i, t) in episodes.iter().copied().take(6).enumerate() {
             ui.push_id(("episodes", i), |ui| {
                 row_drag::grip(ui, drag, ids("episodes"), i, t);
-                let o = RowOpts { pick, ..rows.opts(liked, t, None, false) };
+                let o = RowOpts { pick, dur_w, ..rows.opts(liked, t, None, false) };
                 let resp = track_row(ui, t, &o, acts);
                 if widgets::row_activated(ui, &resp, pick) {
                     // An episode plays alone: a radio from it would queue songs after it.
@@ -1376,11 +1384,12 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
     ui.add_space(10.0);
     let list = egui::Id::unique(("search-all", section));
     let plays_col = found.iter().any(|t| t.plays.is_some());
+    let dur_w = widgets::list_dur_w(found.iter().copied());
     let g = arrive::group(ui, ("search-all", section));
     for (i, t) in found.iter().copied().enumerate() {
         ui.push_id(i, |ui| {
             row_drag::grip(ui, drag, list, i, t);
-            let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
+            let o = RowOpts { pick, plays_col, dur_w, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
             let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
             if widgets::row_activated(ui, &resp, pick) {
                 acts.push(search_play(t, pick, &current));
@@ -1557,7 +1566,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let downloaded = all_downloaded(app, id);
     let run = app.download_runs.iter().find(|r| r.key == id).map(|r| (r.done, r.total, r.cancelled));
     // A playlist can be kept downloaded, signed in; an album doesn't change, so its Download is enough.
-    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album).map(|_| app.wants_downloaded(id));
+    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album && !crate::ytm::library_artist(id)).map(|_| app.wants_downloaded(id));
     let Some(o) = app.lists.get(id) else { return };
     // Sorted once all of it is here: until then it plays as it arrives.
     app.find.hold(&app.page, !o.complete);
@@ -1695,9 +1704,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     if !tracks.is_empty() {
                         select_pill(ui, selection, page);
                     }
-                    // Liked Music and Episodes for later are the account's own lists: they can't be
-                    // saved, removed, edited or deleted.
-                    let auto = matches!(id, "LM" | "SE");
+                    // Liked Music, Episodes for later and an artist's songs in the library are the
+                    // account's own lists: they can't be saved, removed, edited or deleted.
+                    let auto = matches!(id, "LM" | "SE") || crate::ytm::library_artist(id);
                     if app.logged_in && !auto {
                         let saved = app.library.as_ref().is_some_and(|l| {
                             let cards = if is_album { &l.albums } else { &l.playlists };
@@ -1975,6 +1984,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         });
         ui.add_space(12.0);
         let plays_col = top.iter().take(5).any(|t| t.plays.is_some());
+        let dur_w = widgets::list_dur_w(top.iter().copied().take(if uploaded { top.len() } else { 8 }));
         // They can be dragged onto a playlist in the sidebar.
         let list = egui::Id::unique(("artist-top", id));
         // Two columns on a wide page, in the themes that have them.
@@ -1985,7 +1995,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 for (i, t) in top.iter().enumerate().take(shown) {
                     c[i % 2].push_id(i, |ui| {
                         row_drag::grip(ui, drag, list, i, t);
-                        let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
+                        let o = RowOpts { plays_col: false, dur_w, ..rows.opts(&app.liked, t, None, true) };
                         let resp = track_row(ui, t, &o, acts);
                         if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                             acts.push(rows.play(Action::Play(queue(), i)));
@@ -1998,7 +2008,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             // Its own scope, so a picked-up row dims alone.
             ui.push_id(i, |ui| {
                 row_drag::grip(ui, drag, list, i, t);
-                let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
+                let o = RowOpts { plays_col, dur_w, ..rows.opts(&app.liked, t, None, true) };
                 let resp = track_row(ui, t, &o, acts);
                 if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                     acts.push(rows.play(Action::Play(queue(), i)));
@@ -2046,16 +2056,23 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, None);
-        // The shelf's songs as one queue: the cards only play one each.
+        // All of them as one queue: the cards only play one each, and the shelf only has
+        // some of them. Without the list they're on, the shelf's.
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
         if !songs.is_empty() {
             ui.push_id(("a-lib-play", id), |ui| ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
+                let list = a.library_list.clone().map(Target::Playlist);
                 if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
-                    acts.push(Action::Play(songs.clone(), 0));
+                    acts.push(list.clone().map_or_else(|| Action::Play(songs.clone(), 0), |l| Action::PlayCollection(l, false)));
                 }
                 if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    acts.push(Action::Shuffle(songs));
+                    acts.push(list.clone().map_or_else(|| Action::Shuffle(songs), |l| Action::PlayCollection(l, true)));
+                }
+                if let Some(list) = list
+                    && pill(ui, crate::tr!("nav-show-all"), None, false).clicked()
+                {
+                    acts.push(Action::Open(list));
                 }
             }));
         }
@@ -2470,9 +2487,12 @@ thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
 }
 
-/// Every word is in `text` or the name of its section, as it's spelt there or in either
-/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
-/// lowercase.
+fn settings_words(query: &str) -> Vec<String> {
+    super::find::fold(query).split_whitespace().map(str::to_owned).collect()
+}
+
+/// Every word is in the text or section name, ignoring case and accents. Also try
+/// the original spelling so a word half typed ("colou") still finds "colours".
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
     words_in(words, section, text, false)
 }
@@ -2485,7 +2505,7 @@ fn theme_match(words: &[String], section: &str, text: &str) -> bool {
 }
 
 fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
-    let (section, text) = (section.to_lowercase(), text.to_lowercase());
+    let (section, text) = (super::find::fold(section), super::find::fold(text));
     let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
     words.iter().enumerate().all(|(i, w)| {
         let (one, last) = (one_spelling(w), i + 1 == words.len());
@@ -2557,7 +2577,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         app.settings_page = false;
         return;
     }
-    let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let words = settings_words(&app.settings_query);
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
     // Clear of the window's own buttons, which stay over it.
@@ -2795,6 +2815,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Playback => {
             settings_playback(app, ui);
             settings_tempo(app, ui);
+            settings_sources(app, ui);
         }
         SettingsTab::Sound => settings_sound(app, ui),
         SettingsTab::Equalizer => settings_equalizer(app, ui),
@@ -3133,6 +3154,185 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
         });
     });
+}
+
+/// A change to the list of the user's own audio sources, made on one of its rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceChange {
+    Switch(usize, bool),
+    Swap(usize, usize),
+    Remove(usize),
+}
+
+impl SourceChange {
+    fn apply(self, list: &mut Vec<crate::sources::UserSource>) {
+        match self {
+            Self::Switch(i, on) => list[i].enabled = on,
+            Self::Swap(a, b) => list.swap(a, b),
+            Self::Remove(i) => drop(list.remove(i)),
+        }
+    }
+}
+
+/// Why an address can't be a source, in the app's language.
+fn source_error(e: crate::sources::AddError) -> &'static str {
+    use crate::sources::AddError::*;
+    match e {
+        BadAddress => tr!("settings-source-bad-address"),
+        Insecure => tr!("settings-source-insecure"),
+        Unreachable => tr!("settings-source-unreachable"),
+        NotAddOn => tr!("settings-source-not-a-source"),
+        NoSearch => tr!("settings-source-no-search"),
+        Declined => tr!("settings-source-declined"),
+    }
+}
+
+/// The user's sources, a row each in the order they're asked: its name and the host
+/// it's on (never the rest of its address, which can hold a token), with its switch and
+/// the buttons that move and remove it.
+fn source_rows(ui: &mut Ui, list: &[crate::sources::UserSource]) -> Option<SourceChange> {
+    let mut change = None;
+    for (i, s) in list.iter().enumerate() {
+        setting_row_wide(ui, &s.name, Some(&s.host()), 260.0, |ui| {
+            let mut on = s.enabled;
+            if toggle(ui, &mut on, &s.name).changed() {
+                change = Some(SourceChange::Switch(i, on));
+            }
+            if pill(ui, tr!("ui-remove"), None, false).clicked() {
+                change = Some(SourceChange::Remove(i));
+            }
+            if ui.add_enabled(i + 1 < list.len(), egui::Button::new("↓").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-lower")).clicked() {
+                change = Some(SourceChange::Swap(i, i + 1));
+            }
+            if ui.add_enabled(i > 0, egui::Button::new("↑").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-higher")).clicked() {
+                change = Some(SourceChange::Swap(i, i - 1));
+            }
+        });
+        divider(ui);
+    }
+    change
+}
+
+/// Save the user's sources as changed, and say so if they couldn't be. The playing song
+/// goes on as it is; the next one, fetched ahead by the old list, is fetched again.
+fn save_sources(app: &mut App, list: &[crate::sources::UserSource]) -> bool {
+    match crate::sources::save(app.backend.data_dir(), list) {
+        Ok(()) => {
+            app.clear_staged();
+            app.backend.sources_changed();
+            app.prefetch_next();
+            true
+        }
+        Err(e) => {
+            app.source_note = Some((false, tr!("settings-source-save-failed", error = format!("{e:#}"))));
+            false
+        }
+    }
+}
+
+/// Whether an address that checked out is asked about before it's kept: every one is,
+/// the first and each after it, unless it's in the list already (which is said instead).
+fn asks_before_adding(list: &[crate::sources::UserSource], source: &crate::sources::UserSource) -> bool {
+    !list.iter().any(|s| s.url == source.url)
+}
+
+/// Add a source whose address checked out (`sources::check`) to the end of the list,
+/// unless it's there already.
+pub(super) fn add_source(app: &mut App, source: crate::sources::UserSource) {
+    let mut list = crate::sources::current().to_vec();
+    if list.iter().any(|s| s.url == source.url) {
+        app.source_note = Some((false, tr!("settings-source-already-added").to_owned()));
+        return;
+    }
+    let added = tr!("settings-source-added", name = source.name.as_str(), host = source.host());
+    list.push(source);
+    if save_sources(app, &list) {
+        app.source_url.clear();
+        app.source_note = Some((true, added));
+    }
+}
+
+/// Settings › Playback › Sources: audio sources of the user's own, asked for a song
+/// before YouTube Music is. The app comes with none.
+fn settings_sources(app: &mut App, ui: &mut Ui) {
+    // An address whose check came back: each source is asked about before it's kept.
+    // Not while another dialog is open, which the question would take the place of; it
+    // waits for that one to close.
+    let checked = if app.dialog.is_some() { None } else { app.source_check.lock().unwrap().take_if(|c| c.is_some()).flatten() };
+    match checked {
+        Some(Ok(source)) if asks_before_adding(&crate::sources::current(), &source) => app.dialog = Some(super::Dialog::ConfirmSource(source)),
+        // In the list already, which it says.
+        Some(Ok(source)) => add_source(app, source),
+        Some(Err(e)) => app.source_note = Some((false, source_error(e).to_owned())),
+        None => {}
+    }
+    let list = crate::sources::current();
+    let (mut change, mut add) = (None, false);
+    settings_section(ui, tr!("settings-sources"), None, None, |ui| {
+        let note = if list.is_empty() { tr!("settings-sources-empty") } else { tr!("settings-sources-note") };
+        if filter_show(ui, note) {
+            ui.add_space(12.0);
+            widgets::note(ui, note, theme::regular(12.5), theme::text_dim());
+            ui.add_space(12.0);
+            divider(ui);
+        }
+        change = source_rows(ui, &list);
+        if !list.is_empty() {
+            setting_row(ui, tr!("settings-sources-downloads"), Some(tr!("settings-sources-downloads-desc")), |ui| {
+                let mut on = crate::sources::downloads();
+                if toggle(ui, &mut on, tr!("settings-sources-downloads")).changed() {
+                    crate::sources::set_downloads(on);
+                }
+            });
+            divider(ui);
+        }
+        // Shown with the rest in a search for it.
+        if !filter_hit(&format!("{} {note}", tr!("settings-source-address"))) {
+            return;
+        }
+        ui.add_space(12.0);
+        let checking = matches!(*app.source_check.lock().unwrap(), Some(None));
+        // Not before the saved list is read: there'd be nothing to add it to.
+        let ready = !checking && crate::sources::loaded() && !app.source_url.trim().is_empty();
+        let field = super::text_field(ui, tr!("settings-source-address"), &mut app.source_url, false, "https://");
+        add = ready && field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if checking {
+                widgets::loader(ui);
+                ui.add_space(8.0);
+                widgets::note(ui, tr!("settings-checking"), theme::regular(12.5), theme::text_dim());
+            } else {
+                add |= pill(ui, tr!("settings-source-add"), None, ready).clicked() && ready;
+                ui.add_space(8.0);
+                let note = if cfg!(windows) { tr!("settings-source-kept-note") } else { tr!("settings-source-kept-note-system") };
+                widgets::note(ui, note, theme::regular(12.5), theme::text_dim());
+            }
+        });
+        if let Some((ok, text)) = &app.source_note {
+            ui.add_space(8.0);
+            ui.label(RichText::new(text).font(theme::regular(12.5)).color(if *ok { theme::text_dim() } else { theme::RED }));
+        }
+        ui.add_space(12.0);
+    });
+    if let Some(change) = change {
+        let mut changed = list.to_vec();
+        change.apply(&mut changed);
+        if save_sources(app, &changed) {
+            app.source_note = None;
+        }
+    }
+    if add {
+        // Asked off this thread: the page stays as it is until the answer comes.
+        let (slot, b, pasted) = (app.source_check.clone(), app.backend.clone(), app.source_url.trim().to_owned());
+        app.source_note = None;
+        *slot.lock().unwrap() = Some(None);
+        app.backend.spawn(async move {
+            let checked = crate::sources::check(&pasted).await;
+            *slot.lock().unwrap() = Some(Some(checked));
+            b.wake();
+        });
+    }
 }
 
 /// Settings › Content & ratings: what's shown, and what a like or dislike does.
@@ -3502,6 +3702,7 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
                 });
             });
         });
+        super::sing::storage_row(app, ui);
     });
 }
 
@@ -4358,6 +4559,10 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             divider(ui);
             setting_row(ui, tr!("settings-mini-autohide"), Some(tr!("settings-mini-autohide-desc")), |ui| {
                 toggle(ui, &mut app.mini.lyrics_autohide, tr!("settings-mini-autohide"));
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-translation"), Some(tr!("settings-mini-translation-desc")), |ui| {
+                toggle(ui, &mut app.mini.translation, tr!("settings-mini-translation"));
             });
             divider(ui);
             setting_row(ui, tr!("settings-mini-pill-extended"), Some(tr!("settings-mini-pill-extended-desc")), |ui| {
@@ -6162,8 +6367,14 @@ mod settings_search_tests {
         assert!(!de.matches("romana"));
     }
 
-    fn words(q: &str) -> Vec<String> {
-        q.to_lowercase().split_whitespace().map(str::to_owned).collect()
+    use super::settings_words as words;
+
+    #[test]
+    fn settings_ignore_accents_in_queries_sections_and_labels() {
+        assert!(words_match(&words("redare automata"), "Redare", "Redare automată"));
+        assert!(words_match(&words("tastatura ÎNAINTE"), "Comenzi rapide de la tastatură", "Înainte"));
+        assert!(words_match(&words("automată"), "Redare", "Automata"));
+        assert!(!words_match(&words("redare manuala"), "Redare", "Redare automată"));
     }
 
     #[test]
@@ -6551,5 +6762,98 @@ mod pinned_device_tests {
         assert_eq!(ids(Some(&(Destination::Local(Some("b".into())), "USB Headset".into()))), ["a", "c"]);
         // A pin on something that isn't a listed card hides nothing.
         assert_eq!(ids(Some(&(Destination::Local(None), String::new()))), ["a", "b", "c"]);
+    }
+}
+
+#[cfg(test)]
+mod source_settings_tests {
+    use super::*;
+    use crate::sources::{AddError, UserSource};
+
+    fn source(url: &str, name: &str) -> UserSource {
+        UserSource { url: url.to_owned(), name: name.to_owned(), id: name.to_lowercase(), enabled: true, allow_downloads: true }
+    }
+
+    /// All the text drawn for the rows of `list`, in a search for `q`.
+    fn rows_drawn(list: &[UserSource], q: &str) -> String {
+        fn text(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(all) => all.iter().for_each(|s| text(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        let mut output = ctx.run_ui(raw, |ui| {
+            FILTER.set(SettingsFilter { words: q.to_lowercase().split_whitespace().map(str::to_owned).collect(), ..Default::default() });
+            settings_section(ui, "Sources", None, None, |ui| assert_eq!(source_rows(ui, list), None));
+            FILTER.take();
+        });
+        output.textures_delta.clear();
+        let mut out = String::new();
+        output.shapes.iter().for_each(|s| text(&s.shape, &mut out));
+        out
+    }
+
+    #[test]
+    fn a_row_shows_a_source_s_name_and_host_and_never_its_address() {
+        let list = [source("https://user:hunter2@example.com/t0ken/abc?key=s3cret", "My server"), source("http://127.0.0.1:8080/priv4te", "Other one")];
+        let drawn = rows_drawn(&list, "");
+        for shown in ["My server", "example.com", "Other one", "127.0.0.1"] {
+            assert!(drawn.contains(shown), "{shown} isn't in {drawn:?}");
+        }
+        for secret in ["t0ken", "abc", "s3cret", "hunter2", "priv4te", "8080", "https://", "http://"] {
+            assert!(!drawn.contains(secret), "{secret} is in {drawn:?}");
+        }
+        // A search finds a source by its name or its host, and leaves the others out.
+        let drawn = rows_drawn(&list, "example.com");
+        assert!(drawn.contains("My server") && !drawn.contains("Other one"), "{drawn:?}");
+        let drawn = rows_drawn(&list, "other");
+        assert!(drawn.contains("127.0.0.1") && !drawn.contains("My server"), "{drawn:?}");
+        // With none, there are no rows.
+        assert!(!rows_drawn(&[], "").contains("example.com"));
+    }
+
+    #[test]
+    fn a_change_is_made_to_the_row_it_was_asked_of() {
+        let list = || vec![source("https://example.com/a", "A"), source("https://example.com/b", "B"), source("https://example.com/c", "C")];
+        let after = |change: SourceChange| {
+            let mut list = list();
+            change.apply(&mut list);
+            list.iter().map(|s| format!("{}{}", s.name, if s.enabled { "" } else { " off" })).collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(after(SourceChange::Switch(1, false)), "A, B off, C");
+        assert_eq!(after(SourceChange::Swap(0, 1)), "B, A, C");
+        assert_eq!(after(SourceChange::Swap(2, 1)), "A, C, B");
+        assert_eq!(after(SourceChange::Remove(0)), "B, C");
+    }
+
+    #[test]
+    fn every_source_is_asked_about_before_it_is_added() {
+        let (first, second) = (source("https://example.com/a", "A"), source("https://example.com/b", "B"));
+        assert!(asks_before_adding(&[], &first));
+        // Not only the first.
+        assert!(asks_before_adding(std::slice::from_ref(&first), &second));
+        assert!(asks_before_adding(&[first.clone(), source("https://example.com/c", "C")], &second));
+        // One that's there already isn't asked about: it isn't added.
+        assert!(!asks_before_adding(&[first.clone(), second], &first));
+        // The question says what the source gets, and whose address it sees.
+        let body = tr!("dialog-add-source-body", name = "My server", host = "example.com");
+        assert!(body.contains("My server (example.com)") && body.contains("title and artist") && body.contains("up next") && body.contains("download") && body.contains("proxy"), "{body}");
+        assert!(!body.contains("length"), "{body}");
+    }
+
+    #[test]
+    fn each_reason_an_address_cant_be_added_has_its_own_words() {
+        let all = [AddError::BadAddress, AddError::Insecure, AddError::Unreachable, AddError::NotAddOn, AddError::NoSearch, AddError::Declined].map(source_error);
+        for (i, text) in all.iter().enumerate() {
+            assert!(!text.is_empty() && !all[..i].contains(text), "{text:?}");
+            // Nothing that says where to get one.
+            assert!(!text.contains("example") && !text.contains("www"), "{text:?}");
+        }
     }
 }

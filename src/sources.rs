@@ -245,6 +245,16 @@ pub fn loaded() -> bool {
 fn set_current(list: &[UserSource]) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(list.into());
     STATE.clear();
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// How many times the list in use has been put to use (`set_current`).
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Which list of sources is in use: changed whenever it's loaded or saved. A stream
+/// opened for one song ahead under an older list was found by that list, and is dropped.
+pub fn changes() -> u64 {
+    CHANGES.load(std::sync::atomic::Ordering::Acquire)
 }
 
 /// Read the saved list and put it to use. One that's missing or damaged is an empty list.
@@ -269,11 +279,9 @@ fn read(data_dir: &Path) -> Vec<UserSource> {
     })
 }
 
+/// An empty list too is saved as one (`[]`), not by deleting what was: a delete the
+/// credential store failed would leave the old list there, to come back on the next start.
 fn store(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
-    if list.is_empty() {
-        crate::vault::delete(VAULT, data_dir);
-        return Ok(());
-    }
     crate::vault::set(VAULT, data_dir, &serde_json::to_vec(list)?)
 }
 
@@ -651,6 +659,14 @@ struct Want<'a> {
     title: &'a str,
     artists: &'a [String],
     duration: Option<u32>,
+}
+
+/// What a search of the source at `url` for `want` is remembered by: the song as it's
+/// asked for, every character of it. Not as it's compared (`norm`), which takes a title
+/// of symbols alone ("+", "÷") to nothing, so that one song's hit would be another's
+/// without its match being checked.
+fn search_key(url: &str, want: &Want) -> String {
+    format!("{url}\n{:?}\n{:?}\n{:?}", want.title, want.artists, want.duration)
 }
 
 /// The version words in a title, as whole words: "Alive" isn't live.
@@ -1123,7 +1139,7 @@ async fn ask(state: &State, s: &UserSource, want: &Want<'_>, purpose: Purpose, i
         return Ok(None);
     }
     let artist = want.artists.first().map_or("", String::as_str);
-    let search_key = format!("{}\n{}\n{}\n{:?}", s.url, norm(want.title), norm(&want.artists.join(", ")), want.duration);
+    let search_key = search_key(&s.url, want);
     // Twice at most: an address that came with a search, and has since run out, means searching again.
     for _ in 0..2 {
         let remembered = fresh(&state.inner().searches, &search_key);
@@ -1303,38 +1319,48 @@ pub async fn find_among_for(list: &[UserSource], song: &Song, purpose: Purpose, 
 /// unless that's gone on for two downloads running (`failed`).
 pub struct ForDownload {
     state: Arc<State>,
-    list: Arc<[UserSource]>,
+    /// The sources it may ask, read again each time it asks or waits: one removed or
+    /// switched off meanwhile, or downloads from sources switched off, isn't asked again.
+    list: Box<dyn Fn() -> Arc<[UserSource]> + Send + Sync>,
 }
 
-/// The sources switched on, for a download.
+/// The sources switched on, for a download: the list in use whenever it's asked
+/// (`current`), none once downloads don't come from sources (`downloads`).
 pub fn for_download() -> ForDownload {
-    ForDownload { state: STATE.clone(), list: current() }
+    ForDownload { state: STATE.clone(), list: Box::new(|| if downloads() { current() } else { Arc::from([]) }) }
 }
 
 impl ForDownload {
     /// Sources of a test's own, apart from the list in use and what's remembered.
     #[cfg(test)]
     pub fn among(list: &[UserSource]) -> Self {
-        Self { state: Arc::default(), list: list.into() }
+        let list: Arc<[UserSource]> = list.into();
+        Self::changing(move || list.clone())
+    }
+
+    /// `among`, with a list that may change as it goes, for tests.
+    #[cfg(test)]
+    pub fn changing(list: impl Fn() -> Arc<[UserSource]> + Send + Sync + 'static) -> Self {
+        Self { state: Arc::default(), list: Box::new(list) }
     }
 
     /// `find_but`, for a download, at this `go` of it.
     pub async fn find(&self, song: &Song, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>, go: &Go<'_>) -> Option<Found> {
-        find_in(&self.state, &self.list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, &skip, id, Some(go)).await
+        find_in(&self.state, &(self.list)(), &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, &skip, id, Some(go)).await
     }
 
     /// Wait for the sources `skip` doesn't leave out that are left out for a while or
     /// left be to be asked again: a minute at most, and not at all for one that
     /// declined or that downloads have stopped waiting for. Dropped, it stops waiting.
     pub async fn wait_out(&self, skip: &(dyn Fn(u64) -> bool + Sync)) {
-        if let Some(until) = self.state.back_at(&self.list, skip) {
+        if let Some(until) = self.state.back_at(&(self.list)(), skip) {
             tokio::time::sleep(until.saturating_duration_since(Instant::now())).await;
         }
     }
 
     /// Whether `wait_out` would wait.
     pub fn due_back(&self, skip: &(dyn Fn(u64) -> bool + Sync)) -> bool {
-        self.state.back_at(&self.list, skip).is_some()
+        self.state.back_at(&(self.list)(), skip).is_some()
     }
 
     /// The source `found` came from couldn't give the song's file just now: downloads
@@ -1366,7 +1392,7 @@ impl ForDownload {
 
     /// The names of the sources a download would ask and can't just now.
     pub fn unavailable(&self, skip: &(dyn Fn(u64) -> bool + Sync)) -> Vec<String> {
-        self.state.out(&self.list, skip)
+        self.state.out(&(self.list)(), skip)
     }
 
     /// Whether `found`'s source is being left out for a while, for tests.
@@ -1546,6 +1572,21 @@ mod tests {
     /// An address nothing listens at.
     fn nowhere() -> SocketAddr {
         std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
+    }
+
+    /// Songs whose titles are symbols alone, which compare as nothing, are searched for
+    /// apart: a hit remembered for "+" isn't taken for "÷" unchecked.
+    #[test]
+    fn songs_of_symbols_alone_are_remembered_apart() {
+        let artists = ["Ed Sheeran".to_owned()];
+        let want = |title| Want { title, artists: &artists, duration: Some(240) };
+        assert_eq!(norm("+"), norm("÷"), "the titles compare the same");
+        assert_ne!(search_key("http://127.0.0.1/", &want("+")), search_key("http://127.0.0.1/", &want("÷")));
+        // Nor do artists run together.
+        let (two, one) = (["A".to_owned(), "B".to_owned()], ["A, B".to_owned()]);
+        let by = |artists| search_key("u", &Want { title: "T", artists, duration: None });
+        assert_ne!(by(&two[..]), by(&one[..]));
+        assert_eq!(search_key("u", &want("+")), search_key("u", &want("+")));
     }
 
     #[test]
@@ -2584,7 +2625,10 @@ mod tests {
         store(&dir, &list[..1]).unwrap();
         assert_eq!(read(&dir), &list[..1]);
         store(&dir, &[]).unwrap();
-        assert!(crate::vault::get(VAULT, &dir).is_none(), "an empty list leaves nothing saved");
+        // Saved as an empty list, not left to a delete that may not take.
+        assert_eq!(crate::vault::get(VAULT, &dir).as_deref(), Some(&b"[]"[..]), "an empty list is saved as one");
+        assert!(read(&dir).is_empty());
+        crate::vault::delete(VAULT, &dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

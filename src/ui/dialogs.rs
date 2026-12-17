@@ -190,7 +190,11 @@ impl App {
                         super::pages::add_source(self, source);
                     }
                 }
-                Some(false) => self.dialog = None,
+                // Not added: the address isn't left in the field to be added by mistake.
+                Some(false) => {
+                    self.dialog = None;
+                    self.source_url.clear();
+                }
                 None => {}
             }
             return;

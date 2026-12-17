@@ -3236,7 +3236,9 @@ pub(super) fn add_source(app: &mut App, source: crate::sources::UserSource) {
 /// before YouTube Music is. The app comes with none.
 fn settings_sources(app: &mut App, ui: &mut Ui) {
     // An address whose check came back: each source is asked about before it's kept.
-    let checked = app.source_check.lock().unwrap().take_if(|c| c.is_some()).flatten();
+    // Not while another dialog is open, which the question would take the place of; it
+    // waits for that one to close.
+    let checked = if app.dialog.is_some() { None } else { app.source_check.lock().unwrap().take_if(|c| c.is_some()).flatten() };
     match checked {
         Some(Ok(source)) if asks_before_adding(&crate::sources::current(), &source) => app.dialog = Some(super::Dialog::ConfirmSource(source)),
         // In the list already, which it says.

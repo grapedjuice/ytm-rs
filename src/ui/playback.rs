@@ -53,6 +53,11 @@ fn asked_of_sources(t: &Track, jam: bool) -> Option<crate::sources::Song> {
     if jam { None } else { crate::sources::song(t) }
 }
 
+/// Whether what plays is a file of one of the user's sources.
+fn from_source(info: Option<&crate::quality::StreamInfo>) -> bool {
+    info.is_some_and(|i| matches!(i.origin, crate::quality::Origin::Source { .. }))
+}
+
 /// Whether Now playing shows the Song/Video switch: a music video keeps its own; a song
 /// gets one while its music video plays or is known, or when this play chose a side;
 /// songs-only leaves a song without one unless that happened.
@@ -214,6 +219,28 @@ impl App {
     /// music video, or the song a music video stands in for.
     pub(super) fn heard_song(&self) -> Option<&Track> {
         self.playing_as().filter(|t| !t.has_video()).or(self.current())
+    }
+
+    /// A jam starts here or is joined: everyone in it hears YouTube's recording, so none
+    /// of the user's sources is played from (`asked_of_sources`). What was fetched or
+    /// staged ahead from one goes, and the playing song, if it's a source's file, opens
+    /// again from YouTube where it is. (After `play_listed_upload`, which may have opened
+    /// it again already: then what plays isn't a source's.)
+    pub(super) fn off_sources_for_jam(&mut self) {
+        self.clear_staged();
+        self.backend.sources_changed();
+        if self.jam.is_host() {
+            self.prefetch_next();
+        }
+        if !from_source(self.audio.status.stream_info(self.generation).as_ref()) {
+            return;
+        }
+        let at = self.current_at();
+        if self.playing() || self.buffering {
+            self.play_current_at(at, false);
+        } else {
+            self.resume_at = Some(at);
+        }
     }
 
     /// Play the current track as itself again, from where its stand-in is now: a music
@@ -1446,7 +1473,7 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, asked_of_sources, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 
     #[test]
@@ -1458,6 +1485,18 @@ mod tests {
         assert_eq!(asked_of_sources(&song, true), None);
         // What they're never asked for stays so.
         assert_eq!(asked_of_sources(&Track { video: true, ..song }, false), None);
+    }
+
+    /// Joining or starting a jam opens the playing song again from YouTube only when
+    /// it's a source's file (`off_sources_for_jam`).
+    #[test]
+    fn a_jam_reopens_only_a_sources_file() {
+        use crate::quality::{Codec, Origin, StreamInfo};
+        let info = |origin| StreamInfo { codec: Codec::Flac, itag: None, kbps: None, bit_depth: Some(16), sample_rate: Some(44_100), origin };
+        assert!(from_source(Some(&info(Origin::Source { name: "My server".into() }))));
+        assert!(!from_source(Some(&info(Origin::Stream))));
+        assert!(!from_source(Some(&info(Origin::Downloaded { ext: "flac".into() }))));
+        assert!(!from_source(None), "nothing playing, or a play not started yet");
     }
 
     #[test]

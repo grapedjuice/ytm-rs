@@ -745,7 +745,7 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                     } else if segments.is_none() && idx >= REFUSE_FROM.load(std::sync::atomic::Ordering::Relaxed) {
                         Err(anyhow::Error::new(SimulatedRefusal))
                     } else if let Some(local) = local {
-                        fetch_source(&url, local, a, b).await
+                        fetch_source(&url, local, a, b, shared.total).await
                     } else {
                         // A refreshed URL is tied to the address that resolved it, which is the
                         // current shared client's (a proxy may have switched exits since).
@@ -924,7 +924,10 @@ pub fn unreached(e: &anyhow::Error) -> bool {
 /// Bytes `a`-`b` of a file of one of the user's sources, through `sources::get`: its
 /// rules for where a source may send the app hold for every request, and nothing of
 /// YouTube's goes along. Errors leave the address out, which may hold a token.
-async fn fetch_source(url: &str, local: bool, a: u64, b: u64) -> anyhow::Result<Bytes> {
+/// It's bytes `a`-`b` of a file `total` long, as the source said when it was opened, or
+/// an error: a server that sends another range, or another file's, would have the wrong
+/// bytes played as these.
+async fn fetch_source(url: &str, local: bool, a: u64, b: u64, total: u64) -> anyhow::Result<Bytes> {
     let stalled = || anyhow::Error::new(Stalled(SOURCE_STALL));
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(reqwest::header::RANGE, format!("bytes={a}-{b}").parse()?);
@@ -934,6 +937,7 @@ async fn fetch_source(url: &str, local: bool, a: u64, b: u64) -> anyhow::Result<
         return Err(RanOut(status).into());
     }
     anyhow::ensure!(status == reqwest::StatusCode::PARTIAL_CONTENT, "the source answered HTTP {} for a range", status.as_u16());
+    anyhow::ensure!(content_range(resp.headers()) == Some((a, b, total)), "the source sent another range than the one asked for");
     let expect = (b - a + 1) as usize;
     anyhow::ensure!(resp.content_length().is_none_or(|n| n <= expect as u64), "the source sent more than the range asked for");
     let mut buf = bytes::BytesMut::with_capacity(expect);
@@ -1033,15 +1037,10 @@ pub async fn probe_source(url: &str, local: bool) -> anyhow::Result<(String, u64
         return Err(NotNow(format!("the source's file wasn't served (HTTP {})", status.as_u16())).into());
     }
     anyhow::ensure!(status == reqwest::StatusCode::PARTIAL_CONTENT, "the source's file isn't served in ranges (HTTP {})", status.as_u16());
-    let total: u64 = resp
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.rsplit_once('/'))
-        .and_then(|(_, t)| t.trim().parse().ok())
-        .ok_or_else(|| anyhow::anyhow!("the source didn't give the file's size"))?;
+    let (from, to, total) = content_range(resp.headers()).ok_or_else(|| anyhow::anyhow!("the source didn't give the file's size"))?;
     anyhow::ensure!(total >= SOURCE_HEAD as u64, "the source's file is too short to be audio");
     anyhow::ensure!(total <= SOURCE_MAX, "the source's file is too large ({} MB)", total / (1024 * 1024));
+    anyhow::ensure!((from, to) == (0, SOURCE_HEAD as u64 - 1), "the source sent another range than the one asked for");
     anyhow::ensure!(resp.content_length().is_none_or(|n| n <= SOURCE_HEAD as u64), "the source sent more than the range asked for");
     let at = resp.url().to_string();
     let mut head = bytes::BytesMut::with_capacity(SOURCE_HEAD);
@@ -1051,6 +1050,21 @@ pub async fn probe_source(url: &str, local: bool) -> anyhow::Result<(String, u64
     }
     anyhow::ensure!(head.len() == SOURCE_HEAD, "the source's file is too short to be audio");
     Ok((at, total, head.freeze()))
+}
+
+/// What a `Content-Range` header says was sent: `bytes a-b/total`, as three numbers.
+/// `None` for anything else, a total that isn't known ("*") too, or a range that
+/// doesn't lie within the file.
+fn content_range(headers: &reqwest::header::HeaderMap) -> Option<(u64, u64, u64)> {
+    parse_content_range(headers.get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?)
+}
+
+fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
+    let (range, total) = value.trim().strip_prefix("bytes ")?.split_once('/')?;
+    let (a, b) = range.split_once('-')?;
+    let number = |n: &str| n.trim().parse::<u64>().ok();
+    let (a, b, total) = (number(a)?, number(b)?, number(total)?);
+    (a <= b && b < total).then_some((a, b, total))
 }
 
 /// Whether a file starting with `head` is Opus as this app plays it: in WebM (where what
@@ -1488,6 +1502,9 @@ pub fn look_file(path: &Path) -> anyhow::Result<Looked> {
     let mut head = Vec::new();
     std::fs::File::open(path)?.take(BLOCK).read_to_end(&mut head)?;
     if opus_container(&head) {
+        // Read whole only up to `WHOLE_MOST`: a WebM or Ogg file of gigabytes isn't Opus
+        // as a song comes, and would take that much memory, each download at once.
+        anyhow::ensure!(std::fs::metadata(path)?.len() <= crate::downloads::WHOLE_MOST, "too large an Opus file");
         return look(&Shared::from_bytes(std::fs::read(path)?, 0, None));
     }
     not_rf64(&head)?;
@@ -2473,6 +2490,17 @@ mod tests {
         assert_eq!(super::container(&wav24(48_000, 0..4)), Some(super::Container::Wav));
         assert_eq!(super::container(b"ID3\x04\0\0\0\0\0\0"), Some(super::Container::Mp3));
         assert_eq!(super::container(&page), None);
+    }
+
+    /// A `Content-Range` is taken only as `bytes a-b/total`, the range within the file.
+    #[test]
+    fn content_ranges_are_read_strictly() {
+        use super::parse_content_range as read;
+        assert_eq!(read("bytes 0-63/1000"), Some((0, 63, 1000)));
+        assert_eq!(read(" bytes 64-999/1000 "), Some((64, 999, 1000)));
+        for wrong in ["bytes 0-63/*", "bytes */1000", "bytes 0-1000/1000", "bytes 9-8/1000", "items 0-63/1000", "0-63/1000", "bytes 0-63", "bytes -1-63/1000", ""] {
+            assert_eq!(read(wrong), None, "{wrong:?}");
+        }
     }
 
     /// What a file holds is what its track says, wherever the track is: FLAC in an Ogg is

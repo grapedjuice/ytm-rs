@@ -2588,7 +2588,8 @@ impl Backend {
             return Ok(());
         }
         let mut prefetched = self.prefetched.lock().unwrap();
-        // High quality or the backup stream changed meanwhile: it was opened for the old one.
+        // High quality, the backup stream or the sources changed meanwhile: it was
+        // opened for the old ones.
         if self.stream_settings() != settings {
             give_up(found);
             return Ok(());
@@ -4131,8 +4132,9 @@ impl Backend {
         &self.data_dir
     }
 
-    /// What a prefetch is opened for: High quality, then the backup stream. Changed while
-    /// one is under way, it's dropped (`set_high_quality`, `set_backup_stream`).
+    /// What a prefetch is opened for: High quality, the backup stream, and the list of
+    /// the user's sources. Changed while one is under way, it's dropped
+    /// (`set_high_quality`, `set_backup_stream`, `sources_changed`).
     fn stream_settings(&self) -> StreamSettings {
         StreamSettings::read(&self.hq, &self.backup_stream)
     }
@@ -4608,7 +4610,12 @@ async fn own_file(dir: &std::path::Path, video_id: &str, song: &crate::sources::
     static FETCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let _turn = FETCHING.acquire().await?;
     anyhow::ensure!(plain_dir(dir), "the folder to fetch it to is gone");
-    let part = Removed(dir.join(format!("{video_id}.part")));
+    // A name of this fetch's own: two downloads of one song at once (from two lists,
+    // say) don't take each other's file away. Of the id's plain characters alone.
+    static FETCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = FETCHED.fetch_add(1, Ordering::Relaxed);
+    let id: String = video_id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(40).collect();
+    let part = Removed(dir.join(format!("{id}-{n}.part")));
     let size = stream::fetch_source_file(&found.url, found.local, &part.0).await?;
     let looked = tokio::task::spawn_blocking({
         let part = part.0.clone();
@@ -4629,7 +4636,11 @@ async fn keep_own(part: Removed, looked: stream::Looked, format: crate::download
     let duration_ms = looked.duration.map_or(0, |d| d.as_millis() as u64);
     let original = part.0.clone();
     if format == crate::downloads::FileFormat::Mp3 && looked.codec == crate::quality::Codec::Opus {
-        let audio = to_mp3(&track.id, tokio::task::spawn_blocking(move || std::fs::read(original)).await??).await?;
+        let read = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+            anyhow::ensure!(std::fs::metadata(&original)?.len() <= crate::downloads::WHOLE_MOST, "too large an Opus file to convert");
+            Ok(std::fs::read(original)?)
+        });
+        let audio = to_mp3(&track.id, read.await??).await?;
         return tokio::task::spawn_blocking(move || crate::downloads::save(&track, &audio, duration_ms, None, cover, for_video, folder.as_ref())).await?;
     }
     let mut converted = None;
@@ -4906,11 +4917,13 @@ const REFUSAL_KEPT: std::time::Duration = std::time::Duration::from_secs(10 * 60
 struct StreamSettings {
     high_quality: bool,
     backup_stream: bool,
+    /// The list of the user's sources it was found by (`sources::changes`).
+    sources: u64,
 }
 
 impl StreamSettings {
     fn read(hq: &std::sync::atomic::AtomicBool, backup_stream: &std::sync::atomic::AtomicBool) -> Self {
-        Self { high_quality: hq.load(Ordering::Relaxed), backup_stream: backup_stream.load(Ordering::Relaxed) }
+        Self { high_quality: hq.load(Ordering::Relaxed), backup_stream: backup_stream.load(Ordering::Relaxed), sources: crate::sources::changes() }
     }
 }
 
@@ -5108,6 +5121,18 @@ mod stream_settings_tests {
         hq.store(false, Ordering::Relaxed);
         backup.store(true, Ordering::Relaxed);
         assert_ne!(StreamSettings::read(&hq, &backup), opened_for, "the backup stream turned on");
+    }
+
+    /// Nor one opened while the user's list of sources changed: it was found by the old
+    /// list, and would put a removed source's file back where `sources_changed` cleared it.
+    #[test]
+    fn a_prefetch_from_before_the_sources_changed_is_stale() {
+        let (hq, backup) = (AtomicBool::new(false), AtomicBool::new(false));
+        let opened_for = StreamSettings::read(&hq, &backup);
+        // (A folder with nothing saved: the list in use becomes an empty one.)
+        let dir = std::env::temp_dir().join(format!("ytm-rs-stream-settings-{}", std::process::id()));
+        crate::sources::load(&dir);
+        assert_ne!(StreamSettings::read(&hq, &backup), opened_for, "the list was put to use again");
     }
 }
 
@@ -5761,6 +5786,8 @@ mod own_source_tests {
         hangs_from: Option<usize>,
         /// What the file's server says the file's size is, in place of the truth.
         says_size: Option<&'static str>,
+        /// A range asked for that reaches this byte is said to be the next byte's on.
+        lies_past: Option<usize>,
         /// How long the file's server takes over the first request for it.
         file_after: Duration,
         /// The file's server says how long the whole file is, sends half and hangs up.
@@ -5779,7 +5806,7 @@ mod own_source_tests {
 
     impl Has {
         fn file(file: &[u8], says_secs: u32) -> Self {
-            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, file_after: Duration::ZERO, cut_short: false, fails: None, retry_after: None, search_hangs: 0, search_busy: 0, last_busy_after: Duration::ZERO }
+            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, lies_past: None, file_after: Duration::ZERO, cut_short: false, fails: None, retry_after: None, search_hangs: 0, search_busy: 0, last_busy_after: Duration::ZERO }
         }
     }
 
@@ -5866,7 +5893,9 @@ mod own_source_tests {
                                 Some((a, b)) => {
                                     let b = b.min(has.file.len() - 1);
                                     let size = has.says_size.map_or(has.file.len().to_string(), str::to_owned);
-                                    (format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{size}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b - a + 1), has.file[a..=b].to_vec())
+                                    let shift = usize::from(has.lies_past.is_some_and(|past| b >= past));
+                                    let (said_a, said_b) = (a + shift, b + shift);
+                                    (format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {said_a}-{said_b}/{size}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b - a + 1), has.file[a..=b].to_vec())
                                 }
                                 None if has.cut_short => (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", has.file.len()), has.file[..has.file.len() / 2].to_vec()),
                                 None => (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", has.file.len()), has.file.clone()),
@@ -6180,6 +6209,27 @@ mod own_source_tests {
         assert!(shared.unreached() && shared.refusal_told());
         assert_eq!(*told.lock().unwrap(), Some(SOURCE_RETRY));
         assert!(sources::left_out(&found));
+    }
+
+    /// A server that answers with another range than the one asked for, at the start or
+    /// later on, has its bytes refused: they'd be played as the ones asked for.
+    #[tokio::test]
+    async fn a_range_other_than_the_one_asked_for_is_refused() {
+        let on = AddOn::start(Has { lies_past: Some(0), ..Has::file(FLAC, 1) }).await;
+        assert!(stream::probe_source(&on.file_url(1), true).await.is_err(), "its first bytes");
+        let on = AddOn::start(Has { lies_past: Some(64), ..Has::file(FLAC, 1) }).await;
+        let (_, total, _) = stream::probe_source(&on.file_url(1), true).await.unwrap();
+        assert_eq!(total, FLAC.len() as u64);
+        let song = blue_monday(Some(1));
+        let found = sources::find_among(&[on.source()], &song).await.unwrap();
+        let failed = match open_source(&found, &song, false, || {}).await {
+            Err(_) => true,
+            Ok(shared) => {
+                shared.finished().await;
+                shared.error().is_some()
+            }
+        };
+        assert!(failed, "the rest of it");
     }
 
     /// The size a file's server gives is its word alone, and the buffer is laid out by it.
@@ -6922,5 +6972,54 @@ mod own_source_tests {
         assert!(took >= Duration::from_millis(600) && took < Duration::from_secs(5), "ended after {took:?}");
         assert_eq!(on.file_requests().len(), 1, "it was waiting to ask again");
         stopper.await.unwrap();
+    }
+
+    /// Two fetches of one song at once (it's in two lists being downloaded) each have a
+    /// file of their own, which the other's end doesn't take away; and an id is never
+    /// part of a path beyond its plain characters.
+    #[tokio::test]
+    async fn two_fetches_of_one_song_dont_share_a_file() {
+        let on = AddOn::start(Has::file(FLAC, 1)).await;
+        let song = blue_monday(Some(1));
+        let found = sources::find_among_for(&[on.source()], &song, sources::Purpose::Download, |_| false).await.unwrap();
+        let dir = parts("both");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = tokio::join!(own_file(&dir, "v", &song, &found), own_file(&dir, "../v", &song, &found));
+        let (a, b) = (a.unwrap().0, b.unwrap().0);
+        assert_ne!(a.0, b.0);
+        assert!(a.0.parent() == Some(&dir) && b.0.parent() == Some(&dir), "{} {}", a.0.display(), b.0.display());
+        drop(a);
+        assert!(b.0.exists(), "taken with the other");
+        drop(b);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// A source removed (or switched off, or downloads from sources turned off) while a
+    /// download waits to ask it again isn't asked again: the download goes on without it.
+    #[tokio::test]
+    async fn a_source_removed_while_a_download_waits_isnt_asked_again() {
+        let on = Arc::new(AddOn::start(Has { search_busy: 1, ..Has::file(FLAC, 1) }).await);
+        let song = blue_monday(Some(1));
+        let list: Arc<Mutex<Arc<[UserSource]>>> = Arc::new(Mutex::new(Arc::from([on.source()])));
+        let pool = sources::ForDownload::changing({
+            let list = list.clone();
+            move || list.lock().unwrap().clone()
+        });
+        let refusals = Arc::new(Refusals::default());
+        // Removed once it has said it can't answer, during the wait to ask it again.
+        let remover = {
+            let (list, on) = (list.clone(), on.clone());
+            tokio::spawn(async move {
+                while on.searches() == 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                *list.lock().unwrap() = Arc::from([]);
+            })
+        };
+        let got = downloaded_as(&refusals, &parts("removed"), &pool, "v", &song).await.unwrap();
+        remover.await.unwrap();
+        assert!(got.is_none(), "saved from a removed source");
+        assert_eq!(on.searches(), 1, "asked again after it was removed");
     }
 }

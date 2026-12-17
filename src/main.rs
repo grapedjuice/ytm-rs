@@ -154,6 +154,8 @@ fn main() -> eframe::Result {
     // The user's own audio sources, read from the credential store: off this thread, so
     // the window doesn't wait for it. A song started before they're read plays from YouTube.
     std::thread::spawn(|| drop(sources::load(&data_dir())));
+    // What a run that ended badly left of a download from one of them.
+    std::thread::spawn(|| backend::sweep_own_parts(&data_dir()));
     rtss::init(&data_dir());
     // Installed themes, before the saved one is looked up by its id.
     preset::load_installed(&preset::themes_dir(&data_dir()));

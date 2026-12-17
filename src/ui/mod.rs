@@ -1310,6 +1310,7 @@ impl App {
         );
         crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
         crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
+        crate::sources::set_downloads(get("sources_downloads").is_some_and(|v| v == "1"));
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
         saved::reset(logged_in);
@@ -3282,6 +3283,7 @@ impl App {
         storage.set_string("download_lyrics", crate::downloads::file_lyrics().key().to_owned());
         storage.set_string("download_format", crate::downloads::format().key().to_owned());
         storage.set_string("download_opus_only", b(crate::downloads::opus_only()));
+        storage.set_string("sources_downloads", b(crate::sources::downloads()));
         storage.set_string("output_device", self.destination.key());
         storage.set_string("output_device_name", self.destination_name.clone());
         let (pa, pa_name) = self.pinned_a.clone().unzip();

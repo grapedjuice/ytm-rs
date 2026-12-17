@@ -1175,6 +1175,23 @@ impl DownloadQueue {
         next
     }
 
+    /// Whether the song `id`, downloading now, is wanted no more: every run that wanted
+    /// it has been stopped.
+    fn stopped(&self, id: &str) -> bool {
+        self.wanted.get(id).is_some_and(|keys| !keys.is_empty() && keys.iter().all(|k| self.runs.iter().any(|r| &r.key == k && r.cancelled)))
+    }
+
+    /// The song `id` ended unsaved because its runs were stopped (`stopped`): it's no
+    /// longer one of theirs, as with the songs `cancel` dropped.
+    fn drop_stopped(&mut self, id: &str) {
+        self.mine.remove(id);
+        for key in self.wanted.remove(id).unwrap_or_default() {
+            if let Some(run) = self.runs.iter_mut().find(|r| r.key == key) {
+                run.total = run.total.saturating_sub(1);
+            }
+        }
+    }
+
     /// How many more workers to start for the songs waiting.
     fn more_workers(&mut self) -> usize {
         let start = DOWNLOADS_AT_ONCE.min(self.workers + self.waiting.len()).saturating_sub(self.workers);
@@ -1219,7 +1236,8 @@ impl DownloadQueue {
     }
 
     /// Stop the run `key`: its waiting songs are dropped (unless another run wants them
-    /// too); the ones downloading now finish. False when there's no such run.
+    /// too); the ones downloading now finish, but for one still waiting for one of the
+    /// user's sources (`stopped`). False when there's no such run.
     fn cancel(&mut self, key: &str) -> bool {
         let mut dropped = 0;
         let DownloadQueue { waiting, wanted, .. } = self;
@@ -2039,7 +2057,7 @@ impl Backend {
                     }
                 }
                 Req::Download { track: t, for_video } => {
-                    let (path, _) = self.download(&t, for_video.clone(), false, None).await?;
+                    let (path, _) = self.download(&t, for_video.clone(), false, None, &|| false).await?;
                     // The listener's from now on, even if a playlist kept downloaded had it
                     // already or is downloading it now.
                     let ids: Vec<String> = std::iter::once(t.id.clone()).chain(for_video).collect();
@@ -3467,7 +3485,9 @@ impl Backend {
     /// `behind_player`: each part waits while the playing song still needs some of its own.
     /// Returns the file, and whether this saved it (false: it was there already).
     /// `folder`: the album's or playlist's own it goes in.
-    async fn download(&self, t: &Track, for_video: Option<String>, behind_player: bool, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<(PathBuf, bool)> {
+    /// `stopped`: whether it's wanted no more. Only a wait for one of the user's sources
+    /// ends for that, with `Stopped`; past it, the download goes through.
+    async fn download(&self, t: &Track, for_video: Option<String>, behind_player: bool, folder: Option<crate::downloads::ListFolder>, stopped: ytdlp::Cancel<'_>) -> anyhow::Result<(PathBuf, bool)> {
         // One save of a song at a time: one on its way already, this waits and takes its file.
         let _saving = loop {
             if self.batch.lock().unwrap().saving.insert(t.id.clone()) {
@@ -3481,6 +3501,10 @@ impl Backend {
         }
         // As the setting is now: a change while this one downloads is for the next.
         let format = crate::downloads::format();
+        if let Some(path) = self.download_own(t, format, &for_video, &folder, stopped).await? {
+            crate::audio_cache::remove(&self.data_dir, &t.id);
+            return Ok((path, true));
+        }
         // MP3 is converted from the best stream there is, Opus mostly.
         let opus = matches!(format, crate::downloads::FileFormat::Opus | crate::downloads::FileFormat::Mp3);
         let ahead: Option<stream::Ahead> = behind_player.then(|| {
@@ -3509,17 +3533,24 @@ impl Backend {
         if format == crate::downloads::FileFormat::Mp3 {
             // Encoding takes a core for a second or two a song: an album's worth at once
             // would take them all, playback's too.
-            static ENCODING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-            let _turn = ENCODING.acquire().await?;
-            let started = std::time::Instant::now();
-            audio = tokio::task::spawn_blocking(move || crate::mp3::encode_mp3(audio)).await??;
-            log::info!("download {}: converted to MP3 in {:.1?}", t.id, started.elapsed());
+            audio = to_mp3(&t.id, audio).await?;
         }
+        let (duration_ms, loudness) = (shared.duration_ms, shared.loudness_db);
+        let (t, cover) = self.as_saved(t).await;
+        let id = t.id.clone();
+        let path = tokio::task::spawn_blocking(move || crate::downloads::save(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref())).await??;
+        // Downloaded now: that's what plays, and a copy kept on disk would only take room.
+        crate::audio_cache::remove(&self.data_dir, &id);
+        Ok((path, true))
+    }
+
+    /// A song as its download keeps it, and its cover to go in the file.
+    async fn as_saved(&self, t: &Track) -> (Track, Option<Vec<u8>>) {
         let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
             Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
             None => None,
         };
-        let (mut t, duration_ms, loudness) = (t.clone(), shared.duration_ms, shared.loudness_db);
+        let mut t = t.clone();
         // Not every list gives a song's plays (album pages often don't): keep them with the download.
         if t.plays.is_none() {
             match ytm::song_plays(&self.api, &t).await {
@@ -3527,11 +3558,34 @@ impl Backend {
                 Err(e) => log::debug!("download {}: no play count: {e:#}", t.id),
             }
         }
-        let id = t.id.clone();
-        let path = tokio::task::spawn_blocking(move || crate::downloads::save(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref())).await??;
-        // Downloaded now: that's what plays, and a copy kept on disk would only take room.
-        crate::audio_cache::remove(&self.data_dir, &id);
-        Ok((path, true))
+        (t, cover)
+    }
+
+    /// The song downloaded from one of the user's own sources, where they've asked for
+    /// that (`sources::downloads`): `None` when none gives it, and the download is
+    /// YouTube's as ever (`download_from`).
+    ///
+    /// The file is saved as it came, in the container it came in, whatever format
+    /// downloads are set to, "skip songs without Opus" too (that's about what YouTube
+    /// has): only MP3, where set, is a conversion, as it is of YouTube's audio.
+    /// Fetched anew even when the song is playing from the source: what's playing is in
+    /// memory, and this goes to disk as it comes.
+    /// `stopped`: the download isn't wanted any more, which ends its waiting for a
+    /// source (`download_from`).
+    async fn download_own(&self, t: &Track, format: crate::downloads::FileFormat, for_video: &Option<String>, folder: &Option<crate::downloads::ListFolder>, stopped: ytdlp::Cancel<'_>) -> anyhow::Result<Option<PathBuf>> {
+        use crate::sources;
+        let Some(song) = own_download(sources::downloads() && sources::enabled(), t) else { return Ok(None) };
+        // (Where that folder isn't the app's own to write to, the download is YouTube's.)
+        let Some(dir) = own_parts(&self.data_dir)? else { return Ok(None) };
+        let keep = |found: sources::Found| {
+            let (dir, song, for_video, folder) = (&dir, &song, for_video.clone(), folder.clone());
+            async move {
+                let (part, looked) = own_file(dir, &t.id, song, &found).await?;
+                let (track, cover) = self.as_saved(t).await;
+                keep_own(part, looked, format, track, cover, for_video, folder).await
+            }
+        };
+        download_from(&self.refusals, &t.id, &song, &sources::for_download(), stopped, keep).await
     }
 
     /// Queue the songs of an album, playlist or selection that aren't downloaded yet (see
@@ -3615,6 +3669,16 @@ impl Backend {
             // On a task of its own, so a panic in it fails this song, not the whole queue.
             let (this, song) = (self.clone(), t.clone());
             let result = tokio::spawn(async move { this.download_listed(&song, folder).await }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")));
+            // Its run was stopped while it waited for a source: dropped, as the songs that
+            // hadn't started were.
+            if result.as_ref().is_err_and(|e| e.is::<Stopped>()) {
+                let mut q = self.batch.lock().unwrap();
+                q.drop_stopped(&t.id);
+                let _ = self.tx.send(q.snapshot());
+                drop(q);
+                self.wake();
+                continue;
+            }
             if let Err(e) = &result {
                 log::warn!("download {}: {e:#}", t.id);
             }
@@ -3657,7 +3721,9 @@ impl Backend {
         }
         // Saves are one at a time per song (see `download`), so no other lands between.
         let new = !crate::downloads::indexed(&song.id);
-        let (path, saved) = self.download(&song, for_video, true, folder).await?;
+        // (Its run stopped: `t`, as the run lists it, is what the queue knows it by.)
+        let stopped = || self.batch.lock().unwrap().stopped(&t.id);
+        let (path, saved) = self.download(&song, for_video, true, folder, &stopped).await?;
         if !saved {
             // Saved meanwhile by another download, lyrics and all.
             return Ok(None);
@@ -3691,7 +3757,8 @@ impl Backend {
     }
 
     /// Stop downloading the run `key`: its waiting songs are dropped (unless another run
-    /// wants them too), and the ones downloading now finish.
+    /// wants them too), and the ones downloading now finish, unless they're waiting for
+    /// one of the user's sources still: those end at once, with nothing saved.
     pub fn cancel_downloads(&self, key: &str) {
         {
             let mut q = self.batch.lock().unwrap();
@@ -4276,6 +4343,301 @@ fn at_source(video_id: &str, source: u64) -> String {
 /// asked of the sources that are left.
 fn asked_at(refusals: &Refusals, video_id: &str, at: std::time::Duration, ask: Option<crate::sources::Song>) -> Option<crate::sources::Song> {
     ask.filter(|_| at.is_zero() || !refusals.has(video_id, Source::Own, std::time::Instant::now()))
+}
+
+/// Where a file of one of the user's sources is kept while it's fetched for a download,
+/// in the app's data folder: it goes to the downloads folder once it's whole and checked.
+const OWN_PARTS: &str = "source-downloads";
+
+/// A file taken away again when this goes, however that comes about.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The song a download asks the user's sources for, where they're `asked` at all (the
+/// switch is on, and there's a source): what a play would ask them for (`sources::song`:
+/// no video, upload or episode), and, as the file is kept for good, only a song whose
+/// length YouTube Music gives, which the file is then held to.
+fn own_download(asked: bool, t: &Track) -> Option<crate::sources::Song> {
+    crate::sources::song(t).filter(|s| asked && s.duration.is_some())
+}
+
+/// A song's download from the first of the user's sources, in their order, that has it,
+/// lets its files be downloaded (`pool` asks those) and gives a file `keep` saves: one
+/// that is the song, whole. `None` when none does. A source whose file is no use is
+/// passed over for the song as one is for a play of it, and the next is asked, each
+/// once.
+///
+/// Unlike a play, which goes on to YouTube's audio at once, a download waits for a
+/// source that can't answer just now, since what it takes instead it keeps for good:
+/// one left out for a while is waited for (`sources::ForDownload::wait_out`, a minute
+/// at most), and one that couldn't give the file is left be for as long as its server
+/// asked (`sources::REST` if it didn't say) and asked once more, whether it was the
+/// file or the song itself it couldn't be asked for. A source that two downloads, one
+/// after the other, found unavailable isn't waited for for ten minutes, so one that's
+/// down doesn't hold up an album. Nothing is held while it waits, and the waiting ends
+/// at once, with `Stopped`, when `stopped` says the download isn't wanted any more
+/// (or when this is dropped).
+///
+/// An error otherwise only for what's the disk's doing (`disk_error`), not the
+/// source's: the download from YouTube would fail the same.
+async fn download_from<K>(refusals: &Arc<Refusals>, video_id: &str, song: &crate::sources::Song, pool: &crate::sources::ForDownload, stopped: ytdlp::Cancel<'_>, keep: impl Fn(crate::sources::Found) -> K) -> anyhow::Result<Option<PathBuf>>
+where
+    K: Future<Output = anyhow::Result<PathBuf>>,
+{
+    // Sources passed over for the song here; ones that weren't available; whether the
+    // sources have been waited for a second time; and the ones asked a second time.
+    let (mut tried, mut missed, mut waited) = (Vec::new(), Vec::<String>::new(), false);
+    let again = std::sync::Mutex::new(Vec::new());
+    // (When this download set out: what it finds a source to be, others at it since
+    // before then found too, `sources::ForDownload::failed`.)
+    let started = std::time::Instant::now();
+    loop {
+        let skipping = |tried: &[u64]| -> Skip {
+            let (tried, refusals, id) = (tried.to_vec(), refusals.clone(), video_id.to_owned());
+            Box::new(move |source| tried.contains(&source) || refusals.has(&at_source(&id, source), Source::Own, std::time::Instant::now()))
+        };
+        if pool.due_back(&*skipping(&tried)) && unless(stopped, pool.wait_out(&*skipping(&tried))).await.is_none() {
+            log::info!("download {video_id}: stopped while it waited for a source");
+            return Err(Stopped.into());
+        }
+        let Some(found) = pool.find(song, skipping(&tried), Some(video_id), &crate::sources::Go { started, again: &again }).await else {
+            // One that couldn't say whether it has the song is asked once more too.
+            if !waited && pool.due_back(&*skipping(&tried)) {
+                waited = true;
+                continue;
+            }
+            missed.extend(pool.unavailable(&*skipping(&tried)));
+            missed.sort();
+            missed.dedup();
+            if !missed.is_empty() {
+                log::info!("download {video_id}: from YouTube, as the source \"{}\" wasn't available", missed.join("\", \""));
+            }
+            return Ok(None);
+        };
+        let e = match keep(found.clone()).await {
+            Ok(path) => {
+                pool.worked(&found);
+                log::info!("download {video_id}: saved from the source \"{}\"", found.source);
+                return Ok(Some(path));
+            }
+            Err(e) if disk_error(&e) => return Err(e),
+            Err(e) => e,
+        };
+        pool.forget(&found);
+        // Not now, though it may be in a moment: asked once more, when its server says.
+        let first = {
+            let mut again = again.lock().unwrap_or_else(|e| e.into_inner());
+            let first = !again.contains(&found.mark());
+            if first && may_pass(&e) {
+                again.push(found.mark());
+            }
+            first
+        };
+        if may_pass(&e) && first {
+            let wait = stream::retry_after(&e).unwrap_or(crate::sources::REST);
+            log::info!("download {video_id}: the source \"{}\" asked again in a while ({e:#})", found.source);
+            pool.rest(&found, wait);
+            continue;
+        }
+        log::info!("download {video_id}: not saved from the source \"{}\" ({e:#})", found.source);
+        if stream::unreached(&e) {
+            pool.failed(&found, started);
+            pool.cool_off(&found);
+            missed.push(found.source.clone());
+        }
+        let kept = if may_pass(&e) { SOURCE_RETRY } else { REFUSAL_KEPT };
+        refusals.add_for(&at_source(video_id, found.mark()), Source::Own, std::time::Instant::now(), kept);
+        tried.push(found.mark());
+    }
+}
+
+/// A download ended while it waited for one of the user's sources, as the run it was
+/// for was stopped: nothing was saved, and nothing went wrong.
+#[derive(Debug)]
+struct Stopped;
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("stopped")
+    }
+}
+
+impl std::error::Error for Stopped {}
+
+/// Whether a save failed for what the disk did (it's full, read-only, not allowed), as
+/// against what was in the file: a file that ends before it says it does, or isn't what
+/// it says it is, fails to be read with an error of the same type, and is its source's
+/// doing.
+fn disk_error(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{FileTooLarge, PermissionDenied, QuotaExceeded, ReadOnlyFilesystem, StorageFull};
+    e.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>()).any(|e| matches!(e.kind(), StorageFull | QuotaExceeded | ReadOnlyFilesystem | PermissionDenied | FileTooLarge))
+}
+
+/// Whether `path` is a folder of the app's own to make files in and take them from: a
+/// plain one, there on the disk. Not a link to one, of any kind (on Windows, anything
+/// that stands for somewhere else: a symbolic link, a junction, a mount point): what's
+/// behind one is someone else's.
+fn plain_dir(path: &std::path::Path) -> bool {
+    let Ok(meta) = path.symlink_metadata() else { return false };
+    #[cfg(windows)]
+    let link = {
+        use std::os::windows::fs::MetadataExt;
+        const REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let link = false;
+    meta.file_type().is_dir() && !meta.file_type().is_symlink() && !link
+}
+
+/// `plain_dir`, of a file.
+fn plain_file(path: &std::path::Path) -> bool {
+    path.parent().is_some_and(plain_dir) && path.symlink_metadata().is_ok_and(|m| m.file_type().is_file())
+}
+
+/// Whether `name` is one a run's folder in `OWN_PARTS` has (`own_parts`): the run's
+/// process id and when it started, in digits.
+fn run_name(name: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.split_once('-').is_some_and(|(pid, since)| digits(pid) && digits(since))
+}
+
+/// `data_dir`'s `OWN_PARTS`, made if it isn't there: `None` if what's there isn't a
+/// plain folder (`plain_dir`), and then nothing is made in it or taken from it.
+fn own_parts_root(data_dir: &std::path::Path, make: bool) -> std::io::Result<Option<PathBuf>> {
+    let root = data_dir.join(OWN_PARTS);
+    if make && root.symlink_metadata().is_err() {
+        std::fs::create_dir_all(&root)?;
+    }
+    Ok(plain_dir(&root).then_some(root))
+}
+
+/// The folder files of the user's sources are fetched to by this run of the app, in
+/// `data_dir`'s `OWN_PARTS`: one of its own, with a file in it kept locked for as long
+/// as the app runs, which is how another run (`sweep_own_parts`) knows to leave it.
+/// `None` when `OWN_PARTS` is a link to somewhere else, not a folder: nothing is put
+/// there, and downloads don't come from the user's sources (with a line in the log).
+fn own_parts(data_dir: &std::path::Path) -> anyhow::Result<Option<PathBuf>> {
+    static MINE: std::sync::Mutex<Option<(PathBuf, std::fs::File)>> = std::sync::Mutex::new(None);
+    let Some(root) = own_parts_root(data_dir, true)? else {
+        log::warn!("downloads don't come from sources: the folder \"{OWN_PARTS}\" in the app's data is a link, not a folder");
+        return Ok(None);
+    };
+    let mut mine = MINE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((dir, _)) = mine.as_ref().filter(|(dir, _)| dir.parent() == Some(&root) && plain_dir(dir)) {
+        return Ok(Some(dir.clone()));
+    }
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let dir = root.join(format!("{}-{since}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let lock = std::fs::File::create(dir.join(OWN_LOCK))?;
+    lock.try_lock()?;
+    *mine = Some((dir.clone(), lock));
+    Ok(Some(dir))
+}
+
+/// Take away what runs of the app that ended badly left in `data_dir`'s `OWN_PARTS`:
+/// called once as the app starts, off the main thread, whether or not downloads come
+/// from sources now. Only what `own_parts` and `own_file` make goes, whatever else is
+/// there and however old: a run's folder (`run_name`) that has its lock file, when
+/// nothing holds the lock (so not this run's, nor that of another copy of the app
+/// running on the same data), and in it the `.part` files and the lock; and a `.part`
+/// file an hour old in `OWN_PARTS` itself, where a build once kept them. Nothing is
+/// done if `OWN_PARTS` isn't a plain folder (`plain_dir`), nor in a run's folder that
+/// isn't: a link is never followed, and what's behind one never touched.
+pub fn sweep_own_parts(data_dir: &std::path::Path) {
+    let old = |path: &std::path::Path| path.symlink_metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(3600)));
+    let part = |path: &std::path::Path| path.extension().is_some_and(|e| e == "part") && plain_file(path);
+    let Ok(Some(root)) = own_parts_root(data_dir, false) else { return };
+    let Ok(runs) = std::fs::read_dir(&root) else { return };
+    for run in runs.flatten().map(|e| e.path()) {
+        // A file left by a build that kept them here, not in a folder each run.
+        if part(&run) && old(&run) {
+            let _ = std::fs::remove_file(&run);
+            continue;
+        }
+        if !plain_dir(&run) || !run.file_name().and_then(|n| n.to_str()).is_some_and(run_name) || !plain_file(&run.join(OWN_LOCK)) {
+            continue;
+        }
+        let Ok(lock) = std::fs::OpenOptions::new().write(true).open(run.join(OWN_LOCK)) else { continue };
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let files = std::fs::read_dir(&run).into_iter().flatten().flatten().map(|e| e.path());
+        for file in files.filter(|f| part(f)) {
+            let _ = std::fs::remove_file(&file);
+        }
+        drop(lock);
+        let _ = std::fs::remove_file(run.join(OWN_LOCK));
+        // (Not if something else is in it still.)
+        let _ = std::fs::remove_dir(&run);
+    }
+}
+
+/// The file in a run's folder of `OWN_PARTS` that the run keeps locked.
+const OWN_LOCK: &str = "in-use";
+
+/// `found`'s file, fetched whole to a file in `dir` and checked (`stream::look_file`:
+/// what it is, that it's all there, and that it runs as long as the song). Nothing is
+/// left of one that fails any of it, nor of this one once what's returned is dropped.
+async fn own_file(dir: &std::path::Path, video_id: &str, song: &crate::sources::Song, found: &crate::sources::Found) -> anyhow::Result<(Removed, stream::Looked)> {
+    // Two files at once from the user's sources, however many songs are waiting.
+    static FETCHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let _turn = FETCHING.acquire().await?;
+    anyhow::ensure!(plain_dir(dir), "the folder to fetch it to is gone");
+    let part = Removed(dir.join(format!("{video_id}.part")));
+    let size = stream::fetch_source_file(&found.url, found.local, &part.0).await?;
+    let looked = tokio::task::spawn_blocking({
+        let part = part.0.clone();
+        move || stream::look_file(&part)
+    })
+    .await??;
+    anyhow::ensure!(looked.duration.is_some(), "it doesn't say how long it runs");
+    anyhow::ensure!(right_length(song.duration, found.duration, looked.duration), "it runs {:.0?}, not the song's {} s", looked.duration.unwrap_or_default(), song.duration.unwrap_or_default());
+    log::info!("download {video_id}: {size} bytes from the source \"{}\"", found.source);
+    Ok((part, looked))
+}
+
+/// A source's file (`own_file`) saved as `track`'s download: as it is, or, where
+/// downloads are set to MP3 and it isn't one, converted to that as YouTube's audio is,
+/// from the file to a file beside it (`mp3::encode_mp3_file`), never whole in memory.
+/// (Opus, which only the app's own decoder plays, and from memory, is a few megabytes.)
+async fn keep_own(part: Removed, looked: stream::Looked, format: crate::downloads::FileFormat, track: Track, cover: Option<Vec<u8>>, for_video: Option<String>, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<PathBuf> {
+    let duration_ms = looked.duration.map_or(0, |d| d.as_millis() as u64);
+    let original = part.0.clone();
+    if format == crate::downloads::FileFormat::Mp3 && looked.codec == crate::quality::Codec::Opus {
+        let audio = to_mp3(&track.id, tokio::task::spawn_blocking(move || std::fs::read(original)).await??).await?;
+        return tokio::task::spawn_blocking(move || crate::downloads::save(&track, &audio, duration_ms, None, cover, for_video, folder.as_ref())).await?;
+    }
+    let mut converted = None;
+    if format == crate::downloads::FileFormat::Mp3 && looked.codec != crate::quality::Codec::Mp3 {
+        let _turn = ENCODING.acquire().await?;
+        let (started, mp3) = (std::time::Instant::now(), Removed(original.with_extension("mp3.part")));
+        let (from, to) = (original.clone(), mp3.0.clone());
+        tokio::task::spawn_blocking(move || crate::mp3::encode_mp3_file(&from, &to)).await??;
+        log::info!("download {}: converted to MP3 in {:.1?}", track.id, started.elapsed());
+        converted = Some(mp3);
+    }
+    let original = converted.as_ref().map_or(original, |mp3| mp3.0.clone());
+    tokio::task::spawn_blocking(move || crate::downloads::save_original(&track, &original, duration_ms, cover, for_video, folder.as_ref())).await?
+}
+
+/// Encoding takes a core for a second or two a song: an album's worth at once would
+/// take them all, playback's too.
+static ENCODING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// A download's audio as an MP3.
+async fn to_mp3(id: &str, audio: Vec<u8>) -> anyhow::Result<Vec<u8>> {
+    let _turn = ENCODING.acquire().await?;
+    let started = std::time::Instant::now();
+    let audio = tokio::task::spawn_blocking(move || crate::mp3::encode_mp3(audio)).await??;
+    log::info!("download {id}: converted to MP3 in {:.1?}", started.elapsed());
+    Ok(audio)
 }
 
 /// `song` from the first of the user's sources, in their order, that has it and whose
@@ -5087,6 +5449,24 @@ mod download_queue_tests {
         assert!(!run(&q, "A").quiet);
     }
 
+    /// A song downloading is stopped when every run that wants it is (which ends its
+    /// wait for a source, `download_from`), and then it's no longer one of theirs; one
+    /// that another run wants isn't.
+    #[test]
+    fn a_song_downloading_is_stopped_when_all_its_runs_are() {
+        let mut q = DownloadQueue::default();
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), None, None);
+        q.add(Some("B".into()), "B".into(), 1, songs(&["2"]), None, None);
+        let (one, two) = (q.next().unwrap(), q.next().unwrap());
+        assert!(!q.stopped(&one.id) && !q.stopped(&two.id) && !q.stopped("9"));
+        q.cancel("A");
+        assert!(q.stopped(&one.id) && !q.stopped(&two.id));
+        q.drop_stopped(&one.id);
+        let run = |q: &DownloadQueue, key: &str| q.runs.iter().find(|r| r.key == key).cloned().unwrap();
+        assert_eq!((run(&q, "A").total, run(&q, "A").done, run(&q, "A").failed.len()), (1, 0, 0));
+        assert!(!q.wanted.contains_key(&one.id) && q.wanted.contains_key(&two.id));
+    }
+
     #[test]
     fn a_song_is_kept_downloaded_only_when_no_run_the_listener_asked_for_wants_it() {
         let mut q = DownloadQueue::default();
@@ -5365,11 +5745,21 @@ mod own_source_tests {
         says_size: Option<&'static str>,
         /// How long the file's server takes over the first request for it.
         file_after: Duration,
+        /// The file's server says how long the whole file is, sends half and hangs up.
+        cut_short: bool,
+        /// Only this many requests for the file get `file_status`: the ones after are served.
+        fails: Option<usize>,
+        /// What the file's server says, with `file_status`, of when to come back.
+        retry_after: Option<&'static str>,
+        /// This many searches, the first it gets, are taken and never answered.
+        search_hangs: usize,
+        /// This many searches, the first it gets, are answered with HTTP 503.
+        search_busy: usize,
     }
 
     impl Has {
         fn file(file: &[u8], says_secs: u32) -> Self {
-            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, file_after: Duration::ZERO }
+            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, file_after: Duration::ZERO, cut_short: false, fails: None, retry_after: None, search_hangs: 0, search_busy: 0 }
         }
     }
 
@@ -5396,10 +5786,11 @@ mod own_source_tests {
             // Addresses given for the file so far, and requests the first of them got.
             let (given, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
             let slow = Arc::new(AtomicBool::new(true));
+            let (failed, searched) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
             let server = tokio::spawn(async move {
                 loop {
                     let Ok((mut socket, _)) = listener.accept().await else { return };
-                    let (has, log, given, asked, slow) = (has.clone(), log.clone(), given.clone(), asked.clone(), slow.clone());
+                    let (has, log, given, asked, slow, failed, searched) = (has.clone(), log.clone(), given.clone(), asked.clone(), slow.clone(), failed.clone(), searched.clone());
                     tokio::spawn(async move {
                         let mut head = Vec::new();
                         while !head.ends_with(b"\r\n\r\n") {
@@ -5417,6 +5808,14 @@ mod own_source_tests {
                             json(r#"{"id":"mock","name":"My server","resources":["search","stream"]}"#.into())
                         } else if target.starts_with("/search") {
                             tokio::time::sleep(has.search_after).await;
+                            let n = searched.fetch_add(1, Relaxed);
+                            if n < has.search_hangs {
+                                return std::future::pending::<()>().await;
+                            }
+                            if n < has.search_busy {
+                                let _ = socket.write_all(b"HTTP/1.1 503 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                                return;
+                            }
                             json(format!(r#"{{"tracks":[{{"id":"1","title":"Blue Monday","artist":"New Order","duration":{}}}]}}"#, has.says_secs))
                         } else if target.starts_with("/stream/") {
                             // What it says of the file is whatever it likes: none of it is taken for true.
@@ -5424,8 +5823,9 @@ mod own_source_tests {
                             json(format!(r#"{{"url":"http://{addr}/file/{n}","codec":"mp3","container":"mp3","sampleRate":192000,"bitDepth":32}}"#))
                         } else if target.starts_with("/file/") && has.file_hangs {
                             return std::future::pending::<()>().await;
-                        } else if let Some(status) = has.file_status.filter(|_| target.starts_with("/file/")) {
-                            (format!("HTTP/1.1 {status} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), Vec::new())
+                        } else if let Some(status) = has.file_status.filter(|_| target.starts_with("/file/") && has.fails.is_none_or(|n| failed.fetch_add(1, Relaxed) < n)) {
+                            let after = has.retry_after.map(|after| format!("Retry-After: {after}\r\n")).unwrap_or_default();
+                            (format!("HTTP/1.1 {status} No\r\n{after}Content-Length: 0\r\nConnection: close\r\n\r\n"), Vec::new())
                         } else if target.starts_with("/file/") {
                             if slow.swap(false, Relaxed) {
                                 tokio::time::sleep(has.file_after).await;
@@ -5445,6 +5845,7 @@ mod own_source_tests {
                                     let size = has.says_size.map_or(has.file.len().to_string(), str::to_owned);
                                     (format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{size}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b - a + 1), has.file[a..=b].to_vec())
                                 }
+                                None if has.cut_short => (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", has.file.len()), has.file[..has.file.len() / 2].to_vec()),
                                 None => (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", has.file.len()), has.file.clone()),
                             }
                         } else {
@@ -5464,6 +5865,11 @@ mod own_source_tests {
 
         fn file_url(&self, n: usize) -> String {
             format!("http://{}/file/{n}", self.addr)
+        }
+
+        /// How many searches it's been sent.
+        fn searches(&self) -> usize {
+            self.seen.lock().unwrap().iter().filter(|head| head.starts_with("GET /search")).count()
         }
 
         /// The requests for the file itself.
@@ -6111,5 +6517,369 @@ mod own_source_tests {
         assert!((sought * 8_388_608.0 - (middle % 1000) as f32).abs() <= 1.0, "sought to {sought}");
         let held = shared.held_bytes();
         assert!(held < total / 3, "{held} of {total} bytes held while it played");
+    }
+
+    /// A folder of this test's own for the files a download fetches.
+    fn parts(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-own-download-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// `download_from` over `list`, each file fetched and checked as a download's is
+    /// (`own_file`) and, in place of the save, read: what the save would be given.
+    async fn downloaded(refusals: &Arc<Refusals>, dir: &std::path::Path, list: &[UserSource], song: &Song) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+        downloaded_as(refusals, dir, &sources::ForDownload::among(list), "v", song).await
+    }
+
+    /// `downloaded`, of the song `id` from sources that remember the downloads before it.
+    async fn downloaded_as(refusals: &Arc<Refusals>, dir: &std::path::Path, pool: &sources::ForDownload, id: &str, song: &Song) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+        downloaded_unless(refusals, dir, pool, id, song, &|| false).await
+    }
+
+    /// `downloaded_as`, of a download that's wanted until `stopped` says it isn't.
+    async fn downloaded_unless(refusals: &Arc<Refusals>, dir: &std::path::Path, pool: &sources::ForDownload, id: &str, song: &Song, stopped: ytdlp::Cancel<'_>) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+        std::fs::create_dir_all(dir).unwrap();
+        let got = Arc::new(Mutex::new(None));
+        let keep = |found: sources::Found| {
+            let got = got.clone();
+            async move {
+                let (part, _) = own_file(dir, id, song, &found).await?;
+                *got.lock().unwrap() = Some((found.source.clone(), std::fs::read(&part.0)?));
+                Ok(part.0.clone())
+            }
+        };
+        let path = download_from(refusals, id, song, pool, stopped, keep).await;
+        // Whatever came of it, nothing fetched is left behind.
+        assert!(std::fs::read_dir(dir).map_or(0, |d| d.count()) == 0, "a file left in {}", dir.display());
+        let _ = std::fs::remove_dir(dir);
+        Ok(path?.and(got.lock().unwrap().take()))
+    }
+
+    /// Switched off (or with no source), a download asks the sources nothing; on, only
+    /// for what a play would, and only a song whose length is known.
+    #[test]
+    fn a_download_asks_the_sources_only_when_switched_on() {
+        let link = |name: &str| crate::model::Link { name: name.into(), id: None };
+        let song = Track { id: "v".into(), title: "Blue Monday".into(), artists: vec![link("New Order")], duration: Some(448), ..Default::default() };
+        assert_eq!(own_download(false, &song), None);
+        assert_eq!(own_download(true, &song), Some(blue_monday(Some(448))));
+        assert_eq!(own_download(true, &Track { duration: None, ..song.clone() }), None);
+        assert_eq!(own_download(true, &Track { music_video: true, ..song.clone() }), None);
+        assert_eq!(own_download(true, &Track { artists: Vec::new(), ..song }), None);
+    }
+
+    /// The source's file comes whole, in one request that carries nothing of YouTube's,
+    /// and is what's kept: every byte of it.
+    #[tokio::test]
+    async fn a_download_takes_the_sources_file_as_it_is() {
+        let on = AddOn::start(Has::file(FLAC, 1)).await;
+        let (dir, refusals) = (parts("whole"), Arc::new(Refusals::default()));
+        let got = downloaded(&refusals, &dir, &[on.source()], &blue_monday(Some(1))).await.unwrap();
+        assert!(got == Some(("My server".to_owned(), FLAC.to_vec())));
+        let asked = on.file_requests();
+        assert_eq!(asked.len(), 1);
+        let head = asked[0].to_ascii_lowercase();
+        assert!(!["range:", "cookie", "authorization", "x-goog", "x-youtube", "google", "youtube"].iter().any(|h| head.contains(h)), "{head}");
+        assert!(!refusals.has(&at_source("v", sources::find_among(&[on.source()], &blue_monday(Some(1))).await.unwrap().mark()), Source::Own, std::time::Instant::now()));
+    }
+
+    /// A source that doesn't let its files be downloaded isn't asked for one: not even
+    /// whether it has the song.
+    #[tokio::test]
+    async fn a_source_that_disallows_downloads_isnt_asked_for_one() {
+        let on = AddOn::start(Has::file(FLAC, 1)).await;
+        let list = [UserSource { allow_downloads: false, ..on.source() }];
+        let got = downloaded(&Arc::new(Refusals::default()), &parts("disallowed"), &list, &blue_monday(Some(1))).await.unwrap();
+        assert!(got.is_none());
+        assert!(on.seen.lock().unwrap().is_empty());
+    }
+
+    /// A file that doesn't run as long as the song isn't kept, and the next source's is.
+    #[tokio::test]
+    async fn a_download_of_the_wrong_length_is_refused_and_the_next_source_asked() {
+        let first = AddOn::start(Has::file(&wav(240_000), 1)).await;
+        let second = AddOn::start(Has::file(FLAC, 1)).await;
+        let song = blue_monday(Some(1));
+        let list = [first.source(), UserSource { name: "Second".into(), ..second.source() }];
+        let a = sources::find_among(&list[..1], &song).await.unwrap().mark();
+        let (dir, refusals) = (parts("length"), Arc::new(Refusals::default()));
+        let got = downloaded(&refusals, &dir, &list, &song).await.unwrap();
+        assert!(got == Some(("Second".to_owned(), FLAC.to_vec())));
+        // Not the song: the first is passed over for it for as long as a refusal is.
+        assert!(refusals.has(&at_source("v", a), Source::Own, std::time::Instant::now() + SOURCE_RETRY));
+        // And isn't asked again when the song is downloaded again.
+        let before = first.seen.lock().unwrap().len();
+        assert!(downloaded(&refusals, &dir, &list, &song).await.unwrap().is_some());
+        assert_eq!(first.seen.lock().unwrap().len(), before);
+    }
+
+    /// A file that stops partway, on its way here or where it's kept, is discarded, and
+    /// with no other source the download is left to YouTube. What's said of it names no
+    /// address.
+    #[tokio::test]
+    async fn a_download_cut_short_is_discarded() {
+        let song = blue_monday(Some(1));
+        for (name, has) in [("in transit", Has { cut_short: true, ..Has::file(FLAC, 1) }), ("at the source", Has::file(&FLAC[..FLAC.len() / 2], 1))] {
+            let on = AddOn::start(has).await;
+            let (dir, refusals) = (parts("cut"), Arc::new(Refusals::default()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let found = sources::find_among_for(&[on.source()], &song, sources::Purpose::Download, |_| false).await.unwrap();
+            let e = own_file(&dir, "v", &song, &found).await.map(|_| ()).expect_err(name);
+            let said = format!("{e:#} {e:?}");
+            assert!(!said.contains("127.0.0.1") && !said.contains("/file/"), "{name}: {said}");
+            assert!(!e.is::<std::io::Error>(), "{name}: {said}");
+            assert!(downloaded(&refusals, &dir, &[on.source()], &song).await.unwrap().is_none(), "{name}");
+            assert!(refusals.has(&at_source("v", found.mark()), Source::Own, std::time::Instant::now()), "{name}");
+        }
+    }
+
+    /// A source whose file isn't served just now (HTTP 429) is asked again when it said
+    /// to be, and the download is its file: not the next source's, nor YouTube's.
+    #[tokio::test]
+    async fn a_download_waits_for_a_source_that_asks_for_time() {
+        let first = AddOn::start(Has { file_status: Some(429), fails: Some(1), retry_after: Some("1"), ..Has::file(FLAC, 1) }).await;
+        let second = AddOn::start(Has::file(FLAC, 1)).await;
+        let song = blue_monday(Some(1));
+        let list = [first.source(), UserSource { name: "Second".into(), ..second.source() }];
+        let pool = sources::ForDownload::among(&list);
+        let found = sources::find_among(&list[..1], &song).await.unwrap();
+        let (refusals, started) = (Arc::new(Refusals::default()), std::time::Instant::now());
+        let got = downloaded_as(&refusals, &parts("waits"), &pool, "v", &song).await.unwrap();
+        assert!(got == Some(("My server".to_owned(), FLAC.to_vec())));
+        assert!(started.elapsed() >= Duration::from_secs(1), "asked again after {:?}", started.elapsed());
+        assert_eq!((first.file_requests().len(), second.seen.lock().unwrap().len()), (2, 0));
+        // And nothing is held against it: not for this song, not for the next.
+        assert!(!pool.left_out(&found) && !pool.given_up(&found) && !pool.due_back(&|_| false));
+        assert!(!refusals.has(&at_source("v", found.mark()), Source::Own, std::time::Instant::now()));
+    }
+
+    /// One that still can't serve it the second time gives way to the next source, and
+    /// is left out for a minute as one that can't be reached is. The next download waits
+    /// for it; after two songs running, downloads don't.
+    #[tokio::test]
+    async fn a_source_unavailable_twice_for_a_download_gives_way_to_the_next() {
+        let first = AddOn::start(Has { file_status: Some(503), ..Has::file(FLAC, 1) }).await;
+        let second = AddOn::start(Has::file(FLAC, 1)).await;
+        let song = blue_monday(Some(1));
+        let list = [first.source(), UserSource { name: "Second".into(), ..second.source() }];
+        let pool = sources::ForDownload::among(&list);
+        let found = sources::find_among(&list[..1], &song).await.unwrap();
+        let refusals = Arc::new(Refusals::default());
+        let got = downloaded_as(&refusals, &parts("twice"), &pool, "v", &song).await.unwrap();
+        assert!(got.is_some_and(|(source, _)| source == "Second"));
+        assert_eq!(first.file_requests().len(), 2);
+        let now = std::time::Instant::now();
+        assert!(refusals.has(&at_source("v", found.mark()), Source::Own, now) && !refusals.has(&at_source("v", found.mark()), Source::Own, now + SOURCE_RETRY));
+        // The next song's download would wait for it to be asked again...
+        assert!(pool.left_out(&found) && !pool.given_up(&found) && pool.due_back(&|_| false));
+        // ...but not once a second download, after this one, has found it the same.
+        pool.failed(&found, std::time::Instant::now());
+        assert!(pool.given_up(&found) && !pool.due_back(&|_| false));
+        assert_eq!(pool.unavailable(&|_| false), ["My server"]);
+        // A download that gets its file there puts that right.
+        pool.worked(&found);
+        assert!(!pool.given_up(&found) && pool.due_back(&|_| false));
+    }
+
+    /// What the disk did to a save is told from what was in the file.
+    #[test]
+    fn a_files_own_faults_arent_the_disks() {
+        let io = |kind| anyhow::Error::new(std::io::Error::from(kind));
+        assert!(disk_error(&io(std::io::ErrorKind::StorageFull)) && disk_error(&io(std::io::ErrorKind::PermissionDenied)));
+        assert!(disk_error(&io(std::io::ErrorKind::StorageFull).context("saving it")));
+        assert!(!disk_error(&io(std::io::ErrorKind::UnexpectedEof)) && !disk_error(&io(std::io::ErrorKind::InvalidData)));
+        assert!(!disk_error(&anyhow::anyhow!("not a FLAC file")));
+    }
+
+    /// What's swept from the folder files are fetched to: what a run that ended left,
+    /// not this run's, not another's that's still going, and nothing through a link.
+    #[test]
+    fn only_what_a_dead_run_left_is_swept() {
+        let data = parts("sweep");
+        let root = data.join(OWN_PARTS);
+        let run = |name: &str| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("song.part"), b"audio").unwrap();
+            dir
+        };
+        // A run that ended: its lock is there, and no one holds it.
+        let dead = run("1-1");
+        std::fs::write(dead.join(OWN_LOCK), b"").unwrap();
+        // Another that's running: someone holds its lock.
+        let live = run("2-2");
+        let held = std::fs::File::create(live.join(OWN_LOCK)).unwrap();
+        held.try_lock().unwrap();
+        // A folder with no lock, just made.
+        let new = run("3-3");
+        // One that ended with something in it that isn't a download's.
+        let mixed = run("5-5");
+        std::fs::write(mixed.join(OWN_LOCK), b"").unwrap();
+        std::fs::write(mixed.join("notes.txt"), b"mine").unwrap();
+        // And things that are none of this at all, however old: only a file of a
+        // download's, left there by a build that kept them there, goes with age.
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3 * 3600);
+        let aged = |path: PathBuf| {
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
+            path
+        };
+        std::fs::write(root.join("letter.txt"), b"mine").unwrap();
+        std::fs::write(root.join("left.part"), b"audio").unwrap();
+        std::fs::write(root.join("new.part"), b"audio").unwrap();
+        let photos = run("photos");
+        std::fs::write(photos.join(OWN_LOCK), b"").unwrap();
+        let (letter, left, photo) = (aged(root.join("letter.txt")), aged(root.join("left.part")), aged(photos.join("song.part")));
+        // And somewhere else entirely, which a folder here must not lead to.
+        let elsewhere = data.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("kept"), b"mine").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&elsewhere, root.join("4-4")).unwrap();
+        #[cfg(windows)]
+        let _ = std::os::windows::fs::symlink_dir(&elsewhere, root.join("4-4"));
+        sweep_own_parts(&data);
+        assert!(!dead.exists());
+        assert!(live.join("song.part").exists() && new.join("song.part").exists());
+        assert!(elsewhere.join("kept").exists());
+        assert!(mixed.join("notes.txt").exists() && !mixed.join("song.part").exists() && !mixed.join(OWN_LOCK).exists());
+        assert!(letter.exists() && photo.exists() && photos.join(OWN_LOCK).exists() && root.join("new.part").exists());
+        assert!(!left.exists());
+        assert!(run_name("1234-1700000000000") && !run_name("photos") && !run_name("1-") && !run_name("-1") && !run_name("1-2-3") && !run_name("a-1"));
+        // This run's own folder is one that's held.
+        let mine = own_parts(&data).unwrap().unwrap();
+        std::fs::write(mine.join("v.part"), b"audio").unwrap();
+        sweep_own_parts(&data);
+        assert!(mine.join("v.part").exists() && own_parts(&data).unwrap().unwrap() == mine);
+        drop(held);
+        sweep_own_parts(&data);
+        assert!(!live.exists());
+        let _ = std::fs::remove_file(mine.join("v.part"));
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    /// `link`, a link to the folder `to`: a symbolic link, or on Windows a junction,
+    /// which needs no leave to make.
+    fn link_to(to: &std::path::Path, link: &std::path::Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, link).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(to).output().unwrap().status.success());
+        assert!(link.join("old.part").exists(), "the link leads there");
+    }
+
+    /// Where the folder files are fetched to is a link to somewhere else, or a run's
+    /// folder in it is, nothing behind the link is touched, and nothing is put there:
+    /// downloads don't come from sources then.
+    #[test]
+    fn nothing_is_swept_or_fetched_through_a_link() {
+        let data = parts("link");
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3 * 3600);
+        // Someone's folder, with in it all that a sweep would take from the app's own.
+        let canary = |name: &str| {
+            let dir = data.join(name);
+            std::fs::create_dir_all(dir.join("1-1")).unwrap();
+            let files = [dir.join("old.part"), dir.join("1-1").join("song.part"), dir.join("1-1").join(OWN_LOCK), dir.join(OWN_LOCK)];
+            for file in &files {
+                std::fs::write(file, b"mine").unwrap();
+                std::fs::File::options().write(true).open(file).unwrap().set_modified(long_ago).unwrap();
+            }
+            (dir, files)
+        };
+        // The folder itself is a link.
+        let (theirs, files) = canary("theirs");
+        let root = data.join(OWN_PARTS);
+        link_to(&theirs, &root);
+        assert!(!plain_dir(&root) && plain_dir(&theirs) && !plain_file(&root.join("old.part")));
+        sweep_own_parts(&data);
+        assert!(files.iter().all(|file| file.exists()), "taken from behind the link");
+        assert!(own_parts_root(&data, true).unwrap().is_none() && own_parts(&data).unwrap().is_none());
+        assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 3, "something put behind the link");
+        // (The link goes, not what it leads to.)
+        std::fs::remove_dir(&root).or_else(|_| std::fs::remove_file(&root)).unwrap();
+        assert!(files.iter().all(|file| file.exists()));
+
+        // A plain folder, with a run's folder in it that's a link.
+        let (others, files) = canary("others");
+        std::fs::create_dir_all(&root).unwrap();
+        link_to(&others, &root.join("7-7"));
+        sweep_own_parts(&data);
+        assert!(files.iter().all(|file| file.exists()), "taken from behind the link");
+        std::fs::remove_dir(root.join("7-7")).or_else(|_| std::fs::remove_file(root.join("7-7"))).unwrap();
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// Songs download two at a time: the two that run into one hiccup of a source's
+    /// together (its searches hang, or it says it can't answer) are one failure, not
+    /// two running, and each asks again in a moment. Every song comes from the source.
+    #[tokio::test]
+    async fn downloads_that_meet_one_hiccup_together_all_come_from_the_source() {
+        for (name, has) in [("hang", Has { search_hangs: 2, ..Has::file(FLAC, 1) }), ("busy", Has { search_busy: 2, ..Has::file(FLAC, 1) })] {
+            let on = AddOn::start(has).await;
+            let (song, list) = (blue_monday(Some(1)), [on.source()]);
+            let (pool, refusals) = (sources::ForDownload::among(&list), Arc::new(Refusals::default()));
+            let (a, b) = (parts(&format!("{name}-a")), parts(&format!("{name}-b")));
+            let (first, second) = tokio::join!(downloaded_as(&refusals, &a, &pool, "a", &song), downloaded_as(&refusals, &b, &pool, "b", &song));
+            let from = |got: anyhow::Result<Option<(String, Vec<u8>)>>| got.unwrap().map(|(source, _)| source);
+            assert_eq!((from(first).as_deref(), from(second).as_deref()), (Some("My server"), Some("My server")), "{name}");
+            assert!(on.searches() >= 3, "{name}: both met the hiccup");
+            for id in ["c", "d"] {
+                let started = std::time::Instant::now();
+                assert_eq!(from(downloaded_as(&refusals, &parts(&format!("{name}-{id}")), &pool, id, &song).await).as_deref(), Some("My server"), "{name}");
+                assert!(started.elapsed() < sources::REST, "{name}: {id} waited");
+            }
+            let found = sources::find_among(&list, &song).await.unwrap();
+            assert!(!pool.given_up(&found) && !pool.left_out(&found) && !pool.due_back(&|_| false), "{name}");
+        }
+    }
+
+    /// A source that's down for good holds up two downloads, each for the one wait and
+    /// the second go, and none after: they go on to YouTube's at once.
+    #[tokio::test]
+    async fn a_dead_source_holds_up_two_downloads_and_no_more() {
+        let on = AddOn::start(Has { search_busy: usize::MAX, ..Has::file(FLAC, 1) }).await;
+        let (song, list) = (blue_monday(Some(1)), [on.source()]);
+        let (pool, refusals) = (sources::ForDownload::among(&list), Arc::new(Refusals::default()));
+        let started = std::time::Instant::now();
+        // Two at once, as an album's are: one failure between them.
+        let (a, b) = (parts("dead-a"), parts("dead-b"));
+        let (first, second) = tokio::join!(downloaded_as(&refusals, &a, &pool, "a", &song), downloaded_as(&refusals, &b, &pool, "b", &song));
+        assert!(first.unwrap().is_none() && second.unwrap().is_none());
+        assert!(!pool.given_up_on(&list[0].url), "given up on after one failure");
+        // The next finds it the same, and that's two running.
+        assert!(downloaded_as(&refusals, &parts("dead-c"), &pool, "c", &song).await.unwrap().is_none());
+        assert!(pool.given_up_on(&list[0].url));
+        assert!(started.elapsed() < sources::REST * 8, "held up for {:?}", started.elapsed());
+        // After that a download asks it once, in case it's back, and doesn't wait.
+        tokio::time::sleep(sources::REST).await;
+        let (asked, started) = (on.searches(), std::time::Instant::now());
+        assert!(downloaded_as(&refusals, &parts("dead-d"), &pool, "d", &song).await.unwrap().is_none());
+        assert_eq!(on.searches(), asked + 1);
+        assert!(started.elapsed() < sources::REST, "waited {:?}", started.elapsed());
+    }
+
+    /// "Stop" ends a download that's waiting for a source at once, with nothing saved;
+    /// one that isn't stopped waits the wait out.
+    #[tokio::test]
+    async fn stop_ends_a_download_thats_waiting_for_a_source() {
+        let on = AddOn::start(Has { file_status: Some(503), retry_after: Some("30"), ..Has::file(FLAC, 1) }).await;
+        let (song, list) = (blue_monday(Some(1)), [on.source()]);
+        let (pool, refusals) = (sources::ForDownload::among(&list), Arc::new(Refusals::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopper = {
+            let stop = stop.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                stop.store(true, Relaxed);
+            })
+        };
+        let started = std::time::Instant::now();
+        let stopped = move || stop.load(Relaxed);
+        let e = downloaded_unless(&refusals, &parts("stop"), &pool, "v", &song, &stopped).await.expect_err("stopped");
+        assert!(e.is::<Stopped>(), "{e:#}");
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(600) && took < Duration::from_secs(5), "ended after {took:?}");
+        assert_eq!(on.file_requests().len(), 1, "it was waiting to ask again");
+        stopper.await.unwrap();
     }
 }

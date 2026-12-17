@@ -3255,6 +3255,15 @@ fn settings_sources(app: &mut App, ui: &mut Ui) {
             divider(ui);
         }
         change = source_rows(ui, &list);
+        if !list.is_empty() {
+            setting_row(ui, tr!("settings-sources-downloads"), Some(tr!("settings-sources-downloads-desc")), |ui| {
+                let mut on = crate::sources::downloads();
+                if toggle(ui, &mut on, tr!("settings-sources-downloads")).changed() {
+                    crate::sources::set_downloads(on);
+                }
+            });
+            divider(ui);
+        }
         // Shown with the rest in a search for it.
         if !filter_hit(&format!("{} {note}", tr!("settings-source-address"))) {
             return;
@@ -6801,7 +6810,7 @@ mod source_settings_tests {
         assert!(!asks_before_adding(&[first.clone(), second], &first));
         // The question says what the source gets, and whose address it sees.
         let body = tr!("dialog-add-source-body", name = "My server", host = "example.com");
-        assert!(body.contains("My server (example.com)") && body.contains("title and artist") && body.contains("up next") && body.contains("proxy"), "{body}");
+        assert!(body.contains("My server (example.com)") && body.contains("title and artist") && body.contains("up next") && body.contains("download") && body.contains("proxy"), "{body}");
         assert!(!body.contains("length"), "{body}");
     }
 

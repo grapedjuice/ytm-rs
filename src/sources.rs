@@ -49,6 +49,14 @@ const CONNECT: Duration = Duration::from_secs(4);
 const COOL_OFF: Duration = Duration::from_secs(60);
 /// How long a source that declines what it's asked is left out.
 const DECLINED_FOR: Duration = Duration::from_secs(10 * 60);
+/// The longest a download waits for a source that can't answer just now.
+const WAITED: Duration = Duration::from_secs(60);
+/// How long a download leaves be a source that said it can't answer just now, and not
+/// for how long (`backend::download_from` goes by what its file's server says).
+pub const REST: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(5) };
+/// How long downloads don't wait for a source that two downloads, one after the other,
+/// found unavailable.
+const GIVEN_UP: Duration = Duration::from_secs(10 * 60);
 /// The search an address is tried with before it's added: a fixed one, of a work long
 /// in the public domain, and none of the user's songs.
 const TRIAL: (&str, &str) = ("Clair de Lune", "Claude Debussy");
@@ -139,6 +147,19 @@ pub fn song(t: &Track) -> Option<Song> {
 /// Whether there's a source to ask: with none, playback is what it is without this.
 pub fn enabled() -> bool {
     CURRENT.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|list| list.iter().any(|s| s.enabled))
+}
+
+/// Whether downloads come from the user's sources too (off unless they switch it on).
+static DOWNLOADS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a song being downloaded is asked of the user's sources first, and saved as
+/// the file a source gives. Off, a download asks no source anything.
+pub fn downloads() -> bool {
+    DOWNLOADS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_downloads(on: bool) {
+    DOWNLOADS.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// What the audio is wanted for.
@@ -942,13 +963,22 @@ struct Inner {
     streams: HashMap<String, (Instant, Audio)>,
     /// Sources that couldn't be reached, or declined, and until when they're skipped.
     cooling: HashMap<String, Instant>,
+    /// The ones of those that declined: not for a download to wait out.
+    turned_away: HashMap<String, Instant>,
+    /// For downloads alone, by source: until when one that asked for time (`REST`, or
+    /// what its server said) is left be.
+    resting: HashMap<String, Instant>,
+    /// By source: how many downloads running found it unavailable, and when the last did.
+    strikes: HashMap<String, (u32, Instant)>,
+    /// By source: until when downloads don't wait for it (`GIVEN_UP`).
+    given_up: HashMap<String, Instant>,
     /// By source and song: a failure there that the log has had already (`first_said`).
     said: HashMap<String, (Instant, ())>,
     /// By name: where an `https` name leads (`place`).
     places: HashMap<String, (Instant, Class)>,
 }
 
-static STATE: LazyLock<State> = LazyLock::new(State::default);
+static STATE: LazyLock<Arc<State>> = LazyLock::new(Arc::default);
 
 impl State {
     fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -976,7 +1006,64 @@ impl State {
     /// A source that turns the app away isn't asked again for every song.
     fn declined(&self, s: &UserSource) {
         log::info!("source {}: declined the request, left out for ten minutes", s.name);
-        self.inner().cooling.insert(s.url.clone(), Instant::now() + DECLINED_FOR);
+        let mut inner = self.inner();
+        inner.cooling.insert(s.url.clone(), Instant::now() + DECLINED_FOR);
+        inner.turned_away.insert(s.url.clone(), Instant::now() + DECLINED_FOR);
+    }
+
+    /// Whether downloads are leaving the source at `url` be for now (`rest`).
+    fn resting(&self, url: &str) -> bool {
+        self.inner().resting.get(url).is_some_and(|until| *until > Instant::now())
+    }
+
+    /// Downloads leave the source at `url` be for `wait`; playing from it goes on.
+    fn rest(&self, url: &str, wait: Duration) {
+        self.inner().resting.insert(url.to_owned(), Instant::now() + wait.min(WAITED));
+    }
+
+    /// A download found the source at `url` unavailable, at its second go, which it
+    /// `started` on then. Two running, and downloads stop waiting for it for ten
+    /// minutes. One that started before the last was counted ran into the same trouble
+    /// that one did (songs download several at once), and isn't counted again.
+    fn struck(&self, url: &str, name: &str, started: Instant) {
+        let mut inner = self.inner();
+        let now = Instant::now();
+        let (songs, last) = inner.strikes.entry(url.to_owned()).or_insert((0, started));
+        if *songs > 0 && started <= *last {
+            return;
+        }
+        (*songs, *last) = (*songs + 1, now);
+        if *songs >= 2 {
+            log::info!("source {name}: unavailable for two downloads running, not waited for for ten minutes");
+            inner.given_up.insert(url.to_owned(), Instant::now() + GIVEN_UP);
+        }
+    }
+
+    /// A download got what it asked of the source at `url`: it's waited for again.
+    fn answered(&self, url: &str) {
+        let mut inner = self.inner();
+        inner.strikes.remove(url);
+        inner.given_up.remove(url);
+    }
+
+    /// Until when a download does well to wait before asking the sources of `list` that
+    /// `skip` doesn't leave out: the latest that one of them is left out for a while
+    /// (not one that declined) or left be, `WAITED` at most. `None`: there's nothing to
+    /// wait for, or only sources that downloads have stopped waiting for.
+    fn back_at(&self, list: &[UserSource], skip: &dyn Fn(u64) -> bool) -> Option<Instant> {
+        let (inner, now) = (self.inner(), Instant::now());
+        let later = |map: &HashMap<String, Instant>, url: &str| map.get(url).copied().filter(|until| *until > now);
+        list.iter()
+            .filter(|s| s.enabled && s.allow_downloads && !skip(mark(&s.url)) && later(&inner.given_up, &s.url).is_none())
+            .filter_map(|s| later(&inner.cooling, &s.url).filter(|_| later(&inner.turned_away, &s.url).is_none()).max(later(&inner.resting, &s.url)))
+            .max()
+            .map(|until| until.min(now + WAITED))
+    }
+
+    /// The names of the sources of `list` a download isn't asking just now, though it
+    /// would: left out, left be, or turned away.
+    fn out(&self, list: &[UserSource], skip: &dyn Fn(u64) -> bool) -> Vec<String> {
+        list.iter().filter(|s| s.enabled && s.allow_downloads && !skip(mark(&s.url)) && (self.cooling(s) || self.resting(&s.url))).map(|s| s.name.clone()).collect()
     }
 
     /// Whether this is the first time lately that `s` is said to have failed at the
@@ -1098,19 +1185,50 @@ async fn ask(state: &State, s: &UserSource, want: &Want<'_>, purpose: Purpose, i
     Ok(None)
 }
 
-async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: Purpose, budget: Duration, skip: &(dyn Fn(u64) -> bool + Sync), id: Option<&str>) -> Option<Found> {
+/// A download's go at the sources (`find_in`): when it started on it, and the sources
+/// (by `mark`) that couldn't answer it, or give it the file, once already.
+pub struct Go<'a> {
+    pub started: Instant,
+    pub again: &'a Mutex<Vec<u64>>,
+}
+
+/// `go`: a download's asking. A source that can't answer just now (it can't be
+/// reached, or says so) is left be for `REST` and no more the first time, for the
+/// download to ask it once more; the second time it's left out as a play leaves it,
+/// and counted against it (`State::struck`).
+async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: Purpose, budget: Duration, skip: &(dyn Fn(u64) -> bool + Sync), id: Option<&str>, go: Option<&Go<'_>>) -> Option<Found> {
     // The source being asked when time runs out is one that didn't answer.
     let asking = Mutex::new(None);
+    let saving = go.is_some();
+    // `s` couldn't be reached, or (`busy`) said it can't answer just now.
+    let not_now = |s: &UserSource, busy: bool| {
+        let Some(go) = go else {
+            if !busy {
+                state.cool_off(s);
+            }
+            return;
+        };
+        let mut again = go.again.lock().unwrap_or_else(|e| e.into_inner());
+        if !again.contains(&mark(&s.url)) {
+            again.push(mark(&s.url));
+            return state.rest(&s.url, REST);
+        }
+        if busy { state.rest(&s.url, REST) } else { state.cool_off(s) }
+        state.struck(&s.url, &s.name, go.started);
+    };
     let all = async {
         for s in list.iter().filter(|s| s.enabled && (purpose == Purpose::Play || s.allow_downloads)) {
-            if skip(mark(&s.url)) || state.cooling(s) {
+            if skip(mark(&s.url)) || state.cooling(s) || (saving && state.resting(&s.url)) {
                 continue;
             }
             *asking.lock().unwrap() = Some(s);
             match ask(state, s, want, purpose, id).await {
                 Ok(Some(found)) => return Some(found),
+                Ok(None) if saving => state.answered(&s.url),
                 Ok(None) => {}
-                Err(Fail::Unreachable) => state.cool_off(s),
+                Err(Fail::Unreachable) => not_now(s, false),
+                // A download asks once more in a while; a play goes on to the next.
+                Err(Fail::Busy) if saving => not_now(s, true),
                 Err(Fail::Declined) => state.declined(s),
                 Err(_) if state.first_said(s, want.title) => log::info!("source {}: its answer can't be used", s.name),
                 Err(_) => {}
@@ -1123,7 +1241,7 @@ async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: P
         Ok(found) => found,
         Err(_) => {
             if let Some(s) = asking.lock().unwrap().take() {
-                state.cool_off(s);
+                not_now(s, false);
             }
             None
         }
@@ -1139,7 +1257,7 @@ async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: P
 /// (its video id), never its title.
 pub async fn find_but(title: &str, artists: &[String], duration_secs: Option<u32>, purpose: Purpose, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>) -> Option<Found> {
     let list = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone().filter(|l| !l.is_empty())?;
-    find_in(&STATE, &list, &Want { title, artists, duration: duration_secs }, purpose, BUDGET, &skip, id).await
+    find_in(&STATE, &list, &Want { title, artists, duration: duration_secs }, purpose, BUDGET, &skip, id, None).await
 }
 
 /// How many sources a song would still be asked of for playing (`find_but`): the ones
@@ -1168,7 +1286,104 @@ pub async fn find_among(list: &[UserSource], song: &Song) -> Option<Found> {
 /// `find_among`, less the sources `skip` leaves out.
 #[cfg(test)]
 pub async fn find_among_but(list: &[UserSource], song: &Song, skip: impl Fn(u64) -> bool + Sync) -> Option<Found> {
-    find_in(&State::default(), list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Play, BUDGET, &skip, None).await
+    find_among_for(list, song, Purpose::Play, skip).await
+}
+
+/// `find_among_but`, for a play or for a download.
+#[cfg(test)]
+pub async fn find_among_for(list: &[UserSource], song: &Song, purpose: Purpose, skip: impl Fn(u64) -> bool + Sync) -> Option<Found> {
+    find_in(&State::default(), list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, purpose, BUDGET, &skip, None, None).await
+}
+
+/// The user's sources as a download asks them. A play passes over a source that can't
+/// answer just now, and YouTube's audio plays; a download would then keep YouTube's
+/// file for good, so it waits a little for the source instead (`wait_out`, `rest`),
+/// unless that's gone on for two downloads running (`failed`).
+pub struct ForDownload {
+    state: Arc<State>,
+    list: Arc<[UserSource]>,
+}
+
+/// The sources switched on, for a download.
+pub fn for_download() -> ForDownload {
+    ForDownload { state: STATE.clone(), list: current() }
+}
+
+impl ForDownload {
+    /// Sources of a test's own, apart from the list in use and what's remembered.
+    #[cfg(test)]
+    pub fn among(list: &[UserSource]) -> Self {
+        Self { state: Arc::default(), list: list.into() }
+    }
+
+    /// `find_but`, for a download, at this `go` of it.
+    pub async fn find(&self, song: &Song, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>, go: &Go<'_>) -> Option<Found> {
+        find_in(&self.state, &self.list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, BUDGET, &skip, id, Some(go)).await
+    }
+
+    /// Wait for the sources `skip` doesn't leave out that are left out for a while or
+    /// left be to be asked again: a minute at most, and not at all for one that
+    /// declined or that downloads have stopped waiting for. Dropped, it stops waiting.
+    pub async fn wait_out(&self, skip: &(dyn Fn(u64) -> bool + Sync)) {
+        if let Some(until) = self.state.back_at(&self.list, skip) {
+            tokio::time::sleep(until.saturating_duration_since(Instant::now())).await;
+        }
+    }
+
+    /// Whether `wait_out` would wait.
+    pub fn due_back(&self, skip: &(dyn Fn(u64) -> bool + Sync)) -> bool {
+        self.state.back_at(&self.list, skip).is_some()
+    }
+
+    /// The source `found` came from couldn't give the song's file just now: downloads
+    /// leave it be for `wait` (a minute at most), then ask again.
+    pub fn rest(&self, found: &Found, wait: Duration) {
+        self.state.rest(&found.base, wait);
+    }
+
+    /// A song couldn't be had from `found`'s source, asked twice, the second time from
+    /// `started`, though it may be another time.
+    pub fn failed(&self, found: &Found, started: Instant) {
+        self.state.struck(&found.base, &found.source, started);
+    }
+
+    /// The song was downloaded from `found`'s source.
+    pub fn worked(&self, found: &Found) {
+        self.state.answered(&found.base);
+    }
+
+    /// `forget`, here.
+    pub fn forget(&self, found: &Found) {
+        forget_in(&self.state, found);
+    }
+
+    /// `cool_off`, here.
+    pub fn cool_off(&self, found: &Found) {
+        cool_off_in(&self.state, found);
+    }
+
+    /// The names of the sources a download would ask and can't just now.
+    pub fn unavailable(&self, skip: &(dyn Fn(u64) -> bool + Sync)) -> Vec<String> {
+        self.state.out(&self.list, skip)
+    }
+
+    /// Whether `found`'s source is being left out for a while, for tests.
+    #[cfg(test)]
+    pub fn left_out(&self, found: &Found) -> bool {
+        self.state.inner().cooling.get(&found.base).is_some_and(|until| *until > Instant::now())
+    }
+
+    /// Whether downloads have stopped waiting for `found`'s source, for tests.
+    #[cfg(test)]
+    pub fn given_up(&self, found: &Found) -> bool {
+        self.given_up_on(&found.base)
+    }
+
+    /// `given_up`, of the source at `url`.
+    #[cfg(test)]
+    pub fn given_up_on(&self, url: &str) -> bool {
+        self.state.inner().given_up.get(url).is_some_and(|until| *until > Instant::now())
+    }
 }
 
 /// Forget where a song's audio was (after a 403, or when it ran out), so the next
@@ -1323,7 +1538,7 @@ mod tests {
 
     async fn blue_monday(state: &State, list: &[UserSource], purpose: Purpose) -> Option<Found> {
         let by = artists(&["New Order"]);
-        find_in(state, list, &Want { title: "Blue Monday", artists: &by, duration: Some(447) }, purpose, BUDGET, &|_| false, None).await
+        find_in(state, list, &Want { title: "Blue Monday", artists: &by, duration: Some(447) }, purpose, BUDGET, &|_| false, None, None).await
     }
 
     /// An address nothing listens at.
@@ -2185,6 +2400,82 @@ mod tests {
         assert!(started.elapsed() >= Duration::from_secs(9) && started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
     }
 
+    /// A download waits for a source that can't answer just now, where a play goes on
+    /// without it: for one left out for a while or that said to come back, a minute at
+    /// most, but not for one that declined, nor one two songs running couldn't be had from.
+    #[tokio::test]
+    async fn a_download_waits_for_a_source_thats_out_for_now() {
+        assert_eq!((WAITED, GIVEN_UP), (Duration::from_secs(60), Duration::from_secs(600)));
+        let busy = Mock::start(|target| match target {
+            t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+            _ => Reply::Said(429, "{}"),
+        });
+        let (second, state) = (addon(MANIFEST, TRACKS, STREAM), State::default());
+        let list = [busy.source("busy"), second.source("second")];
+        let all = |_: u64| false;
+        let by = artists(&["New Order"]);
+        let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
+        assert_eq!(state.back_at(&list, &all), None);
+        // A play of the song goes to the next source, and nothing is held against the first.
+        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second");
+        assert_eq!((state.back_at(&list, &all), state.resting(&list[0].url)), (None, false));
+        // A download does too, this once; but the first is to be asked again shortly,
+        // and until then a download leaves it be while a play still asks it.
+        let again = Mutex::new(Vec::new());
+        let go = Go { started: Instant::now(), again: &again };
+        assert_eq!(find_in(&state, &list, &want, Purpose::Download, BUDGET, &all, Some("v1"), Some(&go)).await.unwrap().source, "Mock second");
+        assert_eq!(*again.lock().unwrap(), [mark(&list[0].url)]);
+        assert!(!state.inner().strikes.contains_key(&list[0].url), "not counted against it the first time");
+        let back = state.back_at(&list, &all).expect("to be asked again");
+        assert!(back > Instant::now() && back <= Instant::now() + REST);
+        assert!(state.resting(&list[0].url) && !state.cooling(&list[0]));
+        assert_eq!(state.out(&list, &all), ["Mock busy"]);
+        let asked = busy.targets().len();
+        assert!(find_in(&state, &list, &want, Purpose::Download, BUDGET, &all, Some("v1"), Some(&go)).await.is_some());
+        assert_eq!(busy.targets().len(), asked, "left be");
+        // Passed over for the song, it isn't waited for.
+        assert_eq!(state.back_at(&list, &|source| source == mark(&list[0].url)), None);
+        // Asked again once it's rested, and busy still: now it counts against it.
+        tokio::time::sleep(REST).await;
+        let started = Instant::now();
+        assert!(find_in(&state, &list, &want, Purpose::Download, BUDGET, &all, Some("v1"), Some(&Go { started, again: &again })).await.is_some());
+        assert!(busy.targets().len() > asked);
+        assert_eq!(state.inner().strikes[&list[0].url].0, 1);
+        assert!(state.back_at(&list, &all).is_some());
+        // Downloads that were at it when that one was (songs download several at once)
+        // ran into the same trouble: not counted again. One that set out after it is,
+        // and downloads stop waiting for the source, for ten minutes.
+        state.struck(&list[0].url, "Mock busy", started);
+        state.struck(&list[0].url, "Mock busy", started - Duration::from_secs(1));
+        assert_eq!(state.inner().strikes[&list[0].url].0, 1);
+        assert!(state.back_at(&list, &all).is_some());
+        state.struck(&list[0].url, "Mock busy", Instant::now());
+        assert_eq!(state.back_at(&list, &all), None);
+        assert!(state.inner().given_up[&list[0].url] > Instant::now() + GIVEN_UP - Duration::from_secs(5));
+        // Until a download gets an answer from it.
+        state.answered(&list[0].url);
+        assert!(state.back_at(&list, &all).is_some());
+
+        // One left out for a minute is waited for that long and no longer; one that
+        // declined isn't waited for at all.
+        let state = State::default();
+        state.cool_off(&list[0]);
+        let back = state.back_at(&list, &all).unwrap();
+        assert!(back > Instant::now() + COOL_OFF - Duration::from_secs(5) && back <= Instant::now() + WAITED);
+        state.rest(&list[1].url, Duration::from_secs(3600));
+        assert!(state.back_at(&list, &all).unwrap() <= Instant::now() + WAITED);
+        let state = State::default();
+        state.declined(&list[0]);
+        assert_eq!(state.back_at(&list, &all), None);
+        assert_eq!(state.out(&list, &all), ["Mock busy"]);
+        // Nor one that doesn't let its files be downloaded, or is switched off.
+        let state = State::default();
+        let mut list = list;
+        state.cool_off(&list[0]);
+        list[0].allow_downloads = false;
+        assert_eq!(state.back_at(&list, &all), None);
+    }
+
     /// A source that turns a search away is asked once, and left out for ten minutes:
     /// the next one in line is asked all the same, for this song and the next.
     #[tokio::test]
@@ -2206,7 +2497,7 @@ mod tests {
             // The next song: not asked, and the other one is.
             let by = artists(&["New Order"]);
             let next = Want { title: "True Faith", artists: &by, duration: Some(350) };
-            assert!(find_in(&state, &list, &next, Purpose::Play, BUDGET, &|_| false, Some("v1de0")).await.is_none());
+            assert!(find_in(&state, &list, &next, Purpose::Play, BUDGET, &|_| false, Some("v1de0"), None).await.is_none());
             assert_eq!(declines.targets().len(), 2);
             assert!(second.targets().iter().any(|t| t.contains("True+Faith")));
         }

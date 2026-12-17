@@ -12,6 +12,7 @@
 
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -324,7 +325,8 @@ impl Shared {
         let data = Bytes::from(data);
         // A saved song is AAC in an .m4a, MP3, or Opus: an .opus (Ogg), or WebM as YouTube
         // sent it. The decoder tells MP3 from AAC by the file's start.
-        let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+        // (An Ogg may hold FLAC instead, saved from one of the user's sources.)
+        let opus = opus_container(&data);
         let shared = Self::new(total, duration_ms, loudness_db, opus, false);
         let n = shared.inner.lock().unwrap().blocks.len();
         let blocks: Vec<Option<Bytes>> = (0..n).map(|i| Some(data.slice(block_start(i) as usize..block_start(i + 1).min(total) as usize))).collect();
@@ -916,7 +918,7 @@ fn ran_out(status: reqwest::StatusCode) -> bool {
 /// Whether a source's file failed at the connection (its server wasn't reached, sent
 /// nothing, or was cut off), as against by what the server answered for this file.
 pub fn unreached(e: &anyhow::Error) -> bool {
-    e.is::<Stalled>() || e.is::<Unreached>() || crate::sources::unreachable(e) || e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.status().is_none())
+    e.is::<Stalled>() || e.is::<Unreached>() || e.is::<ComeBack>() || crate::sources::unreachable(e) || e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.status().is_none())
 }
 
 /// Bytes `a`-`b` of a file of one of the user's sources, through `sources::get`: its
@@ -970,6 +972,49 @@ impl std::fmt::Display for Unreached {
 }
 
 impl std::error::Error for Unreached {}
+
+/// `Unreached`, by a server that said so itself (HTTP 429, or an error of its own), and
+/// perhaps for how long it wants to be left alone.
+#[derive(Debug)]
+pub struct ComeBack {
+    status: u16,
+    after: Option<Duration>,
+}
+
+impl std::fmt::Display for ComeBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "the source's file wasn't served (HTTP {})", self.status)
+    }
+}
+
+impl std::error::Error for ComeBack {}
+
+/// How long the server a source's file is on asked to be left alone, if `e` is it
+/// saying so (`ComeBack`).
+pub fn retry_after(e: &anyhow::Error) -> Option<Duration> {
+    e.downcast_ref::<ComeBack>()?.after
+}
+
+/// What a `Retry-After` header asks for at the time `now`: a number of seconds, or a
+/// date (as HTTP writes one: "Wed, 21 Oct 2015 07:28:00 GMT") to wait until. `None`
+/// for anything else.
+fn retry_after_of(value: &str, now: std::time::SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(secs) = value.parse::<u64>() {
+        return Some(Duration::from_secs(secs));
+    }
+    let mut parts = value.split_once(", ")?.1.split(' ');
+    let (day, month, year, time) = (parts.next()?.parse::<i64>().ok()?, parts.next()?, parts.next()?.parse::<i64>().ok()?, parts.next()?);
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| *m == month)? as i64 + 1;
+    let mut clock = time.split(':').map(|n| n.parse::<i64>().ok());
+    let (h, m, s) = (clock.next()??, clock.next()??, clock.next()??);
+    // Days since 1970, counting years from March so a leap day is a year's last.
+    let (y, m3) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let days = y.div_euclid(400) * 146_097 + (y.rem_euclid(400) * 365 + y.rem_euclid(400) / 4 - y.rem_euclid(400) / 100) + (153 * m3 + 2) / 5 + day - 1 - 719_468;
+    let at = u64::try_from(days * 86_400 + h * 3_600 + m * 60 + s).ok()?;
+    let now = now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(Duration::from_secs(at.saturating_sub(now)))
+}
 
 /// A file one of the user's sources pointed at, before any of it is played: where it
 /// ends up after its redirects (so they aren't followed again for every range), its size
@@ -1180,6 +1225,25 @@ fn container(head: &[u8]) -> Option<Container> {
     }
 }
 
+/// Whether an MP4 that starts with `head` keeps its index (`moov`) after its audio
+/// (`mdat`), where only a reader that can go back gets to it before the audio.
+fn index_follows_audio(head: &[u8]) -> bool {
+    let mut at = 0usize;
+    while let Some(b) = head.get(at..at + 8) {
+        match &b[4..] {
+            b"moov" => return false,
+            b"mdat" => return true,
+            _ => {}
+        }
+        // (A box of size 0 or 1 runs to the end of the file, or is larger than this reads.)
+        match u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize {
+            size if size >= 8 => at = at.saturating_add(size),
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn decoder_over(mut reader: StreamReader, seekable: bool) -> anyhow::Result<TrackDecoder> {
     let shared = reader.shared.clone();
     if let Some(starts) = shared.segments.clone() {
@@ -1219,16 +1283,23 @@ fn decoder_over(mut reader: StreamReader, seekable: bool) -> anyhow::Result<Trac
     // without one by halving the file, which needs a reader that can go back), or an MP4
     // whose index may follow the audio. Gapless stays on; every sample comes as it is,
     // however many bits it has.
-    let kind = if own { head.as_deref().and_then(container) } else { None };
+    // One of those saved to disk is FLAC or WAV still; nothing of YouTube's ever is.
+    let kind = head.as_deref().and_then(container).filter(|kind| own || matches!(kind, Container::Flac | Container::Wav));
+    // A source's file saved as it came may be FLAC in an Ogg, or an MP4 that keeps its
+    // index after the audio: like FLAC and WAV, read by a reader that can go back, which
+    // a file that's all here always allows.
+    let ogg = head.as_deref().is_some_and(|b| b.starts_with(b"OggS"));
+    let index_last = head.as_deref().is_some_and(index_follows_audio);
+    let whole = shared.is_complete() && (kind.is_some() || ogg || index_last);
     let elst = head.filter(|_| !mp3).and_then(|b| parse_mp4_elst(&b));
-    let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed || own);
+    let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed || own || whole);
     let builder = match (feed, mp3, kind) {
         (true, ..) => builder.with_coarse_seek(true).with_gapless(false),
         (false, true, _) => builder.with_mime_type("audio/mpeg").with_hint("mp3"),
         (false, false, Some(Container::Flac)) => builder.with_mime_type("audio/flac").with_hint("flac"),
         (false, false, Some(Container::Wav)) => builder.with_mime_type("audio/wav").with_hint("wav"),
         // One that's none of these is for the decoder to tell, or to refuse.
-        (false, false, None) if own => builder,
+        (false, false, None) if own || ogg => builder,
         (false, false, _) => builder.with_mime_type("audio/mp4").with_hint("m4a"),
     };
     let dec = builder.build()?;
@@ -1277,16 +1348,26 @@ impl symphonia::core::io::MediaSource for Seekable {
 /// on the download for as much of the file as that takes (its start; an MP4's index,
 /// wherever it is), and leaves the download as it was (`StreamReader::looking`).
 pub fn look(shared: &Arc<Shared>) -> anyhow::Result<Looked> {
-    use crate::quality::Codec;
-    use symphonia::core::codecs::{
-        CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC, CODEC_TYPE_MP3, CODEC_TYPE_NULL, CODEC_TYPE_OPUS, CODEC_TYPE_PCM_F32BE, CODEC_TYPE_PCM_F32LE, CODEC_TYPE_PCM_F64BE, CODEC_TYPE_PCM_F64LE,
-    };
+    use symphonia::core::codecs::CODEC_TYPE_NULL;
     let mut reader = StreamReader::looking(shared.clone());
-    let wav = container(&reader.block_at(0)?) == Some(Container::Wav);
+    let head = reader.block_at(0)?;
+    not_rf64(&head)?;
+    let wav = container(&head) == Some(Container::Wav);
     let mss = symphonia::core::io::MediaSourceStream::new(Box::new(Seekable(reader, shared.total)), Default::default());
     let probed = symphonia::default::get_probe().format(&Default::default(), mss, &Default::default(), &Default::default())?;
     let track = probed.format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or_else(|| anyhow::anyhow!("no audio in it"))?;
-    let p = &track.codec_params;
+    let (codec, bit_depth, duration) = told(&track.codec_params, wav);
+    let mut d = decoder_over(StreamReader::looking(shared.clone()), true)?;
+    let sample_rate = rodio::Source::sample_rate(&d).get();
+    anyhow::ensure!(d.by_ref().take(4096).count() > 0, "nothing in it decodes");
+    Ok(Looked { codec, bit_depth, sample_rate, duration: duration.or_else(|| rodio::Source::total_duration(&d)) })
+}
+
+/// What a file's audio track says it is (`wav`: in a WAV file), how many bits a sample
+/// has, and how long it runs.
+fn told(p: &symphonia::core::codecs::CodecParameters, wav: bool) -> (crate::quality::Codec, Option<u32>, Option<Duration>) {
+    use crate::quality::Codec;
+    use symphonia::core::codecs::{CODEC_TYPE_AAC, CODEC_TYPE_ALAC, CODEC_TYPE_FLAC, CODEC_TYPE_MP3, CODEC_TYPE_OPUS, CODEC_TYPE_PCM_F32BE, CODEC_TYPE_PCM_F32LE, CODEC_TYPE_PCM_F64BE, CODEC_TYPE_PCM_F64LE};
     let codec = match p.codec {
         CODEC_TYPE_FLAC => Codec::Flac,
         CODEC_TYPE_ALAC => Codec::Alac,
@@ -1310,10 +1391,201 @@ pub fn look(shared: &Arc<Shared>) -> anyhow::Result<Looked> {
     }
     .filter(|&b| b > 0);
     let duration = p.n_frames.zip(p.time_base).map(|(frames, base)| Duration::from(base.calc_time(frames))).filter(|d| !d.is_zero());
-    let mut d = decoder_over(StreamReader::looking(shared.clone()), true)?;
+    (codec, bit_depth, duration)
+}
+
+/// A file, read as if it ended at `end`.
+pub struct Upto {
+    file: std::fs::File,
+    at: u64,
+    end: u64,
+}
+
+impl Read for Upto {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let most = usize::try_from(self.end.saturating_sub(self.at)).unwrap_or(usize::MAX).min(buf.len());
+        let n = self.file.read(&mut buf[..most])?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Upto {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let to = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(n) => self.end.checked_add_signed(n),
+            SeekFrom::Current(n) => self.at.checked_add_signed(n),
+        };
+        let to = to.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "a seek to before the file"))?;
+        self.at = self.file.seek(SeekFrom::Start(to))?;
+        Ok(self.at)
+    }
+}
+
+impl symphonia::core::io::MediaSource for Upto {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.end)
+    }
+}
+
+/// How many of a file's last packets `look_file` decodes.
+const LAST_DECODED: usize = 8;
+
+/// A WAV too large for one (RF64, BW64) isn't played or kept: refused by how it starts,
+/// before a decoder that doesn't know it says so once for every part it tries.
+fn not_rf64(head: &[u8]) -> anyhow::Result<()> {
+    anyhow::ensure!(!head.starts_with(b"RF64") && !head.starts_with(b"BW64"), "a WAV of the kind made for files over 4 GB, which isn't played here");
+    Ok(())
+}
+
+/// What follows the ID3v2 tag `head` starts with, if it does and that's in `head`: a
+/// FLAC file may come with one in front.
+fn past_id3(head: &[u8]) -> &[u8] {
+    let size = |b: &[u8]| b[6..10].iter().fold(0usize, |n, b| n << 7 | usize::from(b & 0x7f)) + if b[5] & 0x10 != 0 { 20 } else { 10 };
+    match head.get(..10) {
+        Some(b) if b.starts_with(b"ID3") => head.get(size(b)..).unwrap_or(head),
+        _ => head,
+    }
+}
+
+/// A decoder over a file on disk, as `decoder` is one over a song in memory: the same
+/// samples, read as they're asked for, so a long file takes no more memory than a
+/// short one. Not for Opus, which the app's own decoder plays from memory.
+pub fn file_decoder(path: &Path) -> anyhow::Result<Mp4Trim<rodio::Decoder<io::BufReader<Upto>>>> {
+    let mut file = std::fs::File::open(path)?;
+    // (As far as its audio goes, as `look_file` reads it.)
+    let (_, end) = crate::downloads::audio_span(&mut file)?;
+    let mut head = Vec::new();
+    file.seek(SeekFrom::Start(0))?;
+    (&mut file).take(BLOCK).read_to_end(&mut head)?;
+    file.seek(SeekFrom::Start(0))?;
+    not_rf64(&head)?;
+    let builder = rodio::Decoder::builder().with_data(io::BufReader::new(Upto { file, at: 0, end })).with_byte_len(end).with_seekable(true);
+    let ogg = head.starts_with(b"OggS");
+    let (builder, elst) = match container(past_id3(&head)) {
+        Some(Container::Flac) => (builder.with_mime_type("audio/flac").with_hint("flac"), None),
+        Some(Container::Wav) => (builder.with_mime_type("audio/wav").with_hint("wav"), None),
+        Some(Container::Mp3) => (builder.with_mime_type("audio/mpeg").with_hint("mp3"), None),
+        None if ogg => (builder, None),
+        _ => (builder.with_mime_type("audio/mp4").with_hint("m4a"), parse_mp4_elst(&head)),
+    };
+    Ok(Mp4Trim::new(builder.build()?, elst))
+}
+
+/// `look`, for a file of one of the user's sources fetched whole to disk, before it's
+/// saved for good: what it is by what's in it, that it starts to decode, and that it
+/// runs to its end, every packet read through (not decoded: that would take as long as
+/// converting it) and adding up to the length it gives. Read from the disk as it goes,
+/// so a large file takes no more memory than a small one. (Opus, which a decoder of
+/// the app's own plays, is a few megabytes, and is looked over as `look` does.)
+pub fn look_file(path: &Path) -> anyhow::Result<Looked> {
+    use symphonia::core::codecs::CODEC_TYPE_NULL;
+    let mut head = Vec::new();
+    std::fs::File::open(path)?.take(BLOCK).read_to_end(&mut head)?;
+    if opus_container(&head) {
+        return look(&Shared::from_bytes(std::fs::read(path)?, 0, None));
+    }
+    not_rf64(&head)?;
+    let wav = container(past_id3(&head)) == Some(Container::Wav);
+    // Read as far as its audio goes: a tag of another kind stuck on after it (which
+    // isn't kept when it's saved) would be taken for part of its last frame.
+    let mut file = std::fs::File::open(path)?;
+    let (_, end) = crate::downloads::audio_span(&mut file)?;
+    file.seek(SeekFrom::Start(0))?;
+    let mss = symphonia::core::io::MediaSourceStream::new(Box::new(Upto { file, at: 0, end }), Default::default());
+    let mut probed = symphonia::default::get_probe().format(&Default::default(), mss, &Default::default(), &Default::default())?;
+    let track = probed.format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or_else(|| anyhow::anyhow!("no audio in it"))?;
+    let (id, p) = (track.id, track.codec_params.clone());
+    let (codec, bit_depth, duration) = told(&p, wav);
+    anyhow::ensure!(codec != crate::quality::Codec::Unknown, "not a kind of audio that plays here");
+    // Its last packets are kept, to be decoded: a file cut inside its last frame has
+    // every packet but a whole one there.
+    let (mut frames, mut longest, mut last) = (0u64, 0u64, std::collections::VecDeque::with_capacity(LAST_DECODED + 1));
+    loop {
+        match probed.format.next_packet() {
+            Ok(packet) if packet.track_id() == id => {
+                frames += packet.dur;
+                longest = longest.max(packet.dur);
+                last.push_back(packet);
+                if last.len() > LAST_DECODED {
+                    last.pop_front();
+                }
+            }
+            Ok(_) => {}
+            // How Symphonia says a file has ended.
+            Err(symphonia::core::errors::Error::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(e) => anyhow::bail!("it stops being audio partway: {e}"),
+        }
+    }
+    let read = p.time_base.map(|base| Duration::from(base.calc_time(frames)));
+    // A codec that keeps every sample says exactly how many there are; another's count
+    // may be off by what its encoder pads, which is less than a packet.
+    if let Some(said) = p.n_frames {
+        let spare = if codec.lossless() { 0 } else { longest / 2 };
+        anyhow::ensure!(frames + spare >= said, "it says it holds {said} samples and holds {frames}");
+    }
+    // The ones before the last are only there for it to lean on (as an MP3's frame
+    // leans on the ones before): what they come to isn't the file's doing.
+    let mut decoder = symphonia::default::get_codecs().make(&p, &Default::default())?;
+    let ends = last.iter().map(|packet| decoder.decode(packet).map(|_| ())).last();
+    match ends {
+        Some(Ok(())) => {}
+        Some(Err(e)) => anyhow::bail!("its end doesn't decode: {e}"),
+        None => anyhow::bail!("no audio in it"),
+    }
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let mut d = rodio::Decoder::builder().with_data(std::io::BufReader::new(file)).with_byte_len(len).with_seekable(true).build()?;
     let sample_rate = rodio::Source::sample_rate(&d).get();
     anyhow::ensure!(d.by_ref().take(4096).count() > 0, "nothing in it decodes");
-    Ok(Looked { codec, bit_depth, sample_rate, duration: duration.or_else(|| rodio::Source::total_duration(&d)) })
+    Ok(Looked { codec, bit_depth, sample_rate, duration: duration.or(read).filter(|d| !d.is_zero()) })
+}
+
+/// The whole of a file one of the user's sources pointed at, written to `to` as it
+/// comes (never held in memory), for a download: asked through `sources::get`, as every
+/// request for a source's file is. An error, and no file, unless all of it came: as
+/// many bytes as its server said. One whose server asks to be left alone for now (HTTP
+/// 429) or fails is the source's doing, not the file's (`unreached`).
+pub async fn fetch_source_file(url: &str, local: bool, to: &Path) -> anyhow::Result<u64> {
+    let fetched = fetch_source_to(url, local, to).await;
+    if fetched.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    fetched
+}
+
+async fn fetch_source_to(url: &str, local: bool, to: &Path) -> anyhow::Result<u64> {
+    use std::io::Write;
+    let stalled = || anyhow::Error::new(Stalled(SOURCE_STALL));
+    let mut resp = tokio::time::timeout(SOURCE_STALL, crate::sources::get(url, local, reqwest::header::HeaderMap::new())).await.map_err(|_| stalled())??;
+    let status = resp.status();
+    if status.as_u16() == 429 || status.is_server_error() {
+        let after = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| retry_after_of(v, std::time::SystemTime::now()));
+        return Err(ComeBack { status: status.as_u16(), after }.into());
+    }
+    if status != reqwest::StatusCode::OK {
+        return Err(NotNow(format!("the source's file wasn't served (HTTP {})", status.as_u16())).into());
+    }
+    let said = resp.content_length();
+    anyhow::ensure!(said.is_none_or(|n| n <= SOURCE_MAX), "the source's file is too large ({} MB)", said.unwrap_or_default() / (1024 * 1024));
+    let mut file = std::io::BufWriter::new(std::fs::File::create(to)?);
+    let mut got = 0u64;
+    while let Some(chunk) = tokio::time::timeout(SOURCE_STALL, resp.chunk()).await.map_err(|_| stalled())?.map_err(reqwest::Error::without_url)? {
+        got += chunk.len() as u64;
+        anyhow::ensure!(got <= said.unwrap_or(SOURCE_MAX), "the source sent more than the file it said");
+        file.write_all(&chunk)?;
+    }
+    if let Some(said) = said.filter(|&n| n != got) {
+        return Err(NotNow(format!("the source's file was cut short: {got} of {said} bytes")).into());
+    }
+    anyhow::ensure!(got >= SOURCE_HEAD as u64, "the source's file is too short to be audio");
+    file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+    Ok(got)
 }
 
 /// Gapless trim points from an MP4 `moov` atom's `elst` edit list.
@@ -1991,6 +2263,87 @@ mod tests {
     }
 
     /// A file of one of the user's sources, all of it here already.
+    /// A file on disk is looked over as one in memory is, and to its end besides: one
+    /// that stops before the length it gives isn't taken, nor one that isn't audio.
+    #[test]
+    fn a_file_on_disk_is_looked_over_to_its_end() {
+        use crate::quality::Codec;
+        let dir = std::env::temp_dir().join(format!("ytm-rs-look-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("file");
+        let files: [(&str, &[u8], Codec, u32); 4] = [
+            ("FLAC", include_bytes!("testdata/ramp-24-96.flac"), Codec::Flac, 96_000),
+            ("FLAC 16/44", include_bytes!("testdata/ramp-16-44.flac"), Codec::Flac, 44_100),
+            ("ALAC", include_bytes!("testdata/ramp-24-48.m4a"), Codec::Alac, 48_000),
+            ("Ogg FLAC", include_bytes!("testdata/flac-16-44.oga"), Codec::Flac, 44_100),
+        ];
+        for (name, data, codec, rate) in files {
+            std::fs::write(&file, data).unwrap();
+            let looked = super::look_file(&file).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert_eq!((looked.codec, looked.sample_rate), (codec, rate), "{name}");
+            let whole = super::look(&own(data)).unwrap();
+            assert_eq!((looked.bit_depth, looked.duration), (whole.bit_depth, whole.duration), "{name}");
+            assert!(looked.duration.is_some_and(|d| !d.is_zero()), "{name}");
+            std::fs::write(&file, &data[..data.len() / 2]).unwrap();
+            assert!(super::look_file(&file).is_err(), "{name}, cut short");
+            // Cut inside its last frame, it's all there but that: refused as well.
+            for less in [1, 7, 40] {
+                std::fs::write(&file, &data[..data.len() - less]).unwrap();
+                assert!(super::look_file(&file).is_err(), "{name}, {less} bytes short");
+            }
+        }
+        // What's stuck on after the audio does no harm: a tag of another kind, or nothing much.
+        let flac = include_bytes!("testdata/ramp-16-44.flac");
+        let whole = super::look(&own(flac)).unwrap();
+        for (name, more) in [("an ID3v1 tag", [&b"TAG"[..], &[b' '; 125]].concat()), ("zeros", vec![0; 300])] {
+            std::fs::write(&file, [&flac[..], &more].concat()).unwrap();
+            let looked = super::look_file(&file).unwrap_or_else(|e| panic!("with {name} after it: {e:#}"));
+            assert_eq!((looked.codec, looked.duration), (Codec::Flac, whole.duration), "with {name} after it");
+        }
+        // Nor does an ID3 tag in front of a FLAC file: it's FLAC still.
+        let tag = [&b"ID3\x04\0\0\0\0\x02\x00"[..], &[0; 256]].concat();
+        std::fs::write(&file, [&tag[..], flac].concat()).unwrap();
+        let looked = super::look_file(&file).unwrap();
+        assert_eq!((looked.codec, looked.bit_depth, looked.duration), (Codec::Flac, whole.bit_depth, whole.duration));
+        let samples: Vec<f32> = super::file_decoder(&file).unwrap().collect();
+        assert!(samples == super::decoder(super::Shared::from_bytes(flac.to_vec(), 0, None), true).unwrap().collect::<Vec<f32>>() && !samples.is_empty());
+        // A WAV of the kind made for files over 4 GB is refused by its first bytes.
+        for kind in [b"RF64", b"BW64"] {
+            std::fs::write(&file, [&kind[..], &[0xff; 4], b"WAVEds64", &[0; 200_000]].concat()).unwrap();
+            let e = super::look_file(&file).unwrap_err();
+            assert!(format!("{e:#}").contains("over 4 GB"), "{e:#}");
+            assert!(super::file_decoder(&file).is_err());
+        }
+        std::fs::write(&file, include_bytes!("testdata/opus.webm")).unwrap();
+        assert_eq!(super::look_file(&file).unwrap().codec, Codec::Opus);
+        std::fs::write(&file, vec![b'x'; 200_000]).unwrap();
+        assert!(super::look_file(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When a server asks to be asked again: in seconds, or at a time of day.
+    #[test]
+    fn retry_after_is_read_as_seconds_or_a_date() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let now = UNIX_EPOCH + Duration::from_secs(1_445_412_480);
+        assert_eq!(super::retry_after_of("120", now), Some(Duration::from_secs(120)));
+        assert_eq!(super::retry_after_of(" 0 ", now), Some(Duration::ZERO));
+        // 07:28:00 that day is `now`.
+        assert_eq!(super::retry_after_of("Wed, 21 Oct 2015 07:28:30 GMT", now), Some(Duration::from_secs(30)));
+        assert_eq!(super::retry_after_of("Wed, 21 Oct 2015 07:28:00 GMT", now), Some(Duration::ZERO));
+        assert_eq!(super::retry_after_of("Wed, 21 Oct 2015 07:00:00 GMT", now), Some(Duration::ZERO));
+        assert_eq!(super::retry_after_of("Thu, 22 Oct 2015 07:28:00 GMT", now), Some(Duration::from_secs(86_400)));
+        assert_eq!(super::retry_after_of("Tue, 01 Mar 2016 00:00:00 GMT", UNIX_EPOCH + Duration::from_secs(1_456_704_000)), Some(Duration::from_secs(86_400)));
+        for not in ["", "soon", "-5", "Wed, 21 Okt 2015 07:28:00 GMT", "Wed, 21 Oct 2015"] {
+            assert_eq!(super::retry_after_of(not, now), None, "{not:?}");
+        }
+        let e = anyhow::Error::new(super::ComeBack { status: 429, after: Some(Duration::from_secs(7)) });
+        assert_eq!(super::retry_after(&e), Some(Duration::from_secs(7)));
+        assert!(super::unreached(&e) && !format!("{e:#}").contains("://"));
+        assert_eq!(super::retry_after(&anyhow::anyhow!("no")), None);
+    }
+
     fn own(data: &[u8]) -> std::sync::Arc<super::Shared> {
         let shared = super::Shared::source(data.len() as u64, super::opus_container(data), false);
         for i in 0..super::block_count(data.len() as u64) {

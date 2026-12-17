@@ -2032,10 +2032,11 @@ pub fn double_click_to_play(ui: &Ui) -> bool {
 /// Whether `resp` should play the track row. With Double-click to play on (unless `pick`
 /// is choosing a song for another action): a double click, a single click on the cover's
 /// play icon, or Enter or a screen reader's press on the row, as those have no second click.
-/// Otherwise any click.
+/// Otherwise any click. The cover plays on its first click only: the second of a double one
+/// would play the song again, which pauses it.
 pub fn row_activated(ui: &Ui, resp: &Response, pick: bool) -> bool {
     if !pick && double_click_to_play(ui) {
-        resp.double_clicked() || keyed(resp) || on_play_icon(ui, resp)
+        if on_play_icon(ui, resp) { !resp.double_clicked() } else { resp.double_clicked() || keyed(resp) }
     } else {
         resp.clicked()
     }
@@ -2096,8 +2097,9 @@ pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bo
 
 /// What `c` does on a song row: with Double-click to play (`double_to_play`) a mouse click
 /// picks the row alone and a double one plays it, as in a file list, except clicking the
-/// cover's play icon plays at once; Ctrl and Shift still add to the picks. Without, a click
-/// plays unless songs are being picked.
+/// cover's play icon plays at once (its first click only: a second play of the song playing
+/// pauses it); Ctrl and Shift still add to the picks. Without, a click plays unless songs are
+/// being picked.
 pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
     let plain = !c.command && !c.shift;
     // The checkbox takes the mouse's clicks only, and with Double-click to play not the
@@ -2113,7 +2115,7 @@ pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: boo
         RowClick::default()
     } else if double_to_play {
         if c.on_play && !selecting {
-            RowClick { pick: None, play: true }
+            RowClick { pick: None, play: !c.double }
         } else {
             RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
         }
@@ -4054,6 +4056,16 @@ mod double_click_tests {
     }
 
     #[test]
+    fn with_double_click_to_play_a_double_click_on_the_cover_plays_once() {
+        let mut h = Harness::new(true);
+        let at = Pos2::new(h.mid.x - 180.0, h.mid.y);
+        assert!(h.click_at(at, Modifiers::NONE), "the first click plays");
+        // A second Play of the song playing would pause it.
+        assert!(!h.click_at(at, Modifiers::NONE), "the second click of the double one doesn't play it again");
+        assert!(h.sel.rows.is_empty(), "nor picks it");
+    }
+
+    #[test]
     fn with_double_click_to_play_ctrl_click_on_the_cover_still_picks() {
         let mut h = Harness::new(true);
         let at = Pos2::new(h.mid.x - 180.0, h.mid.y);
@@ -4146,6 +4158,7 @@ mod double_click_tests {
         assert_eq!(row_click_does(mouse(), true, true, false), RowClick { pick: only, play: false });
         assert_eq!(row_click_does(double, true, true, false), RowClick { pick: only, play: true });
         assert_eq!(row_click_does(on_play, true, false, false), RowClick { pick: None, play: true });
+        assert_eq!(row_click_does(Click { double: true, ..on_play }, true, false, false), RowClick { pick: None, play: false });
         assert_eq!(row_click_does(Click { command: true, ..on_play }, true, false, false), RowClick { pick: toggle, play: false });
         assert_eq!(row_click_does(keyed, true, true, false), RowClick { pick: None, play: true });
         // Ctrl and Shift add to the picks, the checkbox toggles, and the Select button's

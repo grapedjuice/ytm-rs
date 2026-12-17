@@ -141,7 +141,8 @@ impl Picked {
         }
     }
 
-    /// Pick every row, or with some picked (all of them), none.
+    /// Pick every row, or with some picked (all of them), none: outside the Select button's
+    /// mode, that's the end of picking, as in a playlist.
     pub fn pick_all(&mut self, n: usize) {
         if self.rows.len() == n {
             self.rows.clear();
@@ -149,6 +150,9 @@ impl Picked {
             self.rows = (0..n).collect();
         }
         self.on = true;
+        if !self.mode && self.rows.is_empty() {
+            self.clear();
+        }
     }
 }
 
@@ -1375,6 +1379,21 @@ mod tests {
         sel.pick(1, false);
         sel.pick(1, false);
         assert!(sel.on && sel.mode && sel.rows.is_empty());
+    }
+
+    #[test]
+    fn select_none_in_the_queue_exits_selection_unless_select_mode_is_on() {
+        let mut sel = super::Picked::default();
+        sel.only(1);
+        sel.pick_all(3);
+        assert_eq!(sel.rows, [0, 1, 2].into());
+        sel.pick_all(3);
+        assert_eq!(sel, super::Picked::default(), "Select none after a click's pick ends picking");
+
+        sel.start();
+        sel.pick_all(3);
+        sel.pick_all(3);
+        assert!(sel.on && sel.mode && sel.rows.is_empty(), "from the Select button, picking goes on");
     }
 
     fn picked(q: &Queue) -> Vec<usize> {

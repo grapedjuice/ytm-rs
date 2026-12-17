@@ -1067,6 +1067,15 @@ impl DownloadRun {
     }
 }
 
+/// Which play of a song `Backend::start_playback` starts, as `Req::Play` has it: the
+/// one the player wants by now (`generation`), from where in the song (`at`), and
+/// whether it's told to YouTube Music as a listen (`report`).
+struct Play {
+    generation: u64,
+    at: std::time::Duration,
+    report: bool,
+}
+
 /// A song a download run saved.
 struct Saved {
     id: String,
@@ -2104,7 +2113,7 @@ impl Backend {
                     let (title, path) = saved?;
                     Resp::PlaylistExported { title, path }
                 }
-                Req::Play { video_id, generation, at, report, song_of, song, ask } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), ask, generation, at, report).await {
+                Req::Play { video_id, generation, at, report, song_of, song, ask } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), ask, Play { generation, at, report }).await {
                     Ok(()) => return Ok(None),
                     Err(e) => {
                         log::warn!("play {video_id}: {e:#}");
@@ -2832,7 +2841,8 @@ impl Backend {
     }
 
     /// `ask`: the listed track as the user's sources are asked for it.
-    async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, ask: Option<crate::sources::Song>, generation: u64, at: std::time::Duration, report: bool) -> anyhow::Result<()> {
+    async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, ask: Option<crate::sources::Song>, play: Play) -> anyhow::Result<()> {
+        let Play { generation, at, report } = play;
         let t0 = std::time::Instant::now();
         // Skipped past: a wait for its stream ends there.
         let skipped = || self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation;
@@ -3335,7 +3345,7 @@ impl Backend {
     /// disk, or a stream URL to download from (`places`).
     /// `head_only`: for a prefetch, so a source's file is fetched no further than its start.
     async fn find_stream(&self, video_id: &str, ask: Option<&crate::sources::Song>, head_only: bool, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<Found> {
-        // (A source whose file of it stopped, or wasn't it, lately is passed over in `from_sources`.)
+        // (A source whose file of it stopped, or wasn't it, lately is passed over in `open_from_sources`.)
         let ask = ask.filter(|_| crate::sources::enabled());
         for place in places(ask.is_some(), self.audio_cache.load(Ordering::Relaxed) > 0) {
             match place {
@@ -3346,7 +3356,7 @@ impl Backend {
                     }
                 }
                 Place::Sources => {
-                    if let Some(shared) = self.from_sources(video_id, ask, head_only, cancel).await {
+                    if let Some(shared) = self.open_from_sources(video_id, ask, head_only, cancel).await {
                         return Ok(Found::Own(shared));
                     }
                     // Skipped while a source was asked: nothing of YouTube's is opened
@@ -3376,7 +3386,7 @@ impl Backend {
     /// song (`sources_in_turn`), its download under way: `None`, without a word, when
     /// none is, or the play it's for is moot (`cancel`), which drops whatever was being
     /// asked.
-    async fn from_sources(&self, video_id: &str, song: Option<&crate::sources::Song>, head_only: bool, cancel: ytdlp::Cancel<'_>) -> Option<Arc<Shared>> {
+    async fn open_from_sources(&self, video_id: &str, song: Option<&crate::sources::Song>, head_only: bool, cancel: ytdlp::Cancel<'_>) -> Option<Arc<Shared>> {
         use crate::sources;
         let song = song?;
         let find = |skip: Skip| async move { sources::find_but(&song.title, &song.artists, song.duration, sources::Purpose::Play, skip, Some(video_id)).await };
@@ -4258,7 +4268,7 @@ enum Source {
     YtDlpAfterBotCheck,
     SafariHls,
     /// One of the user's own sources (`sources`), which isn't resolved as the others
-    /// are (`Backend::from_sources`): here for the record of songs to pass it over for.
+    /// are (`Backend::open_from_sources`): here for the record of songs to pass it over for.
     Own,
 }
 
@@ -4389,16 +4399,19 @@ async fn download_from<K>(refusals: &Arc<Refusals>, video_id: &str, song: &crate
 where
     K: Future<Output = anyhow::Result<PathBuf>>,
 {
-    // Sources passed over for the song here; ones that weren't available; whether the
-    // sources have been waited for a second time; and the ones asked a second time.
-    let (mut tried, mut missed, mut waited) = (Vec::new(), Vec::<String>::new(), false);
-    let again = std::sync::Mutex::new(Vec::new());
+    // Sources passed over for the song here; ones that weren't available; and the ones
+    // asked a second time (`sources::Go`).
+    let (mut tried, mut missed) = (Vec::new(), Vec::<String>::new());
+    let again = std::sync::Mutex::new(Vec::<u64>::new());
     // (When this download set out: what it finds a source to be, others at it since
     // before then found too, `sources::ForDownload::failed`.)
     let started = std::time::Instant::now();
     loop {
         let skipping = |tried: &[u64]| -> Skip {
-            let (tried, refusals, id) = (tried.to_vec(), refusals.clone(), video_id.to_owned());
+            let (mut tried, refusals, id) = (tried.to_vec(), refusals.clone(), video_id.to_owned());
+            // One that couldn't answer twice has had its second go.
+            let again = again.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            tried.extend(again.iter().filter(|source| again.iter().filter(|other| other == source).count() > 1));
             Box::new(move |source| tried.contains(&source) || refusals.has(&at_source(&id, source), Source::Own, std::time::Instant::now()))
         };
         if pool.due_back(&*skipping(&tried)) && unless(stopped, pool.wait_out(&*skipping(&tried))).await.is_none() {
@@ -4406,9 +4419,11 @@ where
             return Err(Stopped.into());
         }
         let Some(found) = pool.find(song, skipping(&tried), Some(video_id), &crate::sources::Go { started, again: &again }).await else {
-            // One that couldn't say whether it has the song is asked once more too.
-            if !waited && pool.due_back(&*skipping(&tried)) {
-                waited = true;
+            // One that couldn't say whether it has the song is asked once more too, when
+            // it's to be asked again: which another download, finding it the same since,
+            // may have put off (so not "once this has waited": then that go would be lost,
+            // and the song YouTube's). Not for ever, whatever keeps putting it off.
+            if started.elapsed() < OWN_WAITS && pool.due_back(&*skipping(&tried)) {
                 continue;
             }
             missed.extend(pool.unavailable(&*skipping(&tried)));
@@ -4455,6 +4470,9 @@ where
         tried.push(found.mark());
     }
 }
+
+/// The longest a download goes on waiting for the user's sources, all told.
+const OWN_WAITS: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// A download ended while it waited for one of the user's sources, as the run it was
 /// for was stopped: nothing was saved, and nothing went wrong.
@@ -5755,11 +5773,13 @@ mod own_source_tests {
         search_hangs: usize,
         /// This many searches, the first it gets, are answered with HTTP 503.
         search_busy: usize,
+        /// How long the last of those is in being answered.
+        last_busy_after: Duration,
     }
 
     impl Has {
         fn file(file: &[u8], says_secs: u32) -> Self {
-            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, file_after: Duration::ZERO, cut_short: false, fails: None, retry_after: None, search_hangs: 0, search_busy: 0 }
+            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, file_after: Duration::ZERO, cut_short: false, fails: None, retry_after: None, search_hangs: 0, search_busy: 0, last_busy_after: Duration::ZERO }
         }
     }
 
@@ -5813,6 +5833,9 @@ mod own_source_tests {
                                 return std::future::pending::<()>().await;
                             }
                             if n < has.search_busy {
+                                if n + 1 == has.search_busy {
+                                    tokio::time::sleep(has.last_busy_after).await;
+                                }
                                 let _ = socket.write_all(b"HTTP/1.1 503 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
                                 return;
                             }
@@ -6824,12 +6847,30 @@ mod own_source_tests {
             assert_eq!((from(first).as_deref(), from(second).as_deref()), (Some("My server"), Some("My server")), "{name}");
             assert!(on.searches() >= 3, "{name}: both met the hiccup");
             for id in ["c", "d"] {
-                let started = std::time::Instant::now();
+                assert!(!pool.due_back(&|_| false), "{name}: {id} would wait");
                 assert_eq!(from(downloaded_as(&refusals, &parts(&format!("{name}-{id}")), &pool, id, &song).await).as_deref(), Some("My server"), "{name}");
-                assert!(started.elapsed() < sources::REST, "{name}: {id} waited");
             }
             let found = sources::find_among(&list, &song).await.unwrap();
             assert!(!pool.given_up(&found) && !pool.left_out(&found) && !pool.due_back(&|_| false), "{name}");
+        }
+    }
+
+    /// A download's second go isn't lost to another download's wait. Two ask at once,
+    /// and the source tells one a moment after the other that it can't answer: the
+    /// later one leaves it be until after the earlier is due to ask again, and the
+    /// earlier then waits that out too, not goes without.
+    #[tokio::test]
+    async fn a_download_asks_again_though_another_put_the_source_off_meanwhile() {
+        for n in 0..3 {
+            let on = AddOn::start(Has { search_busy: 2, last_busy_after: sources::REST / 2, ..Has::file(FLAC, 1) }).await;
+            let (song, list) = (blue_monday(Some(1)), [on.source()]);
+            let (pool, refusals) = (sources::ForDownload::among(&list), Arc::new(Refusals::default()));
+            let (a, b) = (parts(&format!("apart-a{n}")), parts(&format!("apart-b{n}")));
+            let (first, second) = tokio::join!(downloaded_as(&refusals, &a, &pool, "a", &song), downloaded_as(&refusals, &b, &pool, "b", &song));
+            let from = |got: anyhow::Result<Option<(String, Vec<u8>)>>| got.unwrap().map(|(source, _)| source);
+            assert_eq!((from(first).as_deref(), from(second).as_deref()), (Some("My server"), Some("My server")), "round {n}");
+            assert!(on.searches() >= 3, "round {n}: each met the hiccup");
+            assert!(!pool.given_up_on(&list[0].url) && !pool.due_back(&|_| false), "round {n}");
         }
     }
 
@@ -6840,7 +6881,6 @@ mod own_source_tests {
         let on = AddOn::start(Has { search_busy: usize::MAX, ..Has::file(FLAC, 1) }).await;
         let (song, list) = (blue_monday(Some(1)), [on.source()]);
         let (pool, refusals) = (sources::ForDownload::among(&list), Arc::new(Refusals::default()));
-        let started = std::time::Instant::now();
         // Two at once, as an album's are: one failure between them.
         let (a, b) = (parts("dead-a"), parts("dead-b"));
         let (first, second) = tokio::join!(downloaded_as(&refusals, &a, &pool, "a", &song), downloaded_as(&refusals, &b, &pool, "b", &song));
@@ -6849,13 +6889,14 @@ mod own_source_tests {
         // The next finds it the same, and that's two running.
         assert!(downloaded_as(&refusals, &parts("dead-c"), &pool, "c", &song).await.unwrap().is_none());
         assert!(pool.given_up_on(&list[0].url));
-        assert!(started.elapsed() < sources::REST * 8, "held up for {:?}", started.elapsed());
-        // After that a download asks it once, in case it's back, and doesn't wait.
-        tokio::time::sleep(sources::REST).await;
-        let (asked, started) = (on.searches(), std::time::Instant::now());
+        // Each asked it twice, and no more.
+        assert_eq!(on.searches(), 6);
+        // After that a download asks it once, in case it's back, and doesn't wait to
+        // ask again.
+        tokio::time::sleep(sources::REST * 2).await;
+        assert!(!pool.due_back(&|_| false));
         assert!(downloaded_as(&refusals, &parts("dead-d"), &pool, "d", &song).await.unwrap().is_none());
-        assert_eq!(on.searches(), asked + 1);
-        assert!(started.elapsed() < sources::REST, "waited {:?}", started.elapsed());
+        assert_eq!(on.searches(), 7);
     }
 
     /// "Stop" ends a download that's waiting for a source at once, with nothing saved;

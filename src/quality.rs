@@ -333,7 +333,8 @@ mod tests {
     fn each_format_reads_as_what_it_is() {
         use Codec::*;
         // (what it's in, codec, kbps, bits, rate, the pill, Song info)
-        let table: &[(&str, Codec, Option<u32>, Option<u32>, Option<u32>, Option<&str>, Option<&str>)] = &[
+        type Row = (&'static str, Codec, Option<u32>, Option<u32>, Option<u32>, Option<&'static str>, Option<&'static str>);
+        let table: &[Row] = &[
             ("WebM", Opus, Some(130), None, Some(48_000), Some("Opus · 130 kbps"), Some("Opus · 130 kbps · 48 kHz")),
             ("Ogg", Opus, Some(160), None, None, Some("Opus · 160 kbps"), Some("Opus · 160 kbps")),
             ("MP4", Aac, Some(256), None, Some(44_100), Some("AAC · 256 kbps"), Some("AAC · 256 kbps · 44.1 kHz")),

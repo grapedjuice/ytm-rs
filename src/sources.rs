@@ -1186,7 +1186,8 @@ async fn ask(state: &State, s: &UserSource, want: &Want<'_>, purpose: Purpose, i
 }
 
 /// A download's go at the sources (`find_in`): when it started on it, and the sources
-/// (by `mark`) that couldn't answer it, or give it the file, once already.
+/// (by `mark`) that couldn't answer it, or give it the file, once already; one that
+/// couldn't answer it a second time is there twice, and the download is through with it.
 pub struct Go<'a> {
     pub started: Instant,
     pub again: &'a Mutex<Vec<u64>>,
@@ -1196,7 +1197,7 @@ pub struct Go<'a> {
 /// reached, or says so) is left be for `REST` and no more the first time, for the
 /// download to ask it once more; the second time it's left out as a play leaves it,
 /// and counted against it (`State::struck`).
-async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: Purpose, budget: Duration, skip: &(dyn Fn(u64) -> bool + Sync), id: Option<&str>, go: Option<&Go<'_>>) -> Option<Found> {
+async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: Purpose, skip: &(dyn Fn(u64) -> bool + Sync), id: Option<&str>, go: Option<&Go<'_>>) -> Option<Found> {
     // The source being asked when time runs out is one that didn't answer.
     let asking = Mutex::new(None);
     let saving = go.is_some();
@@ -1213,6 +1214,7 @@ async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: P
             again.push(mark(&s.url));
             return state.rest(&s.url, REST);
         }
+        again.push(mark(&s.url));
         if busy { state.rest(&s.url, REST) } else { state.cool_off(s) }
         state.struck(&s.url, &s.name, go.started);
     };
@@ -1237,7 +1239,7 @@ async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: P
         }
         None
     };
-    match tokio::time::timeout(budget, all).await {
+    match tokio::time::timeout(BUDGET, all).await {
         Ok(found) => found,
         Err(_) => {
             if let Some(s) = asking.lock().unwrap().take() {
@@ -1257,7 +1259,7 @@ async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: P
 /// (its video id), never its title.
 pub async fn find_but(title: &str, artists: &[String], duration_secs: Option<u32>, purpose: Purpose, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>) -> Option<Found> {
     let list = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone().filter(|l| !l.is_empty())?;
-    find_in(&STATE, &list, &Want { title, artists, duration: duration_secs }, purpose, BUDGET, &skip, id, None).await
+    find_in(&STATE, &list, &Want { title, artists, duration: duration_secs }, purpose, &skip, id, None).await
 }
 
 /// How many sources a song would still be asked of for playing (`find_but`): the ones
@@ -1292,7 +1294,7 @@ pub async fn find_among_but(list: &[UserSource], song: &Song, skip: impl Fn(u64)
 /// `find_among_but`, for a play or for a download.
 #[cfg(test)]
 pub async fn find_among_for(list: &[UserSource], song: &Song, purpose: Purpose, skip: impl Fn(u64) -> bool + Sync) -> Option<Found> {
-    find_in(&State::default(), list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, purpose, BUDGET, &skip, None, None).await
+    find_in(&State::default(), list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, purpose, &skip, None, None).await
 }
 
 /// The user's sources as a download asks them. A play passes over a source that can't
@@ -1318,7 +1320,7 @@ impl ForDownload {
 
     /// `find_but`, for a download, at this `go` of it.
     pub async fn find(&self, song: &Song, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>, go: &Go<'_>) -> Option<Found> {
-        find_in(&self.state, &self.list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, BUDGET, &skip, id, Some(go)).await
+        find_in(&self.state, &self.list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, &skip, id, Some(go)).await
     }
 
     /// Wait for the sources `skip` doesn't leave out that are left out for a while or
@@ -1538,7 +1540,7 @@ mod tests {
 
     async fn blue_monday(state: &State, list: &[UserSource], purpose: Purpose) -> Option<Found> {
         let by = artists(&["New Order"]);
-        find_in(state, list, &Want { title: "Blue Monday", artists: &by, duration: Some(447) }, purpose, BUDGET, &|_| false, None, None).await
+        find_in(state, list, &Want { title: "Blue Monday", artists: &by, duration: Some(447) }, purpose, &|_| false, None, None).await
     }
 
     /// An address nothing listens at.
@@ -1881,7 +1883,9 @@ mod tests {
     #[test]
     fn real_titles_and_artists_are_told_apart() {
         #[rustfmt::skip]
-        let pairs: &[((&str, &[&str]), (&str, &str), bool)] = &[
+        // (the wanted song's title and artists, a source's title and artist line, taken)
+        type Pair = ((&'static str, &'static [&'static str]), (&'static str, &'static str), bool);
+        let pairs: &[Pair] = &[
             // Remasters, editions, who's featured: the same recording.
             (("Blue Monday", &["New Order"]), ("Blue Monday - 2011 Remaster", "New Order"), true),
             (("Bohemian Rhapsody - Remastered 2011", &["Queen"]), ("Bohemian Rhapsody", "Queen"), true),
@@ -2371,7 +2375,8 @@ mod tests {
     /// address is added only once one is.
     #[tokio::test]
     async fn an_address_is_tried_with_a_search_before_its_added() {
-        let cases: [(fn() -> Reply, Result<(), AddError>); 8] = [
+        type Case = (fn() -> Reply, Result<(), AddError>);
+        let cases: [Case; 8] = [
             (|| Reply::Said(401, r#"{"error":"unauthorized","message":"not for t0ken"}"#), Err(AddError::Declined)),
             (|| Reply::Said(403, "<html><body>Blocked</body></html>"), Err(AddError::Declined)),
             (|| Reply::Said(200, "<html><body>Hello</body></html>"), Err(AddError::NotAddOn)),
@@ -2423,23 +2428,30 @@ mod tests {
         // and until then a download leaves it be while a play still asks it.
         let again = Mutex::new(Vec::new());
         let go = Go { started: Instant::now(), again: &again };
-        assert_eq!(find_in(&state, &list, &want, Purpose::Download, BUDGET, &all, Some("v1"), Some(&go)).await.unwrap().source, "Mock second");
+        assert_eq!(find_in(&state, &list, &want, Purpose::Download, &all, Some("v1"), Some(&go)).await.unwrap().source, "Mock second");
         assert_eq!(*again.lock().unwrap(), [mark(&list[0].url)]);
         assert!(!state.inner().strikes.contains_key(&list[0].url), "not counted against it the first time");
+        assert!(state.inner().resting[&list[0].url] <= Instant::now() + REST && !state.cooling(&list[0]));
+        // (For longer than that from here on, so that what follows doesn't go by how
+        // fast this runs.)
+        let long = Duration::from_secs(30);
+        state.rest(&list[0].url, long);
         let back = state.back_at(&list, &all).expect("to be asked again");
-        assert!(back > Instant::now() && back <= Instant::now() + REST);
-        assert!(state.resting(&list[0].url) && !state.cooling(&list[0]));
+        assert!(back > Instant::now() && back <= Instant::now() + long);
+        assert!(state.resting(&list[0].url));
         assert_eq!(state.out(&list, &all), ["Mock busy"]);
         let asked = busy.targets().len();
-        assert!(find_in(&state, &list, &want, Purpose::Download, BUDGET, &all, Some("v1"), Some(&go)).await.is_some());
+        assert!(find_in(&state, &list, &want, Purpose::Download, &all, Some("v1"), Some(&go)).await.is_some());
         assert_eq!(busy.targets().len(), asked, "left be");
         // Passed over for the song, it isn't waited for.
         assert_eq!(state.back_at(&list, &|source| source == mark(&list[0].url)), None);
         // Asked again once it's rested, and busy still: now it counts against it.
-        tokio::time::sleep(REST).await;
+        state.inner().resting.remove(&list[0].url);
         let started = Instant::now();
-        assert!(find_in(&state, &list, &want, Purpose::Download, BUDGET, &all, Some("v1"), Some(&Go { started, again: &again })).await.is_some());
+        assert!(find_in(&state, &list, &want, Purpose::Download, &all, Some("v1"), Some(&Go { started, again: &again })).await.is_some());
         assert!(busy.targets().len() > asked);
+        assert_eq!(*again.lock().unwrap(), [mark(&list[0].url); 2], "and the download is through with it");
+        state.rest(&list[0].url, long);
         assert_eq!(state.inner().strikes[&list[0].url].0, 1);
         assert!(state.back_at(&list, &all).is_some());
         // Downloads that were at it when that one was (songs download several at once)
@@ -2497,7 +2509,7 @@ mod tests {
             // The next song: not asked, and the other one is.
             let by = artists(&["New Order"]);
             let next = Want { title: "True Faith", artists: &by, duration: Some(350) };
-            assert!(find_in(&state, &list, &next, Purpose::Play, BUDGET, &|_| false, Some("v1de0"), None).await.is_none());
+            assert!(find_in(&state, &list, &next, Purpose::Play, &|_| false, Some("v1de0"), None).await.is_none());
             assert_eq!(declines.targets().len(), 2);
             assert!(second.targets().iter().any(|t| t.contains("True+Faith")));
         }
@@ -2514,7 +2526,7 @@ mod tests {
     #[test]
     fn addresses_stay_out_of_what_gets_printed() {
         let s = UserSource { url: "https://user:hunter2@example.com/t0ken/abc?key=s3cret".into(), name: "Mine".into(), id: "mine".into(), enabled: true, allow_downloads: false };
-        let printed = format!("{s:?} {:#?} {:?}", [s.clone()], Some(&s));
+        let printed = format!("{s:?} {:#?} {:?}", std::slice::from_ref(&s), Some(&s));
         assert!(printed.contains("Mine") && printed.contains("example.com"), "{printed}");
         let found = Found {
             source: "Mine".into(),
@@ -2548,10 +2560,22 @@ mod tests {
         ];
         store(&dir, &list).unwrap();
         assert_eq!(read(&dir), list);
-        // Not in a file anyone could read the token from.
+        // Not in a file anyone else could read the token from. Where the vault keeps
+        // it in a file (tests leave the desktop's keyring alone, `vault`), that's one
+        // only this user can read: by its mode, or on Windows, where files have none,
+        // encrypted to the user.
         for file in std::fs::read_dir(&dir).unwrap() {
-            let bytes = std::fs::read(file.unwrap().path()).unwrap();
-            assert!(!bytes.windows(5).any(|w| w == b"t0ken"), "the address is saved in plain text");
+            let path = file.unwrap().path();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+                assert_eq!(mode & 0o077, 0, "{} can be read by others (mode {mode:o})", path.display());
+            }
+            #[cfg(windows)]
+            assert!(!std::fs::read(&path).unwrap().windows(5).any(|w| w == b"t0ken"), "the address is saved in plain text");
+            #[cfg(not(any(unix, windows)))]
+            let _ = path;
         }
         for damaged in [&b"not json"[..], b"{\"url\":1}", b"[{\"name\":\"no url\"}]", b"\xff\xfe", b""] {
             crate::vault::set(VAULT, &dir, damaged).unwrap();

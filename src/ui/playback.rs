@@ -53,6 +53,12 @@ fn asked_of_sources(t: &Track, jam: bool) -> Option<crate::sources::Song> {
     if jam { None } else { crate::sources::song(t) }
 }
 
+/// Whether a jam's host opens what plays again from YouTube: a source's file, or a
+/// play still opening, which says where it's from only once it plays.
+fn reopens_for_jam(buffering: bool, info: Option<&crate::quality::StreamInfo>) -> bool {
+    buffering || from_source(info)
+}
+
 /// Whether what plays is a file of one of the user's sources.
 fn from_source(info: Option<&crate::quality::StreamInfo>) -> bool {
     info.is_some_and(|i| matches!(i.origin, crate::quality::Origin::Source { .. }))
@@ -225,14 +231,17 @@ impl App {
     /// of the user's sources is played from (`asked_of_sources`). What was fetched or
     /// staged ahead from one goes, and the playing song, if it's a source's file, opens
     /// again from YouTube where it is. (After `play_listed_upload`, which may have opened
-    /// it again already: then what plays isn't a source's.)
+    /// it again already: then what plays isn't a source's.) Only for the host: a guest's
+    /// song gives way to the room's once it's heard from, and opened again here it could
+    /// start after the room said to stop.
     pub(super) fn off_sources_for_jam(&mut self) {
         self.clear_staged();
         self.backend.sources_changed();
-        if self.jam.is_host() {
-            self.prefetch_next();
+        if !self.jam.is_host() {
+            return;
         }
-        if !from_source(self.audio.status.stream_info(self.generation).as_ref()) {
+        self.prefetch_next();
+        if !reopens_for_jam(self.buffering, self.audio.status.stream_info(self.generation).as_ref()) {
             return;
         }
         let at = self.current_at();
@@ -1473,7 +1482,7 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, reopens_for_jam, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 
     #[test]
@@ -1497,6 +1506,9 @@ mod tests {
         assert!(!from_source(Some(&info(Origin::Stream))));
         assert!(!from_source(Some(&info(Origin::Downloaded { ext: "flac".into() }))));
         assert!(!from_source(None), "nothing playing, or a play not started yet");
+        // A play still opening may be a source's, and isn't let through to the room.
+        assert!(reopens_for_jam(true, None) && reopens_for_jam(false, Some(&info(Origin::Source { name: "My server".into() }))));
+        assert!(!reopens_for_jam(false, Some(&info(Origin::Stream))) && !reopens_for_jam(false, None));
     }
 
     #[test]

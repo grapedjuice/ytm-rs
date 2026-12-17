@@ -1060,7 +1060,10 @@ fn content_range(headers: &reqwest::header::HeaderMap) -> Option<(u64, u64, u64)
 }
 
 fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
-    let (range, total) = value.trim().strip_prefix("bytes ")?.split_once('/')?;
+    // The unit's name is any case (RFC 9110).
+    let value = value.trim();
+    value.get(..6).filter(|unit| unit.eq_ignore_ascii_case("bytes "))?;
+    let (range, total) = value[6..].split_once('/')?;
     let (a, b) = range.split_once('-')?;
     let number = |n: &str| n.trim().parse::<u64>().ok();
     let (a, b, total) = (number(a)?, number(b)?, number(total)?);
@@ -2498,6 +2501,8 @@ mod tests {
         use super::parse_content_range as read;
         assert_eq!(read("bytes 0-63/1000"), Some((0, 63, 1000)));
         assert_eq!(read(" bytes 64-999/1000 "), Some((64, 999, 1000)));
+        assert_eq!(read("Bytes 0-63/1000"), Some((0, 63, 1000)), "the unit in any case");
+        assert_eq!(read("BYTES 0-63/1000"), Some((0, 63, 1000)));
         for wrong in ["bytes 0-63/*", "bytes */1000", "bytes 0-1000/1000", "bytes 9-8/1000", "items 0-63/1000", "0-63/1000", "bytes 0-63", "bytes -1-63/1000", ""] {
             assert_eq!(read(wrong), None, "{wrong:?}");
         }

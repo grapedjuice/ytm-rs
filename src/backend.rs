@@ -4163,6 +4163,9 @@ impl Backend {
     /// playing the song again (a replay, repeat one) doesn't take it from that buffer,
     /// and asks whichever sources there are now.
     pub fn sources_changed(&self) {
+        // What's being fetched ahead meanwhile is stale too (`StreamSettings`): a jam,
+        // say, asks no source, with the list as it was.
+        crate::sources::touch();
         retire_own(&self.current, &self.staged);
         let next = self.prefetched.lock().unwrap().take();
         self.drop_next(next);
@@ -7021,5 +7024,31 @@ mod own_source_tests {
         remover.await.unwrap();
         assert!(got.is_none(), "saved from a removed source");
         assert_eq!(on.searches(), 1, "asked again after it was removed");
+    }
+
+    /// One removed while another is being asked, in the same go, isn't asked after it.
+    #[tokio::test]
+    async fn a_source_removed_while_another_is_asked_isnt_asked_next() {
+        let first = Arc::new(AddOn::start(Has { search_busy: 1, search_after: Duration::from_millis(300), ..Has::file(FLAC, 1) }).await);
+        let second = AddOn::start(Has::file(FLAC, 1)).await;
+        let song = blue_monday(Some(1));
+        let list: Arc<Mutex<Arc<[UserSource]>>> = Arc::new(Mutex::new(Arc::from([first.source(), UserSource { name: "Second".into(), ..second.source() }])));
+        let pool = sources::ForDownload::changing({
+            let list = list.clone();
+            move || list.lock().unwrap().clone()
+        });
+        let remover = {
+            let (list, first) = (list.clone(), first.clone());
+            tokio::spawn(async move {
+                while first.searches() == 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                *list.lock().unwrap() = Arc::from([first.source()]);
+            })
+        };
+        let got = downloaded_as(&Arc::new(Refusals::default()), &parts("removed-next"), &pool, "v", &song).await.unwrap();
+        remover.await.unwrap();
+        assert_eq!(second.searches(), 0, "asked after it was removed");
+        assert!(got.is_some_and(|(source, _)| source == "My server"));
     }
 }

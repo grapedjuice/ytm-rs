@@ -251,6 +251,12 @@ fn set_current(list: &[UserSource]) {
 /// How many times the list in use has been put to use (`set_current`).
 static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// What's asked of the sources has changed without the list changing (a jam, which
+/// asks none): as `changes` sees it, the list has.
+pub fn touch() {
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 /// Which list of sources is in use: changed whenever it's loaded or saved. A stream
 /// opened for one song ahead under an older list was found by that list, and is dropped.
 pub fn changes() -> u64 {
@@ -1345,8 +1351,11 @@ impl ForDownload {
     }
 
     /// `find_but`, for a download, at this `go` of it.
+    /// Each source is looked up in the list as it is just before it's asked: one removed
+    /// or switched off while others were being asked isn't.
     pub async fn find(&self, song: &Song, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>, go: &Go<'_>) -> Option<Found> {
-        find_in(&self.state, &(self.list)(), &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, &skip, id, Some(go)).await
+        let gone = |m| !(self.list)().iter().any(|s| mark(&s.url) == m && s.enabled && s.allow_downloads);
+        find_in(&self.state, &(self.list)(), &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, &|m| skip(m) || gone(m), id, Some(go)).await
     }
 
     /// Wait for the sources `skip` doesn't leave out that are left out for a while or

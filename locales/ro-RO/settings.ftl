@@ -203,6 +203,24 @@ settings-reverb-room = Cameră
 settings-reverb-hall = Sală
 settings-reverb-big-hall = Sală mare
 settings-playback-speed-jam-note = În timpul unei sesiuni se revine la redarea normală, ca toată lumea să audă aceeași piesă.
+settings-sources = Surse
+settings-sources-empty = Adaugă propria sursă audio. Piesele disponibile acolo se vor reda din acea sursă. ytm-rs nu oferă surse.
+settings-sources-note = Sursele sunt verificate în această ordine, înainte de YouTube Music. Modificările se aplică de la următoarea piesă.
+settings-sources-downloads = Descarcă din surse
+settings-sources-downloads-desc = Piesele se descarcă din sursele tale dacă sunt disponibile acolo. Se păstrează fișierul original, cu excepția cazului în care ai ales formatul MP3. Fișierele audio fără pierderi pot ocupa de cel puțin zece ori mai mult spațiu, inclusiv la descărcările automate.
+settings-source-address = Adresa sursei
+settings-source-add = Adaugă
+settings-source-kept-note = Adresa se păstrează în Managerul de acreditări Windows sau, dacă acesta nu poate fi folosit, într-un fișier pe care doar tu îl poți citi.
+settings-source-kept-note-system = Adresa se păstrează în depozitul de chei al sistemului sau, dacă acesta nu poate fi folosit, într-un fișier pe care doar tu îl poți citi.
+settings-source-added = S-a adăugat sursa { $name } ({ $host }).
+settings-source-bad-address = Adresa nu este validă pentru o sursă audio.
+settings-source-insecure = Folosește o adresă care începe cu https://. Adresele care încep cu http:// funcționează doar pe acest computer sau în rețeaua de acasă.
+settings-source-unreachable = Nu s-a putut stabili conexiunea la această adresă. Este posibil ca sursa să fie indisponibilă sau ca rețeaua ori furnizorul de internet să blocheze conexiunea.
+settings-source-not-a-source = Răspunsul primit de la această adresă nu corespunde unei surse audio.
+settings-source-no-search = Sursa nu poate căuta piese, așa că nu poate fi folosită.
+settings-source-declined = Sursa nu acceptă cereri de la ytm-rs.
+settings-source-already-added = Această sursă este deja în listă.
+settings-source-save-failed = Nu s-au putut salva sursele: { $error }
 
 ## Music videos
 
@@ -521,6 +539,8 @@ settings-file-format = Formatul fișierului
 settings-file-format-desc = Pentru piesele descărcate de acum înainte. AAC funcționează aproape peste tot. Opus sună puțin mai bine la aceeași dimensiune, dar unele playere și dispozitive nu îl acceptă.
 settings-file-format-aac = AAC (.m4a)
 settings-file-format-opus = Opus (.opus)
+settings-file-format-mp3 = MP3 (convertit)
+settings-file-format-mp3-desc = Pentru piesele descărcate de acum înainte. Formatul MP3 funcționează pe orice dispozitiv sau player. Din cauza conversiei din fluxul YouTube, sunetul este puțin mai slab decât în format AAC sau Opus, iar fișierele sunt mai mari.
 settings-no-opus = Când o piesă nu e disponibilă în format Opus
 settings-no-opus-desc = Unele piese sunt disponibile doar în format AAC.
 settings-no-opus-aac = Salvează în format AAC
@@ -589,6 +609,10 @@ settings-clearing = Se golește…
 settings-measuring = Se calculează…
 settings-cache = Memorie cache
 settings-clear-cache = Golește memoria cache
+settings-audio-cache = Păstrează pe disc piesele redate
+settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu fie descărcate din nou când le reasculți. Piesele descărcate au în continuare prioritate. Dacă dezactivezi opțiunea, piesele rămân pe disc până când golești memoria cache.
+settings-audio-cache-limit = Spațiu pentru piesele redate
+settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
 
 ## Keyboard shortcuts
 
@@ -598,6 +622,8 @@ settings-next-previous-song = Piesa următoare / anterioară
 settings-ctrl = Ctrl
 settings-volume-up-down = Mărește / redu volumul
 settings-shortcut-seek = Derulează 5 secunde înapoi / înainte
+settings-shortcut-jump = Salt la 0%, 10% … 90% din durata piesei
+settings-shortcut-now-playing = Deschide sau închide ecranul de redare
 settings-shortcut-device = Comută între cele două dispozitive de ieșire fixate
 settings-shortcut-like = Apreciază piesa curentă sau retrage aprecierea
 settings-shortcut-command-palette = Paletă de comenzi: pagini, setări, playlisturi și acțiuni
@@ -681,3 +707,8 @@ settings-downloads-and-counting = { RO_PLURAL($count) ->
    *[other] { $shown } de descărcări până acum
 }
 settings-counting-downloads = Se numără descărcările…
+settings-sing-desc = Fișiere descărcate pentru modul „Cântă”: { $size }
+settings-sing-none = Fișierele nu au fost descărcate
+settings-sing-remove = Elimină
+settings-sing-removed = S-au eliminat fișierele descărcate pentru modul „Cântă”
+settings-sing-remove-failed = Nu s-au putut elimina toate fișierele descărcate pentru modul „Cântă”: { $error }

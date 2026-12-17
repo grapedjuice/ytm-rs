@@ -103,11 +103,9 @@ float snoise(vec2 v) {
 }
 
 void main() {
-  // A grid of squares from the vertex index, two triangles each; no vertex buffers needed.
-  int k = gl_VertexID % 6;
-  int q = gl_VertexID / 6;
-  vec2 corner = vec2(float(k == 1 || k == 4 || k == 5), float(k == 2 || k == 3 || k == 5));
-  vec2 p = (vec2(float(q % GRID), float(q / GRID)) + corner) / float(GRID);
+  // The index buffer shares each grid vertex between adjacent cells.
+  int row_width = GRID + 1;
+  vec2 p = vec2(float(gl_VertexID % row_width), float(gl_VertexID / row_width)) / float(GRID);
   // Texture row 0 is the image's top edge, drawn at the top of the rect.
   v_uv = vec2(p.x, 1.0 - p.y);
   // A still background (intensity 0) skips the noise.
@@ -134,6 +132,25 @@ void main() {
 /// Squares along each side of the grid the warp is worked out on. The warp's finest noise
 /// spans about a window's width, so between corners this close it is all but a straight line.
 const GRID: u32 = 64;
+const GRID_INDEX_COUNT: u32 = GRID * GRID * 6;
+const _: () = assert!((GRID + 1) * (GRID + 1) - 1 <= u16::MAX as u32);
+
+fn grid_index_bytes() -> Vec<u8> {
+    let row_width = GRID + 1;
+    let mut bytes = Vec::with_capacity(GRID_INDEX_COUNT as usize * 2);
+    for y in 0..GRID {
+        for x in 0..GRID {
+            let top_left = y * row_width + x;
+            let top_right = top_left + 1;
+            let bottom_left = top_left + row_width;
+            let bottom_right = bottom_left + 1;
+            for index in [top_left, top_right, bottom_left, bottom_left, top_right, bottom_right] {
+                bytes.extend_from_slice(&(index as u16).to_ne_bytes());
+            }
+        }
+    }
+    bytes
+}
 
 /// [`VERTEX`] and [`FRAGMENT`] in WGSL, for wgpu; keep the two in step.
 const WGSL: &str = r#"
@@ -189,11 +206,9 @@ fn snoise(v: vec2<f32>) -> f32 {
 }
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32) -> VOut {
-  // The grid of squares from the vertex index, as in VERTEX.
-  let k = vi % 6u;
-  let q = vi / 6u;
-  let corner = vec2<f32>(f32(k == 1u || k == 4u || k == 5u), f32(k == 2u || k == 3u || k == 5u));
-  let p = (vec2<f32>(f32(q % GRID), f32(q / GRID)) + corner) / f32(GRID);
+  // The index buffer shares each grid vertex between adjacent cells.
+  let row_width = GRID + 1u;
+  let p = vec2<f32>(f32(vi % row_width), f32(vi / row_width)) / f32(GRID);
   var o: VOut;
   o.uv = vec2<f32>(p.x, 1.0 - p.y);
   o.warp = vec2<f32>(0.0);
@@ -267,6 +282,7 @@ pub struct Params {
 struct Gl {
     program: glow::Program,
     vao: glow::VertexArray,
+    indices: glow::Buffer,
     tex: [glow::Texture; 2],
     /// Index of the texture holding the current art.
     cur: usize,
@@ -280,6 +296,7 @@ const UNIFORMS: [&str; 13] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", 
 /// The wgpu side, kept in egui-wgpu's callback resources.
 struct Wgpu {
     pipeline: wgpu::RenderPipeline,
+    indices: wgpu::Buffer,
     tex: [wgpu::Texture; 2],
     /// One for each time the background is drawn in a frame (the page, now playing's layer
     /// and canvas, the sidebar's tint, the bar's cover): every draw's uniforms are written
@@ -354,6 +371,13 @@ impl Background {
             multiview_mask: None,
             cache: None,
         });
+        use wgpu::util::DeviceExt as _;
+        let index_bytes = grid_index_bytes();
+        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("background warp grid indices"),
+            contents: &index_bytes,
+            usage: wgpu::BufferUsages::INDEX,
+        });
         let tex = [0, 1].map(|_| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("background art"),
@@ -401,7 +425,7 @@ impl Background {
         for t in &tex {
             upload_wgpu(&rs.queue, t, &idle);
         }
-        rs.renderer.write().callback_resources.insert(Wgpu { pipeline, tex, draws, next: 0, cur: 0 });
+        rs.renderer.write().callback_resources.insert(Wgpu { pipeline, indices, tex, draws, next: 0, cur: 0 });
         Self { gl: Default::default(), pending: Default::default(), live: Default::default(), wgpu: true }
     }
 
@@ -451,9 +475,26 @@ impl Background {
                 Ok(t)
             };
             let tex = [mk()?, mk()?];
+            let index_bytes = grid_index_bytes();
+            let indices = match gl.create_buffer() {
+                Ok(indices) => indices,
+                Err(error) => {
+                    gl.delete_program(program);
+                    gl.delete_vertex_array(vao);
+                    for texture in tex {
+                        gl.delete_texture(texture);
+                    }
+                    return Err(anyhow::Error::msg(error));
+                }
+            };
+            let previous_vao = gl.get_parameter_vertex_array(glow::VERTEX_ARRAY_BINDING);
+            gl.bind_vertex_array(Some(vao));
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(indices));
+            gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, &index_bytes, glow::STATIC_DRAW);
+            gl.bind_vertex_array(previous_vao);
             let loc = UNIFORMS.map(|n| gl.get_uniform_location(program, n));
             let this = Self {
-                gl: Arc::new(Mutex::new(Some(Gl { program, vao, tex, cur: 0, loc }))),
+                gl: Arc::new(Mutex::new(Some(Gl { program, vao, indices, tex, cur: 0, loc }))),
                 pending: Default::default(),
                 live: Default::default(),
                 wgpu: false,
@@ -518,7 +559,7 @@ impl Background {
                 gl.uniform_1_f32(alpha.as_ref(), p.alpha);
                 let vp = info.viewport_in_pixels();
                 gl.uniform_2_f32(resolution.as_ref(), vp.width_px as f32, vp.height_px as f32);
-                gl.draw_arrays(glow::TRIANGLES, 0, (GRID * GRID * 6) as i32);
+                gl.draw_elements(glow::TRIANGLES, GRID_INDEX_COUNT as i32, glow::UNSIGNED_SHORT, 0);
             }
         });
         painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
@@ -529,6 +570,7 @@ impl Background {
             unsafe {
                 gl.delete_program(s.program);
                 gl.delete_vertex_array(s.vao);
+                gl.delete_buffer(s.indices);
                 for t in s.tex {
                     gl.delete_texture(t);
                 }
@@ -584,7 +626,8 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
         pass.set_pipeline(&s.pipeline);
         let draw = &s.draws[self.draw.load(std::sync::atomic::Ordering::Relaxed)];
         pass.set_bind_group(0, &draw.groups[s.cur], &[]);
-        pass.draw(0..GRID * GRID * 6, 0..1);
+        pass.set_index_buffer(s.indices.slice(..), wgpu::IndexFormat::Uint16);
+        pass.draw_indexed(0..GRID_INDEX_COUNT, 0, 0..1);
     }
 }
 
@@ -1043,6 +1086,33 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_grid_vertices_match_the_original_corner_order() {
+        let bytes = grid_index_bytes();
+        assert_eq!(bytes.len(), GRID_INDEX_COUNT as usize * 2);
+        let indices = bytes.as_chunks::<2>().0;
+        let row_width = GRID + 1;
+        let vertex = |index: u16| (u32::from(index) % row_width, u32::from(index) / row_width);
+
+        for y in 0..GRID {
+            for x in 0..GRID {
+                let start = ((y * GRID + x) * 6) as usize;
+                let actual: [(u32, u32); 6] = std::array::from_fn(|slot| {
+                    vertex(u16::from_ne_bytes(indices[start + slot]))
+                });
+                let expected = [
+                    (x, y),
+                    (x + 1, y),
+                    (x, y + 1),
+                    (x, y + 1),
+                    (x + 1, y),
+                    (x + 1, y + 1),
+                ];
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[test]
     fn crop_at_odd_screen_edge_keeps_full_crop() {

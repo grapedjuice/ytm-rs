@@ -52,6 +52,11 @@ pub fn list_id(id: &str) -> &str {
 
 const SHOW_PREFIX: &str = "MPSP";
 
+/// A podcast show's page: what an episode names where a song names its artist.
+pub fn is_show(id: &str) -> bool {
+    id.starts_with(SHOW_PREFIX)
+}
+
 fn parse_home_with(v: &Value, include_videos: bool) -> HomePage {
     let sec = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
     let chips = arr(&sec["header"]["chipCloudRenderer"]["chips"])

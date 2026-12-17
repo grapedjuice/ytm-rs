@@ -401,6 +401,9 @@ enum Dialog {
     ConfirmDeleteUpload { entity: String, title: String },
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
+    /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
+    /// asked about first.
+    ConfirmSource(crate::sources::UserSource),
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -511,6 +514,8 @@ pub struct Channels {
 /// Settings › Network's connection test: not run (`None`), running (`Some(None)`), or
 /// its answer (works, message).
 type ProxyTest = Option<Option<(bool, String)>>;
+/// A check of a source's address: `Some(None)` while it runs, then what it found.
+type SourceCheck = Option<Option<Result<crate::sources::UserSource, crate::sources::AddError>>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
@@ -1110,6 +1115,11 @@ pub struct App {
     proxy_url: String,
     proxy_error: Option<String>,
     proxy_test: Arc<std::sync::Mutex<ProxyTest>>,
+    /// Settings › Playback › Sources: the address being typed, the check of it, and what
+    /// there is to say of the last change (an error when `false`).
+    source_url: String,
+    source_check: Arc<std::sync::Mutex<SourceCheck>>,
+    source_note: Option<(bool, String)>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
     /// The media controls' cover as a local file (video id, `file://` path), fetched
@@ -1585,6 +1595,9 @@ impl App {
             },
             proxy_error: None,
             proxy_test: Default::default(),
+            source_url: String::new(),
+            source_check: Default::default(),
+            source_note: None,
             restart_app: false,
             media_cover: Default::default(),
             radio_pending: None,

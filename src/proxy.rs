@@ -190,6 +190,36 @@ fn waits(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
         .read_timeout(Duration::from_secs(30))
 }
 
+/// Google's "unusual traffic" check (`google.com/sorry/…`), where it sends an address it
+/// flags. Followed without its cookies, it only redirects back and forth until the
+/// redirect limit (#1100), so the client stops there and says what it is.
+#[derive(Debug)]
+pub struct BotCheck;
+
+impl std::fmt::Display for BotCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::tr!("backend-bot-check"))
+    }
+}
+
+impl std::error::Error for BotCheck {}
+
+/// Whether `u` is Google's bot check (see [`BotCheck`]).
+fn is_bot_check(u: &url::Url) -> bool {
+    let host = u.host_str().unwrap_or_default();
+    (host == "google.com" || host.ends_with(".google.com")) && (u.path() == "/sorry" || u.path().starts_with("/sorry/"))
+}
+
+/// Whether a request failed at Google's bot check: `e` or what it came from is [`BotCheck`].
+pub fn hit_bot_check(e: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(e), |e| e.source()).any(|e| e.is::<BotCheck>())
+}
+
+/// reqwest's own redirects (up to 10), except into the bot check.
+fn redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|a| if is_bot_check(a.url()) { a.error(BotCheck) } else { reqwest::redirect::Policy::default().redirect(a) })
+}
+
 fn build_for(n: u32) -> reqwest::Client {
     let b = match (n, active().resolve()) {
         (1.., Some(mut p)) => {
@@ -200,6 +230,7 @@ fn build_for(n: u32) -> reqwest::Client {
         _ => apply(reqwest::Client::builder()),
     };
     waits(b)
+        .redirect(redirects())
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")
         .build()
         .unwrap_or_default()
@@ -567,14 +598,15 @@ pub async fn test(s: &Setting) -> anyhow::Result<Duration> {
         parse(u)?;
     }
     // As long as the app itself would wait, so a slow line that works isn't failed here.
-    let http = apply_with(reqwest::Client::builder().connect_timeout(CONNECT).timeout(CONNECT + Duration::from_secs(5)), s).build()?;
+    let http = apply_with(reqwest::Client::builder().connect_timeout(CONNECT).timeout(CONNECT + Duration::from_secs(5)).redirect(redirects()), s).build()?;
     let t0 = Instant::now();
     if let Err(e) = http.get("https://music.youtube.com/generate_204").send().await.and_then(|r| r.error_for_status()) {
+        anyhow::ensure!(!hit_bot_check(&e), BotCheck);
         anyhow::bail!(plain(e.without_url(), s.resolve().as_ref()));
     }
     let took = t0.elapsed();
     // Reaching YouTube isn't enough: where the proxy comes out, YouTube Music must be offered.
-    if !crate::ytmapi::offered_through(&http).await {
+    if !crate::ytmapi::offered(&http).await? {
         let tor = s.resolve().is_some_and(|p| p.scheme().starts_with("socks") && p.username().is_empty());
         anyhow::ensure!(tor, "it connects, but YouTube Music isn't available where this proxy comes out. Try a server in another country.");
         log::info!("proxy test: this exit isn't offered YouTube Music; the app switches exits by itself");
@@ -626,6 +658,50 @@ mod tests {
         let e = http.get("http://music.youtube.test/").send().await.unwrap_err();
         let chain = format!("{:?}", anyhow::Error::new(e));
         assert!(chain.contains("looked up"), "{chain}");
+    }
+
+    #[test]
+    fn knows_googles_bot_check() {
+        let check = |u: &str| is_bot_check(&url::Url::parse(u).unwrap());
+        assert!(check("https://www.google.com/sorry/index?continue=https://music.youtube.com/&q=x"));
+        assert!(check("https://google.com/sorry"));
+        assert!(check("https://ipv4.google.com/sorry/index"));
+        // Not the check: other paths, other hosts, hosts dressed up as Google.
+        assert!(!check("https://www.google.com/search?q=sorry"));
+        assert!(!check("https://www.google.com/sorrynotsorry"));
+        assert!(!check("https://music.youtube.com/sorry/index"));
+        assert!(!check("https://google.com.example.org/sorry/index"));
+        assert!(!check("https://notgoogle.com/sorry/index"));
+    }
+
+    /// One answer from a server on this machine: `response`, whatever is asked.
+    async fn serve_once(response: &'static str) -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 4096];
+            let _ = s.read(&mut buf).await;
+            let _ = s.write_all(response.as_bytes()).await;
+        });
+        addr
+    }
+
+    /// A redirect into the bot check stops there as a [`BotCheck`] (#1100), without
+    /// asking Google; other redirects are followed as before.
+    #[tokio::test]
+    async fn stops_at_the_bot_check() {
+        let client = || reqwest::Client::builder().no_proxy().redirect(redirects()).build().unwrap();
+        let addr = serve_once("HTTP/1.1 302 Found\r\nLocation: https://www.google.com/sorry/index?continue=https://music.youtube.com/&q=token\r\nContent-Length: 0\r\n\r\n").await;
+        let e = client().get(format!("http://{addr}/")).send().await.unwrap_err();
+        assert!(hit_bot_check(&e), "{e:?}");
+
+        let end = serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await;
+        let to_end: &'static str = format!("HTTP/1.1 302 Found\r\nLocation: http://{end}/\r\nContent-Length: 0\r\n\r\n").leak();
+        let addr = serve_once(to_end).await;
+        let resp = client().get(format!("http://{addr}/")).send().await.unwrap();
+        assert_eq!(resp.text().await.unwrap(), "ok");
     }
 
     #[test]

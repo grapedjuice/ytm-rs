@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::locale::Locale;
+use crate::proxy::BotCheck;
 use crate::webmusic::{self, Session};
 
 const ORIGIN: &str = "https://music.youtube.com";
@@ -68,7 +69,30 @@ struct Unavailable;
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(crate::tr!("backend-proxy-region"))
+        // The proxy only when there is one: without, it's this connection's own country.
+        f.write_str(if crate::proxy::active().resolve().is_some() { crate::tr!("backend-proxy-region") } else { crate::tr!("backend-region") })
+    }
+}
+
+/// A request's error, as [`BotCheck`] when Google stopped it with its bot check. reqwest's
+/// own message would carry the check's link, whose token shouldn't reach the log.
+fn sent(e: reqwest::Error) -> anyhow::Error {
+    if crate::proxy::hit_bot_check(&e) { anyhow::Error::new(BotCheck) } else { e.into() }
+}
+
+/// Why music.youtube.com sent a short page without its region (`html`, from a `consent`
+/// host or not). The "not available in your area" stub is one, but so are Google's bot
+/// check and an empty answer, which say nothing about the region (#1100).
+fn short_page(html: &str, consent: bool) -> anyhow::Error {
+    let lower = html.to_ascii_lowercase();
+    if ["google.com/sorry", "unusual traffic", "recaptcha"].iter().any(|m| lower.contains(m)) {
+        anyhow::Error::new(BotCheck)
+    } else if consent {
+        anyhow::anyhow!("music.youtube.com asked to accept its cookies first")
+    } else if html.trim().is_empty() {
+        anyhow::anyhow!("music.youtube.com sent an empty page")
+    } else {
+        anyhow::Error::new(Unavailable)
     }
 }
 
@@ -291,6 +315,11 @@ impl Api {
                     Err(e) => {
                         log::warn!("couldn't read music.youtube.com: {e:#}");
                         self.failed_at.store(now, Relaxed);
+                        // Google's bot check says nothing of the region: an earlier verdict
+                        // would show in its place.
+                        if e.is::<BotCheck>() {
+                            self.unavailable.store(false, Relaxed);
+                        }
                     }
                 }
                 break;
@@ -307,8 +336,10 @@ impl Api {
             .header("Cookie", CONSENT)
             .timeout(Duration::from_secs(20))
             .send()
-            .await?
+            .await
+            .map_err(sent)?
             .error_for_status()?;
+        let consent = resp.url().host_str().is_some_and(|h| h.starts_with("consent."));
         // The visitor ID also arrives as a cookie; the page's ytcfg has it too.
         let cookie = resp.headers().get_all("set-cookie").iter().find_map(|c| {
             let v = c.to_str().ok()?.strip_prefix("__Secure-YEC=")?.split(';').next()?;
@@ -317,7 +348,7 @@ impl Api {
         let html = resp.text().await?;
         // The full page carries its region; the "not available" one is a short stub.
         if !html.contains("\"INNERTUBE_CONTEXT_GL\"") && html.len() < 100_000 {
-            anyhow::bail!(Unavailable);
+            return Err(short_page(&html, consent));
         }
         let visitor_data = cookie
             .or_else(|| between(&html, "\"VISITOR_DATA\":\"", "\"").map(str::to_owned))
@@ -499,7 +530,7 @@ impl Api {
             Some(a) => a.sign(req, ORIGIN)?,
             None => req.header("Cookie", CONSENT),
         };
-        let resp = req.json(&payload).send().await?;
+        let resp = req.json(&payload).send().await.map_err(sent)?;
         if let Some(a) = account {
             self.keep(a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
         }
@@ -548,7 +579,7 @@ impl Api {
             .header("X-YouTube-Client-Name", "1")
             .header("X-YouTube-Client-Version", VERSION)
             .timeout(Duration::from_secs(15));
-        let resp = account.sign(req, YOUTUBE)?.json(&body).send().await?;
+        let resp = account.sign(req, YOUTUBE)?.json(&body).send().await.map_err(sent)?;
         self.keep(&account, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
         let status = resp.status();
         let text = resp.text().await?;
@@ -671,18 +702,25 @@ pub async fn reachable(http: &reqwest::Client) -> bool {
 /// Whether music.youtube.com is offered through `http`: its "not available in your
 /// area" stub is a couple of KB, so a few KB of the page tell.
 pub async fn offered_through(http: &reqwest::Client) -> bool {
-    let Ok(mut resp) = http.get(ORIGIN).header("User-Agent", webmusic::UA).header("Cookie", CONSENT).timeout(Duration::from_secs(15)).send().await else {
-        return false;
+    offered(http).await.unwrap_or(false)
+}
+
+/// [`offered_through`], failing with [`BotCheck`] when Google's bot check stopped it: that
+/// isn't the region's answer.
+pub async fn offered(http: &reqwest::Client) -> anyhow::Result<bool> {
+    let mut resp = match http.get(ORIGIN).header("User-Agent", webmusic::UA).header("Cookie", CONSENT).timeout(Duration::from_secs(15)).send().await {
+        Ok(resp) => resp,
+        Err(e) if crate::proxy::hit_bot_check(&e) => anyhow::bail!(BotCheck),
+        Err(_) => return Ok(false),
     };
     let mut head = Vec::new();
     while head.len() < 16 * 1024 {
         match resp.chunk().await {
             Ok(Some(b)) => head.extend_from_slice(&b),
-            Ok(None) => return false,
-            Err(_) => return false,
+            Ok(None) | Err(_) => return Ok(false),
         }
     }
-    resp.status().is_success()
+    Ok(resp.status().is_success())
 }
 
 /// The text between `start` and the next `end`.
@@ -768,6 +806,22 @@ fn utc_offset_minutes() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a short page that is none of the others counts as the region's "not available"
+    /// stub: not Google's bot check, a consent page or an empty answer (#1100).
+    #[test]
+    fn short_pages_are_told_apart() {
+        let kind = |html: &str, consent: bool| {
+            let e = short_page(html, consent);
+            (e.is::<BotCheck>(), e.is::<Unavailable>())
+        };
+        assert_eq!(kind("<html><body>YouTube Music isn't available in your country</body></html>", false), (false, true));
+        assert_eq!(kind(r#"<form action="https://www.google.com/sorry/index" method="get">"#, false), (true, false));
+        assert_eq!(kind("Our systems have detected Unusual Traffic from your computer network.", false), (true, false));
+        assert_eq!(kind(r#"<div class="g-recaptcha"></div>"#, false), (true, false));
+        assert_eq!(kind("<html><body>Before you continue to YouTube</body></html>", true), (false, false));
+        assert_eq!(kind(" \n", false), (false, false));
+    }
 
     #[test]
     fn session_refusals() {

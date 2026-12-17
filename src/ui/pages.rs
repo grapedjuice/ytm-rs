@@ -2470,9 +2470,12 @@ thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
 }
 
-/// Every word is in `text` or the name of its section, as it's spelt there or in either
-/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
-/// lowercase.
+fn settings_words(query: &str) -> Vec<String> {
+    super::find::fold(query).split_whitespace().map(str::to_owned).collect()
+}
+
+/// Every word is in the text or section name, ignoring case and accents. Also try
+/// the original spelling so a word half typed ("colou") still finds "colours".
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
     words_in(words, section, text, false)
 }
@@ -2485,7 +2488,7 @@ fn theme_match(words: &[String], section: &str, text: &str) -> bool {
 }
 
 fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
-    let (section, text) = (section.to_lowercase(), text.to_lowercase());
+    let (section, text) = (super::find::fold(section), super::find::fold(text));
     let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
     words.iter().enumerate().all(|(i, w)| {
         let (one, last) = (one_spelling(w), i + 1 == words.len());
@@ -2557,7 +2560,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         app.settings_page = false;
         return;
     }
-    let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let words = settings_words(&app.settings_query);
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
     // Clear of the window's own buttons, which stay over it.
@@ -6343,8 +6346,14 @@ mod settings_search_tests {
         assert!(!de.matches("romana"));
     }
 
-    fn words(q: &str) -> Vec<String> {
-        q.to_lowercase().split_whitespace().map(str::to_owned).collect()
+    use super::settings_words as words;
+
+    #[test]
+    fn settings_ignore_accents_in_queries_sections_and_labels() {
+        assert!(words_match(&words("redare automata"), "Redare", "Redare automată"));
+        assert!(words_match(&words("tastatura ÎNAINTE"), "Comenzi rapide de la tastatură", "Înainte"));
+        assert!(words_match(&words("automată"), "Redare", "Automata"));
+        assert!(!words_match(&words("redare manuala"), "Redare", "Redare automată"));
     }
 
     #[test]

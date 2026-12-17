@@ -2260,11 +2260,7 @@ impl App {
         let secs = track
             .duration
             .or_else(|| self.audio.status.duration().map(|d| d.as_secs() as u32).filter(|&s| s > 0));
-        let duration = match secs {
-            Some(s) if s >= 3600 => format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60),
-            Some(s) => format!("{}:{:02}", s / 60, s % 60),
-            None => String::new(),
-        };
+        let duration = secs.map(fmt_time).unwrap_or_default();
         // A day at most: no song is longer, and it keeps the milliseconds in range.
         let track_duration_ms = secs.map_or(0, |s| s.min(86_400) as i32 * 1000);
         self.dialog = Some(Dialog::ManualLyrics(dialogs::ManualLyrics {
@@ -3708,7 +3704,11 @@ fn updatable() -> bool {
 }
 
 pub fn fmt_time(secs: u32) -> String {
-    format!("{}:{:02}", secs / 60, secs % 60)
+    if secs >= 3600 {
+        format!("{}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
 }
 
 /// The time still to go ("-0:51"), with `left` and a length to count down from. Whole
@@ -3817,7 +3817,19 @@ mod toast_tests {
 
 #[cfg(test)]
 mod time_tests {
-    use super::{fmt_end, fmt_running};
+    use super::{fmt_end, fmt_running, fmt_time};
+
+    #[test]
+    fn hours_are_shown_from_sixty_minutes_up() {
+        assert_eq!(fmt_time(0), "0:00");
+        assert_eq!(fmt_time(3599), "59:59");
+        assert_eq!(fmt_time(3600), "1:00:00");
+        assert_eq!(fmt_time(3725), "1:02:05");
+        assert_eq!(fmt_time(5160), "1:26:00");
+        assert_eq!(fmt_time(36_000), "10:00:00");
+        assert_eq!(fmt_running(3665.0, 5160.0, false), "1:01:05 / 1:26:00");
+        assert_eq!(fmt_running(3665.0, 5160.0, true), "-24:55 / 1:26:00");
+    }
 
     #[test]
     fn the_time_left_adds_up_to_the_length() {
@@ -3825,7 +3837,7 @@ mod time_tests {
         assert_eq!(fmt_end(36.7, 87.9, false), "1:28");
         assert_eq!(fmt_end(36.7, 87.9, true), "-0:52");
         assert_eq!(fmt_end(0.0, 369.6, false), "6:10");
-        assert_eq!(fmt_end(0.0, 3725.0, true), "-62:05");
+        assert_eq!(fmt_end(0.0, 3725.0, true), "-1:02:05");
         // At the very end, and a position a hair past it.
         assert_eq!(fmt_end(87.9, 87.9, true), "-0:00");
         assert_eq!(fmt_end(90.0, 87.9, true), "-0:00");

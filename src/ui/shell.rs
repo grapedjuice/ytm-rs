@@ -3208,7 +3208,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
         let (queue_state, liked, acts, has_current, drag, picked_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click);
         let queue = &queue_state.entries;
-        let dur_col = widgets::list_dur_col(queue.iter().map(|e| &e.track));
+        let dur_w = widgets::list_dur_w(queue.iter().map(|e| &e.track));
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
         // by the host. Not while picking: the picks go by place, so nothing moves.
@@ -3230,7 +3230,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_col, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), ..rows.opts(liked, t, None, false) };
+            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
             // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
             // toggles, and with Double-click to play picks it alone: the playing row picks

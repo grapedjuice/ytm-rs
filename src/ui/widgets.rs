@@ -1935,9 +1935,9 @@ pub struct RowOpts {
     /// Leave room for a plays column, whether or not this song has a count: set for a
     /// whole list, so its album and plays columns line up from row to row.
     pub plays_col: bool,
-    /// Leave room for the duration column, whether or not this song has one: set for a
-    /// whole list, so its album column lines up from row to row.
-    pub dur_col: bool,
+    /// The duration column's width, whether or not this song has one: set for a whole list
+    /// (`list_dur_w`), so its album column lines up from row to row.
+    pub dur_w: f32,
     pub current: bool,
     pub playing: bool,
     pub accent: Color32,
@@ -2159,16 +2159,33 @@ fn on_checkbox(ui: &Ui, resp: &Response) -> bool {
     ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < resp.rect.left() + pad + 30.0)
 }
 
-/// Space for a song row's duration or queue `×` button: left out of a list none of whose
-/// songs has a duration, so titles aren't cut off by an empty gap after the like button
-/// (#1092). By list (`dur_col`), not by row, so a list's columns stay lined up.
-fn row_duration_width(dur_col: bool, queue_remove: bool) -> f32 {
-    if dur_col || queue_remove { 52.0 } else { 0.0 }
+/// A song lasting this long or more shows "10:00:00", which needs a wider column.
+const TEN_HOURS: u32 = 36_000;
+
+/// A song row's duration column: room for "59:59" and "9:59:59", and a little more for a
+/// length of ten hours or more ("10:00:00"), which would run into the like button.
+fn time_col_w(secs: u32) -> f32 {
+    if secs >= TEN_HOURS { 64.0 } else { 52.0 }
 }
 
-/// A list's `RowOpts::dur_col`: whether any of its songs has a duration.
-pub fn list_dur_col<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> bool {
-    tracks.into_iter().any(|t| t.duration.is_some())
+/// Space for a song row's duration or the queue's `×` that takes its place: the list's
+/// `dur_w` (see `list_dur_w`), and the usual room for the × in a list without durations.
+fn row_duration_width(dur_w: f32, queue_remove: bool) -> f32 {
+    if queue_remove { dur_w.max(time_col_w(0)) } else { dur_w }
+}
+
+/// A list's `RowOpts::dur_w`: room for its longest duration, the same on every row so its
+/// columns line up, and none when no song has one, so titles aren't cut off by an empty gap
+/// after the like button (#1092).
+pub fn list_dur_w<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
+    let mut w = 0.0_f32;
+    for d in tracks.into_iter().filter_map(|t| t.duration) {
+        w = w.max(time_col_w(d));
+        if d >= TEN_HOURS {
+            break;
+        }
+    }
+    w
 }
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
@@ -2197,7 +2214,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = row_duration_width(o.dur_col, o.queue_remove.is_some());
+    let dur_w = row_duration_width(o.dur_w, o.queue_remove.is_some());
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -3659,6 +3676,34 @@ mod time_tests {
     }
 
     #[test]
+    fn a_song_row_has_room_for_hours() {
+        // Every bundled font: the duration, right-aligned, stays clear of the like button.
+        for bytes in [
+            &include_bytes!("../../assets/fonts/Inter-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/DMSans-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/Figtree-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/GoogleSansFlex-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/InstrumentSans-Regular.ttf")[..],
+        ] {
+            let ctx = egui::Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert("f".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes.to_vec())));
+            fonts.families.insert(egui::FontFamily::Proportional, vec!["f".into()]);
+            ctx.set_fonts(fonts);
+            ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let font = egui::FontId::proportional(13.0);
+                let width = |s: &str| super::time_galley(ui, s, font.clone(), egui::Color32::WHITE).rows[0].row.size.x;
+                for (secs, s) in [(3599, "59:59"), (35_999, "9:59:59"), (36_000, "10:00:00"), (86_399, "23:59:59")] {
+                    let room = super::time_col_w(secs);
+                    assert!(width(s) + 2.0 <= room, "{s}: {} in {room}", width(s));
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn elided_detects_single_and_multiline_truncation() {
         let ctx = egui::Context::default();
         ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
@@ -3982,7 +4027,7 @@ mod double_click_tests {
             number: None,
             show_album: false,
             plays_col: false,
-            dur_col: true,
+            dur_w: 52.0,
             current: false,
             playing: false,
             accent: egui::Color32::RED,
@@ -4376,10 +4421,11 @@ mod artist_column_tests {
 
     #[test]
     fn duration_space_is_reserved_only_when_used() {
-        assert_eq!(super::row_duration_width(false, false), 0.0);
-        assert_eq!(super::row_duration_width(true, false), 52.0);
-        assert_eq!(super::row_duration_width(false, true), 52.0);
-        assert_eq!(super::row_duration_width(true, true), 52.0);
+        assert_eq!(super::row_duration_width(0.0, false), 0.0);
+        assert_eq!(super::row_duration_width(52.0, false), 52.0);
+        assert_eq!(super::row_duration_width(0.0, true), 52.0);
+        assert_eq!(super::row_duration_width(52.0, true), 52.0);
+        assert_eq!(super::row_duration_width(64.0, true), 64.0);
     }
 
     #[test]
@@ -4387,11 +4433,16 @@ mod artist_column_tests {
         use crate::model::Track;
         let timed = Track { duration: Some(200), ..Track::default() };
         let untimed = Track { duration: None, ..Track::default() };
+        let long = Track { duration: Some(36_000), ..Track::default() };
         // Any song with a duration: every row keeps the space, so the album column lines up.
-        assert!(super::list_dur_col([&timed, &untimed]));
-        assert!(super::list_dur_col([&untimed, &timed]));
+        assert_eq!(super::list_dur_w([&timed, &untimed]), 52.0);
+        assert_eq!(super::list_dur_w([&untimed, &timed]), 52.0);
+        // One of ten hours or more: every row gets its wider column, before it or after.
+        assert_eq!(super::list_dur_w([&timed, &long, &untimed]), 64.0);
+        assert_eq!(super::list_dur_w([&long, &timed]), 64.0);
         // None has one (the home page's songs with play counts): no row keeps it.
-        assert!(!super::list_dur_col([&untimed, &untimed]));
-        assert!(!super::list_dur_col(std::iter::empty::<&Track>()));
+        assert_eq!(super::list_dur_w([&untimed, &untimed]), 0.0);
+        assert_eq!(super::list_dur_w(std::iter::empty::<&Track>()), 0.0);
     }
 }
+

@@ -2121,6 +2121,12 @@ fn on_checkbox(ui: &Ui, resp: &Response) -> bool {
     ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < resp.rect.left() + pad + 30.0)
 }
 
+/// A song row's duration column: room for "59:59" and "9:59:59", and a little more for a
+/// length of ten hours or more ("10:00:00"), which would run into the like button.
+fn time_col_w(duration: Option<u32>) -> f32 {
+    if duration.is_some_and(|d| d >= 36_000) { 64.0 } else { 52.0 }
+}
+
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
     track_row_with_artist_links(ui, t, o, None, acts)
@@ -2147,7 +2153,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = 52.0;
+    let dur_w = time_col_w(t.duration);
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -3601,6 +3607,34 @@ mod time_tests {
     }
 
     #[test]
+    fn a_song_row_has_room_for_hours() {
+        // Every bundled font: the duration, right-aligned, stays clear of the like button.
+        for bytes in [
+            &include_bytes!("../../assets/fonts/Inter-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/DMSans-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/Figtree-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/GoogleSansFlex-Regular.ttf")[..],
+            &include_bytes!("../../assets/fonts/InstrumentSans-Regular.ttf")[..],
+        ] {
+            let ctx = egui::Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert("f".into(), std::sync::Arc::new(egui::FontData::from_owned(bytes.to_vec())));
+            fonts.families.insert(egui::FontFamily::Proportional, vec!["f".into()]);
+            ctx.set_fonts(fonts);
+            ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let font = egui::FontId::proportional(13.0);
+                let width = |s: &str| super::time_galley(ui, s, font.clone(), egui::Color32::WHITE).rows[0].row.size.x;
+                for (secs, s) in [(3599, "59:59"), (35_999, "9:59:59"), (36_000, "10:00:00"), (86_399, "23:59:59")] {
+                    let room = super::time_col_w(Some(secs));
+                    assert!(width(s) + 2.0 <= room, "{s}: {} in {room}", width(s));
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
     fn elided_detects_single_and_multiline_truncation() {
         let ctx = egui::Context::default();
         ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
@@ -4294,3 +4328,4 @@ mod artist_column_tests {
         }
     }
 }
+

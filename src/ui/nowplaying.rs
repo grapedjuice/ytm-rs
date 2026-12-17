@@ -516,6 +516,8 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
     }
     focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    // Sing, left of Lyrics: songs with lyrics or not.
+    focused |= super::sing::chip(app, ui, compact);
     // Leftmost, and quieter than the tabs: what the audio playing is. A click opens Song info.
     // Left out where the window is too narrow for it beside the Song/Video switch (Song
     // info's Audio row still says it). The layout is where everything ends up slid out,
@@ -2679,10 +2681,11 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id));
+    let resp = if opens { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+    let open = opens && widgets::submenu_open(ui, &resp);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), opens && (resp.hovered() || open), 0.12);
     if h > 0.0 {
-        ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
+        ui.painter().rect_filled(row, theme::menu_row_radius(), theme::glass(0.08 * h));
     }
     let arrow = if opens { 22.0 } else { 0.0 };
     let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
@@ -2709,7 +2712,7 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
     widgets::galley_tipped(ui, value_pos, value_g, theme::text_dim(), value);
     if opens {
         widgets::icon_at(ui, pos2(row.right() - 18.0, row.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_dim());
-        egui::containers::menu::SubMenu::new().show(ui, &resp, contents);
+        widgets::show_submenu(ui, &resp, contents);
     }
 }
 
@@ -2815,6 +2818,35 @@ mod tests {
         // No switch: always room.
         let (pill, _) = at(700.0);
         assert!(super::pill_fits(pill, None));
+    }
+
+    /// A lossless file's pill says more ("FLAC · 24-bit · 96 kHz") and is that much
+    /// wider: where the shorter one still had room, it's left out.
+    #[test]
+    fn a_wider_quality_pill_is_hidden_sooner() {
+        use crate::quality::{Codec, Origin, StreamInfo};
+        use egui::{Rect, pos2, vec2};
+        let lossy = StreamInfo::new(Codec::Opus, Some(251), Some(130), Origin::Stream);
+        let mut lossless = StreamInfo::new(Codec::Flac, None, None, Origin::Source { name: "My server".into() });
+        (lossless.bit_depth, lossless.sample_rate) = (Some(24), Some(96_000));
+        let (short, long) = (lossy.short().unwrap(), lossless.short().unwrap());
+        assert_eq!((short.as_str(), long.as_str()), ("Opus · 130 kbps", "FLAC · 24-bit · 96 kHz"));
+        let ctx = egui::Context::default();
+        let mut widths = (0.0, 0.0);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for compact in [false, true] {
+                widths = (super::quality_pill_size(ui, &short, compact).x, super::quality_pill_size(ui, &long, compact).x);
+                assert!(widths.1 > widths.0 + 20.0, "{widths:?}");
+            }
+        });
+        output.textures_delta.clear();
+        // The header of the test above, at a width where the shorter pill just fits.
+        let (w, tabs) = (1000.0_f32, 300.0);
+        let switch = Rect::from_center_size(pos2(w / 2.0, 32.0), vec2(170.0, 64.0));
+        let pill = |width: f32| Rect::from_min_max(pos2(w - tabs - width, 15.0), pos2(w - tabs, 49.0));
+        let room = w - tabs - switch.right() - 8.0;
+        assert!(super::pill_fits(pill(room - 1.0), Some(switch)), "it fits: shown");
+        assert!(!super::pill_fits(pill(room - 1.0 + (widths.1 - widths.0)), Some(switch)), "the wider one doesn't: hidden");
     }
 
     use super::{is_portrait, lyrics_panel_wanted, overwrite};

@@ -717,8 +717,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let under = (item.rail_labels && t > 0.5).then(|| widgets::galley_based(ui, label, theme::regular(10.5), Color32::PLACEHOLDER, rect.width() - 2.0 * item.side_margin - 4.0, widgets::ui_base()));
         let under_cut = under.as_ref().is_some_and(|g| widgets::is_elided(g, label));
         let full = ((collapsed && !item.rail_labels) || under_cut || (t < 0.01 && widgets::is_elided(&text, label))).then_some(label);
-        // Clicking the page you're on reloads it; say so where that loads anything.
-        let refresh = (page == p && (matches!(page, Page::Home | Page::Explore) || (logged_in && matches!(page, Page::Library(_))))).then(|| crate::tr!("nav-refresh-shortcut"));
+        // Clicking the page you're on reloads it; say so where that loads anything. (Home
+        // stays as it is: only the refresh button reloads it.)
+        let refresh = (page == p && (matches!(page, Page::Explore) || (logged_in && matches!(page, Page::Library(_))))).then(|| crate::tr!("nav-refresh-shortcut"));
         let tip = match (full, refresh) {
             (Some(l), Some(r)) => Some(format!("{l}\n{r}")),
             (Some(s), None) | (None, Some(s)) => Some(s.to_owned()),
@@ -1986,7 +1987,7 @@ pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
 }
 
 /// YouTube's "Most replayed" graph over the progress `line`, `shown` of the way up: at
-/// rest (0), only a dot on the line where the most replayed part is. Played up to x `played`.
+/// rest (0), nothing at all. Played up to x `played`.
 fn paint_heat(p: &egui::Painter, heat: &crate::heatmap::Heatmap, line: Rect, played: f32, shown: f32, played_c: Color32) {
     let base = line.top();
     let t_at = |x: f32| (x - line.left()) / line.width();
@@ -2030,15 +2031,16 @@ fn paint_heat(p: &egui::Painter, heat: &crate::heatmap::Heatmap, line: Rect, pla
             p.add(egui::Shape::line(crest.clone(), egui::Stroke::new(5.0, theme::with_alpha(c, 0.12 * shown))));
             p.add(egui::Shape::line(crest, egui::Stroke::new(2.0, theme::with_alpha(c, shown))));
         }
-    }
-    // The most replayed part: a dot on the line that rides up onto the graph's edge.
-    if let Some(peak) = heat.peak {
-        let x = egui::lerp(line.x_range(), peak);
-        let at = pos2(x, egui::lerp(line.center().y..=y_at(peak), shown));
-        let c = if x <= played { played_c } else { rest_c };
-        let r = egui::lerp(2.5..=3.5, shown);
-        p.circle_filled(at, r + 1.0, theme::with_alpha(theme::bg(), 0.5 + 0.4 * shown));
-        p.circle_filled(at, r, c);
+        // The most replayed part: a dot on the graph's edge, fading in and out with it, so
+        // none is left on the line once the graph is down.
+        if let Some(peak) = heat.peak {
+            let x = egui::lerp(line.x_range(), peak);
+            let at = pos2(x, y_at(peak));
+            let c = if x <= played { played_c } else { rest_c };
+            let r = egui::lerp(2.5..=3.5, shown);
+            p.circle_filled(at, r + 1.0, theme::with_alpha(theme::bg(), 0.9 * shown));
+            p.circle_filled(at, r, theme::with_alpha(c, shown));
+        }
     }
 }
 

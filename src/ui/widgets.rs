@@ -1110,10 +1110,11 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if let Some([y, blur, a]) = cl.shadow.filter(|_| cl.shadow_rest || h > 0.0) {
         soft_shadow(ui, img.translate(vec2(0.0, y)), radius, blur, if cl.shadow_rest { a } else { a * h });
     }
-    if look.card_fill > 0.0 {
+    // No plate behind a round picture: with its radius it would be a pill under the name.
+    if look.card_fill > 0.0 && !c.round {
         ui.painter().rect_filled(rect, radius, theme::glass(look.card_fill));
     }
-    if look.card_stroke > 0.0 {
+    if look.card_stroke > 0.0 && !c.round {
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(look.card_stroke)), egui::StrokeKind::Inside);
     }
     let zoom = 1.0 + cl.image_zoom * h * theme::hover_k();
@@ -1144,8 +1145,17 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let h = if active.is_some() { 1.0 } else { h };
     let mut play_hit = false;
     if h > 0.01 {
-        let center = if cl.play_center { img.center() } else { img.right_bottom() + vec2(-30.0, -30.0 + 8.0 * (1.0 - h)) };
-        let prect = Rect::from_center_size(center, Vec2::splat(cl.play_px.max(32.0)));
+        let play_px = cl.play_px.max(32.0);
+        let center = if cl.play_center {
+            img.center()
+        } else if c.round {
+            // On the circle's diagonal, far enough in that the whole button stays inside it.
+            let d = (img.width().min(img.height()) / 2.0 - play_px / 2.0 - 6.0).max(0.0);
+            img.center() + Vec2::splat(d * std::f32::consts::FRAC_1_SQRT_2) + vec2(0.0, 8.0 * (1.0 - h))
+        } else {
+            img.right_bottom() + vec2(-30.0, -30.0 + 8.0 * (1.0 - h))
+        };
+        let prect = Rect::from_center_size(center, Vec2::splat(play_px));
         let p = ui.interact(prect, resp.id.with("play"), Sense::click());
         let playing = active == Some(true);
         let label = if playing { crate::tr!("player-pause-item", title = c.title.as_str()) } else { crate::tr!("player-play-item", title = c.title.as_str()) };

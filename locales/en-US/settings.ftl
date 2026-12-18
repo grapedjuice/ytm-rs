@@ -147,7 +147,8 @@ settings-couldnt-play-on = Couldn't play on { $name }: playing on this computer
 settings-windows-default = Windows default
 settings-system-default = System default
 settings-not-connected = { $name } (not connected)
-settings-normalization-off-desc = Songs play as loud as they were made. Normal brings them all to the same level, and Quiet to the same, lower one.
+settings-normalization-off-desc = Songs play as loud as they were made. Normal brings them all to the same level, Loud to the same, higher one, and Quiet to the same, lower one.
+settings-normalization-loud-desc = Songs play at the same, higher level, 3 dB above Normal: loud ones turned down less, and quiet ones up by as much as 6 dB.
 settings-normalization-normal-desc = Songs play at the same level: loud ones turned down, as on YouTube Music, and quiet ones up by as much as 6 dB.
 settings-normalization-quiet-desc = Songs play at the same, lower level: loud ones turned down further, so quiet ones rarely need turning up.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.

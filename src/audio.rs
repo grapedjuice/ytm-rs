@@ -1157,6 +1157,8 @@ fn slider_gain(status: &AudioStatus, v: f32) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Normalize {
     Off,
+    /// -11 LUFS, like Spotify's Loud: 3 dB above Normal, for noisy places.
+    Loud,
     /// YouTube's (and Spotify's) -14 LUFS.
     #[default]
     Normal,
@@ -1165,11 +1167,12 @@ pub enum Normalize {
 }
 
 impl Normalize {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Normal, Self::Quiet];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Loud, Self::Normal, Self::Quiet];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => crate::tr!("ui-off"),
+            Self::Loud => crate::tr!("ui-loud"),
             Self::Normal => crate::tr!("ui-normal"),
             Self::Quiet => crate::tr!("ui-quiet"),
         }
@@ -1179,6 +1182,7 @@ impl Normalize {
     pub fn key(self) -> &'static str {
         match self {
             Self::Off => "0",
+            Self::Loud => "loud",
             Self::Normal => "1",
             Self::Quiet => "quiet",
         }
@@ -1194,7 +1198,11 @@ impl Normalize {
 
     /// The level, in dB from YouTube's -14 LUFS target.
     fn offset_db(self) -> f32 {
-        if self == Self::Quiet { -5.0 } else { 0.0 }
+        match self {
+            Self::Loud => 3.0,
+            Self::Off | Self::Normal => 0.0,
+            Self::Quiet => -5.0,
+        }
     }
 }
 
@@ -3741,10 +3749,32 @@ mod tests {
     }
 
     #[test]
+    fn loud_sits_3_db_above_normal() {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let audio = AudioHandle { tx, status: Arc::new(AudioStatus::default()) };
+        let status = &audio.status;
+        let song = |db| Shared::new(1, 0, Some(db), false, false);
+        assert_eq!(Normalize::default(), Normalize::Normal);
+        audio.set_normalize(Normalize::Loud);
+        // Quiet songs are turned up past the 0 dB ceiling, so the limiter's on.
+        assert!(status.limit.load(Ordering::Relaxed));
+        assert_eq!(norm_db(status, Some(&song(6.5))), Some(-3.5));
+        assert_eq!(norm_db(status, Some(&song(1.0))), Some(2.0));
+        // Up by no more than 6 dB here either.
+        assert_eq!(norm_db(status, Some(&song(-5.0))), Some(MAX_BOOST_DB));
+        assert_eq!(norm_db(status, Some(&Shared::new(1, 0, None, false, false))), None);
+        assert_eq!(norm_gain(status, None), 1.0);
+        audio.set_normalize(Normalize::Off);
+        assert!(!status.limit.load(Ordering::Relaxed));
+        assert_eq!(norm_db(status, Some(&song(6.5))), None);
+    }
+
+    #[test]
     fn the_old_switch_keeps_its_meaning() {
         assert_eq!(Normalize::from_key("1"), Normalize::Normal);
         assert_eq!(Normalize::from_key("0"), Normalize::Off);
         assert_eq!(Normalize::from_key("quiet"), Normalize::Quiet);
+        assert_eq!(Normalize::from_key("loud"), Normalize::Loud);
         assert_eq!(Normalize::from_key(""), Normalize::Normal);
         for l in Normalize::ALL {
             assert_eq!(Normalize::from_u8(l as u8), l);

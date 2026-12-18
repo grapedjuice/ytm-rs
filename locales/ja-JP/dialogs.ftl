@@ -1,16 +1,21 @@
 ### Dialog titles, buttons and explanatory text.
 
 dialog-clear-cache-title = キャッシュを削除しますか？
-dialog-cache-freed-size = { $size } を解放します。
+dialog-cache-freed-size = 空き容量が { $size } 増えます。
 dialog-cache-frees-space = 空き容量が増えます。
 dialog-delete-playlist-title = プレイリストを削除しますか？
 dialog-delete-playlist = プレイリストを削除
-dialog-delete-upload-title = アップロードを削除しますか？
-dialog-delete-upload = アップロードを削除
+dialog-delete-upload-title = アップロードした曲を削除しますか？
+dialog-delete-upload = アップロードした曲を削除
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = この音源の取得元を追加しますか？
+dialog-add-source = 取得元を追加
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name }（{ $host }）には、再生する曲と再生待ちの曲の曲名・アーティスト名が送信されます。「追加した取得元からダウンロード」をオンにすると、ダウンロードする曲の情報も送信されます。また、接続元の IP アドレス（プロキシを使用している場合はその IP アドレス）も取得元に伝わります。ytm-rs は取得元の提供や検証を行っていません。信頼でき、利用する権利のある取得元のみを追加してください。
 dialog-name = 名前
-dialog-my-playlist = マイ プレイリスト
+dialog-my-playlist = マイプレイリスト
 dialog-search-playlists = プレイリストを検索
-dialog-private-desc = 非公開 · 自分だけが表示できます
+dialog-private-desc = 非公開 · 自分だけが閲覧できます
 dialog-playlist-name = プレイリスト名
 dialog-description = 説明
 dialog-optional-description = 説明を追加（任意）
@@ -18,39 +23,70 @@ dialog-visibility = 公開設定
 dialog-private = 非公開
 dialog-unlisted = 限定公開
 dialog-public = 公開
-dialog-visibility-prompt = 変更なし。公開範囲を変えるには選択してください。
+dialog-visibility-prompt = 現在の設定を維持します。公開範囲を変更する場合は選択してください。
 dialog-turn-off = オフにする
 dialog-stop-collaboration = 共同編集をオフにしますか？
-dialog-stop-collaboration-desc = 共同編集者はプレイリストから削除されます。追加した曲は残ります。
+dialog-stop-collaboration-desc = 共同編集者はプレイリストから削除されますが、共同編集者が追加した曲は残ります。
 dialog-collaboration-allow = 共同編集者が曲を追加できます。
-dialog-collaboration-allow-private = 共同編集者が曲を追加できます。非公開プレイリストは限定公開になります。
+dialog-collaboration-allow-private = 共同編集者が曲を追加できるようになります。この非公開プレイリストは限定公開に変更されます。
 dialog-new-collaborators = 新しい共同編集者を許可
-dialog-new-collaborators-desc = オフにするとリンクから新しく参加できなくなります。
+dialog-new-collaborators-desc = オフにすると、招待リンクからの新規参加を停止します。
 dialog-copy-invite = 招待リンクをコピー
 dialog-invite-copied = 招待リンクをコピーしました。リンクを開いた人は曲を追加できます。
 dialog-invite-instructions = 招待したい人にリンクを送ってください。YouTube Music から参加できます。
 dialog-invites-off = 新しい共同編集者は参加できません。招待リンクを使うには「新しい共同編集者を許可」をオンにしてください。
 dialog-collaborators = 共同編集者
 dialog-no-collaborators = まだ誰も参加していません。
-dialog-no-credits = YouTube Music にはこの曲のクレジットがありません。クレジットがあるのは曲のみで、動画にはありません。
+dialog-no-credits = YouTube Music にこのコンテンツのクレジットはありません。クレジットは曲にのみ対応しており、動画には表示されません。
 dialog-credits-failed = クレジットを読み込めませんでした。
 dialog-delete-playlist-body = 「{ $title }」を YouTube Music のライブラリから削除します。この操作は元に戻せません。
-dialog-delete-upload-body = 「{ $title }」を YouTube Music のアップロードから削除します。この操作は元に戻せません。
+dialog-delete-upload-body = YouTube Music にアップロードした「{ $title }」を削除します。この操作は元に戻せません。
 dialog-download-count = ダウンロード（{ $count } 件）
 dialog-edit-playlist = プレイリストを編集
 dialog-picture = 画像
 dialog-change-picture = 画像を変更
 dialog-remove-picture = 削除
-dialog-download-body = 残り { $count } 曲です。再生中の曲からバックグラウンドでダウンロードします。
-dialog-download-collection-body = 「{ $title }」の残りは { $count } 曲です。再生中の曲からバックグラウンドでダウンロードします。
+dialog-download-body = ダウンロードする残りの曲数：{ $count } 曲。再生中の曲から順にバックグラウンドでダウンロードします。
+dialog-download-collection-body = 「{ $title }」でダウンロードする残りの曲数：{ $count } 曲。再生中の曲から順にバックグラウンドでダウンロードします。
 dialog-add-duplicates-title = すでにプレイリストに入っています
-dialog-add-duplicates-some = これらの曲の一部はすでに 「{ $title }」 に入っています。それでも追加しますか？
+dialog-add-duplicates-some = 一部の曲はすでに「{ $title }」に入っています。それでも追加しますか？
 dialog-add-duplicates-body =
     { $count ->
+        [one] 「{ $songs }」はすでに「{ $title }」に入っています。それでも追加しますか？
        *[other] { $more ->
-            [0] この { $count } 曲はすでに 「{ $title }」 に入っています: { $songs }。それでも追加しますか？
-           *[other] この { $count } 曲はすでに 「{ $title }」 に入っています: { $songs }、ほか { $more } 曲。それでも追加しますか？
+            [0] 次の { $count } 曲はすでに「{ $title }」に入っています：{ $songs }。それでも追加しますか？
+           *[other] 次の { $count } 曲はすでに「{ $title }」に入っています：{ $songs }、ほか { $more } 曲。それでも追加しますか？
         }
     }
 dialog-add-anyway = それでも追加
 dialog-skip-duplicates = 重複をスキップ
+dialog-lyrics-title = 歌詞を検索
+dialog-lyrics-field-title = 曲名
+dialog-lyrics-hint-title = 曲名
+dialog-lyrics-field-artist = アーティスト
+dialog-lyrics-hint-artist = アーティスト名
+dialog-lyrics-field-album = アルバム
+dialog-lyrics-hint-album = 任意
+dialog-lyrics-field-duration = 再生時間
+dialog-lyrics-hint-duration = 例：3:45
+dialog-lyrics-search = 検索
+dialog-lyrics-import = ファイルをインポート…
+dialog-lyrics-searching = 検索中…
+dialog-lyrics-no-results = 歌詞が見つかりませんでした。曲名やアーティスト名を変更するか、ファイルをインポートしてください。
+dialog-lyrics-import-empty = このファイルには利用できる歌詞が含まれていません。
+dialog-lyrics-import-failed = ファイルを読み込めませんでした：{ $error }
+dialog-lyrics-import-too-large = 歌詞ファイルのサイズが上限（{ $limit } MB）を超えています。
+dialog-lyrics-import-not-utf8 = このファイルは UTF-8 または UTF-16 のテキストではないため、歌詞として読み込めません。
+dialog-lyrics-search-failed = 歌詞の配信サービスに接続できませんでした。接続を確認してもう一度お試しください。
+dialog-lyrics-file-filter = 歌詞
+lyrics-source-local-file = ローカルファイル
+dialog-lyrics-lines =
+    { $count ->
+        [one] { $count } 行
+       *[other] { $count } 行
+    }
+
+dialog-export-playlist = プレイリストをエクスポート
+dialog-export-csv = CSV 形式で保存…
+dialog-export-json = JSON 形式で保存…
+dialog-export-extension = この形式では拡張子 .{ $extension } を使用してください。

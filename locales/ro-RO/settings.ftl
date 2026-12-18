@@ -397,7 +397,7 @@ settings-keep-on-top-wayland-restart-desc = Fereastra se schimbă la următoarea
 
 settings-app-icon-note-linux = Schimbă pictograma din meniul de aplicații, din fereastră și din zona de notificare
 settings-app-icon-note = Schimbă pictograma din fereastră, bara de activități, zona de notificare și meniul Start
-settings-app-icon-note-desktop = Comanda rapidă de pe desktop a fost instalată pentru toți utilizatorii, așa că păstrează pictograma clasică
+settings-app-icon-note-desktop = Comanda rapidă de pe desktop a fost instalată pentru toți utilizatorii, așa că păstrează pictograma cu care a fost instalată
 settings-app-icon = Pictograma aplicației
 settings-preview = Previzualizare
 settings-preview-desc = Cum arată în bara de activități și în zona de notificare.

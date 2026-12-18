@@ -2457,7 +2457,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             // The thumbnail as a little record. Frames for it come from the player's own
             // pace; paused, it holds still.
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-            widgets::paint_disc(ui, art.center(), art.width() / 2.0, &t.thumbs, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
+            widgets::paint_disc(ui, art.center(), art.width() / 2.0, t, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
             ui.painter().circle_filled(art.center(), 2.0, theme::shade(0.8));
             ui.painter().circle_stroke(art.center(), art.width() / 2.0, egui::Stroke::new(1.0, theme::glass(0.2)));
         } else {
@@ -2465,7 +2465,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let c = crate::preset::paint(&chrome.thumb_glow_color, app.accent_color());
                 ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: blur as u8, spread: 0, color: theme::with_alpha(c, a) }.as_shape(art, egui::CornerRadius::same(thumb_r as u8)));
             }
-            paint_cover(ui, art, &t.thumbs, thumb_r, 1.0);
+            widgets::paint_song_cover(ui, art, t, thumb_r);
         }
         if ah > 0.0 {
             ui.painter().rect_filled(art, thumb_r, theme::shade(0.45 * ah));
@@ -3076,7 +3076,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     {
         // The heading on a card of what's playing.
         let r = Rect::from_min_size(ui.cursor().min - vec2(4.0, 6.0), vec2(ui.available_width() + 8.0, 44.0));
-        widgets::paint_cover_fill(ui, r, &t.thumbs, Color32::from_gray(110));
+        widgets::paint_song_cover_fill(ui, r, &t, Color32::from_gray(110));
         ui.painter().rect_filled(r, 0.0, theme::shade(0.35));
         white_on_card = theme::light();
     }

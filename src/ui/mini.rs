@@ -1522,7 +1522,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let pad = 12.0;
     let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
     match &track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0),
+        Some(t) => widgets::paint_song_cover(ui, art, t, theme::thumb_radius() + 1.0),
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 1.0, theme::glass_panel(0.08));
             icon_at(ui, art.center(), icon::MUSIC, 28.0, theme::text_faint());
@@ -1728,7 +1728,7 @@ fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
                 ui.painter().rect_filled(rect, 6.0, theme::glass(0.08));
             }
             let art = Rect::from_min_size(rect.min + Vec2::splat(4.0), Vec2::splat(UP_NEXT_ROW - 8.0));
-            paint_cover(ui, art, &t.thumbs, theme::thumb_radius(), 1.0);
+            widgets::paint_song_cover(ui, art, t, theme::thumb_radius());
             let (x, w) = (art.right() + 10.0, rect.right() - art.right() - 16.0);
             let artists = t.artist_line();
             text_at(ui, pos2(x, rect.top() + 4.0), &t.title, theme::semibold(12.5), theme::text(), w);
@@ -1865,7 +1865,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
                 let sharp = if app.mini.cover_tex.is_some() { 1.0 - blur } else { 1.0 };
                 if sharp > 0.001 {
                     let tint = if theme::light() { Color32::from_gray(224) } else { Color32::from_gray(140) };
-                    widgets::paint_cover_fill(&art, card, &t.thumbs, tint.gamma_multiply(sharp));
+                    widgets::paint_song_cover_fill(&art, card, t, tint.gamma_multiply(sharp));
                 }
                 let scrim = if theme::light() { theme::with_alpha(Color32::WHITE, 0.5) } else { theme::shade(0.3) };
                 ui.painter().rect_filled(rect, radius, scrim);
@@ -1924,7 +1924,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     }
     let art = Rect::from_center_size(c, Vec2::splat(32.0));
     match track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, 16.0, 1.0),
+        Some(t) => widgets::paint_song_cover(ui, art, t, 16.0),
         None => {
             ui.painter().rect_filled(art, 16.0, theme::glass_panel(0.08));
             icon_at(ui, c, icon::MUSIC, 15.0, theme::text_faint());
@@ -2479,7 +2479,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     // The cover, title, artists, album and rating controls.
     let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(68.0));
     match &track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 4.0, 1.0),
+        Some(t) => widgets::paint_song_cover(ui, art, t, theme::thumb_radius() + 4.0),
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 4.0, theme::glass_panel(0.08));
             icon_at(ui, art.center(), icon::MUSIC, 26.0, theme::text_faint());
@@ -2888,7 +2888,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
             let fit = vec2(16.0, 9.0) * (r.width() / 16.0).min(r.height() / 9.0);
             super::nowplaying::video_placeholder(ui, Rect::from_center_size(r.center(), fit), v, 0.0);
         }
-        (None, None, Some(t)) => paint_cover(ui, Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), &t.thumbs, theme::thumb_radius() + 2.0, 1.0),
+        (None, None, Some(t)) => widgets::paint_song_cover(ui, Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), t, theme::thumb_radius() + 2.0),
         (None, None, None) => icon_at(ui, r.center(), icon::MUSIC, 32.0, theme::text_faint()),
     }
 

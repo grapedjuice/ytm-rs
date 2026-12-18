@@ -2,6 +2,7 @@
 //! animated background. The lyrics themselves are drawn by `karaoke` (a port of the
 //! better-lyrics renderer); this adds their toolbar and the plain-text fallback.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -197,7 +198,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             child.set_clip_rect(area.intersect(clip));
             // Kept up while hidden too, so it doesn't replay an old song's crossfade when it's back.
-            let fading = b.fullbleed_fade.then(|| fullbleed_fade(&child, &track.id, &track.thumbs, now, b.crossfade_delay as f64, b.crossfade_secs as f64)).flatten();
+            let fading = b.fullbleed_fade.then(|| fullbleed_fade(&child, track, now, b.crossfade_delay as f64, b.crossfade_secs as f64)).flatten();
             if shows > 0.001 {
                 let tint = Color32::from_gray((fullbleed_level * readable * 255.0) as u8).gamma_multiply(shows);
                 // Over the theme's own background it fades away to show that; alone, into its flat colour.
@@ -205,9 +206,9 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
                 match fading {
                     Some((old, k)) => {
                         paint_fullbleed(&child, area, &old, tint, mask);
-                        paint_fullbleed(&child, area, &track.thumbs, tint.gamma_multiply(k), mask);
+                        paint_fullbleed(&child, area, track, tint.gamma_multiply(k), mask);
                     }
-                    None => paint_fullbleed(&child, area, &track.thumbs, tint, mask),
+                    None => paint_fullbleed(&child, area, track, tint, mask),
                 }
                 if side_by_side && mask.is_none() {
                     let solid = look.solid();
@@ -287,14 +288,20 @@ fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, f
 
 /// A cover filling `area`. `mask`: it's whole up to the first fraction across and gone by
 /// the second (`mask-image`), for what's under it to show through; `area` is then square.
-fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Color32, mask: Option<[f32; 2]>) {
-    let Some([from, to]) = mask else { return widgets::paint_cover_fill(ui, area, thumbs, tint) };
+/// The song's cover, or the one in its file like [`widgets::paint_song_cover`].
+fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color32, mask: Option<[f32; 2]>) {
+    let Some([from, to]) = mask else { return widgets::paint_song_cover_fill(ui, area, song, tint) };
     let want = (area.width() * ui.ctx().pixels_per_point()) as u32;
     let px = [360u32, 544, 720, 960, 1200].into_iter().find(|&s| s >= want).unwrap_or(1200);
-    let Some(t) = crate::model::pick_thumb(thumbs, px) else { return };
-    let url = crate::model::sized(&t.url, px);
-    let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), area.size()) else { return };
-    let uv = t.square_uv();
+    let thumb = crate::model::pick_thumb(&song.thumbs, px);
+    let url = thumb.map(|t| crate::model::sized(&t.url, px));
+    let (texture, uv) = if let Some(file) = widgets::file_cover_for(ui, song, url.as_deref(), px) {
+        file
+    } else {
+        let (Some(t), Some(url)) = (thumb, url) else { return };
+        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), area.size()) else { return };
+        (texture, t.square_uv())
+    };
     let mut mesh = egui::Mesh::with_texture(texture.id);
     for (i, (f, a)) in [(0.0f32, 1.0f32), (from, 1.0), (to, 0.0), (1.0, 0.0)].into_iter().enumerate() {
         let color = tint.gamma_multiply(a);
@@ -864,28 +871,28 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
 }
 
 /// While a fullbleed cover crossfades to the next: the one it's leaving, and how far along.
-fn fullbleed_fade(ui: &Ui, id: &str, thumbs: &[crate::model::Thumb], now: f64, delay: f64, secs: f64) -> Option<(Vec<crate::model::Thumb>, f32)> {
+fn fullbleed_fade(ui: &Ui, song: &crate::model::Track, now: f64, delay: f64, secs: f64) -> Option<(Arc<crate::model::Track>, f32)> {
     #[derive(Clone)]
     struct Fade {
-        id: String,
-        thumbs: Vec<crate::model::Thumb>,
-        old: Vec<crate::model::Thumb>,
+        song: Arc<crate::model::Track>,
+        old: Option<Arc<crate::model::Track>>,
         at: f64,
     }
     let key = egui::Id::unique("fullbleed-fade");
-    let mut f = ui.ctx().data(|d| d.get_temp::<Fade>(key)).unwrap_or(Fade { id: id.to_owned(), thumbs: thumbs.to_vec(), old: Vec::new(), at: f64::MIN });
-    if f.id != id {
-        f = Fade { id: id.to_owned(), thumbs: thumbs.to_vec(), old: f.thumbs, at: now };
+    let mut f = ui.ctx().data(|d| d.get_temp::<Fade>(key)).unwrap_or_else(|| Fade { song: Arc::new(song.clone()), old: None, at: f64::MIN });
+    if f.song.id != song.id {
+        f = Fade { song: Arc::new(song.clone()), old: Some(f.song), at: now };
         ui.ctx().data_mut(|d| d.insert_temp(key, f.clone()));
     } else if f.at == f64::MIN {
         ui.ctx().data_mut(|d| d.insert_temp(key, f.clone()));
     }
     let k = theme::ease_in_out(((now - f.at - delay) / secs.max(0.05)) as f32);
-    if k >= 1.0 || f.old.is_empty() {
+    let old = f.old.filter(|old| !old.thumbs.is_empty())?;
+    if k >= 1.0 {
         return None;
     }
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-    Some((f.old, k))
+    Some((old, k))
 }
 
 /// A seek bar along the bottom of full screen, with the times on it.
@@ -1023,7 +1030,7 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     if look.cover.shadow > 0.0 {
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
     }
-    widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
+    widgets::paint_song_cover_px(ui, art, track, radius, (side * ui.ctx().pixels_per_point()) as u32);
     let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
@@ -1075,7 +1082,7 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     }
     ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
-    widgets::paint_cover(ui, art, &track.thumbs, 8.0, 1.0);
+    widgets::paint_song_cover(ui, art, track, 8.0);
     let w = (r.right() - art.right() - 24.0).max(20.0);
     if let Some([y, a]) = np.title_shadow {
         text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
@@ -1364,7 +1371,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
-        widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
+        widgets::paint_disc(ui, art.center(), side / 2.0, track, angle, tint, px);
         if cs.shape == Shape::Record && cs.record_details {
             // Vinyl: faint grooves and a spindle hole.
             let p = ui.painter();
@@ -1376,9 +1383,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
     } else {
         if top_only {
-            widgets::paint_cover_corners(ui, art, &track.thumbs, cr, px);
+            widgets::paint_cover_corners(ui, art, track, cr, px);
         } else {
-            widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
+            widgets::paint_song_cover_px(ui, art, track, radius, px);
         }
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.
@@ -1956,6 +1963,12 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
         let ratio = t.width as f32 / t.height.max(1) as f32;
         // 16:9 inside a 4:3 frame, as the smaller ones are: the middle three quarters.
         let uv = if (1.2..1.6).contains(&ratio) { Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875)) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
+        // Offline, a downloaded one's cover from its file: the 16:9 of that.
+        if let Some((texture, _)) = widgets::file_cover_for(ui, track, Some(&t.url), (picture.height() * ui.ctx().pixels_per_point()) as u32) {
+            let wide = crate::model::Thumb::wide_uv_for(texture.size.x.round() as u32, texture.size.y.round() as u32);
+            egui::Image::from_texture(texture).uv(wide).corner_radius(radius).paint_at(ui, picture);
+            return;
+        }
         widgets::paint_remote(ui, &t.url, picture, radius, uv, Color32::WHITE);
         if let Some(big) = crate::model::ytimg_max(&t.url) {
             widgets::paint_when_ready(ui, &big, picture, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));

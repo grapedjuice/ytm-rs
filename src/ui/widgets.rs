@@ -961,6 +961,112 @@ pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: 
     cover_px_shown(ui, rect, thumbs, radius, zoom, px, false);
 }
 
+/// [`paint_cover`] for a song: a downloaded one whose cover can't be fetched, as offline,
+/// shows the one in its file.
+pub fn paint_song_cover(ui: &Ui, rect: Rect, t: &Track, radius: f32) {
+    let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;
+    paint_song_cover_px(ui, rect, t, radius, px);
+}
+
+/// [`paint_song_cover`] fetching the image at `px` (see [`paint_cover_px`]).
+pub fn paint_song_cover_px(ui: &Ui, rect: Rect, t: &Track, radius: f32, px: u32) {
+    paint_song_cover_zoomed(ui, rect, t, radius, 1.0, px);
+}
+
+/// [`paint_song_cover_px`] showing the middle of the cover, `zoom` times its size.
+fn paint_song_cover_zoomed(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    match file_cover(ui, t, px) {
+        Some((texture, uv)) => paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE),
+        None => paint_cover_px(ui, rect, &t.thumbs, radius, zoom, px),
+    }
+}
+
+/// How a cover's own picture is doing, at the size it's drawn.
+#[derive(Clone, Copy)]
+enum CoverLoad {
+    Ready,
+    Pending,
+    Failed,
+}
+
+/// Whether a cover drawn from `url`, now at `load`, can't be had; `failed` is the sizes of
+/// that cover that failed to load and haven't since, kept up here (true when it changed).
+/// A size still loading counts when any size has failed, so the cover doesn't blank while
+/// a failed download is tried again or when it's first drawn at another size; none has
+/// when everything loads, so a first load is never replaced. A failed size that loads
+/// after all means they can be fetched again and clears the lot; one that never failed
+/// (kept from before) clears nothing, so two sizes on screen can't undo each other.
+fn cover_failed(failed: &mut Vec<egui::Id>, url: egui::Id, load: CoverLoad) -> (bool, bool) {
+    match load {
+        CoverLoad::Ready if failed.contains(&url) => {
+            failed.clear();
+            (false, true)
+        }
+        CoverLoad::Ready => (false, false),
+        CoverLoad::Pending => (!failed.is_empty(), false),
+        CoverLoad::Failed if failed.contains(&url) => (true, false),
+        CoverLoad::Failed => {
+            failed.push(url);
+            (true, true)
+        }
+    }
+}
+
+/// The cover in a downloaded song's file and the square of it to show, when the song's
+/// own cover at `px` can't be had (see [`cover_failed`]). `None` for a song that isn't
+/// downloaded, and until the file's cover is read.
+fn file_cover(ui: &Ui, t: &Track, px: u32) -> Option<(egui::load::SizedTexture, Rect)> {
+    let px = fetch_px(px);
+    let url = pick_thumb(&t.thumbs, px.min(544)).map(|thumb| steady_url(ui.ctx(), &thumb.url, px));
+    file_cover_for(ui, t, url.as_deref(), px)
+}
+
+/// [`file_cover`] where the song's own cover is drawn from `url`, `px` across: for the
+/// covers that pick theirs another way. `None` for a song that has none to fetch.
+pub fn file_cover_for(ui: &Ui, t: &Track, url: Option<&str>, px: u32) -> Option<(egui::load::SizedTexture, Rect)> {
+    let ctx = ui.ctx();
+    let failed = match url {
+        Some(url) => {
+            let load = match egui::Image::new(url).load_for_size(ctx, Vec2::splat(px as f32)) {
+                Ok(egui::load::TexturePoll::Ready { .. }) => CoverLoad::Ready,
+                Ok(egui::load::TexturePoll::Pending { .. }) => CoverLoad::Pending,
+                Err(_) => CoverLoad::Failed,
+            };
+            // By song, not by URL: every size of its cover, however it was picked.
+            let id = egui::Id::unique(("cover-failed", &t.id));
+            let mut sizes = ctx.data(|d| d.get_temp::<Vec<egui::Id>>(id)).unwrap_or_default();
+            let (failed, changed) = cover_failed(&mut sizes, egui::Id::unique(url), load);
+            // Written only when it changes, not every frame the cover is drawn.
+            if changed && sizes.is_empty() {
+                ctx.data_mut(|d| d.remove::<Vec<egui::Id>>(id));
+            } else if changed {
+                ctx.data_mut(|d| d.insert_temp(id, sizes));
+            }
+            failed
+        }
+        None => true,
+    };
+    if !failed || !crate::downloads::is_listed(t) {
+        return None;
+    }
+    // By its height alone, so a wide picture's middle square is still `px` across. One
+    // fixed size: every new size of it is scaled down again from the file's.
+    let size = vec2(f32::INFINITY, fetch_px(px) as f32 / ctx.pixels_per_point());
+    match egui::Image::new(format!("{}{}", crate::images::FILE_COVER, t.id)).load_for_size(ctx, size) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => Some((texture, file_cover_uv(texture.size))),
+        _ => None,
+    }
+}
+
+/// The centered square of a file's cover `size` pixels, which may be a video's wide or
+/// letterboxed thumbnail: cropped like a fetched one, never stretched.
+fn file_cover_uv(size: Vec2) -> Rect {
+    Thumb { url: String::new(), width: size.x.round() as u32, height: size.y.round() as u32 }.square_uv()
+}
+
 /// Whether a cover drawn `px` across needs YouTube's 720 thumbnail rather than `t`. A
 /// video's thumbnail is listed at most 480 tall, a square of 480 from it; a wide card
 /// shows its whole width, so there only the width counts (a 400×225 one does at 360).
@@ -1015,11 +1121,15 @@ pub fn paint_when_ready(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect) {
     }
 }
 
-/// [`paint_cover_px`] with its own corners.
-pub fn paint_cover_corners(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: CornerRadius, px: u32) {
+/// [`paint_song_cover_px`] with its own corners.
+pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRadius, px: u32) {
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
-    let Some(t) = pick_thumb(thumbs, px.min(544)) else { return };
+    if let Some((texture, uv)) = file_cover(ui, song, px) {
+        egui::Image::from_texture(texture).uv(uv).corner_radius(corners).paint_at(ui, rect);
+        return;
+    }
+    let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
     let url = steady_url(ui.ctx(), &t.url, px);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
         egui::Image::from_texture(texture).uv(t.square_uv()).corner_radius(corners).paint_at(ui, rect);
@@ -1028,15 +1138,32 @@ pub fn paint_cover_corners(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: Corne
 
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
 pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
+    cover_fill(ui, rect, thumbs, None, tint);
+}
+
+/// [`paint_cover_fill`] for a song: the cover in its file when its own can't be fetched,
+/// like [`paint_song_cover`].
+pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) {
+    cover_fill(ui, rect, &t.thumbs, Some(t), tint);
+}
+
+fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
-    let Some(t) = pick_thumb(thumbs, px) else { return };
-    let uv = t.square_uv();
-    // Crop the square to the rect's aspect ratio, keeping the centre.
-    let aspect = rect.width() / rect.height().max(1.0);
+    let thumb = pick_thumb(thumbs, px);
+    let url = thumb.map(|t| steady_url(ui.ctx(), &t.url, px));
+    if let Some((texture, uv)) = song.and_then(|song| file_cover_for(ui, song, url.as_deref(), px)) {
+        egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).tint(tint).paint_at(ui, rect);
+    } else if let (Some(t), Some(url)) = (thumb, url) {
+        paint_remote(ui, &url, rect, 0.0, fill_uv(t.square_uv(), rect.size()), tint);
+    }
+}
+
+/// The middle of a cover's square `uv` that fills a rect of `size`, whatever its shape.
+fn fill_uv(uv: Rect, size: Vec2) -> Rect {
+    let aspect = size.x / size.y.max(1.0);
     let size = if aspect >= 1.0 { vec2(uv.width(), uv.height() / aspect) } else { vec2(uv.width() * aspect, uv.height()) };
-    let url = steady_url(ui.ctx(), &t.url, px);
-    paint_remote(ui, &url, rect, 0.0, Rect::from_center_size(uv.center(), size), tint);
+    Rect::from_center_size(uv.center(), size)
 }
 
 /// Start loading a cover at `px` without drawing it, so it's ready when it appears.
@@ -1048,15 +1175,20 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
 }
 
 /// The cover as a disc rotated by `angle` (radians): a textured triangle fan, since
-/// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]).
-pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, tint: Color32, px: u32) {
+/// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]);
+/// the song's cover, or the one in its file like [`paint_song_cover`].
+pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint: Color32, px: u32) {
     ui.painter().circle_filled(center, r, theme::glass_panel(0.07));
     let px = fetch_px(px);
-    let Some(t) = pick_thumb(thumbs, px.min(544)) else { return };
-    let url = steady_url(ui.ctx(), &t.url, px);
-    // While it loads, the loader wakes the UI once it's ready.
-    let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return };
-    let uv = t.square_uv();
+    let (texture, uv) = if let Some(file) = file_cover(ui, song, px) {
+        file
+    } else {
+        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
+        let url = steady_url(ui.ctx(), &t.url, px);
+        // While it loads, the loader wakes the UI once it's ready.
+        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return };
+        (texture, t.square_uv())
+    };
     let (uc, uh) = (uv.center(), uv.width() / 2.0);
     let mut mesh = egui::Mesh::with_texture(texture.id);
     mesh.vertices.push(egui::epaint::Vertex { pos: center, uv: uc, color: tint });
@@ -2291,10 +2423,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     } else {
         let img = Rect::from_min_size(pos2(x, cy - rl.thumb_px / 2.0), Vec2::splat(rl.thumb_px));
         let tr = rl.thumb_radius.unwrap_or_else(theme::thumb_radius);
-        // A downloaded song whose cover can't be fetched, as offline, shows the one in its file.
-        if !cover_shown(ui, img, &t.thumbs, tr, 1.0 + rl.image_zoom * h) && crate::downloads::is_listed(t) {
-            paint_remote(ui, &format!("{}{}", crate::images::FILE_COVER, t.id), img, tr, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-        }
+        paint_song_cover_zoomed(ui, img, t, tr, 1.0 + rl.image_zoom * h, (img.width() * ui.ctx().pixels_per_point()) as u32);
         if dimmed {
             ui.painter().rect_filled(img, tr, theme::panel(1.0 - opacity));
         }
@@ -3080,12 +3209,7 @@ fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32,
                 ctx.request_repaint();
             }
             let uv = uv_for(texture.size);
-            let tint = tint.gamma_multiply(theme::ease_out(a));
-            if crate::preset::active().app.squircle && radius >= 6.0 {
-                paint_squircle_image(ui.painter(), texture.id, rect, radius, uv, tint);
-            } else {
-                egui::Image::from_texture(texture).uv(uv).corner_radius(CornerRadius::same(radius as u8)).tint(tint).paint_at(ui, rect);
-            }
+            paint_texture(ui, texture, rect, radius, uv, tint.gamma_multiply(theme::ease_out(a)));
         }
         Ok(egui::load::TexturePoll::Pending { .. }) => {
             ctx.data_mut(|d| d.insert_temp::<Option<f64>>(id, None));
@@ -3096,6 +3220,15 @@ fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32,
         Err(_) => return false,
     }
     true
+}
+
+/// A loaded picture into `rect`, its corners rounded the way the theme rounds them.
+fn paint_texture(ui: &Ui, texture: egui::load::SizedTexture, rect: Rect, radius: f32, uv: Rect, tint: Color32) {
+    if crate::preset::active().app.squircle && radius >= 6.0 {
+        paint_squircle_image(ui.painter(), texture.id, rect, radius, uv, tint);
+    } else {
+        egui::Image::from_texture(texture).uv(uv).corner_radius(CornerRadius::same(radius as u8)).tint(tint).paint_at(ui, rect);
+    }
 }
 
 /// A picture in a squircle: a fan with a soft edge.
@@ -3201,6 +3334,66 @@ mod wide_cover_tests {
         assert!(!wants_bigger(px, &t, true));
         assert!(wants_bigger(px, &t, false));
         assert!(wants_bigger(fetch_px(640), &t, true));
+    }
+}
+
+#[cfg(test)]
+mod file_cover_tests {
+    use super::{cover_failed, file_cover_uv, fill_uv, CoverLoad};
+
+    /// A cover that can't be fetched stays so through each retry and at a size it's first
+    /// drawn at, and a first load with nothing failed never counts as one.
+    #[test]
+    fn file_cover_stands_in_through_retries_and_new_sizes() {
+        let (small, big, kept) = (egui::Id::unique("small"), egui::Id::unique("big"), egui::Id::unique("kept"));
+        let mut failed = Vec::new();
+        assert_eq!(cover_failed(&mut failed, small, CoverLoad::Pending), (false, false));
+        assert_eq!(cover_failed(&mut failed, small, CoverLoad::Ready), (false, false));
+        assert_eq!(cover_failed(&mut failed, small, CoverLoad::Failed), (true, true));
+        // The same again changes nothing, so nothing is written.
+        assert_eq!(cover_failed(&mut failed, small, CoverLoad::Failed), (true, false));
+        assert_eq!(cover_failed(&mut failed, small, CoverLoad::Pending), (true, false));
+        assert_eq!(cover_failed(&mut failed, big, CoverLoad::Pending), (true, false));
+        assert_eq!(cover_failed(&mut failed, big, CoverLoad::Failed), (true, true));
+        // A size kept from before is shown as it is, and doesn't make the others load.
+        assert_eq!(cover_failed(&mut failed, kept, CoverLoad::Ready), (false, false));
+        assert_eq!(cover_failed(&mut failed, big, CoverLoad::Pending), (true, false));
+        // One that failed and loads after all: every size is fetched afresh.
+        assert_eq!(cover_failed(&mut failed, big, CoverLoad::Ready), (false, true));
+        assert!(failed.is_empty());
+        assert_eq!(cover_failed(&mut failed, small, CoverLoad::Pending), (false, false));
+    }
+
+    /// A file's cover behind a whole window: the middle of its square, as wide or as tall
+    /// as the window is, so a wide picture's square isn't squeezed into it.
+    #[test]
+    fn file_cover_fills_a_rect_from_the_middle_of_its_square() {
+        let square = file_cover_uv(egui::vec2(1280.0, 720.0));
+        let wide = fill_uv(square, egui::vec2(1600.0, 900.0));
+        assert_eq!(wide.center(), square.center());
+        assert!((wide.width() - square.width()).abs() < 1e-6);
+        assert!((wide.height() - 9.0 / 16.0).abs() < 1e-4);
+        // On screen 16:9, as the part of the 1280×720 picture it shows is.
+        assert!((wide.width() * 1280.0 / (wide.height() * 720.0) - 16.0 / 9.0).abs() < 1e-3);
+        let tall = fill_uv(square, egui::vec2(300.0, 600.0));
+        assert!((tall.height() - 1.0).abs() < 1e-6 && (tall.width() - square.width() / 2.0).abs() < 1e-6);
+        assert_eq!(fill_uv(square, egui::vec2(500.0, 500.0)), square);
+    }
+
+    /// The part of a file's cover that's shown is a centered square of its pixels,
+    /// whatever its shape: a wide one loses its sides rather than being squeezed.
+    #[test]
+    fn file_covers_are_cropped_square_not_stretched() {
+        let square = file_cover_uv(egui::vec2(1200.0, 1200.0));
+        assert_eq!(square, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)));
+        let wide = file_cover_uv(egui::vec2(1280.0, 720.0));
+        assert!((wide.center().x - 0.5).abs() < 1e-4 && (wide.center().y - 0.5).abs() < 1e-4);
+        assert!((wide.width() * 1280.0 - wide.height() * 720.0).abs() < 0.5);
+        assert!((wide.height() - 1.0).abs() < 1e-4);
+        // A 4:3 video thumbnail: its bars go too, and what's left is square.
+        let boxed = file_cover_uv(egui::vec2(480.0, 360.0));
+        assert!((boxed.width() * 480.0 - boxed.height() * 360.0).abs() < 0.5);
+        assert!((boxed.min.y - 0.125).abs() < 1e-4);
     }
 }
 

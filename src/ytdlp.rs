@@ -348,12 +348,19 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
 /// The one `--extractor-args` value: builds older than 2026.11.23 default to a player
 /// script they can't solve, so they're asked for the `tv` one. Newer builds choose a
 /// solvable one themselves (2026.12.06 picks `tv` or `tcl` by the player), and forcing
-/// `tv` fails a signed-in song there (`KeyError('tv')`); they get an empty variant, which
-/// means their default, even if a yt-dlp config file asks for another. Kept in a single
-/// value, as that's what yt-dlp merges.
+/// `tv` fails a signed-in song there (`KeyError('tv')`); they're asked for their default,
+/// even if a yt-dlp config file asks for another. Up to 2026.12.06 an empty variant
+/// means that. From 2026.12.12 an empty one is an invalid name that leaves the player
+/// unsolved, and the word is `default`, which older builds don't know. A build whose
+/// version can't be read is taken for a current one. Kept in a single value, as that's
+/// what yt-dlp merges.
 fn extractor_args(format: Format, version: Option<&str>) -> String {
     // Versions are dates (`2026.11.23`, nightlies add a time), so they sort as text.
-    let variant = if version.is_some_and(|v| v < "2026.11.23") { "tv" } else { "" };
+    let variant = match version {
+        Some(v) if v < "2026.11.23" => "tv",
+        Some(v) if v < "2026.12.12" => "",
+        _ => "default",
+    };
     match format {
         Format::File | Format::Opus => format!("youtube:player_js_variant={variant}"),
         Format::SafariHls => format!("youtube:player_client=web_safari;player_js_variant={variant}"),
@@ -524,12 +531,14 @@ fn error(stderr: &str) -> &str {
 /// What yt-dlp warns about a song not playing, in its words. A warning is logged as the
 /// one of these it has, never as itself: any of them can quote a secret from its config
 /// or the cookie file (a skipped cookie line, a po_token, a .netrc password).
-const TOLD: [&str; 11] = [
+const TOLD: [&str; 13] = [
     "The provided YouTube account cookies are no longer valid",
     "Login with password is not supported",
     "No supported JavaScript runtime could be found",
     "n challenge solving failed",
     "Signature solving failed",
+    "Invalid player JS variant",
+    "Unknown STS suffix",
     "require a GVS PO Token which was not provided",
     "Unable to fetch GVS PO Token",
     "but missing Data Sync ID for account",
@@ -580,14 +589,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_older_builds_are_asked_for_the_tv_player_script() {
+    fn each_build_is_asked_for_a_player_script_in_its_own_words() {
         for old in [Some("2026.11.22"), Some("2025.10.22.234019")] {
             assert_eq!(extractor_args(Format::File, old), "youtube:player_js_variant=tv");
             assert_eq!(extractor_args(Format::SafariHls, old), "youtube:player_client=web_safari;player_js_variant=tv");
         }
-        for new in [Some("2026.11.23"), Some("2026.12.06"), Some("2026.12.06.233000"), None] {
-            assert_eq!(extractor_args(Format::File, new), "youtube:player_js_variant=");
-            assert_eq!(extractor_args(Format::SafariHls, new), "youtube:player_client=web_safari;player_js_variant=");
+        for empty in [Some("2026.11.23"), Some("2026.12.06"), Some("2026.12.06.233000"), Some("2026.12.11.233000")] {
+            assert_eq!(extractor_args(Format::File, empty), "youtube:player_js_variant=");
+            assert_eq!(extractor_args(Format::SafariHls, empty), "youtube:player_client=web_safari;player_js_variant=");
+        }
+        for new in [Some("2026.12.12"), Some("2026.12.12.090000"), Some("2026.12.20"), None] {
+            assert_eq!(extractor_args(Format::File, new), "youtube:player_js_variant=default");
+            assert_eq!(extractor_args(Format::SafariHls, new), "youtube:player_client=web_safari;player_js_variant=default");
         }
     }
 

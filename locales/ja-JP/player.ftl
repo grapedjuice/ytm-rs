@@ -5,56 +5,63 @@
 player-time-show-left = { $time }。残り時間を表示
 player-time-show-length = { $time }。曲の長さを表示
 # For screen readers, a song marked E: { $title } is its title.
-player-song-explicit = { $title }、露骨な表現
+player-song-explicit = { $title }、露骨な表現を含む曲
 
 # From the interface-wide catalog (#228).
 player-full-screen = 全画面表示
 player-exit-full-screen = 全画面表示を終了
-player-pip = ピクチャー イン ピクチャー
+player-pip = ピクチャーインピクチャー
 player-with-shortcut = { $action }（{ $key }）
 player-fit-video = 画面内に収める
 player-fill-video = 画面いっぱいに表示
 player-comments = コメント
-player-related = 関連
+# YouTube's graph of the parts of a song people play again, shown over the progress line.
+player-most-replayed = 最も繰り返し再生された部分
+# The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
+player-most-replayed-at = 最も繰り返し再生された部分 · { $time }
+player-related = 関連コンテンツ
 player-loading-related = 関連コンテンツを読み込み中…
 player-no-related = この曲に関連するコンテンツはありません
-player-related-load-failed = 関連する音楽を読み込めませんでした
+player-related-load-failed = 関連コンテンツを読み込めませんでした
 player-no-lyrics = この曲の歌詞はありません
-player-video-lyrics = 歌詞は曲の音源と同期します。「曲」に切り替えてください。
+player-video-lyrics = 歌詞は音源に合わせて同期されています。「曲」に切り替えてください。
 player-loading-lyrics = 歌詞を読み込み中…
 player-resume-autoscroll = 自動スクロールを再開
 player-lyrics-unsynced = この歌詞は同期されていません
 # A lyric line's right-click menu, and the notices after.
-player-copy-lyric-line = 行をコピー
+player-copy-lyric-line = この行をコピー
 player-copy-lyrics = 歌詞をコピー
-player-lyric-line-copied = 行をコピーしました
+player-lyric-line-copied = 歌詞の行をコピーしました
 player-lyrics-copied = 歌詞をコピーしました
 player-sync-syllable = 音節同期
 player-sync-word = 単語同期
 player-sync-line = 行同期
 player-sync-none = 同期なし
 player-lyrics-source = 歌詞の配信元
-player-only-lyrics-source = 歌詞の配信元 · 1 件のみ
+player-only-lyrics-source = 歌詞の配信元 · 1 件のみ見つかりました
 player-lyrics-source-name = 歌詞の配信元：{ $name }
-player-lyrics-original-retimed = 原曲からタイミング調整済み
+player-lyrics-original-retimed = 原曲に合わせて同期調整済み
 player-lyrics-from-unison = Unison の歌詞
-player-lyrics-submitted-by = { $name } が提出
+player-lyrics-submitted-by = 提供：{ $name }
 # Under the lyrics, who wrote the song.
-player-lyrics-written-by = 作詞: { $name }
+player-lyrics-written-by = 作詞：{ $name }
 # { $names } is all but the last of them, between commas.
-player-lyrics-written-by-several = 作詞: { $names }・{ $last }
+player-lyrics-written-by-several = 作詞：{ $names }、{ $last }
 player-timing = タイミング
 player-lyrics-later = 歌詞を遅らせる（+0.1 秒）
 player-lyrics-earlier = 歌詞を早める（−0.1 秒）
-player-timing-reset = この曲の歌詞のタイミングです。ダブルクリックでリセットします。
+player-timing-reset = この曲の歌詞の同期タイミングです。ダブルクリックでリセットできます。
 player-translation-language = 翻訳 · { $language }
-player-nothing-playing = 再生していません
-player-full-window = 元のウィンドウ
-player-more = もっと表示
-player-less = 表示を減らす
+player-nothing-playing = 再生中の曲はありません
+player-full-window = 通常ウィンドウ
+player-more = もっと見る
+player-less = 折りたたむ
 player-volume-level = 音量 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
-player-pitch-semitones = { $pitch } 半音
+player-pitch-semitones =
+    { $count ->
+       *[other] { $pitch } 半音
+    }
 player-reverb-amount = リバーブ { $percent }%
 player-playing-playlist = プレイリストから再生中
 player-playing-album = アルバムから再生中
@@ -79,4 +86,34 @@ player-go-to-artist = アーティストへ移動
 player-sleep-timer = スリープタイマー
 player-sleep-off = オフ
 player-sleep-minutes = { $minutes } 分
-player-sleep-song-end = 曲の終わり
+player-sleep-song-end = 曲の終了時
+player-search-lyrics = 歌詞を検索…
+player-reset-lyrics = 歌詞の自動取得に戻す
+
+# Sing: turns the singer down so you can sing along
+sing = Sing
+sing-tip = ボーカルの音量を下げて、曲に合わせて歌う
+sing-unavailable = ポッドキャスト、ライブ配信、再生時間が不明な曲では Sing を利用できません
+sing-intro = Sing は、どんな曲でもボーカルの音量を下げて一緒に歌える機能です。
+sing-download = 初回のみ { $size } のダウンロードが必要です。
+sing-local = 処理はこのパソコン上で行われ、データは外部に送信されません。
+sing-off-idle = オフの間は処理を行いません。
+sing-install = ダウンロード
+sing-downloading = ダウンロード中：{ $done } / { $total }
+sing-cancel = キャンセル
+sing-install-failed = ダウンロードに失敗しました：{ $error }
+sing-damaged = Sing の一部のファイルが破損しています。再ダウンロードして修復してください。
+sing-turn-on = オンにする
+sing-turn-off = オフにする
+sing-reset = リセット
+sing-vocals = ボーカル
+sing-preparing = ボーカルを分離中…
+sing-full = ボーカル音量は元のまま（処理なし）
+sing-failed = Sing が停止しました：{ $error }
+sing-out-of-step = 分離したボーカルのタイミングが曲と合わなかったため、元の音源を再生します。
+sing-jam = この効果は自分にのみ適用され、一緒に聴いている他の参加者には影響しません。
+sing-model = 除去するボーカル
+sing-model-all = すべてのボーカル
+sing-model-lead = メインボーカルのみ
+sing-model-all-desc = コーラスを含むすべての歌声を除去します。
+sing-model-lead-desc = コーラスやハモリを残します。重ね録りされたメインボーカルが残る場合があります。

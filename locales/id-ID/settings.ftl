@@ -508,7 +508,6 @@ settings-dns-desc-macos = Cari alamat server lewat HTTPS sebagai pengganti DNS s
 settings-dns-system = Pakai DNS sistem
 settings-dns-cloudflare = Cloudflare (1.1.1.1)
 settings-dns-google = Google (8.8.8.8)
-settings-dns-quad9 = Quad9 (9.9.9.9)
 settings-dns-address = URL DNS-over-HTTPS
 settings-dns-custom-note = Alamat server DNS-over-HTTPS RFC 8484 apa saja (https://).
 # Under the DNS URL, when it isn't a valid DoH address.

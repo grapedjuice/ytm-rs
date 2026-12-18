@@ -62,21 +62,12 @@ const GOOGLE_BOOTSTRAP: &[IpAddr] = &[
     IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8844)),
 ];
 
-const QUAD9_URL: &str = "https://dns.quad9.net/dns-query";
-const QUAD9_BOOTSTRAP: &[IpAddr] = &[
-    IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9)),
-    IpAddr::V4(Ipv4Addr::new(149, 112, 112, 112)),
-    IpAddr::V6(Ipv6Addr::new(0x2620, 0x00fe, 0, 0, 0, 0, 0, 0x00fe)),
-    IpAddr::V6(Ipv6Addr::new(0x2620, 0x00fe, 0, 0, 0, 0, 0, 0x0009)),
-];
-
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum Setting {
     #[default]
     System,
     Cloudflare,
     Google,
-    Quad9,
     Custom(String),
 }
 
@@ -86,18 +77,16 @@ impl Setting {
             Setting::System => crate::tr!("settings-dns-system"),
             Setting::Cloudflare => crate::tr!("settings-dns-cloudflare"),
             Setting::Google => crate::tr!("settings-dns-google"),
-            Setting::Quad9 => crate::tr!("settings-dns-quad9"),
             Setting::Custom(_) => crate::tr!("settings-custom"),
         }
     }
 
     /// All choices shown in Settings › Network › DNS.
-    pub fn choices() -> [Setting; 5] {
+    pub fn choices() -> [Setting; 4] {
         [
             Setting::System,
             Setting::Cloudflare,
             Setting::Google,
-            Setting::Quad9,
             Setting::Custom(String::new()),
         ]
     }
@@ -113,10 +102,6 @@ impl Setting {
             Setting::Google => Some(Endpoint {
                 url: url::Url::parse(GOOGLE_URL).expect("valid preset DoH URL"),
                 bootstrap: GOOGLE_BOOTSTRAP,
-            }),
-            Setting::Quad9 => Some(Endpoint {
-                url: url::Url::parse(QUAD9_URL).expect("valid preset DoH URL"),
-                bootstrap: QUAD9_BOOTSTRAP,
             }),
             Setting::Custom(u) => parse(u).ok().map(|url| Endpoint { url, bootstrap: &[] }),
         }
@@ -197,7 +182,6 @@ pub fn load(data_dir: &Path) -> Setting {
     match lines.next().unwrap_or_default().trim() {
         "cloudflare" => Setting::Cloudflare,
         "google" => Setting::Google,
-        "quad9" => Setting::Quad9,
         "custom" => {
             // Custom DoH URLs can carry account tokens in the path, so they live in the
             // OS credential store (with a read fallback for any plain line saved earlier).
@@ -219,7 +203,6 @@ pub fn save(data_dir: &Path, s: &Setting) -> anyhow::Result<()> {
         Setting::System => "system",
         Setting::Cloudflare => "cloudflare",
         Setting::Google => "google",
-        Setting::Quad9 => "quad9",
         Setting::Custom(u) => {
             let u = u.trim();
             parse(u)?;
@@ -227,10 +210,10 @@ pub fn save(data_dir: &Path, s: &Setting) -> anyhow::Result<()> {
             "custom"
         }
     };
+    std::fs::write(data_dir.join("dns"), mode)?;
     if !matches!(s, Setting::Custom(_)) {
         crate::vault::delete(VAULT, data_dir);
     }
-    std::fs::write(data_dir.join("dns"), mode)?;
     Ok(())
 }
 
@@ -730,7 +713,6 @@ mod tests {
         for s in [
             Setting::Cloudflare,
             Setting::Google,
-            Setting::Quad9,
             Setting::Custom("https://dns.nextdns.io/secret-token".into()),
             Setting::System,
         ] {

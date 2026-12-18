@@ -607,7 +607,6 @@ settings-dns-desc-macos = Look up server addresses over HTTPS instead of the sys
 settings-dns-system = Use system DNS
 settings-dns-cloudflare = Cloudflare (1.1.1.1)
 settings-dns-google = Google (8.8.8.8)
-settings-dns-quad9 = Quad9 (9.9.9.9)
 settings-dns-address = DNS-over-HTTPS URL
 settings-dns-custom-note = Any RFC 8484 DNS-over-HTTPS server address (https://).
 # Under the DNS URL, when it isn't a valid DoH address.

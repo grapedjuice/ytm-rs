@@ -56,7 +56,10 @@ const AGAIN: Duration = Duration::from_secs(2);
 const TRIES: usize = 3;
 /// How long adding a source waits for its manifest.
 const ADDING: Duration = Duration::from_secs(10);
-const CONNECT: Duration = Duration::from_secs(4);
+/// How long connecting may take. In tests longer than `REQUEST`: paused time jumps to the
+/// next limit while a connection is still being made, and a source that hangs would be
+/// taken for one that can't be reached.
+const CONNECT: Duration = Duration::from_secs(if cfg!(test) { 7 } else { 4 });
 /// A source that couldn't be reached, or was too slow for two songs running, isn't asked
 /// again for this long.
 const COOL_OFF: Duration = Duration::from_secs(60);

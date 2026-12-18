@@ -1,4 +1,4 @@
-/* ytm-rs site. No framework, no build step. */
+/* Aeri site. No framework, no build step. */
 (() => {
   "use strict";
 

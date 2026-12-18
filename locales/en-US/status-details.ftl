@@ -49,6 +49,7 @@ status-download-fail-count = { $count } couldn't be downloaded ({ $details })
 status-play-premium = “{ $title }” needs YouTube Music Premium
 status-play-sign-in = Sign in to play “{ $title }”
 status-age-restricted = it's age-restricted
+status-upload-premium = uploaded songs need YouTube Music Premium in this app for now
 status-songs = { $count ->
     [one] { $count } song
    *[other] { $count } songs

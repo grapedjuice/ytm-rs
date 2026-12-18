@@ -3480,6 +3480,13 @@ pub fn uploaded(id: &str) -> bool {
     upload_kind(id).is_some()
 }
 
+/// One of the account's uploaded songs: its artist or album link opens an uploads page,
+/// or the uploads last listed have it. A song's video ID alone doesn't tell.
+pub fn is_upload(t: &Track) -> bool {
+    let ids = || t.artists.iter().filter_map(|a| a.id.as_deref()).chain(t.album.as_ref().and_then(|a| a.id.as_deref()));
+    ids().any(uploaded) || upload_entity(&t.id).is_some()
+}
+
 /// An uploaded song's artist or album run, read as the artist or album it names.
 fn upload_page(run: &Value) -> Option<&'static str> {
     upload_kind(run["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?)
@@ -4210,6 +4217,21 @@ mod tests {
         assert_eq!(upload_entity("delete_test").as_deref(), Some("t_po_CL-T5LKR7Zrq4QEQ2fetwwY"));
         // Without one, nothing to delete it by.
         assert_eq!(upload_entity("not_uploaded"), None);
+    }
+
+    #[test]
+    fn an_upload_is_told_by_its_links_or_the_uploads_list() {
+        let t = list_item(&row(UPLOAD_ROW)).unwrap();
+        assert!(is_upload(&t));
+        // Its album's link alone, as one saved with only that has it.
+        assert!(is_upload(&Track { artists: vec![Link { name: "Coldplay".into(), id: None }], ..t.clone() }));
+        // Listed in Library › Uploads, though no link says so.
+        UPLOAD_ENTITIES.lock().unwrap().insert("listed_upload".into(), "t_po_X".into());
+        assert!(is_upload(&Track { id: "listed_upload".into(), ..Default::default() }));
+        // A song like any other, gone or not: its links lead to YouTube Music's own pages.
+        let song = Track { id: "not_an_upload".into(), artists: vec![Link { name: "Coldplay".into(), id: Some("UCDPM_n1atn2ijUwHd0NNRQw".into()) }], album: Some(Link { name: "Ghost Stories".into(), id: Some("MPREb_54uxDZG0XOp".into()) }), ..Default::default() };
+        assert!(!is_upload(&song));
+        assert!(!is_upload(&Track { id: "bare".into(), ..Default::default() }));
     }
 
     // An uploaded album's page as ytmusicapi reads one (not checked against a live answer):

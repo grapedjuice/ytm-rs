@@ -3405,9 +3405,12 @@ impl Backend {
             Found::Saved(shared) | Found::Own(shared) => return shared,
             Found::Url(source, s) => (source, s),
         };
-        match &s.starts {
-            Some(starts) => log::info!("stream {video_id}: {} HLS segments from {source:?}", starts.len()),
-            None => log::info!("stream {video_id}: {} bytes {} from {source:?}", s.size, s.kind()),
+        match &s.media {
+            stream::Media::LiveHls(live) => log::info!("stream {video_id}: live HLS ({} initial segments) from {source:?}", live.initial_segments.len()),
+            _ => match &s.starts {
+                Some(starts) => log::info!("stream {video_id}: {} HLS segments from {source:?}", starts.len()),
+                None => log::info!("stream {video_id}: {} bytes {} from {source:?}", s.size, s.kind()),
+            },
         }
         let shared = s.buffer(prefetch);
         if source == Source::YtDlpAfterBotCheck {
@@ -3533,7 +3536,7 @@ impl Backend {
             log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
             let opus_only = format == crate::downloads::FileFormat::Opus && crate::downloads::opus_only();
             anyhow::ensure!(s.opus || !opus_only, "this song has no Opus stream, and downloads are set to skip it");
-            anyhow::ensure!(s.starts.is_none(), "downloads need the file stream");
+            anyhow::ensure!(s.starts.is_none() && !matches!(s.media, stream::Media::LiveHls { .. }), "downloads need the file stream");
             // Saved as a tagged .m4a, .opus or .mp3, which a feed's MP3 isn't.
             anyhow::ensure!(!matches!(s.media, stream::Media::Feed(_)), "episodes of podcasts added by RSS can't be downloaded");
             let shared = s.buffer(false);
@@ -3897,7 +3900,15 @@ impl Backend {
                     }
                 }
             }
-            Err(e) => Err(e),
+            Err(e) => {
+                if !best && !self.visionos_hls.load(Ordering::Relaxed) && !self.refused(video_id, Source::VisionOsHls) {
+                    match self.resolve_from(Source::VisionOsHls, video_id, Want::Aac, cancel).await {
+                        Ok(s) => return Ok((Source::VisionOsHls, s)),
+                        Err(hls_err) => log::debug!("{video_id}: HLS fallback failed ({hls_err:#})"),
+                    }
+                }
+                Err(e)
+            }
         }
     }
 
@@ -3988,10 +3999,29 @@ impl Backend {
             }
             Source::VisionOsHls => {
                 let s = self.visionos_hls(video_id).await?;
-                let (starts, urls) = s.segments.into_iter().unzip();
+                let (starts, urls): (Vec<_>, Vec<_>) = s.segments.into_iter().unzip();
                 // AAC-LC, the same audio as 140; the segments' bitrate isn't given.
                 let info = StreamInfo::new(Codec::Aac, Some(234), None, Origin::Stream);
-                ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false, info }
+                if let Some(live) = s.live {
+                    ResolvedStream {
+                        media: stream::Media::LiveHls(Box::new(stream::LiveHls {
+                            media_url: live.media_url,
+                            media_sequence: live.media_sequence,
+                            target_duration_s: live.target_duration_s,
+                            initial_segments: urls,
+                            transport_stream: live.transport_stream,
+                        })),
+                        starts: None,
+                        size: 0,
+                        duration_ms: 0,
+                        user_agent: innertube::UA.to_owned(),
+                        loudness_db: s.loudness_db,
+                        opus: false,
+                        info,
+                    }
+                } else {
+                    ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false, info }
+                }
             }
             Source::WebMusic => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("signed out"))?;
@@ -4999,6 +5029,7 @@ impl ResolvedStream {
     /// A buffer laid out for this stream. `head_only`: a prefetch's.
     fn buffer(&self, head_only: bool) -> Arc<Shared> {
         let shared = match (&self.starts, &self.media) {
+            (_, stream::Media::LiveHls { .. }) => Shared::live(self.loudness_db),
             (Some(starts), _) => Shared::segmented(starts.clone(), self.duration_ms, self.loudness_db, head_only),
             (None, stream::Media::Feed(_)) => Shared::feed(self.size, self.duration_ms, head_only),
             (None, _) => Shared::new(self.size, self.duration_ms, self.loudness_db, self.opus, head_only),

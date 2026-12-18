@@ -2552,7 +2552,7 @@ fn run(
                     _ => unreachable!(),
                 };
                 seek_seq += 1;
-                if current == 0 {
+                if current == 0 || shared.as_ref().is_some_and(|s| s.is_live()) {
                     continue;
                 }
                 // Silence before the seek isn't silence after it (a hidden track's start).

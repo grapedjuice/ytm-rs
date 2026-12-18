@@ -5746,6 +5746,7 @@ fn normalization_desc(app: &App) -> String {
     use crate::audio::Normalize;
     let what = match app.normalize {
         Normalize::Off => return tr!("settings-normalization-off-desc").to_owned(),
+        Normalize::Loud => tr!("settings-normalization-loud-desc"),
         Normalize::Normal => tr!("settings-normalization-normal-desc"),
         Normalize::Quiet => tr!("settings-normalization-quiet-desc"),
     };

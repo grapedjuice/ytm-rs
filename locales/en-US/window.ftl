@@ -4,6 +4,7 @@ window-update-ready = Update ready
 
 ui-off = Off
 ui-none = None
+ui-loud = Loud
 ui-normal = Normal
 ui-quiet = Quiet
 ui-crossfeed-light = Light

@@ -7,6 +7,11 @@ dialog-delete-playlist-title = प्लेलिस्ट हटाएं?
 dialog-delete-playlist = प्लेलिस्ट हटाएं
 dialog-delete-upload-title = अपलोड हटाएं?
 dialog-delete-upload = अपलोड हटाएं
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = यह स्रोत जोड़ें?
+dialog-add-source = स्रोत जोड़ें
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) को उन गानों का शीर्षक और कलाकार भेजा जाएगा जिन्हें आप चलाते हैं और जो आगे कतार में हैं, और जिन्हें आप डाउनलोड करते हैं अगर आप स्रोतों से डाउनलोड चालू करते हैं, और वह आपका IP पता देख सकता है, या प्रॉक्सी का अगर आप उसका इस्तेमाल करते हैं। ytm-rs स्रोत नहीं देता और न ही जाँचता है। केवल वे स्रोत जोड़ें जिन पर आप भरोसा करते हैं और जिनके इस्तेमाल का आपको अधिकार है।
 dialog-name = नाम
 dialog-my-playlist = मेरी प्लेलिस्ट
 dialog-search-playlists = अपनी प्लेलिस्ट खोजें
@@ -55,3 +60,31 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = फिर भी जोड़ें
 dialog-skip-duplicates = डुप्लिकेट छोड़ें
+dialog-lyrics-title = बोल खोजें
+dialog-lyrics-field-title = शीर्षक
+dialog-lyrics-hint-title = गाने का शीर्षक
+dialog-lyrics-field-artist = कलाकार
+dialog-lyrics-hint-artist = कलाकार का नाम
+dialog-lyrics-field-album = एल्बम
+dialog-lyrics-hint-album = वैकल्पिक
+dialog-lyrics-field-duration = अवधि
+dialog-lyrics-hint-duration = जैसे 3:45
+dialog-lyrics-search = खोजें
+dialog-lyrics-import = फ़ाइल आयात करें…
+dialog-lyrics-searching = खोजा जा रहा है…
+dialog-lyrics-no-results = कोई बोल नहीं मिले। शीर्षक या कलाकार बदलकर देखें, या कोई फ़ाइल आयात करें।
+dialog-lyrics-import-empty = उस फ़ाइल में इस्तेमाल लायक बोल नहीं हैं।
+dialog-lyrics-import-failed = फ़ाइल नहीं पढ़ी जा सकी: { $error }
+dialog-lyrics-import-too-large = वह फ़ाइल बोल के लिए बहुत बड़ी है ({ $limit } MB से अधिक)।
+dialog-lyrics-import-not-utf8 = वह फ़ाइल UTF-8 या UTF-16 टेक्स्ट नहीं है, इसलिए उसे बोल के रूप में नहीं पढ़ा जा सकता।
+dialog-lyrics-search-failed = बोल सेवाओं तक नहीं पहुँच सके। कनेक्शन जाँचें और फिर कोशिश करें।
+dialog-lyrics-file-filter = बोल
+lyrics-source-local-file = स्थानीय फ़ाइल
+dialog-lyrics-lines = { $count ->
+    [one] { $count } पंक्ति
+   *[other] { $count } पंक्तियाँ
+    }
+dialog-export-playlist = प्लेलिस्ट निर्यात करें
+dialog-export-csv = CSV के रूप में सहेजें…
+dialog-export-json = JSON के रूप में सहेजें…
+dialog-export-extension = इस फ़ॉर्मैट के लिए .{ $extension } फ़ाइल एक्सटेंशन इस्तेमाल करें।

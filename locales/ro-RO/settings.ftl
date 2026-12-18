@@ -147,7 +147,8 @@ settings-couldnt-play-on = Redarea pe { $name } a eșuat. Se redă pe acest comp
 settings-windows-default = Implicit în Windows
 settings-system-default = Implicit în sistem
 settings-not-connected = { $name } (neconectat)
-settings-normalization-off-desc = Piesele se redau la volumul original. Modul Normal le aduce pe toate la același nivel, iar modul Încet la un nivel comun mai scăzut.
+settings-normalization-off-desc = Piesele se redau la volumul original. Modul Normal le aduce pe toate la același nivel, modul Tare la un nivel comun mai ridicat, iar modul Încet la un nivel comun mai scăzut.
+settings-normalization-loud-desc = Piesele se redau la același nivel, mai ridicat, cu 3 dB peste Normal: volumul pieselor puternice scade mai puțin, iar al celor mai slabe crește cu până la 6 dB.
 settings-normalization-normal-desc = Piesele se redau la același nivel. Volumul pieselor puternice scade ca pe YouTube Music, iar al celor mai slabe crește cu până la 6 dB.
 settings-normalization-quiet-desc = Piesele se redau la același nivel mai scăzut. Volumul pieselor puternice scade mai mult, astfel încât rareori trebuie mărit cel al pieselor mai slabe.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.

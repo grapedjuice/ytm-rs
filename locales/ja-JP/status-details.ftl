@@ -49,6 +49,7 @@ status-download-fail-count = { $count } 件をダウンロードできません�
 status-play-premium = 「{ $title }」の再生には YouTube Music Premium が必要です
 status-play-sign-in = 「{ $title }」を再生するにはログインしてください
 status-age-restricted = 年齢制限があります
+status-upload-premium = アップロードした曲の再生には、このアプリでは当面 YouTube Music Premium が必要です
 status-songs = { $count } 曲
 status-episodes = { $count } エピソード
 # { $shown } is { $count } written short: "1.2M".

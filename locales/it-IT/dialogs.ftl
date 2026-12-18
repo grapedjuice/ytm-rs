@@ -7,6 +7,11 @@ dialog-delete-playlist-title = Eliminare la playlist?
 dialog-delete-playlist = Elimina playlist
 dialog-delete-upload-title = Eliminare il caricamento?
 dialog-delete-upload = Elimina caricamento
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Aggiungere questa fonte?
+dialog-add-source = Aggiungi fonte
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) riceverà il titolo e l’artista dei brani che riproduci e di quelli in coda, e di quelli che scarichi se attivi Scarica dalle fonti, e può vedere il tuo indirizzo IP, o quello del proxy se ne usi uno. ytm-rs non fornisce né verifica le fonti. Aggiungi solo quelle di cui ti fidi e che hai il diritto di usare.
 dialog-name = Nome
 dialog-my-playlist = La mia playlist
 dialog-search-playlists = Cerca nelle tue playlist
@@ -55,3 +60,32 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Aggiungi comunque
 dialog-skip-duplicates = Salta i duplicati
+dialog-lyrics-title = Cerca testi
+dialog-lyrics-field-title = Titolo
+dialog-lyrics-hint-title = Titolo del brano
+dialog-lyrics-field-artist = Artista
+dialog-lyrics-hint-artist = Nome dell’artista
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Facoltativo
+dialog-lyrics-field-duration = Durata
+dialog-lyrics-hint-duration = es. 3:45
+dialog-lyrics-search = Cerca
+dialog-lyrics-import = Importa file…
+dialog-lyrics-searching = Ricerca in corso…
+dialog-lyrics-no-results = Nessun testo trovato. Prova a modificare titolo o artista, oppure importa un file.
+dialog-lyrics-import-empty = Quel file non contiene testi utilizzabili.
+dialog-lyrics-import-failed = Impossibile leggere il file: { $error }
+dialog-lyrics-import-too-large = Quel file è troppo grande per i testi (oltre { $limit } MB).
+dialog-lyrics-import-not-utf8 = Quel file non è testo UTF-8 o UTF-16, quindi non si può leggere come testi.
+dialog-lyrics-search-failed = Impossibile raggiungere i servizi dei testi. Controlla la connessione e riprova.
+dialog-lyrics-file-filter = Testi
+lyrics-source-local-file = File locale
+dialog-lyrics-lines =
+    { $count ->
+        [one] { $count } riga
+       *[other] { $count } righe
+    }
+dialog-export-playlist = Esporta playlist
+dialog-export-csv = Salva come CSV…
+dialog-export-json = Salva come JSON…
+dialog-export-extension = Usa l’estensione .{ $extension } per questo formato.

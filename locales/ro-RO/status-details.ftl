@@ -49,6 +49,7 @@ status-download-fail-count = Descărcări nereușite: { $count } ({ $details })
 status-play-premium = Pentru „{ $title }” ai nevoie de YouTube Music Premium
 status-play-sign-in = Conectează-te pentru a reda „{ $title }”
 status-age-restricted = există o restricție de vârstă
+status-upload-premium = piesele încărcate au nevoie de YouTube Music Premium în această aplicație deocamdată
 status-songs = { RO_PLURAL($count) ->
     [one] { $count } piesă
     [few] { $count } piese

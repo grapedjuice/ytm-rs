@@ -7,6 +7,11 @@ dialog-delete-playlist-title = Hapus playlist?
 dialog-delete-playlist = Hapus playlist
 dialog-delete-upload-title = Hapus unggahan?
 dialog-delete-upload = Hapus unggahan
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Tambahkan sumber ini?
+dialog-add-source = Tambah sumber
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) akan menerima judul dan artis lagu yang Anda putar dan yang berikutnya, serta lagu yang Anda unduh jika Unduh dari sumber diaktifkan, dan dapat melihat alamat IP Anda, atau IP proxy jika Anda menggunakannya. ytm-rs tidak menyediakan atau memeriksa sumber. Tambahkan hanya sumber yang Anda percayai dan berhak Anda gunakan.
 dialog-name = Nama
 dialog-my-playlist = Playlist Saya
 dialog-search-playlists = Cari playlist
@@ -53,3 +58,31 @@ dialog-add-duplicates-body = { $count ->
 }
 dialog-add-anyway = Tetap tambahkan
 dialog-skip-duplicates = Lewati duplikat
+dialog-lyrics-title = Cari lirik
+dialog-lyrics-field-title = Judul
+dialog-lyrics-hint-title = Judul lagu
+dialog-lyrics-field-artist = Artis
+dialog-lyrics-hint-artist = Nama artis
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Opsional
+dialog-lyrics-field-duration = Durasi
+dialog-lyrics-hint-duration = mis. 3:45
+dialog-lyrics-search = Cari
+dialog-lyrics-import = Impor file…
+dialog-lyrics-searching = Mencari…
+dialog-lyrics-no-results = Lirik tidak ditemukan. Coba sesuaikan judul atau artis, atau impor file.
+dialog-lyrics-import-empty = File itu tidak berisi lirik yang dapat digunakan.
+dialog-lyrics-import-failed = Tidak dapat membaca file: { $error }
+dialog-lyrics-import-too-large = File itu terlalu besar untuk lirik (lebih dari { $limit } MB).
+dialog-lyrics-import-not-utf8 = File itu bukan teks UTF-8 atau UTF-16, jadi tidak dapat dibaca sebagai lirik.
+dialog-lyrics-search-failed = Tidak dapat menghubungi layanan lirik. Periksa koneksi Anda dan coba lagi.
+dialog-lyrics-file-filter = Lirik
+lyrics-source-local-file = File lokal
+dialog-lyrics-lines =
+    { $count ->
+       *[other] { $count } baris
+    }
+dialog-export-playlist = Ekspor playlist
+dialog-export-csv = Simpan sebagai CSV…
+dialog-export-json = Simpan sebagai JSON…
+dialog-export-extension = Gunakan ekstensi file .{ $extension } untuk format ini.

@@ -402,7 +402,7 @@ settings-keep-on-top-wayland-restart-desc = ウィンドウの変更は次回の
 
 settings-app-icon-note-linux = アプリメニュー、ウィンドウ、通知領域のアイコンを変えます。
 settings-app-icon-note = ウィンドウ、タスクバー、通知領域、スタートメニューのアイコンを変えます。
-settings-app-icon-note-desktop = デスクトップショートカットはすべてのユーザー向けにインストールされているため、クラシックアイコンのままになります。
+settings-app-icon-note-desktop = デスクトップショートカットはすべてのユーザー向けにインストールされているため、インストール時のアイコンのままになります
 settings-app-icon = アプリアイコン
 settings-preview = プレビュー
 settings-preview-desc = タスクバーと通知領域での表示です。

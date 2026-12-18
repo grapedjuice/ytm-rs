@@ -239,23 +239,47 @@ pub fn desktop_shortcut_stuck() -> bool {
 
 static DESKTOP_STUCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Point every shortcut to this exe at the chosen icon, in the background. The
-/// installer rewrites its shortcuts on each update, so this also runs at launch.
+/// Point every shortcut to this exe at the chosen icon, in the background.
 pub fn sync_shortcuts(id: &'static str, data_dir: &Path) {
+    spawn_sync(id, data_dir, false);
+}
+
+/// [`sync_shortcuts`] at launch: updates reinstall the shortcuts, with the icon of whoever
+/// ran the installer. Elsewhere nothing changes Classic's behind the app's back.
+pub fn sync_shortcuts_at_launch(id: &'static str, data_dir: &Path) {
+    if cfg!(windows) || id != CLASSIC {
+        spawn_sync(id, data_dir, true);
+    }
+}
+
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn spawn_sync(id: &'static str, data_dir: &Path, launch: bool) {
     let data_dir = data_dir.to_owned();
     std::thread::Builder::new()
         .name("app-icon".into())
-        .spawn(move || match shortcuts::sync(get(id), &data_dir) {
-            Ok(0) => log::debug!("app icon {id}: shortcuts already up to date"),
-            Ok(n) => log::info!("app icon {id}: updated {n} shortcut(s)"),
-            Err(e) => log::warn!("app icon {id}: couldn't update shortcuts: {e:#}"),
+        .spawn(move || {
+            #[cfg(windows)]
+            let result = shortcuts::sync(get(id), &data_dir, launch);
+            #[cfg(not(windows))]
+            let result = shortcuts::sync(get(id), &data_dir);
+            match result {
+                Ok(0) => log::debug!("app icon {id}: shortcuts already up to date"),
+                Ok(n) => log::info!("app icon {id}: updated {n} shortcut(s)"),
+                Err(e) => log::warn!("app icon {id}: couldn't update shortcuts: {e:#}"),
+            }
         })
         .ok();
 }
 
-/// Where the shortcuts' icon file lives: next to the settings, so updates keep it.
+/// The shortcuts' icon file. The installer puts the icons in `icons` beside the exe, where
+/// every user can read them, and gives the shortcuts it makes the chosen one, so an update
+/// keeps it: that one when it's there. Else (a portable copy) one next to the settings.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn icon_file(v: &Variant, data_dir: &Path) -> anyhow::Result<PathBuf> {
+fn icon_file(v: &Variant, exe: &Path, data_dir: &Path) -> anyhow::Result<PathBuf> {
+    let installed = exe.with_file_name("icons").join(format!("{}.ico", v.id));
+    if std::fs::read(&installed).ok().as_deref() == Some(v.ico) {
+        return Ok(installed);
+    }
     let dir = data_dir.join("icons");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(format!("{}.ico", v.id));
@@ -279,29 +303,41 @@ mod shortcuts {
     use super::Variant;
 
     /// How many shortcuts were changed.
-    pub fn sync(v: &Variant, data_dir: &Path) -> anyhow::Result<usize> {
+    pub fn sync(v: &Variant, data_dir: &Path, launch: bool) -> anyhow::Result<usize> {
         let exe = std::env::current_exe()?;
-        let icon = if v.id == super::CLASSIC { exe.clone() } else { super::icon_file(v, data_dir)? };
+        let icon = if v.id == super::CLASSIC { exe.clone() } else { super::icon_file(v, &exe, data_dir)? };
         // SAFETY: COM on this thread only, for the shell link objects below.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
         let public_desktop = known_folder(&FOLDERID_PublicDesktop);
-        let (mut changed, mut desktop_stuck) = (Vec::new(), false);
-        for lnk in shortcut_files() {
-            match update(&lnk, &exe, &icon) {
-                Ok(Update::Changed) => changed.push(lnk),
-                Ok(Update::None) => {}
-                // All-users shortcuts need admin rights; the rest still change.
-                Ok(Update::Stuck(e)) => {
-                    log::info!("app icon {}: couldn't change {} (an all-users shortcut needs admin rights): {e}", v.id, lnk.display());
-                    desktop_stuck |= public_desktop.as_deref().is_some_and(|d| lnk.starts_with(d));
+        let start_menus = known_folder(&FOLDERID_Programs).zip(known_folder(&FOLDERID_CommonPrograms));
+        let mut changed = Vec::new();
+        // Classic at launch: the installer's shortcuts are Classic unless an all-users
+        // install gave them another user's icon. Then this user needs a Start menu copy of
+        // their own, and only then a look at the rest, so most launches only read the
+        // all-users Start menu and desktop shortcuts.
+        let only_all_users = launch && v.id == super::CLASSIC;
+        if only_all_users {
+            if let Some((user, common)) = &start_menus {
+                per_user_copies(user, common, &exe, &icon, &mut changed);
+            }
+            if changed.is_empty() {
+                let mut desktop = Vec::new();
+                if let Some(d) = &public_desktop {
+                    collect(d, 2, &mut desktop);
                 }
-                Err(e) => log::debug!("{}: {e}", lnk.display()),
+                let stuck = update_all(desktop, v, &exe, &icon, public_desktop.as_deref(), &mut changed);
+                super::DESKTOP_STUCK.store(stuck, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        super::DESKTOP_STUCK.store(desktop_stuck, std::sync::atomic::Ordering::Relaxed);
-        if let (Some(user), Some(common)) = (known_folder(&FOLDERID_Programs), known_folder(&FOLDERID_CommonPrograms)) {
-            per_user_copies(&user, &common, &exe, &icon, &mut changed);
+        if !only_all_users || !changed.is_empty() {
+            let stuck = update_all(shortcut_files(), v, &exe, &icon, public_desktop.as_deref(), &mut changed);
+            super::DESKTOP_STUCK.store(stuck, std::sync::atomic::Ordering::Relaxed);
+            if let Some((user, common)) = &start_menus {
+                per_user_copies(user, common, &exe, &icon, &mut changed);
+            }
         }
+        changed.sort();
+        changed.dedup();
         if !changed.is_empty() {
             // SAFETY: plain notifications; the path strings outlive the calls.
             unsafe {
@@ -313,6 +349,24 @@ mod shortcuts {
             }
         }
         Ok(changed.len())
+    }
+
+    /// [`update`] each of `lnks`. Whether one on the all-users desktop couldn't change.
+    fn update_all(lnks: Vec<PathBuf>, v: &Variant, exe: &Path, icon: &Path, public_desktop: Option<&Path>, changed: &mut Vec<PathBuf>) -> bool {
+        let mut desktop_stuck = false;
+        for lnk in lnks {
+            match update(&lnk, exe, icon) {
+                Ok(Update::Changed) => changed.push(lnk),
+                Ok(Update::None) => {}
+                // All-users shortcuts need admin rights; the rest still change.
+                Ok(Update::Stuck(e)) => {
+                    log::info!("app icon {}: couldn't change {} (an all-users shortcut needs admin rights): {e}", v.id, lnk.display());
+                    desktop_stuck |= public_desktop.is_some_and(|d| lnk.starts_with(d));
+                }
+                Err(e) => log::debug!("{}: {e}", lnk.display()),
+            }
+        }
+        desktop_stuck
     }
 
     enum Update {
@@ -337,7 +391,10 @@ mod shortcuts {
     /// Without admin rights an all-users Start menu shortcut can't change, and Windows
     /// shows its icon on the taskbar over the window's. A shortcut at the same place in
     /// the user's own Start menu takes its place, so give that one the icon, and remove
-    /// it again once the all-users one shows the right icon (always so for classic).
+    /// it again once the all-users one shows the right icon. With an all-users install
+    /// that's the icon of whoever ran the installer, so a Classic user gets a copy too.
+    /// Only a copy this made ([`COPY_MARK`], the all-users one's arguments) changes or
+    /// goes; one the user made there, or a per-user install's, is left as it is.
     fn per_user_copies(user: &Path, common: &Path, exe: &Path, icon: &Path, changed: &mut Vec<PathBuf>) {
         let mut shared = Vec::new();
         collect(common, 2, &mut shared);
@@ -348,12 +405,15 @@ mod shortcuts {
                 if !launches(&link, exe)? {
                     return Ok(false);
                 }
-                if shows(&link, exe, icon)? {
-                    return remove_copy(&own, exe);
-                }
-                // One that's already there (say, from a per-user install) isn't ours to replace.
-                if own.exists() {
+                let args = arguments(&link)?;
+                if own.exists() && !is_copy(&own, exe, &args)? {
                     return Ok(false);
+                }
+                if shows(&link, exe, icon)? {
+                    return remove_copy(&own);
+                }
+                if own.exists() {
+                    return Ok(matches!(update(&own, exe, icon)?, Update::Changed));
                 }
                 if let Some(dir) = own.parent() {
                     std::fs::create_dir_all(dir)?;
@@ -361,6 +421,7 @@ mod shortcuts {
                 // SAFETY: COM calls on objects this closure owns.
                 unsafe {
                     link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
+                    link.SetDescription(&HSTRING::from(COPY_MARK))?;
                     file.Save(&HSTRING::from(own.as_os_str()), true)?;
                 }
                 Ok(true)
@@ -373,9 +434,44 @@ mod shortcuts {
         }
     }
 
-    /// Remove our copy, and its folder if that leaves it empty.
-    fn remove_copy(own: &Path, exe: &Path) -> anyhow::Result<bool> {
-        if !own.exists() || !launches(&open(own)?.0, exe)? {
+    /// The comment on the Start menu copies [`per_user_copies`] makes, so it knows its own.
+    const COPY_MARK: &str = "ytm-rs (a copy for this user's app icon)";
+
+    /// Whether `own` is a copy [`per_user_copies`] made of a shortcut with `args`. Older
+    /// versions left no mark: theirs have no comment and one of the app's icons, from an
+    /// `icons` folder.
+    fn is_copy(own: &Path, exe: &Path, args: &str) -> anyhow::Result<bool> {
+        let (link, _) = open(own)?;
+        if !launches(&link, exe)? || arguments(&link)? != args {
+            return Ok(false);
+        }
+        let mut buf = [0u16; 1024];
+        // SAFETY: the buffer outlives the call, which is told its length.
+        unsafe { link.GetDescription(&mut buf)? };
+        let description = from_wide(&buf);
+        if description.as_os_str() == COPY_MARK {
+            return Ok(true);
+        }
+        let mut index = 0;
+        // SAFETY: as above.
+        unsafe { link.GetIconLocation(&mut buf, &mut index)? };
+        let icon = from_wide(&buf);
+        let app_icon = icon.parent().and_then(Path::file_name).is_some_and(|d| d == "icons")
+            && icon.extension().is_some_and(|x| x == "ico")
+            && icon.file_stem().and_then(|s| s.to_str()).is_some_and(|id| super::ALL.iter().any(|v| v.id == id));
+        Ok(description.as_os_str().is_empty() && index == 0 && app_icon)
+    }
+
+    fn arguments(link: &IShellLinkW) -> anyhow::Result<String> {
+        let mut buf = [0u16; 1024];
+        // SAFETY: the buffer outlives the call, which is told its length.
+        unsafe { link.GetArguments(&mut buf)? };
+        Ok(from_wide(&buf).to_string_lossy().into_owned())
+    }
+
+    /// Remove our copy, if there is one, and its folder if that leaves it empty.
+    fn remove_copy(own: &Path) -> anyhow::Result<bool> {
+        if !own.exists() {
             return Ok(false);
         }
         std::fs::remove_file(own)?;
@@ -476,14 +572,36 @@ mod shortcuts {
         use super::*;
 
         fn make_link(lnk: &Path, target: &Path) {
+            make_link_showing(lnk, target, None);
+        }
+
+        fn make_link_showing(lnk: &Path, target: &Path, icon: Option<&Path>) {
+            make_link_with(lnk, target, icon, None, None);
+        }
+
+        fn make_link_with(lnk: &Path, target: &Path, icon: Option<&Path>, args: Option<&str>, description: Option<&str>) {
             std::fs::create_dir_all(lnk.parent().unwrap()).unwrap();
             // SAFETY: COM on this test's thread, on an object it owns.
             unsafe {
                 CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
                 let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
                 link.SetPath(&HSTRING::from(target.as_os_str())).unwrap();
+                if let Some(icon) = icon {
+                    link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0).unwrap();
+                }
+                if let Some(args) = args {
+                    link.SetArguments(&HSTRING::from(args)).unwrap();
+                }
+                if let Some(description) = description {
+                    link.SetDescription(&HSTRING::from(description)).unwrap();
+                }
                 link.cast::<IPersistFile>().unwrap().Save(&HSTRING::from(lnk.as_os_str()), true).unwrap();
             }
+        }
+
+        fn shows_icon(lnk: &Path, exe: &Path, icon: &Path) -> bool {
+            let (link, _) = open(lnk).unwrap();
+            launches(&link, exe).unwrap() && shows(&link, exe, icon).unwrap()
         }
 
         fn scratch(name: &str) -> PathBuf {
@@ -518,6 +636,77 @@ mod shortcuts {
             per_user_copies(&user, &common, &exe, &exe, &mut changed);
             assert_eq!(changed, std::slice::from_ref(&own));
             assert!(!own.exists() && !own.parent().unwrap().exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_classic_user_gets_a_copy_when_the_all_users_shortcut_has_another_icon() {
+            let dir = scratch("classic");
+            let (user, common) = (dir.join("user"), dir.join("common"));
+            let (exe, wave) = (std::env::current_exe().unwrap(), dir.join("wave.ico"));
+            std::fs::write(&wave, b"icon").unwrap();
+            let shared = common.join("ytm-rs").join("ytm-rs.lnk");
+            let own = user.join("ytm-rs").join("ytm-rs.lnk");
+            // Installed for all users by someone who picked another icon.
+            make_link_showing(&shared, &exe, Some(&wave));
+
+            let mut changed = Vec::new();
+            per_user_copies(&user, &common, &exe, &exe, &mut changed);
+            assert_eq!(changed, std::slice::from_ref(&own));
+            assert!(shows_icon(&own, &exe, &exe) && shows_icon(&shared, &exe, &wave));
+
+            // Run again: nothing more to do.
+            changed.clear();
+            per_user_copies(&user, &common, &exe, &exe, &mut changed);
+            assert!(changed.is_empty() && own.exists());
+
+            // A copy left with another icon gets Classic back.
+            make_link_with(&own, &exe, Some(&wave), None, Some(COPY_MARK));
+            per_user_copies(&user, &common, &exe, &exe, &mut changed);
+            assert_eq!(changed, std::slice::from_ref(&own));
+            assert!(shows_icon(&own, &exe, &exe));
+
+            // Reinstalled by a Classic user: both are Classic, so the copy goes.
+            changed.clear();
+            make_link(&shared, &exe);
+            per_user_copies(&user, &common, &exe, &exe, &mut changed);
+            assert_eq!(changed, std::slice::from_ref(&own));
+            assert!(!own.exists() && !own.parent().unwrap().exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_shortcut_the_user_made_in_their_start_menu_is_left_alone() {
+            let dir = scratch("mine");
+            let (user, common) = (dir.join("user"), dir.join("common"));
+            let (exe, wave) = (std::env::current_exe().unwrap(), dir.join("wave.ico"));
+            std::fs::write(&wave, b"icon").unwrap();
+            let shared = common.join("ytm-rs").join("ytm-rs.lnk");
+            let own = user.join("ytm-rs").join("ytm-rs.lnk");
+            let made = [(Some("--flag"), None), (None, Some("My player")), (None, None), (Some("--flag"), Some(COPY_MARK))];
+            for (args, description) in made {
+                make_link_with(&own, &exe, Some(&wave), args, description);
+                let before = std::fs::read(&own).unwrap();
+                // The all-users shortcut already shows the icon (Classic), and shows another.
+                for shared_icon in [None, Some(wave.as_path())] {
+                    make_link_showing(&shared, &exe, shared_icon);
+                    let mut changed = Vec::new();
+                    per_user_copies(&user, &common, &exe, &exe, &mut changed);
+                    assert!(changed.is_empty(), "{args:?} {description:?} {shared_icon:?}");
+                    assert_eq!(std::fs::read(&own).unwrap(), before, "{args:?} {description:?} {shared_icon:?}");
+                }
+            }
+
+            // An older version's copy, without the mark, still goes once it's not needed.
+            let old_icon = dir.join("data").join("icons").join("wave.ico");
+            std::fs::create_dir_all(old_icon.parent().unwrap()).unwrap();
+            std::fs::write(&old_icon, b"icon").unwrap();
+            make_link_showing(&own, &exe, Some(&old_icon));
+            make_link(&shared, &exe);
+            let mut changed = Vec::new();
+            per_user_copies(&user, &common, &exe, &exe, &mut changed);
+            assert_eq!(changed, std::slice::from_ref(&own));
+            assert!(!own.exists());
             std::fs::remove_dir_all(&dir).unwrap();
         }
 
@@ -845,6 +1034,32 @@ mod tests {
                 assert_eq!(img.dimensions(), (size, size), "{}", v.id);
             }
         }
+    }
+
+    #[test]
+    fn the_installer_knows_every_icon() {
+        let ids: Vec<_> = ALL.iter().filter(|v| v.id != CLASSIC).map(|v| v.id).collect();
+        let list = format!("IconVariants = ',{},';", ids.join(","));
+        assert!(include_str!("../installer/ytm-rs.iss").contains(&list), "installer/ytm-rs.iss should have {list}");
+    }
+
+    #[test]
+    fn shortcuts_use_the_installers_icon_when_it_is_the_same() {
+        let dir = std::env::temp_dir().join(format!("ytm-appicon-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (app, data) = (dir.join("app"), dir.join("data"));
+        let (exe, v) = (app.join("ytm-rs.exe"), get("wave"));
+        // A portable copy: one in the data folder.
+        assert_eq!(icon_file(v, &exe, &data).unwrap(), data.join("icons").join("wave.ico"));
+        // The installer's, once it's there.
+        let installed = app.join("icons").join("wave.ico");
+        std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        std::fs::write(&installed, v.ico).unwrap();
+        assert_eq!(icon_file(v, &exe, &data).unwrap(), installed);
+        // Not one from another version of the icon.
+        std::fs::write(&installed, b"older").unwrap();
+        assert_eq!(icon_file(v, &exe, &data).unwrap(), data.join("icons").join("wave.ico"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

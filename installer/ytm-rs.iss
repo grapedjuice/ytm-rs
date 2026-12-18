@@ -59,11 +59,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#BinDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+; Settings › App icon's icons, where every user can read them, for the shortcuts below.
+Source: "..\assets\icon\variants\*.ico"; DestDir: "{app}\icons"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
+; With the app icon picked in Settings, so an update doesn't put the classic one back.
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"; Tasks: desktopicon
 
 [Registry]
 ; ytm-rs:// links (jam invites). HKA is HKCU for per-user installs, HKLM for all-users.
@@ -84,3 +87,28 @@ Type: dirifempty; Name: "{userprograms}\{#AppName}"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  // Settings › App icon's icons but Classic, as named in appicon.rs (a test checks).
+  IconVariants = ',official,smilering,gear,wave,vinyl,lyrics,duet,kawarp,fluent,';
+
+// The icon for the app's shortcuts: the one picked in Settings › App icon (the app saves its
+// name in its data folder) when it's one of IconVariants and in {app}\icons, else the exe's
+// own, the classic one. The app points its shortcuts at the same file (appicon.rs).
+function ShortcutIcon(Param: String): String;
+var
+  Saved: AnsiString;
+  Id, Ico: String;
+begin
+  Result := ExpandConstant('{app}\{#AppExe}');
+  if not LoadStringFromFile(ExpandConstant('{userappdata}\ytm-rs\data\app_icon'), Saved) then
+    Exit;
+  Id := Trim(String(Saved));
+  // Only a name from the list: never a path, nor an icon an older version left behind.
+  if (Id = '') or (Pos(',', Id) > 0) or (Pos(',' + Id + ',', IconVariants) = 0) then
+    Exit;
+  Ico := ExpandConstant('{app}\icons\') + Id + '.ico';
+  if FileExists(Ico) then
+    Result := Ico;
+end;

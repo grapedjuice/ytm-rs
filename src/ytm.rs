@@ -1384,7 +1384,7 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         channel_id: sub["channelId"].as_str().map(str::to_owned),
         mix: h["startRadioButton"]["buttonRenderer"]["navigationEndpoint"]["watchEndpoint"]["playlistId"].as_str().map(str::to_owned),
         asked: std::time::Instant::now(),
-        description: text(&h["description"]),
+        description: description(&h["description"]),
         top: Vec::new(),
         top_playlist: None,
         releases: Vec::new(),
@@ -1404,7 +1404,7 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
             continue;
         }
         if page.description.is_none() {
-            page.description = text(&s["musicDescriptionShelfRenderer"]["description"]);
+            page.description = description(&s["musicDescriptionShelfRenderer"]["description"]);
         }
         let carousel = &s["musicCarouselShelfRenderer"];
         let header = &carousel["header"]["musicCarouselShelfBasicHeaderRenderer"];
@@ -3407,6 +3407,33 @@ fn text(v: &Value) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// Like [`text`], for an artist's description: an address YouTube Music shortened for show
+/// ("https://en.wikipedia.org/wiki/Justin_...") becomes the whole one its run links to, so the
+/// Wikipedia and license credits open the right pages. Whole addresses are left as they are.
+fn description(v: &Value) -> Option<String> {
+    let s: String = runs(v)
+        .filter_map(|r| {
+            let t = r["text"].as_str()?;
+            let shortened = (t.starts_with("https://") || t.starts_with("http://")) && (t.ends_with("...") || t.ends_with('…'));
+            let full = shortened.then(|| link_target(r)).flatten();
+            Some(full.unwrap_or_else(|| t.to_owned()))
+        })
+        .collect();
+    (!s.is_empty()).then_some(s)
+}
+
+/// The web address a run links to, out of YouTube's "leaving YouTube" redirect if it's
+/// wrapped in one. Only http(s) addresses.
+fn link_target(run: &Value) -> Option<String> {
+    let mut url = url::Url::parse(run["navigationEndpoint"]["urlEndpoint"]["url"].as_str()?).ok()?;
+    let youtube = url.host_str().is_some_and(|h| h == "youtube.com" || h.ends_with(".youtube.com"));
+    if youtube && url.path() == "/redirect" {
+        let q = url.query_pairs().find(|(k, _)| k == "q")?.1.into_owned();
+        url = url::Url::parse(&q).ok()?;
+    }
+    matches!(url.scheme(), "http" | "https").then(|| url.into())
+}
+
 fn thumbs(r: &Value) -> Vec<Thumb> {
     arr(&r["thumbnail"]["thumbnails"])
         .iter()
@@ -3461,6 +3488,52 @@ fn upload_page(run: &Value) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A description in runs as YouTube Music sends an artist's (Justin Hayward's, 2026-12-18):
+    /// the addresses shortened for show, the whole ones in the runs' links.
+    fn wiki_description(shown: &str, link: &str) -> Value {
+        json!({"runs": [
+            {"text": "A singer.\n\nFrom Wikipedia ("},
+            {"text": shown, "navigationEndpoint": {"urlEndpoint": {"url": link}}},
+            {"text": ") under Creative Commons Attribution CC-BY-SA 3.0 ("},
+            {"text": "http://creativecommons.org/licenses/b...", "navigationEndpoint": {"urlEndpoint": {"url": "http://creativecommons.org/licenses/by-sa/3.0/legalcode"}}},
+            {"text": ")"},
+        ]})
+    }
+
+    #[test]
+    fn a_shortened_wikipedia_address_is_made_whole() {
+        let d = description(&wiki_description("https://en.wikipedia.org/wiki/Justin_...", "https://en.wikipedia.org/wiki/Justin_Hayward")).unwrap();
+        assert_eq!(d, "A singer.\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Justin_Hayward) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/legalcode)");
+    }
+
+    #[test]
+    fn a_redirect_link_gives_the_address_inside() {
+        let link = "https://www.youtube.com/redirect?event=channel_description&redir_token=abc&q=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FPrince_%28musician%29";
+        let d = description(&wiki_description("https://en.wikipedia.org/wiki/Prince_...", link)).unwrap();
+        assert!(d.contains("(https://en.wikipedia.org/wiki/Prince_(musician))"), "{d}");
+        // The single-character ellipsis counts as shortened too.
+        let d = description(&wiki_description("https://en.wikipedia.org/wiki/Prince_…", link)).unwrap();
+        assert!(d.contains("(https://en.wikipedia.org/wiki/Prince_(musician))"), "{d}");
+    }
+
+    #[test]
+    fn only_web_links_replace_the_shown_address() {
+        let shown = "https://en.wikipedia.org/wiki/Justin_...";
+        for link in ["javascript:alert(1)", "file:///C:/x", "https://www.youtube.com/redirect?q=javascript%3Aalert(1)", "https://www.youtube.com/redirect?event=x", "not a url"] {
+            let d = description(&wiki_description(shown, link)).unwrap();
+            assert!(d.contains(&format!("({shown})")), "{link}: {d}");
+        }
+        // A whole address stays as shown, even if its link differs.
+        let v = json!({"runs": [{"text": "https://en.wikipedia.org/wiki/Sia", "navigationEndpoint": {"urlEndpoint": {"url": "https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.com%2F"}}}]});
+        assert_eq!(description(&v).as_deref(), Some("https://en.wikipedia.org/wiki/Sia"));
+        // A link on ordinary words doesn't replace the words.
+        let v = json!({"runs": [{"text": "Wikipedia", "navigationEndpoint": {"urlEndpoint": {"url": "https://en.wikipedia.org/wiki/X"}}}]});
+        assert_eq!(description(&v).as_deref(), Some("Wikipedia"));
+        // Runs without links come through as they are.
+        assert_eq!(description(&json!({"runs": [{"text": "Just "}, {"text": "words"}]})).as_deref(), Some("Just words"));
+        assert_eq!(description(&json!({})), None);
+    }
 
     /// A song row or a video card, typed as `kind`.
     fn home_item(renderer: &str, id: &str, kind: &str) -> Value {

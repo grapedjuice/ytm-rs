@@ -54,7 +54,7 @@ settings-cookie-hint = Cookie ヘッダー（SAPISID=…; SID=…）
 settings-sign-in = ログイン
 settings-no-channel = { $name }（チャンネルなし）
 settings-another-channel = 別のチャンネル
-settings-channel-not-during-transfer = 転送中は利用できません
+settings-channel-not-during-transfer = 移行中は利用できません
 settings-switching = 切り替え中…
 
 ## Playback
@@ -294,8 +294,8 @@ settings-word-synced-trim = 単語同期の微調整
 settings-word-synced-trim-desc = 音節同期・単語同期の歌詞に追加のタイミング調整を適用します。
 settings-line-synced-trim = 行同期の微調整
 settings-line-synced-trim-desc = 行同期の歌詞に追加のタイミング調整を適用します。
-settings-later = 遅く
-settings-earlier = 早く
+settings-later = 遅らせる
+settings-earlier = 早める
 
 ## Lyrics sources
 
@@ -528,7 +528,7 @@ settings-open = 開く
 settings-download-liked = 高評価した曲をダウンロード
 settings-download-liked-desc = 高評価した曲をすぐにダウンロードします。この設定をオンにしたときやアプリの起動時には、未ダウンロードの高評価曲もダウンロードします。ログイン時のみ利用できます。1曲あたり約 4 MB です。
 settings-keep-downloaded-playlists = ダウンロード済みプレイリストを同期
-settings-keep-downloaded-playlists-desc = プレイリストをダウンロードすると「ダウンロードしたままにする」もオンになり、後から追加された曲も自動でダウンロードします。ログイン時のみ利用できます。
+settings-keep-downloaded-playlists-desc = プレイリストをダウンロードすると「ダウンロードを維持」もオンになり、後から追加された曲も自動でダウンロードします。ログイン時のみ利用できます。
 settings-kept-cleanup = 同期対象から外れた曲を削除
 settings-kept-cleanup-desc = ダウンロードを維持するプレイリストから曲が削除されたとき、または高評価した曲の自動ダウンロードがオンの状態で高評価を取り消したときに、曲のファイルを削除します。手動でダウンロードした曲、ほかの同期対象プレイリストに含まれている曲、この設定をオンにする前にダウンロードした曲は残ります。
 settings-folder-per-list = アルバムやプレイリストごとにフォルダーを作成

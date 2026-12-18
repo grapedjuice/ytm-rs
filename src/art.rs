@@ -18,9 +18,10 @@ pub const SIZE: u32 = 64;
 
 /// How far dark pixels are pulled toward the accent, at full colour (Kawarp's 45%).
 const TINT: f32 = 0.45;
-/// The tint aims at the accent dimmed to this luma: the UI accent is lifted to read
-/// on dark surfaces, and pulling the backdrop toward that bright a colour glows
-/// brighter than the sleeve it stands for.
+/// The tint aims at the accent dimmed to this luma at most (and never above the
+/// sleeve's own level, see `backdrop`): the UI accent is lifted to read on dark
+/// surfaces, and pulling the backdrop toward that bright a colour glows brighter
+/// than the sleeve it stands for.
 const TINT_LUMA: f32 = 110.0;
 /// A pixel scores into the vivid bucket above this.
 const VIVID_SCORE: f32 = 0.05;
@@ -146,22 +147,26 @@ fn backdrop(mut px: Vec<[f32; 3]>, look: &Look) -> Art {
     // (a greyscale one stays greyscale), and it aims at a dimmed accent.
     let mut tint = [look.accent.r() as f32, look.accent.g() as f32, look.accent.b() as f32];
     let tint_luma = 0.299 * tint[0] + 0.587 * tint[1] + 0.114 * tint[2];
-    if tint_luma > TINT_LUMA {
-        let k = TINT_LUMA / tint_luma;
-        for c in &mut tint {
-            *c *= k;
-        }
+    // Dimmed twice over. By luma, for the eye; and to the sleeve's own level by its
+    // strongest channel, since luma barely counts red or blue: a pure red at full
+    // strength is under `TINT_LUMA`, and pulling a maroon sleeve toward it turned
+    // the whole backdrop a bright red the cover doesn't have. The accent is lifted
+    // for the UI; the backdrop must not be lit past the cover it stands for.
+    let level = px.iter().map(|p| p[0].max(p[1]).max(p[2])).sum::<f32>() / px.len().max(1) as f32;
+    let tint_max = tint[0].max(tint[1]).max(tint[2]);
+    let k = (TINT_LUMA / tint_luma.max(1.0)).min(level / tint_max.max(1.0)).min(1.0);
+    for c in &mut tint {
+        *c *= k;
     }
-    let tint = tint.map(|c| srgb_to_linear(c / 255.0));
+    // Darkness is judged, and the tint mixed, on the encoded values, the way the
+    // picture looks: in linear light half-way is already a light grey, so nearly the
+    // whole cover counted as dark and was pulled. Only the blur runs in linear light.
     for p in &mut px {
-        for c in p.iter_mut() {
-            *c = srgb_to_linear(*c / 255.0);
-        }
-        let luma = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+        let luma = (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
         let dark = 1.0 - smoothstep(0.0, 0.5, luma);
         let pull = dark * TINT * look.colour;
         for c in 0..3 {
-            p[c] += (tint[c] - p[c]) * pull;
+            p[c] = srgb_to_linear((p[c] + (tint[c] - p[c]) * pull) / 255.0);
         }
     }
     // Three box-blur passes approximate a wide Gaussian (Kawarp runs 8 Kawase passes).
@@ -713,6 +718,47 @@ mod tests {
         assert!(luma(look.accent) < 150.0, "lift ran away: luma {}", luma(look.accent));
     }
 
+    /// The backdrop's corner pixel, mean colour and brightest red, for reading what a cover came out as.
+    fn backdrop_stats(art: &Art) -> ([u8; 3], [f32; 3], u8) {
+        let px = art.rgba.as_chunks::<4>().0;
+        let mut mean = [0.0f32; 3];
+        for p in px {
+            for c in 0..3 {
+                mean[c] += f32::from(p[c]) / px.len() as f32;
+            }
+        }
+        ([px[0][0], px[0][1], px[0][2]], mean, px.iter().map(|p| p[0]).max().unwrap_or(0))
+    }
+
+    #[test]
+    fn a_dark_cover_keeps_a_dark_backdrop() {
+        // A dark maroon sleeve with a brighter red disk on a sixteenth of it: the backdrop
+        // is the sleeve's maroon, not the disk's red spread over everything.
+        let img = image::RgbImage::from_fn(64, 64, |x, y| image::Rgb(if (24..40).contains(&x) && (24..40).contains(&y) { [200, 24, 24] } else { [90, 10, 10] }));
+        let (corner, mean, max) = backdrop_stats(&process_rgb(&img));
+        assert!((80..=105).contains(&corner[0]) && corner[1] < 20 && corner[2] < 20, "the maroon corner came out {corner:?}");
+        // The sleeve's own mean red is 97.
+        assert!(mean[0] < 112.0, "the backdrop is brighter than the sleeve: mean {mean:?}");
+        assert!(max < 160, "the backdrop glows: brightest red {max}");
+    }
+
+    #[test]
+    fn a_vivid_cover_keeps_a_vivid_backdrop() {
+        let (_, mean, _) = backdrop_stats(&process_rgb(&image::RgbImage::from_pixel(64, 64, image::Rgb([230, 30, 40]))));
+        assert!(mean[0] > 215.0 && mean[1] < 45.0 && mean[2] < 55.0, "the vivid red was dulled: mean {mean:?}");
+    }
+
+    #[test]
+    fn black_beside_colour_is_still_tinted() {
+        // Half vivid red, half black: the black half takes some of the red rather than
+        // staying black, without reaching the red's own brightness.
+        let img = image::RgbImage::from_fn(64, 64, |x, _| image::Rgb(if x < 32 { [220, 30, 30] } else { [0, 0, 0] }));
+        let art = process_rgb(&img);
+        let far = &art.rgba[(32 * 64 + 63) * 4..][..3];
+        assert!(far[0] > 30 && far[0] > far[1] + 20, "the black half stayed black: {far:?}");
+        assert!(far[0] < 130, "the black half glows: {far:?}");
+    }
+
     #[test]
     fn tint_aims_below_the_ui_accent() {
         // Half bright yellow, half black: the UI accent is the yellow at full brightness,
@@ -796,7 +842,8 @@ mod tests {
         // is tinted toward the navy itself, not toward that grey-blue.
         let art = process_rgb(&patch([0, 0, 90], [0, 0, 90], 0, 0));
         let [r, g, b, _] = [art.rgba[0], art.rgba[1], art.rgba[2], art.rgba[3]];
-        assert!(r < 10 && g < 10 && b > 100, "backdrop {r},{g},{b} took the washed accent");
+        // And at the navy's own depth: the tint colours the dark, it doesn't light it.
+        assert!(r < 10 && g < 10 && (80..=100).contains(&b), "backdrop {r},{g},{b} took the washed accent");
     }
 
     #[test]

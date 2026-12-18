@@ -4315,7 +4315,7 @@ fn places(sources: bool, kept: bool) -> impl Iterator<Item = Place> {
 /// How long the user's sources have for a song, from asking them for it (which has a
 /// shorter limit of its own, `sources::find_but`) to its file being open and looked over,
 /// before the song plays from YouTube instead.
-const SOURCE_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+const SOURCE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a source is passed over for a song whose file it couldn't give just now (it
 /// wasn't reached, it didn't open in time, its download stopped), as against a file that
@@ -4766,18 +4766,21 @@ async fn unless<T>(cancel: ytdlp::Cancel<'_>, task: impl Future<Output = T>) -> 
     }
 }
 
-/// Whether a file that runs for `got` is the song: within 3 s of `want`, the song's
-/// length as YouTube Music has it, and of `said`, what its source said the track runs,
-/// each where it's known. A file that doesn't say how long it runs can't be held to
-/// either, and isn't taken. Where the song's length isn't known, the source has to have
-/// said one, and a file under a minute is a preview, not the song.
+/// Whether a file that runs for `got` is the song: as near `want`, the song's length as
+/// YouTube Music has it, as its source's track had to be (`sources::NEAR`, and the part of
+/// a second that's left out of a length said in whole ones), and within 3 s of `said`,
+/// what its source said the track runs, each where it's known. A file that doesn't say how
+/// long it runs can't be held to either, and isn't taken. Where the song's length isn't
+/// known, the source has to have said one, and a file under a minute is a preview, not the
+/// song.
 fn right_length(want: Option<u32>, said: Option<u32>, got: Option<std::time::Duration>) -> bool {
     let Some(got) = got.map(|d| d.as_secs_f64()) else { return false };
-    let near = |secs: u32| (got - secs as f64).abs() <= 3.0;
+    let near = |secs: u32, most: f64| (got - secs as f64).abs() <= most;
+    let as_said = |said: u32| near(said, 3.0);
     match (want, said) {
         (None, None) => false,
-        (None, Some(said)) => near(said) && got >= 60.0,
-        (Some(want), said) => near(want) && said.is_none_or(near),
+        (None, Some(said)) => as_said(said) && got >= 60.0,
+        (Some(want), said) => near(want, crate::sources::NEAR as f64 + 1.0) && said.is_none_or(as_said),
     }
 }
 
@@ -6006,8 +6009,11 @@ mod own_source_tests {
         assert!(right_length(Some(240), Some(240), secs(240.4)));
         assert!(right_length(Some(240), None, secs(237.0)));
         assert!(right_length(Some(240), None, secs(243.0)));
-        assert!(!right_length(Some(240), None, secs(243.5)));
-        assert!(!right_length(Some(240), None, secs(236.9)));
+        // The same recording on another release; further off, another cut.
+        assert!(right_length(Some(218), Some(215), secs(214.9)));
+        assert!(right_length(Some(240), Some(245), secs(245.9)), "a track its source may offer, by a length cut to whole seconds");
+        assert!(!right_length(Some(240), None, secs(246.5)));
+        assert!(!right_length(Some(240), None, secs(233.5)));
         // A sample of it.
         assert!(!right_length(Some(240), Some(240), secs(30.0)));
         assert!(!right_length(Some(240), None, secs(30.0)));
@@ -6159,7 +6165,7 @@ mod own_source_tests {
     /// when it's up.
     #[tokio::test]
     async fn asking_a_source_and_opening_its_file_share_one_wait() {
-        assert_eq!(SOURCE_WAIT, Duration::from_secs(8));
+        assert_eq!(SOURCE_WAIT, Duration::from_secs(10));
         let on = AddOn::start(Has { search_after: Duration::from_secs(1), file_hangs: true, ..Has::file(FLAC, 1) }).await;
         let song = blue_monday(Some(1));
         let wait = Duration::from_secs(2);
@@ -6422,9 +6428,9 @@ mod own_source_tests {
         let started = std::time::Instant::now();
         assert!(sources_in_turn(&refusals, "v", &song, false, SOURCE_WAIT, &find, &others).await.is_none());
         assert!(started.elapsed() < SOURCE_WAIT);
-        for on in &ons {
-            assert_eq!(on.seen.lock().unwrap().iter().filter(|head| head.starts_with("GET /search")).count(), 1);
-        }
+        // (The third, which has nothing for its title and artist, by the title too.)
+        let searches = ons.each_ref().map(|on| on.seen.lock().unwrap().iter().filter(|head| head.starts_with("GET /search")).count());
+        assert_eq!(searches, [1, 1, 2]);
         // The first two have the song and their files were asked for; the third's track
         // runs half a minute, which isn't the song.
         assert!(!ons[0].file_requests().is_empty() && !ons[1].file_requests().is_empty() && ons[2].file_requests().is_empty());
@@ -6456,7 +6462,7 @@ mod own_source_tests {
     /// out for a minute as ever.
     #[tokio::test]
     async fn a_file_that_never_comes_leaves_time_for_the_next_source() {
-        assert_eq!((SOURCE_OPEN, SOURCE_WAIT), (Duration::from_secs(4), Duration::from_secs(8)));
+        assert_eq!((SOURCE_OPEN, SOURCE_WAIT), (Duration::from_secs(4), Duration::from_secs(10)));
         let first = AddOn::start(Has { file_hangs: true, ..Has::file(FLAC, 1) }).await;
         let second = AddOn::start(Has::file(FLAC, 1)).await;
         let song = blue_monday(Some(1));

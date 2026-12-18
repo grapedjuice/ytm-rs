@@ -839,7 +839,7 @@ impl Client {
         let duration = duration.saturating_mul(1000);
         // Searched by the title before its translation: "孤勇者 - Warrior of the Darkness"
         // finds nothing.
-        let query = format!("{} {}", netease_base(q.bare_song).as_deref().unwrap_or(q.bare_song), q.main_artist);
+        let query = format!("{} {}", title_before_translation(q.bare_song).as_deref().unwrap_or(q.bare_song), q.main_artist);
         let get = |path: &str| self.http.get(format!("{NETEASE}{path}")).header(reqwest::header::REFERER, NETEASE)
             .header(reqwest::header::USER_AGENT, "Mozilla/5.0").timeout(Duration::from_secs(4));
         // `cloudsearch` lists artists' and songs' other names too ("Jay Chou" for 周杰伦).
@@ -1172,23 +1172,47 @@ fn latin(s: &str) -> bool {
 /// The title before its translation: "晴天" for "晴天 (Sunny Day)", "孤勇者" for "孤勇者 -
 /// Warrior of the Darkness", and for "孤勇者 (《英雄聯盟》主題曲) - Warrior of the Darkness"
 /// too, one at a time from the end. Only a title in another script has one, and a bracket
-/// or dash naming a version ("(Live)", "- Slowed") isn't a translation. After a dash it's
-/// Latin letters alone, as "A - B" can be all of a title.
-fn netease_base(title: &str) -> Option<String> {
+/// or dash naming a version ("(Live)", "- Slowed") or a guest ("(feat. Someone)") isn't a
+/// translation. After a dash it's Latin letters alone, as "A - B" can be all of a title.
+/// What's left is as YouTube wrote it, full-width letters and all.
+fn title_before_translation(title: &str) -> Option<String> {
+    before_translation(title, false)
+}
+
+/// The title to scrobble: the song's own, without the romanized or English one YouTube adds
+/// after it ("夜に駆ける" for "夜に駆ける (Yoru ni Kakeru)"). A bracket in the title's own
+/// script ("(TVサイズ)") is part of it.
+pub(crate) fn scrobble_title(title: &str) -> String {
+    before_translation(title, true).unwrap_or_else(|| title.to_owned())
+}
+
+/// `title_before_translation`, or with `latin_only` taking off only what's in Latin letters.
+fn before_translation(title: &str, latin_only: bool) -> Option<String> {
     const VERSION_WORDS: &[&str] =
-        &["live", "remix", "mix", "edit", "slowed", "sped", "speed", "nightcore", "daycore", "reverb", "acoustic", "instrumental", "inst", "version", "ver", "cover", "demo", "karaoke", "remaster", "remastered"];
+        &["live", "remix", "mix", "edit", "slowed", "sped", "speed", "nightcore", "daycore", "reverb", "acoustic", "instrumental", "inst", "version", "ver", "cover", "demo", "karaoke", "remaster", "remastered", "piano", "tv", "short", "vocal", "from"];
+    const GUEST_WORDS: &[&str] = &["feat", "ft", "featuring", "with", "w", "prod"];
+    const OPEN: [char; 5] = ['(', '[', '（', '［', '【'];
+    const CLOSE: [char; 5] = [')', ']', '）', '］', '】'];
     // In one width, so "（Ｌｉｖｅ）" reads as "(Live)".
-    let t: String = title.nfkc().collect();
-    let t = t.trim_end();
-    let (base, extra) = match t.rfind(['(', '[']) {
-        Some(open) if t.ends_with([')', ']']) => t.split_at(open),
-        _ => [" - ", " – ", " — "].into_iter().find_map(|dash| t.rsplit_once(dash)).filter(|(_, extra)| extra.chars().any(char::is_alphabetic) && latin(extra))?,
+    let fold = |s: &str| s.nfkc().collect::<String>();
+    let t = title.trim_end();
+    let (base, extra) = match t.rfind(OPEN) {
+        Some(open) if t.ends_with(CLOSE) => t.split_at(open),
+        _ => [" - ", " – ", " — ", " － "].into_iter().find_map(|dash| t.rsplit_once(dash)).filter(|(_, extra)| extra.chars().any(char::is_alphabetic) && latin(&fold(extra)))?,
     };
-    let extra = extra.to_lowercase();
-    let version = extra.split(|c: char| !c.is_alphanumeric()).any(|w| VERSION_WORDS.contains(&w))
-        || ["版", "现场", "現場", "伴奏", "翻唱"].iter().any(|w| extra.contains(w));
-    let base = (!version && base.chars().any(char::is_alphabetic) && !latin(base)).then(|| base.trim_end().to_owned())?;
-    Some(netease_base(&base).unwrap_or(base))
+    // A bracket inside another ("曲 (Foo (Bar))") isn't cut in two.
+    if extra.matches(CLOSE).count() > 1 || base.matches(OPEN).count() != base.matches(CLOSE).count() {
+        return None;
+    }
+    let extra = fold(extra).to_lowercase();
+    if latin_only && !(extra.chars().any(char::is_alphabetic) && latin(&extra)) {
+        return None;
+    }
+    let mut words = extra.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    let guest = words.clone().next().is_some_and(|w| GUEST_WORDS.contains(&w));
+    let version = words.any(|w| VERSION_WORDS.contains(&w)) || ["版", "现场", "現場", "伴奏", "翻唱"].iter().any(|w| extra.contains(w));
+    let base = (!guest && !version && base.chars().any(char::is_alphabetic) && !latin(&fold(base))).then(|| base.trim_end().to_owned())?;
+    Some(before_translation(&base, latin_only).unwrap_or(base))
 }
 
 /// The NetEase recordings that are this song, best first: the same title (or the title
@@ -1212,7 +1236,7 @@ fn netease_matches(hits: &Value, title: &str, artist: &str, duration: u32) -> Ve
         first: &'a str,
         credits: Vec<String>,
     }
-    let titles: Vec<String> = std::iter::once(title.to_owned()).chain(netease_base(title)).map(|t| netease_norm(&t)).filter(|t| !t.is_empty()).collect();
+    let titles: Vec<String> = std::iter::once(title.to_owned()).chain(title_before_translation(title)).map(|t| netease_norm(&t)).filter(|t| !t.is_empty()).collect();
     let (artist_latin, artist) = (latin(artist), netease_norm(artist));
     if titles.is_empty() || artist.is_empty() {
         return vec![];
@@ -2429,6 +2453,93 @@ mod netease_tests {
     }
 
     #[test]
+    fn the_title_before_its_translation_keeps_versions_and_guests() {
+        for (title, base) in [
+            ("夜に駆ける (Yoru ni Kakeru)", "夜に駆ける"),
+            ("夜に駆ける（Yoru ni Kakeru）", "夜に駆ける"),
+            ("夜に駆ける 【Yoru ni Kakeru】", "夜に駆ける"),
+            ("夜に駆ける [Yoru ni Kakeru]", "夜に駆ける"),
+            ("孤勇者 - Warrior of the Darkness", "孤勇者"),
+            ("夜［Yoru］", "夜"),
+            ("夜 － Ｙｏｒｕ", "夜"),
+            ("夜 (Yoru)\u{3000} ", "夜"),
+            // As it was written, not in one width.
+            ("すき！ (Suki!)", "すき！"),
+        ] {
+            assert_eq!(title_before_translation(title).as_deref(), Some(base), "{title}");
+        }
+        // A title in Latin letters, a version, a guest, and the translation first stay whole.
+        for title in [
+            "Lemon",
+            "Lemon (Remix)",
+            "夜に駆ける (Live)",
+            "夜に駆ける（Ｌｉｖｅ）",
+            "夜に駆ける (feat. Someone)",
+            "夜に駆ける (Feat Someone)",
+            "夜に駆ける (featuring Someone)",
+            "夜に駆ける (with Someone)",
+            "夜に駆ける [Prod. Someone]",
+            "夜に駆ける - feat. Someone",
+            "アイドル (ft. X)",
+            "夜 (w/ Someone)",
+            // A bracket inside another, or one that never opened.
+            "曲 (Foo (Bar))",
+            "曲 [Yoru (Night)]",
+            "曲 (Foo [Bar)",
+            "夜)",
+            "Yoru ni Kakeru (夜に駆ける)",
+            "(Yoru ni Kakeru)",
+            "",
+        ] {
+            assert_eq!(title_before_translation(title), None, "{title}");
+        }
+        // A word that only starts like a guest's isn't one.
+        assert_eq!(title_before_translation("夜に駆ける (Feather)").as_deref(), Some("夜に駆ける"));
+        // More versions, in a bracket or after a dash.
+        for title in [
+            "夜に駆ける (Piano)",
+            "夜に駆ける (Acoustic)",
+            "夜に駆ける (Instrumental)",
+            "夜に駆ける (TV Size)",
+            "夜に駆ける (Short Ver.)",
+            "夜に駆ける (Off Vocal)",
+            "夜に駆ける (From THE FIRST TAKE)",
+            "夜に駆ける - From THE FIRST TAKE",
+        ] {
+            assert_eq!(title_before_translation(title), None, "{title}");
+            assert_eq!(scrobble_title(title), title);
+        }
+    }
+
+    #[test]
+    fn scrobbles_take_the_title_without_its_romanization() {
+        for (title, own) in [
+            ("夜に駆ける (Yoru ni Kakeru)", "夜に駆ける"),
+            ("夜に駆ける（Yoru ni Kakeru）", "夜に駆ける"),
+            ("夜に駆ける 【Yoru ni Kakeru】", "夜に駆ける"),
+            ("孤勇者 - Warrior of the Darkness", "孤勇者"),
+            // A bracket in the title's own script is part of it, and so is a number.
+            ("曲名 (TVサイズ)", "曲名 (TVサイズ)"),
+            ("曲名 (弾き語り)", "曲名 (弾き語り)"),
+            ("曲名 (2)", "曲名 (2)"),
+            ("曲 (Foo (Bar))", "曲 (Foo (Bar))"),
+            ("曲 [Yoru (Night)]", "曲 [Yoru (Night)]"),
+            ("夜 (w/ Someone)", "夜 (w/ Someone)"),
+            ("夜)", "夜)"),
+            ("孤勇者 (《英雄聯盟》主題曲) - Warrior of the Darkness", "孤勇者 (《英雄聯盟》主題曲)"),
+            ("夜に駆ける (Live)", "夜に駆ける (Live)"),
+            ("夜に駆ける (feat. Someone)", "夜に駆ける (feat. Someone)"),
+            ("Yoru ni Kakeru (夜に駆ける)", "Yoru ni Kakeru (夜に駆ける)"),
+            ("Lemon (Remix)", "Lemon (Remix)"),
+            ("Lemon", "Lemon"),
+        ] {
+            assert_eq!(scrobble_title(title), own, "{title}");
+        }
+        // For lyrics it comes off too.
+        assert_eq!(title_before_translation("曲名 (弾き語り)").as_deref(), Some("曲名"));
+    }
+
+    #[test]
     fn netease_searches_and_matches_by_the_title_before_its_translation() {
         let found = json!([
             {"name": "孤勇者", "ar": [{"name": "陈奕迅", "alias": ["Eason Chan"]}], "dt": 256000, "id": 1},
@@ -2436,7 +2547,7 @@ mod netease_tests {
         ]);
         // YouTube's own title for it has both.
         for title in ["孤勇者 - Warrior of the Darkness", "孤勇者 – Warrior of the Darkness", "孤勇者 (Warrior of the Darkness)", "孤勇者 (《英雄聯盟:雙城之戰》動畫劇集中文主題曲) - Warrior of the Darkness"] {
-            assert_eq!(netease_base(title).as_deref(), Some("孤勇者"), "{title}");
+            assert_eq!(title_before_translation(title).as_deref(), Some("孤勇者"), "{title}");
             assert_eq!(netease_match(&found, title, "Eason Chan", 256000), Some(1), "{title}");
             // Someone else's of another length isn't this one.
             assert_eq!(netease_match(&found, title, "Someone Else", 258500), None, "{title}");
@@ -2444,10 +2555,10 @@ mod netease_tests {
         // A version, a title in Latin letters, and a dash with more of a title after it stay whole.
         // A number after a dash, or a title in accented Latin letters, too.
         for title in ["孤勇者 - Live", "孤勇者 - Remastered", "Love - Hate", "孤勇者 - 另一条路", "晴天 - 2", "Élan - Part II"] {
-            assert_eq!(netease_base(title), None, "{title}");
+            assert_eq!(title_before_translation(title), None, "{title}");
         }
         // Only a translation comes off: a version before it stays.
-        assert_eq!(netease_base("孤勇者 (Live) - Warrior of the Darkness").as_deref(), Some("孤勇者 (Live)"));
+        assert_eq!(title_before_translation("孤勇者 (Live) - Warrior of the Darkness").as_deref(), Some("孤勇者 (Live)"));
         assert_eq!(netease_match(&found, "孤勇者 - Live", "Eason Chan", 257000), Some(2));
         // The whole title beats the title before its translation, a little closer in length.
         let both = json!([

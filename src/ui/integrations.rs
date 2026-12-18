@@ -252,7 +252,8 @@ impl App {
         let now = crate::unix_secs() as i64;
         let play = crate::lastfm::Scrobble {
             artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
-            track: t.title.clone(),
+            // The song's own title, without the translation YouTube adds ("夜に駆ける (Yoru ni Kakeru)").
+            track: crate::lyrics::scrobble_title(&t.title),
             album: t.album.as_ref().map(|a| a.name.clone()),
             duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
             // When it started, in real time.

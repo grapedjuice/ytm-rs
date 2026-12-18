@@ -1925,12 +1925,17 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Op
 
 /// Soft drop shadow under a rounded rect (e.g. artwork).
 pub fn soft_shadow(ui: &Ui, rect: Rect, radius: f32, blur: f32, alpha: f32) {
-    shadow_dropped(ui, rect, radius, blur, alpha, (blur * 0.35) as i8);
+    soft_shadow_in(ui.painter(), rect, radius, blur, alpha);
+}
+
+/// [`soft_shadow`] painted on an explicit painter (e.g. with a wider clip rect so the blur isn't cut off).
+pub fn soft_shadow_in(painter: &egui::Painter, rect: Rect, radius: f32, blur: f32, alpha: f32) {
+    shadow_dropped(painter, rect, radius, blur, alpha, (blur * 0.35) as i8);
 }
 
 /// [`soft_shadow`] exactly where `rect` is, for a caller that already moved it by the theme's own offset.
 pub fn soft_shadow_placed(ui: &Ui, rect: Rect, radius: f32, blur: f32, alpha: f32) {
-    shadow_dropped(ui, rect, radius, blur, alpha, 0);
+    shadow_dropped(ui.painter(), rect, radius, blur, alpha, 0);
 }
 
 /// A soft round shadow for a disc of any size, fading out over `blur` past its edge.
@@ -1956,9 +1961,9 @@ pub fn disc_shadow(ui: &Ui, center: Pos2, r: f32, blur: f32, alpha: f32) {
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
-fn shadow_dropped(ui: &Ui, rect: Rect, radius: f32, blur: f32, alpha: f32, drop: i8) {
+fn shadow_dropped(painter: &egui::Painter, rect: Rect, radius: f32, blur: f32, alpha: f32, drop: i8) {
     let s = egui::epaint::Shadow { offset: [0, drop], blur: blur as u8, spread: 0, color: theme::shade(alpha) };
-    ui.painter().add(s.as_shape(rect, CornerRadius::same(radius as u8)));
+    painter.add(s.as_shape(rect, CornerRadius::same(radius as u8)));
 }
 
 /// What's playing, published by the app each frame so cards can show a pause button

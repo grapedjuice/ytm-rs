@@ -1606,8 +1606,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.horizontal_top(|ui| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
-        let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
-        widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
+        let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 28.0, 0.3]);
+        // The scroll area clips right at the cover's left edge; let the shadow bleed into the page's left margin.
+        let mut shadow_clip = ui.clip_rect();
+        shadow_clip.min.x = (shadow_clip.min.x - 28.0).max(0.0);
+        widgets::soft_shadow_in(&ui.painter().with_clip_rect(shadow_clip), img.translate(vec2(0.0, sy)), theme::card_radius() + 2.0, sb, sa);
         paint_cover(ui, img, &c.thumbs, theme::card_radius() + 2.0, 1.0);
         widgets::download_veil(ui, img, theme::card_radius() + 2.0, id);
         // Over the download's veil, so the pencil isn't split by it.

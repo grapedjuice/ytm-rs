@@ -556,6 +556,15 @@ impl App {
         self.request_heatmap();
     }
 
+    /// Nothing plays on from the current song (the queue ran out, only hidden songs are
+    /// left, or it wouldn't play) and the player has let go of it: it waits at its start.
+    /// Play or its row starts it again as a new play; the seek bar moves where it starts.
+    pub(super) fn park_at_start(&mut self) {
+        self.audio.status.position_ms.store(0, Ordering::Relaxed);
+        self.resume_at = Some(Duration::ZERO);
+        self.resume_counts = true;
+    }
+
     /// Set the sleep timer, or call it off with `None`.
     pub(super) fn set_sleep(&mut self, sleep: Option<Sleep>) {
         self.sleep = sleep;
@@ -1081,6 +1090,7 @@ impl App {
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         self.audio.send(AudioCmd::Stop);
         if !self.jam.guest() {
+            self.park_at_start();
             self.ended = self.queue.at_end();
             if self.ended {
                 self.top_up();

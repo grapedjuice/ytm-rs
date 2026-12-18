@@ -262,7 +262,7 @@ impl App {
 
     /// ← or → pressed (`back`), held if `repeat`: 5 seconds back or on. Nothing playing,
     /// a live stream or a length not known yet has nowhere to go, nor does a queue played
-    /// out (the player has stopped, and drops a seek).
+    /// out whose song isn't waiting at its start (the player has stopped, and drops a seek).
     pub(super) fn seek_by_key(&mut self, ctx: &egui::Context, back: bool, repeat: bool) {
         // A drag on a seek bar has the position, as it does from the wheel.
         let time = ctx.input(|i| i.time);
@@ -282,9 +282,9 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Whether a key may seek: a song is on and not played out, no seek bar is being
-    /// dragged (it has the position, as it does from the wheel), and in a jam, only with
-    /// the host's say-so.
+    /// Whether a key may seek: a song is on and not played out (one waiting at its start
+    /// can still move its start point), no seek bar is being dragged (it has the position,
+    /// as it does from the wheel), and in a jam, only with the host's say-so.
     fn key_can_seek(&self, ctx: &egui::Context) -> bool {
         let down = ctx.input(|i| i.pointer.any_down());
         let played_out = self.ended && self.resume_at.is_none();

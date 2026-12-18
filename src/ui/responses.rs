@@ -50,7 +50,12 @@ impl App {
                     if self.repeats_one() {
                         self.play_current();
                     } else {
+                        let before = self.generation;
                         self.next();
+                        // Nothing started (the last song, or only hidden ones after it).
+                        if self.generation == before {
+                            self.park_at_start();
+                        }
                         // The last song ran out: radio's next songs carry on when they come.
                         self.ended = self.queue.at_end() && !self.buffering;
                         if self.ended {
@@ -1289,6 +1294,10 @@ impl App {
                 self.skip_streak = 0;
                 // The last song: radio's next songs, when they come, go on from it.
                 self.ended = !has_next;
+                // A guest's song is the room's to start again (`jam::sync`).
+                if self.ended && !self.jam.guest() {
+                    self.park_at_start();
+                }
                 self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
             }
         }

@@ -7,6 +7,11 @@ dialog-delete-playlist-title = 删除播放列表？
 dialog-delete-playlist = 删除播放列表
 dialog-delete-upload-title = 删除上传内容？
 dialog-delete-upload = 删除上传
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = 添加这个来源？
+dialog-add-source = 添加来源
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name }（{ $host }）会收到你正在播放和接下来要播的歌曲的标题和艺术家；如果打开“从来源下载”，还会收到你下载的歌曲信息，并且能看到你的 IP 地址，若使用代理则是代理的 IP。ytm-rs 不提供也不检查来源。只添加你信任、并且有权使用的来源。
 dialog-name = 姓名
 dialog-my-playlist = 我的播放列表
 dialog-search-playlists = 搜索您的播放列表
@@ -54,3 +59,32 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = 仍然添加
 dialog-skip-duplicates = 跳过重复
+dialog-lyrics-title = 搜索歌词
+dialog-lyrics-field-title = 标题
+dialog-lyrics-hint-title = 歌曲标题
+dialog-lyrics-field-artist = 艺术家
+dialog-lyrics-hint-artist = 艺术家名称
+dialog-lyrics-field-album = 专辑
+dialog-lyrics-hint-album = 可选
+dialog-lyrics-field-duration = 时长
+dialog-lyrics-hint-duration = 例如 3:45
+dialog-lyrics-search = 搜索
+dialog-lyrics-import = 导入文件…
+dialog-lyrics-searching = 正在搜索…
+dialog-lyrics-no-results = 没有找到歌词。试试改标题或艺术家，或导入一个文件。
+dialog-lyrics-import-empty = 该文件里没有可用的歌词。
+dialog-lyrics-import-failed = 无法读取文件：{ $error }
+dialog-lyrics-import-too-large = 该文件作为歌词太大（超过 { $limit } MB）。
+dialog-lyrics-import-not-utf8 = 该文件不是 UTF-8 或 UTF-16 文本，无法当作歌词读取。
+dialog-lyrics-search-failed = 无法连接歌词服务。请检查网络后再试。
+dialog-lyrics-file-filter = 歌词
+lyrics-source-local-file = 本地文件
+dialog-lyrics-lines =
+    { $count ->
+        [one] { $count } 行
+       *[other] { $count } 行
+    }
+dialog-export-playlist = 导出播放列表
+dialog-export-csv = 另存为 CSV…
+dialog-export-json = 另存为 JSON…
+dialog-export-extension = 此格式请使用 .{ $extension } 扩展名。

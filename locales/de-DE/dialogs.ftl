@@ -7,6 +7,11 @@ dialog-delete-playlist-title = Playlist löschen?
 dialog-delete-playlist = Playlist löschen
 dialog-delete-upload-title = Upload löschen?
 dialog-delete-upload = Upload löschen
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Diese Quelle hinzufügen?
+dialog-add-source = Quelle hinzufügen
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) erhält Titel und Interpret der Titel, die du abspielst, derer, die als Nächstes kommen, und derer, die du herunterlädst, wenn du „Von Quellen herunterladen“ einschaltest, und kann deine IP-Adresse sehen oder die deines Proxys, falls du einen verwendest. ytm-rs stellt keine Quellen bereit und prüft sie nicht. Füge nur solche hinzu, denen du vertraust und die du nutzen darfst.
 dialog-name = Name
 dialog-my-playlist = Meine Playlist
 dialog-search-playlists = Deine Playlists durchsuchen
@@ -55,3 +60,32 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Trotzdem hinzufügen
 dialog-skip-duplicates = Duplikate überspringen
+dialog-lyrics-title = Liedtext suchen
+dialog-lyrics-field-title = Titel
+dialog-lyrics-hint-title = Titelname
+dialog-lyrics-field-artist = Interpret
+dialog-lyrics-hint-artist = Interpretenname
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Optional
+dialog-lyrics-field-duration = Dauer
+dialog-lyrics-hint-duration = z. B. 3:45
+dialog-lyrics-search = Suchen
+dialog-lyrics-import = Datei importieren…
+dialog-lyrics-searching = Suche läuft…
+dialog-lyrics-no-results = Kein Liedtext gefunden. Passe Titel oder Interpret an oder importiere eine Datei.
+dialog-lyrics-import-empty = Diese Datei enthält keinen verwendbaren Liedtext.
+dialog-lyrics-import-failed = Datei konnte nicht gelesen werden: { $error }
+dialog-lyrics-import-too-large = Diese Datei ist zu groß für Liedtexte (über { $limit } MB).
+dialog-lyrics-import-not-utf8 = Diese Datei ist kein UTF-8- oder UTF-16-Text und kann daher nicht als Liedtext gelesen werden.
+dialog-lyrics-search-failed = Die Liedtextdienste waren nicht erreichbar. Prüfe deine Verbindung und versuch es erneut.
+dialog-lyrics-file-filter = Liedtexte
+lyrics-source-local-file = Lokale Datei
+dialog-lyrics-lines =
+    { $count ->
+        [one] { $count } Zeile
+       *[other] { $count } Zeilen
+    }
+dialog-export-playlist = Playlist exportieren
+dialog-export-csv = Als CSV speichern…
+dialog-export-json = Als JSON speichern…
+dialog-export-extension = Verwende für dieses Format die Dateiendung .{ $extension }.

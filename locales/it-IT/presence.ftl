@@ -8,6 +8,7 @@ discord-hide-details-desc = Mostra solo che è in riproduzione della musica. Det
 discord-status = Stato Discord
 discord-status-text = Testo dello stato
 discord-status-text-desc = Scegli la prima riga sotto il tuo nome nell’elenco. La scheda mostra sempre il nome dell’app.
+discord-status-both-desc = Mostra entrambe le righe sotto il tuo nome come «Riga 1 - Riga 2». Anche la prima riga della scheda profilo le mostra entrambe.
 discord-app-name = Nome dell’app
 discord-app-name-desc = Sostituisce «{ $name }» su Discord. Lascia vuoto per mantenere l’originale.
 discord-card = Scheda Discord

@@ -4,6 +4,7 @@ window-update-ready = Actualizare pregătită
 
 ui-off = Dezactivat
 ui-none = Niciuna
+ui-loud = Tare
 ui-normal = Normal
 ui-quiet = Încet
 ui-crossfeed-light = Slab

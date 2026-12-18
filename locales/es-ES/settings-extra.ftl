@@ -19,3 +19,29 @@ extra-shortcuts-blocked = El sistema no permitió configurar los atajos de ytm-r
 extra-unavailable-here = No disponible aquí
 extra-shortcut-app-conflict = Puede que otra aplicación lo use
 extra-reset = Restablecer
+extra-shortcut-clear = Borrar
+extra-shortcuts-on = Usar atajos en todo el sistema
+extra-shortcuts-focused = Solo mientras esta ventana esté delante
+extra-shortcuts-focused-desc = Cuando otra app esté delante, recibe estas teclas. Mostrar u ocultar la ventana sigue funcionando.
+themes-installed = Instalado
+themes-remove = Quitar
+themes-import = Importar archivo de tema
+themes-top = Temas destacados de la comunidad
+themes-browse = Ver todos los temas
+themes-downloads = { $count ->
+    [one] 1 descarga
+   *[other] { $count } descargas
+    }
+themes-by-and-downloads = por { $name } · { $downloads }
+themes-link-install = Instalar este tema
+themes-applied = Tema { $name } aplicado
+themes-installed-toast = { $name } instalado
+themes-removed = { $name } quitado
+themes-remove-failed = No se pudo quitar { $name }
+themes-already-included = { $name } ya está incluido
+themes-failed-unreachable = No se pudo conectar con el sitio de temas. Comprueba la conexión e inténtalo de nuevo.
+themes-failed-no-site = Aún no se pueden instalar temas desde el sitio.
+themes-failed-not-found = No se encontró ese tema. Puede que se haya eliminado.
+themes-failed-newer = Este tema necesita una versión más nueva de ytm-rs.
+themes-failed-invalid = Ese no es un archivo de tema válido.
+themes-failed-save = No se pudo guardar el tema.

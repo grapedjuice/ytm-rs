@@ -147,7 +147,8 @@ settings-couldnt-play-on = { $name } で再生できなかったため、この�
 settings-windows-default = Windows の既定
 settings-system-default = システムの既定
 settings-not-connected = { $name }（未接続）
-settings-normalization-off-desc = 曲を元の音量で再生します。「ノーマル」は曲ごとの音量をそろえ、「静か」はさらに低い音量でそろえます。
+settings-normalization-off-desc = 曲を元の音量で再生します。「ノーマル」は曲ごとの音量をそろえ、「ラウド」はさらに高い音量でそろえ、「静か」はさらに低い音量でそろえます。
+settings-normalization-loud-desc = 曲ごとの音量を高めにそろえます。ノーマルより 3 dB 大きく、音量の大きい曲は控えめに抑え、音量の小さい曲は最大 6 dB 増幅します。
 settings-normalization-normal-desc = 曲ごとの音量をそろえます。YouTube Music と同様に音量の大きい曲は抑え、音量の小さい曲は最大 6 dB 増幅します。
 settings-normalization-quiet-desc = 曲ごとの音量を低めにそろえます。音量の大きい曲をさらに抑えるため、音量の小さい曲を増幅する必要がほとんどありません。
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.

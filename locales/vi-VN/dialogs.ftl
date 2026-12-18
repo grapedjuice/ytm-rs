@@ -7,6 +7,11 @@ dialog-delete-playlist-title = Xóa danh sách phát?
 dialog-delete-playlist = Xóa danh sách phát
 dialog-delete-upload-title = Xóa nội dung tải lên?
 dialog-delete-upload = Xóa tải lên
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Thêm nguồn này?
+dialog-add-source = Thêm nguồn
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) sẽ nhận tiêu đề và nghệ sĩ của các bài hát bạn phát và các bài tiếp theo, cùng các bài bạn tải xuống nếu bạn bật Tải xuống từ nguồn, và có thể thấy địa chỉ IP của bạn, hoặc IP của proxy nếu bạn dùng. ytm-rs không cung cấp hay kiểm tra nguồn. Chỉ thêm những nguồn bạn tin tưởng và có quyền sử dụng.
 dialog-name = Tên
 dialog-my-playlist = Danh sách phát của tôi
 dialog-search-playlists = Tìm trong danh sách phát của bạn
@@ -54,3 +59,31 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Vẫn thêm
 dialog-skip-duplicates = Bỏ qua bản trùng
+dialog-lyrics-title = Tìm lời bài hát
+dialog-lyrics-field-title = Tiêu đề
+dialog-lyrics-hint-title = Tiêu đề bài hát
+dialog-lyrics-field-artist = Nghệ sĩ
+dialog-lyrics-hint-artist = Tên nghệ sĩ
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Không bắt buộc
+dialog-lyrics-field-duration = Thời lượng
+dialog-lyrics-hint-duration = ví dụ 3:45
+dialog-lyrics-search = Tìm
+dialog-lyrics-import = Nhập tệp…
+dialog-lyrics-searching = Đang tìm…
+dialog-lyrics-no-results = Không tìm thấy lời bài hát. Hãy thử chỉnh tiêu đề hoặc nghệ sĩ, hoặc nhập một tệp.
+dialog-lyrics-import-empty = Tệp đó không chứa lời bài hát dùng được.
+dialog-lyrics-import-failed = Không đọc được tệp: { $error }
+dialog-lyrics-import-too-large = Tệp đó quá lớn cho lời bài hát (hơn { $limit } MB).
+dialog-lyrics-import-not-utf8 = Tệp đó không phải văn bản UTF-8 hoặc UTF-16, nên không thể đọc thành lời bài hát.
+dialog-lyrics-search-failed = Không kết nối được các dịch vụ lời bài hát. Hãy kiểm tra kết nối và thử lại.
+dialog-lyrics-file-filter = Lời bài hát
+lyrics-source-local-file = Tệp cục bộ
+dialog-lyrics-lines =
+    { $count ->
+       *[other] { $count } dòng
+    }
+dialog-export-playlist = Xuất danh sách phát
+dialog-export-csv = Lưu dạng CSV…
+dialog-export-json = Lưu dạng JSON…
+dialog-export-extension = Dùng phần mở rộng tệp .{ $extension } cho định dạng này.

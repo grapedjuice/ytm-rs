@@ -7,6 +7,11 @@ dialog-delete-playlist-title = Çalma listesi silinsin mi?
 dialog-delete-playlist = Çalma listesini sil
 dialog-delete-upload-title = Yükleme silinsin mi?
 dialog-delete-upload = Yüklemeyi sil
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Bu kaynak eklensin mi?
+dialog-add-source = Kaynak ekle
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) kaynağına çaldığınız şarkıların ve sıradakilerin, Kaynaklardan indir açıksa indirdiklerinizin de başlığı ve sanatçısı gönderilir; IP adresinizi veya kullanıyorsanız vekilinizin adresini görebilir. ytm-rs kaynak sağlamaz veya denetlemez. Yalnızca güvendiğiniz ve kullanma hakkınız olan kaynakları ekleyin.
 dialog-name = Ad
 dialog-my-playlist = Çalma listem
 dialog-search-playlists = Çalma listelerinizde arayın
@@ -55,3 +60,32 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Yine de ekle
 dialog-skip-duplicates = Yinelenenleri atla
+dialog-lyrics-title = Şarkı sözü ara
+dialog-lyrics-field-title = Başlık
+dialog-lyrics-hint-title = Şarkı başlığı
+dialog-lyrics-field-artist = Sanatçı
+dialog-lyrics-hint-artist = Sanatçı adı
+dialog-lyrics-field-album = Albüm
+dialog-lyrics-hint-album = İsteğe bağlı
+dialog-lyrics-field-duration = Süre
+dialog-lyrics-hint-duration = ör. 3:45
+dialog-lyrics-search = Ara
+dialog-lyrics-import = Dosya içe aktar…
+dialog-lyrics-searching = Aranıyor…
+dialog-lyrics-no-results = Şarkı sözü bulunamadı. Başlığı veya sanatçıyı değiştirmeyi deneyin ya da bir dosya içe aktarın.
+dialog-lyrics-import-empty = Bu dosyada kullanılabilir şarkı sözü yok.
+dialog-lyrics-import-failed = Dosya okunamadı: { $error }
+dialog-lyrics-import-too-large = Bu dosya şarkı sözleri için çok büyük ({ $limit } MB üzeri).
+dialog-lyrics-import-not-utf8 = Bu dosya UTF-8 veya UTF-16 metin değil, bu yüzden şarkı sözü olarak okunamaz.
+dialog-lyrics-search-failed = Şarkı sözü hizmetlerine ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.
+dialog-lyrics-file-filter = Şarkı sözleri
+lyrics-source-local-file = Yerel dosya
+dialog-lyrics-lines =
+    { $count ->
+        [one] { $count } satır
+       *[other] { $count } satır
+    }
+dialog-export-playlist = Çalma listesini dışa aktar
+dialog-export-csv = CSV olarak kaydet…
+dialog-export-json = JSON olarak kaydet…
+dialog-export-extension = Bu biçim için .{ $extension } dosya uzantısını kullanın.

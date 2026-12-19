@@ -317,6 +317,10 @@ pub enum LinkTo {
     Song(Track),
     /// The song at this place in the album or playlist the link names.
     InList(Target, Vec<Track>, usize),
+    /// Another service's song or album that no result surely is: what to search for.
+    Search(String),
+    /// A Spotify playlist's id, for the transfer.
+    Transfer(String),
 }
 
 pub struct Explore {
@@ -1756,7 +1760,8 @@ impl Backend {
                 let id = ytm::song_artist(api, video_id, name, me).await?;
                 Ok(id.map(|id| LinkTo::Page(Target::Artist(id))))
             }
-            Link::Page(_) | Link::Jam(_) | Link::Theme(_) => Ok(None),
+            Link::Elsewhere(item) => crate::elsewhere::find(api, item, me).await,
+            Link::Page(_) | Link::Jam(_) | Link::Theme(_) | Link::SpotifyPlaylist(_) => Ok(None),
         }
     }
 
@@ -4315,11 +4320,17 @@ impl Backend {
     pub fn is_logged_in(&self) -> bool {
         self.api.account().is_some()
     }
+
+    /// The account and channel the listening history files plays under: a short hash,
+    /// `None` signed out (or before the account's ID is known).
+    pub fn history_account(&self) -> Option<String> {
+        self.api.account().and_then(|s| s.history_key())
+    }
 }
 
 /// Test instances (`YTM_BACKGROUND`) keep plays out of the account's history unless
 /// `YTM_REPORT_PLAYS` is set.
-fn reports_plays() -> bool {
+pub(crate) fn reports_plays() -> bool {
     std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_REPORT_PLAYS").is_some()
 }
 

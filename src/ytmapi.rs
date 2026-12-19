@@ -221,15 +221,17 @@ impl Api {
         }
     }
 
-    /// Fill in the signed-in browser's visitor ID for a session from before it was kept.
+    /// Fill in the signed-in browser's visitor ID and the account's ID for a session from
+    /// before they were kept.
     pub async fn ensure_visitor(&self) {
-        let Some(account) = self.account().filter(|a| a.visitor_data.is_none()) else { return };
+        let Some(account) = self.account().filter(|a| a.visitor_data.is_none() || a.user.is_none()) else { return };
         match self.session_from_cookie(&account.cookie).await {
             Ok(fresh) => {
                 let mut slot = self.account.write().unwrap();
                 if let Some(cur) = slot.as_ref().filter(|s| s.same_login(&account)) {
                     let mut next = (**cur).clone();
-                    next.visitor_data = fresh.visitor_data;
+                    next.visitor_data = next.visitor_data.take().or(fresh.visitor_data);
+                    next.user = next.user.take().or(fresh.user);
                     if let Some(dir) = self.file.parent() {
                         next.save(dir);
                     }
@@ -625,10 +627,9 @@ impl Api {
         anyhow::ensure!(html.contains("\"USER_SESSION_ID\":\""), NotSignedIn);
         // `datasyncId` is "<page>||<user>" for a brand channel and "<user>||" for the
         // account's own channel; requests for a brand channel name it in X-Goog-PageId.
-        let page_id = between(&html, "\"datasyncId\":\"", "\"").and_then(|d| {
-            let (page, user) = d.split_once("||")?;
-            (!user.is_empty()).then(|| page.to_owned())
-        });
+        let datasync = between(&html, "\"datasyncId\":\"", "\"").and_then(|d| d.split_once("||"));
+        let page_id = datasync.and_then(|(page, user)| (!user.is_empty()).then(|| page.to_owned()));
+        let user = datasync.map(|(page, user)| if user.is_empty() { page } else { user }).filter(|u| !u.is_empty()).map(str::to_owned);
         let session_index = between(&html, "\"SESSION_INDEX\":\"", "\"").and_then(|s| s.parse().ok()).unwrap_or(0);
         let mut session = Session::new(cookie.to_owned(), session_index, page_id);
         // Keep any cookies Google rotated in this response on a brand-new sign-in too.
@@ -637,6 +638,7 @@ impl Api {
         }
         anyhow::ensure!(session.has_auth_cookie(), crate::tr!("backend-cookie-no-sapisid"));
         session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|v| !v.is_empty()).map(str::to_owned);
+        session.user = user;
         Ok(session)
     }
 }
@@ -765,7 +767,7 @@ fn local_tz() -> (String, i32) {
 }
 
 #[cfg(windows)]
-fn utc_offset_minutes() -> i32 {
+pub(crate) fn utc_offset_minutes() -> i32 {
     #[repr(C)]
     struct SystemTime([u16; 8]);
     #[repr(C)]
@@ -794,7 +796,7 @@ fn utc_offset_minutes() -> i32 {
 }
 
 #[cfg(unix)]
-fn utc_offset_minutes() -> i32 {
+pub(crate) fn utc_offset_minutes() -> i32 {
     // SAFETY: localtime_r fills the out-parameter from a valid time_t.
     unsafe {
         let now = libc::time(std::ptr::null_mut());

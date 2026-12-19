@@ -635,6 +635,12 @@ impl App {
                 }
                 self.drop_pending_play();
             }
+            (Link::SpotifyPlaylist(id), _) => return transfer::open_playlist(self, id),
+            // Reading the other service and searching takes a few seconds.
+            (Link::Elsewhere(item), _) => {
+                self.toast(if item.album() { crate::tr!("link-finding-album") } else { crate::tr!("link-finding-song") });
+                self.drop_pending_play();
+            }
             (Link::Resolve(_) | Link::SongArtist { .. }, _) => {}
         }
         self.link_pending = Some(link.clone());
@@ -728,6 +734,14 @@ impl App {
         }
         palette::shortcut(self, ctx);
         let typing = ctx.egui_wants_keyboard_input();
+        // A link pasted outside a text box opens, as one pasted in the search box does with Enter.
+        if !typing
+            && !modal_open
+            && !backup_prompt_open
+            && let Some(link) = ctx.input(|i| crate::link::pasted(&i.events))
+        {
+            self.actions.push(Action::OpenLink(link, false));
+        }
         // In a text box, Ctrl+arrows move the cursor by words (and lines) instead; on a
         // focused button or slider they still skip and change the volume.
         let editing = ctx.text_edit_focused();

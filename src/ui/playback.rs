@@ -477,7 +477,7 @@ impl App {
     pub(super) fn drop_pending_play(&mut self) {
         self.play_pending = None;
         self.offline_play_pending = None;
-        self.link_pending.take_if(|l| matches!(l, Link::Song { .. }));
+        self.link_pending.take_if(|l| plays(l));
     }
 
     /// Put last session's queue back, paused at the saved position, without loading audio.
@@ -865,6 +865,7 @@ impl App {
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.song_lookup = song_of.is_some().then_some(self.generation);
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
+        self.note_play(report);
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(from);
@@ -894,8 +895,24 @@ impl App {
 
     /// The track playing played to its end: it starts from the top next time.
     pub(super) fn left_at_end(&mut self) {
+        self.listening.end(crate::history::End::Done);
         if let Some(id) = self.left_from.take() {
             self.resume.forget(&id);
+        }
+    }
+
+    /// The track playing is as good as over: on to the next, or to it again on Repeat one.
+    /// With nothing to go on to, it plays on.
+    pub(super) fn go_on_from_end(&mut self) {
+        let before = self.generation;
+        self.listening.played_out();
+        if self.repeats_one() {
+            self.play_current();
+        } else {
+            self.next();
+        }
+        if self.generation == before {
+            self.listening.plays_on();
         }
     }
 
@@ -1185,6 +1202,7 @@ impl App {
             }
         };
         self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation });
+        self.note_play(true);
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(Duration::ZERO);
@@ -1194,6 +1212,55 @@ impl App {
         self.refresh_lyrics(shown);
         self.top_up();
         self.prefetch_next();
+    }
+
+    /// The listening history: a new play starts as `self.generation` (`!report`: the same
+    /// one goes on, unless none is).
+    fn note_play(&mut self, report: bool) {
+        if !report && self.listening.carry_on(self.generation) {
+            return;
+        }
+        let Some(song) = self.heard_song().map(crate::history::Song::of) else { return };
+        let context = self.play_context();
+        let account = self.backend.history_account();
+        self.listening.begin(self.generation, song, account, context);
+    }
+
+    /// Where the playing song came from, for the listening history.
+    fn play_context(&self) -> Option<crate::history::Context> {
+        use super::queue::QueueList as L;
+        let (kind, id) = if self.queue.plays_elsewhere() {
+            // Autoplay, radio, or added to the queue.
+            ("queue", None)
+        } else {
+            match self.queue_list.as_ref()? {
+                L::Album(id) => ("album", Some(id)),
+                L::Playlist(id) | L::Offline(id) => ("playlist", Some(id)),
+                L::Artist(id) => ("artist", Some(id)),
+                L::History => ("history", None),
+                L::Uploads => ("uploads", None),
+                L::Downloads => ("downloads", None),
+            }
+        };
+        Some(crate::history::Context { kind, id: id.cloned() })
+    }
+
+    /// Every frame: the listening history notes a stop and the song version a music
+    /// video turned out to play as, and what it has to say is shown.
+    pub(super) fn sync_history(&mut self) {
+        let note = self.listening.frame(self.generation);
+        let song = self.playing_as.as_ref().filter(|p| p.generation == self.generation && !p.song.has_video()).map(|p| &p.song);
+        if self.listening.wants_song(song)
+            && let Some(song) = song.map(crate::history::Song::of)
+        {
+            self.listening.retag(song);
+        }
+        match note {
+            Some(crate::history::Note::Cleared) => self.toast(crate::tr!("settings-history-cleared")),
+            Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
+            Some(crate::history::Note::Failed(e)) => self.toast(e),
+            None => {}
+        }
     }
 
     /// `t` is explicit while those are hidden: it won't play, and the toast says why.
@@ -1363,13 +1430,7 @@ impl App {
             // With A-B repeat, a skip to its end or past goes back to its start, as reaching
             // the end would; any other stays in the song, which doesn't finish while it loops.
             Some((start, end)) if pos >= end || seg.end >= end => self.loop_back(start),
-            None if seg.end >= duration - 1.0 => {
-                if self.repeats_one() {
-                    self.play_current();
-                } else {
-                    self.next();
-                }
-            }
+            None if seg.end >= duration - 1.0 => self.go_on_from_end(),
             _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
         }
     }
@@ -1814,5 +1875,39 @@ mod tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "s0"));
         assert_eq!(shelves[2].title, "Mixed");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "s1"));
+    }
+}
+
+/// Whether the link's answer can start a song, so that a song played meanwhile drops it.
+/// An album from another service only opens its page, which a new page drops (`App::go`).
+fn plays(link: &Link) -> bool {
+    match link {
+        Link::Song { .. } => true,
+        Link::Elsewhere(item) => !item.album(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod pending_link_tests {
+    use super::*;
+    use crate::elsewhere::Item;
+
+    /// A Spotify song still being found doesn't replace a song played by hand meanwhile.
+    #[test]
+    fn a_late_music_link_answer_does_not_replace_a_song_played_meanwhile() {
+        let song = Link::Elsewhere(Item::SpotifyTrack("4PTG3Z6ehGkBFwjybzWkR8".into()));
+        let mut pending = Some(song.clone());
+        // Played by hand (`drop_pending_play`).
+        pending.take_if(|l| plays(l));
+        // The answer comes: only taken while it's still the pending link (`Resp::Link`).
+        assert!(pending.take_if(|l| *l == song).is_none());
+
+        for link in [Link::Elsewhere(Item::Short("https://spotify.link/ZcVGq9dB2Mb".into())), Link::Elsewhere(Item::Shazam("5933917".into()))] {
+            assert!(plays(&link), "{link:?}");
+        }
+        // An album only opens its page.
+        assert!(!plays(&Link::Elsewhere(Item::SpotifyAlbum("6eUW0wxWtzkFdaEFsTJto6".into()))));
+        assert!(!plays(&Link::SpotifyPlaylist("37i9dQZF1DXcBWIGoYBM5M".into())));
     }
 }

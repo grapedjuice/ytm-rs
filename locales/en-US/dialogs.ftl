@@ -2,6 +2,8 @@
 
 dialog-clear-cache-title = Clear cache?
 dialog-cache-freed-size = This frees up { $size }.
+dialog-clear-history-title = Clear listening history?
+dialog-clear-history-body = Every play noted on this computer is deleted, for every account. This can't be undone.
 dialog-cache-frees-space = This frees up space.
 dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist

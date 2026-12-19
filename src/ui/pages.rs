@@ -5226,7 +5226,7 @@ fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
 }
 
 /// Paint `v` into `rect`, from the ICO entry that fits its size in physical pixels.
-fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
+pub(super) fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
     let px = (rect.width() * ui.ctx().pixels_per_point()).ceil() as u32;
     // A texture per entry, not per size asked for: zooming mostly lands on the same entry.
     let w = v.entry_width(px);

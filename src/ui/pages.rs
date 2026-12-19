@@ -3375,6 +3375,7 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
         let ratings = &mut app.rating_settings;
         for (i, (title, description, value)) in [
             (tr!("settings-ratings-player-button"), tr!("settings-ratings-player-button-desc"), &mut ratings.player_button),
+            (tr!("settings-ratings-bar-playlist"), tr!("settings-ratings-bar-playlist-desc"), &mut ratings.bar_playlist_button),
             (tr!("settings-ratings-list-icons"), tr!("settings-ratings-list-icons-desc"), &mut ratings.list_icons),
             (tr!("settings-ratings-dim-disliked"), tr!("settings-ratings-dim-disliked-desc"), &mut ratings.dim_disliked),
             (tr!("settings-ratings-skip-disliked"), tr!("settings-ratings-skip-disliked-desc"), &mut ratings.skip_disliked),

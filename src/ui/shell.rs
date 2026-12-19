@@ -2604,33 +2604,49 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
         // Folded away in a very narrow window: a right click on the song has both.
         if fold < 5 {
-            let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
-            let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
-            let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
-            // Named on hover like the bar's other buttons, but not over "hold to remove".
-            let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
-            let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
-            let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
-            ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
-            let rating_size = 19.0;
-            let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
-            // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
-            let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
-            let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
-            let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
-            let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
-            if like_a > 0.0 {
-                super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
-            }
-            if gesture.hint {
-                super::ratings::unlike_hint(ui, &lresp);
-            }
-            if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
-                app.actions.push(action);
+            // Whether the button by the song shows at rest (the dislike follows it).
+            let show_like;
+            if app.rating_settings.bar_playlist_button {
+                // Add to playlist where the heart would be: liking stays with the + key
+                // and the song's menu. There at rest, like the bar's other buttons.
+                let aresp = ui.interact(lr, ui.scope_id().with(("add-playlist", &t.id, app.generation)), Sense::click());
+                let aresp = named(aresp, crate::tr!("ui-add-playlist")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let ah = theme::anim_bool(ui.ctx(), aresp.id.with("h"), aresp.hovered(), 0.15);
+                ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * ah));
+                widgets::icon_at(ui, lpos, theme::icon::LIST_PLUS, 19.0, theme::lerp_color(theme::text_dim(), theme::text(), ah));
+                if aresp.clicked() {
+                    app.actions.push(Action::AddToPlaylist(vec![t.clone()]));
+                }
+                show_like = true;
+            } else {
+                let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
+                let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+                let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+                // Named on hover like the bar's other buttons, but not over "hold to remove".
+                let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+                let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
+                let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
+                ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
+                let rating_size = 19.0;
+                let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
+                // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
+                show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
+                let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
+                let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
+                let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
+                if like_a > 0.0 {
+                    super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
+                }
+                if gesture.hint {
+                    super::ratings::unlike_hint(ui, &lresp);
+                }
+                if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+                    app.actions.push(action);
+                }
             }
             if show_dislike {
-                super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
+                super::ratings::player_button(app, ui, dr, t, 19.0, show_like);
             }
             // Hidden at rest with the heart in the same themes; kept while its menu is open.
             let kid = ui.scope_id().with("song-more");

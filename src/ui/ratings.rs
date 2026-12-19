@@ -27,6 +27,8 @@ const UNLIKE_MS: &str = "ratings_unlike_hold_ms";
 
 pub(super) struct Settings {
     pub player_button: bool,
+    /// The bar's button by the song adds to a playlist instead of liking.
+    pub bar_playlist_button: bool,
     pub list_icons: bool,
     pub dim_disliked: bool,
     pub skip_disliked: bool,
@@ -43,6 +45,7 @@ impl Settings {
         let hold = number(UNLIKE_MS).or_else(|| number("ratings_unlike_hold_seconds").map(|s| s * 1000.0));
         Self {
             player_button: on("ratings_player_button"),
+            bar_playlist_button: get("ratings_bar_playlist_button").is_some_and(|v| v == "1"),
             list_icons: on("ratings_list_icons"),
             dim_disliked: on("ratings_dim_disliked"),
             skip_disliked: get("ratings_skip_disliked").is_some_and(|v| v == "1"),
@@ -56,6 +59,7 @@ impl Settings {
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         for (key, on) in [
             ("ratings_player_button", self.player_button),
+            ("ratings_bar_playlist_button", self.bar_playlist_button),
             ("ratings_list_icons", self.list_icons),
             ("ratings_dim_disliked", self.dim_disliked),
             ("ratings_skip_disliked", self.skip_disliked),

@@ -44,7 +44,7 @@ pub static ALL: &[Variant] = &[
 ];
 
 /// Where the website serves the icons' badges (`site/badge`).
-const BADGE_BASE: &str = "https://grapedjuice.github.io/ytm-rs/badge/";
+const BADGE_BASE: &str = "https://aerimusic.app/badge/";
 
 pub fn get(id: &str) -> &'static Variant {
     ALL.iter().find(|v| v.id == id).unwrap_or(&ALL[0])
@@ -245,22 +245,23 @@ pub fn sync_shortcuts(id: &'static str, data_dir: &Path) {
 }
 
 /// [`sync_shortcuts`] at launch: updates reinstall the shortcuts, with the icon of whoever
-/// ran the installer. Elsewhere nothing changes Classic's behind the app's back.
+/// ran the installer. On Linux they leave install.sh's menu entry as it was, so this brings
+/// it up to date. On macOS nothing changes Classic's behind the app's back.
 pub fn sync_shortcuts_at_launch(id: &'static str, data_dir: &Path) {
-    if cfg!(windows) || id != CLASSIC {
+    if cfg!(any(windows, target_os = "linux")) || id != CLASSIC {
         spawn_sync(id, data_dir, true);
     }
 }
 
-#[cfg_attr(not(windows), allow(unused_variables))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(unused_variables))]
 fn spawn_sync(id: &'static str, data_dir: &Path, launch: bool) {
     let data_dir = data_dir.to_owned();
     std::thread::Builder::new()
         .name("app-icon".into())
         .spawn(move || {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             let result = shortcuts::sync(get(id), &data_dir, launch);
-            #[cfg(not(windows))]
+            #[cfg(not(any(windows, target_os = "linux")))]
             let result = shortcuts::sync(get(id), &data_dir);
             match result {
                 Ok(0) => log::debug!("app icon {id}: shortcuts already up to date"),
@@ -394,19 +395,21 @@ mod shortcuts {
     /// it again once the all-users one shows the right icon. With an all-users install
     /// that's the icon of whoever ran the installer, so a Classic user gets a copy too.
     /// Only a copy this made ([`COPY_MARK`], the all-users one's arguments) changes or
-    /// goes; one the user made there, or a per-user install's, is left as it is.
+    /// goes; one the user made there, or a per-user install's, is left as it is. Copies from
+    /// before the app was renamed go too ([`remove_old_copies`]).
     fn per_user_copies(user: &Path, common: &Path, exe: &Path, icon: &Path, changed: &mut Vec<PathBuf>) {
         let mut shared = Vec::new();
         collect(common, 2, &mut shared);
         for lnk in shared {
             let Ok(rel) = lnk.strip_prefix(common) else { continue };
             let own = user.join(rel);
+            let mut app_args = None;
             let result = open(&lnk).and_then(|(link, file)| {
                 if !launches(&link, exe)? {
                     return Ok(false);
                 }
-                let args = arguments(&link)?;
-                if own.exists() && !is_copy(&own, exe, &args)? {
+                let args = &*app_args.insert(arguments(&link)?);
+                if own.exists() && !is_copy(&own, exe, args)? {
                     return Ok(false);
                 }
                 if shows(&link, exe, icon)? {
@@ -427,12 +430,38 @@ mod shortcuts {
                 Ok(true)
             });
             match result {
-                Ok(true) => changed.push(own),
-                Ok(false) => {}
+                Ok(made) => {
+                    if let Some(args) = app_args
+                        && let Err(e) = remove_old_copies(user, common, &own, exe, &args, changed)
+                    {
+                        log::warn!("app icon: removing the shortcut by the app's old name: {e:#}");
+                    }
+                    if made {
+                        changed.push(own);
+                    }
+                }
                 Err(e) => log::warn!("app icon: no shortcut of your own for {}: {e:#}", lnk.display()),
             }
         }
     }
+
+    /// Remove the copies [`per_user_copies`] made of the all-users shortcut when it still had
+    /// the app's old name: the installer has replaced that one, so they'd stay as a second
+    /// entry. In its folder then, or beside `own`, where one ends up after going back to a
+    /// version from before the rename.
+    fn remove_old_copies(user: &Path, common: &Path, own: &Path, exe: &Path, args: &str, changed: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+        for old in [user.join(OLD_NAME).join(OLD_LNK), own.with_file_name(OLD_LNK)] {
+            let replaced = old.strip_prefix(user).is_ok_and(|rel| !common.join(rel).exists());
+            if replaced && old.exists() && is_copy(&old, exe, args)? && remove_copy(&old)? {
+                changed.push(old);
+            }
+        }
+        Ok(())
+    }
+
+    /// The Start menu folder and shortcut from before the app was renamed.
+    const OLD_NAME: &str = "ytm-rs";
+    const OLD_LNK: &str = "ytm-rs.lnk";
 
     /// The comment on the Start menu copies [`per_user_copies`] makes, so it knows its own.
     const COPY_MARK: &str = "ytm-rs (a copy for this user's app icon)";
@@ -711,6 +740,51 @@ mod shortcuts {
         }
 
         #[test]
+        fn a_copy_by_the_apps_old_name_goes_and_its_icon_stays() {
+            let dir = scratch("renamed");
+            let (user, common) = (dir.join("user"), dir.join("common"));
+            let (exe, wave) = (std::env::current_exe().unwrap(), dir.join("wave.ico"));
+            std::fs::write(&wave, b"icon").unwrap();
+            let shared = common.join("Aeri").join("Aeri.lnk");
+            let own = user.join("Aeri").join("Aeri.lnk");
+            let old = user.join("ytm-rs").join("ytm-rs.lnk");
+            let run = || {
+                let mut changed = Vec::new();
+                per_user_copies(&user, &common, &exe, &wave, &mut changed);
+                changed.sort();
+                changed
+            };
+
+            // A per-user install's own, with no all-users one.
+            make_link_with(&old, &exe, Some(&wave), None, Some(COPY_MARK));
+            assert!(run().is_empty() && old.exists());
+
+            // The installer gave the renamed all-users one the icon: that one is enough.
+            make_link_showing(&shared, &exe, Some(&wave));
+            assert_eq!(run(), std::slice::from_ref(&old));
+            assert!(!old.parent().unwrap().exists() && !own.exists());
+            assert!(run().is_empty());
+
+            // It has another user's icon: a copy by the new name takes over.
+            make_link(&shared, &exe);
+            make_link_with(&old, &exe, Some(&wave), None, Some(COPY_MARK));
+            assert_eq!(run(), [own.clone(), old.clone()]);
+            assert!(shows_icon(&own, &exe, &wave) && !old.parent().unwrap().exists());
+            assert!(run().is_empty());
+
+            // Back on an older version and forward again: the old name in the new folder.
+            let beside = own.with_file_name("ytm-rs.lnk");
+            make_link_with(&beside, &exe, Some(&wave), None, Some(COPY_MARK));
+            assert_eq!(run(), std::slice::from_ref(&beside));
+            assert!(!beside.exists() && shows_icon(&own, &exe, &wave));
+
+            // One the user made there stays.
+            make_link_with(&old, &exe, Some(&wave), None, Some("My player"));
+            assert!(run().is_empty() && old.exists());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
         fn a_shortcut_to_another_copy_of_the_app_is_left_alone() {
             let dir = scratch("other");
             let (user, common) = (dir.join("user"), dir.join("common"));
@@ -787,7 +861,8 @@ mod shortcuts {
 /// (a Wayland window has none), so the chosen icon goes there (#146): into the user's
 /// own ytm-rs.desktop, install.sh's, or else a copy of the system's (the .deb's, the
 /// .rpm's, the Arch package's) that goes again for Classic. Only an entry that launches
-/// this exe.
+/// this exe. An update replaces only the binary, so what else install.sh's entry says is
+/// brought up to date here too (`up_to_date`).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod desktop {
     use std::path::{Path, PathBuf};
@@ -797,27 +872,43 @@ mod desktop {
     const FILE: &str = "ytm-rs.desktop";
     /// The icon the entry comes with: the theme's ytm-rs, the classic one.
     const CLASSIC_ICON: &str = "ytm-rs";
+    /// What install.sh's entry says the app's window is, which tells it from one the user made.
+    const WM_CLASS: &str = "ytm-rs";
+    /// What the entry called the app before it was renamed.
+    const OLD_NAME: &str = "YT Music";
     /// Marks a copy of the system's entry as ours, so Classic removes it again.
     const COPY: &str = "X-ytm-rs-Icon-Copy=true";
 
     /// How many entries were changed (0 or 1).
-    pub fn sync(v: &Variant, data_dir: &Path) -> anyhow::Result<usize> {
+    pub fn sync(v: &Variant, data_dir: &Path, launch: bool) -> anyhow::Result<usize> {
         let data_home = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
         let Some(data_home) = data_home else { return Ok(0) };
+        let (apps, exe) = (data_home.join("applications"), std::env::current_exe()?);
+        // Classic at launch: the icon stays as it is, as the user may have given it another.
+        if launch && v.id == super::CLASSIC {
+            let changed = refresh_at(&apps, &exe)?;
+            if changed {
+                update_mime_cache(&apps);
+            }
+            return Ok(changed as usize);
+        }
         let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         let system: Vec<PathBuf> = dirs.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join("applications")).collect();
         let icon = if v.id == super::CLASSIC { None } else { Some(icon_png(v, data_dir)?) };
-        let apps = data_home.join("applications");
-        let changed = sync_at(icon.as_deref(), &apps, &system, &std::env::current_exe()?)?;
+        let changed = sync_at(icon.as_deref(), &apps, &system, &exe)?;
         if changed {
-            // GLib finds the `ytm-rs://` handler in the MIME cache of the entry's own
-            // folder, and a copy here hides the system's entry along with its cache line.
-            let _ = std::process::Command::new("update-desktop-database").arg("-q").arg(&apps).status();
+            update_mime_cache(&apps);
         }
         Ok(changed as usize)
+    }
+
+    /// GLib finds the handler of the app's links in the MIME cache of the entry's own
+    /// folder, and a copy here hides the system's entry along with its cache line.
+    fn update_mime_cache(apps: &Path) {
+        let _ = std::process::Command::new("update-desktop-database").arg("-q").arg(apps).status();
     }
 
     /// The icon as a PNG next to the settings, a file per icon so the desktop doesn't
@@ -844,7 +935,7 @@ mod desktop {
             if !launches(f, exe) {
                 return Ok(false);
             }
-            with_icon(f, &value, false)
+            with_icon(&up_to_date(f), &value, false)
         } else if let Some(s) = system.as_deref().filter(|s| icon.is_some() && launches(s, exe)) {
             // Made afresh from the system's each time, so it keeps up with the package's.
             with_icon(s, &value, true)
@@ -858,12 +949,73 @@ mod desktop {
         if own.as_deref() == Some(new.as_str()) {
             return Ok(false);
         }
-        std::fs::create_dir_all(user_dir)?;
-        // Whole or not at all: the desktop watches this folder.
-        let tmp = user_dir.join(format!(".{FILE}.tmp"));
-        std::fs::write(&tmp, &new)?;
-        std::fs::rename(&tmp, &user)?;
+        write_entry(user_dir, &new)?;
         Ok(true)
+    }
+
+    /// Bring the user's own entry in `user_dir` up to date, its icon left as it is. Whether
+    /// it changed. Not a copy of the system's: that one is made afresh with the chosen icon.
+    fn refresh_at(user_dir: &Path, exe: &Path) -> anyhow::Result<bool> {
+        let user = user_dir.join(FILE);
+        // A link is to a file kept elsewhere (a dotfiles folder), not the app's to replace.
+        if user.is_symlink() {
+            return Ok(false);
+        }
+        let Ok(own) = std::fs::read_to_string(&user) else { return Ok(false) };
+        if is_copy(&own) || !launches(&own, exe) {
+            return Ok(false);
+        }
+        let new = up_to_date(&own);
+        if new == own {
+            return Ok(false);
+        }
+        write_entry(user_dir, &new)?;
+        Ok(true)
+    }
+
+    /// Whole or not at all: the desktop watches this folder.
+    fn write_entry(user_dir: &Path, entry: &str) -> std::io::Result<()> {
+        std::fs::create_dir_all(user_dir)?;
+        let tmp = user_dir.join(format!(".{FILE}.tmp"));
+        std::fs::write(&tmp, entry)?;
+        std::fs::rename(&tmp, user_dir.join(FILE))
+    }
+
+    /// install.sh's entry with the app's name, and opening all of its links
+    /// (`deeplink::SCHEMES`; the first entries opened none). A name the user gave it stays,
+    /// as does every other line, and so does an entry that isn't from install.sh.
+    fn up_to_date(desktop: &str) -> String {
+        let value = |key: &str| main_group(desktop).find(|l| key_is(l, key)).and_then(|l| l.split_once('=')).map(|(_, v)| v.trim());
+        let (old_name, types) = (value("Name") == Some(OLD_NAME), value("MimeType"));
+        let listed: Vec<&str> = types.unwrap_or("").split(';').map(str::trim).filter(|t| !t.is_empty()).collect();
+        let missing: Vec<String> = crate::deeplink::SCHEMES.iter().map(|s| format!("x-scheme-handler/{s}")).filter(|t| !listed.contains(&t.as_str())).collect();
+        if value("StartupWMClass") != Some(WM_CLASS) || (!old_name && missing.is_empty()) {
+            return desktop.to_owned();
+        }
+        let types_line = format!("MimeType={};", listed.into_iter().chain(missing.iter().map(String::as_str)).collect::<Vec<_>>().join(";"));
+        let mut out: Vec<String> = Vec::new();
+        let mut in_main = false;
+        for line in desktop.lines() {
+            let t = line.trim();
+            if t.starts_with('[') {
+                in_main = t == "[Desktop Entry]";
+                out.push(line.to_owned());
+            } else if in_main && old_name && key_is(line, "Name") {
+                out.push("Name=Aeri".to_owned());
+            } else if in_main && key_is(line, "MimeType") {
+                out.push(types_line.clone());
+            } else if in_main && types.is_none() && key_is(line, "Exec") {
+                // Without a field code, a link would open the app but not reach it.
+                let takes_links = ["%u", "%U", "%f", "%F"].iter().any(|c| line.contains(c));
+                out.push(if takes_links { line.to_owned() } else { format!("{} %u", line.trim_end()) });
+                out.push(types_line.clone());
+            } else {
+                out.push(line.to_owned());
+            }
+        }
+        let mut s = out.join("\n");
+        s.push('\n');
+        s
     }
 
     fn is_copy(desktop: &str) -> bool {
@@ -934,7 +1086,9 @@ mod desktop {
     mod tests {
         use super::*;
 
-        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;\n\n[Desktop Action x]\nIcon=other\n";
+        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Aeri\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;x-scheme-handler/aeri;\n\n[Desktop Action x]\nIcon=other\n";
+        /// The one install.sh wrote before the app was renamed.
+        const OLD_ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;\n\n[Desktop Action x]\nIcon=other\n";
 
         fn scratch(name: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!("ytm-desktop-{name}-{}", std::process::id()));
@@ -959,6 +1113,69 @@ mod desktop {
             // Back again: as it was.
             assert_eq!(with_icon(&f, "ytm-rs", false), ENTRY);
             assert_eq!(icon_line(&with_icon("[Desktop Entry]\nName=x\n", "a.png", false)), "Icon=a.png");
+        }
+
+        #[test]
+        fn an_old_entry_gets_the_name_and_both_links() {
+            assert_eq!(up_to_date(OLD_ENTRY), ENTRY);
+            assert_eq!(up_to_date(ENTRY), ENTRY);
+            // The first ones took no links at all.
+            let first = "[Desktop Entry]\nName=YT Music\nComment=c\nExec=/h/ytm-rs\nIcon=ytm-rs\nStartupWMClass=ytm-rs\n";
+            let now = "[Desktop Entry]\nName=Aeri\nComment=c\nExec=/h/ytm-rs %u\nMimeType=x-scheme-handler/aeri;x-scheme-handler/ytm-rs;\nIcon=ytm-rs\nStartupWMClass=ytm-rs\n";
+            assert_eq!(up_to_date(first), now);
+            assert_eq!(up_to_date(now), now);
+        }
+
+        /// An entry installed before the rename comes out as the one shipped now.
+        #[test]
+        fn an_old_entry_becomes_the_one_shipped_now() {
+            let shipped = include_str!("../linux/ytm-rs.desktop").replace("\r\n", "\n");
+            let old = shipped.replace("Name=Aeri\n", "Name=YT Music\n").replace("x-scheme-handler/aeri;", "");
+            assert_ne!(old, shipped);
+            assert_eq!(up_to_date(&old), shipped);
+            assert_eq!(up_to_date(&shipped), shipped);
+        }
+
+        #[test]
+        fn what_the_user_changed_in_the_entry_stays() {
+            // Their name, icon, other types and lines, and the names of its actions.
+            let theirs = "# mine\n[Desktop Entry]\nName=Tunes\nName[de]=YT Music\nIcon=/d/icons/wave.png\nExec=env A=1 /h/ytm-rs %U\nStartupWMClass=ytm-rs\nMimeType=audio/ogg;x-scheme-handler/ytm-rs\nX-Own=1\n\n[Desktop Action x]\nName=YT Music\n";
+            assert_eq!(up_to_date(theirs), theirs.replace("handler/ytm-rs\n", "handler/ytm-rs;x-scheme-handler/aeri;\n"));
+            // Nothing to change: not a byte of it, its last line's end too.
+            let fine = ENTRY.trim_end();
+            assert_eq!(up_to_date(fine), fine);
+            // An entry that isn't from install.sh.
+            let other = OLD_ENTRY.replace("StartupWMClass=ytm-rs\n", "");
+            assert_eq!(up_to_date(&other), other);
+        }
+
+        #[test]
+        fn a_launch_brings_only_the_users_own_entry_up_to_date() {
+            let dir = scratch("refresh");
+            let (user, exe) = (dir.join("user"), std::env::current_exe().unwrap());
+            std::fs::create_dir_all(&user).unwrap();
+            let file = user.join(FILE);
+            let old = |exe: &Path| OLD_ENTRY.replace("EXE", &format!("\"{}\" %u", exe.display()));
+            // None there, and none made.
+            assert!(!refresh_at(&user, &exe).unwrap() && !file.exists());
+            // The icon stays, one the user gave it too.
+            std::fs::write(&file, with_icon(&old(&exe), "/mine.png", false)).unwrap();
+            assert!(refresh_at(&user, &exe).unwrap());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), with_icon(&entry(&exe), "/mine.png", false));
+            assert!(!refresh_at(&user, &exe).unwrap());
+            // Neither another copy of the app's, nor a copy of the system's.
+            let other = dir.join("ytm-rs");
+            std::fs::write(&other, b"not this exe").unwrap();
+            for left in [old(&other), with_icon(&old(&exe), "/x.png", true)] {
+                std::fs::write(&file, &left).unwrap();
+                assert!(!refresh_at(&user, &exe).unwrap());
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), left);
+            }
+            // With a chosen icon, both at once.
+            std::fs::write(&file, old(&exe)).unwrap();
+            assert!(sync_at(Some(Path::new("/d/wave.png")), &user, &[], &exe).unwrap());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), with_icon(&entry(&exe), "/d/wave.png", false));
+            std::fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]

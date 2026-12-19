@@ -350,7 +350,7 @@ pub fn webm_to_ogg(webm: &[u8]) -> anyhow::Result<Vec<u8>> {
     const SERIAL: u32 = 0x7974_6d72;
     let mut w = PacketWriter::new(Vec::with_capacity(webm.len()));
     w.write_packet(head.into_vec(), SERIAL, PacketWriteEndInfo::EndPage, 0)?;
-    let vendor = b"ytm-rs";
+    let vendor = b"Aeri";
     let tags = [&b"OpusTags"[..], &(vendor.len() as u32).to_le_bytes(), vendor, &0u32.to_le_bytes()].concat();
     w.write_packet(tags, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
     let (n, mut granule) = (packets.len(), 0u64);

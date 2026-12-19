@@ -27,7 +27,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: ytm-rs version
+      label: Aeri version
       description: Under Settings › About, where Copy copies it. Please check it still happens on the latest release.
       placeholder: "0.2.34"
     validations:

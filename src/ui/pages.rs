@@ -3565,7 +3565,8 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-kept-cleanup"), Some(tr!("settings-kept-cleanup-desc")), |ui| {
             let mut on = crate::downloads::cleanup();
-            if toggle(ui, &mut on, tr!("settings-kept-cleanup")).changed() {
+            // Changed while the downloads move, it would wait for that, and the window with it.
+            if ui.add_enabled_ui(!app.move_downloads.moving(), |ui| toggle(ui, &mut on, tr!("settings-kept-cleanup"))).inner.changed() {
                 crate::downloads::set_cleanup(on);
                 // Off: what kept playlists downloaded is the listener's from now on.
                 app.relist_kept();
@@ -4936,12 +4937,12 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-about"), None, None, |ui| {
         // Text can't be selected in the app: the version for a bug report is copied
         // with the button, or a double-click on the row.
-        // The bare version, as the bug report's "ytm-rs version" field wants it.
+        // The bare version, as the bug report's version field wants it.
         let version = crate::update::build_version();
         // The row only senses hover, so it's no extra Tab stop: the pill is the one for
         // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
-        let row = setting_row_response(ui, &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
+        let row = setting_row_response(ui, &format!("Aeri {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
             let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
             (copy, on_pill) = (p.clicked(), p.contains_pointer());
         });
@@ -4996,7 +4997,7 @@ fn settings_sign_off(app: &mut App, ui: &mut Ui) {
     ui.add_space(40.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 96.0), Sense::hover());
     icon_at(ui, crate::appicon::get(app.app_icon), Rect::from_center_size(pos2(rect.center().x, rect.top() + 22.0), vec2(44.0, 44.0)));
-    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, "ytm-rs", theme::bold(17.0), theme::text());
+    ui.painter().text(pos2(rect.center().x, rect.top() + 58.0), Align2::CENTER_CENTER, "Aeri", theme::bold(17.0), theme::text());
     ui.painter().text(pos2(rect.center().x, rect.top() + 82.0), Align2::CENTER_CENTER, text, theme::regular(13.0), theme::text_dim());
 }
 

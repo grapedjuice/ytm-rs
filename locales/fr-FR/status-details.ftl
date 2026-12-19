@@ -58,3 +58,9 @@ discord-view-album = Aller à l’album
 status-kept-downloaded = Conservée téléchargée : les titres ajoutés à cette playlist sont aussi téléchargés
 status-not-kept-downloaded = N’est plus conservée téléchargée. Les titres déjà téléchargés restent
 status-resumed-at = Reprise là où vous vous étiez arrêté, à { $time }
+status-downloads-moved = Votre musique est maintenant dans le dossier Aeri
+status-downloads-moved-but = { $count ->
+    [one] { $count } fichier n’a pas pu être déplacé et reste dans l’ancien dossier
+   *[other] { $count } fichiers n’ont pas pu être déplacés et restent dans l’ancien dossier
+}
+status-downloads-not-moved = Votre musique n’a pas pu être déplacée. Elle est toujours dans l’ancien dossier.

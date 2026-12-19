@@ -1277,6 +1277,11 @@ impl DownloadQueue {
     }
 }
 
+/// Held from asking the queue whose a song is until `downloads` has that written: one answer
+/// at a time. Not the queue itself, which async code locks: `downloads` may have to wait for a
+/// file, or for the whole folder to move. Taken before the queue, on blocking threads only.
+static KEPT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A song claimed for saving (`DownloadQueue::saving`), let go when dropped.
 struct Saving(Arc<std::sync::Mutex<DownloadQueue>>, String);
 
@@ -2763,7 +2768,7 @@ impl Backend {
                     let (this, t) = (self.clone(), t.clone());
                     tokio::spawn(async move {
                         if let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await {
-                            crate::downloads::set_plays(&t.id, plays);
+                            let _ = tokio::task::spawn_blocking(move || crate::downloads::set_plays(&t.id, plays)).await;
                         }
                     });
                 }
@@ -2784,7 +2789,7 @@ impl Backend {
             let (this, t) = (self.clone(), t.clone());
             tokio::spawn(async move {
                 if let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await {
-                    crate::downloads::set_plays(&t.id, plays);
+                    let _ = tokio::task::spawn_blocking(move || crate::downloads::set_plays(&t.id, plays)).await;
                 }
             });
         }
@@ -2800,7 +2805,9 @@ impl Backend {
         let video_id = t.id.clone();
         let (this, t) = (self.clone(), t.clone());
         // A save or reset after the look started wins over what it finds.
-        let started = lyrics_edit_now(&lyrics_edits(), &t.id);
+        // (On a blocking thread: a save holding the edits may wait long for its file.)
+        let id = t.id.clone();
+        let started = tokio::task::spawn_blocking(move || lyrics_edit_now(&lyrics_edits(), &id)).await.unwrap_or_default();
         let fresh = tokio::spawn(async move {
             let set = this.fetch_lyrics(&t).await;
             let keep = set.clone();
@@ -3747,13 +3754,17 @@ impl Backend {
             }
             // Saved new for playlists kept downloaded alone, it goes when they let it go (with
             // that setting on); there already, it stays as it was; for the listener, it's
-            // theirs. With the queue held, so a download of theirs can't land between.
+            // theirs. With `KEPT` held, so a download of theirs can't land between.
             let this = self.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let mut q = this.batch.lock().unwrap();
-                let kept_only = q.kept_only(&t.id);
-                q.finish(&t, &result.as_ref().map(Option::is_some));
-                let _ = this.tx.send(q.snapshot());
+                let _kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+                let kept_only = {
+                    let mut q = this.batch.lock().unwrap();
+                    let kept_only = q.kept_only(&t.id);
+                    q.finish(&t, &result.as_ref().map(Option::is_some));
+                    let _ = this.tx.send(q.snapshot());
+                    kept_only
+                };
                 match (result, kept_only) {
                     (Ok(Some(saved)), Some(lists)) if saved.new => crate::downloads::tag_kept(&saved.id, &saved.path, &lists),
                     (Ok(_), None) => crate::downloads::clear_kept(&[t.id]),
@@ -3802,8 +3813,8 @@ impl Backend {
     async fn claim_downloads(&self, ids: Vec<String>) -> anyhow::Result<()> {
         let batch = self.batch.clone();
         tokio::task::spawn_blocking(move || {
-            let mut q = batch.lock().unwrap();
-            q.claim(&ids);
+            let _kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            batch.lock().unwrap().claim(&ids);
             crate::downloads::clear_kept(&ids);
         })
         .await?;

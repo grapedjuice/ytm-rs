@@ -82,3 +82,6 @@ status-settings-from-newer-app = より新しいバージョンのアプリの�
 status-settings-file-empty = 設定ファイルに設定が含まれていません。設定は変更されていません。
 status-settings-file-unreadable = ファイルを読み込めませんでした。設定は変更されていません。
 status-settings-bad-value = 設定ファイル内の「{ $setting }」に、このアプリで使用できない値が含まれています。設定は変更されていません。
+status-downloads-moved = 音楽を Aeri フォルダーに移動しました
+status-downloads-moved-but = { $count } 個のファイルは移動できず、以前のフォルダーに残っています
+status-downloads-not-moved = 音楽を移動できませんでした。以前のフォルダーに残っています。

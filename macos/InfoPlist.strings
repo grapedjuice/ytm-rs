@@ -1,0 +1,3 @@
+/* The app's name as Finder, the Dock and macOS's own questions show it (see Info.plist). */
+"CFBundleDisplayName" = "Aeri";
+"CFBundleName" = "Aeri";

@@ -54,3 +54,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Vẫn thêm
 dialog-skip-duplicates = Bỏ qua bản trùng
+dialog-move-downloads-title = ytm-rs nay là Aeri
+dialog-move-downloads-body = Nhạc bạn đã tải đang ở thư mục cũ. Chuyển sang thư mục mới?
+dialog-move-downloads-from = Thư mục cũ
+dialog-move-downloads-to = Thư mục mới
+dialog-move-downloads = Chuyển sang Aeri
+dialog-move-downloads-keep = Giữ thư mục cũ
+dialog-move-downloads-moving = Đang chuyển nhạc của bạn…

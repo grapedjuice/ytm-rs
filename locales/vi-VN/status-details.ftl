@@ -46,3 +46,6 @@ discord-view-album = Xem album
 status-kept-downloaded = Giữ đã tải: bài thêm vào danh sách phát này cũng được tải
 status-not-kept-downloaded = Không còn giữ đã tải. Bài đã tải vẫn còn
 status-resumed-at = Tiếp từ chỗ bạn dừng, tại { $time }
+status-downloads-moved = Nhạc của bạn hiện ở trong thư mục Aeri
+status-downloads-moved-but = Không thể chuyển { $count } tệp, các tệp này vẫn ở thư mục cũ
+status-downloads-not-moved = Không thể chuyển nhạc của bạn. Nhạc vẫn ở thư mục cũ.

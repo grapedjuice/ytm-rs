@@ -167,7 +167,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Velocità ed effetti
-settings-playback-speed-desc = Riproduci i brani più velocemente o più lentamente, in un’altra tonalità o con riverbero, anche da un pulsante nella barra del lettore. I testi restano sincronizzati. Torna normale ogni volta che si avvia ytm-rs.
+settings-playback-speed-desc = Riproduci i brani più velocemente o più lentamente, in un’altra tonalità o con riverbero, anche da un pulsante nella barra del lettore. I testi restano sincronizzati. Torna normale ogni volta che si avvia Aeri.
 settings-speed = Velocità
 settings-keep-pitch = Mantieni l’intonazione
 settings-keep-pitch-desc = Più veloce o più lento senza suonare più acuto o più grave. Disattivato, l’intonazione segue la velocità, come un disco.
@@ -350,12 +350,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Consente a un plugin Stream Deck su questo computer di controllare la riproduzione.
 settings-lastfm-connected = Le riproduzioni vengono registrate nel profilo di { $name }.
-settings-lastfm-allow = Autorizza ytm-rs nella pagina Last.fm che si è aperta nel browser.
+settings-lastfm-allow = Autorizza Aeri nella pagina Last.fm che si è aperta nel browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm non è stato autorizzato in tempo
 settings-lastfm-desc = Registra i tuoi ascolti nel profilo Last.fm tramite scrobbling.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm non è disponibile in questa build di ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm non è disponibile in questa build di Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm ti ha disconnesso. Ricollegalo in Impostazioni per continuare a fare scrobbling.
 settings-disconnect = Disconnetti
@@ -419,7 +419,7 @@ settings-song-notifications-unavailable = Richiede l’app installata. Windows m
 settings-song-notifications = Notifiche dei brani
 settings-close-to-tray-restart-desc = Su Wayland, nascondere e ripristinare la finestra tramite l’area di notifica richiede un riavvio. Fino ad allora × riduce a icona.
 settings-title-bar = Barra del titolo
-settings-title-bar-desc = Sceglie chi disegna la barra del titolo e i pulsanti. Automatico usa quelli di ytm-rs se il desktop non li disegna, come GNOME su Wayland.
+settings-title-bar-desc = Sceglie chi disegna la barra del titolo e i pulsanti. Automatico usa quelli di Aeri se il desktop non li disegna, come GNOME su Wayland.
 settings-title-bar-restart-desc = La barra del titolo cambierà al prossimo avvio.
 settings-collapse-sidebar = Comprimi la barra laterale
 settings-collapse-sidebar-desc = Mostra solo le icone nella barra laterale, utile nelle finestre strette. Il pulsante del menu in alto fa lo stesso.
@@ -474,11 +474,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Usa le impostazioni di Windows
 settings-proxy-use-system-system = Usa le impostazioni di sistema
 settings-proxy-off = Nessun proxy
-settings-proxy-desc = Fa passare tutto il traffico di ytm-rs da un proxy, inclusi brani, testi, accesso e Ascolta insieme.
+settings-proxy-desc = Fa passare tutto il traffico di Aeri da un proxy, inclusi brani, testi, accesso e Ascolta insieme.
 settings-proxy-windows-uses = Windows è configurato per usare { $proxy }.
-settings-proxy-windows-none = Windows non ha un proxy configurato, quindi ytm-rs si connette direttamente.
+settings-proxy-windows-none = Windows non ha un proxy configurato, quindi Aeri si connette direttamente.
 settings-proxy-environment-sets = L’ambiente imposta { $proxy }.
-settings-proxy-environment-none = HTTPS_PROXY e ALL_PROXY non sono impostate, quindi ytm-rs si connette direttamente.
+settings-proxy-environment-none = HTTPS_PROXY e ALL_PROXY non sono impostate, quindi Aeri si connette direttamente.
 settings-windows-proxy = Proxy di Windows
 settings-system-proxy = Proxy di sistema
 settings-proxy-address = Indirizzo del proxy
@@ -553,7 +553,7 @@ settings-updates-dev-build = Gli aggiornamenti funzionano con l’app installata
 settings-checking-for-updates = Ricerca di aggiornamenti…
 settings-up-to-date = Stai usando la versione più recente ({ $version }).
 settings-update-downloading = Download di { $version }… { $percent }%
-settings-update-ready = La versione { $version } è pronta. Verrà installata alla chiusura di ytm-rs.
+settings-update-ready = La versione { $version } è pronta. Verrà installata alla chiusura di Aeri.
 settings-update-available = È disponibile la versione { $version }. { $step }
 settings-update-failed = Impossibile verificare la disponibilità di aggiornamenti: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -572,7 +572,7 @@ settings-restart-to-update = Riavvia per aggiornare
 settings-download = Scarica
 settings-check-now = Verifica ora
 settings-another-copy = Altra installazione
-settings-another-copy-desc = ytm-rs è installato anche tramite { $kind }. Comando di disinstallazione: { $cmd }
+settings-another-copy-desc = Aeri è installato anche tramite { $kind }. Comando di disinstallazione: { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = il pacchetto .deb
 settings-another-copy-arch = il pacchetto Arch

@@ -26,6 +26,7 @@ mod lists;
 mod lyric_prefs;
 mod lyrics_ask;
 mod mini;
+mod move_downloads;
 mod notes;
 mod presence;
 mod nowplaying;
@@ -407,6 +408,9 @@ enum Dialog {
     /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
     /// asked about first.
     ConfirmSource(crate::sources::UserSource),
+    /// Installing or switching to the theme of this id, which came by a link, asked about
+    /// first. Settings › Themes doesn't ask.
+    ConfirmTheme(String),
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -904,7 +908,7 @@ pub struct App {
     theme_id: String,
     /// Preset whose chrome (glass, corner radius) is installed in the egui style.
     chrome_applied: Option<String>,
-    /// Light or dark pages (the ytm-rs theme's; see `light_pages`).
+    /// Light or dark pages (the app's own theme's; see `light_pages`).
     appearance: theme::Appearance,
     /// The theme's accent colour, the system's or the listener's own.
     accent_source: AccentSource,
@@ -1096,6 +1100,8 @@ pub struct App {
     library_removals: undo::LibraryRemovals,
     /// The folder a toast's Open folder opens, with the toast it's for (an export's).
     toast_folder: Option<(String, std::path::PathBuf)>,
+    /// Whether the downloads move to the folder by the app's new name.
+    move_downloads: move_downloads::MoveDownloads,
 
     // updates
     updater: Option<crate::update::Updater>,
@@ -1239,6 +1245,14 @@ fn distinct_pins(a: Option<Pin>, b: Option<Pin>) -> (Option<Pin>, Option<Pin>) {
     (a, b)
 }
 
+/// The theme to open with: `set` (a dev hook) if there's one, else the saved one, by the id
+/// it has now.
+fn saved_theme(set: Option<String>, get: &dyn Fn(&str) -> Option<String>) -> String {
+    // The old "Classic theme" switch is the Classic theme now.
+    let id = set.or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme"));
+    crate::preset::current_id(id.as_deref().unwrap_or(crate::preset::DEFAULT_ID)).to_owned()
+}
+
 /// The equalizer's bands as saved: ten comma-separated dB values.
 fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
     let mut out = [0.0; 10];
@@ -1315,6 +1329,7 @@ impl App {
         crate::downloads::init(
             backend.data_dir(),
             &get("download_dir").unwrap_or_default(),
+            &get("download_default").unwrap_or_default(),
             get("download_folder_per_list").is_some_and(|v| v == "1"),
             crate::downloads::FileLyrics::from_key(&get("download_lyrics").unwrap_or_default()),
             crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
@@ -1576,7 +1591,7 @@ impl App {
             disable_rtss,
             app_icon,
             tray: None,
-            window_title: "YT Music".to_owned(),
+            window_title: "Aeri".to_owned(),
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             media_controls: get("media_controls").is_none_or(|v| v == "1"),
             notifier: None,
@@ -1635,8 +1650,7 @@ impl App {
             art_brightness: 0.0,
             accent: theme::RED,
             // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
-            // The old "Classic theme" switch is the Classic theme now.
-            theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
+            theme_id: saved_theme(std::env::var("YTM_THEME").ok(), &get),
             chrome_applied: None,
             // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
@@ -1757,6 +1771,7 @@ impl App {
             undo: None,
             library_removals: Default::default(),
             toast_folder: None,
+            move_downloads: move_downloads::MoveDownloads::new(get(move_downloads::ASKED_KEY)),
             actions: Vec::new(),
             dialog: None,
             done_adds: Default::default(),
@@ -2555,6 +2570,7 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         self.settings_file_picked(ctx, frame);
+        self.poll_move_downloads(ctx, frame);
         self.themes_poll();
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
@@ -3108,6 +3124,7 @@ impl eframe::App for App {
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
+        self.draw_move_downloads(&ctx, frame);
         palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);
@@ -3306,8 +3323,9 @@ impl App {
         storage.set_string("restricted_mode", b(self.restricted_mode));
         storage.set_string("content_language", self.locale.hl.to_owned());
         storage.set_string("content_country", self.locale.gl.to_owned());
-        let folder = crate::downloads::folder();
-        storage.set_string("download_dir", if folder == crate::downloads::default_folder() { String::new() } else { folder.display().to_string() });
+        storage.set_string("download_dir", crate::downloads::saved_folder());
+        storage.set_string("download_default", crate::downloads::default_name().to_owned());
+        storage.set_string(move_downloads::ASKED_KEY, b(self.move_downloads.answered()));
         storage.set_string("download_folder_per_list", b(crate::downloads::per_list()));
         storage.set_string("download_folder_per_artist", b(crate::downloads::per_artist()));
         storage.set_string("download_lyrics", crate::downloads::file_lyrics().key().to_owned());
@@ -3837,7 +3855,17 @@ mod toast_tests {
 
 #[cfg(test)]
 mod time_tests {
-    use super::{fmt_end, fmt_running, fmt_time};
+    use super::{fmt_end, fmt_running, fmt_time, saved_theme};
+
+    #[test]
+    fn the_saved_theme_goes_by_the_id_it_has_now() {
+        let saved = |theme: &'static str| move |k: &str| (k == "theme").then(|| theme.to_owned());
+        assert_eq!(saved_theme(None, &|_| None), "aeri");
+        assert_eq!(saved_theme(None, &saved("ytm-rs")), "aeri");
+        assert_eq!(saved_theme(None, &saved("lucid")), "lucid");
+        assert_eq!(saved_theme(Some("ytm-rs".into()), &saved("lucid")), "aeri");
+        assert_eq!(saved_theme(None, &|k| (k == "default_theme").then(|| "1".to_owned())), "classic");
+    }
 
     #[test]
     fn hours_are_shown_from_sixty_minutes_up() {

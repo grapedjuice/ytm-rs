@@ -267,7 +267,7 @@ fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
 }
 
 fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) {
-    release_card_row(ui, id, title, cards, acts, false);
+    release_card_row(ui, id, title, cards, acts, false, None);
 }
 
 /// [`card_row`] with Show all at the end of its heading: whether it was clicked.
@@ -287,19 +287,20 @@ fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &
     all
 }
 
-fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
+fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool, action: Option<&str>) -> (bool, bool) {
     if cards.is_empty() {
-        return false;
+        return (false, false);
     }
     let g = arrive::group(ui, id);
-    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
+    let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header_action(ui, title, None, None, Some(shelf_arrows(ui, id, more)), action, None));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let reached_end = h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
         }
-    }).1
+    }).1;
+    (reached_end, clicked)
 }
 
 /// Songs laid out in columns of `rows`, scrolling sideways (Quick picks). Clicking a
@@ -2031,16 +2032,17 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         {
             widgets::shelf_reveal(ui.ctx(), &row_id, had);
         }
-        let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
-        let pressed = ui.push_id(&row_id, |ui| match shelf.load {
-            ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked(),
-            ArtistReleaseLoad::Loading(_) => {
+        let action = match shelf.load {
+            ArtistReleaseLoad::Ready(_) => Some(crate::tr!("nav-more-releases")),
+            ArtistReleaseLoad::Failed(_) => Some(crate::tr!("ui-try-again")),
+            _ => None,
+        };
+        let (reached_end, pressed) = release_card_row(ui, &row_id, title, &shelf.cards, acts, more, action);
+        if matches!(shelf.load, ArtistReleaseLoad::Loading(_)) {
+            ui.push_id(&row_id, |ui| {
                 ui.label(crate::tr!("ui-loading"));
-                false
-            }
-            ArtistReleaseLoad::Failed(_) => pill(ui, crate::tr!("ui-try-again"), None, false).on_hover_text(crate::tr!("nav-load-failed")).clicked(),
-            ArtistReleaseLoad::Exhausted => false,
-        }).inner;
+            });
+        }
         let had = shelf.cards.len();
         if (pressed || (more && reached_end)) && let Some(source) = shelf.start() {
             if pressed {
@@ -2055,27 +2057,62 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Their songs you've saved, less those hidden as explicit.
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, None);
-        // All of them as one queue: the cards only play one each, and the shelf only has
-        // some of them. Without the list they're on, the shelf's.
+        let lib_id = format!("a-lib-{id}");
+        let g = arrive::group(ui, &lib_id);
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
-        if !songs.is_empty() {
-            ui.push_id(("a-lib-play", id), |ui| ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let list = a.library_list.clone().map(Target::Playlist);
-                if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
-                    acts.push(list.clone().map_or_else(|| Action::Play(songs.clone(), 0), |l| Action::PlayCollection(l, false)));
+        let list = a.library_list.clone().map(Target::Playlist);
+        // Header with the buttons next to the arrows, on their left.
+        let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| {
+            let arrows = widgets::shelf_arrows(ui, &lib_id, false);
+            let turn = crate::preset::active().app.controls.arrow_hover;
+            let mut room = 2.0 * (34.0 + ui.spacing().item_spacing.x);
+            if !songs.is_empty() {
+                room += widgets::pill_width(ui, crate::tr!("ui-play"), Some(icon::PLAY)) + ui.spacing().item_spacing.x;
+                room += widgets::pill_width(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE)) + ui.spacing().item_spacing.x;
+                if list.is_some() {
+                    room += widgets::pill_width(ui, crate::tr!("nav-show-all"), None) + ui.spacing().item_spacing.x;
                 }
-                if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    acts.push(list.clone().map_or_else(|| Action::Shuffle(songs), |l| Action::PlayCollection(l, true)));
-                }
-                if let Some(list) = list
-                    && pill(ui, crate::tr!("nav-show-all"), None, false).clicked()
-                {
-                    acts.push(Action::Open(list));
-                }
-            }));
-        }
+            }
+            ui.add_space(26.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - room).max(40.0));
+                    ui.label(egui::RichText::new(crate::tr!("nav-from-library")).font(theme::weighted(crate::preset::active().app.heading_weight, crate::preset::active().app.heading_px)).color(theme::text()));
+                });
+                let mut left_click = false;
+                let mut right_click = false;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (left, right) = arrows;
+                    ui.scope(|ui| {
+                        if !left && !right {
+                            ui.set_invisible();
+                        }
+                        let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| widgets::icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
+                        right_click = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = crate::tr!("nav-from-library")));
+                        left_click = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = crate::tr!("nav-from-library")));
+                    });
+                    if !songs.is_empty() {
+                        if let Some(l) = &list {
+                            let l = l.clone();
+                            if pill(ui, crate::tr!("nav-show-all"), None, false).clicked() {
+                                acts.push(Action::Open(l));
+                            }
+                        }
+                        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                            acts.push(list.clone().map_or_else(|| Action::Shuffle(songs.clone()), |l| Action::PlayCollection(l, true)));
+                        }
+                        if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
+                            acts.push(list.clone().map_or_else(|| Action::Play(songs.clone(), 0), |l| Action::PlayCollection(l, false)));
+                        }
+                    }
+                });
+                (left_click, right_click)
+            }).inner
+        });
+        let nudge = r as i32 - l as i32;
+        let row: Vec<(usize, &Card, f32)> = library.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, false))).collect();
+        let widths: Vec<f32> = row.iter().map(|(_, _, w)| *w).collect();
+        h_scroll_widths(ui, &lib_id, nudge, &widths, 18.0, |ui| draw_card_row(ui, &app.liked, acts, g, &row));
     }
     card_row(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts);
     card_row(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts);

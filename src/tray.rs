@@ -40,6 +40,26 @@ pub fn double_click_time() -> std::time::Duration {
     std::time::Duration::from_millis(500)
 }
 
+/// How wide the icon is made, in px: what the taskbar shows (16 at 100%, 24 at 150%), so Windows
+/// doesn't shrink a larger one and blur it.
+#[cfg(windows)]
+fn icon_size() -> u32 {
+    use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SM_CXSMICON};
+    // SAFETY: plain lookups; the taskbar's window is only asked for its DPI, which is 0 if it's gone.
+    let px = unsafe {
+        // No taskbar yet (signing in): the system's DPI.
+        let dpi = FindWindowW(windows::core::w!("Shell_TrayWnd"), None).map_or(0, |h| GetDpiForWindow(h));
+        GetSystemMetricsForDpi(SM_CXSMICON, if dpi == 0 { GetDpiForSystem() } else { dpi })
+    };
+    px.max(16) as u32
+}
+
+#[cfg(not(windows))]
+fn icon_size() -> u32 {
+    32
+}
+
 /// The tray can't work on this system (Linux: the desktop has none, or there's no D-Bus):
 /// the setting turns itself off and says why under it.
 #[derive(Debug)]
@@ -83,7 +103,9 @@ impl Tray {
     /// `Unsupported`.
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     pub fn new(icon: &crate::appicon::Variant, wait: bool, wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
-        let png = icon.rgba(32).ok_or_else(|| anyhow::anyhow!("icon doesn't decode"))?;
+        let size = icon_size();
+        let png = icon.rgba(size).ok_or_else(|| anyhow::anyhow!("icon doesn't decode"))?;
+        log::debug!("tray icon: {} at {size} px", icon.id);
         #[cfg(not(target_os = "linux"))]
         return Ok(Self { icon: build(png, wake)?, shown: false, now: Now::default() });
         #[cfg(target_os = "linux")]

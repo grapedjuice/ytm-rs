@@ -110,7 +110,17 @@ impl Variant {
     /// Pixels at `size` px, for the window and tray icons.
     pub fn rgba(&self, size: u32) -> Option<image::RgbaImage> {
         let img = self.pixels(size)?;
-        Some(if img.width() == size { img } else { image::imageops::resize(&img, size, size, image::imageops::FilterType::Lanczos3) })
+        if img.width() == size {
+            return Some(img);
+        }
+        let mut img = image::imageops::resize(&img, size, size, image::imageops::FilterType::Lanczos3);
+        // Resizing overshoots next to sharp edges, down to the 0 the red icons keep out of
+        // green and blue (see `the_red_icons_have_no_zero_green_or_blue`).
+        for p in img.pixels_mut() {
+            p[1] = p[1].max(1);
+            p[2] = p[2].max(1);
+        }
+        Some(img)
     }
 
     /// The window icon at its full size. On macOS the Dock fits the whole canvas into its tile,
@@ -133,8 +143,8 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// Apple's icon grid puts the body at about 80% of the canvas (824 of 1024 px); the other icons
 /// are full-bleed squares, so they shrink to this.
 const DOCK_BODY: u32 = 208;
-/// The classic logo is already padded inside its canvas and wider than tall (about 242 px of 256
-/// wide), so it shrinks by 0.85 to land at the same visible width as the others.
+/// The classic icon's ghost is already padded inside its canvas (about 242 px of 256 wide), so it
+/// shrinks by 0.85 to land at the same visible width as the others.
 const CLASSIC_BODY: u32 = 218;
 
 /// `img` shrunk to `body` px square and centered on a transparent canvas of its own size.
@@ -1332,7 +1342,10 @@ mod tests {
                 assert_eq!(img.width(), w, "{}", v.id);
                 assert!(img.pixels().all(|p| p[1] >= 1 && p[2] >= 1), "{} {w}", v.id);
             }
-            assert!(v.rgba(32).unwrap().pixels().all(|p| p[1] >= 1 && p[2] >= 1), "{} tray", v.id);
+            // 32 px on Linux and macOS; on Windows the taskbar's size, from 100% to 400%.
+            for size in [16, 20, 24, 28, 32, 36, 40, 48, 56, 64] {
+                assert!(v.rgba(size).unwrap().pixels().all(|p| p[1] >= 1 && p[2] >= 1), "{} tray {size}", v.id);
+            }
         }
     }
 
@@ -1380,6 +1393,19 @@ mod tests {
         if let Some(((x, y, a), b)) = off {
             panic!("assets/icon/icon-macos.png is out of date at ({x}, {y}): {:?} against {:?}; {REGENERATE}", a.0, b.0);
         }
+    }
+
+    /// The same icon at 16 px, which macos/bundle.sh copies instead of shrinking icon-macos.png.
+    #[test]
+    fn the_small_bundle_icon_is_clear_around_the_ghost() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon-macos-16.png");
+        let img = image::open(path).unwrap_or_else(|e| panic!("assets/icon/icon-macos-16.png: {e}")).into_rgba8();
+        assert_eq!(img.dimensions(), (16, 16));
+        for (x, y) in [(0, 0), (15, 0), (0, 15), (15, 15)] {
+            assert_eq!(img.get_pixel(x, y)[3], 0, "({x}, {y})");
+        }
+        // Like the other red icons (see `the_red_icons_have_no_zero_green_or_blue`).
+        assert!(img.pixels().all(|p| p[1] >= 1 && p[2] >= 1));
     }
 
     #[test]

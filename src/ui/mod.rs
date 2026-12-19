@@ -406,6 +406,9 @@ enum Dialog {
     /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
     /// asked about first.
     ConfirmSource(crate::sources::UserSource),
+    /// Installing or switching to the theme of this id, which came by a link, asked about
+    /// first. Settings › Themes doesn't ask.
+    ConfirmTheme(String),
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },

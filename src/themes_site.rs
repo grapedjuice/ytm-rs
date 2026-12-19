@@ -160,16 +160,27 @@ pub async fn top() -> Result<Vec<Card>, FetchError> {
     Ok(cards(&get(&url, Duration::from_secs(10), MAX_LIST_BYTES).await?))
 }
 
-/// The text at `url`, read no further than `max` bytes. Sent as the app and its version,
-/// with nothing of the account's, and not followed to anywhere else.
+/// Whether `url` is on the site (or the copy of it in use): its pictures are asked for as
+/// its other files are (`client`), not by the client for YouTube Music.
+pub fn owns(url: &str) -> bool {
+    base().is_some_and(|base| url.strip_prefix(base).is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// How the site is asked: as the app and its version, with nothing of the account's, and
+/// not followed to anywhere else.
+pub fn client(wait: Duration) -> reqwest::Result<reqwest::Client> {
+    crate::proxy::apply(reqwest::Client::builder())
+        .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(wait)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
+/// The text at `url`, read no further than `max` bytes.
 async fn get(url: &str, wait: Duration, max: usize) -> Result<String, FetchError> {
     let fetch = async {
-        let client = crate::proxy::apply(reqwest::Client::builder())
-            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(wait)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let client = client(wait)?;
         let mut resp = client.get(url).send().await?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(Err(FetchError::NotFound));
@@ -315,6 +326,14 @@ mod tests {
             assert_eq!(base_from(Some(bad), None), None, "{bad}");
         }
         assert_eq!(base_from(Some("http://localhost:8787/"), None).as_deref(), Some("http://localhost:8787"));
+    }
+
+    #[test]
+    fn what_is_on_the_site() {
+        assert!(owns("https://themes.example/media/0123456789abcdef0123456789abcdef.png"));
+        for url in ["https://themes.example", "https://themes.example.evil.example/media/x.png", "https://themes.examplex/media/x.png", "https://evil.example/https://themes.example/media/x.png", "http://themes.example/media/x.png"] {
+            assert!(!owns(url), "{url}");
+        }
     }
 
     #[test]

@@ -108,6 +108,27 @@ fn id_in(json: &str) -> Option<String> {
     serde_json::from_str::<Named>(json).ok().map(|n| n.id)
 }
 
+/// What a theme link asks before anything is downloaded or changed: its title, its text
+/// and its button. `builtin` names the app's own theme of that id, `installed` the
+/// installed one the download would replace.
+fn link_question(slug: &str, builtin: Option<&str>, installed: Option<&str>) -> (&'static str, String, &'static str) {
+    if let Some(name) = builtin {
+        return (crate::tr!("dialog-theme-switch-title"), crate::tr!("dialog-theme-switch-body", name = name), crate::tr!("dialog-theme-switch"));
+    }
+    let mut body = crate::tr!("dialog-theme-link-body", id = slug);
+    if let Some(name) = installed {
+        body.push_str("\n\n");
+        body.push_str(&crate::tr!("dialog-theme-link-replace", name = name));
+    }
+    (crate::tr!("dialog-theme-link-title"), body, crate::tr!("dialog-theme-link-install"))
+}
+
+/// The question for a link to the theme `slug`, by the themes here now.
+pub(super) fn theme_link_question(slug: &str) -> (&'static str, String, &'static str) {
+    let name = || preset::get(slug).name.as_str();
+    link_question(slug, preset::is_builtin(slug).then(name), preset::is_installed(slug).then(name))
+}
+
 /// Where an installed theme's picture is noted: not `.json`, which is a theme's own file.
 fn image_note(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.meta"))
@@ -201,6 +222,16 @@ impl App {
             let _ = tx.send(Event::Downloaded { slug, file, show });
             backend.wake();
         });
+    }
+
+    /// A theme by a link, from outside the app or pasted in search: asked about first, as it
+    /// downloads a theme and changes to it. With nowhere to download from, that's said and
+    /// nothing is asked.
+    pub(super) fn ask_theme_link(&mut self, slug: String) {
+        if !preset::is_builtin(&slug) && themes_site::base().is_none() {
+            return self.install_theme(slug, true);
+        }
+        self.dialog = Some(super::Dialog::ConfirmTheme(slug));
     }
 
     /// Removes an installed theme; the app's own takes its place if it was in use.
@@ -364,6 +395,21 @@ mod tests {
         let said: HashSet<&str> = all.iter().map(|f| f.say()).collect();
         assert_eq!(said.len(), all.len());
         assert!(said.iter().all(|s| !s.is_empty()));
+    }
+
+    #[test]
+    fn a_theme_link_says_what_it_will_do() {
+        let (title, body, button) = link_question("midnight-drive", None, None);
+        assert!(body.contains("midnight-drive"), "{body}");
+        assert!(!title.is_empty() && !button.is_empty());
+        // One installed by that id: said that it goes, and which one.
+        let (_, replacing, _) = link_question("midnight-drive", None, Some("Midnight Drive"));
+        assert!(replacing.starts_with(&body) && replacing.contains("Midnight Drive"), "{replacing}");
+        assert!(!body.contains("Midnight Drive"));
+        // The app's own: only picked, nothing downloaded.
+        let (switch_title, switch, switch_button) = link_question("classic", Some("Classic"), None);
+        assert!(switch.contains("Classic"), "{switch}");
+        assert_ne!((switch_title, switch_button), (title, button));
     }
 
     #[test]

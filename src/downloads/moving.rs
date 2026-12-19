@@ -75,8 +75,9 @@ fn survey(state: &RwLock<State>, music: &Path) -> Option<Survey> {
         st.index.values().map(|e| e.path.clone()).collect()
     };
     let link = std::fs::symlink_metadata(&from).ok()?.is_symlink();
-    // A link to a folder that's away fails here too.
-    std::fs::read_dir(&from).ok()?.next()?.ok()?;
+    // A link to a folder that's away fails here too. What a file manager leaves in a folder
+    // it showed isn't something in it.
+    std::fs::read_dir(&from).ok()?.find(|e| e.as_ref().map_or(true, |e| !junk(&e.file_name())))?.ok()?;
     let old = from.canonicalize().ok()?;
     let new = match std::fs::symlink_metadata(&to) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => music.canonicalize().ok()?.join(DEFAULT_NAMES[0]),
@@ -199,6 +200,12 @@ fn left_empty(dir: &Path) -> bool {
         Ok(mut d) => d.next().is_none(),
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     }
+}
+
+/// A file Windows or macOS makes in a folder of its own accord: its settings, or pictures of
+/// what's in it.
+fn junk(name: &std::ffi::OsStr) -> bool {
+    ["desktop.ini", "thumbs.db", ".ds_store"].iter().any(|j| name.eq_ignore_ascii_case(j))
 }
 
 fn missing(path: &Path) -> bool {

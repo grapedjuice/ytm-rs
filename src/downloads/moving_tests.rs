@@ -299,6 +299,22 @@ fn with_every_file_in_use_nothing_changes() {
 }
 
 #[test]
+fn what_a_file_manager_leaves_in_the_folder_is_nothing_to_move() {
+    let p = Place::new("junk");
+    let state = p.state(&[("a", p.old().join("a.m4a"))]);
+    for name in ["desktop.ini", "Thumbs.db", ".DS_Store"] {
+        write(&p.old().join(name), "junk");
+    }
+    assert_eq!(offer(&state, &p.music()), None);
+    // With a song there too, it all goes.
+    write(&p.old().join("a.m4a"), "a");
+    assert!(offer(&state, &p.music()).is_some());
+    assert_eq!(carry(&state, &p.data(), &p.music()), Moved::All);
+    assert_eq!(text_of(&state, "a"), "a");
+    assert!(p.new_dir().join("desktop.ini").is_file() && !p.old().exists());
+}
+
+#[test]
 fn its_offered_only_for_the_default_folder_by_its_old_name_with_something_in_it() {
     let p = Place::new("offer");
     let state = p.state(&[("a", p.old().join("a.m4a"))]);

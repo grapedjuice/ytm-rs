@@ -355,7 +355,10 @@ jobs:
     needs: [prepare, windows, linux, arch, macos]
     runs-on: ubuntu-latest
     steps:
+      # Only for the script below: the token isn't left in the checkout.
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v5
         with:

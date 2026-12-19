@@ -132,6 +132,11 @@ impl Media {
             return;
         }
         if let Some(mut controls) = self.controls.take() {
+            #[cfg(target_os = "android")]
+            {
+                crate::android::controls(None);
+                crate::android::message("media", "");
+            }
             // Dropped, they'd stay in the OS's controls (Windows) with the last song showing.
             let _ = controls.set_playback(MediaPlayback::Stopped);
             if let Err(e) = controls.detach() {
@@ -150,16 +155,20 @@ impl Media {
 
     fn attach(&self) -> Option<MediaControls> {
         let config = PlatformConfig { display_name: "Aeri", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd: self.hwnd };
+        #[cfg_attr(target_os = "android", allow(unused_mut))]
         let mut controls = MediaControls::new(config).map_err(|e| log::warn!("media controls unavailable: {e:?}")).ok()?;
         let (tx, wake, direct) = (self.tx.clone(), self.wake.clone(), self.direct.clone());
-        controls
-            .attach(move |ev| {
+        let dispatch = move |ev| {
                 // Either way the window catches up, to show the new state.
                 if !direct.handle(&ev) {
                     let _ = tx.send(ev);
                 }
                 wake();
-            })
+            };
+        #[cfg(target_os = "android")]
+        crate::android::controls(Some(Box::new(dispatch)));
+        #[cfg(not(target_os = "android"))]
+        controls.attach(dispatch)
             .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
             .ok()?;
         Some(controls)
@@ -205,6 +214,11 @@ impl Media {
         if let Some(t) = &self.track
             && let Some(controls) = &mut self.controls
         {
+            #[cfg(target_os = "android")]
+            crate::android::message("media", &serde_json::json!({
+                "title":t.title,"artist":t.artist,"album":t.album,
+                "duration":t.len.map(|v| v.as_millis())
+            }).to_string());
             let _ = controls.set_metadata(MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),
@@ -247,6 +261,8 @@ impl Media {
         self.sent = Some(Sent { playing, pos, at: now });
         let progress = Some(MediaPosition(pos));
         if let Some(controls) = &mut self.controls {
+            #[cfg(target_os = "android")]
+            crate::android::message("media", &serde_json::json!({"playing":playing,"position":pos.as_millis()}).to_string());
             let _ = controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
         }
         if self.playing == Some(playing) {

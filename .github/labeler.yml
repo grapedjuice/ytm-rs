@@ -39,6 +39,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,macos,occluded,preset,renderer,rtss,shader,theme,themes_site,tray,trim}.rs"
+          - "src/ui/{shell,widgets}/**"
           - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,cover_fade,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,theme_store,titlebar,vector,wheel}.rs"
           - src/ui/mini/**
           - assets/themes/**
@@ -69,6 +70,8 @@
 "area: packaging":
   - changed-files:
       - any-glob-to-any-file:
+          - "src/android/**"
+          - "android/**"
           - "src/{autostart,update}.rs"
           - src/ui/notes.rs
           - "{installer/**,linux/**,macos/**,flake.nix,.github/workflows/release.yml}"

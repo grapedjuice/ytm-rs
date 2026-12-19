@@ -1,0 +1,8 @@
+[package]
+name="aeri-touch-tests"
+version="0.1.0"
+edition="2024"
+[dev-dependencies]
+egui="0.37.0"
+[patch.crates-io]
+epaint={path="../../vendor/epaint"}

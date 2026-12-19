@@ -87,7 +87,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 }
             }
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
-            let area = rect.shrink2(vec2(pad_x, pad_y));
+            let area = if app.phone_layout() { rect.shrink2(vec2(12.0, 8.0)) } else { rect.shrink2(vec2(pad_x, pad_y)) };
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -417,6 +417,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
         options_menu(app, ui, &heard, lyrics_menu, false);
+        if app.phone_layout() { return; }
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.
@@ -2557,7 +2558,7 @@ pub(super) fn sync_label(k: SyncKind) -> &'static str {
 /// song's timing offset among them, so the header stays clean until you want them. A
 /// round button, or one that fits the window buttons' notch (`compact`). Whether it's open.
 fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics: bool, compact: bool) -> bool {
-    let size = if compact { super::titlebar::NOTCH_BUTTON } else { vec2(34.0, 34.0) };
+    let size = if app.phone_layout() { Vec2::splat(48.0) } else if compact { super::titlebar::NOTCH_BUTTON } else { vec2(34.0, 34.0) };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = named(resp, crate::tr!("ui-options")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
@@ -2575,22 +2576,43 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Kept short: the song's first actions as icons, the lyrics sources behind one row.
         widgets::menu_body(ui, 256.0);
-        heard_action_icons(app, ui, track);
-        menu_divider(ui);
-        if lyrics {
-            lyric_options(app, ui);
+        let body = |ui: &mut Ui| {
+            if app.phone_layout() {
+                for (tab, label) in [(NpTab::Related, crate::tr!("player-related")), (NpTab::Comments, crate::tr!("player-comments"))] {
+                    if tab == NpTab::Comments && !app.show_comments { continue; }
+                    if widgets::menu_action(ui, None, label) {
+                        app.np_tab = if app.np_tab == tab { NpTab::Art } else { tab };
+                        ui.close();
+                    }
+                }
+                let name = if app.fullscreen { crate::tr!("player-exit-full-screen") } else { crate::tr!("player-full-screen") };
+                if widgets::menu_action(ui, None, name) {
+                    app.toggle_fullscreen(ui.ctx());
+                    ui.close();
+                }
+            }
+            heard_action_icons(app, ui, track);
             menu_divider(ui);
-        }
-        if app.shown_video().is_some() {
-            quality_rows(app, ui);
-            menu_divider(ui);
-        }
-        // Not in a jam: pausing would pause everyone in it.
-        if !app.jam.active() {
-            sleep_row(app, ui);
-            menu_divider(ui);
-        }
-        widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
+            if lyrics {
+                lyric_options(app, ui);
+                menu_divider(ui);
+            }
+            if app.shown_video().is_some() {
+                quality_rows(app, ui);
+                menu_divider(ui);
+            }
+            // Not in a jam: pausing would pause everyone in it.
+            if !app.jam.active() {
+                sleep_row(app, ui);
+                menu_divider(ui);
+            }
+            widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
+        };
+        #[cfg(target_os = "android")]
+        egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height()-124.0).max(144.0))
+            .auto_shrink([false,true]).show(ui, body);
+        #[cfg(not(target_os = "android"))]
+        { let mut body = body; body(ui); }
     });
     open
 }

@@ -41,6 +41,7 @@ mod lastfm;
 mod scrobble_store;
 #[cfg(test)]
 mod scrobble_tests;
+#[cfg(not(target_os = "android"))]
 mod login;
 mod link;
 mod listenbrainz;
@@ -71,8 +72,10 @@ mod theme;
 mod themes_site;
 mod transfer;
 mod translate;
+#[cfg(not(target_os = "android"))]
 mod tray;
 mod trim;
+#[cfg(not(target_os = "android"))]
 mod turnstile;
 mod ui;
 mod update;
@@ -91,7 +94,28 @@ use crossbeam_channel::unbounded;
 pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
 pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+use android::{login, tray, turnstile};
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: android_activity::AndroidApp) {
+    *android::ACTIVITY.lock().unwrap() = Some(app.clone());
+    if let Err(e) = run(Some(app)) {
+        log::error!("Aeri startup failed: {e}");
+    }
+    android::controls(None);
+    android::ACTIVITY.lock().unwrap().take();
+}
+
+#[cfg(not(target_os = "android"))]
 fn main() -> eframe::Result {
+    run()
+}
+
+fn run(#[cfg(target_os = "android")] app: Option<android_activity::AndroidApp>) -> eframe::Result {
     // glibc gives each thread that allocates its own heap (up to 8 per core), and what a
     // song frees in one isn't reused by the next song's threads: on Linux the app grew a
     // few MB with every song. Two heaps keep the freed memory in use. And big blocks (a
@@ -109,46 +133,49 @@ fn main() -> eframe::Result {
             unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
         }
     }
-    // Sing's worker (a copy of the app, started by Sing): it never returns.
-    sing::worker::run_if_asked();
-    // The updater's helper, run from its copy in the updates folder.
-    if update::apply_main() {
-        return Ok(());
-    }
-    // A relaunch: let the copy that started this one finish exiting.
-    update::wait_for_predecessor();
-    // Child-process modes for the webview windows (see login.rs / turnstile.rs).
-    let mut args = std::env::args_os().skip(1);
-    if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-        if flag == login::FLAG || flag == login::SPOTIFY_FLAG || flag == turnstile::FLAG {
-            // The parent hands its proxy setting down through the environment.
-            proxy::init(std::path::Path::new(""));
-            let language = args.next().and_then(|arg| arg.into_string().ok());
-            i18n::init(language.as_deref());
-        }
-        if flag == login::FLAG {
-            login::child_main(login::Site::Google, dir.into());
+    #[cfg(not(target_os = "android"))]
+    {
+        // Sing's worker (a copy of the app, started by Sing): it never returns.
+        sing::worker::run_if_asked();
+        // The updater's helper, run from its copy in the updates folder.
+        if update::apply_main() {
             return Ok(());
         }
-        if flag == login::SPOTIFY_FLAG {
-            login::child_main(login::Site::Spotify, dir.into());
+        // A relaunch: let the copy that started this one finish exiting.
+        update::wait_for_predecessor();
+        // Child-process modes for the webview windows (see login.rs / turnstile.rs).
+        let mut args = std::env::args_os().skip(1);
+        if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
+            if flag == login::FLAG || flag == login::SPOTIFY_FLAG || flag == turnstile::FLAG {
+                // The parent hands its proxy setting down through the environment.
+                proxy::init(std::path::Path::new(""));
+                let language = args.next().and_then(|arg| arg.into_string().ok());
+                i18n::init(language.as_deref());
+            }
+            if flag == login::FLAG {
+                login::child_main(login::Site::Google, dir.into());
+                return Ok(());
+            }
+            if flag == login::SPOTIFY_FLAG {
+                login::child_main(login::Site::Spotify, dir.into());
+                return Ok(());
+            }
+            if flag == turnstile::FLAG {
+                turnstile::child_main(dir.into());
+                return Ok(());
+            }
+        }
+        // A link (a jam's, or a song, album, artist or playlist on YouTube Music or YouTube):
+        // hand it to the running instance if there is one, else open it once this one is up.
+        // Before `init_logging`, which would truncate the running instance's log file.
+        if let Some((link, msg)) = deeplink::from_args() {
+            if deeplink::forward_to_running(&msg) {
+                return Ok(());
+            }
+            deeplink::push(link);
+        } else if deeplink::forward_show() {
             return Ok(());
         }
-        if flag == turnstile::FLAG {
-            turnstile::child_main(dir.into());
-            return Ok(());
-        }
-    }
-    // A link (a jam's, or a song, album, artist or playlist on YouTube Music or YouTube):
-    // hand it to the running instance if there is one, else open it once this one is up.
-    // Before `init_logging`, which would truncate the running instance's log file.
-    if let Some((link, msg)) = deeplink::from_args() {
-        if deeplink::forward_to_running(&msg) {
-            return Ok(());
-        }
-        deeplink::push(link);
-    } else if deeplink::forward_show() {
-        return Ok(());
     }
     init_logging();
     settle_window_system();
@@ -197,6 +224,8 @@ fn main() -> eframe::Result {
         viewport = viewport.with_transparent(true);
     }
     let options = eframe::NativeOptions {
+        #[cfg(target_os = "android")]
+        android_app: app,
         viewport,
         renderer: match renderer {
             renderer::Renderer::OpenGl => eframe::Renderer::Glow,
@@ -253,6 +282,7 @@ fn main() -> eframe::Result {
             };
 
             // Links from later launches arrive over a pipe (first instance only).
+            #[cfg(not(target_os = "android"))]
             deeplink::listen(wake);
             // Before the first frame, which then draws in the desktop's light or dark style.
             #[cfg(target_os = "linux")]
@@ -435,6 +465,9 @@ fn show_startup_error(error: &str, background: bool) {
     // `run_native` may fail before its creation callback initializes localization.
     i18n::init(None);
     let log = log_file_path().filter(|path| path.exists());
+    #[cfg(target_os = "android")]
+    android::message("error", &startup_error_description(error, log.as_deref()));
+    #[cfg(not(target_os = "android"))]
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title(tr!("window-startup-error-title"))

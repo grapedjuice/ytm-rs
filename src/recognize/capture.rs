@@ -3,7 +3,9 @@
 //! on: a Core Audio tap, likewise through cpal. Linux: the default output's monitor, from
 //! `parec`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(not(target_os = "android"))]
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::Problem;

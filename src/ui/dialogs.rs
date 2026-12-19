@@ -1,5 +1,7 @@
 //! Dialogs: new and edited playlists, collaborators, confirmations, and their parts.
 
+#[cfg(target_os = "android")]
+use crate::android::rfd;
 use std::collections::{HashSet, VecDeque};
 
 use egui::{Color32, Ui};

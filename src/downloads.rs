@@ -16,6 +16,8 @@
 //! (loose, or in another list's folder) stays where it is. With `per_artist` on too, an
 //! album's folder goes in one named after its artist.
 
+#[cfg(target_os = "android")]
+use crate::android::rfd;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

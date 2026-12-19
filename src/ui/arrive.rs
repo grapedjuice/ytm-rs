@@ -53,7 +53,7 @@ pub fn page(ctx: &egui::Context, changed: f64) {
 /// view, None while it hasn't (what's laid out off screen isn't seen arriving).
 pub fn group(ui: &Ui, key: impl Hash + std::fmt::Debug) -> Option<f64> {
     // Off: nothing arrives, it's there.
-    if crate::theme::anim_off() {
+    if cfg!(target_os = "android") || crate::theme::anim_off() {
         return None;
     }
     let id = Id::unique("arrive").with(key);

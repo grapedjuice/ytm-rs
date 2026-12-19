@@ -4,6 +4,8 @@
 //! else from the vault, and not what belongs to this computer (the window's place, the
 //! audio device, the downloads folder, opening at sign-in).
 
+#[cfg(target_os = "android")]
+use crate::android::rfd;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

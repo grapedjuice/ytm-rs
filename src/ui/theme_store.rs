@@ -1,6 +1,8 @@
 //! Themes from outside the app: installed from where they're shared (a link, or a card in
 //! Settings › Themes) or from a file, and removed again.
 
+#[cfg(target_os = "android")]
+use crate::android::rfd;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

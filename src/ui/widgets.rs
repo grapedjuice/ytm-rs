@@ -697,7 +697,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
     let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
     let width = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, if cfg!(target_os = "android") { 46.0 } else { 38.0 }), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -744,7 +744,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
 
 /// A round button the height of a [`pill`], for a menu of what doesn't need a button of its own.
 pub fn more_pill(ui: &mut Ui, name: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(if cfg!(target_os = "android") { 48.0 } else { 38.0 }), Sense::click());
     let resp = named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.15);
@@ -763,7 +763,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let chips = &crate::preset::active().app.chip_look;
     let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), chips.height), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), if cfg!(target_os = "android") { chips.height.max(44.0) } else { chips.height }), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
@@ -1695,7 +1695,7 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
         *widest = (pass, if widest.0 == pass { widest.1.max(need) } else { need });
     });
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(if cfg!(target_os = "android") { 46.0 } else { 26.0 })), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let lit = response.hovered() || (opens && submenu_open(ui, &response));
     if lit {
@@ -1753,7 +1753,13 @@ pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
 /// where it is in the queue, for a row of the queue's own.
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
-    song_actions(ui, t, album, liked, remove, queued, acts);
+    if cfg!(target_os = "android") {
+        // Keep the last actions reachable even with large text or a short screen.
+        egui::ScrollArea::vertical().max_height((ui.ctx().content_rect().height() - 180.0).max(144.0))
+            .auto_shrink([false, true]).show(ui, |ui| song_actions(ui, t, album, liked, remove, queued, acts));
+    } else {
+        song_actions(ui, t, album, liked, remove, queued, acts);
+    }
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
@@ -2161,8 +2167,12 @@ fn plays_galley(ui: &Ui, plays: &str, px: f32, text_right: f32, color: Color32) 
 }
 
 /// A song row's height with the space to the next.
+fn touch_height(height: f32) -> f32 {
+    if cfg!(target_os = "android") { height.max(74.0) } else { height }
+}
+
 pub fn row_height(ui: &Ui) -> f32 {
-    crate::preset::active().app.row_look.height + ui.spacing().item_spacing.y
+    touch_height(crate::preset::active().app.row_look.height) + ui.spacing().item_spacing.y
 }
 
 /// A long list of song rows: only the ones on screen are built; the rest is empty space
@@ -2347,11 +2357,22 @@ pub fn list_dur_w<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
 }
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
+#[cfg(target_os = "android")]
+mod android;
+
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
     track_row_with_artist_links(ui, t, o, None, acts)
 }
 
 pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
+    track_row_with_grip(ui, t, o, video_id, acts, false)
+}
+
+pub fn track_row_with_grip(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>, _reorder: bool) -> Response {
+    #[cfg(target_os = "android")]
+    if ui.available_width() < 660.0 || _reorder {
+        return android::song(ui, t, o, acts, _reorder);
+    }
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -2361,7 +2382,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         }
         None => &crate::preset::active().app.row_look,
     };
-    let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
+    let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), touch_height(rl.height)), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return base;
     }
@@ -2598,11 +2619,15 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             }
         }
     }
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));
+    let more_rect = if cfg!(target_os = "android") {
+        Rect::from_center_size(pos2(rect.right() - 23.0, cy), Vec2::splat(46.0))
+    } else {
+        Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0))
+    };
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
-    if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+    if cfg!(target_os = "android") || !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
         menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
         if rl.hover_menu {
@@ -3131,7 +3156,7 @@ fn scroll_strip<R>(
         .id_salt(sid)
         .max_width(viewport)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
+        .scroll_source(ScrollSource { drag: if cfg!(target_os = "android") { DragScroll::OnTouch } else { DragScroll::Never }, ..ScrollSource::default() });
     if let Some(x) = held {
         area = area.horizontal_scroll_offset(x);
     } else if let Some(t) = target.or(coast) {
@@ -3177,7 +3202,7 @@ pub(super) enum ShelfDrag {
 pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfDrag {
     use egui::style::ScrollAnimation;
     /// How far a drag goes before it counts (and before its direction does), points.
-    const LOCK: f32 = 6.0;
+    const LOCK: f32 = if cfg!(target_os = "android") { 9.0 } else { 6.0 };
     /// How much of the speed at letting go it coasts on: points per point/second.
     const COAST: f32 = 0.3;
     let (mut moved, mut axis, mut finger): (Vec2, Option<usize>, bool) = ui.ctx().data(|d| d.get_temp(state_id)).unwrap_or((Vec2::ZERO, None, false));

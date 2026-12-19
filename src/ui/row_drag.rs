@@ -75,6 +75,12 @@ impl Rows {
 /// stay on top and clicks still reach them; only a real drag lands here. Not for a
 /// finger, where dragging scrolls (see `finger`).
 pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track) {
+    if !cfg!(target_os = "android") {
+        grip_track(ui, drag, list, i, t, None);
+    }
+}
+
+pub fn reorder_grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track) {
     grip_track(ui, drag, list, i, t, None);
 }
 
@@ -84,8 +90,11 @@ pub fn grip_entry(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, e
 
 fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, entry: Option<&str>) {
     let id = list.with(("grip", i));
-    let finger = finger(ui);
-    let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), row_height(ui)));
+    // On Android only the visible handle owns a drag. A swipe over the
+    // cover or title belongs to the surrounding scroll area from frame one.
+    let finger = !cfg!(target_os = "android") && finger(ui);
+    let width = if cfg!(target_os = "android") { 44.0 } else { ui.available_width() };
+    let rect = Rect::from_min_size(ui.cursor().min, vec2(width, row_height(ui)));
     // A finger's first swipe after the mouse came down on a grip still there from it, and
     // egui gave it the press: the grip stays for that swipe, and scrolls as a shelf does.
     if finger && ui.ctx().is_being_dragged(id) {
@@ -134,7 +143,7 @@ pub fn note_pointer(ctx: &egui::Context, events: &[egui::Event]) {
 /// land, scrolls near the edges, and ends it when let go.
 pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<Dropped> {
     let (from, id) = keep(ui, drag, list)?;
-    let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.stable_dt));
+    let (pos, down, dt) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_down(), i.stable_dt));
     let clip = ui.clip_rect();
     let h = row_height(ui);
     let width = ui.max_rect().x_range();

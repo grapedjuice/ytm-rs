@@ -17,6 +17,8 @@ pub struct Entry {
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
+    /// Explicitly added by the user via Play next or Add to queue (up-next mode).
+    pub queued: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -71,14 +73,14 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None }
+        Self { track, jam: jam.map(Arc::new), row: None, queued: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row }
+        Self { track, jam: None, row, queued: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -668,7 +670,8 @@ impl Queue {
     /// Play the entry after the current song: true when nothing was playing, so it starts now.
     pub fn play_next(&mut self, entry: impl Into<Entry>) -> bool {
         let at = self.index.map_or(0, |i| i + 1).min(self.entries.len());
-        let entry = entry.into();
+        let mut entry = entry.into();
+        entry.queued = true;
         self.note_added(&entry.track.id);
         self.picks_inserted(at);
         self.entries.insert(at, entry);
@@ -677,6 +680,33 @@ impl Queue {
         }
         self.index = Some(0);
         true
+    }
+
+    /// Add the entry right after any previously queued up-next tracks, before remaining
+    /// playlist or autoplay tracks: true when nothing was playing, so it starts now.
+    pub fn enqueue_up_next(&mut self, entry: impl Into<Entry>) -> bool {
+        let mut entry = entry.into();
+        entry.queued = true;
+        let Some(cur) = self.index else {
+            return self.enqueue(entry);
+        };
+        let mut at = (cur + 1).min(self.entries.len());
+        while at < self.entries.len() && self.entries[at].queued {
+            at += 1;
+        }
+        self.note_added(&entry.track.id);
+        self.picks_inserted(at);
+        self.entries.insert(at, entry);
+        false
+    }
+
+    /// Add multiple entries in order right after any previously queued up-next tracks.
+    pub fn add_many_up_next(&mut self, entries: Vec<Entry>) -> bool {
+        let mut start = false;
+        for e in entries {
+            start |= self.enqueue_up_next(e);
+        }
+        start
     }
 
     /// Entries after the current song (`next`), in their order, or at the end: true when
@@ -2021,5 +2051,34 @@ mod tests {
         let q = queue(&["a", "b"], 1, Repeat::All);
         assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("a"));
         assert!(q.gapless_next(false, &hidden(&["a"])).is_none());
+    }
+
+    #[test]
+    fn enqueue_up_next_inserts_in_fifo_order_ahead_of_remaining_tracks() {
+        let mut q = queue(&["now", "p1", "p2"], 0, Repeat::Off);
+        assert!(!q.enqueue_up_next(track("a")));
+        assert!(!q.enqueue_up_next(track("b")));
+        assert_eq!(ids(&q), vec!["now", "a", "b", "p1", "p2"]);
+
+        // Play next goes immediately after the current track; subsequent up-next additions follow the block.
+        assert!(!q.play_next(track("c")));
+        assert!(!q.enqueue_up_next(track("d")));
+        assert_eq!(ids(&q), vec!["now", "c", "a", "b", "d", "p1", "p2"]);
+
+        // Advancing into the queued block keeps appending before the remaining playlist tracks.
+        q.index = Some(1);
+        assert!(!q.enqueue_up_next(track("e")));
+        assert_eq!(ids(&q), vec!["now", "c", "a", "b", "d", "e", "p1", "p2"]);
+    }
+
+    #[test]
+    fn add_many_up_next_preserves_order_and_starts_an_empty_queue() {
+        let mut empty = Queue::new(Repeat::Off);
+        assert!(empty.add_many_up_next(vec![track("a").into(), track("b").into()]));
+        assert_eq!((ids(&empty), empty.index), (vec!["a", "b"], Some(0)));
+
+        let mut q = queue(&["now", "p1"], 0, Repeat::Off);
+        assert!(!q.add_many_up_next(vec![track("x").into(), track("y").into()]));
+        assert_eq!(ids(&q), vec!["now", "x", "y", "p1"]);
     }
 }

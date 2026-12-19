@@ -8,7 +8,7 @@ use crate::downloads::{Moved, Offer};
 use crate::theme;
 
 use super::dialogs::dialog_buttons_or;
-use super::{App, BackupPrompt, notes, widgets};
+use super::{App, notes, widgets};
 
 /// Where it's kept that it was answered.
 pub(super) const ASKED_KEY: &str = "download_move_asked";
@@ -90,16 +90,13 @@ impl App {
 
     /// Whether something else is asking, or being done, that the question waits for.
     fn move_downloads_waits(&self, ctx: &egui::Context) -> bool {
-        self.dialog.is_some()
-            || self.done_adds.waiting()
-            || !self.download_confirmations.is_empty()
-            || self.backup_prompt == BackupPrompt::Open
-            || self.notes_dialog.is_some()
-            || self.palette.is_open()
-            || self.hotkeys.capturing()
+        self.something_open(ctx)
             || self.signing_in.load(std::sync::atomic::Ordering::Relaxed)
-            || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer()).is_some_and(|l| l.id != id())
+            || match ctx.memory(|m| m.top_modal_layer()) {
+                Some(layer) => layer.id != id(),
+                // A theme link's question goes first, unless this one is up already.
+                None => self.themes.link_waits(),
+            }
     }
 
     pub(super) fn draw_move_downloads(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {

@@ -142,6 +142,20 @@ impl DownloadConfirmations {
 }
 
 impl App {
+    /// Whether something is open, or waiting to be answered, that a question nobody here
+    /// asked for (a theme link's, or about moving the downloads) must not cover or close.
+    /// Modals drawn elsewhere count by their layer, which the caller looks at.
+    pub(super) fn something_open(&self, ctx: &egui::Context) -> bool {
+        self.dialog.is_some()
+            || self.done_adds.waiting()
+            || !self.download_confirmations.is_empty()
+            || self.backup_prompt == BackupPrompt::Open
+            || self.notes_dialog.is_some()
+            || self.palette.is_open()
+            || self.hotkeys.capturing()
+            || egui::Popup::is_any_open(ctx)
+    }
+
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
         if self.move_downloads.moving() {
             return;
@@ -151,12 +165,20 @@ impl App {
         if self.dialog.is_none() && !self.mini.busy() {
             self.dialog = self.done_adds.next_question();
         }
+        // Then a theme link's.
+        if self.themes.link_waits() {
+            let open = self.something_open(ctx) || self.mini.busy() || ctx.memory(|m| m.top_modal_layer()).is_some();
+            if let Some(question) = self.themes.next_question(open) {
+                self.dialog = Some(question);
+            }
+        }
         if self.dialog.is_none() {
             if !self.download_confirmations.is_empty() {
                 self.draw_download_confirmation(ctx);
             } else if self.backup_prompt == BackupPrompt::Open {
                 if self.backup_stream {
                     self.backup_prompt = BackupPrompt::Hidden;
+                    ctx.request_repaint();
                 } else {
                     self.backup_stream_dialog(ctx);
                 }
@@ -164,7 +186,7 @@ impl App {
             return;
         }
         self.draw_active_dialog(ctx);
-        if self.dialog.is_none() && (!self.download_confirmations.is_empty() || self.done_adds.waiting()) {
+        if self.dialog.is_none() && (!self.download_confirmations.is_empty() || self.done_adds.waiting() || self.themes.link_waits()) {
             ctx.request_repaint();
         }
     }

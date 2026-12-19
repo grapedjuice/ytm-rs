@@ -20,6 +20,8 @@ use crate::audio::AudioStatus;
 
 const FILE: &str = "history.db";
 const BACKUP: &str = "history-backup.db";
+/// How the files of a damaged history, moved aside, are named.
+const DAMAGED: &str = "history-damaged-";
 /// How often the playing song's heard time is saved.
 const TICK: Duration = Duration::from_secs(30);
 /// How often a fresh backup is made.
@@ -108,7 +110,8 @@ enum Msg {
     /// The play turned out to be another song (its song version for a music video).
     Retag(Song),
     End(End),
-    /// Forget the play going on, unsaved (history turned off, or cleared).
+    /// Forget the play going on, unsaved (it never started, or history was turned off or
+    /// cleared).
     Drop,
     Clear,
     Export(PathBuf),
@@ -179,6 +182,7 @@ impl History {
     /// broke off opening again, a music video swapped for its song). False when there's
     /// none going on.
     pub fn carry_on(&mut self, generation: u64) -> bool {
+        self.mark();
         let Some(o) = &mut self.open else { return false };
         o.generation = generation;
         true
@@ -191,9 +195,34 @@ impl History {
         }
     }
 
+    /// Nothing came after the play that was as good as over: it goes on, and can still
+    /// end another way.
+    pub fn plays_on(&mut self) {
+        if let Some(o) = &mut self.open {
+            o.played_out = false;
+        }
+    }
+
+    /// The play going on is over. One whose song never started playing isn't kept.
     pub fn end(&mut self, end: End) {
+        self.mark();
         if let Some(o) = self.open.take() {
-            let _ = self.tx.send(Msg::End(if o.played_out { End::Done } else { end }));
+            let _ = self.tx.send(match (o.marked, o.played_out) {
+                (false, _) => Msg::Drop,
+                (true, true) => Msg::End(End::Done),
+                (true, false) => Msg::End(end),
+            });
+        }
+    }
+
+    /// Take the engine's mark for the play's start, once its song has started playing.
+    fn mark(&mut self) {
+        if let Some(o) = &mut self.open
+            && !o.marked
+            && let Some(at) = self.status.listened_since(o.generation)
+        {
+            o.marked = true;
+            let _ = self.tx.send(Msg::Since(at));
         }
     }
 
@@ -216,13 +245,7 @@ impl History {
         if self.open.as_ref().is_some_and(|o| o.generation != generation) {
             self.end(End::Stopped);
         }
-        if let Some(o) = &mut self.open
-            && !o.marked
-            && let Some(at) = self.status.listened_since(generation)
-        {
-            o.marked = true;
-            let _ = self.tx.send(Msg::Since(at));
-        }
+        self.mark();
         self.notes.try_recv().ok()
     }
 
@@ -255,6 +278,8 @@ impl History {
 struct Row {
     id: i64,
     since: u64,
+    /// The heard time its row has.
+    saved_ms: u64,
 }
 
 fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note>) {
@@ -282,8 +307,9 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
         let msg = match rx.recv_timeout(TICK) {
             Ok(m) => m,
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                if let Some(r) = &row {
-                    log_err(save_heard(&db, r.id, heard(r)));
+                if let Some(r) = &mut row {
+                    let heard_ms = heard(r);
+                    log_err(save_progress(&db, r, heard_ms));
                 }
                 continue;
             }
@@ -295,7 +321,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
                     log_err(finish(&db, r.id, heard(&r), End::Changed));
                 }
                 match begin(&mut db, &song, account.as_deref(), context.as_ref(), started_ms) {
-                    Ok(id) => row = Some(Row { id, since }),
+                    Ok(id) => row = Some(Row { id, since, saved_ms: 0 }),
                     Err(e) => log::warn!("history: couldn't note a play: {e:#}"),
                 }
             }
@@ -327,8 +353,9 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
                 });
             }
             Msg::Export(path) => {
-                if let Some(r) = &row {
-                    log_err(save_heard(&db, r.id, heard(r)));
+                if let Some(r) = &mut row {
+                    let heard_ms = heard(r);
+                    log_err(save_progress(&db, r, heard_ms));
                 }
                 let _ = notes.send(match export(&db, &path) {
                     Ok(n) => Note::Exported(n),
@@ -351,15 +378,35 @@ fn log_err(r: anyhow::Result<()>) {
     }
 }
 
-/// Open the history, putting the backup in place of one that's damaged.
+/// The history's integrity check found this wrong with it.
+#[derive(Debug)]
+struct Damaged(String);
+
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "integrity check: {}", self.0)
+    }
+}
+
+impl std::error::Error for Damaged {}
+
+/// Whether `e` says the file itself is damaged, not that it can't be used for now (in use,
+/// a full disk) or here (made by a newer version).
+fn is_damage(e: &anyhow::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    e.is::<Damaged>() || e.downcast_ref::<rusqlite::Error>().is_some_and(|e| matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase)))
+}
+
+/// Open the history, putting the backup in place of one that's damaged. One that won't open
+/// for any other reason is left as it is.
 fn open(dir: &Path) -> anyhow::Result<Connection> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(FILE);
     match open_at(&path) {
         Ok(db) => Ok(db),
-        Err(e) if path.exists() => {
+        Err(e) if is_damage(&e) && path.exists() => {
             log::warn!("history: {} is damaged ({e:#}), putting the backup in its place", path.display());
-            let aside = dir.join(format!("history-damaged-{}.db", crate::unix_secs()));
+            let aside = dir.join(format!("{DAMAGED}{}.db", crate::unix_secs()));
             for ext in ["", "-wal", "-shm"] {
                 let from = PathBuf::from(format!("{}{ext}", path.display()));
                 if from.exists() {
@@ -380,7 +427,12 @@ fn open_at(path: &Path) -> anyhow::Result<Connection> {
     let db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(2))?;
     let ok: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
-    anyhow::ensure!(ok == "ok", "integrity check: {ok}");
+    if ok != "ok" {
+        return Err(Damaged(ok).into());
+    }
+    // Before anything is written to it.
+    let version = schema(&db)?;
+    anyhow::ensure!(version <= SCHEMA, "made by a newer version of the app (schema {version})");
     db.pragma_update(None, "journal_mode", "WAL")?;
     // Every write is a play's start, end or half-minute: rare enough to make each safe on disk.
     db.pragma_update(None, "synchronous", "FULL")?;
@@ -391,10 +443,12 @@ fn open_at(path: &Path) -> anyhow::Result<Connection> {
     Ok(db)
 }
 
+fn schema(db: &Connection) -> rusqlite::Result<i32> {
+    db.pragma_query_value(None, "user_version", |r| r.get(0))
+}
+
 fn migrate(db: &Connection) -> anyhow::Result<()> {
-    let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    anyhow::ensure!(version <= SCHEMA, "made by a newer version of the app (schema {version})");
-    if version < 1 {
+    if schema(db)? < 1 {
         db.execute_batch(
             "BEGIN;
             CREATE TABLE songs (
@@ -482,6 +536,15 @@ fn save_heard(db: &Connection, id: i64, heard_ms: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Save the playing song's heard time, unless its row has it already (paused).
+fn save_progress(db: &Connection, row: &mut Row, heard_ms: u64) -> anyhow::Result<()> {
+    if heard_ms != row.saved_ms {
+        save_heard(db, row.id, heard_ms)?;
+        row.saved_ms = heard_ms;
+    }
+    Ok(())
+}
+
 fn finish(db: &Connection, id: i64, heard_ms: u64, end: End) -> anyhow::Result<()> {
     db.execute("UPDATE plays SET heard_ms = ?1, ended = ?2, ended_ms = ?3 WHERE id = ?4", params![heard_ms as i64, end.word(), crate::unix_ms() as i64, id])?;
     Ok(())
@@ -489,12 +552,28 @@ fn finish(db: &Connection, id: i64, heard_ms: u64, end: End) -> anyhow::Result<(
 
 fn clear(db: &Connection, dir: &Path) -> anyhow::Result<()> {
     db.execute_batch("BEGIN; DELETE FROM plays; DELETE FROM song_artists; DELETE FROM songs; COMMIT;")?;
-    // Nothing of it stays behind in free pages, the journal, or the backup.
+    // Nothing of it stays behind in free pages, the journal, the backup, or damaged files
+    // moved aside.
     db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
-    match std::fs::remove_file(dir.join(BACKUP)) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
+    let mut files = vec![dir.join(BACKUP)];
+    let mut result = std::fs::read_dir(dir).and_then(|entries| {
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(DAMAGED) {
+                files.push(entry.path());
+            }
+        }
+        Ok(())
+    });
+    // One that can't be deleted doesn't keep the others.
+    for file in files {
+        if let Err(e) = std::fs::remove_file(file)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            result = result.and(Err(e));
+        }
     }
+    result.map_err(Into::into)
 }
 
 /// Every play as a line of JSON, oldest first. Returns how many.
@@ -624,11 +703,15 @@ mod tests {
         h.begin(1, song("a"), Some("acct".into()), Some(Context { kind: "album", id: Some("MPRE1".into()) }));
         // An A-B jump back: still one play.
         assert!(h.carry_on(2));
+        status.mark_listen(2);
         h.frame(2);
         h.played_out();
         // Repeat one: a new play of the same song.
         h.begin(3, song("a"), None, None);
+        status.mark_listen(3);
         h.begin(4, song("b"), None, None);
+        status.mark_listen(4);
+        h.frame(4);
         // Stopped: the app moved to a generation with no play.
         h.frame(5);
         h.quit();
@@ -651,6 +734,7 @@ mod tests {
         h.begin(2, song("b"), None, None);
         h.set_on(true);
         h.begin(3, song("c"), None, None);
+        status.mark_listen(3);
         h.end(End::Changed);
         h.quit();
         let db = open(&dir).unwrap();
@@ -666,6 +750,105 @@ mod tests {
         let songs: i64 = db.query_row("SELECT count(*) FROM songs", [], |r| r.get(0)).unwrap();
         assert_eq!(songs, 0);
         drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_play_that_never_started_isnt_kept() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status.clone(), true);
+        // Wouldn't play, and was skipped.
+        h.begin(1, song("a"), None, None);
+        h.frame(1);
+        h.begin(2, song("b"), None, None);
+        // Started since the last frame.
+        status.mark_listen(2);
+        h.begin(3, song("c"), None, None);
+        // Stopped, and closed, while still loading.
+        h.end(End::Stopped);
+        h.begin(4, song("d"), None, None);
+        h.quit();
+        let db = open(&dir).unwrap();
+        assert_eq!(plays(&db), vec![("b".into(), 0, "changed".into())]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_play_nothing_came_after_can_end_another_way() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status.clone(), true);
+        h.begin(1, song("a"), None, None);
+        status.mark_listen(1);
+        h.played_out();
+        h.plays_on();
+        h.begin(2, song("b"), None, None);
+        status.mark_listen(2);
+        h.played_out();
+        h.quit();
+        let db = open(&dir).unwrap();
+        assert_eq!(plays(&db).into_iter().map(|r| r.2).collect::<Vec<_>>(), vec!["changed".to_owned(), "done".to_owned()]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_is_written_only_when_theres_more() {
+        let dir = temp_dir();
+        let mut db = open(&dir).unwrap();
+        let id = begin(&mut db, &song("a"), None, None, 1).unwrap();
+        let mut row = Row { id, since: 0, saved_ms: 0 };
+        save_progress(&db, &mut row, 30_000).unwrap();
+        assert_eq!(plays(&db)[0].1, 30_000);
+        let writes = db.total_changes();
+        // Paused: the same again.
+        save_progress(&db, &mut row, 30_000).unwrap();
+        assert_eq!(db.total_changes(), writes);
+        save_progress(&db, &mut row, 60_000).unwrap();
+        assert_eq!(plays(&db)[0].1, 60_000);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_takes_the_backup_and_damaged_files_too() {
+        let dir = temp_dir();
+        let db = open(&dir).unwrap();
+        let gone = [BACKUP, "history-damaged-1.db", "history-damaged-1.db-wal", "history-damaged-1.db-shm", "history-damaged-2.db"];
+        for name in gone {
+            std::fs::write(dir.join(name), b"plays").unwrap();
+        }
+        // One that can't be deleted as a file is told of, and the others still go.
+        let stuck = dir.join("history-damaged-0.db");
+        std::fs::create_dir(&stuck).unwrap();
+        assert!(clear(&db, &dir).is_err());
+        assert!(gone.iter().all(|name| !dir.join(name).exists()));
+        std::fs::remove_dir(&stuck).unwrap();
+        clear(&db, &dir).unwrap();
+        assert!(dir.join(FILE).exists());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newer_versions_file_is_left_alone() {
+        let dir = temp_dir();
+        {
+            let mut db = open(&dir).unwrap();
+            begin(&mut db, &song("a"), None, None, 5).unwrap();
+            db.pragma_update(None, "user_version", 99).unwrap();
+        }
+        std::fs::write(dir.join(BACKUP), b"the backup").unwrap();
+        let before = std::fs::read(dir.join(FILE)).unwrap();
+        for _ in 0..2 {
+            let e = open(&dir).unwrap_err();
+            assert!(e.to_string().contains("newer version"), "{e:#}");
+            assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+            assert_eq!(std::fs::read(dir.join(BACKUP)).unwrap(), b"the backup");
+            assert!(std::fs::read_dir(&dir).unwrap().all(|f| !f.unwrap().file_name().to_string_lossy().starts_with(DAMAGED)));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

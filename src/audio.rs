@@ -316,7 +316,7 @@ impl AudioStatus {
         (g == generation).then_some(at)
     }
 
-    fn mark_listen(&self, generation: u64) {
+    pub(crate) fn mark_listen(&self, generation: u64) {
         *self.listen_mark.lock().unwrap() = (generation, self.listened_us());
     }
 

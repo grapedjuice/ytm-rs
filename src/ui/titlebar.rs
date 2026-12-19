@@ -676,7 +676,11 @@ impl Kind {
 
     fn command(self) -> ViewportCommand {
         match self {
-            Self::Minimize => ViewportCommand::Minimized(true),
+            Self::Minimize => {
+                // The user asked: a window kept on top may still go down.
+                super::mini::user_minimized();
+                ViewportCommand::Minimized(true)
+            }
             Self::Maximize => ViewportCommand::Maximized(true),
             Self::Restore => ViewportCommand::Maximized(false),
             Self::Close => ViewportCommand::Close,

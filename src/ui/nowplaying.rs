@@ -395,6 +395,11 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
             app.set_fullscreen(ui.ctx(), false);
         }
     }
+    let pinned = app.mini.pinned;
+    let pin_label = if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") };
+    if icon_button(&mut hui, if pinned { icon::PIN } else { icon::PIN_OFF }, 18.0, pin_label, pinned).clicked() {
+        app.mini.set_pinned(ui.ctx(), !pinned);
+    }
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
@@ -429,10 +434,15 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     if ui.is_sizing_pass() {
         return;
     }
-    if let Some(mut n) = notch_ui(ui, Side::Start, NOTCH_BUTTON.x)
-        && notch_button(&mut n, icon::CHEVRON_DOWN, 16.0, crate::tr!("ui-close-now-playing"), false).clicked()
-    {
-        app.np_open = false;
+    if let Some(mut n) = notch_ui(ui, Side::Start, 2.0 * NOTCH_BUTTON.x) {
+        if notch_button(&mut n, icon::CHEVRON_DOWN, 16.0, crate::tr!("ui-close-now-playing"), false).clicked() {
+            app.np_open = false;
+        }
+        let pinned = app.mini.pinned;
+        let pin_label = if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") };
+        if notch_button(&mut n, if pinned { icon::PIN } else { icon::PIN_OFF }, 16.0, pin_label, pinned).clicked() {
+            app.mini.set_pinned(ui.ctx(), !pinned);
+        }
     }
     // Their full width, whether one has focus, and where the pointer brings them out, as
     // they were last frame.

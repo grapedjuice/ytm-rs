@@ -119,6 +119,23 @@ fn set_level(ctx: &egui::Context, on_top: bool) {
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
 }
 
+/// The user asked for the window to go down (its minimize button): not Show desktop, so a
+/// window kept on top stays down.
+pub fn user_minimized() {
+    #[cfg(windows)]
+    shape::user_minimized();
+}
+
+/// The pin is kept for the window at startup too, in the full window: the mini player
+/// applies it when it opens (`resize`).
+pub fn apply_pinned(ctx: &egui::Context, pinned: bool) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    set_level(ctx, pinned);
+}
+
 #[cfg(windows)]
 const TOOL_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW.0 as i32;
 #[cfg(windows)]
@@ -165,6 +182,11 @@ mod shape {
     /// The user minimized the window (its taskbar button, Win+Down, the window menu), which
     /// Windows asks for first. Show desktop doesn't.
     static ASKED: AtomicBool = AtomicBool::new(false);
+
+    /// The app's own minimize button, which doesn't go through the window menu.
+    pub(super) fn user_minimized() {
+        ASKED.store(true, Ordering::Relaxed);
+    }
 
     /// Posted to bring the window back (after Show desktop, or onto the top again) once
     /// Windows is done with what it's doing to it.
@@ -1077,9 +1099,8 @@ impl Mini {
 
     pub fn set_pinned(&mut self, ctx: &egui::Context, on: bool) {
         self.pinned = on;
-        if self.active() {
-            set_level(ctx, on);
-        }
+        // It holds for the whole window, not only the mini player's own.
+        set_level(ctx, on);
     }
 
     #[cfg(target_os = "macos")]
@@ -1421,7 +1442,8 @@ impl Mini {
                 self.set_place(p);
             }
             self.up_next_lift = None;
-            set_level(ctx, false);
+            // Pinned, the full window stays above others too.
+            set_level(ctx, self.pinned);
             // Kept until the window has settled: a save meanwhile still writes it.
             match self.full {
                 Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),

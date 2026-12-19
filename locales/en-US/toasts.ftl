@@ -61,5 +61,8 @@ recognize-play = Play
 recognize-playlist = Add to playlist
 recognize-cancel = Cancel
 recognize-dismiss = Dismiss
+
+recognize-history = Recently recognized
+recognize-history-empty = No songs recognized yet
 toast-lyrics-saved = Lyrics saved
 toast-lyrics-reset-failed = Couldn't reset the lyrics

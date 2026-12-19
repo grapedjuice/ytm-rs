@@ -8,6 +8,11 @@
 	<string>YT Music</string>
 	<key>CFBundleExecutable</key>
 	<string>ytm-rs</string>
+	<key>CFBundleURLTypes</key>
+	<array><dict>
+		<key>CFBundleURLName</key><string>Recognition control</string>
+		<key>CFBundleURLSchemes</key><array><string>ytm-rs-recognition</string></array>
+	</dict></array>
 	<key>CFBundleIconFile</key>
 	<string>ytm-rs</string>
 	<key>CFBundleIdentifier</key>

@@ -9,6 +9,12 @@ fn main() {
     // older macOS, which it checks before tapping.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
+        #[cfg(target_os = "macos")]
+        {
+            println!("cargo:rerun-if-changed=macos/Recognition.m");
+            cc::Build::new().file("macos/Recognition.m").flag("-fobjc-arc").compile("recognition_controls");
+            println!("cargo:rustc-link-lib=framework=UserNotifications");
+        }
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

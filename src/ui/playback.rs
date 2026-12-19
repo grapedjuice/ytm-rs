@@ -53,6 +53,21 @@ fn asked_of_sources(t: &Track, jam: bool) -> Option<crate::sources::Song> {
     if jam { None } else { crate::sources::song(t) }
 }
 
+/// The fetch ahead of `track`, paused at `at` with nothing loaded (a restored session),
+/// for Play to start it at once: asked for as `start_current` will ask, as the song
+/// version that was playing (`playing_as`) when it goes on partway in. `None` in a jam,
+/// which plays at the room's position, or for a download, which opens at once anyway.
+fn restored_prefetch(track: &Track, at: Duration, playing_as: Option<&Track>, song_of: Option<Track>, jam: bool, downloaded: bool) -> Option<Req> {
+    if jam || downloaded {
+        return None;
+    }
+    let (video_id, song_of, ask) = match playing_as.filter(|_| !at.is_zero()) {
+        Some(song) => (song.id.clone(), None, asked_of_sources(song, false)),
+        None => (track.id.clone(), song_of, asked_of_sources(track, false)),
+    };
+    Some(Req::Prefetch { video_id, song_of, ask, restored: Some(at) })
+}
+
 /// Whether a jam's host opens what plays again from YouTube: a source's file, or a
 /// play still opening, which says where it's from only once it plays.
 fn reopens_for_jam(buffering: bool, info: Option<&crate::quality::StreamInfo>) -> bool {
@@ -491,6 +506,17 @@ impl App {
         self.request_heatmap();
     }
 
+    /// The current track waits paused where it was left, nothing of it loaded: its start
+    /// (and that place's part) is fetched ahead, so Play doesn't wait on YouTube. Only so
+    /// much (`stream::HEAD_BLOCKS`): the rest comes once it plays.
+    pub(super) fn prefetch_restored(&self) {
+        let (Some(at), Some(track)) = (self.resume_at, self.current()) else { return };
+        let req = restored_prefetch(track, at, self.playing_as(), self.song_of_current(track), self.jam.active(), crate::downloads::indexed(&track.id));
+        if let Some(req) = req {
+            self.backend.request(req);
+        }
+    }
+
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
     /// unless the app was opened with a link (see `logic`) or is in a Jam. A song that
     /// can't play takes the usual error path.
@@ -540,6 +566,7 @@ impl App {
         self.listened_at = q.watched_at;
         self.audio.send(AudioCmd::Stop);
         self.hold_at_start(&track);
+        self.prefetch_restored();
         self.toast(crate::tr!("status-track-from-device", title = track.title.as_str()));
     }
 
@@ -1349,10 +1376,15 @@ impl App {
 
     /// Fetch whatever plays after the current track so skipping is instant.
     pub(super) fn prefetch_next(&self) {
+        // Paused with nothing loaded, the current track's own fetch ahead (`prefetch_restored`)
+        // is what's wanted; this one would take its place. Once it plays, the next is fetched.
+        if self.resume_at.is_some() {
+            return;
+        }
         if let Some(t) = self.queue.upcoming()
             && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
         {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t), ask: asked_of_sources(t, self.jam.active()) });
+            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t), ask: asked_of_sources(t, self.jam.active()), restored: None });
         }
     }
 
@@ -1497,8 +1529,28 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, reopens_for_jam, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    /// Last session's song, paused: fetched ahead as Play will ask for it. As the song version
+    /// that was playing, when it goes on partway in; from the top, looked up as ever.
+    #[test]
+    fn a_restored_song_is_fetched_ahead_as_play_asks_for_it() {
+        use crate::backend::Req;
+        use std::time::Duration;
+        let video = Track { id: "mv".into(), title: "Blue Monday".into(), artists: vec![crate::model::Link { name: "New Order".into(), id: None }], music_video: true, ..Default::default() };
+        let song = Track { id: "song".into(), ..video.clone() };
+        let song = Track { music_video: false, ..song };
+        let at = Duration::from_secs(105);
+        let Some(Req::Prefetch { video_id, song_of, ask, restored }) = restored_prefetch(&video, at, Some(&song), Some(video.clone()), false, false) else { panic!("not fetched ahead") };
+        assert_eq!((video_id.as_str(), song_of, ask, restored), ("song", None, crate::sources::song(&song), Some(at)));
+        // From 0:00 it's a new play: the song version is looked up again.
+        let Some(Req::Prefetch { video_id, song_of, restored, .. }) = restored_prefetch(&video, Duration::ZERO, Some(&song), Some(video.clone()), false, false) else { panic!("not fetched ahead") };
+        assert_eq!((video_id.as_str(), song_of.map(|t| t.id), restored), ("mv", Some("mv".to_owned()), Some(Duration::ZERO)));
+        // Not in a jam, which plays where the room is, nor for a download, there already.
+        assert!(restored_prefetch(&video, at, None, None, true, false).is_none());
+        assert!(restored_prefetch(&video, at, None, None, false, true).is_none());
+    }
 
     #[test]
     fn sources_arent_asked_in_a_jam() {

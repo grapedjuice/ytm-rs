@@ -477,7 +477,7 @@ impl App {
     pub(super) fn drop_pending_play(&mut self) {
         self.play_pending = None;
         self.offline_play_pending = None;
-        self.link_pending.take_if(|l| matches!(l, Link::Song { .. }));
+        self.link_pending.take_if(|l| plays(l));
     }
 
     /// Put last session's queue back, paused at the saved position, without loading audio.
@@ -1814,5 +1814,39 @@ mod tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "s0"));
         assert_eq!(shelves[2].title, "Mixed");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "s1"));
+    }
+}
+
+/// Whether the link's answer can start a song, so that a song played meanwhile drops it.
+/// An album from another service only opens its page, which a new page drops (`App::go`).
+fn plays(link: &Link) -> bool {
+    match link {
+        Link::Song { .. } => true,
+        Link::Elsewhere(item) => !item.album(),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod pending_link_tests {
+    use super::*;
+    use crate::elsewhere::Item;
+
+    /// A Spotify song still being found doesn't replace a song played by hand meanwhile.
+    #[test]
+    fn a_late_music_link_answer_does_not_replace_a_song_played_meanwhile() {
+        let song = Link::Elsewhere(Item::SpotifyTrack("4PTG3Z6ehGkBFwjybzWkR8".into()));
+        let mut pending = Some(song.clone());
+        // Played by hand (`drop_pending_play`).
+        pending.take_if(|l| plays(l));
+        // The answer comes: only taken while it's still the pending link (`Resp::Link`).
+        assert!(pending.take_if(|l| *l == song).is_none());
+
+        for link in [Link::Elsewhere(Item::Short("https://spotify.link/ZcVGq9dB2Mb".into())), Link::Elsewhere(Item::Shazam("5933917".into()))] {
+            assert!(plays(&link), "{link:?}");
+        }
+        // An album only opens its page.
+        assert!(!plays(&Link::Elsewhere(Item::SpotifyAlbum("6eUW0wxWtzkFdaEFsTJto6".into()))));
+        assert!(!plays(&Link::SpotifyPlaylist("37i9dQZF1DXcBWIGoYBM5M".into())));
     }
 }

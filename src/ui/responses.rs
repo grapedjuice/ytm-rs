@@ -679,6 +679,11 @@ impl App {
                         app.queue_source = Some(source);
                         app.play_list(tracks, i);
                     }),
+                    Ok(LinkTo::Search(q)) => {
+                        self.toast(crate::tr!("link-search-instead"));
+                        self.apply(Action::Go(Page::Search(q)));
+                    }
+                    Ok(LinkTo::Transfer(id)) => super::transfer::open_playlist(self, &id),
                 }
             }
             // Unless something else was asked to play meanwhile; shuffled as last asked. A Play

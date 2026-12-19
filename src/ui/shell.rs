@@ -1684,6 +1684,10 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
                 Link::Resolve(_) => (icon::LINK, crate::tr!("link-open")),
                 Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together")),
                 Link::Theme(_) => (icon::DOWNLOAD, crate::tr!("themes-link-install")),
+                Link::Elsewhere(item) if item.album() => (icon::DISC_3, crate::tr!("link-find-album")),
+                Link::Elsewhere(crate::elsewhere::Item::Short(_)) => (icon::LINK, crate::tr!("link-open")),
+                Link::Elsewhere(_) => (icon::MUSIC, crate::tr!("link-find-song")),
+                Link::SpotifyPlaylist(_) => (icon::UPLOAD, crate::tr!("link-transfer-playlist")),
             };
             let line = matches!(link, Link::Song { .. }).then(|| preview.and_then(Result::err).map_or(hint, String::as_str));
             // With a line under it, as tall as with its song.

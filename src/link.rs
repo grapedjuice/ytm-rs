@@ -1,4 +1,5 @@
-//! Links to YouTube Music and YouTube, pasted into the app, and to a jam or a shared theme.
+//! Links to YouTube Music and YouTube, pasted into the app, to a jam or a shared theme,
+//! and to songs on other music services (`elsewhere`).
 
 use crate::model::Target;
 
@@ -17,6 +18,10 @@ pub enum Link {
     Jam(String),
     /// A shared theme's id (`themes_site::theme_link`).
     Theme(String),
+    /// A song or album on another music service, found on YouTube Music by its details.
+    Elsewhere(crate::elsewhere::Item),
+    /// A Spotify playlist's id, for the transfer.
+    SpotifyPlaylist(String),
 }
 
 /// The first link in `text`.
@@ -46,6 +51,9 @@ fn parse_one(word: &str) -> Option<Link> {
     let (host, path) = address.split_once('/')?;
     let host = host.to_ascii_lowercase();
     let host = host.strip_prefix("www.").or(host.strip_prefix("m.")).unwrap_or(&host);
+    if let Some(link) = crate::elsewhere::parse(host, path, query) {
+        return Some(link);
+    }
     let mut path = path.split('/');
     let (first, second) = (path.next()?, path.next().unwrap_or(""));
     let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));

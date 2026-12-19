@@ -4108,6 +4108,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-bypass-now-playing"), Some(tr!("settings-bypass-now-playing-desc")), |ui| {
+            toggle(ui, &mut app.bypass_np, tr!("settings-bypass-now-playing"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-dim-bright-covers"), Some(tr!("settings-dim-bright-covers-desc")), |ui| {
             toggle(ui, &mut app.dim_bright, tr!("settings-dim-bright-covers"));
         });

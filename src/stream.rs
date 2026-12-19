@@ -43,7 +43,7 @@ pub const SOURCE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 const SOURCE_HEAD: usize = 64;
 /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
 /// a freshly resolved URL for the same video resumes the download.
-const MAX_REFRESHES: u32 = 2;
+pub(crate) const MAX_REFRESHES: u32 = 2;
 /// A prefetch only fetches this much (~10 s of audio at 256 kbps, two HLS segments)
 /// until playback actually opens it: enough to start at once, without holding a whole
 /// extra song in memory.
@@ -828,7 +828,7 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
     shared.done.send_replace(true);
 }
 
-fn is_forbidden(e: &anyhow::Error) -> bool {
+pub(crate) fn is_forbidden(e: &anyhow::Error) -> bool {
     e.is::<SimulatedRefusal>()
         || e.is::<RanOut>()
         || e.downcast_ref::<reqwest::Error>()

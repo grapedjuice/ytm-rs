@@ -3554,6 +3554,24 @@ impl Backend {
         })
     }
 
+    /// Resolves the video's stream afresh, for a request that got a 403, and hands back the
+    /// client it did so with. On this runtime:
+    /// the video's own only runs while its thread waits on it, and a connection of the
+    /// app's made there would stall for everything else sharing it.
+    pub fn video_refresher(&self, video_id: String, max_height: u32) -> crate::video::Refresh {
+        let (rt, api) = (self.rt.handle().clone(), self.api.clone());
+        Box::new(move || {
+            let (api, id) = (api.clone(), video_id.clone());
+            rt.spawn(async move {
+                // First: it may switch the proxy's exit, and the client with it.
+                let visitor = api.visitor_data(false).await?;
+                let http = crate::proxy::http();
+                let stream = innertube::video_stream(&http, &id, &visitor, max_height.into()).await?;
+                Ok((http, stream))
+            })
+        })
+    }
+
     /// Download a song into the downloads folder, at the best quality the account gets, in
     /// the format the setting says.
     /// `behind_player`: each part waits while the playing song still needs some of its own.

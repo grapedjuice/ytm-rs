@@ -3022,6 +3022,9 @@ fn h_scroll_with<R>(
     (inner, reached_end)
 }
 
+/// How far past a shelf's end its end card's shadow may show: about the page's left margin.
+const SHADOW_ROOM: f32 = 28.0;
+
 #[allow(clippy::too_many_arguments)]
 fn scroll_strip<R>(
     ui: &mut Ui,
@@ -3122,7 +3125,14 @@ fn scroll_strip<R>(
             stop_glide(ui.ctx());
         }
     }
+    let page_clip = ui.clip_rect();
     let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
+        // At either end, that end's card is whole: its shadow reaches past the shelf into
+        // the page's margin instead of being cut off at the shelf's edge.
+        let (clip, start) = (ui.clip_rect(), ui.max_rect().left());
+        let left = if clip.left() - start < 0.5 { clip.left() - SHADOW_ROOM } else { clip.left() };
+        let right = if start + content_width - clip.right() < 0.5 { clip.right() + SHADOW_ROOM } else { clip.right() };
+        ui.set_clip_rect(Rect::from_x_y_ranges(left..=right, clip.y_range()).intersect(page_clip));
         ui.set_min_width(content_width);
         add(ui)
     }).inner);

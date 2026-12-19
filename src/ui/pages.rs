@@ -739,7 +739,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
 /// A Home section's title as Home shows it.
 fn home_label(title: &str) -> &str {
     match title {
-        "Listen again" => tr!("nav-listen-again"),
+        "Listen again" | "Speed dial" => tr!("nav-listen-again"),
         "Quick picks" => tr!("nav-quick-picks"),
         "Your mixes" => tr!("nav-your-mixes"),
         _ => browse_label(title),

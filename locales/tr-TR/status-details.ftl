@@ -52,3 +52,9 @@ discord-view-album = Albümü görüntüle
 status-kept-downloaded = İndirilmiş tut: bu çalma listesine eklenen şarkılar da indirilir
 status-not-kept-downloaded = Artık indirilmiş tutulmuyor. İndirilmiş şarkılar durur
 status-resumed-at = Kaldığınız yerden, { $time } konumundan
+status-downloads-moved = Müzikleriniz artık Aeri klasöründe
+status-downloads-moved-but = { $count ->
+    [one] { $count } dosya taşınamadı ve hâlâ eski klasörde
+   *[other] { $count } dosya taşınamadı ve hâlâ eski klasörde
+}
+status-downloads-not-moved = Müzikleriniz taşınamadı. Hâlâ eski klasörde.

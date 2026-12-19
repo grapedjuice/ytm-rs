@@ -6,10 +6,9 @@ use std::time::Duration;
 
 use crate::preset;
 
-/// The site's address goes here once it has one, as `Some("https://…")`: until then
-/// nothing is asked of it and what leads there isn't shown. `YTM_THEMES_URL` names a
-/// copy of it (one run locally, for testing).
-const SITE: Option<&str> = None;
+/// The site's address. With `None`, nothing is asked of it and what leads there isn't
+/// shown. `YTM_THEMES_URL` names a copy of it (one run locally, for testing).
+const SITE: Option<&str> = Some("https://themes.aerimusic.app");
 /// The address the tests take for the site's.
 #[cfg(test)]
 pub const TEST_SITE: &str = "https://themes.example";
@@ -49,9 +48,9 @@ pub fn image_url(path: &str) -> Option<String> {
     Some(format!("{}{path}", base()?))
 }
 
-/// The theme a link is to: `ytm-rs://theme/<id>`, or the theme's page on the site. Only
-/// the id is taken, and only one that can be a theme's: where it's downloaded from is the
-/// app's to say, never the link's.
+/// The theme a link is to: `aeri://theme/<id>` (or by the old scheme), or the theme's page
+/// on the site. Only the id is taken, and only one that can be a theme's: where it's
+/// downloaded from is the app's to say, never the link's.
 pub fn theme_link(word: &str) -> Option<String> {
     theme_link_at(word, SITE, base())
 }
@@ -61,7 +60,7 @@ fn theme_link_at(word: &str, site: Option<&str>, base: Option<&str>) -> Option<S
     let (scheme, rest) = word.split_once("://")?;
     let rest = rest.split(['?', '#']).next().unwrap_or("");
     let (host, path) = rest.split_once('/')?;
-    let id = if scheme.eq_ignore_ascii_case("ytm-rs") {
+    let id = if crate::deeplink::own_scheme(scheme) {
         host.eq_ignore_ascii_case("theme").then_some(path)?
     } else {
         // The site itself, or the copy of it in use.
@@ -140,7 +139,7 @@ pub enum FetchError {
     NotFound,
     /// More than a theme, or the list, may be.
     TooLarge,
-    /// The site has no address yet: nothing was asked.
+    /// The site has no address: nothing was asked.
     NoSite,
 }
 
@@ -166,7 +165,7 @@ pub async fn top() -> Result<Vec<Card>, FetchError> {
 async fn get(url: &str, wait: Duration, max: usize) -> Result<String, FetchError> {
     let fetch = async {
         let client = crate::proxy::apply(reqwest::Client::builder())
-            .user_agent(concat!("ytm-rs/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             .timeout(wait)
             .redirect(reqwest::redirect::Policy::none())
@@ -206,6 +205,8 @@ mod tests {
     #[test]
     fn links_to_a_theme() {
         for (link, id) in [
+            ("aeri://theme/midnight-drive", "midnight-drive"),
+            ("Aeri://Theme/midnight-drive/?from=site#top", "midnight-drive"),
             ("ytm-rs://theme/midnight-drive", "midnight-drive"),
             ("ytm-rs://theme/midnight-drive/", "midnight-drive"),
             ("YTM-RS://Theme/abc", "abc"),
@@ -225,7 +226,7 @@ mod tests {
 
     #[test]
     fn without_an_address_only_the_apps_own_link_is_a_themes() {
-        for link in ["ytm-rs://theme/midnight-drive", "YTM-RS://Theme/midnight-drive/", "ytm-rs://theme/midnight-drive?from=site#top"] {
+        for link in ["aeri://theme/midnight-drive", "ytm-rs://theme/midnight-drive", "YTM-RS://Theme/midnight-drive/", "ytm-rs://theme/midnight-drive?from=site#top"] {
             assert_eq!(theme_link_at(link, None, None).as_deref(), Some("midnight-drive"), "{link}");
         }
         for link in ["https://themes.example/theme/midnight-drive", "http://localhost:8787/theme/midnight-drive", "https:///theme/midnight-drive", "://theme/midnight-drive", "ytm-rs://theme/.."] {
@@ -243,6 +244,11 @@ mod tests {
         for link in [
             "",
             "midnight-drive",
+            "aeri://theme/",
+            "aeri://theme/..",
+            "aeri://theme/Midnight-Drive",
+            "aeri://themes/midnight-drive",
+            "aeri://show",
             "ytm-rs://theme",
             "ytm-rs://theme/",
             "ytm-rs://theme/..",
@@ -297,7 +303,13 @@ mod tests {
     }
 
     #[test]
-    fn there_is_no_address_until_the_site_has_one_or_one_is_set() {
+    fn the_site_has_an_address() {
+        assert_eq!(base_from(None, SITE).as_deref(), Some("https://themes.aerimusic.app"));
+        assert_eq!(theme_link_at("https://themes.aerimusic.app/theme/midnight-drive", SITE, None).as_deref(), Some("midnight-drive"));
+    }
+
+    #[test]
+    fn without_the_sites_there_is_no_address_unless_one_is_set() {
         assert_eq!(base_from(None, None), None);
         for bad in ["", "localhost:8787", "file:///c:/themes", "ytm-rs://theme"] {
             assert_eq!(base_from(Some(bad), None), None, "{bad}");
@@ -342,6 +354,7 @@ mod tests {
             { "slug": "../../evil", "name": "Bad id" },
             { "slug": "Upper", "name": "Bad id" },
             { "slug": "classic", "name": "A built-in theme's id" },
+            { "slug": "ytm-rs", "name": "The id the app's own theme had" },
             { "name": "No id" },
             "not a card",
             null

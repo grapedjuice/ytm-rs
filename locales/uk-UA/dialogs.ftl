@@ -63,3 +63,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Додати все одно
 dialog-skip-duplicates = Пропустити дублікати
+dialog-move-downloads-title = ytm-rs тепер називається Aeri
+dialog-move-downloads-body = Завантажена музика лежить у старій папці. Перемістити її до нової?
+dialog-move-downloads-from = Стара папка
+dialog-move-downloads-to = Нова папка
+dialog-move-downloads = Перемістити до Aeri
+dialog-move-downloads-keep = Залишити стару папку
+dialog-move-downloads-moving = Музика переміщується…

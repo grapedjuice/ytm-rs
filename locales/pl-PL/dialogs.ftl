@@ -63,3 +63,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Dodaj mimo to
 dialog-skip-duplicates = Pomiń duplikaty
+dialog-move-downloads-title = ytm-rs to teraz Aeri
+dialog-move-downloads-body = Pobrana muzyka jest w starym folderze. Przenieść ją do nowego?
+dialog-move-downloads-from = Stary folder
+dialog-move-downloads-to = Nowy folder
+dialog-move-downloads = Przenieś do Aeri
+dialog-move-downloads-keep = Zachowaj stary folder
+dialog-move-downloads-moving = Przenoszenie muzyki…

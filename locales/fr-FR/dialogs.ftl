@@ -55,3 +55,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Ajouter quand même
 dialog-skip-duplicates = Ignorer les doublons
+dialog-move-downloads-title = ytm-rs s’appelle désormais Aeri
+dialog-move-downloads-body = Votre musique téléchargée se trouve dans l’ancien dossier. La déplacer dans le nouveau ?
+dialog-move-downloads-from = Ancien dossier
+dialog-move-downloads-to = Nouveau dossier
+dialog-move-downloads = Déplacer vers Aeri
+dialog-move-downloads-keep = Garder l’ancien dossier
+dialog-move-downloads-moving = Déplacement de votre musique…

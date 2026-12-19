@@ -58,3 +58,9 @@ discord-view-album = Naar album
 status-kept-downloaded = Gedownload houden: nummers die aan deze afspeellijst worden toegevoegd, worden ook gedownload
 status-not-kept-downloaded = Wordt niet meer gedownload gehouden. Nummers die al gedownload zijn, blijven
 status-resumed-at = Verder waar je was gebleven, bij { $time }
+status-downloads-moved = Je muziek staat nu in de map Aeri
+status-downloads-moved-but = { $count ->
+    [one] 1 bestand kon niet worden verplaatst en staat nog in de oude map
+   *[other] { $count } bestanden konden niet worden verplaatst en staan nog in de oude map
+}
+status-downloads-not-moved = Je muziek kon niet worden verplaatst. Alles staat nog in de oude map.

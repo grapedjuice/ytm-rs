@@ -532,7 +532,7 @@ fn client(class: Class) -> Option<reqwest::Client> {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT)
             .read_timeout(Duration::from_secs(30))
-            .user_agent(concat!("ytm-rs/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")))
             .dns_resolver(Arc::new(Only { kind: class, proxy: proxy_name().filter(|_| !local).map(str::to_owned) }));
         let b = if local { b.no_proxy() } else { crate::proxy::apply(b) };
         // Each test has a runtime of its own, which a kept connection wouldn't outlive.

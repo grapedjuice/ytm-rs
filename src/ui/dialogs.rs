@@ -143,6 +143,9 @@ impl DownloadConfirmations {
 
 impl App {
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        if self.move_downloads.moving() {
+            return;
+        }
         // Done added to playlists that had some of the songs: their questions, one by one,
         // once nothing else is open.
         if self.dialog.is_none() && !self.mini.busy() {
@@ -859,6 +862,11 @@ fn lyrics_search_stays(song_changed: bool, body_done: bool, closed: bool) -> boo
 }
 
 fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: bool, accent: Color32) -> (bool, bool, bool) {
+    dialog_buttons_or(ui, primary, middle, crate::tr!("ui-cancel"), enabled, accent)
+}
+
+/// `dialog_buttons`, with what its Cancel says.
+pub(super) fn dialog_buttons_or(ui: &mut Ui, primary: &str, middle: Option<&str>, other: &str, enabled: bool, accent: Color32) -> (bool, bool, bool) {
     use egui::{Sense, vec2};
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
     // Just the buttons' height: in a window with room below, a layout given all of it
@@ -878,7 +886,7 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
         if let Some(pill) = middle {
             middle_clicked = widgets::pill(ui, pill, None, false).clicked();
         }
-        cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+        cancel = widgets::pill(ui, other, None, false).clicked();
     });
     (ok, middle_clicked, cancel)
 }

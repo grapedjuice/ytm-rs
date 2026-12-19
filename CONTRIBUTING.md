@@ -1,4 +1,4 @@
-# Contributing to ytm-rs
+# Contributing to Aeri
 
 Thanks for helping out! Bug reports, ideas, fixes, features and translations are all welcome.
 
@@ -57,7 +57,7 @@ Pull requests get a `size:` label from the lines they change and `area:` labels 
 
 ## Translations
 
-Translations don't need Rust or a build. See [Translating ytm-rs](TRANSLATING.md).
+Translations don't need Rust or a build. See [Translating Aeri](TRANSLATING.md).
 
 ## License
 

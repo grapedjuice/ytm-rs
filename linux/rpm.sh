@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 
 install -Dm755 "$bin" "$pkg/usr/lib/ytm-rs/ytm-rs"
-echo "Installed from the .rpm. This file has ytm-rs tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
+echo "Installed from the .rpm. This file has Aeri tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
 chmod 644 "$pkg/usr/lib/ytm-rs/rpm.txt"
 mkdir -p "$pkg/usr/bin"
 ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"
@@ -52,7 +52,7 @@ install -Dm644 "$root/linux/LICENSE-openssl.txt" "$pkg/usr/share/licenses/ytm-rs
 # Ayatana's when neither is there yet. The window's libraries (Wayland's, X11's keyboard
 # one, EGL) are loaded at run time too: GTK brings most of them, but not
 # libxkbcommon-x11, without which the app can't open on X11. desktop-file-utils builds
-# the MIME cache that `ytm-rs://` links are found through. WebKitGTK plays sound through
+# the MIME cache that `aeri://` links are found through. WebKitGTK plays sound through
 # GStreamer's good plugins, without which sign-in freezes at Google's captcha (#625);
 # WebKitGTK only recommends them, which dnf and zypper skip when set to, so they're
 # required here, by Fedora's name or openSUSE's, for the app's architecture (a 32-bit
@@ -70,7 +70,7 @@ Name: ytm-rs
 $epoch
 Version: $rpmver
 Release: 1
-Summary: Native YouTube Music client
+Summary: Aeri, a native YouTube Music client
 License: GPL-3.0-only
 URL: https://github.com/grapedjuice/ytm-rs
 Requires: (libayatana-appindicator3.so.1()(64bit) or libappindicator3.so.1()(64bit))
@@ -81,7 +81,7 @@ Requires: desktop-file-utils
 Recommends: /usr/bin/parec
 
 %description
-A fast, native YouTube Music client.
+A fast, native YouTube Music client. It used to be called ytm-rs.
 
 %install
 cp -a "$pkg/." %{buildroot}/
@@ -95,6 +95,6 @@ cp -a "$pkg/." %{buildroot}/
 EOF
 
 rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" "$work/ytm-rs.spec"
-rpm="$out/ytm-rs-$filever-1.$arch.rpm"
+rpm="$out/aeri-$filever-1.$arch.rpm"
 cp "$work"/rpmbuild/RPMS/"$arch"/*.rpm "$rpm"
 echo "Built $rpm"

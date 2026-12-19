@@ -154,6 +154,7 @@ impl App {
 
     /// Changes the theme, as a click on its card in Settings does.
     pub(super) fn set_theme(&mut self, id: &str) {
+        let id = preset::current_id(id);
         if self.theme_id == id {
             return;
         }

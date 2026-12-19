@@ -89,3 +89,10 @@ status-settings-from-newer-app = Those settings are from a newer version of the 
 status-settings-file-empty = That settings file has no settings in it. Nothing was changed.
 status-settings-file-unreadable = Couldn't read that file. Nothing was changed.
 status-settings-bad-value = That settings file has a value the app can't use for “{ $setting }”. Nothing was changed.
+# The downloads moved from the folder by the app's old name to the one by its new name, Aeri.
+status-downloads-moved = Your music is now in the Aeri folder
+status-downloads-moved-but = { $count ->
+    [one] 1 file couldn't be moved and is still in the old folder
+   *[other] { $count } files couldn't be moved and are still in the old folder
+}
+status-downloads-not-moved = Your music couldn't be moved. It's still in the old folder.

@@ -119,6 +119,62 @@ pub struct Stream {
     pub itag: Option<u32>,
     /// The bitrate yt-dlp gives (bps).
     pub bitrate: Option<u64>,
+    /// The song's videos among the formats this run listed. Only those of a `File` or `Opus`
+    /// run are kept for later: `SafariHls` asks another client.
+    pub videos: Vec<Video>,
+}
+
+/// A video without sound that yt-dlp lists: H.264 in a direct MP4 file, which is what the
+/// player here takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Video {
+    pub url: String,
+    pub itag: u32,
+    /// Bytes in the whole file, when they're known exactly.
+    pub size: Option<u64>,
+    pub width: u32,
+    pub height: u32,
+    fps: Option<u64>,
+    pub user_agent: String,
+    pub available_at: Option<f64>,
+}
+
+impl Video {
+    /// When the URL stops working (Unix time, s).
+    pub fn expires(&self) -> Option<u64> {
+        let url = url::Url::parse(&self.url).ok()?;
+        url.query_pairs().find(|(k, _)| k == "expire")?.1.parse().ok()
+    }
+}
+
+/// The videos in yt-dlp's `-j` output.
+fn videos(v: &Value) -> Vec<Video> {
+    let h264 = |f: &Value| {
+        let is = |key: &str, what: &str| f[key].as_str() == Some(what);
+        // "https" is a plain file: HLS and DASH fragments are other protocols.
+        is("protocol", "https") && is("ext", "mp4") && is("acodec", "none") && f["vcodec"].as_str().is_some_and(|c| c.starts_with("avc1")) && f["has_drm"].as_bool() != Some(true)
+    };
+    let video = |f: &Value| {
+        Some(Video {
+            // Ranges are asked for in the query.
+            url: f["url"].as_str().filter(|u| u.starts_with("https://") && u.contains('?'))?.to_owned(),
+            itag: f["format_id"].as_str()?.split('-').next()?.parse().ok()?,
+            // Not `filesize_approx`, an estimate.
+            size: f["filesize"].as_u64(),
+            width: f["width"].as_u64()?.try_into().ok()?,
+            height: f["height"].as_u64()?.try_into().ok()?,
+            fps: f["fps"].as_f64().map(|n| n as u64),
+            user_agent: f["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
+            available_at: f["available_at"].as_f64(),
+        })
+    };
+    v["formats"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter(|f| h264(f)).filter_map(video).collect()
+}
+
+/// The best of `videos` at most `max_height` tall, chosen as `innertube` does: of two as
+/// tall, the lower frame rate.
+pub fn pick_video(videos: &[Video], max_height: u32) -> Option<&Video> {
+    videos.iter().filter(|v| v.height <= max_height).max_by_key(|v| (v.height, std::cmp::Reverse(v.fps)))
 }
 
 /// The longest wait for a stream's `available_at` (a 30 s ad, and some): one asking
@@ -206,6 +262,29 @@ async fn wait_until_open<F: Future<Output = Option<u16>>>(until: tokio::time::In
             }
         }
     }
+}
+
+/// How long is left of a stream's `available_at`.
+fn held_back(available_at: Option<f64>) -> anyhow::Result<Duration> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    let wait = wait_for(available_at, now)?;
+    if !wait.is_zero() {
+        log::info!("waiting up to {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
+    }
+    Ok(wait)
+}
+
+/// Waits until the file at `url` may be fetched.
+pub async fn wait_for_file(http: &reqwest::Client, url: &str, user_agent: &str, available_at: Option<f64>, cancel: Cancel<'_>) -> anyhow::Result<()> {
+    let wait = held_back(available_at)?;
+    if !wait.is_zero() {
+        let probe = |left| {
+            let get = http.get(url).header("User-Agent", user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left);
+            async move { get.send().await.ok().map(|r| r.status().as_u16()) }
+        };
+        wait_until_open(Instant::now() + wait, cancel, probe).await?;
+    }
+    Ok(())
 }
 
 /// When `bin` was put there.
@@ -601,20 +680,14 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
         async move { ran.await.unwrap_or_else(|e| (None, Err(e.into()))) }
     };
     let mut s = with_newer(&bin, newer, until, cancel, attempt).await?;
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-    let wait = wait_for(s.available_at, now)?;
-    if !wait.is_zero() {
-        log::info!("waiting up to {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
-        match format {
-            Format::SafariHls => pause(wait, cancel).await?,
-            Format::File | Format::Opus => {
-                let probe = |left| {
-                    let get = http.get(&s.url).header("User-Agent", &s.user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left);
-                    async move { get.send().await.ok().map(|r| r.status().as_u16()) }
-                };
-                wait_until_open(Instant::now() + wait, cancel, probe).await?;
+    match format {
+        Format::SafariHls => {
+            let wait = held_back(s.available_at)?;
+            if !wait.is_zero() {
+                pause(wait, cancel).await?;
             }
         }
+        Format::File | Format::Opus => wait_for_file(http, &s.url, &s.user_agent, s.available_at, cancel).await?,
     }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
     if format != Format::SafariHls && s.size == 0 {
@@ -916,6 +989,7 @@ fn run(bin: &Path, version: Option<&str>, ask: &Ask, in_place: RwLockReadGuard<'
         opus: is_opus(&v),
         itag: v["format_id"].as_str().and_then(|f| f.split('-').next()?.parse().ok()),
         bitrate: v["abr"].as_f64().or(v["tbr"].as_f64()).filter(|&k| k > 0.0).map(|k| (k * 1000.0) as u64),
+        videos: videos(&v),
     })
 }
 
@@ -1006,8 +1080,13 @@ fn solver_errors(stderr: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A video at `url`, for what keeps them.
+    pub(crate) fn video_at(url: &str) -> Vec<Video> {
+        vec![Video { url: url.to_owned(), itag: 136, size: None, width: 1280, height: 720, fps: Some(30), user_agent: String::new(), available_at: None }]
+    }
 
     pub(super) fn ask(dir: &Path, video_id: &str, cookie: &str) -> Ask {
         Ask { runtime: None, data_dir: dir.to_owned(), video_id: video_id.to_owned(), cookie: cookie.to_owned(), format: Format::File }
@@ -1393,6 +1472,45 @@ mod tests {
         assert!(is_opus(&opus));
         assert!(!is_opus(&aac));
         assert!(!is_opus(&serde_json::json!({ "url": "https://example.invalid/a" })));
+    }
+
+    #[test]
+    fn the_video_is_the_tallest_h264_file_within_the_limit() {
+        let format = |id: &str, vcodec: &str, height: u64, fps: f64| {
+            serde_json::json!({ "format_id": id, "ext": "mp4", "vcodec": vcodec, "acodec": "none", "protocol": "https", "width": height * 16 / 9, "height": height, "fps": fps,
+                "url": format!("https://example.invalid/videoplayback?expire=1797728251&itag={id}"), "available_at": 1796321737.5, "http_headers": { "User-Agent": "its own" } })
+        };
+        let but = |mut f: Value, key: &str, value: Value| {
+            f[key] = value;
+            f
+        };
+        let of = |formats: &[Value]| videos(&serde_json::json!({ "url": "https://example.invalid/audio", "formats": formats }));
+        let listed = of(&[format("135", "avc1.4D401E", 480, 30.0), format("136-1", "avc1.4D401F", 720, 30.0), format("298", "avc1.4D4020", 720, 60.0), format("137", "avc1.640028", 1080, 30.0)]);
+        let best = |max| pick_video(&listed, max).map(|v| v.itag);
+        assert_eq!((best(1080), best(720), best(719), best(144)), (Some(137), Some(136), Some(135), None));
+        let v = pick_video(&listed, 720).unwrap();
+        assert_eq!((v.width, v.height, v.user_agent.as_str(), v.available_at, v.expires()), (1280, 720, "its own", Some(1796321737.5), Some(1797728251)));
+        // The exact size only.
+        let size = |key: &str| of(&[but(format("136", "avc1.4D401F", 720, 30.0), key, 90000.into())])[0].size;
+        assert_eq!((size("filesize"), size("filesize_approx")), (Some(90000), None));
+        // Codecs the decoder doesn't do, fragments, sound in it, and what can't be fetched.
+        let h264 = || format("136", "avc1.4D401F", 720, 30.0);
+        for other in [
+            format("398", "av01.0.05M.08", 720, 30.0),
+            format("247", "vp9", 720, 30.0),
+            format("x", "hev1.1.6.L93", 720, 30.0),
+            but(h264(), "protocol", "m3u8_native".into()),
+            but(h264(), "protocol", "http_dash_segments".into()),
+            but(h264(), "acodec", "mp4a.40.2".into()),
+            but(h264(), "has_drm", true.into()),
+            but(h264(), "url", "http://example.invalid/v?a=1".into()),
+            but(h264(), "url", Value::Null),
+            but(h264(), "height", Value::Null),
+            but(h264(), "width", u64::MAX.into()),
+        ] {
+            assert_eq!(of(std::slice::from_ref(&other)), [], "{other}");
+        }
+        assert_eq!(videos(&serde_json::json!({ "url": "https://example.invalid/audio" })), []);
     }
 
     #[test]

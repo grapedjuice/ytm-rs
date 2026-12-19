@@ -664,6 +664,14 @@ mod tests {
         dir
     }
 
+    /// Quits and waits for the writer to finish, however long it takes: `History::quit` gives
+    /// up after a while, and a slow one could still be making the file the test opens next.
+    fn quit(h: &mut History) {
+        let writer = h.thread.take().unwrap();
+        h.quit();
+        writer.join().unwrap();
+    }
+
     fn plays(db: &Connection) -> Vec<(String, i64, String)> {
         let mut q = db.prepare("SELECT song_id, heard_ms, ended FROM plays ORDER BY id").unwrap();
         q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap()
@@ -714,7 +722,7 @@ mod tests {
         h.frame(4);
         // Stopped: the app moved to a generation with no play.
         h.frame(5);
-        h.quit();
+        quit(&mut h);
         let db = open(&dir).unwrap();
         let rows = plays(&db);
         assert_eq!(rows.iter().map(|r| (r.0.as_str(), r.2.as_str())).collect::<Vec<_>>(), vec![("a", "done"), ("a", "changed"), ("b", "stopped")]);
@@ -736,7 +744,7 @@ mod tests {
         h.begin(3, song("c"), None, None);
         status.mark_listen(3);
         h.end(End::Changed);
-        h.quit();
+        quit(&mut h);
         let db = open(&dir).unwrap();
         assert_eq!(plays(&db).into_iter().map(|r| r.0).collect::<Vec<_>>(), vec!["c".to_owned()]);
         drop(db);
@@ -744,7 +752,7 @@ mod tests {
         let mut h = History::start(&dir, status, true);
         h.clear();
         while !matches!(h.notes.recv_timeout(Duration::from_secs(5)), Ok(Note::Cleared)) {}
-        h.quit();
+        quit(&mut h);
         let db = open(&dir).unwrap();
         assert!(plays(&db).is_empty());
         let songs: i64 = db.query_row("SELECT count(*) FROM songs", [], |r| r.get(0)).unwrap();
@@ -768,7 +776,7 @@ mod tests {
         // Stopped, and closed, while still loading.
         h.end(End::Stopped);
         h.begin(4, song("d"), None, None);
-        h.quit();
+        quit(&mut h);
         let db = open(&dir).unwrap();
         assert_eq!(plays(&db), vec![("b".into(), 0, "changed".into())]);
         drop(db);
@@ -787,7 +795,7 @@ mod tests {
         h.begin(2, song("b"), None, None);
         status.mark_listen(2);
         h.played_out();
-        h.quit();
+        quit(&mut h);
         let db = open(&dir).unwrap();
         assert_eq!(plays(&db).into_iter().map(|r| r.2).collect::<Vec<_>>(), vec!["changed".to_owned(), "done".to_owned()]);
         drop(db);

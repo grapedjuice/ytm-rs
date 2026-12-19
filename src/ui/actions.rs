@@ -904,7 +904,16 @@ impl App {
             return;
         }
         // Not on for a song without lyrics: now playing shows its artwork instead.
-        if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
+        let on = self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics();
+        if self.np_queue_beside && self.np_open {
+            // Lyrics and Up next each switch on and off, and can be on together.
+            if on {
+                (self.np_tab, self.np_both) = if self.np_both { (NpTab::UpNext, false) } else { (NpTab::Art, false) };
+            } else {
+                self.np_both = self.np_tab == NpTab::UpNext;
+                self.np_tab = NpTab::Lyrics;
+            }
+        } else if on {
             self.np_tab = NpTab::Art;
         } else {
             (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
@@ -930,11 +939,23 @@ impl App {
 
     /// In now playing the queue is its Up next panel; elsewhere, the side panel.
     pub(super) fn queue_shown(&self) -> bool {
-        if self.np_open { self.np_tab == NpTab::UpNext } else { self.queue_open }
+        if self.np_open {
+            self.np_tab == NpTab::UpNext || (self.np_queue_beside && self.np_tab == NpTab::Lyrics && self.np_both && !self.no_lyrics())
+        } else {
+            self.queue_open
+        }
     }
 
     pub(super) fn toggle_queue(&mut self) {
-        if self.np_open {
+        if self.np_open && self.np_queue_beside {
+            // Beside the lyrics when they're showing; otherwise Up next on its own, as before.
+            if self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
+                self.np_both = !self.np_both;
+            } else {
+                self.np_tab = if self.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
+                self.np_both = false;
+            }
+        } else if self.np_open {
             self.np_tab = if self.queue_shown() { NpTab::Art } else { NpTab::UpNext };
         } else {
             self.queue_open = !self.queue_open;

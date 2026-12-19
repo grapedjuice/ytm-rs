@@ -975,12 +975,24 @@ pub fn paint_song_cover_px(ui: &Ui, rect: Rect, t: &Track, radius: f32, px: u32)
 
 /// [`paint_song_cover_px`] showing the middle of the cover, `zoom` times its size.
 fn paint_song_cover_zoomed(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) {
+    song_cover_shown(ui, rect, t, radius, zoom, px);
+}
+
+/// [`paint_song_cover_px`], saying whether the picture itself showed (not yet while it loads).
+pub fn paint_song_cover_shown(ui: &Ui, rect: Rect, t: &Track, radius: f32, px: u32) -> bool {
+    song_cover_shown(ui, rect, t, radius, 1.0, px)
+}
+
+fn song_cover_shown(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) -> bool {
     if !ui.is_rect_visible(rect) {
-        return;
+        return true;
     }
     match file_cover(ui, t, px) {
-        Some((texture, uv)) => paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE),
-        None => paint_cover_px(ui, rect, &t.thumbs, radius, zoom, px),
+        Some((texture, uv)) => {
+            paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE);
+            true
+        }
+        None => cover_px_shown(ui, rect, &t.thumbs, radius, zoom, px, false),
     }
 }
 
@@ -1121,19 +1133,21 @@ pub fn paint_when_ready(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect) {
     }
 }
 
-/// [`paint_song_cover_px`] with its own corners.
-pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRadius, px: u32) {
+/// [`paint_song_cover_px`] with its own corners, saying whether the picture showed.
+pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRadius, px: u32) -> bool {
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
     if let Some((texture, uv)) = file_cover(ui, song, px) {
         egui::Image::from_texture(texture).uv(uv).corner_radius(corners).paint_at(ui, rect);
-        return;
+        return true;
     }
-    let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
+    let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return false };
     let url = steady_url(ui.ctx(), &t.url, px);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
         egui::Image::from_texture(texture).uv(t.square_uv()).corner_radius(corners).paint_at(ui, rect);
+        return true;
     }
+    false
 }
 
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
@@ -1177,16 +1191,17 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
 /// The cover as a disc rotated by `angle` (radians): a textured triangle fan, since
 /// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]);
 /// the song's cover, or the one in its file like [`paint_song_cover`].
-pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint: Color32, px: u32) {
+/// Says whether the picture showed (not while it loads).
+pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint: Color32, px: u32) -> bool {
     ui.painter().circle_filled(center, r, theme::glass_panel(0.07));
     let px = fetch_px(px);
     let (texture, uv) = if let Some(file) = file_cover(ui, song, px) {
         file
     } else {
-        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
+        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return false };
         let url = steady_url(ui.ctx(), &t.url, px);
         // While it loads, the loader wakes the UI once it's ready.
-        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return };
+        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return false };
         (texture, t.square_uv())
     };
     let (uc, uh) = (uv.center(), uv.width() / 2.0);
@@ -1213,6 +1228,7 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint:
         }
     }
     ui.painter().add(egui::Shape::mesh(mesh));
+    true
 }
 
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see

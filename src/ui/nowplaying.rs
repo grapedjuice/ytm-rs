@@ -136,14 +136,26 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let themed = !app.flat_bg;
     // A video has the background.
     let on_video = (b.video_backdrop && app.video.as_ref().is_some_and(|(_, player, _)| player.is_some())).then_some(());
-    let over = ((app.art_brightness - b.auto_dim_from) / (1.0 - b.auto_dim_from).max(0.01)).max(0.0);
-    // Settings › Appearance › Background brightness goes on top of the theme's dimming.
-    let auto_dim = (1.0 - on_video.and(b.video.auto_dim).unwrap_or(b.auto_dim) * over) * app.bg_brightness;
     let theme_fullscreen = b.fullscreen_fullbleed.filter(|_| app.fullscreen);
     let fullbleed_level = (theme_fullscreen.unwrap_or(b.np_dim) * app.bg_brightness).clamp(0.0, 1.0);
-    // Then darker still where the art would show too bright for the white text over it,
-    // unless the theme sets how bright its full-screen cover is (reCover: at full).
-    let readable = if app.dim_bright && theme_fullscreen.is_none() { crate::art::readable_dim(app.art_brightness * shown_level(b, art, fullbleed_level, app.fullscreen, auto_dim)) } else { 1.0 };
+    let (bg_brightness, dim_bright, fullscreen) = (app.bg_brightness, app.dim_bright, app.fullscreen);
+    // How art of a brightness is dimmed: the theme's dimming and the readable dimming.
+    let dims = |brightness: f32| {
+        let over = ((brightness - b.auto_dim_from) / (1.0 - b.auto_dim_from).max(0.01)).max(0.0);
+        // Settings › Appearance › Background brightness goes on top of the theme's dimming.
+        let auto_dim = (1.0 - on_video.and(b.video.auto_dim).unwrap_or(b.auto_dim) * over) * bg_brightness;
+        // Then darker still where the art would show too bright for the white text over it,
+        // unless the theme sets how bright its full-screen cover is (reCover: at full).
+        let readable = if dim_bright && theme_fullscreen.is_none() { crate::art::readable_dim(brightness * shown_level(b, art, fullbleed_level, fullscreen, auto_dim)) } else { 1.0 };
+        (auto_dim, readable)
+    };
+    let (auto_dim, readable) = dims(app.art_brightness);
+    // While the art crossfades, the cover fading out keeps the dimming for its own
+    // brightness: with the new one's, a bright cover leaving for a dark one flashes white.
+    let blend = app.art_blend_at(now);
+    let prev = app.art_prev.clone();
+    let dim_prev = |dim: &dyn Fn(f32, f32) -> f32| if blend < 1.0 { prev.dim(|b| { let (a, r) = dims(b); dim(a, r) }) } else { dim(auto_dim, readable) };
+    let readable_prev = dim_prev(&|_, readable| readable);
     if themed && let (Some(layer), Some(bg)) = (b.layer, app.bg.as_ref()) {
         // The theme's still cover under everything, pulsing if it does.
         // On the background's clock, so Settings › Appearance › Background speed moves it too.
@@ -152,7 +164,9 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         let rotate = if layer.rotate_secs > 0.0 { (t / layer.rotate_secs as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
         // Turning, it needs room for its corners.
         let room = if layer.rotate_secs > 0.0 { 1.45 } else { 1.0 };
-        bg.paint(&painter, rect, Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable, scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
+        let dim = |auto_dim: f32, readable: f32| (layer.opacity * layer.brightness.unwrap_or(1.0) * auto_dim).min(1.0) * readable;
+        bg.note_dims(dim_prev(&dim), dim(auto_dim, readable));
+        bg.paint(&painter, rect, Params { time: 0.0, blend, intensity: 0.0, saturation: layer.saturate.unwrap_or(b.saturation), dim: dim(auto_dim, readable), dim_prev: dim_prev(&dim), scale: (b.scale * room) + pulse, contrast: 1.0, dither: b.dither, rotate, alpha: 1.0 });
         if (layer.pulse_secs > 0.0 || layer.rotate_secs > 0.0) && app.playing() {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
@@ -160,11 +174,12 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     if themed && b.mode == BgMode::CoverFullbleed {
         painter.rect_filled(rect, 0.0, look.solid());
     } else if themed && let Some(bg) = app.bg.as_ref().filter(|_| art) {
-        let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
         let level = if app.reactive_bg && app.playing() && b.mode != BgMode::CoverStatic { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
         // Over a layer the dim is the canvas's opacity (the theme's `opacity`): the
         // layer shows through instead of black, so only `auto_dim` darkens it.
-        let (dim, alpha) = if b.layer.is_some() { (auto_dim.min(1.0) * readable, b.np_dim) } else { ((b.np_dim * auto_dim).min(1.0) * readable, 1.0) };
+        let dim = |auto_dim: f32, readable: f32| if b.layer.is_some() { auto_dim.min(1.0) * readable } else { (b.np_dim * auto_dim).min(1.0) * readable };
+        let alpha = if b.layer.is_some() { b.np_dim } else { 1.0 };
+        bg.note_dims(dim_prev(&dim), dim(auto_dim, readable));
         bg.paint(
             &painter,
             rect,
@@ -173,7 +188,8 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
                 blend,
                 intensity: if b.mode == BgMode::CoverStatic { 0.0 } else { b.intensity },
                 saturation: on_video.and(b.video.saturation).unwrap_or(b.saturation),
-                dim,
+                dim: dim(auto_dim, readable),
+                dim_prev: dim_prev(&dim),
                 scale: b.scale + level.min(0.5) * 0.12,
                 contrast: b.np_contrast,
                 dither: on_video.and(b.video.dither).unwrap_or(b.dither),
@@ -200,12 +216,14 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             // Kept up while hidden too, so it doesn't replay an old song's crossfade when it's back.
             let fading = b.fullbleed_fade.then(|| fullbleed_fade(&child, track, now, b.crossfade_delay as f64, b.crossfade_secs as f64)).flatten();
             if shows > 0.001 {
-                let tint = Color32::from_gray((fullbleed_level * readable * 255.0) as u8).gamma_multiply(shows);
+                let tint_of = |readable: f32| Color32::from_gray((fullbleed_level * readable * 255.0) as u8).gamma_multiply(shows);
+                let tint = tint_of(readable);
                 // Over the theme's own background it fades away to show that; alone, into its flat colour.
                 let mask = (side_by_side && b.mode != BgMode::CoverFullbleed).then_some(b.fade);
                 match fading {
                     Some((old, k)) => {
-                        paint_fullbleed(&child, area, &old, tint, mask);
+                        // At its own dimming, as the art fades out behind it.
+                        paint_fullbleed(&child, area, &old, tint_of(readable_prev), mask);
                         paint_fullbleed(&child, area, track, tint.gamma_multiply(k), mask);
                     }
                     None => paint_fullbleed(&child, area, track, tint, mask),
@@ -1030,7 +1048,8 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     if look.cover.shadow > 0.0 {
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
     }
-    widgets::paint_song_cover_px(ui, art, track, radius, (side * ui.ctx().pixels_per_point()) as u32);
+    let px = (side * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, radius, px));
     let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
@@ -1082,7 +1101,8 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     }
     ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
-    widgets::paint_song_cover(ui, art, track, 8.0);
+    let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, 8.0, px));
     let w = (r.right() - art.right() - 24.0).max(20.0);
     if let Some([y, a]) = np.title_shadow {
         text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
@@ -1371,7 +1391,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
-        widgets::paint_disc(ui, art.center(), side / 2.0, track, angle, tint, px);
+        super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_disc(ui, art.center(), side / 2.0, t, angle, tint, px));
         if cs.shape == Shape::Record && cs.record_details {
             // Vinyl: faint grooves and a spindle hole.
             let p = ui.painter();
@@ -1382,11 +1402,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
         }
     } else {
-        if top_only {
-            widgets::paint_cover_corners(ui, art, track, cr, px);
-        } else {
-            widgets::paint_song_cover_px(ui, art, track, radius, px);
-        }
+        super::cover_fade::show(ui, "np", track, |ui, t| if top_only { widgets::paint_cover_corners(ui, art, t, cr, px) } else { widgets::paint_song_cover_shown(ui, art, t, radius, px) });
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.
         let drawn = (side * ui.ctx().pixels_per_point()) as u32;

@@ -280,6 +280,12 @@ pub fn bar_fill(flat: Option<Color32>, look: &crate::preset::Preset, alpha: f32)
     }
 }
 
+/// The pages' background brightness `dim`, darker still where art this bright would show
+/// through too bright for white text (the shade drawn over it takes about a third off).
+fn page_art_dim(dim: f32, brightness: f32) -> f32 {
+    dim * crate::art::readable_dim(brightness * dim * (1.0 - 0.335))
+}
+
 pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     use crate::preset::BgMode;
     background_clock(app, now);
@@ -294,10 +300,9 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     let mode = page_mode(look);
     // Light pages are the art at full strength under a white wash, a pale tint of the cover.
     let light = theme::light();
-    let dim = if light { 1.0 } else { (look.app.page_dim.unwrap_or(b.page_dim) * app.bg_brightness).clamp(0.02, 1.0) };
-    // Darker still where bright art would show through too bright for white text (the
-    // shade drawn over it below takes about a third off).
-    let dim = if light || !app.dim_bright { dim } else { dim * crate::art::readable_dim(app.art_brightness * dim * (1.0 - 0.335)) };
+    let base = if light { 1.0 } else { (look.app.page_dim.unwrap_or(b.page_dim) * app.bg_brightness).clamp(0.02, 1.0) };
+    let dim_for = |brightness: f32| if light || !app.dim_bright { base } else { page_art_dim(base, brightness) };
+    let dim = dim_for(app.art_brightness);
     // Windows' material shows through instead of the theme's colour, lightly tinted.
     if crate::backdrop::shows() {
         painter.rect_filled(screen, 0.0, if light { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
@@ -310,13 +315,11 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
         painter.rect_filled(screen, 0.0, base_color(app));
     }
     if let Some(bg) = bg {
-        let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
-        if blend < 1.0 {
-            // The crossfade to new art finishes even while paused.
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-        }
+        let blend = app.art_blend_at(now);
         let level = if app.reactive_bg && app.playing() { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
         let still = mode == BgMode::CoverStatic;
+        let dim_prev = app.art_prev.dim(dim_for);
+        bg.note_dims(dim_prev, dim);
         bg.paint(
             &painter,
             screen,
@@ -326,6 +329,8 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
                 intensity: if still { 0.0 } else { b.intensity * 0.9 },
                 saturation: look.app.page_saturation.unwrap_or(b.saturation * 0.9),
                 dim,
+                // The cover fading out keeps its own dimming: it is the bright one, often.
+                dim_prev,
                 scale: look.app.page_scale.unwrap_or((b.scale - 0.08).max(1.0)) + if still { 0.0 } else { level.min(0.5) * 0.08 },
                 contrast: look.app.page_contrast,
                 dither: b.dither,
@@ -2113,7 +2118,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     {
         let b = &look.background;
         let screen = ui.ctx().content_rect();
-        bg.paint(&ui.painter().with_clip_rect(full), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: chrome.bar_cover_alpha, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
+        bg.paint(&ui.painter().with_clip_rect(full), screen, crate::shader::Params { time: 0.0, blend: app.art_blend, intensity: 0.0, saturation: b.saturation, dim: chrome.bar_cover_alpha, dim_prev: chrome.bar_cover_alpha, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
     }
 
     // Progress line along the top edge; thickens with a knob on hover.
@@ -2464,7 +2469,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             // The thumbnail as a little record. Frames for it come from the player's own
             // pace; paused, it holds still.
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-            widgets::paint_disc(ui, art.center(), art.width() / 2.0, t, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
+            let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+            super::cover_fade::show(ui, "bar", t, |ui, t| widgets::paint_disc(ui, art.center(), art.width() / 2.0, t, turn, Color32::WHITE, px));
             ui.painter().circle_filled(art.center(), 2.0, theme::shade(0.8));
             ui.painter().circle_stroke(art.center(), art.width() / 2.0, egui::Stroke::new(1.0, theme::glass(0.2)));
         } else {
@@ -2472,7 +2478,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let c = crate::preset::paint(&chrome.thumb_glow_color, app.accent_color());
                 ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: blur as u8, spread: 0, color: theme::with_alpha(c, a) }.as_shape(art, egui::CornerRadius::same(thumb_r as u8)));
             }
-            widgets::paint_song_cover(ui, art, t, thumb_r);
+            let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+            super::cover_fade::show(ui, "bar", t, |ui, t| widgets::paint_song_cover_shown(ui, art, t, thumb_r, px));
         }
         if ah > 0.0 {
             ui.painter().rect_filled(art, thumb_r, theme::shade(0.45 * ah));

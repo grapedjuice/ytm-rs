@@ -72,6 +72,7 @@ impl App {
                 // again after the seek back). Missed, `Finished` goes back.
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
                 AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
+                    self.listening.played_out();
                     self.handoff = true;
                     if self.repeats_one() {
                         self.play_current();

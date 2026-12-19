@@ -35,6 +35,7 @@ mod jam;
 mod innertube;
 mod jsc;
 mod heatmap;
+mod history;
 mod hook;
 mod lastfm;
 mod scrobble_store;

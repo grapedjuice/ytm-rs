@@ -3703,6 +3703,27 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
             });
         });
         super::sing::storage_row(app, ui);
+        divider(ui);
+        let label = tr!("settings-history");
+        setting_row(ui, label, Some(tr!("settings-history-desc")), |ui| {
+            if toggle(ui, &mut app.listening_on, label).changed() {
+                app.listening.set_on(app.listening_on && crate::backend::reports_plays());
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-history-data"), None, |ui| {
+            if pill(ui, tr!("settings-clear-history"), None, false).clicked() {
+                app.dialog = Some(super::Dialog::ConfirmClearHistory);
+            }
+            if pill(ui, tr!("settings-export-history"), None, false).clicked() {
+                let path = super::picking(|| {
+                    rfd::FileDialog::new().set_title(tr!("settings-export-history")).add_filter("JSON Lines", &["jsonl"]).set_file_name("listening history.jsonl").save_file()
+                });
+                if let Some(path) = path {
+                    app.listening.export(path);
+                }
+            }
+        });
     });
 }
 

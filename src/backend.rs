@@ -316,6 +316,10 @@ pub enum LinkTo {
     Song(Track),
     /// The song at this place in the album or playlist the link names.
     InList(Target, Vec<Track>, usize),
+    /// Another service's song or album that no result surely is: what to search for.
+    Search(String),
+    /// A Spotify playlist's id, for the transfer.
+    Transfer(String),
 }
 
 pub struct Explore {
@@ -1747,7 +1751,8 @@ impl Backend {
                 let id = ytm::song_artist(api, video_id, name, me).await?;
                 Ok(id.map(|id| LinkTo::Page(Target::Artist(id))))
             }
-            Link::Page(_) | Link::Jam(_) | Link::Theme(_) => Ok(None),
+            Link::Elsewhere(item) => crate::elsewhere::find(api, item, me).await,
+            Link::Page(_) | Link::Jam(_) | Link::Theme(_) | Link::SpotifyPlaylist(_) => Ok(None),
         }
     }
 

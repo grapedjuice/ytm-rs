@@ -2839,7 +2839,12 @@ impl eframe::App for App {
         let covered = !self.fullscreen && np >= 1.0;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
-        titlebar::sync(&ctx, layout == mini::Layout::Full);
+        // The window backing follows the pill in every layout: clear while the pill is
+        // up (its window is see-through), the opaque rgb(12, 12, 12) of the renderer's
+        // clear colour (App::clear_color) otherwise, so what macOS composites in is
+        // never lighter than what the app drew (#383). The lights stay on the full
+        // layout's top row only.
+        titlebar::sync(&ctx, layout == mini::Layout::Full, self.mini.pill_showing());
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {

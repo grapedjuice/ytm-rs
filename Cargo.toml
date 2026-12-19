@@ -36,6 +36,8 @@ sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.151"
+# Listening history: SQLite, built in (no system library).
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 souvlaki = "0.8.3"
 tao = "0.37.1"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }

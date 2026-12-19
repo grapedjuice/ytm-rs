@@ -865,6 +865,7 @@ impl App {
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.song_lookup = song_of.is_some().then_some(self.generation);
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
+        self.note_play(report);
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(from);
@@ -894,8 +895,24 @@ impl App {
 
     /// The track playing played to its end: it starts from the top next time.
     pub(super) fn left_at_end(&mut self) {
+        self.listening.end(crate::history::End::Done);
         if let Some(id) = self.left_from.take() {
             self.resume.forget(&id);
+        }
+    }
+
+    /// The track playing is as good as over: on to the next, or to it again on Repeat one.
+    /// With nothing to go on to, it plays on.
+    pub(super) fn go_on_from_end(&mut self) {
+        let before = self.generation;
+        self.listening.played_out();
+        if self.repeats_one() {
+            self.play_current();
+        } else {
+            self.next();
+        }
+        if self.generation == before {
+            self.listening.plays_on();
         }
     }
 
@@ -1185,6 +1202,7 @@ impl App {
             }
         };
         self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation });
+        self.note_play(true);
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(Duration::ZERO);
@@ -1194,6 +1212,55 @@ impl App {
         self.refresh_lyrics(shown);
         self.top_up();
         self.prefetch_next();
+    }
+
+    /// The listening history: a new play starts as `self.generation` (`!report`: the same
+    /// one goes on, unless none is).
+    fn note_play(&mut self, report: bool) {
+        if !report && self.listening.carry_on(self.generation) {
+            return;
+        }
+        let Some(song) = self.heard_song().map(crate::history::Song::of) else { return };
+        let context = self.play_context();
+        let account = self.backend.history_account();
+        self.listening.begin(self.generation, song, account, context);
+    }
+
+    /// Where the playing song came from, for the listening history.
+    fn play_context(&self) -> Option<crate::history::Context> {
+        use super::queue::QueueList as L;
+        let (kind, id) = if self.queue.plays_elsewhere() {
+            // Autoplay, radio, or added to the queue.
+            ("queue", None)
+        } else {
+            match self.queue_list.as_ref()? {
+                L::Album(id) => ("album", Some(id)),
+                L::Playlist(id) | L::Offline(id) => ("playlist", Some(id)),
+                L::Artist(id) => ("artist", Some(id)),
+                L::History => ("history", None),
+                L::Uploads => ("uploads", None),
+                L::Downloads => ("downloads", None),
+            }
+        };
+        Some(crate::history::Context { kind, id: id.cloned() })
+    }
+
+    /// Every frame: the listening history notes a stop and the song version a music
+    /// video turned out to play as, and what it has to say is shown.
+    pub(super) fn sync_history(&mut self) {
+        let note = self.listening.frame(self.generation);
+        let song = self.playing_as.as_ref().filter(|p| p.generation == self.generation && !p.song.has_video()).map(|p| &p.song);
+        if self.listening.wants_song(song)
+            && let Some(song) = song.map(crate::history::Song::of)
+        {
+            self.listening.retag(song);
+        }
+        match note {
+            Some(crate::history::Note::Cleared) => self.toast(crate::tr!("settings-history-cleared")),
+            Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
+            Some(crate::history::Note::Failed(e)) => self.toast(e),
+            None => {}
+        }
     }
 
     /// `t` is explicit while those are hidden: it won't play, and the toast says why.
@@ -1363,13 +1430,7 @@ impl App {
             // With A-B repeat, a skip to its end or past goes back to its start, as reaching
             // the end would; any other stays in the song, which doesn't finish while it loops.
             Some((start, end)) if pos >= end || seg.end >= end => self.loop_back(start),
-            None if seg.end >= duration - 1.0 => {
-                if self.repeats_one() {
-                    self.play_current();
-                } else {
-                    self.next();
-                }
-            }
+            None if seg.end >= duration - 1.0 => self.go_on_from_end(),
             _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
         }
     }

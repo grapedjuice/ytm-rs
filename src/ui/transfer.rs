@@ -555,7 +555,7 @@ fn synced(app: &mut App, ui: &mut Ui) {
 
             let x = img.right() + 14.0;
             let tw = right - x;
-            text_at(ui, pos2(x, rect.center().y - 19.0), &link.name, theme::semibold(15.0), theme::text(), tw);
+            text_at(ui, pos2(x, rect.center().y - 19.0), &link.name, theme::title_font(theme::semibold(15.0)), theme::text(), tw);
             let (status, color) = if busy {
                 (crate::tr!("sync-checking").to_owned(), theme::text_dim())
             } else if !own {
@@ -742,7 +742,7 @@ fn source_row(ui: &mut Ui, e: &Entry, selected: bool, multiple: bool, accent: Co
     }
     let x = img.right() + 14.0;
     let tw = rect.right() - x - 44.0;
-    text_at(ui, pos2(x, rect.center().y - 19.0), &e.name, theme::semibold(15.0), theme::text(), tw);
+    text_at(ui, pos2(x, rect.center().y - 19.0), &e.name, theme::title_font(theme::semibold(15.0)), theme::text(), tw);
     let meta = match (&e.source, e.count) {
         (Source::Liked, Some(n)) => numbered(crate::tr!("nav-songs"), n),
         (Source::Liked, None) => crate::tr!("nav-liked-songs").to_owned(),
@@ -1176,7 +1176,7 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
     let img = Rect::from_min_size(pos2(spx, rect.center().y - 19.0), vec2(38.0, 38.0));
     paint_cover(ui, img, &spotify_thumbs(&sp.art), theme::thumb_radius(), 1.0);
     let tw = half - 50.0;
-    text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &sp.name, theme::semibold(13.5), theme::text(), tw);
+    text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &sp.name, theme::title_font(theme::semibold(13.5)), theme::text(), tw);
     let artist = if sp.local { format!("{} · {}", sp.artist_line(), crate::tr!("transfer-local-file")) } else { sp.artist_line() };
     text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &artist, theme::regular(12.0), theme::text_dim(), tw);
     icon_at(ui, pos2(arrow + 10.0, rect.center().y), icon::CHEVRON_RIGHT, 16.0, theme::text_faint());
@@ -1200,7 +1200,7 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
                 ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45));
                 widgets::play_triangle(ui, img.center(), 7.0, Color32::WHITE);
             }
-            text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &t.title, theme::semibold(13.5), theme::text(), yw - 48.0);
+            text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &t.title, theme::title_font(theme::semibold(13.5)), theme::text(), yw - 48.0);
             let meta = match &t.album {
                 Some(a) => format!("{} • {}", t.artist_line(), a.name),
                 None => t.artist_line(),
@@ -1331,7 +1331,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                             paint_cover(ui, img, &spotify_thumbs(&t.art), 4.0, 1.0);
                             let mw = if mark.is_empty() { 0.0 } else { 54.0 };
                             let tw = rect.right() - img.right() - 16.0 - mw;
-                            text_at(ui, pos2(img.right() + 10.0, rect.top() + 6.0), &t.name, theme::semibold(13.0), theme::text(), tw);
+                            text_at(ui, pos2(img.right() + 10.0, rect.top() + 6.0), &t.name, theme::title_font(theme::semibold(13.0)), theme::text(), tw);
                             text_at(ui, pos2(img.right() + 10.0, rect.top() + 25.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), tw);
                             if !mark.is_empty() {
                                 ui.painter().text(pos2(rect.right() - 6.0, rect.center().y), Align2::RIGHT_CENTER, mark, theme::regular(12.0), theme::text_dim());
@@ -1364,7 +1364,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                     Decision::Pick(_) => crate::tr!("transfer-review-picked"),
                 }).map_or_else(String::new, |label| format!(" · {label}"));
                 ui.painter().text(pos2(x, head.top() + 1.0), Align2::LEFT_TOP, format!("{}{state}", crate::tr!("transfer-on-spotify-index", current = fmt_n(at + 1), total = fmt_n(total))).to_uppercase(), theme::bold(11.5), theme::text_faint());
-                text_at(ui, pos2(x, head.top() + 17.0), &sp.name, theme::bold(21.0), theme::text(), tw);
+                text_at(ui, pos2(x, head.top() + 17.0), &sp.name, theme::title_font(theme::bold(21.0)), theme::text(), tw);
                 let r = text_at(ui, pos2(x, head.top() + 45.0), &sp.artist_line(), theme::regular(14.0), theme::text_dim(), tw - 100.0);
                 if sp.local {
                     let gx = if sp.artists.is_empty() { x } else { r.right() + 10.0 };
@@ -1515,7 +1515,7 @@ pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
                 ui.vertical(|ui| {
                     ui.set_width(text_w);
                     ui.label(RichText::new(crate::tr!("transfer-choosing-for").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
-                    ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
+                    ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::title_font(theme::semibold(15.0))).color(theme::text())).truncate());
                     // Only the search page's covers play; elsewhere the whole row picks.
                     dim(ui, if matches!(app.page, Page::Search(_)) { crate::tr!("transfer-pick-or-play") } else { crate::tr!("transfer-pick-song") });
                 });
@@ -1590,7 +1590,7 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     }
     let x = img.right() + 12.0;
     let tw = right - x - 8.0;
-    text_at(ui, pos2(x, rect.top() + 7.0), &t.title, theme::semibold(14.5), theme::text(), tw);
+    text_at(ui, pos2(x, rect.top() + 7.0), &t.title, theme::title_font(theme::semibold(14.5)), theme::text(), tw);
     let mut meta = t.artist_line();
     if let Some(a) = &t.album {
         meta = format!("{meta} • {}", a.name);
@@ -1703,7 +1703,7 @@ fn done_batch(ui: &mut Ui, results: &[CompletedTransfer], actions: &mut Vec<Acti
     for (index, result) in results.iter().enumerate() {
         ui.push_id(index, |ui| {
             ui.add_space(18.0);
-            ui.label(RichText::new(&result.name).font(theme::bold(20.0)).color(theme::text()));
+            ui.label(RichText::new(&result.name).font(theme::title_font(theme::bold(20.0))).color(theme::text()));
             ui.horizontal_wrapped(|ui| {
                 dim(ui, &numbered(crate::tr!("transfer-matched"), result.matched));
                 let missing = result.missing();
@@ -1751,7 +1751,7 @@ fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions
             ui.add_space(22.0);
             ui.label(RichText::new(crate::tr!("transfer-complete").to_uppercase()).font(theme::bold(13.0)).color(accent));
             ui.add_space(2.0);
-            ui.label(RichText::new(title).font(theme::bold(32.0)).color(theme::text()));
+            ui.label(RichText::new(title).font(theme::title_font(theme::bold(32.0))).color(theme::text()));
             ui.add_space(2.0);
             ui.label(RichText::new(&line).font(theme::regular(14.0)).color(theme::text_dim()));
         });
@@ -1819,7 +1819,7 @@ fn done_missed(ui: &mut Ui, missed: &[(Track, NotAdded)], copy: &mut Option<Stri
                 let img = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 18.0), vec2(36.0, 36.0));
                 paint_cover(ui, img, &spotify_thumbs(&t.art), 4.0, 1.0);
                 let tw = rect.width() - 340.0;
-                text_at(ui, pos2(img.right() + 12.0, rect.top() + 9.0), &t.name, theme::semibold(13.5), theme::text(), tw);
+                text_at(ui, pos2(img.right() + 12.0, rect.top() + 9.0), &t.name, theme::title_font(theme::semibold(13.5)), theme::text(), tw);
                 text_at(ui, pos2(img.right() + 12.0, rect.top() + 29.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), tw);
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
                 if pill(&mut child, crate::tr!("settings-search"), Some(icon::SEARCH), false).clicked() {
@@ -1996,7 +1996,7 @@ fn synced_card(app: &mut App, ui: &mut Ui, row: &Row, collapsed: bool, fade: f32
     badge(ui, Rect::from_center_size(pos2(rect.left() + icon_x, rect.center().y), vec2(20.0, 20.0)));
     if fade > 0.0 {
         let w = rect.width() - 60.0;
-        text_at(ui, pos2(rect.left() + 48.0, rect.top() + 9.0), &row.name, theme::semibold(13.0), theme::with_alpha(theme::text(), fade), w);
+        text_at(ui, pos2(rect.left() + 48.0, rect.top() + 9.0), &row.name, theme::title_font(theme::semibold(13.0)), theme::with_alpha(theme::text(), fade), w);
         text_at(ui, pos2(rect.left() + 48.0, rect.top() + 28.0), &status, theme::regular(12.0), theme::with_alpha(WARN, fade), w);
     }
     if resp.clicked() {

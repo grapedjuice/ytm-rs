@@ -984,7 +984,7 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Op
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
         ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
     };
-    line(ui, &track.title, theme::semibold(15.0), theme::text());
+    line(ui, &track.title, theme::title_font(theme::semibold(15.0)), theme::text());
     ui.add_space(2.0);
     line(ui, &track.artist_line(), theme::regular(13.0), theme::text_dim());
     ui.add_space(18.0);
@@ -1222,7 +1222,8 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
         }
         None => rect.right() - 10.0,
     };
-    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::semibold(14.0), theme::text(), right - x);
+    let font = theme::semibold(14.0);
+    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, if thumbs.is_some() { theme::title_font(font) } else { font }, theme::text(), right - x);
     resp.clicked()
 }
 

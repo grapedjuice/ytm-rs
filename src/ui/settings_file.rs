@@ -35,7 +35,7 @@ pub const KEYS: &[&str] = &[
     // Storage
     "audio_cache", "audio_cache_gb", "listening_history",
     // Look
-    "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
+    "language", "appearance", "custom_accent", "theme", "font", "regular_titles", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
     "smooth_scroll", "rubber_band", "seek_knob_always", "centered_search_bar", "artist_column", "time_left", "sidebar_collapsed", "np_art",
     // Lyrics

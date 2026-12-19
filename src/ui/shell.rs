@@ -934,7 +934,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     // The one the queue was started from, while it plays from it: in the accent,
                     // as the playing song's row is (#486).
                     let title_col = if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() };
-                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
+                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, widgets::target_title_font(&c.target, theme::semibold(13.5)), theme::with_alpha(title_col, a), w);
                     // A playlist kept downloaded: marked at the start of its subtitle.
                     let mark_w = if widgets::kept_downloaded(ui, &c.target) { widgets::DOWNLOAD_MARK_W } else { 0.0 };
                     if mark_w > 0.0 {
@@ -1726,7 +1726,7 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     let x = art.right() + 12.0;
     let width = r.right() - x - 12.0;
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);
-    widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
+    widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, widgets::target_title_font(&c.target, theme::semibold(14.5)), theme::text(), width);
     text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
     resp
 }
@@ -2337,7 +2337,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
         let byline = theme::regular(chrome.bar_byline_px);
         let artists = width(t.artist_line(), byline.clone());
-        let plain = width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(artists);
+        let plain = width(t.title.clone(), theme::title_font(theme::weighted(chrome.bar_title_weight, chrome.bar_title_px))).max(artists);
         let album = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or(plain, |a| {
             let before = if t.artists.is_empty() { 0.0 } else { artists + width(" \u{2022} ".to_owned(), byline.clone()) };
             if before + ALBUM_MIN_W > title_w(f32::INFINITY) { plain } else { plain.max(before + width(a.name.clone(), byline)) }
@@ -2478,7 +2478,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if ar.clicked() {
             app.actions.push(Action::OpenNowPlaying(!np_open));
         }
-        let (tr, title_elided) = widgets::title_at_elided(ui, pos2(x, cy - 19.0), &t.title, t.explicit, theme::weighted(chrome.bar_title_weight, chrome.bar_title_px), theme::text(), w);
+        let (tr, title_elided) = widgets::title_at_elided(ui, pos2(x, cy - 19.0), &t.title, t.explicit, theme::title_font(theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)), theme::text(), w);
         let tresp = ui.interact(tr, ui.scope_id().with("np-title"), Sense::click());
         menu_on.push(tresp.clone());
         let tresp = named(tresp, &widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3156,7 +3156,7 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
     ui.label(egui::RichText::new(label).font(theme::regular(12.5)).color(theme::text_dim()));
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
-    let (r, elided) = widgets::text_at_elided(ui, pos2(rect.left(), rect.top() + 1.0), &name, theme::semibold(15.0), theme::text(), w);
+    let (r, elided) = widgets::text_at_elided(ui, pos2(rect.left(), rect.top() + 1.0), &name, widgets::target_title_font(&target, theme::semibold(15.0)), theme::text(), w);
     let resp = named(ui.interact(r, ui.scope_id().with("playing-from"), Sense::click()), &name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let resp = if elided { resp.on_hover_text(&name) } else { resp };
     if resp.hovered() {

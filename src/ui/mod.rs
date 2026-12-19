@@ -180,6 +180,10 @@ fn start_page_label(page: &Page) -> String {
     }
 }
 
+fn saved_regular_titles(get: &impl Fn(&str) -> Option<String>) -> bool {
+    get("regular_titles").as_deref() == Some("1")
+}
+
 /// Settings › Appearance › Artist column in song lists, from its saved key: off unless turned on.
 fn artist_column(saved: Option<&str>) -> bool {
     saved == Some("1")
@@ -1312,6 +1316,7 @@ impl App {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
+        theme::set_regular_titles(saved_regular_titles(&get));
         theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
@@ -3396,6 +3401,7 @@ impl App {
         if dev_var("YTM_FONT").is_none() {
             storage.set_string("font", theme::font_choice());
         }
+        storage.set_string("regular_titles", b(theme::regular_titles()));
         storage.set_string("lyric_font", theme::lyric_font_choice());
         storage.set_string("accent_controls", b(self.accent_controls));
         storage.set_string("anim_bg", b(self.anim_bg));
@@ -3816,7 +3822,24 @@ fn without_urls(mut msg: String) -> String {
 }
 
 #[cfg(test)]
-mod artist_column_tests {
+mod appearance_tests {
+    #[test]
+    fn regular_titles_leave_the_lyrics_weight_alone() {
+        use super::settings_file::{export, parse};
+        assert!(!super::saved_regular_titles(&|_| None));
+        for value in ["0", "1"] {
+            let text = export(|key| match key {
+                "regular_titles" => Some(value.to_owned()),
+                "lyric_weight" => Some("bold".to_owned()),
+                _ => None,
+            });
+            let back = parse(&text).unwrap();
+            assert_eq!(back["regular_titles"], value);
+            assert_eq!(back["lyric_weight"], "bold");
+            assert_eq!(super::saved_regular_titles(&|key| back.get(key).cloned()), value == "1");
+        }
+    }
+
     #[test]
     fn the_artist_column_is_off_unless_turned_on() {
         // Never set (a new install, or one from before the setting), and turned off.

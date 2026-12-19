@@ -176,9 +176,9 @@ fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) ->
     let x = art.right() + 12.0;
     let w = (r.right() - x - 12.0).max(0.0);
     if playlist.author.is_empty() {
-        widgets::text_at(ui, pos2(x, r.center().y - 9.0), &playlist.title, theme::semibold(14.0), theme::text(), w);
+        widgets::text_at(ui, pos2(x, r.center().y - 9.0), &playlist.title, theme::title_font(theme::semibold(14.0)), theme::text(), w);
     } else {
-        widgets::text_at(ui, pos2(x, r.center().y - 19.0), &playlist.title, theme::semibold(14.0), theme::text(), w);
+        widgets::text_at(ui, pos2(x, r.center().y - 19.0), &playlist.title, theme::title_font(theme::semibold(14.0)), theme::text(), w);
         widgets::text_at(ui, pos2(x, r.center().y + 2.0), &playlist.author, theme::regular(13.0), theme::text_dim(), w);
     }
     resp

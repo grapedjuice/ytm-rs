@@ -1504,7 +1504,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
         paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
         let x = rect.left() + 20.0;
-        widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
+        widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, widgets::target_title_font(&c.target, theme::bold(26.0)), theme::text(), rect.width() - 40.0);
         // The subtitle stops short of the play button, which sits on its line.
         widgets::linked_text(ui, pos2(x, img.bottom() + 52.0), &c.subtitle, &c.links, theme::regular(14.0), theme::text_dim(), rect.width() - 20.0 - 82.0, acts);
         // Floating play button
@@ -1665,7 +1665,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
                     }
                 }
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                ui.label(RichText::new(&c.title).font(theme::title_font(theme::weighted(look.app.header_title_weight, look.app.header_title_px))).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
@@ -1882,7 +1882,8 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
     let x = img.right() + 14.0;
     let w = close.left() - 14.0 - x;
     let title = if r.title.is_empty() { crate::tr!("ui-selected-songs") } else { &r.title };
-    widgets::text_at(ui, pos2(x, rect.top() + 11.0), title, theme::semibold(14.0), theme::text(), w);
+    let font = theme::semibold(14.0);
+    widgets::text_at(ui, pos2(x, rect.top() + 11.0), title, if r.title.is_empty() { font } else { theme::title_font(font) }, theme::text(), w);
     widgets::text_at(ui, pos2(x, rect.top() + 30.0), &if r.cancelled { crate::tr!("ui-stopping").to_owned() } else { tr!("ui-download-count-progress", done = r.done, total = r.total) }, theme::regular(12.5), theme::text_dim(), w);
     let bar = Rect::from_min_size(pos2(x, rect.bottom() - 12.0), vec2(w, 3.0));
     let f = theme::anim(ui.ctx(), ("download-run-bar", &r.key), r.done as f32 / r.total.max(1) as f32, 0.4);
@@ -4152,6 +4153,13 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
                 theme::set_font_choice(&name);
                 // Applied again next frame. Not None: that's the first frame, which adds a texture loader.
                 app.chrome_applied = Some(String::new());
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-regular-titles"), Some(tr!("settings-regular-titles-desc")), |ui| {
+            let mut on = theme::regular_titles();
+            if toggle(ui, &mut on, tr!("settings-regular-titles")).changed() {
+                theme::set_regular_titles(on);
             }
         });
         divider(ui);

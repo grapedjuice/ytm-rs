@@ -340,6 +340,10 @@ pub fn text_at(ui: &Ui, pos: Pos2, text: &str, font: egui::FontId, color: Color3
     rect
 }
 
+pub fn target_title_font(target: &Target, default: egui::FontId) -> egui::FontId {
+    if matches!(target, Target::Artist(_)) { default } else { theme::title_font(default) }
+}
+
 /// [`title_at`], returning whether the title was elided without registering a hover widget
 /// (for callers that place a clickable widget over the returned rect).
 pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32) -> (Rect, bool) {
@@ -1312,7 +1316,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         play_hit = p.clicked();
     }
     let tcolor = theme::text();
-    let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
+    let title = galley_wrapped(ui, &c.title, target_title_font(&c.target, theme::weighted(cl.title_weight, cl.title_px)), tcolor, width, 2);
     let title_h = title.size().y;
     let title_pos = pos2(rect.left(), img.bottom() + 10.0);
     galley_tipped(ui, title_pos, title, tcolor, &c.title);
@@ -2485,7 +2489,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if marked {
         download_mark(ui, x, if sub.is_some() { cy + 10.0 } else { cy }, opacity);
     }
-    title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
+    title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::title_font(theme::semibold(14.5)), title_col, title_room);
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };

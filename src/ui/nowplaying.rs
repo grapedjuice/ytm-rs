@@ -1041,7 +1041,7 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     let x = art.right() + 20.0;
     let w = (r.right() - x).max(40.0);
     let np = &look.now_playing;
-    text_at(ui, pos2(x, r.bottom() - np.title_px - np.artist_px - 18.0), &track.title, theme::bold(np.title_px), Color32::WHITE, w);
+    text_at(ui, pos2(x, r.bottom() - np.title_px - np.artist_px - 18.0), &track.title, theme::title_font(theme::bold(np.title_px)), Color32::WHITE, w);
     let line = track.artist_line();
     widgets::linked_text(ui, pos2(x, r.bottom() - np.artist_px - 8.0), &line, &track.artists, theme::regular(np.artist_px), theme::text_dim(), w, &mut app.actions);
 }
@@ -1058,11 +1058,12 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     let np = &app.look().now_playing;
     let r = info_card_room(np, content);
     let [card_title, card_artist] = np.info_card_weights.unwrap_or([crate::preset::Weight::Semibold, crate::preset::Weight::Regular]);
+    let title_font = theme::title_font(theme::weighted(card_title, np.title_px.min(18.0)));
     if np.info_card_text_only {
         let line = track.artist_line();
         let (title_px, artist_px) = (np.title_px.min(18.0), np.artist_px.min(14.0));
         let room = (content.width() * 0.34).clamp(220.0, 420.0) - 28.0;
-        let title_w = widgets::galley(ui, &track.title, theme::weighted(card_title, title_px), Color32::WHITE, room).size().x;
+        let title_w = widgets::galley(ui, &track.title, title_font.clone(), Color32::WHITE, room).size().x;
         let artist_w = widgets::galley(ui, &line, theme::weighted(card_artist, artist_px), Color32::WHITE, room).size().x;
         let r = Rect::from_min_size(r.min, vec2(title_w.max(artist_w).min(room) + 28.0, title_px * 1.3 + artist_px * 1.3 + 30.0));
         if let Some(g) = app.look().app.glass.title_card {
@@ -1071,9 +1072,9 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
         ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
         let at = r.min + vec2(14.0, 14.0);
         if let Some([y, a]) = np.title_shadow {
-            text_at(ui, at + vec2(0.0, y), &track.title, theme::weighted(card_title, title_px), theme::shade(a), room);
+            text_at(ui, at + vec2(0.0, y), &track.title, title_font.clone(), theme::shade(a), room);
         }
-        text_at(ui, at, &track.title, theme::weighted(card_title, title_px), Color32::WHITE, room);
+        text_at(ui, at, &track.title, title_font, Color32::WHITE, room);
         widgets::linked_text(ui, at + vec2(0.0, title_px * 1.3 + 2.0), &line, &track.artists, theme::weighted(card_artist, artist_px), theme::text_dim(), room, &mut app.actions);
         return;
     }
@@ -1085,9 +1086,9 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     widgets::paint_song_cover(ui, art, track, 8.0);
     let w = (r.right() - art.right() - 24.0).max(20.0);
     if let Some([y, a]) = np.title_shadow {
-        text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
+        text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, title_font.clone(), theme::shade(a), w);
     }
-    text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), Color32::WHITE, w);
+    text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0), &track.title, title_font, Color32::WHITE, w);
     let line = track.artist_line();
     widgets::linked_text(ui, pos2(art.right() + 12.0, r.top() + 40.0), &line, &track.artists, theme::weighted(card_artist, np.artist_px.min(14.0)), theme::text_dim(), w, &mut app.actions);
 }
@@ -1497,9 +1498,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // With the theme's card (`np_content` puts it in the corner), no title here.
     if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
         let (title_font, artist_font) = if np.title_lyric_font {
-            (theme::lyric_font(&look.lyrics.font, np.title_weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
+            let weight = if theme::regular_titles() { crate::preset::Weight::Regular } else { np.title_weight };
+            (theme::lyric_font(&look.lyrics.font, weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
         } else {
-            (theme::weighted(np.fullscreen_title_weight.filter(|_| app.fullscreen).unwrap_or(np.title_weight), title_px), theme::weighted(np.artist_weight, artist_px))
+            (theme::title_font(theme::weighted(np.fullscreen_title_weight.filter(|_| app.fullscreen).unwrap_or(np.title_weight), title_px)), theme::weighted(np.artist_weight, artist_px))
         };
         // A card around the block, joined to the cover.
         if let Some(card) = title_card {
@@ -1697,9 +1699,9 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
             crate::preset::Align::Center => picture.center().x - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x / 2.0,
             crate::preset::Align::Right => picture.right() - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x,
         };
-        let tx = x_of(&track.title, theme::bold(title_px), ui);
+        let tx = x_of(&track.title, theme::title_font(theme::bold(title_px)), ui);
         let ax = x_of(&line, theme::regular(artist_px), ui);
-        widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
+        widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::title_font(theme::bold(title_px)), Color32::WHITE, fit.x);
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
     }
     if look.now_playing.video_pill {
@@ -1860,7 +1862,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     cui.multiply_opacity(shown);
     let ui = &mut cui;
     let text_w = rect.width() - 56.0;
-    widgets::title_at(ui, pos2(rect.left() + 28.0, rect.top() + 22.0), &track.title, track.explicit, theme::bold(20.0), Color32::WHITE, text_w);
+    widgets::title_at(ui, pos2(rect.left() + 28.0, rect.top() + 22.0), &track.title, track.explicit, theme::title_font(theme::bold(20.0)), Color32::WHITE, text_w);
     let line = track.artist_line();
     widgets::linked_text(ui, pos2(rect.left() + 28.0, rect.top() + 50.0), &line, &track.artists, theme::regular(15.0), theme::text_dim(), text_w, &mut app.actions);
 

@@ -329,7 +329,8 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     let (x0, x1) = (art.right() + 12.0, r.right() - 10.0);
     let w = x1 - x0;
     let explicit = v.track.as_ref().is_some_and(|t| t.explicit);
-    widgets::title_at(ui, pos2(x0, art.top() + 1.0), &v.title, explicit, theme::semibold(14.5), theme::text(), w);
+    let font = theme::semibold(14.5);
+    widgets::title_at(ui, pos2(x0, art.top() + 1.0), &v.title, explicit, if v.busy || v.failed { font } else { theme::title_font(font) }, theme::text(), w);
     let buttons = v.track.is_some() && !v.played;
     let line = widgets::galley_wrapped(ui, &v.line, theme::regular(12.5), theme::text_dim(), w, if buttons { 1 } else { 2 });
     ui.painter().galley(pos2(x0, art.top() + 22.0), line, theme::text_dim());

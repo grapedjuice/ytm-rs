@@ -1551,7 +1551,8 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
     let (title, artists) = display_text(track.as_ref(), &mut app.mini.artist_buf);
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), title, explicit, theme::semibold(14.5), theme::text(), title_w);
+    let font = theme::semibold(14.5);
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), title, explicit, if track.is_some() { theme::title_font(font) } else { font }, theme::text(), title_w);
     if let Some(t) = &track {
         named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
     }
@@ -1731,7 +1732,7 @@ fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
             widgets::paint_song_cover(ui, art, t, theme::thumb_radius());
             let (x, w) = (art.right() + 10.0, rect.right() - art.right() - 16.0);
             let artists = t.artist_line();
-            text_at(ui, pos2(x, rect.top() + 4.0), &t.title, theme::semibold(12.5), theme::text(), w);
+            text_at(ui, pos2(x, rect.top() + 4.0), &t.title, theme::title_font(theme::semibold(12.5)), theme::text(), w);
             text_at(ui, pos2(x, rect.top() + 21.0), &artists, theme::regular(11.5), theme::text_dim(), w);
             if resp.clicked() {
                 jump = Some(i);
@@ -1977,7 +1978,8 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             let track = app.queue.current();
             let (title, artists) = display_text(track, &mut app.mini.artist_buf);
             let explicit = track.is_some_and(|t| t.explicit);
-            widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), title, explicit, theme::semibold(13.0), theme::text(), text_w);
+            let font = theme::semibold(13.0);
+            widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), title, explicit, if track.is_some() { theme::title_font(font) } else { font }, theme::text(), text_w);
             text_at(&detail_ui, pos2(x0, cy + 2.0 + dy), artists, theme::regular(11.5), theme::text_dim(), text_w);
         }
     }
@@ -2401,7 +2403,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             match app.playing_from() {
                 Some((label, name, target)) => {
                     text_at(ui, pos2(l, head - 16.0), label, theme::regular(11.0), theme::text_faint(), head_w);
-                    let (nr, elided) = widgets::text_at_elided(ui, pos2(l, head - 1.0), &name, theme::semibold(13.0), theme::text(), head_w);
+                    let (nr, elided) = widgets::text_at_elided(ui, pos2(l, head - 1.0), &name, widgets::target_title_font(&target, theme::semibold(13.0)), theme::text(), head_w);
                     let sense = if live { Sense::click() } else { Sense::hover() };
                     let resp = named(ui.interact(nr, ui.scope_id().with("card-from"), sense), &name);
                     let resp = if live { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
@@ -2503,7 +2505,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     match &track {
         Some(t) => {
             let (title, artists) = display_text(Some(t), &mut app.mini.artist_buf);
-            let tr = widgets::title_at(ui, pos2(x0, art.top() + 6.0), title, t.explicit, theme::semibold(15.0), theme::text(), text_w);
+            let tr = widgets::title_at(ui, pos2(x0, art.top() + 6.0), title, t.explicit, theme::title_font(theme::semibold(15.0)), theme::text(), text_w);
             named(ui.interact(tr, ui.scope_id().with("card-title"), Sense::hover()), &widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
             text_at(ui, pos2(x0, art.top() + 27.0), artists, theme::regular(12.5), theme::text_dim(), text_w);
             if let Some(album) = &t.album {
@@ -2786,8 +2788,9 @@ fn pick_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<c
         (None, Some(glyph)) => icon_at(ui, art.center(), glyph, 16.0, if resp.hovered() { theme::text() } else { theme::text_dim() }),
         _ => {}
     }
+    let font = theme::regular(14.0);
     let x = rect.left() + 40.0;
-    text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::regular(14.0), theme::text(), rect.right() - x - 8.0);
+    text_at(ui, pos2(x, rect.center().y - 9.0), label, if thumbs.is_some() { theme::title_font(font) } else { font }, theme::text(), rect.right() - x - 8.0);
     resp.clicked()
 }
 

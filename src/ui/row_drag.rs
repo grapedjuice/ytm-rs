@@ -281,7 +281,7 @@ fn ghost(ui: &Ui, d: &RowDrag, pointer: Pos2, width: f32) {
         let img = Rect::from_min_size(rect.min + vec2(8.0, 8.0), Vec2::splat(40.0));
         paint_cover(ui, img, &d.track.thumbs, theme::thumb_radius(), 1.0);
         let (x, w) = (img.right() + 10.0, rect.right() - img.right() - 18.0);
-        text_at(ui, pos2(x, rect.top() + 10.0), &d.track.title, theme::semibold(14.0), theme::text(), w);
+        text_at(ui, pos2(x, rect.top() + 10.0), &d.track.title, theme::title_font(theme::semibold(14.0)), theme::text(), w);
         text_at(ui, pos2(x, rect.top() + 30.0), &d.track.artist_line(), theme::regular(12.5), theme::text_dim(), w);
     });
 }

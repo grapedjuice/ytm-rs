@@ -943,6 +943,21 @@ fn ease_back(t: f32) -> f32 {
 
 // ------------------------------------------------------------------ type
 
+static REGULAR_TITLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_regular_titles(on: bool) {
+    REGULAR_TITLES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn regular_titles() -> bool {
+    REGULAR_TITLES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Only media titles override a theme that sets all interface text in bold.
+pub fn title_font(default: FontId) -> FontId {
+    if regular_titles() { FontId::proportional(default.size) } else { default }
+}
+
 pub fn regular(size: f32) -> FontId {
     if crate::preset::active().app.all_bold {
         return bold(size);

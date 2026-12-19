@@ -3,7 +3,7 @@
 jam-start = Începe o sesiune
 jam-end = Încheie sesiunea
 jam-leave = Părăsește sesiunea
-jam-intro = Începe o sesiune ca să asculți muzică în același timp cu prietenii tăi. Fiecare ascultă în propria aplicație ytm-rs și oricine poate adăuga piese.
+jam-intro = Începe o sesiune ca să asculți muzică în același timp cu prietenii tăi. Fiecare ascultă în propria aplicație Aeri și oricine poate adăuga piese.
 jam-guest = Invitat
 jam-name = Numele tău
 jam-name-desc = Numele pe care îl văd ceilalți participanți.

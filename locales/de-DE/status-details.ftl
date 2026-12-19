@@ -55,3 +55,9 @@ discord-view-album = Zum Album
 status-kept-downloaded = Heruntergeladen behalten: Titel, die zu dieser Playlist kommen, werden auch heruntergeladen
 status-not-kept-downloaded = Wird nicht mehr heruntergeladen behalten. Bereits heruntergeladene Titel bleiben
 status-resumed-at = Es geht weiter, wo du warst, bei { $time }
+status-downloads-moved = Deine Musik liegt jetzt im Aeri-Ordner
+status-downloads-moved-but = { $count ->
+    [one] 1 Datei konnte nicht verschoben werden und liegt weiterhin im alten Ordner
+   *[other] { $count } Dateien konnten nicht verschoben werden und liegen weiterhin im alten Ordner
+}
+status-downloads-not-moved = Deine Musik konnte nicht verschoben werden. Sie liegt weiterhin im alten Ordner.

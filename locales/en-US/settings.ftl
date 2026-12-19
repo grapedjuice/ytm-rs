@@ -147,7 +147,8 @@ settings-couldnt-play-on = Couldn't play on { $name }: playing on this computer
 settings-windows-default = Windows default
 settings-system-default = System default
 settings-not-connected = { $name } (not connected)
-settings-normalization-off-desc = Songs play as loud as they were made. Normal brings them all to the same level, and Quiet to the same, lower one.
+settings-normalization-off-desc = Songs play as loud as they were made. Normal brings them all to the same level, Loud to the same, higher one, and Quiet to the same, lower one.
+settings-normalization-loud-desc = Songs play at the same, higher level, 3 dB above Normal: loud ones turned down less, and quiet ones up by as much as 6 dB.
 settings-normalization-normal-desc = Songs play at the same level: loud ones turned down, as on YouTube Music, and quiet ones up by as much as 6 dB.
 settings-normalization-quiet-desc = Songs play at the same, lower level: loud ones turned down further, so quiet ones rarely need turning up.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -190,7 +191,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time ytm-rs starts.
+settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts.
 settings-speed = Speed
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
@@ -203,6 +204,29 @@ settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+
+## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
+
+settings-sources = Sources
+settings-sources-empty = Add an audio source of your own, and songs play from it when it has them. Aeri doesn't provide any sources.
+settings-sources-note = Asked in this order, before YouTube Music. Changes apply from the next song.
+settings-sources-downloads = Download from sources
+settings-sources-downloads-desc = Songs you download come from your sources when they have them. The original file is kept unless downloads are set to MP3. Lossless files can be ten times the size or more, including songs downloaded automatically.
+settings-source-address = Source address
+settings-source-add = Add
+settings-source-kept-note = The address is kept in Windows Credential Manager, or, if it can't be used, in a file only you can read.
+settings-source-kept-note-system = The address is kept in the system's keyring, or, if it can't be used, in a file only you can read.
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+settings-source-added = Added { $name } ({ $host }).
+# Under the source address, when it can't be added.
+settings-source-bad-address = That isn't an address a source can have.
+settings-source-insecure = Use an https:// address. Plain http:// only works on this computer or your home network.
+settings-source-unreachable = Couldn't connect to that address. It may be down, or blocked by your network or internet provider.
+settings-source-not-a-source = That address didn't answer as a source does.
+settings-source-no-search = That source can't look up songs, so it can't be used.
+settings-source-declined = This source doesn't accept requests from Aeri.
+settings-source-already-added = That source is already in your list.
+settings-source-save-failed = Couldn't save your sources: { $error }
 
 ## Music videos
 
@@ -350,12 +374,14 @@ settings-pill-mini-player-desc = Experimental. A small pill that shows its contr
 settings-pill-mini-player-desc-needs-opengl = Experimental. A small pill that shows its controls when you point at it. Needs OpenGL, not Vulkan.
 settings-mini-player = Mini player
 settings-auto-mini-player = Switch to mini player when unfocused
-settings-auto-mini-player-desc = When you switch to another app, the window becomes the mini player. Coming back to ytm-rs brings back the full window; clicking the mini player keeps it.
+settings-auto-mini-player-desc = When you switch to another app, the window becomes the mini player. Coming back to Aeri brings back the full window; clicking the mini player keeps it.
 settings-pill-mini-player = Pill mini player
 settings-mini-autohide = Auto-hide controls
 settings-mini-swipe = Swipe to a corner
 settings-mini-swipe-desc = A two-finger touchpad swipe over the mini player sends it to a screen corner, instead of changing the volume.
 settings-mini-autohide-desc = In lyrics mode, the top bar and player controls slide away, leaving only the lyrics. They come back while you point at the mini player.
+settings-mini-translation = Show lyric translations
+settings-mini-translation-desc = When translation is on in Lyrics, show the translation below each line on the card or in its place on the pill.
 settings-mini-pill-extended = Keep the pill extended in lyrics mode
 settings-mini-pill-extended-desc = The mini player stays at its hovered width while lyrics are showing, giving the line more room. Pointing at it still shows the controls.
 settings-mini-cover-bg = Cover art background
@@ -377,7 +403,7 @@ settings-keep-on-top-wayland-restart-desc = The window changes from the next sta
 
 settings-app-icon-note-linux = Changes the icon in the app menu, on the window and in the tray
 settings-app-icon-note = Changes the icon on the window, taskbar, tray and Start menu
-settings-app-icon-note-desktop = The desktop shortcut was installed for all users, so it keeps the Classic icon
+settings-app-icon-note-desktop = The desktop shortcut was installed for all users, so it keeps the icon it was installed with
 settings-app-icon = App icon
 settings-preview = Preview
 settings-preview-desc = How it looks on the taskbar and in the tray.
@@ -397,12 +423,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
-settings-lastfm-allow = Allow ytm-rs on the Last.fm page that opened in your browser.
+settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm wasn't allowed in time
 settings-lastfm-desc = Scrobble what you play to your Last.fm profile.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm isn't available in this build of ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm isn't available in this build of Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm signed you out. Connect it again in Settings to keep scrobbling.
 settings-disconnect = Disconnect
@@ -456,7 +482,7 @@ settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home
 settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. The icon's menu brings it back, hides it or quits. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
-settings-close-to-tray-desc = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to bring it back, or right-click it to hide, show or quit.
+settings-close-to-tray-desc = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or right-click it to hide, show or quit.
 settings-close-to-tray = Close to tray
 settings-autostart = Open when you sign in
 settings-autostart-desc = Starts the app when you sign in to your computer. In the tray turns on Close to tray as well.
@@ -466,7 +492,7 @@ settings-autostart-minimized = Minimized
 settings-autostart-tray = In the tray
 settings-autostart-failed = Couldn't change what starts with your computer: { $error }
 settings-tray-click-plays = Click the tray icon to play or pause
-settings-tray-click-plays-desc = A click on the icon plays or pauses, a moment later, instead of bringing the window back. A double-click brings it back, as does a click with nothing to play.
+settings-tray-click-plays-desc = A click on the icon plays or pauses, a moment later, instead of showing or hiding the window. A double-click shows or hides it, as does a click with nothing to play.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = When a new song starts while the window is minimized, in the tray or behind other windows, show its title, artist and cover in a notification.
 settings-song-notifications-unavailable = Needs the installed app: Windows only shows notifications from apps in the Start menu.
@@ -475,7 +501,7 @@ settings-media-controls = Media controls
 settings-media-controls-desc = Shows the song in the system's media controls, such as the overlay Windows shows for the media and volume keys. When off, the keyboard's media keys no longer reach the app.
 settings-close-to-tray-restart-desc = On Wayland the window can only hide in the tray and come back after a restart. Until then × minimizes it.
 settings-title-bar = Title bar
-settings-title-bar-desc = Who draws the window's title bar and buttons. Automatic uses ytm-rs's where the desktop draws none (GNOME on Wayland).
+settings-title-bar-desc = Who draws the window's title bar and buttons. Automatic uses Aeri's where the desktop draws none (GNOME on Wayland).
 settings-title-bar-restart-desc = The title bar changes from the next start.
 settings-collapse-sidebar = Collapse sidebar
 settings-collapse-sidebar-desc = Show only icons in the sidebar, for narrow windows. The menu button at its top does the same.
@@ -544,11 +570,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Use Windows settings
 settings-proxy-use-system-system = Use system settings
 settings-proxy-off = No proxy
-settings-proxy-desc = Send everything ytm-rs fetches through a proxy: songs, lyrics, sign-in and Listen together.
+settings-proxy-desc = Send everything Aeri fetches through a proxy: songs, lyrics, sign-in and Listen together.
 settings-proxy-windows-uses = Windows is set to use { $proxy }.
-settings-proxy-windows-none = Windows isn't set to use a proxy, so ytm-rs connects directly.
+settings-proxy-windows-none = Windows isn't set to use a proxy, so Aeri connects directly.
 settings-proxy-environment-sets = The environment sets { $proxy }.
-settings-proxy-environment-none = No HTTPS_PROXY or ALL_PROXY is set, so ytm-rs connects directly.
+settings-proxy-environment-none = No HTTPS_PROXY or ALL_PROXY is set, so Aeri connects directly.
 settings-windows-proxy = Windows proxy
 settings-system-proxy = System proxy
 settings-proxy-address = Proxy address
@@ -592,6 +618,17 @@ settings-audio-cache-desc = Songs you play are kept in the cache, so playing one
 settings-audio-cache-limit = Space for played songs
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } of { $limit } used
+settings-history = Keep listening history
+settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer and isn't sent anywhere. Turned off, nothing new is noted.
+settings-history-data = Listening history
+settings-clear-history = Clear history
+settings-export-history = Export history
+settings-history-cleared = Listening history cleared
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] Exported { $count } play
+   *[other] Exported { $count } plays
+}
 
 ## Keyboard shortcuts
 
@@ -637,7 +674,7 @@ settings-updates-dev-build = Updates only work in the installed or portable app 
 settings-checking-for-updates = Checking for updates…
 settings-up-to-date = You're on the latest version ({ $version }).
 settings-update-downloading = Downloading { $version }… { $percent }%
-settings-update-ready = Version { $version } is ready. It installs when you close ytm-rs.
+settings-update-ready = Version { $version } is ready. It installs when you close Aeri.
 settings-update-available = Version { $version } is out. { $step }
 settings-update-failed = Couldn't check for updates: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -656,7 +693,7 @@ settings-restart-to-update = Restart to update
 settings-download = Download
 settings-check-now = Check now
 settings-another-copy = Another copy
-settings-another-copy-desc = ytm-rs is also installed from { $kind }. To remove that copy, run { $cmd }
+settings-another-copy-desc = Aeri is also installed from { $kind }. To remove that copy, run { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = the .deb
 settings-another-copy-arch = the Arch package
@@ -671,7 +708,7 @@ settings-copy = Copy
 settings-copy-version-tip = Double-click to copy the version
 settings-version-copied = Version copied
 settings-log-files = Log files
-settings-log-files-desc = This run's ytm-rs.log and the last run's ytm-rs.prev.log, to attach to a bug report.
+settings-log-files-desc = This run's aeri.log and the last run's aeri.prev.log, to attach to a bug report.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou and Better Lyrics TTML
 settings-about-themes-credit = Adapted from the Better Lyrics theme store; each card credits its creators
 settings-background = Background
@@ -684,3 +721,9 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+
+settings-sing-desc = Sing's download: { $size }
+settings-sing-none = Not downloaded
+settings-sing-remove = Remove
+settings-sing-removed = Removed Sing's download
+settings-sing-remove-failed = Couldn't remove all of Sing's download: { $error }

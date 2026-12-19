@@ -13,7 +13,14 @@ use egui::Color32;
 use serde::Deserialize;
 
 /// Id of the app's own look, used when a saved theme no longer exists.
-pub const DEFAULT_ID: &str = "ytm-rs";
+pub const DEFAULT_ID: &str = "aeri";
+/// The id it had before the app was renamed: still in saved settings, files and links.
+const OLD_DEFAULT_ID: &str = "ytm-rs";
+
+/// The id a theme has now, given that one or the one it had before.
+pub fn current_id(id: &str) -> &str {
+    if id == OLD_DEFAULT_ID { DEFAULT_ID } else { id }
+}
 
 // ------------------------------------------------------------------ background
 
@@ -2145,6 +2152,7 @@ pub fn all() -> &'static [Preset] {
 
 /// The theme by this id: a built-in one, else an installed one, else the app's own.
 pub fn get(id: &str) -> &'static Preset {
+    let id = current_id(id);
     if let Some(p) = all().iter().find(|p| p.id == id) {
         return p;
     }
@@ -2210,8 +2218,9 @@ pub fn themes_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("themes")
 }
 
-/// Whether `id` is one of the themes the app comes with.
+/// Whether `id` is one of the themes the app comes with, or was: no other theme takes it.
 pub fn is_builtin(id: &str) -> bool {
+    let id = current_id(id);
     all().iter().any(|p| p.id == id)
 }
 
@@ -2530,7 +2539,7 @@ mod tests {
     /// Every theme has a cover for its card in Settings.
     #[test]
     fn themes_have_covers() {
-        for p in all().iter().filter(|p| p.source != "ytm-rs") {
+        for p in all().iter().filter(|p| p.source != "Aeri") {
             assert!(cover(&p.id).is_some(), "{} has no cover", p.id);
         }
     }
@@ -2670,6 +2679,31 @@ mod tests {
         assert!(!dir.exists());
         assert!(!remove(&dir, "classic"));
         assert!(get("classic").name != "Mine" && !is_installed("classic"));
+    }
+
+    /// The app's own theme goes by the id it had before the app was renamed too, and no theme
+    /// from a file takes that id.
+    #[test]
+    fn the_apps_own_theme_answers_to_its_old_id() {
+        let dir = theme_dir("old-id");
+        assert_eq!((DEFAULT_ID, current_id("ytm-rs"), current_id("aeri"), current_id("classic")), ("aeri", "aeri", "aeri", "classic"));
+        assert!(std::ptr::eq(get("ytm-rs"), &all()[0]) && get("ytm-rs").name == "Aeri");
+        assert!(is_builtin("ytm-rs") && all().iter().all(|p| p.id != "ytm-rs"));
+        assert_eq!(install(&dir, &theme_json("ytm-rs", "Mine")).err(), Some(InstallError::BuiltIn));
+        assert!(!dir.exists() && !remove(&dir, "ytm-rs"));
+        // Nor one already in the folder.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ytm-rs.json"), theme_json("ytm-rs", "Mine")).unwrap();
+        load_installed(&dir);
+        assert!(!is_installed("ytm-rs") && get("ytm-rs").name == "Aeri");
+        // One that only says it's from the app, by its old name, is like any other.
+        let mut v: serde_json::Value = serde_json::from_str(&theme_json("test-old-source", "Theirs")).unwrap();
+        (v["source"], v["creators"]) = ("ytm-rs".into(), serde_json::json!(["ytm-rs"]));
+        std::fs::write(dir.join("test-old-source.json"), v.to_string()).unwrap();
+        load_installed(&dir);
+        assert_eq!(get("test-old-source").source, "ytm-rs");
+        assert!(remove(&dir, "test-old-source"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An id is a published theme's, and so a safe file name: nothing with a path in it, a

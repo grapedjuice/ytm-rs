@@ -12,6 +12,7 @@ login-youtube = Conectează-te la YouTube Music
 login-lyrics = Se verifică accesul la versuri
 login-failed = Eroare la deschiderea ferestrei de conectare: { $error }
 login-spotify-failed = Eroare la deschiderea ferestrei de conectare la Spotify: { $error }
+login-menu-edit = Editează
 backend-error = Operațiunea „{ $operation }” a eșuat: { $error }
 backend-unexpected-reply = Răspuns nevalid de la YouTube
 backend-offline = Nu se poate accesa YouTube Music. Poți asculta în continuare piesele din Bibliotecă › Descărcări.

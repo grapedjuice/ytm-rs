@@ -3,7 +3,7 @@
 jam-start = 開始一起聽
 jam-end = 結束一起聽
 jam-leave = 離開一起聽
-jam-intro = 開始一起聽，朋友會即時聽到你播放的音樂。每個人都可以用自己的 ytm-rs 收聽，任何人都可以加歌。
+jam-intro = 開始一起聽，朋友會即時聽到你播放的音樂。每個人都可以用自己的 Aeri 收聽，任何人都可以加歌。
 jam-guest = 來賓
 jam-name = 你的名稱
 jam-name-desc = 一起聽裡其他人看到的名稱。

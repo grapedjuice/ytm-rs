@@ -54,3 +54,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = 그래도 추가
 dialog-skip-duplicates = 중복 건너뛰기
+dialog-move-downloads-title = ytm-rs의 새 이름은 Aeri입니다
+dialog-move-downloads-body = 다운로드한 음악이 이전 폴더에 있습니다. 새 폴더로 옮길까요?
+dialog-move-downloads-from = 이전 폴더
+dialog-move-downloads-to = 새 폴더
+dialog-move-downloads = Aeri로 옮기기
+dialog-move-downloads-keep = 이전 폴더 유지
+dialog-move-downloads-moving = 음악을 옮기는 중…

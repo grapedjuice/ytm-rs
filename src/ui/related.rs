@@ -98,8 +98,9 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                 continue;
                             }
                             widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
+                            let dur_w = widgets::list_dur_w(tracks.iter().copied());
                             for t in tracks {
-                                let o = rows.opts(&app.liked, t, None, false);
+                                let o = widgets::RowOpts { dur_w, ..rows.opts(&app.liked, t, None, false) };
                                 let resp = widgets::track_row(ui, t, &o, &mut app.actions);
                                 if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                                     picked = Some(Track::clone(t));

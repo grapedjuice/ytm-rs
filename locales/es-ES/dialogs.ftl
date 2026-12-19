@@ -55,3 +55,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Añadir de todos modos
 dialog-skip-duplicates = Omitir duplicados
+dialog-move-downloads-title = ytm-rs ahora es Aeri
+dialog-move-downloads-body = Tu música descargada está en la carpeta antigua. ¿Quieres moverla a la nueva?
+dialog-move-downloads-from = Carpeta antigua
+dialog-move-downloads-to = Carpeta nueva
+dialog-move-downloads = Mover a Aeri
+dialog-move-downloads-keep = Mantener la carpeta antigua
+dialog-move-downloads-moving = Moviendo tu música…

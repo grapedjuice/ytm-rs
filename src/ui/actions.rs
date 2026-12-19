@@ -624,7 +624,7 @@ impl App {
         match (&link, known) {
             (Link::Page(target), _) => return self.apply(Action::Open(target.clone())),
             (Link::Jam(code), _) => return jam::open_link(self, code.clone()),
-            (Link::Theme(id), _) => return self.install_theme(id.clone(), true),
+            (Link::Theme(id), _) => return self.ask_theme_link(id.clone()),
             (Link::Song { .. }, Some(t)) if queue => return self.apply(Action::Enqueue(t)),
             (Link::Song { list: None, .. }, Some(t)) => return self.play_from_link(&link, |app| app.play_linked(t)),
             (Link::Song { .. }, _) if queue => return self.backend.request(Req::Link { link, to: LinkUse::Queue }),
@@ -633,6 +633,12 @@ impl App {
                 if list.is_some() {
                     self.toast(crate::tr!("status-starting-playback"));
                 }
+                self.drop_pending_play();
+            }
+            (Link::SpotifyPlaylist(id), _) => return transfer::open_playlist(self, id),
+            // Reading the other service and searching takes a few seconds.
+            (Link::Elsewhere(item), _) => {
+                self.toast(if item.album() { crate::tr!("link-finding-album") } else { crate::tr!("link-finding-song") });
                 self.drop_pending_play();
             }
             (Link::Resolve(_) | Link::SongArtist { .. }, _) => {}
@@ -728,6 +734,14 @@ impl App {
         }
         palette::shortcut(self, ctx);
         let typing = ctx.egui_wants_keyboard_input();
+        // A link pasted outside a text box opens, as one pasted in the search box does with Enter.
+        if !typing
+            && !modal_open
+            && !backup_prompt_open
+            && let Some(link) = ctx.input(|i| crate::link::pasted(&i.events))
+        {
+            self.actions.push(Action::OpenLink(link, false));
+        }
         // In a text box, Ctrl+arrows move the cursor by words (and lines) instead; on a
         // focused button or slider they still skip and change the volume.
         let editing = ctx.text_edit_focused();
@@ -1008,9 +1022,13 @@ fn next_pin(current: &crate::destination::Destination, a: Option<super::Pin>, b:
 }
 
 /// Whether a link to it opens for others: an uploaded album's or artist's page opens
-/// only for the account that uploaded it.
+/// only for the account that uploaded it, and an artist's songs in a library only for its.
 pub(super) fn shareable(target: &Target) -> bool {
-    !matches!(target, Target::Album(id) | Target::Artist(id) if crate::ytm::uploaded(id))
+    match target {
+        Target::Album(id) | Target::Artist(id) => !crate::ytm::uploaded(id),
+        Target::Playlist(id) => !crate::ytm::library_artist(id),
+        Target::Song(_) => true,
+    }
 }
 
 fn share_url(target: &Target, plain: bool) -> String {
@@ -1399,7 +1417,9 @@ mod share_tests {
     fn uploaded_albums_and_artists_have_no_link_to_share() {
         assert!(!shareable(&Target::Artist("FEmusic_library_privately_owned_artist_detaila_po_CICr2crg7OWpchIIY29sZHBsYXk".into())));
         assert!(!shareable(&Target::Album("FEmusic_library_privately_owned_release_detailb_po_CICr2crg7OWpchIOZ2hvc3Qgc3Rvcmllcw".into())));
+        assert!(!shareable(&Target::Playlist("MPLAUC123".into())));
         assert!(shareable(&Target::Artist("UC123".into())));
+        assert!(shareable(&Target::Playlist("PL123".into())));
         assert!(shareable(&Target::Album("MPRE123".into())));
     }
 }

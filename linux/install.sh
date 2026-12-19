@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install ytm-rs for this user: the app in ~/.local/lib/ytm-rs, a `ytm-rs` command in
+# Install Aeri for this user: the app in ~/.local/lib/ytm-rs, a `ytm-rs` command in
 # ~/.local/bin, and a menu entry with its icon. Installed this way, the app updates
 # itself. Libraries it needs that are missing get installed with the system's package
 # manager (that step asks for your password).
@@ -29,7 +29,7 @@ if [ "$1" = "--uninstall" ]; then
     rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/ytm-rs.desktop"
     [ -L "$bin/ytm-rs" ] && rm -f "$bin/ytm-rs"
     refresh
-    echo "ytm-rs is uninstalled. Settings are still in $data/ytm-rs, and sign-ins in your keyring."
+    echo "Aeri is uninstalled. Settings are still in $data/ytm-rs, and sign-ins in your keyring."
     exit 0
 fi
 
@@ -39,7 +39,12 @@ if [ ! -f "$here/ytm-rs" ]; then
     arch=$(uname -m)
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    url=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" | grep -o "https://[^\"]*/ytm-rs-[0-9][^\"/]*-linux-$arch\.tar\.gz" | head -n 1)
+    release=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest") || true
+    # Releases from before the app was renamed only have it as ytm-rs.
+    for name in aeri ytm-rs; do
+        url=$(printf '%s\n' "$release" | grep -o "https://[^\"]*/$name-[0-9][^\"/]*-linux-$arch\.tar\.gz" | head -n 1)
+        [ -z "$url" ] || break
+    done
     [ -n "$url" ] || { echo "No Linux $arch download in the latest release."; exit 1; }
     echo "Downloading $(basename "$url")"
     curl -fL# "$url" | tar -xz -C "$tmp"
@@ -54,7 +59,7 @@ chmod 755 "$lib/ytm-rs.new"
 mv -f "$lib/ytm-rs.new" "$lib/ytm-rs"
 cp "$here/install.sh" "$lib/install.sh"
 chmod 755 "$lib/install.sh"
-echo "Installed by install.sh. This file lets ytm-rs update itself." > "$lib/install.txt"
+echo "Installed by install.sh. This file lets Aeri update itself." > "$lib/install.txt"
 ln -sf "$lib/ytm-rs" "$bin/ytm-rs"
 sed "s|^Exec=ytm-rs|Exec=$lib/ytm-rs|" "$here/ytm-rs.desktop" > "$desktop"
 cp "$here/ytm-rs.png" "$icon"
@@ -63,7 +68,7 @@ refresh
 # Libraries: WebKitGTK (sign-in, lyrics), GTK, the tray's appindicator, ALSA and
 # libxkbcommon-x11 (without it the window can't open on X11). GStreamer's good plugins:
 # WebKitGTK plays sound through them, and without them sign-in freezes at Google's
-# captcha (#625). And desktop-file-utils: browsers find the app for `ytm-rs://` links
+# captcha (#625). And desktop-file-utils: browsers find the app for `aeri://` links
 # in its MIME cache.
 missing=$(ldd "$lib/ytm-rs" 2>/dev/null | awk '/not found/ { print $1 }' | tr '\n' ' ')
 command -v update-desktop-database >/dev/null || missing="${missing}desktop-file-utils "
@@ -88,7 +93,7 @@ fi
 if [ -n "$missing" ]; then
     sudo=""
     [ "$(id -u)" = 0 ] || sudo=sudo
-    echo "ytm-rs needs these, which aren't installed: $missing"
+    echo "Aeri needs these, which aren't installed: $missing"
     installed=1
     if [ -e /run/ostree-booted ] && command -v rpm-ostree >/dev/null; then
         # Fedora Atomic (Silverblue, Kinoite, Bazzite...): dnf can't change the system,
@@ -118,11 +123,12 @@ if [ -n "$missing" ]; then
         installed=0
     fi
     if [ "$installed" = 0 ]; then
-        echo "Couldn't install them: install them with your package manager, then open ytm-rs."
+        echo "Couldn't install them: install them with your package manager, then open the app."
     fi
     # The MIME cache, now that update-desktop-database may be there.
     refresh
 fi
 
-echo "ytm-rs is installed. Open YT Music from your app menu, or run ytm-rs."
+# By the name its menu entry has: a release from before the rename has another.
+echo "Aeri is installed. Open $(sed -n 's/^Name=//p' "$desktop" | head -n 1) from your app menu, or run ytm-rs."
 echo "To uninstall: $lib/install.sh --uninstall"

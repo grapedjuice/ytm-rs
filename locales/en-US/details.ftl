@@ -12,6 +12,8 @@ login-youtube = Sign in to YouTube Music
 login-lyrics = Verifying lyrics access
 login-failed = Sign-in window failed: { $error }
 login-spotify-failed = Spotify sign-in window failed: { $error }
+# The sign-in window's Edit menu on macOS, which holds Cut, Copy, Paste and Select All.
+login-menu-edit = Edit
 backend-error = { $operation } failed: { $error }
 backend-unexpected-reply = YouTube didn't respond properly
 backend-offline = Can't reach YouTube Music. Downloaded songs still play, from Library › Downloads.
@@ -19,7 +21,11 @@ backend-offline-in-downloads = Can't reach YouTube Music. Downloaded songs still
 backend-offline-proxy = Can't reach YouTube Music through the proxy (Settings › Network › Proxy). Downloaded songs still play.
 backend-unreachable = can't reach YouTube Music
 backend-stream-refused = YouTube refused each stream it had for this song lately; try again later
+backend-tool-downloading = { $name } is still downloading; try again in a moment
+backend-tool-failed = couldn't download { $name }
 backend-proxy-region = YouTube Music isn't available where your proxy connects from. Try another proxy or server (Settings › Network)
+backend-region = YouTube Music isn't available in the country this connection comes from
+backend-bot-check = Google is asking this connection to prove it isn't a bot, so YouTube Music won't answer the app for now. Try again later or from another network
 backend-signed-out = YouTube Music signed this session out; sign in again
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music returned HTTP { $status }

@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    /// A left click on the icon: brings the window back, or plays/pauses if the setting says
+    /// A left click on the icon: shows or hides the window, or plays/pauses if the setting says
     /// so. A double-click is two of these (on Windows, its own event between them is ignored).
     Click,
     /// The menu's "Show"/"Hide" item: whichever it says.
@@ -87,7 +87,7 @@ impl Tray {
         }
     }
 
-    /// Say "Hide YT Music" while the window is on screen, else "Show YT Music".
+    /// Say "Hide Aeri" while the window is on screen, else "Show Aeri".
     pub fn set_shown(&mut self, shown: bool) {
         if shown == self.shown {
             return;
@@ -121,11 +121,11 @@ impl Drop for Tray {
     }
 }
 
-/// "YT Music", with the song under it. Windows cuts a tooltip off at 127 characters
+/// "Aeri", with the song under it. Windows cuts a tooltip off at 127 characters
 /// (UTF-16 ones), so a long one ends in "…" there instead.
 fn tooltip(song: Option<&str>) -> String {
-    let Some(song) = song else { return "YT Music".to_owned() };
-    cut(&format!("YT Music\n{song}"), 127, |g| g.encode_utf16().count())
+    let Some(song) = song else { return "Aeri".to_owned() };
+    cut(&format!("Aeri\n{song}"), 127, |g| g.encode_utf16().count())
 }
 
 /// The song line at the top of the menu. The menu is as wide as its widest item, so a
@@ -262,7 +262,7 @@ mod desktop {
         let (w, h) = png.dimensions();
         let icon = TrayIconBuilder::new()
             .with_icon(tray_icon::Icon::from_rgba(png.into_raw(), w, h)?)
-            .with_tooltip("YT Music")
+            .with_tooltip("Aeri")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
@@ -311,7 +311,7 @@ impl ksni::Tray for LinuxTray {
     }
 
     fn title(&self) -> String {
-        "YT Music".to_owned()
+        "Aeri".to_owned()
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
@@ -321,7 +321,7 @@ impl ksni::Tray for LinuxTray {
     fn tool_tip(&self) -> ksni::ToolTip {
         let description = tooltip(self.now.song.as_deref());
         ksni::ToolTip {
-            title: "YT Music".to_owned(),
+            title: "Aeri".to_owned(),
             description,
             ..Default::default()
         }
@@ -395,15 +395,15 @@ mod tests {
 
     #[test]
     fn tooltip_fits_windows() {
-        assert_eq!(tooltip(None), "YT Music");
-        assert_eq!(tooltip(Some("Song — Artist")), "YT Music\nSong — Artist");
-        // Just fits: left as it is.
-        let fits = "a".repeat(127 - 9);
-        assert_eq!(tooltip(Some(&fits)), format!("YT Music\n{fits}"));
-        assert_eq!(tooltip(Some(&"a".repeat(200))), format!("YT Music\n{}…", "a".repeat(117)));
+        assert_eq!(tooltip(None), "Aeri");
+        assert_eq!(tooltip(Some("Song — Artist")), "Aeri\nSong — Artist");
+        // Just fits under the name and its line break: left as it is.
+        let fits = "a".repeat(127 - 5);
+        assert_eq!(tooltip(Some(&fits)), format!("Aeri\n{fits}"));
+        assert_eq!(tooltip(Some(&"a".repeat(200))), format!("Aeri\n{}…", "a".repeat(121)));
         // Cut between characters, never inside one (an emoji is two UTF-16 ones).
         let emoji = tooltip(Some(&"😀".repeat(100)));
-        assert_eq!(emoji, format!("YT Music\n{}…", "😀".repeat(58)));
+        assert_eq!(emoji, format!("Aeri\n{}…", "😀".repeat(60)));
         assert!(emoji.encode_utf16().count() <= 127);
     }
 

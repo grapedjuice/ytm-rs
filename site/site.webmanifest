@@ -1,6 +1,6 @@
 {
-  "name": "ytm-rs",
-  "short_name": "ytm-rs",
+  "name": "Aeri",
+  "short_name": "Aeri",
   "description": "A fast, native YouTube Music desktop app written in Rust.",
   "start_url": "./",
   "display": "browser",

@@ -55,3 +55,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = 仍要加入
 dialog-skip-duplicates = 略過重複項目
+dialog-move-downloads-title = ytm-rs 現已更名為 Aeri
+dialog-move-downloads-body = 你下載的音樂在舊資料夾中。要移到新資料夾嗎？
+dialog-move-downloads-from = 舊資料夾
+dialog-move-downloads-to = 新資料夾
+dialog-move-downloads = 移到 Aeri
+dialog-move-downloads-keep = 保留舊資料夾
+dialog-move-downloads-moving = 正在移動你的音樂…

@@ -3,7 +3,7 @@
 jam-start = Jam başlat
 jam-end = Jam'i bitir
 jam-leave = Jam'den ayrıl
-jam-intro = Bir Jam başlatın, arkadaşlarınız çaldığınız şarkıyı aynı anda duysun. Herkes kendi ytm-rs uygulamasında dinler ve herkes şarkı ekleyebilir.
+jam-intro = Bir Jam başlatın, arkadaşlarınız çaldığınız şarkıyı aynı anda duysun. Herkes kendi Aeri uygulamasında dinler ve herkes şarkı ekleyebilir.
 jam-guest = Misafir
 jam-name = Adınız
 jam-name-desc = Jam'deki diğer kişilerin göreceği ad.

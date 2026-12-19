@@ -5,7 +5,7 @@
 //! where the song is, decodes it, and keeps a few frames ready. The UI takes whichever frame
 //! is due. Nothing runs unless the listener turned video on.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BinaryHeap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -518,6 +518,11 @@ impl Shared {
     }
 }
 
+/// Asks for the video's stream afresh, with a new URL, on the app's runtime. The URL is tied
+/// to the address that resolved it, so the client that did comes along (a proxy may have
+/// switched exits since the video started).
+pub type Refresh = Box<dyn Fn() -> tokio::task::JoinHandle<anyhow::Result<(reqwest::Client, VideoStream)>> + Send>;
+
 /// A video being decoded along with the audio. Stops when dropped.
 pub struct Player {
     shared: Arc<Shared>,
@@ -526,14 +531,17 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn start(stream: VideoStream, http: reqwest::Client, status: Arc<AudioStatus>) -> Self {
+    pub fn start(stream: VideoStream, http: reqwest::Client, status: Arc<AudioStatus>, refresh: Refresh) -> Self {
         let height = stream.height;
         let shared = Arc::new(Shared::default());
         let (s, clock) = (shared.clone(), status.clone());
         std::thread::Builder::new()
             .name("video".into())
             .spawn(move || {
-                if let Err(e) = run(&stream, &http, &clock, &s) {
+                // Stopped while asking for a fresh URL isn't a failure.
+                if let Err(e) = run(&stream, &http, &clock, &s, &refresh)
+                    && !s.stop.load(Ordering::Relaxed)
+                {
                     log::warn!("video: {e:#}");
                     s.failed.store(true, Ordering::Relaxed);
                 }
@@ -615,11 +623,13 @@ fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorI
     egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
 }
 
-fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, shared: &Shared) -> anyhow::Result<()> {
+fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     // One for all of the video's requests: once on the second host, each goes there.
     let url = RefCell::new(stream.url.clone());
-    let download = |from: u64, to: u64| Download { rt: &rt, http, url: &url, from, to, resp: None, tries: 0 };
+    let http = RefCell::new(http.clone());
+    let renewal = Renewal { stream, refresh, shared, count: Cell::new(0) };
+    let download = |from: u64, to: u64| Download { rt: &rt, http: &http, url: &url, renewal: &renewal, from, to, resp: None, tries: 0 };
     // The header and the index after it, in one request.
     let start = download(0, stream.index.1).all()?;
     let head = start.get(..=stream.init_end as usize).ok_or_else(|| anyhow::anyhow!("short header"))?;
@@ -744,13 +754,72 @@ fn disposable(sample: &[u8], nal_len: usize) -> bool {
     slices > 0
 }
 
+/// Fresh URLs for a video whose URL is refused partway, as the audio gets them.
+struct Renewal<'a> {
+    stream: &'a VideoStream,
+    refresh: &'a Refresh,
+    shared: &'a Shared,
+    /// Fresh URLs since any bytes came: past `MAX_REFRESHES` another won't help either.
+    count: Cell<u32>,
+}
+
+impl Renewal<'_> {
+    /// A fresh URL of the very same file, and the client to fetch it with; `None` when there's none to be had, or once stopped.
+    fn renew(&self, rt: &tokio::runtime::Runtime) -> Option<(reqwest::Client, String)> {
+        if self.count.get() >= crate::stream::MAX_REFRESHES {
+            log::warn!("video URL still refused after {} refreshes", self.count.get());
+            return None;
+        }
+        let stopped = || self.shared.stop.load(Ordering::Relaxed);
+        if stopped() {
+            return None;
+        }
+        self.count.set(self.count.get() + 1);
+        let mut task = (self.refresh)();
+        let fresh = rt.block_on(async {
+            loop {
+                if let Ok(done) = tokio::time::timeout(LOOK_EVERY, &mut task).await {
+                    return Some(done.unwrap_or_else(|e| Err(e.into())));
+                }
+                if stopped() {
+                    task.abort();
+                    return None;
+                }
+            }
+        })?;
+        match fresh {
+            // What's fetched so far, and the index, are the first one's.
+            Ok((_, fresh)) if !same_file(self.stream, &fresh) => {
+                log::warn!("video URL refresh: it's another file now");
+                None
+            }
+            Ok((http, fresh)) => {
+                log::info!("video URL refreshed after 403");
+                Some((http, fresh.url))
+            }
+            Err(e) => {
+                log::warn!("video URL refresh failed: {e:#}");
+                None
+            }
+        }
+    }
+}
+
+/// Whether two streams are the same bytes. One of unknown size can't be told.
+fn same_file(a: &VideoStream, b: &VideoStream) -> bool {
+    let file = |s: &VideoStream| (s.itag, s.size, s.init_end, s.index);
+    a.size.is_some() && file(a) == file(b)
+}
+
 /// A range of the video, read as it arrives. One that breaks off goes on from where it got
 /// to, three times. A host that can't be reached or answers nothing passes it to the
-/// second host the URL names, as the audio does (#372).
+/// second host the URL names, as the audio does (#372). A URL that's refused is replaced
+/// with a fresh one (#935).
 struct Download<'a> {
     rt: &'a tokio::runtime::Runtime,
-    http: &'a reqwest::Client,
+    http: &'a RefCell<reqwest::Client>,
     url: &'a RefCell<String>,
+    renewal: &'a Renewal<'a>,
     from: u64,
     to: u64,
     resp: Option<reqwest::Response>,
@@ -768,12 +837,16 @@ impl Download<'_> {
             let got = self.rt.block_on(async {
                 if self.resp.is_none() {
                     let url = format!("{}&range={at}-{}", self.url.borrow(), self.to);
-                    self.resp = Some(self.http.get(&url).header("User-Agent", crate::innertube::UA).timeout(Duration::from_secs(30)).send().await?.error_for_status()?);
+                    let request = self.http.borrow().get(&url);
+                    self.resp = Some(request.header("User-Agent", crate::innertube::UA).timeout(Duration::from_secs(30)).send().await?.error_for_status()?);
                 }
-                anyhow::Ok(self.resp.as_mut().expect("just set").chunk().await?)
+                self.resp.as_mut().expect("just set").chunk().await
             });
+            // Errors leave the URL out: it carries the client's IP address and signatures (logs).
+            let got = got.map_err(|e: reqwest::Error| anyhow::Error::from(e.without_url()));
             match got {
                 Ok(Some(chunk)) => {
+                    self.renewal.count.set(0);
                     buf.extend_from_slice(&chunk);
                     return Ok(true);
                 }
@@ -786,6 +859,12 @@ impl Download<'_> {
                     if let Some(next) = next {
                         log::warn!("video host unreachable or not answering, trying the other one YouTube named");
                         *self.url.borrow_mut() = next;
+                        continue;
+                    }
+                    if crate::stream::is_forbidden(&e) {
+                        let Some((http, fresh)) = self.renewal.renew(self.rt) else { return Err(e) };
+                        *self.http.borrow_mut() = http;
+                        *self.url.borrow_mut() = fresh;
                         continue;
                     }
                     self.tries += 1;
@@ -1075,11 +1154,167 @@ mod tests {
             .resolve("rr2---sn-second.googlevideo.com", "127.0.0.1:0".parse().unwrap())
             .build()
             .unwrap();
+        let http = RefCell::new(http);
         let url = RefCell::new(format!("http://rr4---sn-first.googlevideo.com:{port}/videoplayback?mn=sn-first,sn-second&fvip=2"));
-        let download = || Download { rt: &rt, http: &http, url: &url, from: 0, to: 2, resp: None, tries: 0 };
+        let refresh: Refresh = Box::new(|| unreachable!("nothing was refused"));
+        let renewal = Renewal { stream: &file_at(String::new(), 3), refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
+        let download = || Download { rt: &rt, http: &http, url: &url, renewal: &renewal, from: 0, to: 2, resp: None, tries: 0 };
         assert_eq!(download().all().unwrap(), b"abc");
         assert!(url.borrow().contains("//rr2---sn-second.googlevideo.com:"));
         assert_eq!(download().all().unwrap(), b"abc");
+    }
+
+    fn file_at(url: String, size: u64) -> VideoStream {
+        VideoStream { url, itag: 136, size: Some(size), width: 1280, height: 720, init_end: 99, index: (100, 199) }
+    }
+
+    /// Downloads a file of 1000 bytes whose `n`th URL (0: the first) is refused from byte
+    /// `serves(n)` on, with `change` made to each fresh stream. Fresh ones are refused
+    /// altogether to any client but the one that came with them. What came of it, and how
+    /// many fresh URLs were asked for.
+    fn download_refused(serves: fn(usize) -> usize, change: fn(&mut VideoStream)) -> (anyhow::Result<Vec<u8>>, usize) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let Ok(mut socket) = socket else { return };
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut chunk = [0; 1024];
+                    match socket.read(&mut chunk) {
+                        Ok(n) if n > 0 => request.extend_from_slice(&chunk[..n]),
+                        _ => break,
+                    }
+                }
+                let request = String::from_utf8_lossy(&request);
+                let line = request.lines().next().unwrap_or_default().to_owned();
+                let number = |after: &str| line.split_once(after).unwrap().1.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<usize>().unwrap();
+                let (from, until) = (number("range="), serves(number("/file")).min(number("-") + 1));
+                let own = number("/file") == 0 || request.contains(&format!("x-resolved: {}\r\n", number("/file")));
+                let (status, body) = if own && from < until { ("200 OK", test_file()[from..until].to_vec()) } else { ("403 Forbidden", Vec::new()) };
+                let _ = socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                let _ = socket.write_all(&body);
+            }
+        });
+        // As the app's: another runtime than the one the download waits on.
+        let app = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let refresh: Refresh = Box::new({
+            let (base, asked, app) = (base.clone(), asked.clone(), app.handle().clone());
+            move || {
+                let n = asked.fetch_add(1, Ordering::Relaxed) + 1;
+                let mut fresh = file_at(format!("{base}/file{n}?ip=192.0.2.1"), 1000);
+                change(&mut fresh);
+                let headers = reqwest::header::HeaderMap::from_iter([(reqwest::header::HeaderName::from_static("x-resolved"), n.into())]);
+                let http = reqwest::Client::builder().no_proxy().default_headers(headers).build().unwrap();
+                app.spawn(async move { Ok((http, fresh)) })
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let http = RefCell::new(reqwest::Client::builder().no_proxy().build().unwrap());
+        let stream = file_at(format!("{base}/file0?ip=192.0.2.1"), 1000);
+        let url = RefCell::new(stream.url.clone());
+        let renewal = Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
+        // In two requests, as a video's fragments are: the second goes on with what the first got.
+        let part = |from, to| Download { rt: &rt, http: &http, url: &url, renewal: &renewal, from, to, resp: None, tries: 0 }.all();
+        let got = part(0, 499).and_then(|start| Ok([start, part(500, 999)?].concat()));
+        (got, asked.load(Ordering::Relaxed))
+    }
+
+    fn test_file() -> Vec<u8> {
+        (0..1000).map(|i| (i % 251) as u8).collect()
+    }
+
+    /// Neither the URL nor the address in it.
+    fn assert_no_url(e: &anyhow::Error) {
+        for text in [format!("{e:#}"), format!("{e:?}")] {
+            assert!(!text.contains("http://") && !text.contains("192.0.2.1") && !text.contains("/file"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_url_refused_partway_goes_on_from_a_fresh_one() {
+        let (got, asked) = download_refused(|n| [400, 1000][n], |_| {});
+        assert!(got.unwrap() == test_file(), "it has other bytes than the file's");
+        assert_eq!(asked, 1);
+        // Refused from the first byte, as the header would be.
+        let (got, asked) = download_refused(|n| [0, 1000][n], |_| {});
+        assert!(got.unwrap() == test_file(), "it has other bytes than the file's");
+        assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn a_video_refused_on_every_fresh_url_stops() {
+        let (got, asked) = download_refused(|_| 400, |_| {});
+        let e = got.unwrap_err();
+        assert!(crate::stream::is_forbidden(&e), "{e:#}");
+        assert_no_url(&e);
+        assert_eq!(asked, crate::stream::MAX_REFRESHES as usize);
+    }
+
+    #[test]
+    fn bytes_from_a_fresh_url_make_room_for_more_of_them() {
+        // Every other URL gets 200 bytes further, so each time it takes as many as are allowed.
+        let (got, asked) = download_refused(|n| (n / 2 + 1) * 200, |_| {});
+        assert!(got.unwrap() == test_file(), "it has other bytes than the file's");
+        assert_eq!(asked, 8);
+    }
+
+    #[test]
+    fn a_fresh_url_of_another_file_is_turned_down() {
+        let changes: [fn(&mut VideoStream); 5] = [|s| s.itag = 298, |s| s.size = Some(1001), |s| s.size = None, |s| s.init_end = 98, |s| s.index = (100, 200)];
+        for change in changes {
+            let (got, asked) = download_refused(|n| [400, 1000][n], change);
+            assert!(crate::stream::is_forbidden(&got.unwrap_err()));
+            assert_eq!(asked, 1);
+        }
+    }
+
+    #[test]
+    fn an_unreachable_video_hosts_error_has_no_url() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let http = RefCell::new(reqwest::Client::builder().no_proxy().build().unwrap());
+        // Nothing listens there once it's let go.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let url = RefCell::new(format!("http://{closed}/file0?ip=192.0.2.1"));
+        let refresh: Refresh = Box::new(|| unreachable!("nothing was refused"));
+        let renewal = Renewal { stream: &file_at(String::new(), 3), refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
+        let e = Download { rt: &rt, http: &http, url: &url, renewal: &renewal, from: 0, to: 2, resp: None, tries: 0 }.all().unwrap_err();
+        assert_no_url(&e);
+    }
+
+    #[test]
+    fn stopping_ends_the_wait_for_a_fresh_url() {
+        let app = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let shared = Arc::new(Shared::default());
+        // A player that never answers. What it holds goes when it's called off.
+        let held = Arc::new(());
+        let waiting = std::thread::spawn({
+            let (shared, held, app) = (shared.clone(), held.clone(), app.handle().clone());
+            move || {
+                let refresh: Refresh = Box::new(move || {
+                    let held = held.clone();
+                    tx.send(()).unwrap();
+                    app.spawn(async move {
+                        let _held = held;
+                        std::future::pending().await
+                    })
+                });
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                Renewal { stream: &file_at(String::new(), 3), refresh: &refresh, shared: &shared, count: Cell::new(0) }.renew(&rt)
+            }
+        });
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let since = std::time::Instant::now();
+        shared.stop();
+        assert!(waiting.join().unwrap().is_none());
+        assert!(since.elapsed() < Duration::from_secs(5), "{:?}", since.elapsed());
+        while Arc::strong_count(&held) > 1 {
+            assert!(since.elapsed() < Duration::from_secs(5), "the request goes on");
+            std::thread::yield_now();
+        }
     }
 
     fn track() -> Track {

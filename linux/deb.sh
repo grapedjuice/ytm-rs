@@ -16,7 +16,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # A nightly is named after the version it leads up to (0.4.1-nightly.20261126): `~` puts
 # it before that version and after the one before, as in the app's own updater. The
-# file keeps the name copies before 0.4.1 look for, with `+` (0.4.1+nightly.20261126):
+# file keeps the version as copies before 0.4.1 look for it, with `+` (0.4.1+nightly.20261126):
 # dpkg and apt go by the Version inside.
 debver=$(echo "$version" | sed 's/-nightly\./~nightly./')
 filever=$(echo "$version" | sed 's/-nightly\./+nightly./')
@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 
 install -Dm755 "$bin" "$pkg/usr/lib/ytm-rs/ytm-rs"
-echo "Installed from the .deb. This file has ytm-rs tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/deb.txt"
+echo "Installed from the .deb. This file has Aeri tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/deb.txt"
 mkdir -p "$pkg/usr/bin"
 ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"
 install -Dm644 "$root/linux/ytm-rs.desktop" "$pkg/usr/share/applications/ytm-rs.desktop"
@@ -50,7 +50,7 @@ chmod 644 "$pkg/usr/lib/ytm-rs/deb.txt"
 # appindicator is loaded at run time, so it's added by hand. So are the window's
 # libraries: GTK and WebKitGTK bring Wayland's, EGL and most of X11's, but not
 # libxkbcommon-x11, without which the app can't open on X11. desktop-file-utils
-# builds the MIME cache that `ytm-rs://` links are found through. WebKitGTK plays
+# builds the MIME cache that `aeri://` links are found through. WebKitGTK plays
 # sound through GStreamer's good plugins, without which sign-in freezes at Google's
 # captcha (#625); libwebkit2gtk-4.1-0 depends on them today, and so does the app.
 # Recognize song records with pulseaudio-utils' parec (no library linked: it's only
@@ -73,11 +73,11 @@ Recommends: pulseaudio-utils
 Section: sound
 Priority: optional
 Homepage: https://github.com/grapedjuice/ytm-rs
-Description: Native YouTube Music client
- A fast, native YouTube Music client.
+Description: Aeri, a native YouTube Music client
+ A fast, native YouTube Music client. It used to be called ytm-rs.
 EOF
 
 mkdir -p "$out"
-deb="$out/ytm-rs_${filever}_$arch.deb"
+deb="$out/aeri_${filever}_$arch.deb"
 dpkg-deb --build --root-owner-group "$pkg" "$deb"
 echo "Built $deb"

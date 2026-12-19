@@ -46,3 +46,6 @@ discord-view-album = 앨범 보기
 status-kept-downloaded = 다운로드 유지: 이 재생목록에 추가되는 곡도 다운로드됩니다
 status-not-kept-downloaded = 더 이상 다운로드를 유지하지 않습니다. 이미 받은 곡은 남습니다
 status-resumed-at = 멈춘 곳, { $time }부터 이어서
+status-downloads-moved = 이제 음악이 Aeri 폴더에 있습니다
+status-downloads-moved-but = 파일 { $count }개를 옮기지 못해 아직 이전 폴더에 있습니다
+status-downloads-not-moved = 음악을 옮기지 못했습니다. 아직 이전 폴더에 있습니다.

@@ -433,9 +433,6 @@ settings-autostart-tray = في شريط النظام
 settings-autostart-failed = تعذّر تغيير ما يبدأ مع جهازك: { $error }
 settings-tray-click-plays = النقر على أيقونة شريط النظام للتشغيل أو الإيقاف المؤقت
 settings-tray-click-plays-desc = النقر على الأيقونة يشغّل أو يوقف مؤقتاً بعد لحظة بدلاً من إظهار النافذة. النقر المزدوج يُظهرها، وكذلك النقر عندما لا يوجد شيء قيد التشغيل.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = تحتاج أيقونة شريط النظام إلى GTK، الذي تعذّر تشغيله ({ $error }).
-settings-tray-no-appindicator = تحتاج أيقونة شريط النظام إلى مكتبة AppIndicator غير المثبّتة: libayatana-appindicator3-1 على Debian وUbuntu، وlibayatana-appindicator-gtk3 على Fedora (على Bazzite وSilverblue والأنظمة الذرية الأخرى: rpm-ostree install libayatana-appindicator-gtk3 ثم أعد تشغيل الجهاز)، وlibayatana-appindicator على Arch.
 settings-song-notifications-desc = عند بدء أغنية جديدة أثناء تصغير النافذة, وجودها في شريط النظام أو خلف نوافذ أخرى، يتم عرض عنوانها والفنان والغلاف في إشعار.
 settings-song-notifications-unavailable = يتطلب التطبيق المثبّت: يعرض Windows الإشعارات فقط من التطبيقات الموجودة في قائمة ابدأ.
 settings-song-notifications = إشعارات الأغاني

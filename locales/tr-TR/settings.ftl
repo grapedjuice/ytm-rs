@@ -409,9 +409,6 @@ settings-autostart-tray = Tepside
 settings-autostart-failed = Bilgisayarla birlikte başlayanlar değiştirilemedi: { $error }
 settings-tray-click-plays = Oynatmak veya duraklatmak için tepsi simgesine tıklayın
 settings-tray-click-plays-desc = Simgeye tıklamak pencereyi öne getirmek yerine kısa bir an sonra oynatır veya duraklatır. Çift tıklama pencereyi öne getirir; çalacak bir şey yokken tıklamak da öyle.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Tepsi simgesi GTK gerektirir, ancak başlatılamadı ({ $error }).
-settings-tray-no-appindicator = Tepsi simgesi yüklü olmayan AppIndicator kitaplığını gerektirir: Debian ve Ubuntu’da libayatana-appindicator3-1, Fedora’da libayatana-appindicator-gtk3 (Bazzite, Silverblue ve diğer atomik sistemlerde: rpm-ostree install libayatana-appindicator-gtk3, ardından bilgisayarı yeniden başlatın), Arch’ta libayatana-appindicator.
 settings-song-notifications-desc = Pencere simge durumuna küçültülmüş haldeyken, tepside veya diğer pencerelerin arkasında yeni bir şarkı başladığında, bir bildirimde şarkının başlığını, sanatçısını ve kapağını gösterin.
 settings-song-notifications-unavailable = Yüklü uygulamaya ihtiyaç var: Windows yalnızca Başlat menüsündeki uygulamalardan gelen bildirimleri gösterir.
 settings-song-notifications = Şarkı bildirimleri

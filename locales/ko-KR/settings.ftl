@@ -409,9 +409,6 @@ settings-autostart-tray = 트레이에서 열기
 settings-autostart-failed = 자동 시작 설정을 변경할 수 없습니다: { $error }
 settings-tray-click-plays = 트레이 아이콘을 클릭하여 재생 또는 일시정지
 settings-tray-click-plays-desc = 아이콘을 클릭하면 창을 띄우는 대신 잠시 후 재생하거나 일시정지합니다. 더블클릭하거나 재생할 곡이 없을 때 클릭하면 창이 나타납니다.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = 트레이 아이콘에는 GTK가 필요하지만 시작하지 못했습니다({ $error }).
-settings-tray-no-appindicator = 트레이 아이콘에는 AppIndicator 라이브러리가 필요하지만 설치되어 있지 않습니다: Debian/Ubuntu에서는 libayatana-appindicator3-1, Fedora에서는 libayatana-appindicator-gtk3(Bazzite, Silverblue 등 아토믹 시스템: rpm-ostree install libayatana-appindicator-gtk3 실행 후 재시작), Arch에서는 libayatana-appindicator.
 settings-song-notifications-desc = 창이 최소화된 상태에서 새 노래가 시작되면 트레이나 다른 창 뒤에 제목, 아티스트, 커버가 알림으로 표시됩니다.
 settings-song-notifications-unavailable = 설치된 앱 필요: Windows는 시작 메뉴의 앱 알림만 표시합니다.
 settings-song-notifications = 노래 알림

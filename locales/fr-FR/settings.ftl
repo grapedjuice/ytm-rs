@@ -409,9 +409,6 @@ settings-autostart-tray = Dans la zone de notification
 settings-autostart-failed = Impossible de modifier le démarrage automatique : { $error }
 settings-tray-click-plays = Cliquer sur l’icône de la zone de notification pour lire ou mettre en pause
 settings-tray-click-plays-desc = Un clic sur l’icône lance la lecture ou met en pause un instant plus tard, au lieu de ramener la fenêtre. Un double-clic la ramène, tout comme un clic lorsqu’il n’y a rien à lire.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = L’icône de la zone de notification nécessite GTK, qui n’a pas pu démarrer ({ $error }).
-settings-tray-no-appindicator = L’icône de la zone de notification nécessite la bibliothèque AppIndicator, qui n’est pas installée : libayatana-appindicator3-1 sur Debian et Ubuntu, libayatana-appindicator-gtk3 sur Fedora (sur Bazzite, Silverblue et autres systèmes atomiques : rpm-ostree install libayatana-appindicator-gtk3, puis redémarrez l’ordinateur), libayatana-appindicator sur Arch.
 settings-song-notifications-desc = Affiche le titre, l’artiste et la pochette du nouveau morceau si la fenêtre est réduite, dans la zone de notification ou derrière d’autres fenêtres.
 settings-song-notifications-unavailable = Nécessite l’application installée. Windows affiche uniquement les notifications des applications du menu Démarrer.
 settings-song-notifications = Notifications de titre

@@ -4439,7 +4439,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
-        // Linux tray icons only open their menu on click.
+        // On some Linux desktops a click on the icon opens its menu.
         let how = if cfg!(target_os = "linux") {
             tr!("settings-close-to-tray-desc-linux")
         } else {
@@ -4448,12 +4448,13 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-close-to-tray"), Some(how), |ui| {
             toggle(ui, &mut app.close_to_tray, tr!("settings-close-to-tray"));
         });
-        if let Some(e) = &app.tray_error {
+        // On, with nowhere to put the icon (Linux): the same reason, while that lasts.
+        let no_tray = app.tray.is_some() && !app.tray_visible();
+        if let Some(e) = app.tray_error.as_deref().or(no_tray.then(|| tr!("settings-tray-no-host"))) {
             ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
             ui.add_space(8.0);
         }
-        // Linux tray icons can't tell a click from a menu request.
-        if app.close_to_tray && !cfg!(target_os = "linux") {
+        if app.close_to_tray {
             divider(ui);
             setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
                 toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));

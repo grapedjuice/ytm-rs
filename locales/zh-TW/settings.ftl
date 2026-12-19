@@ -409,9 +409,6 @@ settings-autostart-tray = 收到系統匣
 settings-autostart-failed = 改不了開機啟動：{ $error }
 settings-tray-click-plays = 按系統匣圖示就播/暫停
 settings-tray-click-plays-desc = 按一下圖示，過一下就播或暫停，而不是叫回視窗。按兩下叫回來；沒東西可播時按一下也是叫回來。
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = 系統匣圖示要 GTK 才跑得動，但 GTK 起不來（{ $error }）。
-settings-tray-no-appindicator = 系統匣圖示要 AppIndicator 套件，沒裝：Debian 和 Ubuntu 裝 libayatana-appindicator3-1，Fedora 裝 libayatana-appindicator-gtk3（Bazzite、Silverblue 等原子系統：rpm-ostree install libayatana-appindicator-gtk3 再重開機），Arch 裝 libayatana-appindicator。
 settings-song-notifications-desc = 視窗最小化、收到系統匣或被別的視窗蓋住時換了新歌，用通知顯示歌名、藝人和封面。
 settings-song-notifications-unavailable = 需要安裝版才有：Windows 只會顯示開始功能表裡有的應用程式的通知。
 settings-song-notifications = 歌曲通知

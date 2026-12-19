@@ -411,9 +411,6 @@ settings-autostart-tray = Nella barra di sistema
 settings-autostart-failed = Impossibile modificare l’avvio automatico: { $error }
 settings-tray-click-plays = Fai clic sull’icona nella barra di sistema per riprodurre o mettere in pausa
 settings-tray-click-plays-desc = Un clic sull’icona riproduce o mette in pausa un attimo dopo, invece di riportare in primo piano la finestra. Un doppio clic la riporta in primo piano, così come un clic quando non c’è nulla da riprodurre.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = L’icona nella barra di sistema richiede GTK, che non è riuscito ad avviarsi ({ $error }).
-settings-tray-no-appindicator = L’icona nella barra di sistema richiede la libreria AppIndicator, che non è installata: libayatana-appindicator3-1 su Debian e Ubuntu, libayatana-appindicator-gtk3 su Fedora (su Bazzite, Silverblue e altri sistemi atomici: rpm-ostree install libayatana-appindicator-gtk3, poi riavvia il computer), libayatana-appindicator su Arch.
 settings-song-notifications-desc = Mostra una notifica con titolo, artista e copertina del nuovo brano se la finestra è ridotta, nell’area di notifica o dietro altre finestre.
 settings-song-notifications-unavailable = Richiede l’app installata. Windows mostra solo le notifiche delle app presenti nel menu Start.
 settings-song-notifications = Notifiche dei brani

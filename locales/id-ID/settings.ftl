@@ -409,9 +409,6 @@ settings-autostart-tray = Di baki
 settings-autostart-failed = Tidak dapat mengubah aplikasi yang berjalan bersama komputer: { $error }
 settings-tray-click-plays = Klik ikon tray untuk memutar atau menjeda
 settings-tray-click-plays-desc = Klik pada ikon akan memutar atau menjeda sesaat kemudian, alih-alih menampilkan jendela. Klik dua kali akan menampilkan jendela kembali, begitu pula klik saat tidak ada yang bisa diputar.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Ikon tray memerlukan GTK, yang tidak dapat dimulai ({ $error }).
-settings-tray-no-appindicator = Ikon tray memerlukan pustaka AppIndicator yang belum terpasang: libayatana-appindicator3-1 di Debian dan Ubuntu, libayatana-appindicator-gtk3 di Fedora (pada Bazzite, Silverblue, dan sistem atomik lainnya: rpm-ostree install libayatana-appindicator-gtk3, lalu mulai ulang komputer), libayatana-appindicator di Arch.
 settings-song-notifications-desc = Saat lagu baru mulai diputar ketika jendela diminimalkan, berada di tray, atau tertutup jendela lain, tampilkan judul, artis, dan sampulnya melalui notifikasi.
 settings-song-notifications-unavailable = Memerlukan aplikasi yang sudah terpasang: Windows hanya menampilkan notifikasi dari aplikasi di menu Start.
 settings-song-notifications = Notifikasi lagu

@@ -409,9 +409,6 @@ settings-autostart-tray = Na bandeja
 settings-autostart-failed = Não foi possível alterar o que inicia com o computador: { $error }
 settings-tray-click-plays = Clicar no ícone da bandeja para reproduzir ou pausar
 settings-tray-click-plays-desc = Um clique no ícone reproduz ou pausa, um instante depois, em vez de trazer a janela de volta. Um clique duplo traz a janela de volta, assim como um clique quando não há nada para reproduzir.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = O ícone da bandeja precisa do GTK, que não pôde iniciar ({ $error }).
-settings-tray-no-appindicator = O ícone da bandeja precisa da biblioteca AppIndicator, que não está instalada: libayatana-appindicator3-1 no Debian e Ubuntu, libayatana-appindicator-gtk3 no Fedora (no Bazzite, Silverblue e outros sistemas atômicos: rpm-ostree install libayatana-appindicator-gtk3 e reinicie o computador), libayatana-appindicator no Arch.
 settings-song-notifications-desc = Quando uma nova música começa com a janela minimizada, na bandeja ou atrás de outras, mostra título, artista e capa em uma notificação.
 settings-song-notifications-unavailable = Precisa do app instalado: o Windows só mostra notificações de apps no menu Iniciar.
 settings-song-notifications = Notificações de música

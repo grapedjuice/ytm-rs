@@ -1624,7 +1624,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
+        // Let the shadow fade into the central panel's left margin instead of clipping at the cover edge.
+        let clip = ui.clip_rect();
+        ui.set_clip_rect(clip.with_min_x(clip.min.x - f32::from(super::PAGE_LEFT_MARGIN)));
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
+        ui.set_clip_rect(clip);
         paint_cover(ui, img, &c.thumbs, theme::card_radius() + 2.0, 1.0);
         widgets::download_veil(ui, img, theme::card_radius() + 2.0, id);
         // Over the download's veil, so the pencil isn't split by it.

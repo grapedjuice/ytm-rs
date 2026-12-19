@@ -12,6 +12,7 @@ mod bar_swipe;
 mod collections;
 mod colorpick;
 mod comments;
+mod cover_fade;
 mod related;
 mod suggested;
 mod theme_store;
@@ -903,7 +904,14 @@ pub struct App {
     art_uncovered: bool,
     art_changed: f64,
     art_brightness: f32,
+    /// The art the background is fading out from (see `art_blend_at`): each cover is
+    /// dimmed for its own brightness until the fade is over.
+    art_prev: FadingArt,
     accent: Color32,
+    /// The cover accent being faded out from, as `accent` comes in with the background.
+    accent_from: Color32,
+    /// `art_blend_at` for this frame.
+    art_blend: f32,
     /// Selected theme (see `preset.rs`).
     theme_id: String,
     /// Preset whose chrome (glass, corner radius) is installed in the egui style.
@@ -1652,7 +1660,10 @@ impl App {
             art_uncovered: false,
             art_changed: -10.0,
             art_brightness: 0.0,
+            art_prev: FadingArt::default(),
             accent: theme::RED,
+            accent_from: theme::RED,
+            art_blend: 1.0,
             // Dev hook: YTM_THEME=<preset id> tries a theme without saving it.
             theme_id: saved_theme(std::env::var("YTM_THEME").ok(), &get),
             chrome_applied: None,
@@ -2210,10 +2221,15 @@ impl App {
     fn base_accent(&self) -> Color32 {
         match self.accent_source {
             AccentSource::Custom(c) => c,
-            AccentSource::System => theme::system_accent().unwrap_or_else(|| self.look().accent(self.accent)),
-            AccentSource::File => (self.file_theme().accent).or_else(|| theme::file_accent(&self.accent_file())).unwrap_or_else(|| self.look().accent(self.accent)),
-            AccentSource::Theme => self.look().accent(self.accent),
+            AccentSource::System => theme::system_accent().unwrap_or_else(|| self.look().accent(self.cover_accent())),
+            AccentSource::File => (self.file_theme().accent).or_else(|| theme::file_accent(&self.accent_file())).unwrap_or_else(|| self.look().accent(self.cover_accent())),
+            AccentSource::Theme => self.look().accent(self.cover_accent()),
         }
+    }
+
+    /// The cover's accent, fading from the last cover's with the background.
+    fn cover_accent(&self) -> Color32 {
+        theme::lerp_color(self.accent_from, self.accent, self.art_blend)
     }
 
     fn accent_color(&self) -> Color32 {
@@ -2270,12 +2286,23 @@ impl App {
     /// The accent and background to [`Self::cover_colours`], crossfading there.
     fn show_cover_colours(&mut self, now: f64) {
         let Some(art) = self.cover_colours().cloned() else { return };
+        // From what shows now: a fade still under way hands over from its middle.
+        let blend = self.art_blend_at(now);
+        self.accent_from = theme::lerp_color(self.accent_from, self.accent, blend);
         self.accent = art.accent;
+        self.art_prev.hand_over(self.art_brightness, blend);
         self.art_brightness = art.brightness;
         if let Some(bg) = &self.bg {
-            bg.set_art(art);
+            bg.set_art(art, blend);
         }
         self.art_changed = now;
+        self.art_blend = 0.0;
+    }
+
+    /// How far the background is through its crossfade to the latest art, 0..1 eased.
+    fn art_blend_at(&self, now: f64) -> f32 {
+        let b = &self.look().background;
+        theme::ease_in_out(((now - self.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32)
     }
 
     /// The animated cover stops (Now playing closed, the window hidden): the colours go
@@ -2798,6 +2825,11 @@ impl eframe::App for App {
         let screen = ctx.content_rect();
 
         self.sync_look();
+        self.art_blend = self.art_blend_at(now);
+        if self.art_blend < 1.0 {
+            // The crossfade to new art (and its accent) finishes even while paused.
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
         let look = self.look();
         // A spring's overshoot isn't for this: it would say "covered" before it is.
         let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
@@ -3010,7 +3042,7 @@ impl eframe::App for App {
                         let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
                         let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
                         let b = &look.background;
-                        bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
+                        bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: self.art_blend, intensity: 0.0, saturation: b.saturation, dim: a, dim_prev: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
                         shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                     }
                     shell::sidebar(self, ui)
@@ -3737,6 +3769,99 @@ fn keep_maximized_on(storage: &mut dyn eframe::Storage, area: egui::Rect) {
 fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
     // A little slack for the invisible resize borders Windows adds around the frame.
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
+}
+
+/// The art the background fades out from, as the covers in it: one, or after skips in the
+/// middle of fades, a mix of several, each with its share and brightness. The background
+/// hands its pictures over the same way ([`crate::shader::Background::set_art`]).
+#[derive(Clone, Debug, Default)]
+struct FadingArt {
+    parts: Vec<(f32, f32)>,
+}
+
+impl FadingArt {
+    /// Covers mixed in at most: beyond, the two with the least share (long faded,
+    /// nearly) become one.
+    const MAX_PARTS: usize = 6;
+
+    /// New art comes in with the fade from this to `cur` (its brightness) at `blend`: what
+    /// fades out now is what shows, their mix.
+    fn hand_over(&mut self, cur: f32, blend: f32) {
+        let t = blend.clamp(0.0, 1.0);
+        for part in &mut self.parts {
+            part.0 *= 1.0 - t;
+        }
+        self.parts.push((t, cur));
+        self.parts.retain(|&(share, _)| share > 1e-4);
+        while self.parts.len() > Self::MAX_PARTS {
+            self.parts.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let (a, b) = (self.parts.pop().unwrap_or_default(), self.parts.pop().unwrap_or_default());
+            let share = a.0 + b.0;
+            self.parts.push((share, (a.0 * a.1 + b.0 * b.1) / share));
+        }
+    }
+
+    /// How dark to draw it when a cover of brightness `b` is drawn at `dim_for(b)`: each
+    /// cover's own dimming, in its share. The background mixes the pictures in the light
+    /// each gave (see `Shown::hand_over` in the shader), so drawn at this every spot shows
+    /// as it did. A single brightness for the mix would dim it for their average, and a
+    /// bright cover going dark, skipped halfway, would brighten at once.
+    fn dim(&self, dim_for: impl Fn(f32) -> f32) -> f32 {
+        let share: f32 = self.parts.iter().map(|&(s, _)| s).sum();
+        if share > 1e-4 { self.parts.iter().map(|&(s, b)| s * dim_for(b)).sum::<f32>() / share } else { dim_for(0.0) }
+    }
+}
+
+#[cfg(test)]
+mod art_handover_tests {
+    use super::FadingArt;
+
+    /// A readable-style dimming: a bright cover dimmed much more than a dark one.
+    fn dim_for(b: f32) -> f32 {
+        crate::art::readable_dim(b)
+    }
+
+    /// A finished fade hands over the current art; a fade not yet begun, the previous one.
+    #[test]
+    fn hands_over_what_shows() {
+        let mut f = FadingArt::default();
+        f.hand_over(0.9, 1.0);
+        assert!((f.dim(dim_for) - dim_for(0.9)).abs() < 1e-6);
+        f.hand_over(0.1, 0.0);
+        assert!((f.dim(dim_for) - dim_for(0.9)).abs() < 1e-6);
+    }
+
+    /// Bright going dark, skipped halfway: the mix fading out next is dimmed as the two
+    /// were, each in its share; one averaged brightness would dim it over a tenth off.
+    #[test]
+    fn skip_mid_fade_keeps_each_dim() {
+        let (bright, dark, t) = (0.9, 0.1, 0.5);
+        let mut f = FadingArt::default();
+        f.hand_over(bright, 1.0);
+        let on_screen = (1.0 - t) * f.dim(dim_for) + t * dim_for(dark);
+        f.hand_over(dark, t);
+        assert!((f.dim(dim_for) - on_screen).abs() < 1e-6);
+        let averaged = dim_for((1.0 - t) * bright + t * dark);
+        assert!((averaged - on_screen).abs() > 0.1 * on_screen, "{averaged} vs {on_screen}");
+    }
+
+    /// Skips in quick succession: each hand-over keeps the dimming of the one before (to
+    /// within a hair once the faintest covers have to be merged), and the mix stays small.
+    #[test]
+    fn rapid_skips_stay_continuous() {
+        let mut f = FadingArt::default();
+        f.hand_over(0.9, 1.0);
+        for (i, cur) in [0.1, 0.8, 0.05, 0.7, 0.3, 0.95].into_iter().enumerate() {
+            let t = 0.2 + 0.1 * i as f32;
+            let on_screen = (1.0 - t) * f.dim(dim_for) + t * dim_for(cur);
+            f.hand_over(cur, t);
+            let tolerance = if i + 2 > FadingArt::MAX_PARTS { 0.01 * on_screen } else { 1e-5 };
+            assert!((f.dim(dim_for) - on_screen).abs() < tolerance, "skip {i}");
+            assert!(f.parts.len() <= FadingArt::MAX_PARTS);
+            let share: f32 = f.parts.iter().map(|&(s, _)| s).sum();
+            assert!((share - 1.0).abs() < 1e-4);
+        }
+    }
 }
 
 /// Whether this is the installed or the portable app, or the .deb, the .rpm, the Arch

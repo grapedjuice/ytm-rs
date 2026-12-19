@@ -215,7 +215,21 @@ pub struct VideoStream {
     pub init_end: u64,
     /// First and last byte of the fragment index.
     pub index: (u64, u64),
+    /// The one its URL was made for.
+    pub user_agent: String,
 }
+
+/// The player plays the video, but has no H.264 of it.
+#[derive(Debug)]
+pub struct NoH264;
+
+impl std::fmt::Display for NoH264 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no H.264 video in visionOS player response")
+    }
+}
+
+impl std::error::Error for NoH264 {}
 
 /// The best of `formats` at most `max_height` tall. Of two as tall, the lower frame rate:
 /// a 60 fps video takes twice the decoding, which 720p already can't keep up with.
@@ -228,7 +242,7 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
         .max_by_key(|f| (f["height"].as_u64(), std::cmp::Reverse(f["fps"].as_u64())))
         .and_then(|f| {
             let (_, init_end) = range(&f["initRange"])?;
-            Some(VideoStream { url: f["url"].as_str()?.to_owned(), itag: f["itag"].as_u64()? as u32, size: f["contentLength"].as_str().and_then(|n| n.parse().ok()), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])? })
+            Some(VideoStream { url: f["url"].as_str()?.to_owned(), itag: f["itag"].as_u64()? as u32, size: f["contentLength"].as_str().and_then(|n| n.parse().ok()), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])?, user_agent: UA.to_owned() })
         })
 }
 
@@ -239,7 +253,7 @@ pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
         Err(e) => e,
     })?;
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    pick_video(formats, max_height).ok_or_else(|| anyhow::anyhow!("no H.264 video in visionOS player response"))
+    pick_video(formats, max_height).ok_or_else(|| NoH264.into())
 }
 
 /// A client the player is asked as, with the profile yt-dlp uses for it

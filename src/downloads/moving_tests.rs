@@ -394,8 +394,7 @@ fn a_journal_cant_lead_out_of_the_folders() {
         let state = p.state(&[("a", a.clone())]);
         Journal { from, to, songs: vec![Song { path: a.clone(), from: gone.into(), to: at.to_owned() }], done: false }.write(&p.data()).unwrap();
         recover(&state, &p.data(), &p.music());
-        let path = state.read().unwrap().index["a"].path.clone();
-        path
+        state.read().unwrap().index["a"].path.clone()
     };
     for bad in [Path::new("../../private/x.txt"), &private, Path::new("./../../private/x.txt"), Path::new("")] {
         assert_eq!(tampered(p.old(), p.new_dir(), bad, "a.m4a"), a, "{bad:?}");

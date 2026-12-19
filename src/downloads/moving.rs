@@ -486,7 +486,7 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
         let slash = u16::from(b'\\');
         let (prefix, rest) = match text.as_slice() {
             // Already one of these: \\?\ or \\.\.
-            [a, b, c, ..] if [*a, *b] == [slash; 2] && [b'?', b'.'].map(u16::from).contains(c) => ("", &text[..]),
+            [a, b, c, ..] if [*a, *b] == [slash; 2] && b"?.".map(u16::from).contains(c) => ("", &text[..]),
             [a, b, ..] if [*a, *b] == [slash; 2] => (r"\\?\UNC", &text[1..]),
             _ => (r"\\?\", &text[..]),
         };

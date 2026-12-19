@@ -1043,10 +1043,11 @@ impl App {
     /// transpose can only go so low; it's held there, so what's shown is what's heard.
     pub(super) fn sync_tempo(&mut self) {
         let normal = self.jam.active() || !self.tempo_on;
+        let speed = *self.speed_now();
         if !normal {
-            self.transpose = self.transpose.max(crate::audio::tempo::lowest_semitones(self.speed, self.keep_pitch));
+            self.transpose = self.transpose.max(crate::audio::tempo::lowest_semitones(speed, self.keep_pitch));
         }
-        self.audio.set_speed(if normal { 1.0 } else { self.speed });
+        self.audio.set_speed(if normal { 1.0 } else { speed });
         self.audio.set_keep_pitch(self.keep_pitch);
         self.audio.set_pitch(if normal { 0 } else { self.transpose });
         self.audio.set_reverb(if normal { 0 } else { self.reverb }, self.reverb_room);
@@ -1055,8 +1056,14 @@ impl App {
     }
 
     /// Speed, transpose or reverb moved off normal.
-    pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
+    pub(super) fn tempo_changed(&mut self) -> bool {
+        (*self.speed_now() - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
+    }
+
+    /// The speed for what's playing: podcast episodes keep their own (#1143), so the
+    /// player bar's slider moves whichever one is heard.
+    pub(super) fn speed_now(&mut self) -> &mut f32 {
+        if self.heard_song().is_some_and(crate::ytm::is_episode) { &mut self.podcast_speed } else { &mut self.speed }
     }
 
     pub(crate) fn set_crossfade(&mut self) {

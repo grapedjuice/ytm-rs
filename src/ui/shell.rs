@@ -1864,7 +1864,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
             if changed {
-                let details = tempo_parts(app.speed, app.transpose, app.reverb).collect::<Vec<_>>().join(" · ");
+                let details = tempo_parts(*app.speed_now(), app.transpose, app.reverb).collect::<Vec<_>>().join(" · ");
                 ui.label(crate::tr!("player-speed-pitch-details", name = name, details = details));
             } else {
                 ui.label(name);
@@ -1897,7 +1897,8 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             ui.add_space(6.0);
         }
         ui.add_enabled_ui(!jam, |ui| {
-            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
+            let speed = app.speed_now();
+            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { *speed }), speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
             let mut transpose = app.transpose as f32;
             let max = MAX_SEMITONES as f32;
             tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
@@ -1927,7 +1928,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
                     ui.multiply_opacity(0.4);
                 }
                 if widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-back-normal")) {
-                    (app.speed, app.transpose, app.reverb) = (1.0, 0, 0);
+                    (*app.speed_now(), app.transpose, app.reverb) = (1.0, 0, 0);
                 }
             });
         });

@@ -969,6 +969,8 @@ pub struct App {
     /// and the speed (not saved: 1× each launch).
     tempo_on: bool,
     speed: f32,
+    /// The speed podcast episodes play at instead (saved: it's a taste, like keep_pitch).
+    podcast_speed: f32,
     /// Speed changes the tempo only, not the pitch (saved; on unless switched off).
     keep_pitch: bool,
     /// Transpose, in semitones, from the speed button's card: the pitch without the
@@ -1693,6 +1695,7 @@ impl App {
             },
             tempo_on: get("tempo").is_some_and(|v| v == "1"),
             speed: 1.0,
+            podcast_speed: get("podcast_speed").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(crate::audio::tempo::MIN_SPEED, crate::audio::tempo::MAX_SPEED),
             keep_pitch: get("keep_pitch").is_none_or(|v| v == "1"),
             transpose: 0,
             reverb: 0,
@@ -3437,6 +3440,7 @@ impl App {
         storage.set_string("mono", b(self.stereo.mono));
         storage.set_string("balance", self.stereo.balance.to_string());
         storage.set_string("tempo", b(self.tempo_on));
+        storage.set_string("podcast_speed", self.podcast_speed.to_string());
         storage.set_string("keep_pitch", b(self.keep_pitch));
         storage.set_string("reverb_room", self.reverb_room.key().to_owned());
         storage.set_string("sing_level", self.sing_level.to_string());

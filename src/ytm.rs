@@ -57,6 +57,11 @@ pub fn is_show(id: &str) -> bool {
     id.starts_with(SHOW_PREFIX)
 }
 
+/// A podcast episode: its show stands where a song's artist does.
+pub fn is_episode(t: &Track) -> bool {
+    t.artists.iter().any(|a| a.id.as_deref().is_some_and(is_show))
+}
+
 fn parse_home_with(v: &Value, include_videos: bool) -> HomePage {
     let sec = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
     let chips = arr(&sec["header"]["chipCloudRenderer"]["chips"])
@@ -3248,6 +3253,10 @@ fn panel_item(r: &Value) -> Option<Track> {
     let title = text(&r["title"])?;
     let byline = &r["longBylineText"];
     let mut artists = artist_links(byline);
+    // An episode names its show there, as it does in search results: kept, so it's told apart.
+    if artists.is_empty() {
+        artists = show_links(byline);
+    }
     if artists.is_empty()
         && let Some(name) = runs(byline).next().and_then(|r| r["text"].as_str())
     {
@@ -5867,8 +5876,22 @@ mod podcast_tests {
         assert_eq!((t.id.as_str(), t.title.as_str(), t.duration), ("gjhnOKvSeXA", "The Good Show", Some(3780)));
         assert_eq!(t.artists, [Link { name: "Radiolab".into(), id: Some("MPSPPL1".into()) }]);
         assert_eq!(t.thumbs.len(), 1);
+        assert!(is_episode(&t));
+        assert!(!is_episode(&Track { artists: vec![Link { name: "New Order".into(), id: Some("UC1".into()) }], ..t.clone() }));
         // Nothing to play: not an episode.
         assert!(episode(&json!({"title": {"runs": [{"text": "x"}]}})).is_none());
+    }
+
+    #[test]
+    fn an_episode_in_the_queue_keeps_its_show() {
+        let r = json!({
+            "videoId": "kTLtj4DGwug",
+            "title": {"runs": [{"text": "The Almost Perfect Match"}]},
+            "longBylineText": {"runs": [show_run("Radiolab", "MPSPPL1"), {"text": " • "}, {"text": "2025"}]},
+        });
+        let t = panel_item(&r).unwrap();
+        assert_eq!(t.artists, [Link { name: "Radiolab".into(), id: Some("MPSPPL1".into()) }]);
+        assert!(is_episode(&t));
     }
 
     #[test]

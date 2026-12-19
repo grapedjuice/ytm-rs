@@ -228,6 +228,18 @@ settings-source-declined = This source doesn't accept requests from Aeri.
 settings-source-already-added = That source is already in your list.
 settings-source-save-failed = Couldn't save your sources: { $error }
 
+# Servers that serve lossless and hi-res copies of songs (add-ons).
+settings-addons = Add-ons
+settings-addons-desc = Servers that serve lossless and hi-res copies of songs, asked before YouTube Music. A switched-off add-on keeps its place in the list, but no song is looked up on it.
+settings-prefer-atmos = Prefer Dolby Atmos
+settings-prefer-atmos-desc = Ask the add-ons for a Dolby Atmos copy when they offer one. Falls back to the best stereo copy when they don't.
+settings-addon-add = Add an add-on
+settings-addon-address = Add-on address
+settings-addon-enter = Paste a link, then Test it or press Enter to add it.
+settings-addon-test = Test
+# { $reason }: why the link didn't work.
+settings-addon-test-failed = Didn't work: { $reason }
+
 ## Music videos
 
 settings-music-videos = Music videos

@@ -1958,6 +1958,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "filmcraft-ac3"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d17e68e57e0039be2264551c24f22b622079e43c4ec6d736626348220e98b79"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2851,6 +2860,12 @@ name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
+
+[[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
 
 [[package]]
 name = "hybrid-array"
@@ -8291,6 +8306,7 @@ dependencies = [
  "egui_extras",
  "egui_system_font_provider",
  "env_logger",
+ "filmcraft-ac3",
  "flate2",
  "fluent-templates",
  "futures-util",
@@ -8299,6 +8315,7 @@ dependencies = [
  "gtk",
  "hkdf",
  "hmac",
+ "httpdate",
  "image",
  "keyring",
  "libc",

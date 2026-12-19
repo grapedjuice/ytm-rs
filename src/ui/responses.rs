@@ -932,6 +932,12 @@ impl App {
                     *busy = false;
                 }
             }
+            Resp::AudioInfo { generation, info } => {
+                // The stream that answered may already have been skipped past.
+                if generation == self.generation {
+                    self.audio_info = Some((generation, info));
+                }
+            }
             Resp::PlayingAs { generation, listed, song } => {
                 // For the track it was looked up for: joining a jam swaps the queue without a new play.
                 if generation == self.generation

@@ -261,7 +261,7 @@ pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downl
     let premium = info.is_some_and(|i| matches!(i.origin, Origin::Premium | Origin::Cached { premium: true }));
     let header = Header {
         video_id: video_id.to_owned(),
-        codec: codec_name(info.map_or(if shared.opus { Codec::Opus } else { Codec::Aac }, |i| i.codec)).to_owned(),
+        codec: codec_name(info.map_or(if shared.opus() { Codec::Opus } else { Codec::Aac }, |i| i.codec)).to_owned(),
         itag: info.and_then(|i| i.itag),
         kbps: info.and_then(|i| i.kbps).or_else(|| crate::quality::kbps(audio.len() as u64, shared.duration_ms, None)),
         sample_rate: info.and_then(|i| i.sample_rate),
@@ -360,9 +360,9 @@ mod tests {
         stopped.cancel();
         assert_eq!(whole(&stopped), Err(Skip::Stopped));
         // Not all of it came.
-        assert_eq!(whole(&Shared::new(300_000, 1000, None, true, false)), Err(Skip::Incomplete));
+        assert_eq!(whole(&Shared::new(300_000, 1000, None, crate::stream::Format::from_opus(true), None, false)), Err(Skip::Incomplete));
         // A prefetch's start only.
-        assert_eq!(whole(&Shared::new(3_000_000, 1000, None, true, true)), Err(Skip::Incomplete));
+        assert_eq!(whole(&Shared::new(3_000_000, 1000, None, crate::stream::Format::from_opus(true), None, true)), Err(Skip::Incomplete));
         // HLS segments, and a podcast feed's file.
         assert_eq!(whole(&Shared::segmented(vec![0.0, 7.0], 14_000, None, false)), Err(Skip::Segments));
         assert_eq!(whole(&Shared::feed(1000, 1000, false)), Err(Skip::Feed));

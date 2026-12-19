@@ -523,6 +523,8 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 /// A check of a source's address: `Some(None)` while it runs, then what it found.
 type SourceCheck = Option<Option<Result<crate::sources::UserSource, crate::sources::AddError>>>;
+/// An add-on link's Test: `None` not run, `Some(None)` running, `Some(Some(..))` the verdict.
+type AddonTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
@@ -1134,6 +1136,19 @@ pub struct App {
     source_url: String,
     source_check: Arc<std::sync::Mutex<SourceCheck>>,
     source_note: Option<(bool, String)>,
+    /// Settings › Playback › Add-ons: the links, in the order given, each one's switch,
+    /// and the Test verdicts keyed by the link as typed.
+    hires_sources: Vec<String>,
+    hires_enabled: Vec<bool>,
+    /// The add-a-link row is open, and what's typed in it.
+    hires_adding: bool,
+    hires_draft: String,
+    hires_focus: bool,
+    hires_tests: std::collections::HashMap<String, Arc<std::sync::Mutex<AddonTest>>>,
+    /// Ask the add-ons for Dolby Atmos renditions when they offer one.
+    prefer_atmos: bool,
+    /// What the playing stream is, when an add-on supplied it, with its generation.
+    audio_info: Option<(u64, crate::hires::Info)>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
     /// The media controls' cover as a local file (video id, `file://` path), fetched
@@ -1338,6 +1353,13 @@ impl App {
         crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
         crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
         crate::sources::set_downloads(get("sources_downloads").is_some_and(|v| v == "1"));
+        // The add-on links and switches, as they were saved.
+        let hires_sources: Vec<String> = get("hires_source").unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+        let hires_disabled: std::collections::HashSet<String> = get("hires_disabled").unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+        let hires_enabled: Vec<bool> = hires_sources.iter().map(|s| !hires_disabled.contains(s.as_str())).collect();
+        backend.set_hires_source(&hires_sources.iter().enumerate().filter(|(i, _)| hires_enabled[*i]).map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("\n"));
+        let prefer_atmos = get("prefer_atmos").is_some_and(|v| v == "1");
+        backend.set_prefer_atmos(prefer_atmos);
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
         saved::reset(logged_in);
@@ -1632,6 +1654,14 @@ impl App {
             source_url: String::new(),
             source_check: Default::default(),
             source_note: None,
+            hires_sources,
+            hires_enabled,
+            hires_adding: false,
+            hires_draft: String::new(),
+            hires_focus: false,
+            hires_tests: Default::default(),
+            prefer_atmos,
+            audio_info: None,
             restart_app: false,
             media_cover: Default::default(),
             radio_pending: None,
@@ -3332,6 +3362,11 @@ impl App {
         storage.set_string("download_format", crate::downloads::format().key().to_owned());
         storage.set_string("download_opus_only", b(crate::downloads::opus_only()));
         storage.set_string("sources_downloads", b(crate::sources::downloads()));
+        let hires_source = self.hires_sources.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+        let hires_disabled: Vec<&str> = self.hires_sources.iter().enumerate().filter(|(i, _)| !self.hires_enabled.get(*i).copied().unwrap_or(true)).map(|(_, s)| s.trim()).filter(|s| !s.is_empty()).collect();
+        storage.set_string("hires_source", hires_source);
+        storage.set_string("hires_disabled", hires_disabled.join("\n"));
+        storage.set_string("prefer_atmos", b(self.prefer_atmos));
         storage.set_string("output_device", self.destination.key());
         storage.set_string("output_device_name", self.destination_name.clone());
         let (pa, pa_name) = self.pinned_a.clone().unzip();

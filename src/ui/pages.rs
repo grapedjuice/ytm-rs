@@ -2829,6 +2829,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_playback(app, ui);
             settings_tempo(app, ui);
             settings_sources(app, ui);
+            settings_addons(app, ui);
         }
         SettingsTab::Sound => settings_sound(app, ui),
         SettingsTab::Equalizer => settings_equalizer(app, ui),
@@ -3188,6 +3189,133 @@ impl SourceChange {
 }
 
 /// Why an address can't be a source, in the app's language.
+/// The add-on links that are on, as one newline-separated list, the way the backend
+/// reads them.
+fn live_addons(app: &App) -> String {
+    app.hires_sources.iter().enumerate().filter(|(i, s)| {
+        let on = app.hires_enabled.get(*i).copied().unwrap_or(true);
+        on && !s.trim().is_empty()
+    }).map(|(_, s)| s.trim()).collect::<Vec<_>>().join("\n")
+}
+
+/// Test one add-on link, saved or still being typed: the verdict lands on the row.
+fn addon_test(app: &mut App, link: String) {
+    let slot = app.hires_tests.entry(link.clone()).or_default().clone();
+    *slot.lock().unwrap() = Some(None);
+    let b = app.backend.clone();
+    app.backend.spawn(async move {
+        let health = crate::hires::probe_link(&link, &b.http()).await;
+        *slot.lock().unwrap() = Some(Some((health.good(), health.message().to_owned())));
+        b.wake();
+    });
+}
+
+/// The verdict line under one add-on's row, once its Test answered.
+fn addon_verdict(app: &App, ui: &mut Ui, link: &str) {
+    if let Some(Some((good, msg))) = app.hires_tests.get(link.trim()).and_then(|s| s.lock().unwrap().clone()) {
+        let text = if good { msg } else { tr!("settings-addon-test-failed", reason = msg.as_str()) };
+        let label = RichText::new(text).font(theme::regular(12.5));
+        ui.label(if good { label } else { label.color(theme::text_dim()) });
+    }
+}
+
+/// Add the link that was typed, and close the row.
+fn add_addon(app: &mut App, link: String) {
+    if !link.is_empty() && !app.hires_sources.iter().any(|s| s.trim() == link) {
+        app.hires_sources.push(link);
+        app.hires_enabled.push(true);
+        app.backend.set_hires_source(&live_addons(app));
+    }
+    app.hires_draft.clear();
+    app.hires_adding = false;
+}
+
+/// Settings › Playback › Add-ons: servers that serve lossless and hi-res copies of
+/// songs (`hires`), asked before YouTube Music. One row per link with its switch and
+/// Test; "Add an add-on" opens a fresh line. A switched-off add-on keeps its place in
+/// the list, but no song is looked up on it.
+fn settings_addons(app: &mut App, ui: &mut Ui) {
+    settings_section(ui, tr!("settings-addons"), None, Some(tr!("settings-addons-desc")), |ui| {
+        setting_row(ui, tr!("settings-prefer-atmos"), Some(tr!("settings-prefer-atmos-desc")), |ui| {
+            if toggle(ui, &mut app.prefer_atmos, tr!("settings-prefer-atmos")).changed() {
+                app.backend.set_prefer_atmos(app.prefer_atmos);
+            }
+        });
+        divider(ui);
+        let mut remove = None;
+        let mut edited = false;
+        for i in 0..app.hires_sources.len() {
+            let link = app.hires_sources[i].trim().to_owned();
+            setting_row_wide(ui, &link, None, 340.0, |ui| {
+                let mut on = app.hires_enabled.get(i).copied().unwrap_or(true);
+                if toggle(ui, &mut on, &link).changed() {
+                    if let Some(slot) = app.hires_enabled.get_mut(i) {
+                        *slot = on;
+                    }
+                    app.backend.set_hires_source(&live_addons(app));
+                }
+                if super::text_field(ui, "", &mut app.hires_sources[i], false, "https://your-add-on.example").changed() {
+                    edited = true;
+                }
+                if !link.is_empty() && pill(ui, tr!("settings-addon-test"), None, true).clicked() {
+                    addon_test(app, link.clone());
+                }
+                if pill(ui, tr!("ui-remove"), None, false).clicked() {
+                    remove = Some(i);
+                }
+            });
+            if !link.is_empty() {
+                addon_verdict(app, ui, &link);
+            }
+            divider(ui);
+        }
+        if let Some(i) = remove {
+            let gone = app.hires_sources.remove(i);
+            if i < app.hires_enabled.len() {
+                app.hires_enabled.remove(i);
+            }
+            app.hires_tests.remove(gone.trim());
+            app.backend.set_hires_source(&live_addons(app));
+        }
+        if edited {
+            app.backend.set_hires_source(&live_addons(app));
+        }
+        if app.hires_adding {
+            let resp = super::text_field(ui, tr!("settings-addon-address"), &mut app.hires_draft, false, "https://your-add-on.example");
+            if app.hires_focus {
+                resp.request_focus();
+                app.hires_focus = false;
+            }
+            ui.horizontal(|ui| {
+                let typed = app.hires_draft.trim().to_owned();
+                if typed.is_empty() {
+                    ui.label(RichText::new(tr!("settings-addon-enter")).font(theme::regular(12.5)).color(theme::text_dim()));
+                    return;
+                }
+                if pill(ui, tr!("settings-addon-test"), None, true).clicked() {
+                    addon_test(app, typed.clone());
+                }
+                if pill(ui, tr!("settings-source-add"), None, true).clicked() {
+                    add_addon(app, typed);
+                }
+            });
+            let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let typed = app.hires_draft.trim().to_owned();
+            if resp.lost_focus() || enter {
+                if typed.is_empty() {
+                    app.hires_adding = false;
+                } else {
+                    add_addon(app, typed);
+                }
+            }
+        } else if pill(ui, tr!("settings-addon-add"), None, false).clicked() {
+            app.hires_adding = true;
+            app.hires_focus = true;
+            app.hires_draft.clear();
+        }
+    });
+}
+
 fn source_error(e: crate::sources::AddError) -> &'static str {
     use crate::sources::AddError::*;
     match e {

@@ -1148,7 +1148,7 @@ mod tests {
         c.set_level(0.0);
         c.engaged.store(true, Ordering::Relaxed);
         // A live stream (no length).
-        let live = crate::stream::Shared::new(0, 0, None, false, false);
+        let live = crate::stream::Shared::new(0, 0, None, crate::stream::Format::from_opus(false), None, false);
         let jobs = Arc::new(Mutex::new(Vec::new()));
         let s = Sing::with(buffer(&song, 2), Some(live), Duration::ZERO, Duration::ZERO, c, starter(song.clone(), 2, |v| v, 0, jobs.clone()), || true);
         assert!(s.zip(&song).all(|(a, b)| a.to_bits() == b.to_bits()));

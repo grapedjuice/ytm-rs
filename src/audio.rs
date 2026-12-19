@@ -2127,7 +2127,7 @@ fn run(
     let start_prepared_seek = |s: &Arc<Shared>, is_seekable: bool| -> Prepared {
         let prepared = Prepared::default();
         // (HLS segments need no index: their decoder seeks as it is.)
-        if !is_seekable && !s.opus && s.segments.is_none() && s.duration_ms >= 20 * 60 * 1000 {
+        if !is_seekable && !s.opus() && s.segments.is_none() && s.duration_ms >= 20 * 60 * 1000 {
             let (sender, receiver) = crossbeam_channel::bounded(1);
             let shared = s.clone();
             std::thread::spawn(move || {
@@ -3380,7 +3380,7 @@ mod tests {
     fn audio_details_are_the_started_songs_not_a_prefetchs() {
         use crate::quality::{Codec, Origin, StreamInfo};
         let status = AudioStatus::default();
-        let playing = Shared::new(1, 0, None, true, false);
+        let playing = Shared::new(1, 0, None, crate::stream::Format::from_opus(true), None, false);
         playing.set_info(StreamInfo::new(Codec::Opus, Some(251), Some(130), Origin::Stream));
         assert_eq!(status.stream_info(2), None);
         status.publish_info(2, &playing, 48_000);
@@ -3388,7 +3388,7 @@ mod tests {
         assert_eq!((shown.codec, shown.kbps, shown.sample_rate), (Codec::Opus, Some(130), Some(48_000)));
         // The next song, prefetched (and staged for gapless) under generation 3: its buffer
         // has its own details, which show only once it starts.
-        let next = Shared::new(1, 0, None, false, true);
+        let next = Shared::new(1, 0, None, crate::stream::Format::from_opus(false), None, true);
         next.set_info(StreamInfo::new(Codec::Aac, Some(140), Some(128), Origin::Premium));
         status.staged_gen.store(3, Ordering::Release);
         assert_eq!(status.stream_info(3), None);
@@ -3402,7 +3402,7 @@ mod tests {
         let shown = status.stream_info(3).unwrap();
         assert_eq!((shown.codec, shown.sample_rate, shown.origin), (Codec::Aac, Some(44_100), Origin::Premium));
         // A stream that never said what it is shows nothing, not the song before's.
-        status.publish_info(4, &Shared::new(1, 0, None, false, false), 48_000);
+        status.publish_info(4, &Shared::new(1, 0, None, crate::stream::Format::from_opus(false), None, false), 48_000);
         assert_eq!(status.stream_info(3), None);
         assert_eq!(status.stream_info(4), None);
         // A podcast's file called .mp3 that its decoder found to be FLAC: shown as what it is.
@@ -3790,10 +3790,10 @@ mod tests {
         let (tx, _rx) = crossbeam_channel::unbounded();
         let audio = AudioHandle { tx, status: Arc::new(AudioStatus::default()) };
         let status = &audio.status;
-        let loud = Shared::new(1, 0, Some(7.29), false, false);
-        let quiet = Shared::new(1, 0, Some(-4.0), false, false);
-        let very_quiet = Shared::new(1, 0, Some(-15.0), false, false);
-        let unknown = Shared::new(1, 0, None, false, false);
+        let loud = Shared::new(1, 0, Some(7.29), crate::stream::Format::from_opus(false), None, false);
+        let quiet = Shared::new(1, 0, Some(-4.0), crate::stream::Format::from_opus(false), None, false);
+        let very_quiet = Shared::new(1, 0, Some(-15.0), crate::stream::Format::from_opus(false), None, false);
+        let unknown = Shared::new(1, 0, None, crate::stream::Format::from_opus(false), None, false);
         audio.set_normalize(Normalize::Normal);
         assert!(status.limit.load(Ordering::Relaxed));
         assert!((norm_gain(status, Some(&loud)) - 0.432).abs() < 0.001);
@@ -3819,7 +3819,7 @@ mod tests {
         let (tx, _rx) = crossbeam_channel::unbounded();
         let audio = AudioHandle { tx, status: Arc::new(AudioStatus::default()) };
         let status = &audio.status;
-        let song = |db| Shared::new(1, 0, Some(db), false, false);
+        let song = |db| Shared::new(1, 0, Some(db), crate::stream::Format::from_opus(false), None, false);
         assert_eq!(Normalize::default(), Normalize::Normal);
         audio.set_normalize(Normalize::Loud);
         // Quiet songs are turned up past the 0 dB ceiling, so the limiter's on.
@@ -3828,7 +3828,7 @@ mod tests {
         assert_eq!(norm_db(status, Some(&song(1.0))), Some(2.0));
         // Up by no more than 6 dB here either.
         assert_eq!(norm_db(status, Some(&song(-5.0))), Some(MAX_BOOST_DB));
-        assert_eq!(norm_db(status, Some(&Shared::new(1, 0, None, false, false))), None);
+        assert_eq!(norm_db(status, Some(&Shared::new(1, 0, None, crate::stream::Format::from_opus(false), None, false))), None);
         assert_eq!(norm_gain(status, None), 1.0);
         audio.set_normalize(Normalize::Off);
         assert!(!status.limit.load(Ordering::Relaxed));

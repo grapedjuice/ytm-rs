@@ -739,6 +739,8 @@ pub enum Resp {
     /// no stream was found, and the signed-in account is known not to have Premium, which
     /// the account's uploads need: what YouTube says of them then reads as any video gone.
     PlayError { generation: u64, msg: String, offer_backup_at: Option<std::time::Duration>, without_premium: bool },
+    /// What `generation` plays from an add-on (codec, rate, depth, size).
+    AudioInfo { generation: u64, info: crate::hires::Info },
     /// Play `generation` is the song version of the music video that was asked for
     /// (`None`: that song wouldn't start, and the music video plays after all).
     PlayingAs { generation: u64, listed: String, song: Option<Track> },
@@ -1395,6 +1397,10 @@ pub struct Backend {
     /// High quality: with Premium, every song goes through the signed-in web player
     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
     hq: Arc<std::sync::atomic::AtomicBool>,
+    /// The listener's hi-res add-ons, in the order their links were given (`hires`).
+    hires: Arc<std::sync::RwLock<Vec<Arc<crate::hires::Client>>>>,
+    /// Ask the add-ons for Dolby Atmos renditions when they offer one.
+    atmos: Arc<std::sync::atomic::AtomicBool>,
     /// Settings › Storage › Keep played songs on disk: the size kept to, in bytes; 0 when off.
     audio_cache: Arc<std::sync::atomic::AtomicU64>,
     /// Songs written to it this session, to trim it every so often.
@@ -1442,7 +1448,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), hires: Default::default(), atmos: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -3040,6 +3046,8 @@ impl Backend {
         // header); from the top, the non-seekable one starts sooner.
         let seek = !at.is_zero();
         let shared2 = shared.clone();
+        // What the add-on said of its stream, for the quality mark once it plays.
+        let addon_info = shared.hires_info.clone();
         // Refused before it started: it opens again, from the next source in line.
         let reopen = (self.clone(), listed.to_owned(), report);
         let report = (report && self.is_logged_in() && reports_plays()).then(|| (self.clone(), video_id.to_owned()));
@@ -3054,6 +3062,10 @@ impl Backend {
             Ok(decoder) => {
                 log::debug!("play gen {generation}: decoder ready at {at:?} in {:?}", t0.elapsed());
                 audio.send(AudioCmd::Start { generation, decoder, shared: shared2, at });
+                if let Some(info) = addon_info.clone() {
+                    let _ = tx.send(Resp::AudioInfo { generation, info });
+                    wake();
+                }
                 // Skipped past before it started: that one doesn't count.
                 if let Some((this, id)) = report.filter(|_| audio.status.wanted_gen.load(Ordering::Relaxed) == generation) {
                     this.spawn_report_play(id, generation);
@@ -3410,8 +3422,10 @@ impl Backend {
     /// `head_only`: for a prefetch, so a source's file is fetched no further than its start.
     async fn find_stream(&self, video_id: &str, ask: Option<&crate::sources::Song>, head_only: bool, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<Found> {
         // (A source whose file of it stopped, or wasn't it, lately is passed over in `open_from_sources`.)
+        // The add-ons are asked by title and artist on their own, whatever the sources.
+        let addon_ask = ask.cloned();
         let ask = ask.filter(|_| crate::sources::enabled());
-        for place in places(ask.is_some(), self.audio_cache.load(Ordering::Relaxed) > 0) {
+        for place in places(addon_ask.is_some(), ask.is_some(), self.audio_cache.load(Ordering::Relaxed) > 0) {
             match place {
                 Place::Download => {
                     let id = video_id.to_owned();
@@ -3429,6 +3443,14 @@ impl Backend {
                         return Err(ytdlp::Cancelled.into());
                     }
                 }
+                Place::Addons => {
+                    if let Some(song) = &addon_ask {
+                        let lookup = if head_only { crate::hires::Lookup::Prefetch } else { crate::hires::Lookup::Playback };
+                        if let Some(stream) = self.from_hires(&addon_track(song), lookup).await {
+                            return Ok(Found::Addons(stream));
+                        }
+                    }
+                }
                 Place::Kept => {
                     // High quality with Premium plays Premium's stream: a standard copy isn't it.
                     let want_premium = self.hq.load(Ordering::Relaxed) && !self.known_not_premium() && matches!(self.api.account(), Some(session) if self.is_premium(&session).await);
@@ -3438,8 +3460,19 @@ impl Backend {
                     }
                 }
                 Place::YouTube => {
-                    let (source, s) = self.resolve(video_id, Want::Play, cancel).await?;
-                    return Ok(Found::Url(source, s));
+                    match self.resolve(video_id, Want::Play, cancel).await {
+                        Ok((source, s)) => return Ok(Found::Url(source, s)),
+                        Err(e) => {
+                            // The last copy worth trying: an add-on's manifest rendition,
+                            // fetched whole, because nothing else answered.
+                            if let Some(song) = &addon_ask
+                                && let Some(stream) = self.from_hires(&addon_track(song), crate::hires::Lookup::Startup).await
+                            {
+                                return Ok(Found::Addons(stream));
+                            }
+                            return Err(e);
+                        }
+                    }
                 }
             }
         }
@@ -3462,6 +3495,7 @@ impl Backend {
     fn start_stream(&self, video_id: &str, found: Found, prefetch: bool) -> Arc<Shared> {
         let (source, s) = match found {
             Found::Saved(shared) | Found::Own(shared) => return shared,
+            Found::Addons(s) => return self.start_addon_stream(video_id, s, prefetch),
             Found::Url(source, s) => (source, s),
         };
         match &s.starts {
@@ -3478,7 +3512,7 @@ impl Backend {
         // A Clear cache from here on means this stream isn't kept.
         let epoch = crate::audio_cache::epoch(&self.data_dir);
         self.rt.spawn(async move {
-            stream::download(this.http(), s.media, s.user_agent, buffer.clone(), refresh).await;
+            stream::download(this.http(), s.media, s.user_agent, buffer.clone(), refresh, stream::Ranging::Query).await;
             this.keep_on_disk(id, buffer.clone(), epoch);
             // Fresh visionOS file URLs refused too: YouTube wants a PO token for them
             // here, past the first MiB. Its HLS segments play without one; the song
@@ -3488,6 +3522,79 @@ impl Backend {
             }
         });
         shared
+    }
+
+    /// The listener's add-ons, searched together. Atmos leads when the preference is on,
+    /// then hi-res/lossless; `None` when none of them has a copy (a miss, not a fault).
+    async fn from_hires(&self, track: &crate::model::Track, lookup: crate::hires::Lookup) -> Option<crate::hires::Stream> {
+        let sources = self.hires.read().unwrap().clone();
+        if sources.is_empty() {
+            return None;
+        }
+        let atmos = self.atmos.load(Ordering::Relaxed);
+        let found = crate::hires::find(&self.http(), &sources, track, atmos, tokio::time::Instant::now() + HIRES_WAIT, lookup).await;
+        let Some(found) = found else {
+            log::info!("hi-res: no copy of \"{}\" on {} add-on(s)", track.title, sources.len());
+            return None;
+        };
+        Some(found)
+    }
+
+    /// An add-on's stream, opened: its buffer laid out for the format, and the download
+    /// (or nothing, when the bytes arrived already decoded) under way.
+    fn start_addon_stream(&self, video_id: &str, s: crate::hires::Stream, prefetch: bool) -> Arc<Shared> {
+        log::info!("stream {video_id}: {} audio from the add-on \"{}\"", s.info.badge(), s.info.source);
+        let shared = match (&s.segments, &s.data) {
+            (Some((_, starts)), _) => Shared::dash(starts.clone(), s.duration_ms, s.format.clone(), Some(s.info.clone()), prefetch),
+            (None, Some(data)) => Shared::from_bytes_with_format(data.clone(), s.duration_ms, None, s.format.clone(), Some(s.info.clone())),
+            (None, None) => Shared::new(s.size, s.duration_ms, None, s.format.clone(), Some(s.info.clone()), prefetch),
+        };
+        // What the add-on said of its audio (codec, rate, depth, its own name) reaches Song
+        // info like any source's word does.
+        shared.set_info(crate::quality::StreamInfo {
+            codec: crate::quality::Codec::from_url(&s.url),
+            itag: None,
+            kbps: s.info.bitrate_kbps,
+            bit_depth: s.info.bit_depth,
+            sample_rate: s.info.sample_rate,
+            origin: crate::quality::Origin::Source { name: s.info.source.clone() },
+        });
+        let media = match &s.segments {
+            Some((urls, _)) => stream::Media::Segments(urls.clone()),
+            None => stream::Media::File(s.url.clone()),
+        };
+        let refresh = Some(self.addon_refresher(s.selection, s.segments.as_ref().map(|(_, starts)| starts.clone()), s.format.clone(), s.size));
+        if s.data.is_none() {
+            let (this, buffer, ua) = (self.clone(), shared.clone(), crate::hires::agent().to_owned());
+            self.rt.spawn(async move {
+                stream::download(this.http(), media, ua, buffer, refresh, stream::Ranging::Header).await;
+            });
+        }
+        shared
+    }
+
+    /// Resolves a fresh URL for an add-on stream whose minted link was refused: one
+    /// mint, and only for the same shape of stream.
+    fn addon_refresher(&self, selection: crate::hires::Selection, starts: Option<Vec<f64>>, format: stream::Format, size: u64) -> stream::Refresh {
+        let this = self.clone();
+        stream::Refresh { once: true, callback: Arc::new(move || {
+            let (this, selection, starts, format, size) = (this.clone(), selection.clone(), starts.clone(), format.clone(), size);
+            Box::pin(async move {
+                let s = tokio::time::timeout(HIRES_WAIT, selection.refresh(&this.http())).await
+                    .map_err(|_| anyhow::anyhow!("the add-on's fresh link timed out"))??;
+                let media = match s.segments {
+                    Some((urls, fresh)) => {
+                        anyhow::ensure!(starts.as_deref() == Some(fresh.as_slice()), "the DASH timeline changed");
+                        stream::Media::Segments(urls)
+                    }
+                    None => stream::Media::File(s.url),
+                };
+                // The buffer is laid out for the format it started with.
+                anyhow::ensure!(s.format == format, "the stream changed format");
+                anyhow::ensure!(s.size == size, "the stream changed size");
+                Ok(media)
+            })
+        }) }
     }
 
     /// Settings › Storage › Keep played songs on disk: keep `buffer`, `video_id`'s stream
@@ -3539,7 +3646,7 @@ impl Backend {
         let (this, id) = (self.clone(), video_id.to_owned());
         let (opus, size) = (stream.opus, stream.size);
         let starts = stream.starts.as_deref().map(Arc::<[f64]>::from);
-        Arc::new(move || {
+        stream::Refresh { once: false, callback: Arc::new(move || {
             let (this, id, starts) = (this.clone(), id.clone(), starts.clone());
             Box::pin(async move {
                 let want = if opus { Want::Opus } else { Want::Aac };
@@ -3551,7 +3658,7 @@ impl Backend {
                 anyhow::ensure!(same_segments(source, starts.as_deref(), s.starts.as_deref()), "the stream changed segment boundaries");
                 Ok(s.media)
             })
-        })
+        }) }
     }
 
     /// Download a song into the downloads folder, at the best quality the account gets, in
@@ -3598,7 +3705,7 @@ impl Backend {
             let shared = s.buffer(false);
             self.note_refusal(&shared, source, &t.id);
             let refresh = Some(self.refresher(source, &t.id, &s));
-            stream::download_behind(self.http(), s.media, s.user_agent, shared.clone(), refresh, ahead.clone()).await;
+            stream::download_behind(self.http(), s.media, s.user_agent, shared.clone(), refresh, stream::Ranging::Query, ahead.clone()).await;
             if let Some(done) = download_ended(&t.id, shared, tries)? {
                 break done;
             }
@@ -4235,6 +4342,40 @@ impl Backend {
     /// one. So was the playing song's: it goes on as it is, but if it's a source's file,
     /// playing the song again (a replay, repeat one) doesn't take it from that buffer,
     /// and asks whichever sources there are now.
+    /// Point the hi-res add-ons at the links in `links`, one per line (empty: none). The
+    /// links themselves aren't logged: they can carry a token.
+    pub fn set_hires_source(&self, links: &str) {
+        let mut clients: Vec<Arc<crate::hires::Client>> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut rejected = 0;
+        for line in links.lines() {
+            let line = line.trim();
+            // One client per distinct link: an exact repeat would fire duplicate searches
+            // and streams at one server, which is how a working source starts answering
+            // 502. A different link on the same host is a separate source and is kept.
+            if line.is_empty() || !seen.insert(line.to_owned()) {
+                continue;
+            }
+            match crate::hires::Client::new(line) {
+                Some(client) => clients.push(Arc::new(client)),
+                None => rejected += 1,
+            }
+        }
+        let hosts: Vec<String> = clients.iter().map(|c| c.host()).collect();
+        match clients.len() {
+            0 if rejected == 0 => log::info!("hi-res add-ons: none"),
+            0 => log::warn!("hi-res add-ons: none usable ({rejected} not an http(s) link)"),
+            1 => log::info!("hi-res add-on set: {}", hosts[0]),
+            n => log::info!("{n} hi-res add-ons set: {}", hosts.join(", ")),
+        }
+        *self.hires.write().unwrap() = clients;
+    }
+
+    /// Whether the add-ons are asked for Dolby Atmos renditions.
+    pub fn set_prefer_atmos(&self, on: bool) {
+        self.atmos.store(on, Ordering::Relaxed);
+    }
+
     pub fn sources_changed(&self) {
         // What's being fetched ahead meanwhile is stale too (`StreamSettings`): a jam,
         // say, asks no source, with the list as it was.
@@ -4363,6 +4504,8 @@ enum Place {
     Download,
     /// The user's own sources.
     Sources,
+    /// The hi-res add-ons (`hires`).
+    Addons,
     /// The copies of played songs kept on disk.
     Kept,
     YouTube,
@@ -4370,16 +4513,38 @@ enum Place {
 
 /// The places a song's audio is looked for, in turn: a download first, then the user's
 /// own sources (`sources`: there's one to ask, and it's a song they're asked for), then
-/// a copy kept on disk (`kept`: that's switched on), then YouTube. Without sources, just
-/// as it was before there were any.
-fn places(sources: bool, kept: bool) -> impl Iterator<Item = Place> {
-    [Some(Place::Download), sources.then_some(Place::Sources), kept.then_some(Place::Kept), Some(Place::YouTube)].into_iter().flatten()
+/// the hi-res add-ons (`addons`), then a copy kept on disk (`kept`: that's switched on),
+/// then YouTube.
+fn places(addons: bool, sources: bool, kept: bool) -> impl Iterator<Item = Place> {
+    [Some(Place::Download), sources.then_some(Place::Sources), addons.then_some(Place::Addons), kept.then_some(Place::Kept), Some(Place::YouTube)].into_iter().flatten()
+}
+
+/// The song as the add-ons are asked for it.
+fn addon_track(song: &crate::sources::Song) -> crate::model::Track {
+    crate::model::Track {
+        id: String::new(),
+        title: song.title.clone(),
+        artists: song.artists.iter().map(|name| crate::model::Link { name: name.clone(), id: None }).collect(),
+        album: None,
+        duration: song.duration,
+        thumbs: Vec::new(),
+        track_nr: None,
+        plays: None,
+        music_video: false,
+        video: false,
+        explicit: false,
+        stands_for: None,
+    }
 }
 
 /// How long the user's sources have for a song, from asking them for it (which has a
 /// shorter limit of its own, `sources::find_but`) to its file being open and looked over,
 /// before the song plays from YouTube instead.
 const SOURCE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long playback waits for the hi-res add-ons before falling back to YouTube. Every
+/// add-on is asked at once and a miss is quick (one answers its search fast); this bounds
+/// the ones that are slow, not the ones that don't have the track.
+const HIRES_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// How long a source is passed over for a song whose file it couldn't give just now (it
 /// wasn't reached, it didn't open in time, its download stopped), as against a file that
@@ -4967,7 +5132,7 @@ async fn open_source(found: &crate::sources::Found, song: &crate::sources::Song,
 fn source_refresher(found: crate::sources::Found, song: crate::sources::Song, size: u64) -> stream::Refresh {
     use crate::sources;
     let found = Arc::new(std::sync::Mutex::new(found));
-    Arc::new(move || {
+    stream::Refresh { once: false, callback: Arc::new(move || {
         let (found, song) = (found.clone(), song.clone());
         Box::pin(async move {
             let old = found.lock().unwrap().clone();
@@ -4982,7 +5147,7 @@ fn source_refresher(found: crate::sources::Found, song: crate::sources::Song, si
             *found.lock().unwrap() = new;
             Ok(stream::Media::Source { url, local })
         })
-    })
+    }) }
 }
 
 /// The signed-in players a song visionOS can't play tries in turn: Premium's web player,
@@ -5091,6 +5256,8 @@ enum Found {
     Saved(Arc<Shared>),
     /// At one of the user's own sources, its download under way.
     Own(Arc<Shared>),
+    /// An add-on's stream, resolved but not opened yet.
+    Addons(crate::hires::Stream),
     Url(Source, ResolvedStream),
 }
 
@@ -5124,7 +5291,7 @@ impl ResolvedStream {
         let shared = match (&self.starts, &self.media) {
             (Some(starts), _) => Shared::segmented(starts.clone(), self.duration_ms, self.loudness_db, head_only),
             (None, stream::Media::Feed(_)) => Shared::feed(self.size, self.duration_ms, head_only),
-            (None, _) => Shared::new(self.size, self.duration_ms, self.loudness_db, self.opus, head_only),
+            (None, _) => Shared::new(self.size, self.duration_ms, self.loudness_db, stream::Format::from_opus(self.opus), None, head_only),
         };
         shared.set_info(self.info.clone());
         shared
@@ -5851,7 +6018,7 @@ mod download_source_tests {
     /// A download's buffer as it ended: done, refused for good (on record), refused with
     /// nothing on record, or failed otherwise.
     fn ended(how: &str) -> Arc<Shared> {
-        let shared = Shared::new(1, 0, None, false, false);
+        let shared = Shared::new(1, 0, None, crate::stream::Format::from_opus(false), None, false);
         shared.on_refused(|| {});
         match how {
             "done" => {}
@@ -6104,12 +6271,12 @@ mod own_source_tests {
 
     #[test]
     fn sources_come_after_a_download_and_before_anything_of_youtubes() {
-        let order = |sources, kept| places(sources, kept).collect::<Vec<_>>();
+        let order = |addons, sources, kept| places(addons, sources, kept).collect::<Vec<_>>();
         // Without a source to ask (or for what they aren't asked for): as it ever was.
-        assert_eq!(order(false, false), [Place::Download, Place::YouTube]);
-        assert_eq!(order(false, true), [Place::Download, Place::Kept, Place::YouTube]);
-        assert_eq!(order(true, false), [Place::Download, Place::Sources, Place::YouTube]);
-        assert_eq!(order(true, true), [Place::Download, Place::Sources, Place::Kept, Place::YouTube]);
+        assert_eq!(order(false, false, false), [Place::Download, Place::YouTube]);
+        assert_eq!(order(false, false, true), [Place::Download, Place::Kept, Place::YouTube]);
+        assert_eq!(order(false, true, false), [Place::Download, Place::Sources, Place::YouTube]);
+        assert_eq!(order(false, true, true), [Place::Download, Place::Sources, Place::Kept, Place::YouTube]);
     }
 
     #[test]
@@ -6438,7 +6605,7 @@ mod own_source_tests {
     /// goes on fetching (nothing is looked up or fetched again).
     #[test]
     fn play_takes_the_restored_songs_prefetch() {
-        let head = Shared::new(1 << 20, 0, None, true, true);
+        let head = Shared::new(1 << 20, 0, None, crate::stream::Format::from_opus(true), None, true);
         let prefetched: StreamSlot = Arc::new(std::sync::Mutex::new(Some(("v".to_owned(), head.clone()))));
         let ready = take_prefetched(&prefetched, "v", None, |_| true);
         assert!(ready.is_some_and(|s| Arc::ptr_eq(&s, &head)));
@@ -6470,7 +6637,7 @@ mod own_source_tests {
         generation.store(2, Ordering::Relaxed);
         assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup)), asked, "a prefetch from before a skip was kept");
 
-        let head = Shared::new(1 << 20, 0, None, true, true);
+        let head = Shared::new(1 << 20, 0, None, crate::stream::Format::from_opus(true), None, true);
         let prefetched: StreamSlot = Arc::new(std::sync::Mutex::new(Some(("v".to_owned(), head.clone()))));
         drop_prefetch(&prefetched);
         assert!(prefetched.lock().unwrap().is_none() && head.cancelled());
@@ -6481,18 +6648,18 @@ mod own_source_tests {
     /// that wouldn't refresh): the song opens afresh.
     #[test]
     fn playing_something_else_stops_the_restored_songs_prefetch() {
-        let head = Shared::new(1 << 20, 0, None, true, true);
+        let head = Shared::new(1 << 20, 0, None, crate::stream::Format::from_opus(true), None, true);
         let prefetched: StreamSlot = Arc::new(std::sync::Mutex::new(Some(("v".to_owned(), head.clone()))));
         assert!(take_prefetched(&prefetched, "other", None, |_| true).is_none());
         assert!(prefetched.lock().unwrap().is_none() && head.cancelled());
 
-        let failed = Shared::new(1 << 20, 0, None, true, true);
+        let failed = Shared::new(1 << 20, 0, None, crate::stream::Format::from_opus(true), None, true);
         let prefetched: StreamSlot = Arc::new(std::sync::Mutex::new(Some(("v".to_owned(), failed.clone()))));
         assert!(take_prefetched(&prefetched, "v", None, |_| false).is_none());
         assert!(prefetched.lock().unwrap().is_none() && failed.cancelled());
 
         // Replaying the current song keeps the next one's.
-        let next = Shared::new(1 << 20, 0, None, true, true);
+        let next = Shared::new(1 << 20, 0, None, crate::stream::Format::from_opus(true), None, true);
         let current = Shared::from_bytes(vec![0; 16], 1000, None);
         let prefetched: StreamSlot = Arc::new(std::sync::Mutex::new(Some(("next".to_owned(), next.clone()))));
         assert!(take_prefetched(&prefetched, "v", Some(current.clone()), |_| true).is_some_and(|s| Arc::ptr_eq(&s, &current)));
@@ -6705,7 +6872,7 @@ mod own_source_tests {
         assert!(asked_at(&r, "song", at, sources::song(&song)).is_none());
         assert!(asked_at(&r, "video", at, sources::song(&song)).is_some());
         // and with no source to ask, what's left is the copy on disk and YouTube.
-        assert_eq!(places(false, true).collect::<Vec<_>>(), [Place::Download, Place::Kept, Place::YouTube]);
+        assert_eq!(places(false, false, true).collect::<Vec<_>>(), [Place::Download, Place::Kept, Place::YouTube]);
 
         // A song that was itself listed: the same again, nothing carried.
         let Req::Play { video_id, song: carried, ask, .. } = play_without_sources("song", None, 7, at, false) else { panic!("not a play") };
@@ -6752,10 +6919,10 @@ mod own_source_tests {
         let file = wav(500_000);
         let on = AddOn::start(Has { runs_out_after: Some(2), ..Has::file(&file, 10) }).await;
         let fresh = on.file_url(2);
-        let refresh: stream::Refresh = Arc::new(move || {
+        let refresh: stream::Refresh = stream::Refresh { once: false, callback: Arc::new(move || {
             let url = fresh.clone();
             Box::pin(async move { Ok(stream::Media::Source { url, local: true }) })
-        });
+        }) };
         let shared = Shared::source(file.len() as u64, false, false);
         tokio::time::timeout(Duration::from_secs(20), stream::download_source(on.file_url(1), true, shared.clone(), Some(refresh))).await.expect("the download hung");
         assert_eq!(shared.error(), None);
@@ -6763,7 +6930,7 @@ mod own_source_tests {
         assert!(on.file_requests().iter().any(|head| head.starts_with("GET /file/2 ")));
 
         let on = AddOn::start(Has { runs_out_after: Some(2), ..Has::file(&file, 10) }).await;
-        let none: stream::Refresh = Arc::new(|| Box::pin(async { Err(anyhow::anyhow!("its source doesn't have it any more")) }));
+        let none: stream::Refresh = stream::Refresh { once: false, callback: Arc::new(|| Box::pin(async { Err(anyhow::anyhow!("its source doesn't have it any more")) })) };
         let told = Arc::new(AtomicBool::new(false));
         let shared = Shared::source(file.len() as u64, false, false);
         shared.on_refused({

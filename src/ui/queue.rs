@@ -114,17 +114,9 @@ impl Picked {
         *self = Self { on: true, mode: true, ..Self::default() };
     }
 
-    /// Pick row `i` alone, as a click does with Double-click to play on.
-    pub fn only(&mut self, i: usize) {
-        *self = Self { on: true, rows: [i].into(), anchor: Some(i), cursor: Some(i), mode: false };
-    }
-
     /// Do what a click on row `i` picked (`widgets::row_click`).
     pub fn click(&mut self, i: usize, pick: super::widgets::RowPick) {
-        match pick {
-            super::widgets::RowPick::Only => self.only(i),
-            p => self.pick(i, p == super::widgets::RowPick::Range),
-        }
+        self.pick(i, pick == super::widgets::RowPick::Range);
     }
 
     pub fn clear(&mut self) {
@@ -1391,7 +1383,7 @@ mod tests {
     #[test]
     fn unpicking_the_last_queue_row_exits_selection_unless_select_mode_is_on() {
         let mut sel = super::Picked::default();
-        sel.only(1);
+        sel.pick(1, false);
         assert!(sel.on && !sel.mode);
         sel.pick(1, false);
         assert!(!sel.on && sel.rows.is_empty() && sel.anchor.is_none());
@@ -1406,7 +1398,7 @@ mod tests {
     #[test]
     fn select_none_in_the_queue_exits_selection_unless_select_mode_is_on() {
         let mut sel = super::Picked::default();
-        sel.only(1);
+        sel.pick(1, false);
         sel.pick_all(3);
         assert_eq!(sel.rows, [0, 1, 2].into());
         sel.pick_all(3);

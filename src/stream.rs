@@ -86,6 +86,17 @@ pub enum Media {
     Segments(Vec<String>),
     /// HLS segments carrying audio and video in MPEG-TS. Only the AAC is buffered.
     TransportStream(Vec<String>),
+    /// A live HLS playlist whose segments keep arriving over time.
+    LiveHls(Box<LiveHls>),
+}
+
+/// Parameters for [`Media::LiveHls`].
+pub struct LiveHls {
+    pub media_url: String,
+    pub media_sequence: u64,
+    pub target_duration_s: f64,
+    pub initial_segments: Vec<String>,
+    pub transport_stream: bool,
 }
 
 /// Resolves fresh URLs for the same video and format.
@@ -147,6 +158,77 @@ impl Drop for Shared {
     }
 }
 
+/// Bounded queue of live HLS audio segments pushed by the playlist poller and consumed by `HlsSource`.
+pub struct LiveBuffer {
+    inner: Mutex<LiveInner>,
+    ready: Condvar,
+}
+
+struct LiveInner {
+    queue: std::collections::VecDeque<Bytes>,
+    ended: bool,
+    cancelled: bool,
+    error: Option<String>,
+}
+
+impl LiveBuffer {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(LiveInner {
+                queue: std::collections::VecDeque::new(),
+                ended: false,
+                cancelled: false,
+                error: None,
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn push(&self, data: Bytes) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.cancelled || inner.ended {
+            return;
+        }
+        inner.queue.push_back(data);
+        self.ready.notify_all();
+    }
+
+    pub(crate) fn finish(&self) {
+        self.inner.lock().unwrap().ended = true;
+        self.ready.notify_all();
+    }
+
+    fn fail(&self, reason: String) {
+        self.inner.lock().unwrap().error = Some(reason);
+        self.ready.notify_all();
+    }
+
+    fn cancel(&self) {
+        self.inner.lock().unwrap().cancelled = true;
+        self.ready.notify_all();
+    }
+
+    /// Waits for and returns the next segment, `Ok(None)` when the broadcast ends, or `Err` on failure/cancel.
+    pub fn pop(&self) -> anyhow::Result<Option<Bytes>> {
+        let mut inner = self.inner.lock().unwrap();
+        loop {
+            if inner.cancelled {
+                anyhow::bail!("cancelled");
+            }
+            if let Some(seg) = inner.queue.pop_front() {
+                return Ok(Some(seg));
+            }
+            if let Some(err) = &inner.error {
+                anyhow::bail!("{err}");
+            }
+            if inner.ended {
+                return Ok(None);
+            }
+            inner = self.ready.wait(inner).unwrap();
+        }
+    }
+}
+
 pub struct Shared {
     inner: Mutex<Inner>,
     ready: Condvar,
@@ -177,6 +259,8 @@ pub struct Shared {
     from: std::sync::OnceLock<u64>,
     /// HLS: each segment's start (s). Its blocks are the segments.
     pub segments: Option<Arc<[f64]>>,
+    /// Live HLS: unbounded stream of segments arriving in order.
+    pub live: Option<Arc<LiveBuffer>>,
     /// Flips to true once the download task has stopped (complete, failed or cancelled).
     done: tokio::sync::watch::Sender<bool>,
     /// Wakes waiting workers: `limit` lifted, a reader moved or left, or stopped.
@@ -196,30 +280,39 @@ impl Shared {
     /// A buffer for `total` bytes. `head_only` (a prefetch) fetches just the start until
     /// a reader opens it.
     pub fn new(total: u64, duration_ms: u64, loudness_db: Option<f32>, opus: bool, head_only: bool) -> Arc<Self> {
-        Self::build(block_count(total), total, total > WINDOWED_FROM, duration_ms, loudness_db, opus, false, false, None, head_only)
+        Self::build(block_count(total), total, total > WINDOWED_FROM, duration_ms, loudness_db, opus, false, false, None, None, head_only)
     }
 
     /// A buffer for a podcast feed's file of `total` bytes.
     pub fn feed(total: u64, duration_ms: u64, head_only: bool) -> Arc<Self> {
-        Self::build(block_count(total), total, total > WINDOWED_FROM, duration_ms, None, false, true, false, None, head_only)
+        Self::build(block_count(total), total, total > WINDOWED_FROM, duration_ms, None, false, true, false, None, None, head_only)
     }
 
     /// A buffer for a file of `total` bytes from one of the user's own sources. Its length
     /// isn't known before it's looked at (`look`, `set_length`), and nothing says how loud
     /// it is, so normalization leaves it as it is.
     pub fn source(total: u64, opus: bool, head_only: bool) -> Arc<Self> {
-        Self::build(block_count(total), total, total > WINDOWED_FROM, 0, None, opus, false, true, None, head_only)
+        Self::build(block_count(total), total, total > WINDOWED_FROM, 0, None, opus, false, true, None, None, head_only)
     }
 
     /// A buffer for an HLS stream's segments, starting at `starts` (s).
     pub fn segmented(starts: Vec<f64>, duration_ms: u64, loudness_db: Option<f32>, head_only: bool) -> Arc<Self> {
         // About as many segments (~7 s) as a windowed file has blocks (~8 s at 256 kbps).
         let windowed = starts.len() as u64 > WINDOWED_FROM / BLOCK;
-        Self::build(starts.len(), 0, windowed, duration_ms, loudness_db, false, false, false, Some(starts.into()), head_only)
+        Self::build(starts.len(), 0, windowed, duration_ms, loudness_db, false, false, false, Some(starts.into()), None, head_only)
+    }
+
+    /// A buffer for a live HLS stream whose segments arrive continuously.
+    pub fn live(loudness_db: Option<f32>) -> Arc<Self> {
+        Self::build(0, 0, false, 0, loudness_db, false, false, false, None, Some(Arc::new(LiveBuffer::new())), false)
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.live.is_some()
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn build(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, opus: bool, feed: bool, own: bool, segments: Option<Arc<[f64]>>, head_only: bool) -> Arc<Self> {
+    fn build(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, opus: bool, feed: bool, own: bool, segments: Option<Arc<[f64]>>, live: Option<Arc<LiveBuffer>>, head_only: bool) -> Arc<Self> {
         let limit = if head_only { HEAD_BLOCKS.min(n) } else { n };
         LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Arc::new(Self {
@@ -253,6 +346,7 @@ impl Shared {
             retired: std::sync::atomic::AtomicBool::new(false),
             from: std::sync::OnceLock::new(),
             segments,
+            live,
             done: tokio::sync::watch::Sender::new(false),
             changed: tokio::sync::Notify::new(),
             failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -441,6 +535,9 @@ impl Shared {
     /// Stop downloading (e.g. a prefetch that was superseded).
     pub fn cancel(&self) {
         self.inner.lock().unwrap().cancelled = true;
+        if let Some(live) = &self.live {
+            live.cancel();
+        }
         self.ready.notify_all();
         self.changed.notify_waiters();
     }
@@ -604,7 +701,7 @@ impl UrlSlot {
         let urls: &mut [String] = match &mut slot.0 {
             Media::File(url) => std::slice::from_mut(url),
             Media::Segments(urls) | Media::TransportStream(urls) => urls,
-            Media::Feed(_) | Media::Source { .. } => return false,
+            Media::Feed(_) | Media::Source { .. } | Media::LiveHls { .. } => return false,
         };
         if !urls.iter().any(|u| host_of(u) == Some(tried_host)) {
             return true;
@@ -694,6 +791,12 @@ pub async fn download_source(url: String, local: bool, shared: Arc<Shared>, refr
 
 /// `http`: the client the stream's URLs were resolved with (none for `Media::Source`).
 async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Arc<Shared>, refresh: Option<Refresh>, ahead: Option<Ahead>) {
+    if let Media::LiveHls(live_hls) = media {
+        if let (Some(http), Some(live)) = (http, shared.live.clone()) {
+            run_live_hls(http, *live_hls, ua, shared, live, refresh).await;
+        }
+        return;
+    }
     let segments = shared.segments.as_ref().map(|s| s.len());
     let transport_stream = matches!(&media, Media::TransportStream(_));
     // YouTube sometimes ends a Safari playlist with an empty segment shorter
@@ -738,6 +841,7 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                             Media::Feed(url) => (url.clone(), Range::Header(a, b), slot.1, None),
                             Media::Source { url, local } => (url.clone(), Range::Header(a, b), slot.1, Some(*local)),
                             Media::Segments(urls) | Media::TransportStream(urls) => (urls[idx].clone(), Range::Whole, slot.1, None),
+                            Media::LiveHls(_) => unreachable!("live HLS uses run_live_hls"),
                         }
                     };
                     let res = if idx >= FAIL_FROM.load(std::sync::atomic::Ordering::Relaxed) {
@@ -814,6 +918,120 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                     break;
                 }
             }
+        }
+    }
+    shared.done.send_replace(true);
+}
+
+/// Polls a live HLS media playlist and pushes newly appearing segments into `live`.
+async fn run_live_hls(
+    mut http: reqwest::Client,
+    live_hls: LiveHls,
+    ua: String,
+    shared: Arc<Shared>,
+    live: Arc<LiveBuffer>,
+    refresh: Option<Refresh>,
+) {
+    let LiveHls { mut media_url, media_sequence, mut target_duration_s, initial_segments, mut transport_stream } = live_hls;
+    let fetch_seg = |client: reqwest::Client, url: String, ua: String, ts: bool| async move {
+        let data = fetch(&client, &url, &ua, Range::Whole).await?;
+        if ts { crate::hls::unpack_audio(&data) } else { Ok(data) }
+    };
+    let mut next_seq = media_sequence;
+    for url in initial_segments {
+        let res = tokio::select! {
+            _ = shared.stopped() => break,
+            r = fetch_seg(http.clone(), url, ua.clone(), transport_stream) => r,
+        };
+        match res {
+            Ok(data) => {
+                live.push(data);
+                next_seq += 1;
+            }
+            Err(e) => {
+                let msg = format!("live HLS initial segment failed: {e:#}");
+                live.fail(msg.clone());
+                shared.fail(msg, false, false);
+                shared.done.send_replace(true);
+                return;
+            }
+        }
+    }
+    let mut consecutive_failures = 0u32;
+    loop {
+        let poll = Duration::from_secs_f64((target_duration_s * 0.5).clamp(1.5, 5.0));
+        tokio::select! {
+            _ = shared.stopped() => {
+                live.cancel();
+                break;
+            }
+            _ = tokio::time::sleep(poll) => {}
+        }
+        let text = tokio::select! {
+            _ = shared.stopped() => {
+                live.cancel();
+                break;
+            }
+            r = async {
+                http.get(&media_url).header("User-Agent", &ua).timeout(Duration::from_secs(8)).send().await?.error_for_status()?.text().await
+            } => r,
+        };
+        let text = match text {
+            Ok(t) => {
+                consecutive_failures = 0;
+                t
+            }
+            Err(e) => {
+                consecutive_failures += 1;
+                if consecutive_failures >= 2
+                    && let Some(refresher) = &refresh
+                    && let Ok(Media::LiveHls(fresh)) = refresher().await
+                {
+                    media_url = fresh.media_url;
+                    target_duration_s = fresh.target_duration_s;
+                    transport_stream = fresh.transport_stream;
+                    http = crate::proxy::http();
+                    consecutive_failures = 0;
+                    continue;
+                }
+                if consecutive_failures >= 4 {
+                    let msg = format!("live HLS playlist failed: {e:#}");
+                    live.fail(msg.clone());
+                    shared.fail(msg, false, false);
+                    break;
+                }
+                continue;
+            }
+        };
+        let playlist = crate::innertube::hls_playlist(&text);
+        target_duration_s = playlist.target_duration_s;
+        for (i, (_, url)) in playlist.segments.into_iter().enumerate() {
+            let seq = playlist.media_sequence + i as u64;
+            if seq < next_seq {
+                continue;
+            }
+            let res = tokio::select! {
+                _ = shared.stopped() => {
+                    live.cancel();
+                    shared.done.send_replace(true);
+                    return;
+                }
+                r = fetch_seg(http.clone(), url.clone(), ua.clone(), transport_stream) => r,
+            };
+            match res {
+                Ok(data) => {
+                    live.push(data);
+                    next_seq = seq + 1;
+                }
+                Err(e) => {
+                    log::warn!("live HLS segment {seq} failed ({e:#}); retrying on next poll");
+                    break;
+                }
+            }
+        }
+        if playlist.ended {
+            live.finish();
+            break;
         }
     }
     shared.done.send_replace(true);
@@ -1263,6 +1481,9 @@ fn index_follows_audio(head: &[u8]) -> bool {
 
 fn decoder_over(mut reader: StreamReader, seekable: bool) -> anyhow::Result<TrackDecoder> {
     let shared = reader.shared.clone();
+    if let Some(live) = shared.live.clone() {
+        return Ok(TrackDecoder::Hls(Box::new(crate::hls::HlsSource::new_live(reader, live)?)));
+    }
     if let Some(starts) = shared.segments.clone() {
         let duration_ms = shared.duration_ms;
         return Ok(TrackDecoder::Hls(Box::new(crate::hls::HlsSource::new(reader, starts, duration_ms)?)));
@@ -2195,7 +2416,7 @@ mod tests {
 
     #[tokio::test]
     async fn windowed_download_keeps_workers_until_last_reader_leaves() {
-        let shared = super::Shared::build(1, 1, true, 0, None, false, false, false, None, false);
+        let shared = super::Shared::build(1, 1, true, 0, None, false, false, false, None, None, false);
         let reader = super::StreamReader::new(shared.clone());
         shared.put(0, bytes::Bytes::from_static(b"x"));
         // Fetching every block once signals finished, but seeks may need evicted blocks again.

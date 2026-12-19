@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use super::arrive;
-use super::widgets::{self, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
+use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
@@ -267,7 +267,7 @@ fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
 }
 
 fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) {
-    release_card_row(ui, id, title, cards, acts, false);
+    release_card_row(ui, id, title, cards, acts, false, None);
 }
 
 /// [`card_row`] with Show all at the end of its heading: whether it was clicked.
@@ -287,19 +287,22 @@ fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &
     all
 }
 
-fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
+/// [`card_row`] with a button in its heading. Returns whether the arrows reached the end,
+/// where there can be `more` to bring in, and whether the button was clicked.
+fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool, button: Option<HeaderButton>) -> (bool, bool) {
     if cards.is_empty() {
-        return false;
+        return (false, false);
     }
     let g = arrive::group(ui, id);
-    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
+    let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_buttons(ui, title, None, None, Some(shelf_arrows(ui, id, more)), button.as_slice(), None));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let reached_end = h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
         }
-    }).1
+    }).1;
+    (reached_end, clicked.is_some())
 }
 
 /// Songs laid out in columns of `rows`, scrolling sideways (Quick picks). Clicking a
@@ -771,12 +774,19 @@ fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g
 /// cards render in 16:9 (`CARD_WIDE × CARD`) alongside square `CARD × CARD` cards.
 #[allow(clippy::too_many_arguments)]
 fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
+    cards_shelf_buttons(ui, liked, acts, id, title, strap, thumb, cards, widescreen, &[], hide);
+}
+
+/// [`cards_shelf`] with `buttons` in its heading: which of them was clicked.
+#[allow(clippy::too_many_arguments)]
+fn cards_shelf_buttons(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, buttons: &[HeaderButton], hide: Option<&mut bool>) -> Option<usize> {
     let g = arrive::group(ui, id);
-    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_menu(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), hide));
+    let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), buttons, hide));
     let nudge = r as i32 - l as i32;
     let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
     let widths: Vec<f32> = row.iter().map(|(_, _, w)| *w).collect();
     h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row));
+    clicked
 }
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
@@ -2038,16 +2048,13 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         {
             widgets::shelf_reveal(ui.ctx(), &row_id, had);
         }
-        let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
-        let pressed = ui.push_id(&row_id, |ui| match shelf.load {
-            ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked(),
-            ArtistReleaseLoad::Loading(_) => {
-                ui.label(crate::tr!("ui-loading"));
-                false
-            }
-            ArtistReleaseLoad::Failed(_) => pill(ui, crate::tr!("ui-try-again"), None, false).on_hover_text(crate::tr!("nav-load-failed")).clicked(),
-            ArtistReleaseLoad::Exhausted => false,
-        }).inner;
+        let button = match shelf.load {
+            ArtistReleaseLoad::Ready(_) => Some(HeaderButton::new(crate::tr!("nav-more-releases"))),
+            ArtistReleaseLoad::Loading(_) => Some(HeaderButton { enabled: false, ..HeaderButton::new(crate::tr!("ui-loading")) }),
+            ArtistReleaseLoad::Failed(_) => Some(HeaderButton { hint: Some(crate::tr!("nav-load-failed")), ..HeaderButton::new(crate::tr!("ui-try-again")) }),
+            ArtistReleaseLoad::Exhausted => None,
+        };
+        let (reached_end, pressed) = release_card_row(ui, &row_id, title, &shelf.cards, acts, more, button);
         let had = shelf.cards.len();
         if (pressed || (more && reached_end)) && let Some(source) = shelf.start() {
             if pressed {
@@ -2062,26 +2069,25 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Their songs you've saved, less those hidden as explicit.
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, None);
         // All of them as one queue: the cards only play one each, and the shelf only has
         // some of them. Without the list they're on, the shelf's.
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
+        let list = a.library_list.clone().map(Target::Playlist);
+        let mut buttons = Vec::new();
         if !songs.is_empty() {
-            ui.push_id(("a-lib-play", id), |ui| ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let list = a.library_list.clone().map(Target::Playlist);
-                if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
-                    acts.push(list.clone().map_or_else(|| Action::Play(songs.clone(), 0), |l| Action::PlayCollection(l, false)));
-                }
-                if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    acts.push(list.clone().map_or_else(|| Action::Shuffle(songs), |l| Action::PlayCollection(l, true)));
-                }
-                if let Some(list) = list
-                    && pill(ui, crate::tr!("nav-show-all"), None, false).clicked()
-                {
-                    acts.push(Action::Open(list));
-                }
-            }));
+            buttons.push(HeaderButton { glyph: Some(icon::PLAY), ..HeaderButton::new(crate::tr!("ui-play")) });
+            buttons.push(HeaderButton { glyph: Some(icon::SHUFFLE), ..HeaderButton::new(crate::tr!("ui-shuffle")) });
+            if list.is_some() {
+                buttons.push(HeaderButton::new(crate::tr!("nav-show-all")));
+            }
+        }
+        match (cards_shelf_buttons(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, &buttons, None), list) {
+            (Some(0), Some(list)) => acts.push(Action::PlayCollection(list, false)),
+            (Some(0), None) => acts.push(Action::Play(songs, 0)),
+            (Some(1), Some(list)) => acts.push(Action::PlayCollection(list, true)),
+            (Some(1), None) => acts.push(Action::Shuffle(songs)),
+            (Some(_), Some(list)) => acts.push(Action::Open(list)),
+            _ => {}
         }
     }
     card_row(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts);

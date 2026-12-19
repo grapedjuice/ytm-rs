@@ -1175,8 +1175,14 @@ fn search_box_layout(
     (box_left - left_edge, width)
 }
 
-/// The least shade behind a frosted top row while the page is scrolled under it.
-const MIN_BAND_SHADE: f32 = 0.55;
+/// The least blur behind a frosted top row, in points: any less and song rows scrolled under
+/// the back and forward buttons stay sharp enough to read through them.
+const MIN_TOP_BLUR: f32 = 24.0;
+/// How far the frost reaches below the row, fading out, so the page melts into it.
+const TOP_FROST_BELOW: f32 = 20.0;
+/// How much of the blurred art's highlights the top row rolls off (0 to 1), so its controls
+/// stay readable over bright covers without a dark shade.
+const TOP_FROST_TAME: f32 = 1.0;
 
 pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     // With the app's own title bar the account button sits in the window buttons' notch,
@@ -1197,7 +1203,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     // What the theme puts behind the row, under its widgets.
     let flat = flat_bar_color(app);
     let glass = app.look().app.glass.top_bar.filter(|_| !theme::light() && flat.is_none());
-    if tb.capsule_px.is_none() && (tb.band.is_some() || glass.is_some()) && !theme::light() {
+    // The page runs under the row only with working glass; without it, it starts below.
+    let under = glass.filter(|_| crate::shader::glass_ready());
+    if tb.capsule_px.is_none() && (tb.band.is_some() || under.is_some()) && !theme::light() {
         let shade = |a: f32| flat.map_or_else(|| theme::shade(a), |c| theme::with_alpha(c, a));
         let r = ui.max_rect();
         let screen = ui.ctx().content_rect();
@@ -1206,28 +1214,23 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let scrolled = (app.page_scrolled / 40.0).clamp(0.0, 1.0);
         let on = if tb.band_on_scroll { scrolled } else { 1.0 };
         // The band takes the pointer from what's scrolled under it.
-        if let Some(g) = glass {
+        if let Some(g) = under {
             let back = Rect::from_min_size(band.min, vec2(band.width(), r.top() + search_h + 6.0 - screen.top()));
             ui.interact(back, ui.scope_id().with("band-back"), Sense::click_and_drag());
             // It runs up over the window's top, so it moves the window as the title bar would.
             super::titlebar::drag_area_over_search(ui, back, "band-back");
-            // Down to where the page starts, so nothing at rest sits in the blur.
-            let frosted = band.with_max_y(r.top() + search_h.max(42.0) + 6.0);
-            // It's there once the page has moved under it, and fades out down its lower edge
-            // and at its ends, so it never ends in a visible line.
-            let fade = (search_h.max(42.0) * 0.8).round();
-            crate::shader::frost_contained(ui.painter(), frosted, crate::shader::Frost { look: g, radius: 0.0, opacity: scrolled, fade }, 28.0);
-            // Bright art scrolled under it shows through the blur and the controls get lost in
-            // it: once the page moves, an even shade over the row, as much as the theme's own
-            // band leaves out. It fades out over the same stretch as the frost, so there's
-            // only the one fade to see.
-            let s = MIN_BAND_SHADE * scrolled - a * on;
-            if s > 0.0 {
-                fade_out_down(ui.painter(), frosted, fade, 28.0, shade(s));
-            }
+            // Fully blurred behind everything in the row, then fading out a little way into the
+            // page below it, so what scrolls up dissolves before it reaches the controls and
+            // the frost never ends in a line. It's there only once the page has moved, so at
+            // rest the row is clear.
+            let row_bottom = r.top() + search_h.max(42.0) + 6.0;
+            let frosted = band.with_max_y(row_bottom + TOP_FROST_BELOW);
+            let look = [g[0].max(MIN_TOP_BLUR), g[1], g[2]];
+            crate::shader::frost_under_controls(ui.painter(), frosted, crate::shader::Frost { look, radius: 0.0, opacity: scrolled, fade: TOP_FROST_BELOW + 12.0 }, 28.0, TOP_FROST_TAME);
             if a > 0.0 {
+                // The theme's own tint keeps its shape: down to where the page starts.
                 let top = crate::preset::colour(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
-                fade_out_down(ui.painter(), frosted, fade, 28.0, top);
+                fade_out_down(ui.painter(), band.with_max_y(row_bottom), (search_h.max(42.0) * 0.8).round(), 28.0, top);
             }
         } else if a > 0.0 {
             let top = crate::preset::colour(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));

@@ -85,7 +85,7 @@ Most YouTube Music desktop apps are the website running in a hidden browser. Aer
 - **Last.fm, ListenBrainz and Discord:** scrobbling and Rich Presence.
 
 **Desktop**
-- System media controls with a seekable timeline, taskbar thumbnail buttons, close to tray (Wayland too) with a setting for a click on the tray icon to play or pause (Windows and macOS), opening when you sign in (in a window, minimized or in the tray), song notifications while the window is in the background, a choice of page to open on, a collapsible sidebar and screen-reader-accessible controls.
+- System media controls with a seekable timeline, taskbar thumbnail buttons, close to tray (Wayland too) with a setting for a click on the tray icon to play or pause, opening when you sign in (in a window, minimized or in the tray), song notifications while the window is in the background, a choice of page to open on, a collapsible sidebar and screen-reader-accessible controls.
 - The app draws its own title bar on Windows, so the window is one surface, and on Linux desktops that draw none. On Windows 11, Mica or Acrylic can show behind the window.
 - **Your language:** the interface comes in 21 languages, and song titles, shelves and charts can follow your language and country.
 - **Touch screens:** swipe to scroll pages and lyrics, and swipe the player bar up to open Now playing.
@@ -220,7 +220,7 @@ The app is at `target\release\ytm-rs.exe`.
 
 ```sh
 sudo apt install build-essential pkg-config perl libasound2-dev libgtk-3-dev \
-  libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
+  libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev
 cargo build --release
 ```
 

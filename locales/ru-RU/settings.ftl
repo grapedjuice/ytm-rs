@@ -409,7 +409,6 @@ settings-autostart-tray = В трее
 settings-autostart-failed = Не удалось изменить автозапуск: { $error }
 settings-tray-click-plays = Нажатие на значок в трее для воспроизведения или паузы
 settings-tray-click-plays-desc = Нажатие на значок через мгновение запускает или ставит на паузу вместо показа окна. Двойное нажатие возвращает окно, как и нажатие, когда нечего воспроизводить.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = Показывает название, исполнителя и обложку нового трека, если окно свёрнуто, скрыто в области уведомлений или перекрыто другими окнами.
 settings-song-notifications-unavailable = Нужна установленная версия. Windows показывает уведомления только от приложений из меню «Пуск».
 settings-song-notifications = Уведомления о треках

@@ -65,19 +65,15 @@ sed "s|^Exec=ytm-rs|Exec=$lib/ytm-rs|" "$here/ytm-rs.desktop" > "$desktop"
 cp "$here/ytm-rs.png" "$icon"
 refresh
 
-# Libraries: WebKitGTK (sign-in, lyrics), GTK, the tray's appindicator, ALSA and
-# libxkbcommon-x11 (without it the window can't open on X11). GStreamer's good plugins:
+# Libraries: WebKitGTK (sign-in, lyrics), GTK, ALSA and libxkbcommon-x11 (without it
+# the window can't open on X11). GStreamer's good plugins:
 # WebKitGTK plays sound through them, and without them sign-in freezes at Google's
 # captcha (#625). And desktop-file-utils: browsers find the app for `aeri://` links
 # in its MIME cache.
 missing=$(ldd "$lib/ytm-rs" 2>/dev/null | awk '/not found/ { print $1 }' | tr '\n' ' ')
 command -v update-desktop-database >/dev/null || missing="${missing}desktop-file-utils "
-# (Loaded at run time, so ldd doesn't list them. ldconfig is in /sbin, off a user's PATH on Debian.)
+# (Loaded at run time, so ldd doesn't list it. ldconfig is in /sbin, off a user's PATH on Debian.)
 ldconfig=$(command -v ldconfig || echo /sbin/ldconfig)
-appindicator=$("$ldconfig" -p 2>/dev/null | grep -c 'libayatana-appindicator3\|libappindicator3' || true)
-if [ "$appindicator" = 0 ]; then
-    missing="${missing}libayatana-appindicator3.so.1 (the tray icon) "
-fi
 if ! "$ldconfig" -p 2>/dev/null | grep -q 'libxkbcommon-x11\.so\.0'; then
     missing="${missing}libxkbcommon-x11.so.0 (the window, on X11) "
 fi
@@ -98,12 +94,9 @@ if [ -n "$missing" ]; then
     if [ -e /run/ostree-booted ] && command -v rpm-ostree >/dev/null; then
         # Fedora Atomic (Silverblue, Kinoite, Bazzite...): dnf can't change the system,
         # packages are layered on it with rpm-ostree, which takes a restart.
-        layer=""
-        [ "$appindicator" != 0 ] || layer="$layer libayatana-appindicator-gtk3"
-        [ -z "$nogst" ] || layer="$layer gstreamer1-plugins-good.$(uname -m)"
-        if [ -n "$layer" ]; then
+        if [ -n "$nogst" ]; then
             echo "On this system they're added with rpm-ostree, then a restart:"
-            echo "  rpm-ostree install$layer"
+            echo "  rpm-ostree install gstreamer1-plugins-good.$(uname -m)"
         else
             echo "On this system they're added with rpm-ostree, then a restart."
         fi
@@ -112,13 +105,13 @@ if [ -n "$missing" ]; then
         # Ubuntu 24.04 renamed some of these with a t64 suffix (64-bit time) and apt-get
         # refuses the old name, which installs none of them: the new name where apt can install it.
         t64() { for p in "$@"; do if LC_ALL=C apt-cache policy "${p}t64" 2>/dev/null | grep -q 'Candidate: [^(]'; then echo "${p}t64"; else echo "$p"; fi; done; }
-        $sudo apt-get install -y $(t64 libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 libasound2 libxkbcommon-x11-0) gstreamer1.0-plugins-good desktop-file-utils || installed=0
+        $sudo apt-get install -y $(t64 libwebkit2gtk-4.1-0 libgtk-3-0 libasound2 libxkbcommon-x11-0) gstreamer1.0-plugins-good desktop-file-utils || installed=0
     elif command -v dnf >/dev/null; then
-        $sudo dnf install -y webkit2gtk4.1 gtk3 libayatana-appindicator-gtk3 alsa-lib libxkbcommon-x11 "gstreamer1-plugins-good.$(uname -m)" desktop-file-utils || installed=0
+        $sudo dnf install -y webkit2gtk4.1 gtk3 alsa-lib libxkbcommon-x11 "gstreamer1-plugins-good.$(uname -m)" desktop-file-utils || installed=0
     elif command -v pacman >/dev/null; then
-        $sudo pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3 libayatana-appindicator alsa-lib libxkbcommon-x11 gst-plugins-good desktop-file-utils || installed=0
+        $sudo pacman -S --needed --noconfirm webkit2gtk-4.1 gtk3 alsa-lib libxkbcommon-x11 gst-plugins-good desktop-file-utils || installed=0
     elif command -v zypper >/dev/null; then
-        $sudo zypper --non-interactive install libwebkit2gtk-4_1-0 libgtk-3-0 libayatana-appindicator3-1 alsa libxkbcommon-x11-0 gstreamer-plugins-good desktop-file-utils || installed=0
+        $sudo zypper --non-interactive install libwebkit2gtk-4_1-0 libgtk-3-0 alsa libxkbcommon-x11-0 gstreamer-plugins-good desktop-file-utils || installed=0
     else
         installed=0
     fi

@@ -1150,7 +1150,7 @@ pub struct App {
     /// A launch at sign-in that opens minimized or in the tray, until the first frame does it.
     start_hidden: Option<crate::autostart::Start>,
     /// A left click on the tray icon plays or pauses instead of bringing the window back
-    /// (Windows and macOS: on Linux a click always opens the icon's menu).
+    /// (on some Linux desktops a click opens the icon's menu instead).
     tray_click_plays: bool,
     /// When a tray click that plays or pauses came, while it may still turn out a double-click.
     tray_click: Option<std::time::Instant>,
@@ -1177,8 +1177,11 @@ pub struct App {
     notifier: Option<crate::notify::Notifier>,
     /// The playback generation last looked at for a notification, and its song.
     notified: Option<(u64, String)>,
-    /// The tray icon couldn't be made (e.g. no GTK): don't try again, × quits.
+    /// The tray icon couldn't be made (e.g. no D-Bus at launch): don't try again, × quits.
     tray_failed: bool,
+    /// Close to tray was on when the app opened, or has had its icon since: a desktop with
+    /// no tray (Linux) doesn't turn it off then, as the tray may only be late or restarting.
+    tray_wait: bool,
     /// Why the tray can't work on this system (`tray::Unsupported`), shown under the
     /// setting, which turned itself off.
     tray_error: Option<String>,
@@ -1597,6 +1600,7 @@ impl App {
             notifier: None,
             notified: None,
             tray_failed: false,
+            tray_wait: get("close_to_tray").is_some_and(|v| v == "1"),
             tray_error: None,
             in_tray: false,
             tray_left_focus: false,

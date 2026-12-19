@@ -433,7 +433,6 @@ settings-autostart-tray = במגש המערכת
 settings-autostart-failed = לא ניתן לשנות מה מופעל עם המחשב: { $error }
 settings-tray-click-plays = לחיצה על סמל המגש להפעלה או השהיה
 settings-tray-click-plays-desc = לחיצה על הסמל מפעילה או משהה, אחרי רגע, במקום להחזיר את החלון. לחיצה כפולה מחזירה אותו, וכך גם לחיצה כשאין מה להשמיע.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = כשמתחיל שיר חדש בזמן שהחלון ממוזער, במגש המערכת או מאחורי חלונות אחרים, מציג את הכותרת, האומן והעטיפה בהתראה.
 settings-song-notifications-unavailable = דורש את האפליקציה המותקנת: Windows מציג התראות רק מאפליקציות בתפריט התחלה.
 settings-song-notifications = התראות שירים

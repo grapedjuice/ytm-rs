@@ -409,7 +409,6 @@ settings-autostart-tray = Dans la zone de notification
 settings-autostart-failed = Impossible de modifier le démarrage automatique : { $error }
 settings-tray-click-plays = Cliquer sur l’icône de la zone de notification pour lire ou mettre en pause
 settings-tray-click-plays-desc = Un clic sur l’icône lance la lecture ou met en pause un instant plus tard, au lieu de ramener la fenêtre. Un double-clic la ramène, tout comme un clic lorsqu’il n’y a rien à lire.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = Affiche le titre, l’artiste et la pochette du nouveau morceau si la fenêtre est réduite, dans la zone de notification ou derrière d’autres fenêtres.
 settings-song-notifications-unavailable = Nécessite l’application installée. Windows affiche uniquement les notifications des applications du menu Démarrer.
 settings-song-notifications = Notifications de titre

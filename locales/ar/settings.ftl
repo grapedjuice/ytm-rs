@@ -433,7 +433,6 @@ settings-autostart-tray = في شريط النظام
 settings-autostart-failed = تعذّر تغيير ما يبدأ مع جهازك: { $error }
 settings-tray-click-plays = النقر على أيقونة شريط النظام للتشغيل أو الإيقاف المؤقت
 settings-tray-click-plays-desc = النقر على الأيقونة يشغّل أو يوقف مؤقتاً بعد لحظة بدلاً من إظهار النافذة. النقر المزدوج يُظهرها، وكذلك النقر عندما لا يوجد شيء قيد التشغيل.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = عند بدء أغنية جديدة أثناء تصغير النافذة, وجودها في شريط النظام أو خلف نوافذ أخرى، يتم عرض عنوانها والفنان والغلاف في إشعار.
 settings-song-notifications-unavailable = يتطلب التطبيق المثبّت: يعرض Windows الإشعارات فقط من التطبيقات الموجودة في قائمة ابدأ.
 settings-song-notifications = إشعارات الأغاني

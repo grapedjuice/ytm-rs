@@ -409,7 +409,6 @@ settings-autostart-tray = In het systeemvak
 settings-autostart-failed = Kon automatisch starten niet wijzigen: { $error }
 settings-tray-click-plays = Klik op het systeemvakpictogram om af te spelen of te pauzeren
 settings-tray-click-plays-desc = Een klik op het pictogram speelt af of pauzeert even later, in plaats van het venster terug te halen. Dubbelklikken haalt het terug, net als klikken wanneer er niets af te spelen is.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = Toont een melding met titel, artiest en hoes als er een nieuw nummer begint terwijl het venster geminimaliseerd is, in het systeemvak staat of achter andere vensters zit.
 settings-song-notifications-unavailable = Vereist de geïnstalleerde app. Windows toont alleen meldingen van apps in het startmenu.
 settings-song-notifications = Nummermeldingen

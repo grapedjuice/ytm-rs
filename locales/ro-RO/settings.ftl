@@ -487,7 +487,6 @@ settings-autostart-tray = În zona de notificare
 settings-autostart-failed = Nu s-a putut modifica pornirea automată: { $error }
 settings-tray-click-plays = Clic pe pictograma din zona de notificare pentru redare sau pauză
 settings-tray-click-plays-desc = Un clic pe pictogramă pornește sau întrerupe redarea după o scurtă întârziere. Un dublu clic readuce fereastra, la fel ca un singur clic când nu e nimic de redat.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = Când începe o piesă nouă și fereastra este minimizată, în zona de notificare sau în spatele altor ferestre, arată o notificare cu titlul, artistul și coperta.
 settings-song-notifications-unavailable = Necesită instalarea aplicației. Windows afișează notificări doar pentru aplicațiile din meniul Start.
 settings-song-notifications = Notificări despre piese

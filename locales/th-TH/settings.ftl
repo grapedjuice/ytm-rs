@@ -409,7 +409,6 @@ settings-autostart-tray = ในถาดระบบ
 settings-autostart-failed = ไม่สามารถเปลี่ยนการเปิดพร้อมระบบได้: { $error }
 settings-tray-click-plays = คลิกไอคอนถาดระบบเพื่อเล่นหรือหยุดชั่วคราว
 settings-tray-click-plays-desc = คลิกที่ไอคอนจะเล่นหรือหยุดชั่วคราวในอีกสักครู่ แทนการดึงหน้าต่างกลับมา ดับเบิลคลิกจะดึงหน้าต่างกลับมา เช่นเดียวกับการคลิกเมื่อไม่มีอะไรกำลังเล่น
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = เมื่อเพลงใหม่เริ่มเล่นในขณะที่หน้าต่างย่อเล็กสุด ในถาดหรือหลังหน้าต่างอื่นๆ ให้แสดงชื่อเพลง ศิลปิน และเพลงคัฟเวอร์ในการแจ้งเตือน
 settings-song-notifications-unavailable = ต้องการแอปที่ติดตั้ง: Windows แสดงเฉพาะการแจ้งเตือนจากแอปในเมนู Start
 settings-song-notifications = การแจ้งเตือนเพลง

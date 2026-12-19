@@ -409,7 +409,6 @@ settings-autostart-tray = En la bandeja
 settings-autostart-failed = No se pudo cambiar lo que se inicia con tu equipo: { $error }
 settings-tray-click-plays = Clic en el icono de la bandeja para reproducir o pausar
 settings-tray-click-plays-desc = Un clic en el icono reproduce o pausa, un instante después, en lugar de traer la ventana al frente. Un doble clic la trae al frente, igual que un clic cuando no hay nada que reproducir.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-song-notifications-desc = Cuando empieza una canción nueva con la ventana minimizada, en la bandeja o detrás de otras, muestra su título, artista y portada en una notificación.
 settings-song-notifications-unavailable = Necesita la app instalada: Windows solo muestra notificaciones de apps del menú Inicio.
 settings-song-notifications = Notificaciones de canciones

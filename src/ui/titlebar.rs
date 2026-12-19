@@ -417,13 +417,15 @@ pub fn sidebar_button_rect(ctx: &egui::Context, open_right: f32, back: Rect, col
 
 /// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and
 /// Windows forgets where the maximize button was until it's drawn again (not in the mini
-/// player or full screen). `full` means the full window layout is showing.
+/// player or full screen). `full` means the full window layout is showing — the lights
+/// follow it only there. `pill`: the mini player is the see-through pill, whose window's
+/// backing has to be the clear one; the backing is kept at it in every layout.
 ///
 /// macOS puts them back where its own title strip would have them when it lays the
 /// window out again (resized, full screen left, the frame back after the mini player),
 /// and that can come after the frame drawn for the change. So for a moment after one,
 /// it's looked at again a few times a second, until they stay put.
-pub fn sync(ctx: &egui::Context, full: bool) {
+pub fn sync(ctx: &egui::Context, full: bool, pill: bool) {
     #[cfg(windows)]
     frame::snap_forget();
     #[cfg(target_os = "macos")]
@@ -432,14 +434,14 @@ pub fn sync(ctx: &egui::Context, full: bool) {
         let (now, state) = ctx.input(|i| (i.time, (i.viewport().inner_rect.map(|r| r.size()), i.viewport().fullscreen, i.focused)));
         let (last, until) = ctx.data(|d| d.get_temp::<((Option<egui::Vec2>, Option<bool>, bool), f64)>(id)).map_or((None, 0.0), |(l, u)| (Some(l), u));
         let until = if last != Some(state) { now + 1.0 } else { until };
-        let moved = full && mac::sync(f64::from(HEIGHT) / 2.0, f64::from(LIGHTS_X));
+        let moved = mac::sync(full, pill, f64::from(HEIGHT) / 2.0, f64::from(LIGHTS_X));
         let until = if moved { until.max(now + 0.5) } else { until };
         ctx.data_mut(|d| d.insert_temp(id, (state, until)));
         if now < until {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
-    let _ = (ctx, full);
+    let _ = (ctx, full, pill);
 }
 
 /// Move the window by `rect` where nothing else on it takes the pointer; double-click
@@ -911,12 +913,12 @@ pub use mac::set_mini;
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::sync::atomic::{AtomicPtr, Ordering};
+    use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
 
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, Message};
     use objc2::runtime::{AnyClass, NSObjectProtocol};
-    use objc2_app_kit::{NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
+    use objc2_app_kit::{NSColor, NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
     use objc2_foundation::{NSClassFromString, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
 
     static VIEW: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -958,14 +960,24 @@ mod mac {
         }
     }
 
-    /// Put the traffic lights' left edge at `left` and their middle `center_y` down from
-    /// the window's top. Whether the buttons moved.
-    pub fn sync(center_y: f64, left: f64) -> bool {
+    /// Keep the window backing at `pill`'s (see `set_backing`) whatever the layout, and,
+    /// when `full`, put the traffic lights' left edge at `left` and their middle
+    /// `center_y` down from the window's top. Whether anything had to change.
+    pub fn sync(full: bool, pill: bool, center_y: f64, left: f64) -> bool {
         let Some(window) = main_window() else { return false };
+        // Only macOS 26 composites its light backing beneath the app's surface when it
+        // lays the window out (#383); older systems get no backing set here, as before.
+        let backed = if macos_major() >= 26 { set_backing(&window, pill) } else { false };
         let mask = window.styleMask();
         // Borderless is the compact pill; full screen has macOS's own top, sliding down.
         if !mask.contains(NSWindowStyleMask::Titled) || mask.contains(NSWindowStyleMask::FullScreen) {
-            return false;
+            return backed;
+        }
+        // The lights follow the full layout's top row only: moving them for the mini
+        // player's strip displaced the whole chrome into the window (#578). The backing
+        // above is the pill's already.
+        if !full {
+            return backed;
         }
         if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
             // Restoring decorations after the compact pill resets the style mask.
@@ -975,23 +987,31 @@ mod mac {
             window.setTitlebarAppearsTransparent(true);
             window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         }
-        // Older macOS draws a line under the strip of its own (#655).
-        if macos_major() < 26 && window.titlebarSeparatorStyle() != NSTitlebarSeparatorStyle::None {
+        // Older macOS draws a line under the strip of its own (#655); macOS 26 draws its
+        // separator over the full-size-content window too, even asked not to (#383).
+        if window.titlebarSeparatorStyle() != NSTitlebarSeparatorStyle::None {
             window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         }
-        let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else { return false };
+        let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else { return backed };
         // The lights' widget, the buttons' bar, what holds the bar, and what holds that.
         // SAFETY: AppKit's own views, kept alive by the window for as long as this runs.
-        let Some(bar) = (unsafe { close.superview() }) else { return false };
-        let Some(holder) = (unsafe { bar.superview() }) else { return false };
-        let Some(frame_view) = (unsafe { holder.superview() }) else { return false };
+        let Some(bar) = (unsafe { close.superview() }) else { return backed };
+        let Some(holder) = (unsafe { bar.superview() }) else { return backed };
+        let Some(frame_view) = (unsafe { holder.superview() }) else { return backed };
+        // macOS 26 draws the separator even asked not to (see above), so the view itself
+        // is hidden: only it, not the container — that holds the re-parented lights.
+        if macos_major() >= 26 {
+            if let Some(class) = NSClassFromString(&NSString::from_str("NSTitlebarSeparatorView")) {
+                hide_separator(&frame_view, class);
+            }
+        }
         // In the window's own coordinates: from its bottom left, up.
         let at = close.convertRect_toView(close.bounds(), None);
         let height = window.frame().size.height;
         let dx = left - at.origin.x;
         let down = center_y - (height - (at.origin.y + at.size.height / 2.0));
         if dx.abs() < 0.5 && down.abs() < 0.5 {
-            return false;
+            return backed;
         }
         if macos_major() >= 26 {
             // Tahoe's lights are SwiftUI-hosted views that draw their own highlight, so
@@ -1028,6 +1048,40 @@ mod mac {
             let y = if bar.isFlipped() { top } else { bar_height - f.size.height - top };
             button.setFrameOrigin(NSPoint::new(f.origin.x + dx, y));
         }
+        true
+    }
+
+    /// What the window's backing was last set to here. Never what winit put there when it
+    /// made the window (the clear one when it's see-through, its own light one
+    /// otherwise), so the first sync sets the right one for the mode however the window
+    /// was made.
+    static BACKING: AtomicU8 = AtomicU8::new(NOT_SET);
+
+    const NOT_SET: u8 = 0;
+    const CLEAR: u8 = 1;
+    const OPAQUE: u8 = 2;
+
+    /// Give the window a backing that is what the renderer clears to for the mode: the
+    /// pill's window is see-through, its OpenGL margins clear to alpha 0 and composite
+    /// over whatever the window has behind them — an opaque backing there kills the
+    /// pill's transparency for the rest of the session, and nothing puts winit's clear
+    /// one back once it's gone (egui's ViewportCommand::Transparent only fires when the
+    /// window's made). The windowed modes want the opaque rgb(12, 12, 12) of
+    /// `App::clear_color`, so what macOS composites in beneath the GL surface when it
+    /// lays the window out (#383) is never lighter than what's already there. The clear
+    /// one is exactly what winit gives a see-through window when it makes it (its
+    /// `window_delegate.rs`, `set_transparent`). Whether the backing had to change.
+    fn set_backing(window: &NSWindow, pill: bool) -> bool {
+        let want = if pill { CLEAR } else { OPAQUE };
+        if BACKING.swap(want, Ordering::Relaxed) == want {
+            return false;
+        }
+        let color = if pill {
+            NSColor::clearColor()
+        } else {
+            NSColor::colorWithSRGBRed_green_blue_alpha(12.0 / 255.0, 12.0 / 255.0, 12.0 / 255.0, 1.0)
+        };
+        window.setBackgroundColor(Some(&color));
         true
     }
 
@@ -1070,6 +1124,18 @@ mod mac {
             move_light(light, dx, down);
         }
         true
+    }
+
+    /// The strip's separator view at or below `view`, hidden because macOS 26 draws the
+    /// line even with the style set to none (`sync`).
+    fn hide_separator(view: &NSView, class: &AnyClass) {
+        if view.isKindOfClass(class) {
+            view.setHidden(true);
+            return;
+        }
+        for sub in view.subviews().iter() {
+            hide_separator(&sub, class);
+        }
     }
 
     /// The traffic lights' widgets at or below `view`, the outermost match only: a view

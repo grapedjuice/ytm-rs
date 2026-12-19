@@ -2931,25 +2931,19 @@ fn continuation(sec: &Value) -> Option<String> {
 
 fn shelves(contents: &Value, include_videos: bool) -> Vec<Shelf> {
     // YouTube Music can send the Speed dial in both its old carousel and the newer
-    // grid while it rolls the grid out; one shelf is kept, the grid's.
-    let grid_speed_dial = arr(contents).iter().any(|s| {
-        let g = &s["musicGridCarouselShelfViewModel"];
-        g.is_object() && grid_is_speed_dial(g)
-    });
-    let mut out = Vec::new();
-    for s in arr(contents) {
-        let g = &s["musicGridCarouselShelfViewModel"];
-        if g.is_object() {
-            if let Some(shelf) = grid_shelf(g, include_videos) {
-                out.push(shelf);
-            }
-        } else if let Some(shelf) = shelf(s, include_videos)
-            && !(grid_speed_dial && shelf.speed_dial)
-        {
-            out.push(shelf);
-        }
-    }
-    out
+    // grid while it rolls the grid out; one shelf is kept, the grid's. The carousel stays
+    // when the grid holds nothing that could be read.
+    let parsed: Vec<(bool, Shelf)> = arr(contents)
+        .iter()
+        .filter_map(|s| {
+            let g = &s["musicGridCarouselShelfViewModel"];
+            let grid = g.is_object();
+            let shelf = if grid { grid_shelf(g, include_videos) } else { shelf(s, include_videos) };
+            shelf.map(|shelf| (grid, shelf))
+        })
+        .collect();
+    let grid_speed_dial = parsed.iter().any(|(grid, shelf)| *grid && shelf.speed_dial);
+    parsed.into_iter().filter(|(grid, shelf)| *grid || !(grid_speed_dial && shelf.speed_dial)).map(|(_, shelf)| shelf).collect()
 }
 
 /// Whether a `musicGridCarouselShelfViewModel` is the Speed dial: its headline says so
@@ -3029,22 +3023,9 @@ fn lockup_card(r: &Value) -> Option<Card> {
         .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join(" • ");
-    let links: Vec<Link> = parts
-        .iter()
-        .filter_map(|p| {
-            let be = &p["text"]["commandRuns"][0]["onTap"]["innertubeCommand"]["browseEndpoint"];
-            let pt = be["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str();
-            if !matches!(pt, Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL")) {
-                return None;
-            }
-            Some(Link {
-                name: p["text"]["content"].as_str()?.to_owned(),
-                id: be["browseId"].as_str().map(str::to_owned),
-            })
-        })
-        .collect();
+    let links: Vec<Link> = parts.iter().flat_map(|p| lockup_links(&p["text"])).collect();
     let thumbs = lockup_thumbs(r);
-    let target = lockup_target(tap, title, &thumbs, &links)?;
+    let target = lockup_target(tap, title, &thumbs, &links, lockup_explicit(&r["metadata"]))?;
     if let Target::Song(t) = &target {
         note_library_toggle(&t.id, &r["menu"]);
     }
@@ -3059,6 +3040,44 @@ fn lockup_card(r: &Value) -> Option<Card> {
         links,
         album: None,
     })
+}
+
+/// The artists linked in a lockup's text ("A & B"), each named by the part of it their
+/// command covers.
+fn lockup_links(text: &Value) -> Vec<Link> {
+    let Some(content) = text["content"].as_str() else { return Vec::new() };
+    let runs = arr(&text["commandRuns"]);
+    runs.iter()
+        .filter_map(|run| {
+            let be = &run["onTap"]["innertubeCommand"]["browseEndpoint"];
+            let pt = be["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str();
+            if !matches!(pt, Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL")) {
+                return None;
+            }
+            // Without a usable range, a lone command is the whole text's.
+            let name = run_text(content, run).or_else(|| (runs.len() == 1).then(|| content.to_owned()))?;
+            Some(Link { name, id: be["browseId"].as_str().map(str::to_owned) })
+        })
+        .collect()
+}
+
+/// The part of `content` a command run covers. Its range counts UTF-16 code units.
+fn run_text(content: &str, run: &Value) -> Option<String> {
+    let at = |key: &str| run[key].as_u64().and_then(|n| usize::try_from(n).ok());
+    let start = at("startIndex")?;
+    let end = start.checked_add(at("length")?)?;
+    let units: Vec<u16> = content.encode_utf16().collect();
+    String::from_utf16(units.get(start..end)?).ok().filter(|name| !name.is_empty())
+}
+
+/// Whether a lockup's metadata carries the explicit badge, wherever in it that sits.
+fn lockup_explicit(metadata: &Value) -> bool {
+    match metadata {
+        Value::String(s) => s == "MUSIC_EXPLICIT_BADGE",
+        Value::Object(m) => m.values().any(lockup_explicit),
+        Value::Array(a) => a.iter().any(lockup_explicit),
+        _ => false,
+    }
 }
 
 fn lockup_thumbs(r: &Value) -> Vec<Thumb> {
@@ -3083,7 +3102,7 @@ fn lockup_thumbs(r: &Value) -> Vec<Thumb> {
         .collect()
 }
 
-fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link]) -> Option<Target> {
+fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link], explicit: bool) -> Option<Target> {
     if let Some(id) = tap["watchEndpoint"]["videoId"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -3099,7 +3118,7 @@ fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link]) -
             plays: None,
             music_video: music_video(&[tap]),
             video: has_video(&[tap]),
-            explicit: false,
+            explicit,
             stands_for: None,
         }));
     }
@@ -3111,7 +3130,6 @@ fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link]) -
     }
     target(tap)
 }
-
 
 fn shelf(s: &Value, include_videos: bool) -> Option<Shelf> {
     shelf_with(s, include_videos, podcasts())
@@ -5614,6 +5632,82 @@ mod tests {
         assert!(parsed[0].speed_dial);
     }
 
+    #[test]
+    fn speed_dial_grid_replaces_the_carousel_only_when_it_can_be_read() {
+        let lockup = |tap: Value| json!({"musicGridCarouselShelfViewModel": {
+            "header": {"sectionHeaderViewModel": {"headline": {"content": "Speed dial"}}},
+            "contents": [{"lockupViewModel": {
+                "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+                "metadata": {"lockupMetadataViewModel": {"title": {"content": "Mix"}}},
+                "rendererContext": {"commandContext": {"onTap": tap}}
+            }}]
+        }});
+        let carousel = |title: &str, more: &str| json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {
+                "title": {"runs": [{"text": title}]},
+                "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": more}}}}
+            }},
+            "contents": [{"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Old"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREOLD",
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}}]
+        }});
+        let (old, other) = (carousel("Listen again", "FEmusic_listen_again"), carousel("Covers", "FEmusic_covers"));
+        let titles = |contents: Value| shelves(&contents, false).into_iter().map(|s| s.title).collect::<Vec<_>>();
+        // No tap command: the grid holds no cards, so the old shelf stays.
+        let unread = lockup(Value::Null);
+        assert_eq!(titles(json!([old, other, unread])), ["Listen again", "Covers"]);
+        assert_eq!(titles(json!([unread, other, old])), ["Covers", "Listen again"]);
+        // Read, it takes the old one's place, whichever comes first.
+        let read = lockup(json!({"innertubeCommand": {"watchPlaylistEndpoint": {"playlistId": "RD1"}}}));
+        assert_eq!(titles(json!([old, other, read])), ["Covers", "Speed dial"]);
+        assert_eq!(titles(json!([read, other, old])), ["Speed dial", "Covers"]);
+    }
+
+    #[test]
+    fn lockup_links_name_each_artist_by_their_part_of_the_text() {
+        let run = |id: &str, range: Value| {
+            let mut run = json!({"onTap": {"innertubeCommand": {"browseEndpoint": {"browseId": id,
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}});
+            for (k, v) in range.as_object().unwrap() {
+                run[k] = v.clone();
+            }
+            run
+        };
+        let link = |name: &str, id: &str| Link { name: name.into(), id: Some(id.into()) };
+        // "🎸" is two UTF-16 code units and four bytes, "é" one unit and two bytes.
+        let both = json!({"content": "Zoé 🎸 & Björk", "commandRuns": [
+            run("UCa", json!({"startIndex": 0, "length": 6})), run("UCb", json!({"startIndex": 9, "length": 5}))]});
+        assert_eq!(lockup_links(&both), [link("Zoé 🎸", "UCa"), link("Björk", "UCb")]);
+        // A run among several with no range, or one that can't be cut, is skipped.
+        let bad = json!({"content": "Zoé 🎸 & Björk", "commandRuns": [
+            run("UCa", json!({})),
+            run("UCb", json!({"startIndex": 9, "length": 50})),
+            run("UCc", json!({"startIndex": u64::MAX, "length": 2})),
+            run("UCd", json!({"startIndex": -1, "length": 2})),
+            run("UCe", json!({"startIndex": 0, "length": 5})),
+            run("UCf", json!({"startIndex": 9, "length": 5}))]});
+        assert_eq!(lockup_links(&bad), [link("Björk", "UCf")]);
+        // Alone, it names the whole text.
+        assert_eq!(lockup_links(&json!({"content": "Björk", "commandRuns": [run("UCb", json!({}))]})), [link("Björk", "UCb")]);
+    }
+
+    #[test]
+    fn lockup_songs_are_marked_explicit_by_their_badge() {
+        let song = |icon: &str| {
+            let card = lockup_card(&json!({
+                "metadata": {"lockupMetadataViewModel": {
+                    "title": {"content": "Song"},
+                    "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [
+                        {"badge": {"icon": {"iconType": icon}}}, {"text": {"content": "Song"}}
+                    ]}]}}
+                }},
+                "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {"videoId": "x"}}}}}
+            }));
+            let Target::Song(track) = card.unwrap().target else { panic!("expected song") };
+            track
+        };
+        assert!(song("MUSIC_EXPLICIT_BADGE").explicit);
+        assert!(!song("OFFLINE_PIN").explicit);
+    }
 
     #[test]
     fn song_shelves_are_told_apart_from_podcast_episode_shelves() {

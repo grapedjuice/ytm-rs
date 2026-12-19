@@ -815,6 +815,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         _ => crate::tr!("nav-listen-together").to_owned(),
     };
     nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
+    nav(ui, icon::CHART, crate::tr!("nav-recap"), Page::Recap, p == Page::Recap, &mut go_to);
 
     let transferring = super::transfer::sidebar_visible(app, ui.input(|i| i.time));
     // A downloaded update (Restart), or for a packaged copy a new one that's out (its notes).

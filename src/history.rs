@@ -443,6 +443,32 @@ fn open_at(path: &Path) -> anyhow::Result<Connection> {
     Ok(db)
 }
 
+/// The history on a connection of its own, for reading stats while the writer goes on
+/// (it's in WAL mode, so neither waits for the other). None while there's no history yet.
+pub fn open_read(dir: &Path) -> anyhow::Result<Option<Connection>> {
+    let path = dir.join(FILE);
+    if !path.exists() {
+        return Ok(None);
+    }
+    // Not opened read-only: a reader of a WAL file may need to make its shared-memory index.
+    // Nothing is written all the same.
+    let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    db.busy_timeout(Duration::from_secs(2))?;
+    db.pragma_update(None, "query_only", true)?;
+    match schema(&db)? {
+        // The writer hasn't made its tables yet.
+        0 => Ok(None),
+        SCHEMA => Ok(Some(db)),
+        v => anyhow::bail!("made by another version of the app (schema {v})"),
+    }
+}
+
+/// A history file with its tables, for other modules' tests to fill.
+#[cfg(test)]
+pub(crate) fn open_for_tests(dir: &Path) -> Connection {
+    open(dir).unwrap()
+}
+
 fn schema(db: &Connection) -> rusqlite::Result<i32> {
     db.pragma_query_value(None, "user_version", |r| r.get(0))
 }

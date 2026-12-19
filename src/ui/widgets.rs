@@ -534,6 +534,10 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
         return;
     }
+    if glyph == theme::icon::CHART {
+        super::vector::lucide(ui, super::vector::CHART, center, size, color);
+        return;
+    }
     // The same sharp heart a liked song shows, not the font's: menus show both (#505).
     if glyph == theme::icon::HEART {
         heart(ui, center, size, 0.0, color, color);

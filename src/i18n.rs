@@ -204,6 +204,11 @@ fn count_in(locale: &str, n: u64) -> String {
     format!("{}{}", decimal_in(language, s.strip_suffix(".0").unwrap_or(&s)), units[at].1)
 }
 
+/// `n` written in full as this run's language does: "2,764", "2.764".
+pub fn grouped(n: u64) -> String {
+    full_in(primary(), n)
+}
+
 /// `n` written in full, its thousands grouped as `language` does: "6,950,622", "6.950.622"
 /// in German.
 fn full_in(language: &str, n: u64) -> String {

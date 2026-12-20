@@ -409,9 +409,6 @@ settings-autostart-tray = In het systeemvak
 settings-autostart-failed = Kon automatisch starten niet wijzigen: { $error }
 settings-tray-click-plays = Klik op het systeemvakpictogram om af te spelen of te pauzeren
 settings-tray-click-plays-desc = Een klik op het pictogram speelt af of pauzeert even later, in plaats van het venster terug te halen. Dubbelklikken haalt het terug, net als klikken wanneer er niets af te spelen is.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Het systeemvakpictogram vereist GTK, maar dat kon niet starten ({ $error }).
-settings-tray-no-appindicator = Het systeemvakpictogram vereist de AppIndicator-bibliotheek, die niet is geïnstalleerd: libayatana-appindicator3-1 op Debian en Ubuntu, libayatana-appindicator-gtk3 op Fedora (op Bazzite, Silverblue en andere atomische systemen: rpm-ostree install libayatana-appindicator-gtk3 en herstart daarna de computer), libayatana-appindicator op Arch.
 settings-song-notifications-desc = Toont een melding met titel, artiest en hoes als er een nieuw nummer begint terwijl het venster geminimaliseerd is, in het systeemvak staat of achter andere vensters zit.
 settings-song-notifications-unavailable = Vereist de geïnstalleerde app. Windows toont alleen meldingen van apps in het startmenu.
 settings-song-notifications = Nummermeldingen

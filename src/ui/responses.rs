@@ -285,12 +285,12 @@ impl App {
             }
             Resp::VideoStream { video_id, max_height, stream } => {
                 // Not one asked for before the quality changed.
-                if let Some((id, player)) = &mut self.video
+                if let Some((id, player, _)) = &mut self.video
                     && *id == video_id
                     && max_height == self.video_quality
                 {
                     let none = stream.is_none();
-                    *player = stream.map(|s| crate::video::Player::start(s, self.backend.http(), self.audio.status.clone()));
+                    *player = stream.map(|s| crate::video::Player::start(s, self.audio.status.clone(), self.backend.video_refresher(video_id, max_height)));
                     if none {
                         // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;

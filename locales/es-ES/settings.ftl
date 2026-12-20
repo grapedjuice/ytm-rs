@@ -479,7 +479,7 @@ settings-window = Ventana
 settings-open-on = Abrir en
 settings-open-on-desc = La página con la que arranca la app. Las pestañas de Biblioteca requieren iniciar sesión, excepto Descargas; sin sesión, la app abre en Inicio.
 settings-home = Inicio
-settings-close-to-tray-desc-linux = Mantiene un icono en la bandeja. Pulsar × oculta la ventana ahí y la música sigue. El menú del icono la trae de vuelta, la oculta o cierra. Pulsar la canción en los controles multimedia del sistema también la trae, y Ctrl+Q cierra.
+settings-close-to-tray-desc-linux = Mantiene un icono en la bandeja. Pulsar × oculta la ventana ahí y la música sigue. Pulsa el icono para mostrarla u ocultarla, o usa su menú para mostrar, ocultar o salir. En algunos escritorios, como GNOME, un clic abre el menú. Pulsar la canción en los controles multimedia del sistema también la trae, y Ctrl+Q cierra.
 settings-close-to-tray-desc = Mantiene un icono en la bandeja. Pulsar × oculta la ventana ahí y la música sigue. Pulsa el icono para mostrarla u ocultarla, o clic derecho para ocultar, mostrar o salir.
 settings-close-to-tray = Cerrar a la bandeja
 settings-autostart = Abrir al iniciar sesión
@@ -491,9 +491,8 @@ settings-autostart-tray = En la bandeja
 settings-autostart-failed = No se pudo cambiar lo que se inicia con tu equipo: { $error }
 settings-tray-click-plays = Clic en el icono de la bandeja para reproducir o pausar
 settings-tray-click-plays-desc = Un clic en el icono reproduce o pausa, un instante después, en lugar de mostrar u ocultar la ventana. Un doble clic la muestra u oculta, igual que un clic cuando no hay nada que reproducir.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = El icono de la bandeja necesita GTK, que no pudo iniciarse ({ $error }).
-settings-tray-no-appindicator = El icono de la bandeja necesita la biblioteca AppIndicator, que no está instalada: libayatana-appindicator3-1 en Debian y Ubuntu, libayatana-appindicator-gtk3 en Fedora (en Bazzite, Silverblue y otros sistemas atómicos: rpm-ostree install libayatana-appindicator-gtk3 y reinicia el equipo), libayatana-appindicator en Arch.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = Este escritorio no tiene una bandeja donde poner el icono. En GNOME, la extensión AppIndicator añade una.
 settings-song-notifications-desc = Cuando empieza una canción nueva con la ventana minimizada, en la bandeja o detrás de otras, muestra su título, artista y portada en una notificación.
 settings-song-notifications-unavailable = Necesita la app instalada: Windows solo muestra notificaciones de apps del menú Inicio.
 settings-song-notifications = Notificaciones de canciones

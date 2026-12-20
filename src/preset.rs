@@ -1126,6 +1126,16 @@ pub enum PlayerBar {
 
 #[derive(Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum BarAlign {
+    /// The middle of the window, moved over where the sidebar is in the way.
+    #[default]
+    Window,
+    /// The middle of what's beside the sidebar.
+    Content,
+}
+
+#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProgressAt {
     /// Along the bar's top edge.
     #[default]
@@ -1165,6 +1175,8 @@ pub struct Chrome {
     pub bar_margin: [f32; 2],
     /// A floating bar's widest, points.
     pub bar_max_px: Option<f32>,
+    /// What a floating bar is centered on, with `app.sidebar_full_height`.
+    pub bar_align: BarAlign,
     pub progress_at: ProgressAt,
     pub progress_px: f32,
     /// "accent", "white" or "#rrggbb".
@@ -1297,6 +1309,7 @@ impl Default for Chrome {
             bar_color: String::new(),
             bar_margin: [14.0, 14.0],
             bar_max_px: None,
+            bar_align: BarAlign::Window,
             progress_at: ProgressAt::Top,
             progress_px: 3.0,
             progress_color: "accent".into(),
@@ -1429,6 +1442,8 @@ pub struct AppStyle {
     pub sidebar: SidebarStyle,
     pub sidebar_alpha: f32,
     pub sidebar_border: f32,
+    /// Down to the window's bottom edge, beside a floating bar instead of above it.
+    pub sidebar_full_height: bool,
     pub bar_alpha: f32,
     pub bar_border: bool,
     pub nav: NavStyle,
@@ -1948,6 +1963,7 @@ impl Default for AppStyle {
             sidebar: SidebarStyle::Transparent,
             sidebar_alpha: 0.28,
             sidebar_border: 0.0,
+            sidebar_full_height: false,
             bar_alpha: 1.0,
             bar_border: false,
             nav: NavStyle::Pill,
@@ -2534,6 +2550,25 @@ mod tests {
         assert!(set(r#"{"playlists_plus": true}"#));
         assert!(!set(r#"{"playlists_plus": false}"#));
         assert!(all().iter().all(|p| p.app.nav_item.playlists_plus), "a built-in theme hides the +");
+    }
+
+    /// The sidebar ends above a floating bar unless a theme says otherwise, and the bar then
+    /// keeps to the middle of the window.
+    #[test]
+    fn a_full_height_sidebar_is_off_unless_a_theme_says_so() {
+        assert!(!AppStyle::default().sidebar_full_height && Chrome::default().bar_align == BarAlign::Window);
+        let app = |json: &str| serde_json::from_str::<AppStyle>(json).unwrap().sidebar_full_height;
+        assert!(!app("{}"));
+        assert!(app(r#"{"sidebar_full_height": true}"#));
+        let chrome = |json: &str| serde_json::from_str::<Chrome>(json).unwrap().bar_align;
+        assert!(chrome("{}") == BarAlign::Window);
+        assert!(chrome(r#"{"bar_align": "window"}"#) == BarAlign::Window);
+        assert!(chrome(r#"{"bar_align": "content"}"#) == BarAlign::Content);
+        // One this version doesn't know is refused, as with the bar's other named values.
+        for json in [r#"{"bar_align": "left"}"#, r#"{"player_bar": "left"}"#] {
+            assert!(matches!(parse(&format!(r#"{{"id": "test-bar-align", "chrome": {json}}}"#)), Err(InstallError::NewerFormat)), "{json}");
+        }
+        assert!(all().iter().all(|p| !p.app.sidebar_full_height && p.chrome.bar_align == BarAlign::Window), "a built-in theme changed");
     }
 
     /// Every theme has a cover for its card in Settings.

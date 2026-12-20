@@ -2930,7 +2930,205 @@ fn continuation(sec: &Value) -> Option<String> {
 }
 
 fn shelves(contents: &Value, include_videos: bool) -> Vec<Shelf> {
-    arr(contents).iter().filter_map(|s| shelf(s, include_videos)).collect()
+    // YouTube Music can send the Speed dial in both its old carousel and the newer
+    // grid while it rolls the grid out; one shelf is kept, the grid's. The carousel stays
+    // when the grid holds nothing that could be read.
+    let parsed: Vec<(bool, Shelf)> = arr(contents)
+        .iter()
+        .filter_map(|s| {
+            let g = &s["musicGridCarouselShelfViewModel"];
+            let grid = g.is_object();
+            let shelf = if grid { grid_shelf(g, include_videos) } else { shelf(s, include_videos) };
+            shelf.map(|shelf| (grid, shelf))
+        })
+        .collect();
+    let grid_speed_dial = parsed.iter().any(|(grid, shelf)| *grid && shelf.speed_dial);
+    parsed.into_iter().filter(|(grid, shelf)| *grid || !(grid_speed_dial && shelf.speed_dial)).map(|(_, shelf)| shelf).collect()
+}
+
+/// Whether a `musicGridCarouselShelfViewModel` is the Speed dial: its headline says so
+/// (in the feed's language) or its items are typed as Speed dial entries.
+fn grid_is_speed_dial(g: &Value) -> bool {
+    let headline = g["header"]["sectionHeaderViewModel"]["headline"]["content"]
+        .as_str()
+        .unwrap_or_default();
+    headline.eq_ignore_ascii_case("speed dial")
+        || arr(&g["contents"]).iter().any(|i| {
+            i["lockupViewModel"]["contentType"].as_str() == Some("LOCKUP_CONTENT_TYPE_SPEED_DIAL")
+        })
+}
+
+/// A shelf YouTube Music sends in its view-model form (`musicGridCarouselShelfViewModel`),
+/// which the web client uses for the Speed dial: a title above lockup cards whose tap
+/// command names the song, album, playlist or artist. Read as card shelves like the old
+/// carousels, with the same music-video filter.
+fn grid_shelf(g: &Value, include_videos: bool) -> Option<Shelf> {
+    let speed_dial = grid_is_speed_dial(g);
+    let headline = g["header"]["sectionHeaderViewModel"]["headline"]["content"]
+        .as_str()
+        .filter(|t| !t.is_empty());
+    let title = headline
+        .unwrap_or(if speed_dial {
+            "Speed dial"
+        } else {
+            return None;
+        })
+        .to_owned();
+    let cards: Vec<Card> = arr(&g["contents"])
+        .iter()
+        .filter_map(|i| lockup_card(&i["lockupViewModel"]))
+        .collect();
+    let cards = if include_videos {
+        cards
+    } else {
+        let kept: Vec<Card> = cards
+            .iter()
+            .filter(|c| !matches!(&c.target, Target::Song(t) if t.has_video()))
+            .cloned()
+            .collect();
+        // Like Listen again's carousel: videos stay when nothing else would be left.
+        if !kept.is_empty() || !speed_dial {
+            kept
+        } else {
+            cards
+        }
+    };
+    (!cards.is_empty()).then_some(Shelf {
+        title,
+        strapline: None,
+        strap_thumb: None,
+        own: false,
+        speed_dial,
+        kind: ShelfKind::Cards(cards),
+    })
+}
+
+/// A lockup view model as a card: its title, the metadata line beneath (and the artist
+/// links in it), its thumbnails, and the page or song its tap command opens.
+fn lockup_card(r: &Value) -> Option<Card> {
+    let title = r["metadata"]["lockupMetadataViewModel"]["title"]["content"]
+        .as_str()
+        .filter(|t| !t.is_empty())?;
+    let tap = &r["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"];
+    if tap.is_null() {
+        return None;
+    }
+    let parts: Vec<&Value> = arr(&r["metadata"]["lockupMetadataViewModel"]["metadata"]["contentMetadataViewModel"]["metadataRows"])
+        .iter()
+        .flat_map(|row| arr(&row["metadataParts"]))
+        .collect();
+    let subtitle = parts
+        .iter()
+        .filter_map(|p| p["text"]["content"].as_str())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" • ");
+    let links: Vec<Link> = parts.iter().flat_map(|p| lockup_links(&p["text"])).collect();
+    let thumbs = lockup_thumbs(r);
+    let target = lockup_target(tap, title, &thumbs, &links, lockup_explicit(&r["metadata"]))?;
+    if let Target::Song(t) = &target {
+        note_library_toggle(&t.id, &r["menu"]);
+    }
+    note_speed_dial(&target, &r["menu"]);
+    let round = matches!(target, Target::Artist(_));
+    Some(Card {
+        title: title.to_owned(),
+        subtitle,
+        thumbs,
+        target,
+        round,
+        links,
+        album: None,
+    })
+}
+
+/// The artists linked in a lockup's text ("A & B"), each named by the part of it their
+/// command covers.
+fn lockup_links(text: &Value) -> Vec<Link> {
+    let Some(content) = text["content"].as_str() else { return Vec::new() };
+    let runs = arr(&text["commandRuns"]);
+    runs.iter()
+        .filter_map(|run| {
+            let be = &run["onTap"]["innertubeCommand"]["browseEndpoint"];
+            let pt = be["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].as_str();
+            if !matches!(pt, Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL")) {
+                return None;
+            }
+            // Without a usable range, a lone command is the whole text's.
+            let name = run_text(content, run).or_else(|| (runs.len() == 1).then(|| content.to_owned()))?;
+            Some(Link { name, id: be["browseId"].as_str().map(str::to_owned) })
+        })
+        .collect()
+}
+
+/// The part of `content` a command run covers. Its range counts UTF-16 code units.
+fn run_text(content: &str, run: &Value) -> Option<String> {
+    let at = |key: &str| run[key].as_u64().and_then(|n| usize::try_from(n).ok());
+    let start = at("startIndex")?;
+    let end = start.checked_add(at("length")?)?;
+    let units: Vec<u16> = content.encode_utf16().collect();
+    String::from_utf16(units.get(start..end)?).ok().filter(|name| !name.is_empty())
+}
+
+/// Whether a lockup's metadata carries the explicit badge, wherever in it that sits.
+fn lockup_explicit(metadata: &Value) -> bool {
+    match metadata {
+        Value::String(s) => s == "MUSIC_EXPLICIT_BADGE",
+        Value::Object(m) => m.values().any(lockup_explicit),
+        Value::Array(a) => a.iter().any(lockup_explicit),
+        _ => false,
+    }
+}
+
+fn lockup_thumbs(r: &Value) -> Vec<Thumb> {
+    let image = &r["contentImage"];
+    let sources = image["thumbnailViewModel"]["image"]["sources"]
+        .as_array()
+        .or_else(|| {
+            image["collectionThumbnailViewModel"]["primaryThumbnail"]["thumbnailViewModel"]["image"]
+                ["sources"]
+                .as_array()
+        });
+    sources
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            Some(Thumb {
+                url: t["url"].as_str()?.to_owned(),
+                width: t["width"].as_u64().unwrap_or(0) as u32,
+                height: t["height"].as_u64().unwrap_or(0) as u32,
+            })
+        })
+        .collect()
+}
+
+fn lockup_target(tap: &Value, title: &str, thumbs: &[Thumb], artists: &[Link], explicit: bool) -> Option<Target> {
+    if let Some(id) = tap["watchEndpoint"]["videoId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    {
+        return Some(Target::Song(Track {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            artists: artists.to_vec(),
+            album: None,
+            duration: None,
+            thumbs: thumbs.to_vec(),
+            track_nr: None,
+            plays: None,
+            music_video: music_video(&[tap]),
+            video: has_video(&[tap]),
+            explicit,
+            stands_for: None,
+        }));
+    }
+    if let Some(id) = tap["watchPlaylistEndpoint"]["playlistId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    {
+        return Some(Target::Playlist(id.to_owned()));
+    }
+    target(tap)
 }
 
 fn shelf(s: &Value, include_videos: bool) -> Option<Shelf> {
@@ -5324,6 +5522,191 @@ mod tests {
         let elsewhere = json!({"title": {"runs": [{"text": "Listen again"}]},
             "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_liked_playlists"}}}}});
         assert!(!shelf(&shelf_with(elsewhere), false).unwrap().speed_dial);
+    }
+
+    #[test]
+    fn speed_dial_grid_is_parsed_from_lockups() {
+        let artist = |name: &str| {
+            json!({"text": {"content": name, "commandRuns": [{"onTap": {"innertubeCommand": {"browseEndpoint": {
+                "browseId": "UCartist1",
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}
+            }}}}]}})
+        };
+        let thumb = |url: &str, width: u32, height: u32| json!({"url": url, "width": width, "height": height});
+        let grid = json!({"musicGridCarouselShelfViewModel": {
+            "header": {"sectionHeaderViewModel": {"headline": {"content": "Speed dial"}}},
+            "contents": [
+                {"lockupViewModel": {
+                    "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+                    "metadata": {"lockupMetadataViewModel": {
+                        "title": {"content": "Song One"},
+                        "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [
+                            {"text": {"content": "Song"}}, artist("Artist One"), {"text": {"content": "2026"}}
+                        ]}]}}
+                    }},
+                    "contentImage": {"thumbnailViewModel": {"image": {"sources": [
+                        thumb("https://i.ytimg.com/vi/abc123/hqdefault.jpg", 360, 202),
+                        thumb("https://i.ytimg.com/vi/abc123/maxresdefault.jpg", 1280, 720)
+                    ]}}},
+                    "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {
+                        "videoId": "abc123",
+                        "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV"}}
+                    }}}}}
+                }},
+                {"lockupViewModel": {
+                    "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+                    "metadata": {"lockupMetadataViewModel": {"title": {"content": "Album One"}}},
+                    "contentImage": {"collectionThumbnailViewModel": {"primaryThumbnail": {"thumbnailViewModel": {"image": {"sources": [
+                        thumb("https://example.test/album.jpg", 400, 400)
+                    ]}}}}},
+                    "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"browseEndpoint": {
+                        "browseId": "MPREALBUM1",
+                        "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+                    }}}}}
+                }},
+                {"lockupViewModel": {
+                    "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+                    "metadata": {"lockupMetadataViewModel": {"title": {"content": "Archive Mix"}}},
+                    "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchPlaylistEndpoint": {"playlistId": "RDTMAKarchive"}}}}}
+                }},
+                {"lockupViewModel": {
+                    "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+                    "metadata": {"lockupMetadataViewModel": {"title": {"content": "Artist One"}}},
+                    "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"browseEndpoint": {
+                        "browseId": "UCartist1",
+                        "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}
+                    }}}}}
+                }}
+            ]
+        }});
+        let parsed = grid_shelf(&grid["musicGridCarouselShelfViewModel"], false).unwrap();
+        assert_eq!(parsed.title, "Speed dial");
+        assert!(parsed.speed_dial);
+        let ShelfKind::Cards(cards) = &parsed.kind else {
+            panic!("expected cards")
+        };
+        assert_eq!(cards.len(), 4);
+        assert_eq!(cards[0].subtitle, "Song • Artist One • 2026");
+        assert_eq!(
+            cards[0].links,
+            [Link {
+                name: "Artist One".into(),
+                id: Some("UCartist1".into())
+            }]
+        );
+        assert_eq!(
+            cards[0].thumbs[1].url,
+            "https://i.ytimg.com/vi/abc123/maxresdefault.jpg"
+        );
+        let Target::Song(track) = &cards[0].target else {
+            panic!("expected song")
+        };
+        assert_eq!(track.id, "abc123");
+        assert_eq!(track.artists, cards[0].links);
+        assert!(!track.has_video());
+        assert_eq!(cards[1].target, Target::Album("MPREALBUM1".into()));
+        assert_eq!(cards[1].thumbs[0].url, "https://example.test/album.jpg");
+        assert_eq!(cards[2].target, Target::Playlist("RDTMAKarchive".into()));
+        assert!(cards[3].round);
+        assert_eq!(cards[3].target, Target::Artist("UCartist1".into()));
+    }
+
+    #[test]
+    fn speed_dial_grid_keeps_one_shelf_and_needs_no_headline() {
+        let grid = json!({"musicGridCarouselShelfViewModel": {"contents": [{"lockupViewModel": {
+            "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+            "metadata": {"lockupMetadataViewModel": {"title": {"content": "Mix"}}},
+            "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchPlaylistEndpoint": {"playlistId": "RD1"}}}}}
+        }}]}});
+        let legacy = json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {
+                "title": {"runs": [{"text": "Listen again"}]},
+                "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_listen_again"}}}}
+            }},
+            "contents": [{"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Old"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREOLD",
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}}]
+        }});
+        let parsed = shelves(&json!([legacy, grid]), false);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].title, "Speed dial");
+        assert!(parsed[0].speed_dial);
+    }
+
+    #[test]
+    fn speed_dial_grid_replaces_the_carousel_only_when_it_can_be_read() {
+        let lockup = |tap: Value| json!({"musicGridCarouselShelfViewModel": {
+            "header": {"sectionHeaderViewModel": {"headline": {"content": "Speed dial"}}},
+            "contents": [{"lockupViewModel": {
+                "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+                "metadata": {"lockupMetadataViewModel": {"title": {"content": "Mix"}}},
+                "rendererContext": {"commandContext": {"onTap": tap}}
+            }}]
+        }});
+        let carousel = |title: &str, more: &str| json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {
+                "title": {"runs": [{"text": title}]},
+                "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": more}}}}
+            }},
+            "contents": [{"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Old"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREOLD",
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}}]
+        }});
+        let (old, other) = (carousel("Listen again", "FEmusic_listen_again"), carousel("Covers", "FEmusic_covers"));
+        let titles = |contents: Value| shelves(&contents, false).into_iter().map(|s| s.title).collect::<Vec<_>>();
+        // No tap command: the grid holds no cards, so the old shelf stays.
+        let unread = lockup(Value::Null);
+        assert_eq!(titles(json!([old, other, unread])), ["Listen again", "Covers"]);
+        assert_eq!(titles(json!([unread, other, old])), ["Covers", "Listen again"]);
+        // Read, it takes the old one's place, whichever comes first.
+        let read = lockup(json!({"innertubeCommand": {"watchPlaylistEndpoint": {"playlistId": "RD1"}}}));
+        assert_eq!(titles(json!([old, other, read])), ["Covers", "Speed dial"]);
+        assert_eq!(titles(json!([read, other, old])), ["Speed dial", "Covers"]);
+    }
+
+    #[test]
+    fn lockup_links_name_each_artist_by_their_part_of_the_text() {
+        let run = |id: &str, range: Value| {
+            let mut run = json!({"onTap": {"innertubeCommand": {"browseEndpoint": {"browseId": id,
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}}});
+            for (k, v) in range.as_object().unwrap() {
+                run[k] = v.clone();
+            }
+            run
+        };
+        let link = |name: &str, id: &str| Link { name: name.into(), id: Some(id.into()) };
+        // "🎸" is two UTF-16 code units and four bytes, "é" one unit and two bytes.
+        let both = json!({"content": "Zoé 🎸 & Björk", "commandRuns": [
+            run("UCa", json!({"startIndex": 0, "length": 6})), run("UCb", json!({"startIndex": 9, "length": 5}))]});
+        assert_eq!(lockup_links(&both), [link("Zoé 🎸", "UCa"), link("Björk", "UCb")]);
+        // A run among several with no range, or one that can't be cut, is skipped.
+        let bad = json!({"content": "Zoé 🎸 & Björk", "commandRuns": [
+            run("UCa", json!({})),
+            run("UCb", json!({"startIndex": 9, "length": 50})),
+            run("UCc", json!({"startIndex": u64::MAX, "length": 2})),
+            run("UCd", json!({"startIndex": -1, "length": 2})),
+            run("UCe", json!({"startIndex": 0, "length": 5})),
+            run("UCf", json!({"startIndex": 9, "length": 5}))]});
+        assert_eq!(lockup_links(&bad), [link("Björk", "UCf")]);
+        // Alone, it names the whole text.
+        assert_eq!(lockup_links(&json!({"content": "Björk", "commandRuns": [run("UCb", json!({}))]})), [link("Björk", "UCb")]);
+    }
+
+    #[test]
+    fn lockup_songs_are_marked_explicit_by_their_badge() {
+        let song = |icon: &str| {
+            let card = lockup_card(&json!({
+                "metadata": {"lockupMetadataViewModel": {
+                    "title": {"content": "Song"},
+                    "metadata": {"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [
+                        {"badge": {"icon": {"iconType": icon}}}, {"text": {"content": "Song"}}
+                    ]}]}}
+                }},
+                "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchEndpoint": {"videoId": "x"}}}}}
+            }));
+            let Target::Song(track) = card.unwrap().target else { panic!("expected song") };
+            track
+        };
+        assert!(song("MUSIC_EXPLICIT_BADGE").explicit);
+        assert!(!song("OFFLINE_PIN").explicit);
     }
 
     #[test]

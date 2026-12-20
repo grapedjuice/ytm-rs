@@ -492,9 +492,6 @@ settings-autostart-tray = 通知領域に格納
 settings-autostart-failed = 自動起動の設定を変更できませんでした：{ $error }
 settings-tray-click-plays = 通知領域のアイコンで再生 / 一時停止
 settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウを表示する代わりに、少し遅れて再生または一時停止します。ダブルクリックするか、再生できる曲がない状態でクリックするとウィンドウが表示されます。
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = 通知領域のアイコンには GTK が必要ですが、起動できませんでした（{ $error }）。
-settings-tray-no-appindicator = 通知領域のアイコンに必要な AppIndicator ライブラリがインストールされていません。Debian / Ubuntu：libayatana-appindicator3-1、Fedora：libayatana-appindicator-gtk3（Bazzite、Silverblue などのアトミック系では rpm-ostree install libayatana-appindicator-gtk3 を実行してからパソコンを再起動）、Arch：libayatana-appindicator。
 settings-song-notifications-desc = ウィンドウが最小化されている、通知領域に格納されている、または他のウィンドウの背後にあるときに新しい曲が始まると、曲名、アーティスト名、カバー画像を通知します。
 settings-song-notifications-unavailable = インストール版が必要です。Windows はスタートメニューに登録されたアプリの通知のみ表示します。
 settings-song-notifications = 曲の切り替え通知

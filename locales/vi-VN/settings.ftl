@@ -409,9 +409,6 @@ settings-autostart-tray = Trong khay hệ thống
 settings-autostart-failed = Không thể thay đổi mục khởi động cùng máy tính: { $error }
 settings-tray-click-plays = Nhấp biểu tượng khay hệ thống để phát hoặc tạm dừng
 settings-tray-click-plays-desc = Nhấp một lần vào biểu tượng sẽ phát hoặc tạm dừng ngay sau đó thay vì đưa cửa sổ trở lại. Nhấp đúp sẽ đưa cửa sổ trở lại, cũng như khi nhấp lúc không có gì đang phát.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Biểu tượng khay hệ thống cần GTK nhưng không thể khởi động ({ $error }).
-settings-tray-no-appindicator = Biểu tượng khay hệ thống cần thư viện AppIndicator chưa được cài đặt: libayatana-appindicator3-1 trên Debian và Ubuntu, libayatana-appindicator-gtk3 trên Fedora (trên Bazzite, Silverblue và các hệ thống nguyên tử khác: rpm-ostree install libayatana-appindicator-gtk3 rồi khởi động lại máy), libayatana-appindicator trên Arch.
 settings-song-notifications-desc = Khi một bài hát mới bắt đầu trong khi cửa sổ được thu nhỏ, trong khay hoặc phía sau các cửa sổ khác, hãy hiển thị tiêu đề, nghệ sĩ và bìa của bài hát đó trong thông báo.
 settings-song-notifications-unavailable = Cần ứng dụng đã cài đặt: Windows chỉ hiển thị thông báo từ các ứng dụng trong menu Bắt đầu.
 settings-song-notifications = Thông báo bài hát

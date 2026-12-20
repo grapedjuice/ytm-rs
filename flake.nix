@@ -55,7 +55,6 @@
               libxkbcommon
               vulkan-loader
               libGL
-              libayatana-appindicator
               libx11
               libxcursor
               libxrandr

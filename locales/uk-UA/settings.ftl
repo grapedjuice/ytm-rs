@@ -409,9 +409,6 @@ settings-autostart-tray = У треї
 settings-autostart-failed = Не вдалося змінити автозапуск: { $error }
 settings-tray-click-plays = Натискати на значок у треї для відтворення або паузи
 settings-tray-click-plays-desc = Натискання на значок за мить відтворює або ставить на паузу замість показу вікна. Подвійне натискання повертає вікно, як і натискання, коли нічого не відтворюється.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Значок у треї потребує GTK, але його не вдалося запустити ({ $error }).
-settings-tray-no-appindicator = Значок у треї потребує бібліотеку AppIndicator, яка не встановлена: libayatana-appindicator3-1 у Debian та Ubuntu, libayatana-appindicator-gtk3 у Fedora (у Bazzite, Silverblue та інших атомарних системах: rpm-ostree install libayatana-appindicator-gtk3, потім перезавантажте комп’ютер), libayatana-appindicator в Arch.
 settings-song-notifications-desc = Показує назву, виконавця й обкладинку нового треку, якщо вікно згорнуто, приховано в області сповіщень або перекрито іншими вікнами.
 settings-song-notifications-unavailable = Потрібна встановлена версія. Windows показує сповіщення лише від застосунків із меню «Пуск».
 settings-song-notifications = Сповіщення про треки

@@ -6878,7 +6878,8 @@ mod source_settings_tests {
         };
         assert_eq!(after(SourceChange::Switch(1, true)), "a, b, c");
         assert_eq!(after(SourceChange::Switch(0, false)), "a off, b off, c");
-        assert_eq!(after(SourceChange::Swap(0, 1)), "b, a off, c");
+        // The switch travels with the row it belongs to, not with its place in the list.
+        assert_eq!(after(SourceChange::Swap(0, 1)), "b off, a, c");
         assert_eq!(after(SourceChange::Swap(2, 1)), "a, c, b off");
         assert_eq!(after(SourceChange::Remove(0)), "b off, c");
     }

@@ -504,17 +504,25 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
     options
 }
 
+/// The label of a list's Sort button, or `None` when the list has no sort or is still
+/// coming in.
+fn sort_pill_label(find: &ListFind, page: &Page) -> Option<String> {
+    let options = sort_options(page);
+    if options.is_empty() || find.holding(page) {
+        return None;
+    }
+    let now = find.sort(page);
+    Some(match options.iter().find(|(s, _)| *s == now && now != Sort::Default) {
+        Some((_, name)) => tr!("ui-sort-by", name = *name),
+        None => crate::tr!("ui-sort").to_owned(),
+    })
+}
+
 /// A list's Sort button, with its orders in a menu. Away while the list is still coming in.
 fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page) {
     let options = sort_options(page);
-    if options.is_empty() || find.holding(page) {
-        return;
-    }
+    let Some(label) = sort_pill_label(find, page) else { return };
     let now = find.sort(page);
-    let label = match options.iter().find(|(s, _)| *s == now && now != Sort::Default) {
-        Some((_, name)) => tr!("ui-sort-by", name = *name),
-        None => crate::tr!("ui-sort").to_owned(),
-    };
     let resp = pill(ui, &label, None, false);
     widgets::menu_popup(&resp).show(|ui| {
         widgets::menu_body(ui, 190.0);
@@ -2143,21 +2151,69 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
+    let library_ready = app.logged_in && app.library.is_some();
+    let new_label = (library_ready && tab == LibTab::Playlists).then(|| format!("+ {}", crate::tr!("ui-new-playlist")));
+    let has_cards = library_ready && app.library.as_ref().is_some_and(|lib| match tab {
+        LibTab::Playlists => !lib.playlists.is_empty(),
+        LibTab::Albums => !lib.albums.is_empty(),
+        LibTab::Artists => !lib.artists.is_empty(),
+        LibTab::Podcasts => !lib.podcasts.is_empty(),
+        _ => false,
+    });
+    let sort_label = has_cards.then(|| sort_pill_label(&app.find, &app.page)).flatten();
+    let page = app.page.clone();
+    let find = &mut app.find;
+    let (mut tab_clicked, mut new_clicked) = (None, false);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let podcasts = app.show_podcasts;
+        // The action pills are taller than the tabs: give every wrapped row their height so
+        // the tabs stay centered against them.
+        ui.set_row_height(crate::preset::active().app.chip_look.height.max(38.0));
         for t in LibTab::ALL.into_iter().filter(|t| podcasts || *t != LibTab::Podcasts) {
             if chip(ui, t.label(), tab == t).clicked() {
-                // Tabs swap in place (no history entry); the current one refreshes.
-                if tab == t {
-                    app.refresh();
-                } else {
-                    app.page = Page::Library(t);
-                    app.page_loaded();
+                tab_clicked = Some(t);
+            }
+        }
+        let gap = ui.spacing().item_spacing.x;
+        let new_w = new_label.as_deref().map_or(0.0, |label| widgets::pill_width(ui, label, None));
+        let sort_w = sort_label.as_deref().map_or(0.0, |label| widgets::pill_width(ui, label, None));
+        let actions_w = new_w + sort_w + if new_w > 0.0 && sort_w > 0.0 { gap } else { 0.0 };
+        if actions_w > 0.0 {
+            let remaining = ui.available_rect_before_wrap().width();
+            if remaining >= actions_w {
+                ui.add_space(remaining - actions_w);
+            } else {
+                // Not enough room beside the last tab: put the actions on the next row,
+                // still against the right edge.
+                ui.end_row();
+                let full = ui.available_rect_before_wrap().width();
+                if full > actions_w {
+                    ui.add_space(full - actions_w);
                 }
+            }
+            if let Some(label) = &new_label
+                && pill(ui, label, None, true).clicked()
+            {
+                new_clicked = true;
+            }
+            if sort_label.is_some() {
+                sort_pill(ui, find, &page);
             }
         }
     });
+    if let Some(t) = tab_clicked {
+        // Tabs swap in place (no history entry); the current one refreshes.
+        if tab == t {
+            app.refresh();
+        } else {
+            app.page = Page::Library(t);
+            app.page_loaded();
+        }
+    }
+    if new_clicked {
+        app.actions.push(Action::NewPlaylist(Vec::new()));
+    }
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
@@ -2328,15 +2384,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
             };
             let page = &app.page;
-            ui.horizontal(|ui| {
-                if tab == LibTab::Playlists && pill(ui, crate::tr!("ui-new-playlist"), None, false).clicked() {
-                    app.actions.push(Action::NewPlaylist(Vec::new()));
-                }
-                if !cards.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
-                }
-            });
-            ui.add_space(14.0);
+
             // A part that didn't load is empty only for now, so it gets no message.
             let failed = match tab {
                 LibTab::Albums => lib.albums_failed,

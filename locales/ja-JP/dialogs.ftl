@@ -8,10 +8,7 @@ dialog-delete-playlist = プレイリストを削除
 dialog-delete-upload-title = アップロードした曲を削除しますか？
 dialog-delete-upload = アップロードした曲を削除
 # Before each of the listener's own audio sources is added.
-dialog-add-source-title = この音源の取得元を追加しますか？
-dialog-add-source = 取得元を追加
 # { $name }: what the source calls itself. { $host }: the host name in its address.
-dialog-add-source-body = { $name }（{ $host }）には、再生する曲と再生待ちの曲の曲名・アーティスト名が送信されます。「追加した取得元からダウンロード」をオンにすると、ダウンロードする曲の情報も送信されます。また、接続元の IP アドレス（プロキシを使用している場合はその IP アドレス）も取得元に伝わります。Aeri は取得元の提供や検証を行っていません。信頼でき、利用する権利のある取得元のみを追加してください。
 dialog-name = 名前
 dialog-my-playlist = マイプレイリスト
 dialog-search-playlists = プレイリストを検索

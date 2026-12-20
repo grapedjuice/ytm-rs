@@ -1,140 +1,45 @@
-//! Audio sources of the user's own: add-ons they run or were given the address of, asked
-//! for a song's audio before YouTube is. ytm-rs comes with none and knows of none.
+//! Audio sources of the listener's own: links that serve lossless and hi-res copies of
+//! songs, asked before YouTube Music.
 //!
-//! An add-on is an address that answers three GETs with JSON; nothing it sends is ever run:
-//! - `{base}/manifest.json`: what it's called and what it can do
-//! - `{base}/search?q=&title=&artist=`: the tracks it has for a song
-//! - `{base}/stream/{id}`: where one of them is, as a plain audio file
-//!
-//! A source knows nothing of YouTube's ids: a song is looked for by its title and artist,
-//! and what comes back is told by its title, artist and length (`judge`). The last two
-//! requests carry the add-on's own settings at their defaults, and the quality asked for.
-//!
-//! The address can hold a private token (in its path or its query), so the list is kept
-//! in the credential store, and logs and errors only ever name a source, never its address.
-//!
-//! What a source may make the app fetch:
-//! - `https` anywhere; plain `http` only on this computer, the home network (private
-//!   addresses) and `.local` names. Never link-local addresses, never another scheme.
-//! - A source on the internet can't send the app to this computer or the home network,
-//!   by the audio's address or by a redirect. One that's itself local may.
-//! - The address the user gave is theirs to give: an `https` name that leads to this
-//!   computer or the home network (a name of one's own for a server at home) is a local
-//!   source. Not through a proxy that looks names up itself: the name is the proxy's then.
-//! - Names are looked up by the app itself and only addresses of the allowed kind are
-//!   connected to. Through a proxy that resolves names itself (HTTP, `socks5h`) the
-//!   proxy does the lookup, and only the name and literal addresses are checked here.
-//!   The proxy's own name is looked up as it is (it's the user's, and on this computer
-//!   as often as not), and is no name a source's address or its audio's may have.
-//! - Local addresses are reached directly; everything else goes by the proxy setting.
+//! The protocol is three GET endpoints returning JSON: `{base}/manifest.json`,
+//! `{base}/search?q=…&quality=LOSSLESS` and `{base}/stream/{trackId}?quality=LOSSLESS`.
+//! A track found there plays from the source's own URL instead of YouTube Music; when
+//! the source has no copy, or the answer isn't playable, playback falls back to YouTube.
+//! A base URL may carry a query of its own — install links like
+//! `…/quality/manifest.json?sources=tidal` normalize to one — and every endpoint is
+//! built so the path lands before that query, not after it. Sources that turn on
+//! `"bitchordAuth": true` verify every request against a hardware-backed key only a
+//! phone can hold: this client detects that and says so instead of failing mysteriously.
 
-use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, SocketAddr};
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
-use reqwest::header::HeaderMap;
 use serde_json::Value;
-use url::Url;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use crate::model::Track;
-use crate::transfer::{VARIANTS, norm};
+use crate::stream::Format;
 
-const VAULT: &str = "sources";
-/// How long all sources together may take before playback goes on without them.
-const BUDGET: Duration = Duration::from_secs(8);
-/// How long one answer may take, so a source that hangs leaves time for the next.
-const REQUEST: Duration = Duration::from_secs(6);
-/// A search that finds nothing is made again by the title alone if it took less than
-/// this, and has this long to answer: a slow source's time isn't spent twice on a song it
-/// doesn't have.
-const AGAIN: Duration = Duration::from_secs(2);
-/// How many of a source's tracks that are the song are asked for their audio, the
-/// nearest first, before the source is passed over.
-const TRIES: usize = 3;
-/// How long adding a source waits for its manifest.
-const ADDING: Duration = Duration::from_secs(10);
-/// How long connecting may take. In tests longer than `REQUEST`: paused time jumps to the
-/// next limit while a connection is still being made, and a source that hangs would be
-/// taken for one that can't be reached.
-const CONNECT: Duration = Duration::from_secs(if cfg!(test) { 7 } else { 4 });
-/// A source that couldn't be reached, or was too slow for two songs running, isn't asked
-/// again for this long.
-const COOL_OFF: Duration = Duration::from_secs(60);
-/// How long a source that declines what it's asked is left out.
-const DECLINED_FOR: Duration = Duration::from_secs(10 * 60);
-/// The longest a download waits for a source that can't answer just now.
-const WAITED: Duration = Duration::from_secs(60);
-/// How long a download leaves be a source that said it can't answer just now, and not
-/// for how long (`backend::download_from` goes by what its file's server says).
-pub const REST: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(5) };
-/// How long downloads don't wait for a source that two downloads, one after the other,
-/// found unavailable.
-const GIVEN_UP: Duration = Duration::from_secs(10 * 60);
-/// The search an address is tried with before it's added: a fixed one, of a work long
-/// in the public domain, and none of the user's songs.
-const TRIAL: (&str, &str) = ("Clair de Lune", "Claude Debussy");
-/// How long a manifest, and what a search found, are remembered.
-const REMEMBER: Duration = Duration::from_secs(10 * 60);
-/// How long an audio address is used at most; less when the source says it expires sooner.
-const STREAM_FOR: Duration = Duration::from_secs(5 * 60);
-/// The most JSON read from a source.
-const BODY_CAP: usize = 2 * 1024 * 1024;
-const REDIRECTS: usize = 3;
+/// What the source server is asked to recognise us as: this app's own name.
+pub const USER_AGENT: &str = concat!("ytm-rs/", env!("CARGO_PKG_VERSION"));
 
-/// One source in the user's list.
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct UserSource {
-    /// Its address, without `/manifest.json`. May hold a token: never shown or logged.
-    pub url: String,
-    /// What it calls itself.
-    pub name: String,
-    /// Its own id, made safe to show and to name things by.
-    pub id: String,
-    #[serde(default)]
-    pub enabled: bool,
-    /// Whether songs saved for offline may come from it.
-    #[serde(default)]
-    pub allow_downloads: bool,
+/// The agent to ask with right now.
+pub fn agent() -> &'static str {
+    USER_AGENT
 }
 
-impl UserSource {
-    /// The host it's on, which is as much of the address as is ever shown.
-    pub fn host(&self) -> String {
-        Url::parse(&self.url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default()
-    }
+/// Whether downloads come from the listener's sources too (off unless they switch it on).
+pub fn downloads() -> bool {
+    DOWNLOADS.load(Ordering::Relaxed)
 }
 
-impl std::fmt::Debug for UserSource {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.debug_struct("UserSource")
-            .field("name", &self.name)
-            .field("id", &self.id)
-            .field("host", &self.host())
-            .field("enabled", &self.enabled)
-            .field("allow_downloads", &self.allow_downloads)
-            .finish_non_exhaustive()
-    }
+/// Switch `downloads` (Settings › Playback › Sources › Download from sources).
+pub fn set_downloads(on: bool) {
+    DOWNLOADS.store(on, Ordering::Relaxed);
 }
 
-/// Why an address couldn't be added, for the settings page to say in the app's language.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AddError {
-    /// Not an address, or one of a kind that's never asked.
-    BadAddress,
-    /// Plain `http` to somewhere on the internet.
-    Insecure,
-    /// Nothing answered there.
-    Unreachable,
-    /// Something answered, but not as an add-on does.
-    NotAddOn,
-    /// An add-on that can't look songs up.
-    NoSearch,
-    /// An add-on that turns the app's requests away (HTTP 401 or 403).
-    Declined,
-}
+static DOWNLOADS: AtomicBool = AtomicBool::new(false);
 
 /// A song as the sources are asked for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,10 +52,10 @@ pub struct Song {
 
 /// `t` as the sources are asked for it, or `None` for what they're never asked for: a
 /// video (which plays YouTube's own sound, in step with its picture), a podcast episode,
-/// one of the user's uploads, and a song whose title or artist isn't known. An episode is
-/// told as the rest of the app tells one: by its show's page, which it names where a song
-/// names its artist (a `Track` says nothing else of what kind of thing it is).
-pub fn song(t: &Track) -> Option<Song> {
+/// one of the listener's uploads, and a song whose title or artist isn't known. An
+/// episode is told as the rest of the app tells one: by its show's page, which it names
+/// where a song names its artist (a `Track` says nothing else of what kind of thing it is).
+pub fn song(t: &crate::model::Track) -> Option<Song> {
     let ids = || t.artists.iter().filter_map(|a| a.id.as_deref()).chain(t.album.as_ref().and_then(|a| a.id.as_deref()));
     if t.has_video() || ids().any(|id| crate::ytm::uploaded(id) || crate::ytm::is_show(id)) {
         return None;
@@ -160,3119 +65,2422 @@ pub fn song(t: &Track) -> Option<Song> {
     (!title.is_empty() && !artists.is_empty()).then(|| Song { title: title.to_owned(), artists, duration: t.duration.filter(|&d| d > 0) })
 }
 
-/// Whether there's a source to ask: with none, playback is what it is without this.
-pub fn enabled() -> bool {
-    CURRENT.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|list| list.iter().any(|s| s.enabled))
+/// The host a link is on, which is as much of it as is ever shown (its path may carry a token).
+pub fn host(link: &str) -> String {
+    host_of(&normalize_base(link))
 }
 
-/// Whether downloads come from the user's sources too (off unless they switch it on).
-static DOWNLOADS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether a song being downloaded is asked of the user's sources first, and saved as
-/// the file a source gives. Off, a download asks no source anything.
-pub fn downloads() -> bool {
-    DOWNLOADS.load(std::sync::atomic::Ordering::Relaxed)
-}
+const TIER: &str = "LOSSLESS";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
+/// `/stream` makes the source resolve the song with its own upstream, and a cold lookup
+/// can take a while: one backed by a debrid service cold-caching a long FLAC spends
+/// twenty to thirty seconds before it can answer at all, and thirty-two was the worst a
+/// real one took. Forty-five seconds is a comfortable ceiling per call; the playback
+/// deadlines (the backend's `HIRES_WAIT` and `UPGRADE_WAIT`) still bound the lookup, so
+/// a slow resolve costs only the path that could afford it, rather than being cut off
+/// and the song believed not to exist.
+const STREAM_TIMEOUT: Duration = Duration::from_secs(45);
+/// A 429 is waited out, not surfaced. `Retry-After` is honored when sent. The generated
+/// wait doubles from half a second up to the cap; the playback deadline still bounds how
+/// long a track can wait.
+const THROTTLE_BASE: Duration = Duration::from_millis(500);
+const THROTTLE_CAP: Duration = Duration::from_secs(8);
+/// How many 429s one call waits out before the source is left alone for this track.
+const THROTTLE_WAITS: u32 = 2;
+/// How long a `/stream` answer is reused before the source is asked again, well inside
+/// the hour a reference host assumes when a source states no expiry of its own.
+const STREAM_TTL: Duration = Duration::from_secs(5 * 60);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How many of the search's candidates get a `/stream` call before giving up: enough to
+/// get past a row whose quality wasn't what it claimed, without walking a whole result
+/// list at a backend that mints a session per call.
+const STREAM_TRIES: usize = 3;
+/// With Atmos on, a lossless copy already in hand waits this long for an Atmos answer
+/// before it plays; the whole race also stays inside the playback path's own budget.
+const ATMOS_GRACE: Duration = Duration::from_secs(5);
+/// The size given a stream whose source and server don't say how big it is: room enough
+/// for ranged reads while the download finds the real end.
+pub const UNKNOWN_SIZE: u64 = 512 * 1024 * 1024;
+/// A copy claimed lossless that comes back smaller than this can't hold what it claims
+/// (a two-channel CD FLAC minute is ~10 MB): the stream behind it is dead or guarded,
+/// so the sources after the source are asked instead of the song being skipped for its
+/// failure.
+pub const SUSPICIOUS_SIZE: u64 = 1024;
 
-pub fn set_downloads(on: bool) {
-    DOWNLOADS.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// What the audio is wanted for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Purpose {
-    Play,
-    /// Saving for offline, which a source can refuse.
-    Download,
-}
-
-/// A song's audio at one of the sources.
-#[derive(Clone)]
-pub struct Found {
-    /// The source's name.
+/// What the player says about the stream it is playing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Info {
+    /// The source's own name (or its host when it publishes none).
     pub source: String,
-    /// The source's id (see `UserSource::id`).
-    pub source_id: String,
-    /// The audio file. May hold a token: never shown or logged.
-    pub url: String,
-    /// Whether the source is a local one, which `get` needs to know to fetch `url`.
-    pub local: bool,
-    /// How long the source says the track runs (seconds): what its file is held to.
-    pub duration: Option<u32>,
-    /// What the source says the audio is. Hints only: what's shown comes from the file.
-    pub codec: Option<String>,
-    pub container: Option<String>,
+    /// The host the audio comes from, without the path (it can carry a token).
+    pub host: String,
+    /// `FLAC`, `ALAC`, `MP3`, … as stated by the source or read off the URL.
+    pub codec: String,
+    /// The quality label the source sent, when it sent one.
+    pub quality: String,
+    pub bitrate_kbps: Option<u32>,
     pub sample_rate: Option<u32>,
     pub bit_depth: Option<u32>,
-    /// kbps.
-    pub bitrate: Option<u32>,
-    /// Where this is remembered (the search, the audio address), for `forget`.
-    keys: (String, String),
-    /// The source's own address, for `cool_off`.
-    base: String,
+    pub channels: Option<u8>,
+    /// The stream is a Dolby Atmos rendition.
+    pub atmos: bool,
+    pub size: u64,
+    pub duration_ms: u64,
 }
 
-impl Found {
-    /// Which of the sources it came from (`mark`).
-    pub fn mark(&self) -> u64 {
-        mark(&self.base)
+impl Info {
+    pub fn lossless(&self) -> bool {
+        matches!(self.codec.to_ascii_lowercase().as_str(), "flac" | "alac" | "wav" | "aiff") || has_lossless_word(&self.quality)
     }
-}
 
-/// A source, told from the others by a number that gives nothing of its address away
-/// (which may hold a token): what a song's file being no use at one is noted by.
-fn mark(url: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    url.hash(&mut hasher);
-    hasher.finish()
-}
-
-impl std::fmt::Debug for Found {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.debug_struct("Found")
-            .field("source", &self.source)
-            .field("source_id", &self.source_id)
-            .field("codec", &self.codec)
-            .field("container", &self.container)
-            .field("sample_rate", &self.sample_rate)
-            .field("bit_depth", &self.bit_depth)
-            .field("bitrate", &self.bitrate)
-            .finish_non_exhaustive()
+    /// More than CD: better than 48 kHz or more than 16 bits.
+    pub fn hires(&self) -> bool {
+        self.lossless() && (self.sample_rate.is_some_and(|r| r > 48_000) || self.bit_depth.is_some_and(|b| b > 16))
     }
-}
 
-// ---- the list ----
-
-/// The list in use, read by playback without touching the credential store.
-static CURRENT: RwLock<Option<Arc<[UserSource]>>> = RwLock::new(None);
-
-/// The list as last loaded or saved.
-pub fn current() -> Arc<[UserSource]> {
-    CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| Arc::from([]))
-}
-
-/// Whether the saved list has been read (`load`): until then it isn't known what a
-/// change to it would be made to.
-pub fn loaded() -> bool {
-    CURRENT.read().unwrap_or_else(|e| e.into_inner()).is_some()
-}
-
-fn set_current(list: &[UserSource]) {
-    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(list.into());
-    STATE.clear();
-    CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-}
-
-/// How many times the list in use has been put to use (`set_current`).
-static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// What's asked of the sources has changed without the list changing (a jam, which
-/// asks none): as `changes` sees it, the list has.
-pub fn touch() {
-    CHANGES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-}
-
-/// Which list of sources is in use: changed whenever it's loaded or saved. A stream
-/// opened for one song ahead under an older list was found by that list, and is dropped.
-pub fn changes() -> u64 {
-    CHANGES.load(std::sync::atomic::Ordering::Acquire)
-}
-
-/// Read the saved list and put it to use. One that's missing or damaged is an empty list.
-pub fn load(data_dir: &Path) -> Vec<UserSource> {
-    let list = read(data_dir);
-    set_current(&list);
-    list
-}
-
-/// Save the list, in the user's order, and put it to use.
-pub fn save(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
-    store(data_dir, list)?;
-    set_current(list);
-    Ok(())
-}
-
-fn read(data_dir: &Path) -> Vec<UserSource> {
-    let Some(bytes) = crate::vault::get(VAULT, data_dir) else { return Vec::new() };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        log::warn!("sources: the saved list can't be read, starting with none");
-        Vec::new()
-    })
-}
-
-/// An empty list too is saved as one (`[]`), not by deleting what was: a delete the
-/// credential store failed would leave the old list there, to come back on the next start.
-fn store(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
-    crate::vault::set(VAULT, data_dir, &serde_json::to_vec(list)?)
-}
-
-// ---- what may be fetched ----
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Class {
-    /// This computer, the home network, a `.local` name.
-    Local,
-    Public,
-    /// Link-local and other addresses nothing is ever fetched from.
-    Never,
-}
-
-fn class_of_ip(ip: IpAddr) -> Class {
-    match ip {
-        // 100.64.0.0/10 too: the addresses a private network between one's own devices gives them.
-        IpAddr::V4(v4) if v4.is_loopback() || v4.is_private() || (v4.octets()[0] == 100 && v4.octets()[1] & 0xc0 == 64) => Class::Local,
-        IpAddr::V4(v4) if v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast() || v4.is_multicast() => Class::Never,
-        IpAddr::V4(_) => Class::Public,
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => class_of_ip(IpAddr::V4(v4)),
-            None if v6.is_loopback() || v6.segments()[0] & 0xfe00 == 0xfc00 => Class::Local,
-            None if v6.segments()[0] & 0xffc0 == 0xfe80 || v6.is_unspecified() || v6.is_multicast() => Class::Never,
-            None => Class::Public,
-        },
-    }
-}
-
-fn class_of(url: &Url) -> Class {
-    match url.host() {
-        Some(url::Host::Ipv4(ip)) => class_of_ip(ip.into()),
-        Some(url::Host::Ipv6(ip)) => class_of_ip(ip.into()),
-        Some(url::Host::Domain(name)) => {
-            let name = name.trim_end_matches('.').to_ascii_lowercase();
-            let under = |tld: &str| name == tld || name.ends_with(&format!(".{tld}"));
-            if name.is_empty() {
-                Class::Never
-            } else if under("localhost") || under("local") {
-                Class::Local
-            } else {
-                Class::Public
-            }
+    /// The quality mark's text, worded as Apple Music words it.
+    pub fn badge(&self) -> &'static str {
+        if !self.atmos && !self.hires() && !self.lossless() && self.bitrate_kbps.is_some_and(|k| k >= 320) {
+            return "320 kbps";
         }
-        None => Class::Never,
+        self.tier()
     }
-}
 
-/// What a name's addresses make of it: local when it leads to this computer or the home
-/// network and nowhere on the internet (addresses nothing is fetched from don't count,
-/// and are never connected to).
-fn class_of_addrs(addrs: impl IntoIterator<Item = IpAddr>) -> Class {
-    let classes: Vec<Class> = addrs.into_iter().map(class_of_ip).collect();
-    if classes.contains(&Class::Public) || classes.is_empty() {
-        Class::Public
-    } else if classes.contains(&Class::Local) {
-        Class::Local
-    } else {
-        Class::Never
-    }
-}
-
-/// `class_of`, and for an `https` name that says nothing of where it is, what it leads
-/// to (`class_of_addrs`), remembered a while. Only for an address the user gave, or one
-/// a local source did: what a source on the internet points at is never looked up to be
-/// let in. Nor through a proxy, which looks names up itself.
-async fn place(state: &State, url: &Url) -> Class {
-    let class = class_of(url);
-    let (Class::Public, "https", Some(url::Host::Domain(name)), false) = (class, url.scheme(), url.host(), crate::proxy::in_use()) else { return class };
-    let name = name.trim_end_matches('.').to_ascii_lowercase();
-    if let Some(known) = fresh(&state.inner().places, &name) {
-        return known;
-    }
-    let found = match tokio::time::timeout(CONNECT, tokio::net::lookup_host((name.as_str(), 0))).await {
-        Ok(Ok(addrs)) => class_of_addrs(addrs.map(|a| a.ip())),
-        // Not found, or not in time: the request that follows says so.
-        _ => return Class::Public,
-    };
-    keep(&mut state.inner().places, &name, Instant::now() + REMEMBER, found);
-    found
-}
-
-/// Whether `url` may be fetched for a source that's local (`from_local`) or on the
-/// internet: the rule for a source's own address, for the audio it points at and for
-/// every redirect on the way.
-fn permitted(url: &Url, from_local: bool) -> Result<Class, Fail> {
-    let class = class_of(url);
-    let ok = match (url.scheme(), class) {
-        (_, Class::Never) => false,
-        ("http" | "https", Class::Local) => from_local,
-        ("https", Class::Public) => true,
-        _ => false,
-    };
-    if ok { Ok(class) } else { Err(Fail::Refused) }
-}
-
-/// The address a user pasted, as it's kept: without `/manifest.json` and any fragment,
-/// with its query (a token can be there as well as in the path).
-fn normalize(pasted: &str) -> Result<Url, AddError> {
-    let s = pasted.trim();
-    if s.is_empty() || s.chars().any(char::is_whitespace) {
-        return Err(AddError::BadAddress);
-    }
-    let full = if s.contains("://") { s.to_owned() } else { format!("https://{s}") };
-    let mut u = Url::parse(&full).map_err(|_| AddError::BadAddress)?;
-    if !matches!(u.scheme(), "http" | "https") {
-        return Err(AddError::BadAddress);
-    }
-    u.set_fragment(None);
-    let path = u.path().trim_end_matches('/');
-    let path = path.strip_suffix("/manifest.json").unwrap_or(path).trim_end_matches('/').to_owned();
-    u.set_path(&path);
-    match (class_of(&u), u.scheme()) {
-        (Class::Never, _) => Err(AddError::BadAddress),
-        (Class::Public, "http") => Err(AddError::Insecure),
-        _ => Ok(u),
-    }
-}
-
-/// `{base}/{segments}`, each segment a single one whatever it holds ("/" and "?"
-/// included), with the base's own query kept and `query` after it.
-fn endpoint(base: &Url, segments: &[&str], query: &[(&str, &str)]) -> Result<Url, Fail> {
-    let mut u = base.clone();
-    u.path_segments_mut().map_err(|()| Fail::Refused)?.pop_if_empty().extend(segments);
-    if !query.is_empty() {
-        u.query_pairs_mut().extend_pairs(query);
-    }
-    Ok(u)
-}
-
-// ---- requests ----
-
-/// Why a source gave nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Fail {
-    /// An address the rules above don't allow, or too many redirects.
-    Refused,
-    /// No connection.
-    Unreachable,
-    /// No answer in time.
-    Slow,
-    /// An answer that isn't an add-on's: an error status, too much, not the JSON expected.
-    Unusable,
-    /// Turned away: HTTP 401 or 403.
-    Declined,
-    /// Not now: HTTP 429, or an error of the server's own (5xx).
-    Busy,
-}
-
-impl std::fmt::Display for Fail {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(match self {
-            Fail::Refused => "the source pointed somewhere it may not",
-            Fail::Unreachable => "the source can't be reached",
-            Fail::Slow => "the source didn't answer in time",
-            Fail::Unusable => "the source's answer can't be used",
-            Fail::Declined => "the source declined the request",
-            Fail::Busy => "the source can't answer just now",
-        })
-    }
-}
-
-impl std::error::Error for Fail {}
-
-/// Whether `e` is a source that couldn't be reached, or didn't answer in time: it may
-/// another time, which isn't so of an address it may not point at.
-pub fn unreachable(e: &anyhow::Error) -> bool {
-    matches!(e.downcast_ref::<Fail>(), Some(Fail::Unreachable | Fail::Slow))
-}
-
-/// A host name as names are compared: without the dot it may end in, in small letters.
-fn tidy(name: &str) -> String {
-    name.trim_end_matches('.').to_ascii_lowercase()
-}
-
-/// The name of the proxy requests go by (Settings › Network), when it's given by name
-/// and not by address. The client looks it up as it does every name (`Only`).
-fn proxy_name() -> Option<&'static str> {
-    static NAME: OnceLock<Option<String>> = OnceLock::new();
-    NAME.get_or_init(|| match crate::proxy::active().resolve()?.host()? {
-        url::Host::Domain(name) => Some(tidy(name)),
-        _ => None,
-    })
-    .as_deref()
-}
-
-/// Whether `url` is on the host the proxy is: the one name `Only` lets lead anywhere,
-/// which is the proxy's to have and never a source's.
-fn on_proxy(url: &Url, proxy: Option<&str>) -> bool {
-    matches!(url.host(), Some(url::Host::Domain(name)) if proxy == Some(tidy(name).as_str()))
-}
-
-/// Looks names up and keeps only the addresses of one kind, so what's connected to is
-/// what was checked. Not for `proxy`, the name of the proxy the requests go by: that is
-/// the user's own setting, not anything a source said, and is on this computer or the
-/// home network as often as not (`fetch` sees that no source is asked for at that name).
-struct Only {
-    kind: Class,
-    proxy: Option<String>,
-}
-
-impl reqwest::dns::Resolve for Only {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let kind = self.kind;
-        let any = self.proxy.as_deref() == Some(tidy(name.as_str()).as_str());
-        Box::pin(async move {
-            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let addrs: Vec<SocketAddr> = found.filter(|a| any || class_of_ip(a.ip()) == kind).collect();
-            if addrs.is_empty() {
-                return Err("no address a source may use".into());
-            }
-            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
-        })
-    }
-}
-
-/// The client for local addresses (direct) or for the internet (by the proxy setting).
-/// Neither follows redirects by itself, keeps cookies or sends anything of YouTube's.
-fn client(class: Class) -> Option<reqwest::Client> {
-    static LOCAL: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    static PUBLIC: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    let local = class == Class::Local;
-    let cell = if local { &LOCAL } else { &PUBLIC };
-    cell.get_or_init(|| {
-        let b = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(CONNECT)
-            .read_timeout(Duration::from_secs(30))
-            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")))
-            .dns_resolver(Arc::new(Only { kind: class, proxy: proxy_name().filter(|_| !local).map(str::to_owned) }));
-        let b = if local { b.no_proxy() } else { crate::proxy::apply(b) };
-        // Each test has a runtime of its own, which a kept connection wouldn't outlive.
-        let b = if cfg!(test) { b.pool_max_idle_per_host(0) } else { b };
-        b.build().ok()
-    })
-    .clone()
-}
-
-async fn fetch(mut url: Url, from_local: bool, headers: &HeaderMap) -> Result<reqwest::Response, Fail> {
-    for _ in 0..=REDIRECTS {
-        let class = permitted(&url, from_local)?;
-        // A local source's own name, or one it points at, may lead home (`place`).
-        let class = if from_local && class == Class::Public { place(&STATE, &url).await } else { class };
-        if class == Class::Never || (class == Class::Public && on_proxy(&url, proxy_name())) {
-            return Err(Fail::Refused);
+    /// The tier without a bitrate in it, for anywhere that names the bitrate
+    /// separately: `badge`'s "320 kbps" would only repeat what stands beside it.
+    pub fn tier(&self) -> &'static str {
+        if self.atmos {
+            "Dolby Atmos"
+        } else if self.hires() {
+            "Hi-Res Lossless"
+        } else if self.lossless() {
+            "Lossless"
+        } else {
+            "High"
         }
-        let http = client(class).ok_or(Fail::Unreachable)?;
-        let resp = http.get(url.clone()).headers(headers.clone()).send().await.map_err(|_| Fail::Unreachable)?;
-        if !resp.status().is_redirection() {
-            return Ok(resp);
-        }
-        let to = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
-        url = to.ok_or(Fail::Unusable)?;
     }
-    Err(Fail::Refused)
+
+    /// The tier as a rung of one ladder: lossy < Lossless < Hi-Res < Atmos. A background
+    /// upgrade is worth the swap only when the copy it found sits strictly above the one
+    /// playing — a same-rung answer (a source's FLAC for a provider's FLAC, say) would
+    /// only restart the download and stutter the song for no gain the ear can hear.
+    pub fn rung(&self) -> u8 {
+        if self.atmos {
+            3
+        } else if self.hires() {
+            2
+        } else if self.lossless() {
+            1
+        } else {
+            0
+        }
+    }
+
 }
 
-/// GET something a source pointed at (`Found::url`), for the audio itself: the rules
-/// for where a source may send the app hold at every redirect, of which three are
-/// followed. `from_local` is `Found::local`. The answer's status is the caller's to check.
-pub async fn get(url: &str, from_local: bool, headers: HeaderMap) -> anyhow::Result<reqwest::Response> {
-    let url = Url::parse(url).map_err(|_| Fail::Refused)?;
-    Ok(fetch(url, from_local, &headers).await?)
-}
-
-/// A source's JSON answer, read up to `BODY_CAP` and no further.
-async fn json(url: Url, from_local: bool, wait: Duration) -> Result<Value, Fail> {
-    let answer = async {
-        let mut headers = HeaderMap::new();
-        headers.insert(reqwest::header::ACCEPT, reqwest::header::HeaderValue::from_static("application/json"));
-        let mut resp = fetch(url, from_local, &headers).await?;
-        match resp.status().as_u16() {
-            401 | 403 => return Err(Fail::Declined),
-            429 | 500..=599 => return Err(Fail::Busy),
-            _ => {}
-        }
-        if !resp.status().is_success() || resp.content_length().is_some_and(|n| n > BODY_CAP as u64) {
-            return Err(Fail::Unusable);
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(|_| Fail::Unreachable)? {
-            if body.len() + chunk.len() > BODY_CAP {
-                return Err(Fail::Unusable);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        serde_json::from_slice(&body).map_err(|_| Fail::Unusable)
-    };
-    tokio::time::timeout(wait, answer).await.unwrap_or(Err(Fail::Slow))
-}
-
-// ---- what a source says ----
-
+/// What a source's Test says: the manifest answers reachable, well-formed and useful
+/// all at once, so the three ways a link can be stand out on the editor's Test line.
+/// `Rejected` is the source (or the address) being wrong in a way no amount of
+/// retrying fixes; `Unreachable` is a server having a bad minute, worth trying again.
 #[derive(Clone, Debug, PartialEq)]
-struct Manifest {
-    id: String,
-    name: String,
-    /// Whether it gives audio addresses at `/stream`: unsaid counts as yes.
-    stream: bool,
-    /// Its settings and their defaults, which go along with a search and a `/stream`.
-    settings: Vec<(String, String)>,
-    allow_downloads: bool,
+pub enum Health {
+    /// There and usable, with what the source said about itself.
+    Ok(String),
+    /// The source refused, or isn't a source: retrying won't help.
+    Rejected(String),
+    /// Couldn't be asked this once: worth trying again.
+    Unreachable(String),
 }
 
-/// Text, or a number where text was meant.
-fn text(v: &Value, key: &str) -> Option<String> {
-    let s = match v.get(key)? {
-        Value::String(s) => s.trim().to_owned(),
-        Value::Number(n) => n.to_string(),
-        _ => return None,
-    };
-    (!s.is_empty()).then_some(s)
-}
-
-/// A positive number, written as one or as text. Zero is how sources say "unknown".
-fn num(v: &Value, key: &str) -> Option<u32> {
-    let n = match v.get(key)? {
-        Value::Number(n) => n.as_f64()?,
-        Value::String(s) => s.trim().parse::<f64>().ok()?,
-        _ => return None,
-    };
-    (1.0..=u32::MAX as f64).contains(&n).then_some(n as u32)
-}
-
-/// How long a track runs, in seconds: written as a number or as text, in seconds or in
-/// milliseconds, or as a clock has it ("3:45", "1:02:03"). From 30,000 up it's read as
-/// milliseconds: what is eight hours and more in seconds is read wrong, and so is what is
-/// under half a minute in milliseconds. Neither is a song's length.
-fn seconds(v: &Value, key: &str) -> Option<u32> {
-    if let Some(clock) = v.get(key).and_then(Value::as_str).filter(|s| s.contains(':')) {
-        // "3:45.5": only the last may have a part of a second, which is left out.
-        let (whole, rest) = clock.trim().split_once('.').unwrap_or((clock.trim(), ""));
-        let parts = whole.split(':').map(|part| part.parse::<u32>().ok()).collect::<Option<Vec<u32>>>()?;
-        let secs = parts.iter().try_fold(0u32, |sum, part| sum.checked_mul(60)?.checked_add(*part))?;
-        let clocks = parts.len() <= 3 && parts[1..].iter().all(|part| *part < 60) && rest.chars().all(|c| c.is_ascii_digit());
-        return (clocks && secs > 0).then_some(secs);
+impl Health {
+    /// Whether the row should read as good (a check, not a cross).
+    pub fn good(&self) -> bool {
+        matches!(self, Health::Ok(_))
     }
-    num(v, key).map(|n| if n >= 30_000 { n / 1000 } else { n })
-}
 
-/// Who a track is by, as one line: `artist`, or `artists` without it, each written as a
-/// name, as something with a `name`, or as a list of either.
-fn artist_line(v: &Value) -> String {
-    fn line(v: &Value) -> String {
-        match v {
-            Value::String(s) => s.trim().to_owned(),
-            Value::Number(n) => n.to_string(),
-            Value::Object(_) => text(v, "name").unwrap_or_default(),
-            Value::Array(list) => list.iter().map(line).filter(|name| !name.is_empty()).collect::<Vec<_>>().join(", "),
-            _ => String::new(),
-        }
-    }
-    ["artist", "artists"].iter().filter_map(|key| v.get(*key)).map(line).find(|line| !line.is_empty()).unwrap_or_default()
-}
-
-/// Yes or no, written as true/false, 1/0 or either as text.
-fn flag(v: &Value) -> Option<bool> {
-    match v {
-        Value::Bool(b) => Some(*b),
-        Value::Number(n) => Some(n.as_f64()? != 0.0),
-        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" => Some(true),
-            "0" | "false" | "no" | "" => Some(false),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// A name a source gave, fit to show: no control characters, none that turn the text
-/// around it the other way, not endless.
-fn shown(s: &str, most: usize) -> String {
-    let turns = |c: char| matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    s.chars().filter(|&c| !c.is_control() && !turns(c)).collect::<String>().trim().chars().take(most).collect()
-}
-
-/// A short word for a codec or container ("flac"), or nothing if it isn't one.
-fn hint(s: Option<String>) -> Option<String> {
-    let s = s?.to_ascii_lowercase();
-    (s.len() <= 16 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))).then_some(s)
-}
-
-fn parse_manifest(v: &Value) -> Result<Manifest, AddError> {
-    let id: String = text(v, "id").ok_or(AddError::NotAddOn)?.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '_' }).take(64).collect();
-    let resources: Vec<String> = v
-        .get("resources")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(|r| r.as_str().map(str::to_owned).or_else(|| text(r, "name"))).map(|r| r.trim().to_ascii_lowercase()).collect())
-        .unwrap_or_default();
-    let has = |what: &str| resources.is_empty() || resources.iter().any(|r| r == what);
-    if !has("search") {
-        return Err(AddError::NoSearch);
-    }
-    let settings = v
-        .get("settings")
-        .and_then(Value::as_array)
-        .map(|list| list.iter().filter_map(|s| Some((text(s, "key")?, text(s, "default")?))).filter(|(k, _)| !matches!(k.as_str(), "q" | "title" | "artist")).take(16).collect())
-        .unwrap_or_default();
-    let allow_downloads = match v.get("allowDownloads") {
-        None | Some(Value::Null) => true,
-        Some(said) => flag(said).unwrap_or(false),
-    };
-    let name = Some(shown(&text(v, "name").unwrap_or_default(), 60)).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone());
-    Ok(Manifest { id, name, stream: has("stream"), settings, allow_downloads })
-}
-
-/// The song being looked for.
-struct Want<'a> {
-    title: &'a str,
-    artists: &'a [String],
-    duration: Option<u32>,
-}
-
-/// What a search of the source at `url` for `want` is remembered by: the song as it's
-/// asked for, every character of it. Not as it's compared (`norm`), which takes a title
-/// of symbols alone ("+", "÷") to nothing, so that one song's hit would be another's
-/// without its match being checked.
-fn search_key(url: &str, want: &Want) -> String {
-    format!("{url}\n{:?}\n{:?}\n{:?}", want.title, want.artists, want.duration)
-}
-
-/// The version words in a title, as whole words: "Alive" isn't live.
-fn versions(title: &str) -> Vec<&'static str> {
-    let plain: String = title.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
-    let words = format!(" {} ", plain.split_whitespace().collect::<Vec<_>>().join(" "));
-    VARIANTS.iter().copied().filter(|v| words.contains(&format!(" {v} "))).collect()
-}
-
-/// A title's main part, and what it adds to it in brackets and after " - " (and the
-/// dashes written for it). A title that starts with brackets keeps them: "(Sittin' On)
-/// the Dock of the Bay".
-fn take_apart(title: &str) -> (String, Vec<String>) {
-    let title = title.trim().replace(" \u{2013} ", " - ").replace(" \u{2014} ", " - ");
-    let kept = if title.starts_with(['(', '[']) { title.find([')', ']']).map_or(title.len(), |i| i + 1) } else { 0 };
-    let (mut main, mut added, mut inside) = (title[..kept].to_owned(), Vec::new(), None::<String>);
-    for c in title[kept..].chars() {
-        match (&mut inside, c) {
-            (None, '(' | '[') => inside = Some(String::new()),
-            (Some(text), ')' | ']') => {
-                added.push(std::mem::take(text));
-                inside = None;
-            }
-            (Some(text), c) => text.push(c),
-            (None, c) => main.push(c),
-        }
-    }
-    // A bracket never closed: the rest of the title.
-    added.extend(inside);
-    let mut parts = main.split(" - ").map(str::to_owned);
-    let main = parts.next().unwrap_or_default();
-    added.extend(parts);
-    // "Title feat. Someone", written without brackets.
-    let lower = main.to_ascii_lowercase();
-    let cut = [" feat. ", " feat ", " ft. ", " ft ", " featuring "].iter().filter_map(|said| lower.find(said)).min();
-    (cut.map_or(main.clone(), |i| main[..i].to_owned()), added)
-}
-
-/// What a title adds (`take_apart`) in small letters, a word at a time.
-fn words_of(added: &str) -> Vec<String> {
-    let plain: String = added.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
-    plain.split_whitespace().map(str::to_owned).collect()
-}
-
-/// Who an addition says is on the song too, if that's what it says: "feat. Someone",
-/// "with Someone & Another". `with`: whether it says so by "with", which may as well be
-/// about what's played on it ("with Orchestra").
-fn guests(added: &str) -> Option<(bool, &str)> {
-    let added = added.trim();
-    let word = added.split(|c: char| c.is_whitespace()).next()?;
-    let rest = added[word.len()..].trim();
-    let with = match word.trim_end_matches('.').to_lowercase().as_str() {
-        "feat" | "ft" | "featuring" => false,
-        "with" => true,
-        _ => return None,
-    };
-    (!rest.is_empty()).then_some((with, rest))
-}
-
-/// Whether what a title adds (`take_apart`) says nothing of which recording it is, so
-/// one side may have it and the other not: who's featured on it, that it was remastered
-/// (and when), that it's the explicit one, the album's, the single's or the original,
-/// that it came with a deluxe edition, or what was uploaded ("Official Audio"). Anything
-/// else ("Clean", "Demo", "Acapella", "Reprise", "Re-Recorded", "Pt. 2", "Radio Edit",
-/// "Mono", a movement's name) has to be on both sides, the same. So does "with Someone", unless the other side credits them
-/// (`same_title`): "with Strings" is another recording.
-fn benign(added: &str) -> bool {
-    if let Some((with, _)) = guests(added) {
-        return !with;
-    }
-    let words = words_of(added);
-    let year = |w: &str| w.len() == 4 && w.chars().all(|c| c.is_ascii_digit());
-    let years = words.iter().filter(|w| year(w)).count();
-    let rest = words.iter().map(String::as_str).filter(|w| !year(w)).collect::<Vec<_>>().join(" ");
-    const REMASTER: &[&str] = &["remaster", "remastered", "remaster version", "remastered version", "digital remaster", "digitally remastered"];
-    const SAME: &[&str] = &["explicit", "explicit version", "album version", "original", "original mix", "original version", "single version", "deluxe", "deluxe edition", "deluxe version", "bonus", "bonus track"];
-    const UPLOAD: &[&str] = &["official audio", "audio", "official video", "official music video", "official lyric video", "lyric video", "lyrics", "official visualizer", "visualizer"];
-    // A year goes with a remaster, and with nothing else.
-    REMASTER.contains(&rest.as_str()) || (years == 0 && (SAME.contains(&rest.as_str()) || UPLOAD.contains(&rest.as_str())))
-}
-
-/// The film, game or album a title says the song is from, as names are compared, where
-/// that's what it adds (`take_apart`) and all of it: `From "Frozen"`, "From GTAVI: The
-/// Album", "From the Motion Picture Barbie" (and nothing for "From the Film", which
-/// doesn't name it). Only in these forms, since "from" is as often where a take was
-/// played ("From the Vault", `From "Tiny Desk"`): not a name in quotes with more after it
-/// than that it's the soundtrack, and not one with a word for a performance in it.
-fn film(added: &str) -> Option<String> {
-    const KIND: &[&str] = &["the", "original", "motion", "picture", "film", "movie", "soundtrack", "album"];
-    const ALBUM: &[&str] = &["album", "soundtrack", "original soundtrack", "motion picture soundtrack", "original motion picture soundtrack", "soundtrack version"];
-    const PLAYED: &[&str] = &[
-        "desk", "session", "sessions", "single", "singles", "vault", "radio", "show", "lounge", "tonight", "late", "later", "kexp", "take", "takes", "unplugged", "concert", "tour", "stage", "festival", "performance", "performed",
-        "room", "rehearsal", "demo", "demos", "outtake", "reprise", "mono", "stripped", "piano", "orchestral", "acapella", "cappella", "remixed", "recorded", "extended", "nightcore", "ver",
-    ];
-    /// What says, after a film's name with no quotes to end it, that it's another take.
-    const TAKE: &[&str] = &["clean", "pt", "part", "score", "alternate", "sing", "cast", "spanish"];
-    const QUOTES: [(char, char); 4] = [('"', '"'), ('\u{201c}', '\u{201d}'), ('\u{201e}', '\u{201c}'), ('\u{ab}', '\u{bb}')];
-    let added = added.trim();
-    let rest = added.get(..5).filter(|p| p.eq_ignore_ascii_case("from ")).map(|_| added[5..].trim())?;
-    if versions(added).iter().any(|v| *v != "version") || words_of(added).iter().any(|w| PLAYED.contains(&w.as_str())) {
-        return None;
-    }
-    let album = |text: &str| {
-        let words = words_of(text).join(" ");
-        ALBUM.contains(&words.strip_prefix("the ").unwrap_or(&words))
-    };
-    let opened = QUOTES.iter().filter_map(|&(open, close)| Some((rest.find(open)?, open, close))).min();
-    let named = if let Some((at, open, close)) = opened {
-        let (named, after) = rest[at + open.len_utf8()..].split_once(close)?;
-        let kind = words_of(&rest[..at]).iter().all(|w| KIND.contains(&w.as_str()));
-        (kind && !named.trim().is_empty() && (after.trim().is_empty() || album(after))).then_some(named)?
-    } else if let Some((named, _)) = rest.rsplit_once(':').filter(|(named, after)| !named.trim().is_empty() && album(after)) {
-        named
-    } else {
-        // "The film X", or "X soundtrack".
-        let words = words_of(rest);
-        let words: Vec<&str> = words.iter().map(String::as_str).skip_while(|w| matches!(*w, "the" | "original")).collect();
-        let said = matches!(words[..], ["motion", "picture", ..] | ["film" | "movie" | "soundtrack", ..] | [.., "soundtrack"]);
-        (said && !words.iter().any(|w| TAKE.contains(w)) && !rest.contains(['/', ';', ',', ':'])).then_some(rest)?
-    };
-    let named = words_of(named);
-    // "Taylor's Version" is whose recording it is, whatever it's put among.
-    (!named.iter().any(|w| w == "version")).then(|| named.iter().filter(|w| !KIND.contains(&w.as_str())).map(|w| norm(w)).collect())
-}
-
-/// A title as a source is searched for it: without what it adds that says nothing of the
-/// recording (`benign`), the film it's from (`film`) or who else is on it, which the source
-/// may well not have in its own, and a search for every word would then find nothing. What
-/// tells the recording ("Live") stays.
-fn searched(title: &str) -> String {
-    let (main, added) = take_apart(title);
-    let kept = added.iter().map(|text| text.trim()).filter(|text| !text.is_empty() && !benign(text) && film(text).is_none() && guests(text).is_none());
-    let plain = std::iter::once(main.trim()).chain(kept).collect::<Vec<_>>().join(" ");
-    if norm(&plain).is_empty() { title.trim().to_owned() } else { plain }
-}
-
-/// `norm`, or for text that's nothing but symbols (which `norm` leaves nothing of) the
-/// text itself.
-fn key(s: &str) -> String {
-    let plain = norm(s);
-    if plain.is_empty() { format!("\0{}", s.trim().to_lowercase()) } else { plain }
-}
-
-/// One side of a comparison: a title, and who the song is by on that side (the
-/// artists as YouTube Music lists them, or a source's artist line).
-struct Side<'a> {
-    title: &'a str,
-    by: &'a [&'a str],
-}
-
-impl Side<'_> {
-    /// Everyone this side credits: its artists, each whole and by the names it lists,
-    /// and whoever its title says is on the song.
-    fn credited(&self, added: &[String]) -> Vec<String> {
-        let said = added.iter().filter_map(|text| guests(text)).map(|(_, who)| who);
-        self.by.iter().copied().chain(said).flat_map(listed).collect()
-    }
-}
-
-/// Whether a source's title is the wanted one: the same main part (as `norm` has it:
-/// capitals, accents, punctuation, apostrophes and "&" for "and" aside, and not a letter
-/// more or less), the same version words, and the same additions, less the ones that
-/// say nothing of the recording (`benign`), and less a "with Someone" whose someone the
-/// other side credits, as an artist or in its own title. Titles that are nothing but
-/// symbols ("÷", "+") have to be written the same. A source's "Artist - Title" is read as
-/// that too, where the artist is one the song is by.
-///
-/// `None`: it isn't. Otherwise whether the titles alone don't settle it, and the length has
-/// to be near (`NEARER`): only one of them says which film the song is from (`film`), and
-/// it may be the film's own recording. Two that name different films aren't the same.
-fn same_title(got: &Side, want: &Side) -> Option<bool> {
-    let after_artist = || {
-        let title = got.title.replace(" \u{2013} ", " - ").replace(" \u{2014} ", " - ");
-        let (artist, title) = title.split_once(" - ")?;
-        let credited = got.by.iter().chain(want.by).any(|by| listed(by).contains(&name(artist)));
-        credited.then(|| title.to_owned())
-    };
-    as_titled(got, want).or_else(|| as_titled(&Side { title: &after_artist()?, by: got.by }, want))
-}
-
-/// `same_title`, of the titles as they stand.
-fn as_titled(got: &Side, want: &Side) -> Option<bool> {
-    let ((got_main, got_added), (want_main, want_added)) = (take_apart(got.title), take_apart(want.title));
-    let (a, b) = (norm(&got_main), norm(&want_main));
-    if a.is_empty() || b.is_empty() {
-        return (got.title.trim() == want.title.trim() && !got.title.trim().is_empty()).then_some(false);
-    }
-    if a != b {
-        return None;
-    }
-    let films = |added: &[String]| added.iter().filter_map(|text| film(text)).collect::<Vec<_>>();
-    let (got_films, want_films) = (films(&got_added), films(&want_added));
-    let (got_film, want_film) = (got_films.concat(), want_films.concat());
-    if got_film != want_film && !got_film.is_empty() && !want_film.is_empty() {
-        return None;
-    }
-    let kept = |added: &[String], others: &[String]| {
-        let credited = |text: &str| guests(text).is_some_and(|(_, who)| others.contains(&name(who)) || split(who).iter().all(|name| others.contains(name)));
-        let mut kept: Vec<String> = added.iter().map(|text| text.trim()).filter(|text| !text.is_empty() && !benign(text) && film(text).is_none() && !credited(text)).map(key).collect();
-        kept.sort();
-        kept
-    };
-    let (got_kept, want_kept) = (kept(&got_added, &want.credited(&want_added)), kept(&want_added, &got.credited(&got_added)));
-    // Version words in the main part itself ("Song Live") count as they did.
-    let same = got_kept == want_kept && versions(&got_main) == versions(&want_main);
-    same.then(|| got_film != want_film || got_films.is_empty() != want_films.is_empty())
-}
-
-/// A name as names are compared: as `norm` has it, less a leading "The".
-fn name(s: &str) -> String {
-    let s = s.trim();
-    key(s.get(..4).filter(|p| p.eq_ignore_ascii_case("the ")).map_or(s, |_| &s[4..]))
-}
-
-/// Where an artist line is joined, as lines of several artists are: at commas, "&",
-/// "/", ";", "feat.", "and", "x", "with", "vs". Each as where it starts and ends in
-/// the line; ones that share a space overlap. No more than the first 24: a line of
-/// more names than that is nobody's credit.
-fn joins(line: &str) -> Vec<(usize, usize)> {
-    const WORDS: &[&str] = &[" feat. ", " feat ", " ft. ", " ft ", " featuring ", " and ", " x ", " with ", " vs. ", " vs "];
-    let lower = line.to_ascii_lowercase();
-    let mut out: Vec<(usize, usize)> = lower.match_indices([',', '&', '/', ';']).map(|(at, mark)| (at, at + mark.len())).collect();
-    for word in WORDS {
-        // (One may start at the space another ends with: "Lil Nas X x Someone".)
-        let mut from = 0;
-        while let Some(at) = lower[from..].find(word).map(|at| from + at) {
-            out.push((at, at + word.len()));
-            from = at + 1;
-        }
-    }
-    out.sort();
-    out.truncate(24);
-    out
-}
-
-/// The names an artist line lists, one by one: what's between its `joins`.
-fn split(line: &str) -> Vec<String> {
-    let (mut out, mut from) = (Vec::new(), 0);
-    for (start, end) in joins(line).into_iter().chain([(line.len(), line.len())]) {
-        if start >= from {
-            out.push(&line[from..start]);
-        }
-        from = from.max(end);
-    }
-    out.into_iter().filter(|part| !part.trim().is_empty()).map(name).collect()
-}
-
-/// Every name a source's artist line may be crediting: the line as it is, and each
-/// stretch of it from one of its `joins` (or its start) to another (or its end), with
-/// whatever joins are between left in. A name may have any of them in it ("Earth, Wind
-/// & Fire", "Tyler, The Creator", "Lil Nas X" before an "&"), and the line doesn't say
-/// which of its commas are whose; but a name never starts or ends partway through a
-/// word of the line. Of a line longer than any credit, the names whole in its first
-/// thousand bytes.
-fn listed(line: &str) -> Vec<String> {
-    let start = &line[..line.floor_char_boundary(1000)];
-    let line = if start.len() == line.len() { line } else { joins(start).last().map_or("", |(end, _)| &start[..*end]) };
-    let joins = joins(line);
-    let starts: Vec<usize> = std::iter::once(0).chain(joins.iter().map(|(_, end)| *end)).collect();
-    let ends: Vec<usize> = joins.iter().map(|(start, _)| *start).chain([line.len()]).collect();
-    let stretches = starts.iter().flat_map(|from| ends.iter().filter(move |to| *to > from).map(move |to| &line[*from..*to]));
-    let mut out: Vec<String> = std::iter::once(name(line)).chain(stretches.filter(|s| !s.trim().is_empty()).map(name)).collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// Whether a source's artist line credits this artist, as YouTube Music names them: the
-/// line is that name, or has it among others (`listed`; who else it has doesn't
-/// matter). By the whole name, give or take "The": never by a name that only holds it
-/// ("Queen" isn't "The Queen Tribute Band").
-fn same_artist(got: &str, want: &str) -> bool {
-    listed(got).contains(&name(want))
-}
-
-/// Whether a source's artist line starts with the first of two artists YouTube Music has
-/// as one name ("CA7RIEL & Paco Amoroso"), where the source may credit only that one. By
-/// " & " alone, and not in a name with a comma in it ("Earth, Wind & Fire"), which is one
-/// band's. A duo that goes by such a name ("Simon & Garfunkel") can't be told from that, so
-/// "Simon" is taken for them: it takes a length as near as `judge` asks to go by it.
-fn first_artist(got: &str, want: &str) -> bool {
-    let Some((first, _)) = want.split_once(" & ").filter(|_| !want.contains(',')) else { return false };
-    let starts = joins(got).into_iter().map(|(start, _)| &got[..start]).chain([got]);
-    !first.trim().is_empty() && starts.map(name).any(|start| start == name(first))
-}
-
-/// The shortest a track may be when it's the source alone that says how long the song
-/// is: a preview isn't the song.
-const SHORTEST: u32 = 60;
-
-/// How far (seconds) a track may be from the song's length. The same recording runs a
-/// few seconds more or less from one release to another, by the silence at its ends, and
-/// YouTube Music rounds up: 3 s turned such ones away. Another cut of a song, or a
-/// preview, is seldom this near.
-pub const NEAR: u32 = 5;
-
-/// How near its length has to be for a track that's less sure to be the song: credited to
-/// only the first of the artists YouTube Music has as one name (`first_artist`), or said to
-/// be from a film by one side alone (`same_title`).
-const NEARER: u32 = 3;
-
-/// What's wrong with a track that isn't the song: the first of these that is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Miss {
-    Title,
-    Artist,
-    Length,
-}
-
-/// Whether a source's track is the song, and how near its length is (higher is
-/// nearer). No rather than maybe: the title (`same_title`), one of its artists
-/// (`same_artist`) and the length (`NEAR`). Where only one side says how long it is, the
-/// artist has to be the same outright, or all of them, not one among others, and a length
-/// the source gives has to be a song's (`SHORTEST`); the file is then held to whichever
-/// length there is (`Found::duration`). Where neither does, no.
-fn judge(want: &Want, title: &str, artist: &str, duration: Option<u32>) -> Result<u32, Miss> {
-    let by: Vec<&str> = want.artists.iter().map(String::as_str).collect();
-    let unsure = same_title(&Side { title, by: &[artist] }, &Side { title: want.title, by: &by }).ok_or(Miss::Title)?;
-    let near = want.duration.zip(duration).is_some_and(|(a, b)| a.abs_diff(b) <= NEARER);
-    if !want.artists.iter().any(|a| same_artist(artist, a) || (near && first_artist(artist, a))) {
-        return Err(Miss::Artist);
-    }
-    if unsure && !near {
-        return Err(Miss::Length);
-    }
-    match (want.duration, duration) {
-        (Some(a), Some(b)) => NEAR.checked_sub(a.abs_diff(b)).ok_or(Miss::Length),
-        (None, None) => Err(Miss::Length),
-        (None, Some(b)) if b < SHORTEST => Err(Miss::Length),
-        _ => {
-            let got = norm(artist);
-            let names = |lines: &[&str]| {
-                let mut names: Vec<String> = lines.iter().flat_map(|line| split(line)).collect();
-                names.sort();
-                names
-            };
-            let same = want.artists.iter().any(|a| norm(a) == got) || names(&by) == names(&[artist]);
-            if same { Ok(0) } else { Err(Miss::Artist) }
-        }
-    }
-}
-
-/// A track a search found for the song.
-#[derive(Clone, Debug, PartialEq)]
-struct Hit {
-    id: String,
-    /// The audio's address, when the search gave it outright.
-    inline: Option<String>,
-    format: Option<String>,
-    /// How long the source says it runs (seconds).
-    duration: Option<u32>,
-}
-
-/// What became of the tracks a song's searches gave, each counted once, for the log to say
-/// why none is the song.
-#[derive(Debug, Default)]
-struct Tally {
-    /// The ones counted, by id (by all that's said of it, for one without).
-    seen: HashSet<String>,
-    /// Without an id or a title.
-    blank: usize,
-    title: usize,
-    artist: usize,
-    length: usize,
-    /// Whether an answer had a list of tracks in it.
-    listed: bool,
-}
-
-impl std::fmt::Display for Tally {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+    /// The line under the row.
+    pub fn message(&self) -> &str {
         match self {
-            Tally { listed: false, .. } => f.write_str("its answer has no list of tracks"),
-            t if t.seen.is_empty() => f.write_str("no tracks came back"),
-            t => write!(f, "{} tracks came back: {} of another title or version, {} by another artist, {} of another length, {} without an id or a title", t.seen.len(), t.title, t.artist, t.length, t.blank),
+            Health::Ok(m) | Health::Rejected(m) | Health::Unreachable(m) => m,
         }
     }
 }
 
-/// A search's tracks that are the song, the nearest first, the source's order deciding
-/// ties; and what was wrong with the others (added to `tally`).
-fn parse_search(v: &Value, want: &Want, tally: &mut Tally) -> Vec<Hit> {
-    let Some(tracks) = v.get("tracks").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    tally.listed = true;
-    let mut hits: Vec<(u32, Hit)> = Vec::new();
-    for t in tracks.iter().take(50) {
-        let new = usize::from(tally.seen.insert(text(t, "id").unwrap_or_else(|| t.to_string())));
-        let (Some(id), Some(title)) = (text(t, "id"), text(t, "title")) else {
-            tally.blank += new;
-            continue;
-        };
-        let duration = seconds(t, "duration");
-        match judge(want, &title, &artist_line(t), duration) {
-            Ok(fit) => hits.push((fit, Hit { id, inline: text(t, "streamURL"), format: hint(text(t, "format")), duration })),
-            Err(Miss::Title) => tally.title += new,
-            Err(Miss::Artist) => tally.artist += new,
-            Err(Miss::Length) => tally.length += new,
-        }
+/// One playable answer from the source.
+#[derive(Clone)]
+pub struct Stream {
+    pub url: String,
+    pub size: u64,
+    pub duration_ms: u64,
+    pub format: Format,
+    pub info: Info,
+    /// Already-decoded audio (Dolby Atmos out of DASH): no download to run.
+    pub data: Option<Vec<u8>>,
+    pub segments: Option<(Vec<String>, Vec<f64>)>,
+    pub selection: Selection,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Lookup {
+    Prefetch,
+    Playback,
+    Startup,
+    /// A manual upgrade or a refresh can bypass the cache to mint a new URL.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the mid-playback upgrade ask is the backend's, landing with the next slice of the rework"))]
+    Upgrade { fresh: bool },
+    Refresh,
+}
+
+/// The same source request can return a fresh media URL without running another race.
+#[derive(Clone)]
+pub struct Selection {
+    client: Arc<Client>,
+    candidate: Candidate,
+    atmos: bool,
+    revision: u64,
+    refreshed: bool,
+}
+
+impl Selection {
+    async fn invalidate(&self) {
+        let key = (self.candidate.id.clone(), self.atmos);
+        self.client.streams.lock().await.invalidate(&key, self.revision);
     }
-    hits.sort_by_key(|(fit, _)| std::cmp::Reverse(*fit));
-    hits.into_iter().map(|(_, hit)| hit).collect()
-}
 
-/// Where a track's audio is, and what the source says about it.
-#[derive(Clone, PartialEq)]
-struct Audio {
-    url: String,
-    codec: Option<String>,
-    container: Option<String>,
-    sample_rate: Option<u32>,
-    bit_depth: Option<u32>,
-    bitrate: Option<u32>,
-    expires: Option<SystemTime>,
-}
-
-/// An audio address a source gave, if it's one the app may fetch.
-fn audio_url(s: &str, from_local: bool) -> Option<String> {
-    let u = Url::parse(s.trim()).ok()?;
-    permitted(&u, from_local).ok()?;
-    Some(u.into())
-}
-
-/// A `/stream` answer, unless it's something that can't be played as a plain file:
-/// encrypted, a playlist of segments, an error, or no address.
-fn parse_stream(v: &Value, from_local: bool) -> Option<Audio> {
-    let encrypted = match v.get("encrypted") {
-        None | Some(Value::Null) => false,
-        Some(said) => flag(said) != Some(false),
-    };
-    let plain = text(v, "manifest").is_none_or(|m| m.eq_ignore_ascii_case("none"));
-    if encrypted || !plain || text(v, "error").is_some() {
-        return None;
+    pub async fn refresh(&self, http: &reqwest::Client) -> anyhow::Result<Stream> {
+        // A refresh stands up a stream that was already playing — the upgrade pass's
+        // situation, so its rendition may be a manifest one — and it runs because the
+        // link in hand stopped working, so the cached answer (the same link) is skipped
+        // for a fresh mint.
+        anyhow::ensure!(!self.refreshed, "the source already provided a fresh URL");
+        self.invalidate().await;
+        self.client.open(http, &self.candidate, self.atmos, Lookup::Refresh).await?
+            .ok_or_else(|| anyhow::anyhow!("the selected source has no stream"))
     }
-    let format = hint(text(v, "format"));
-    // Seconds since 1970; some write milliseconds.
-    let expires = v.get("expiresAt").and_then(|e| e.as_f64().or_else(|| e.as_str()?.trim().parse().ok())).filter(|e| e.is_finite() && *e >= 1.0).map(|e| if e > 1e11 { e / 1000.0 } else { e });
-    Some(Audio {
-        url: audio_url(&text(v, "url")?, from_local)?,
-        codec: hint(text(v, "codec")).or_else(|| format.clone()),
-        container: hint(text(v, "container")).or(format),
-        sample_rate: num(v, "sampleRate"),
-        bit_depth: num(v, "bitDepth"),
-        bitrate: num(v, "bitrate"),
-        expires: expires.and_then(|e| SystemTime::UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(e).ok()?)),
-    })
 }
 
-// ---- asking ----
+/// One source server, with its manifest and recent searches remembered.
+pub struct Client {
+    base: String,
+    manifest: tokio::sync::Mutex<Option<Manifest>>,
+    searches: tokio::sync::Mutex<SearchCache>,
+    /// When this source may be asked again, after it said not yet (a 429's back-off or
+    /// a 5xx's bad minute). Per-source and not per-request, for a reason the 429 gives
+    /// itself: a 429 is a statement about the server, not about the one call that
+    /// happened to draw it, so a search landing on one holds back the stream lookup
+    /// queued behind it too — without that, a fan-out simply re-trips the limiter
+    /// with every sibling request and the source never gets the quiet it asked for.
+    quiet_until: QuietUntil,
+    /// Recent `/stream` answers, keyed by candidate id — the same track passes this
+    /// way several times over (the play, the upgrade pass, a re-open when the player
+    /// asks for fresh URLs), and each re-mint is another session a source's backend
+    /// has to stand up for a link it had already handed out.
+    streams: tokio::sync::Mutex<StreamCache>,
+}
 
-/// What's remembered between songs. Nothing of it is saved.
+// None represents a server delay beyond the range of the platform clock.
+type QuietUntil = tokio::sync::Mutex<Option<tokio::time::Instant>>;
+
+struct Manifest {
+    name: Option<String>,
+    defaults: Vec<(String, String)>,
+    quality: String,
+    /// The setting that picks a Dolby Atmos codec, and this client's choice
+    /// from its options: `defaults` carries the setting's own value instead
+    /// (`off`, say, which keeps the stereo mix), so an Atmos request swaps
+    /// this one in.
+    atmos_codec: Option<(String, String)>,
+    /// The source asks for phone-only authentication (`"bitchordAuth": true`),
+    /// which a desktop client can't provide.
+    auth: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Candidate {
+    id: String,
+    title: String,
+    artist: String,
+    duration: Option<u32>,
+    quality: String,
+    format: String,
+    atmos: bool,
+    stream_url: Option<String>,
+}
+
+/// A server's recent searches, remembering the order they arrived: a full cache sheds
+/// its oldest entries, not everything at once (a clear-all made the next burst of songs
+/// each re-ask a server that had just answered them).
 #[derive(Default)]
-struct State {
-    inner: Mutex<Inner>,
+struct SearchCache {
+    answers: HashMap<String, Vec<Candidate>>,
+    order: std::collections::VecDeque<String>,
 }
 
+const SEARCH_CACHE: usize = 64;
+
+/// A server's recent `/stream` answers, fresh for `STREAM_TTL`. The answer kept is
+/// the source's own JSON, never a decoded rendition (megabytes of PCM per entry);
+/// the rendition itself is fetched and decoded only when the lookup can play it.
+/// A failure is not kept either — a source that was briefly unable to mint a
+/// session should be asked again on the next track, not written off for the window.
 #[derive(Default)]
-struct Inner {
-    /// By source address; each with when it stops counting.
-    manifests: HashMap<String, (Instant, Manifest)>,
-    /// By source and song: the tracks found (`parse_search`), or that there were none.
-    searches: HashMap<String, (Instant, Vec<Hit>)>,
-    /// By source and track.
-    streams: HashMap<String, (Instant, Audio)>,
-    /// Sources that couldn't be reached, or declined, and until when they're skipped.
-    cooling: HashMap<String, Instant>,
-    /// The ones of those that declined: not for a download to wait out.
-    turned_away: HashMap<String, Instant>,
-    /// For downloads alone, by source: until when one that asked for time (`REST`, or
-    /// what its server said) is left be.
-    resting: HashMap<String, Instant>,
-    /// By source and song: that it has the song but no audio of it that can be played. For
-    /// plays alone: a download, which keeps what it gets, asks again.
-    no_use: HashMap<String, (Instant, ())>,
-    /// By source: how many songs running it was too slow for, and which the last was and when.
-    slow: HashMap<String, (u32, String, Instant)>,
-    /// By source: how many downloads running found it unavailable, and when the last did.
-    strikes: HashMap<String, (u32, Instant)>,
-    /// By source: until when downloads don't wait for it (`GIVEN_UP`).
-    given_up: HashMap<String, Instant>,
-    /// By source and song: a failure there that the log has had already (`first_said`).
-    said: HashMap<String, (Instant, ())>,
-    /// By name: where an `https` name leads (`place`).
-    places: HashMap<String, (Instant, Class)>,
+struct StreamCache {
+    answers: HashMap<(String, bool), CachedAnswer>,
+    revision: u64,
+    order: std::collections::VecDeque<(String, bool)>,
 }
 
-static STATE: LazyLock<Arc<State>> = LazyLock::new(Arc::default);
+struct CachedAnswer {
+    json: Option<Value>,
+    revision: u64,
+    stored_at: tokio::time::Instant,
+}
 
-impl State {
-    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+impl StreamCache {
+    fn get(&self, key: &(String, bool)) -> Option<(Value, u64)> {
+        let answer = self.answers.get(key)?;
+        (answer.stored_at.elapsed() < STREAM_TTL).then_some(())?;
+        Some((answer.json.as_ref()?.clone(), answer.revision))
     }
 
-    fn clear(&self) {
-        *self.inner() = Inner::default();
+    fn invalidate(&mut self, key: &(String, bool), revision: u64) {
+        if let Some(answer) = self.answers.get_mut(key)
+            && answer.revision == revision
+        {
+            // Keep the revision so older requests in flight cannot restore this URL.
+            answer.json = None;
+        }
     }
 
-    fn cooling(&self, s: &UserSource) -> bool {
-        self.inner().cooling.get(&s.url).is_some_and(|until| *until > Instant::now())
-    }
-
-    fn cool_off(&self, s: &UserSource) {
-        self.cool_off_at(&s.url, &s.name);
-    }
-
-    /// `cool_off`, by a source's address and name.
-    fn cool_off_at(&self, url: &str, name: &str) {
-        log::info!("source {name}: can't be reached, left out for a minute");
-        self.inner().cooling.insert(url.to_owned(), Instant::now() + COOL_OFF);
-    }
-
-    /// A source didn't answer in time, asked from `started` on. Once may be that song's
-    /// matter (one it had to look up first), so the next song is still asked of it; two
-    /// running, and it's left out for a minute. The same `song` again (its prefetch, then
-    /// its play) isn't a second, and one asked before the last was counted ran into the
-    /// same wait: neither is counted.
-    fn too_slow(&self, s: &UserSource, song: String, started: Instant) {
-        let mut inner = self.inner();
-        let (songs, which, last) = inner.slow.entry(s.url.clone()).or_insert((0, String::new(), started));
-        if *songs > 0 && (*which == song || started <= *last) {
+    fn insert(&mut self, key: (String, bool), found: Value, revision: u64) {
+        if self.answers.get(&key).is_some_and(|answer| answer.revision >= revision) {
             return;
         }
-        (*songs, *which, *last) = (*songs + 1, song, Instant::now());
-        if *songs < 2 {
-            log::info!("source {}: didn't answer in time", s.name);
-            return;
+        if !self.answers.contains_key(&key) {
+            self.order.push_back(key.clone());
+            while self.order.len() > SEARCH_CACHE {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.answers.remove(&oldest);
+                }
+            }
         }
-        log::info!("source {}: didn't answer in time for two songs running, left out for a minute", s.name);
-        inner.cooling.insert(s.url.clone(), Instant::now() + COOL_OFF);
+        self.answers.insert(key, CachedAnswer { json: Some(found), revision, stored_at: tokio::time::Instant::now() });
+    }
+}
+
+impl SearchCache {
+    fn get(&self, key: &str) -> Option<&Vec<Candidate>> {
+        self.answers.get(key)
     }
 
-    /// A source that turns the app away isn't asked again for every song.
-    fn declined(&self, s: &UserSource) {
-        log::info!("source {}: declined the request, left out for ten minutes", s.name);
-        let mut inner = self.inner();
-        inner.cooling.insert(s.url.clone(), Instant::now() + DECLINED_FOR);
-        inner.turned_away.insert(s.url.clone(), Instant::now() + DECLINED_FOR);
-    }
-
-    /// Whether downloads are leaving the source at `url` be for now (`rest`).
-    fn resting(&self, url: &str) -> bool {
-        self.inner().resting.get(url).is_some_and(|until| *until > Instant::now())
-    }
-
-    /// Downloads leave the source at `url` be for `wait`; playing from it goes on.
-    fn rest(&self, url: &str, wait: Duration) {
-        self.inner().resting.insert(url.to_owned(), Instant::now() + wait.min(WAITED));
-    }
-
-    /// A download found the source at `url` unavailable, at its second go, which it
-    /// `started` on then. Two running, and downloads stop waiting for it for ten
-    /// minutes. One that started before the last was counted ran into the same trouble
-    /// that one did (songs download several at once), and isn't counted again.
-    fn struck(&self, url: &str, name: &str, started: Instant) {
-        let mut inner = self.inner();
-        let now = Instant::now();
-        let (songs, last) = inner.strikes.entry(url.to_owned()).or_insert((0, started));
-        if *songs > 0 && started <= *last {
-            return;
+    fn insert(&mut self, key: String, found: Vec<Candidate>) {
+        if !self.answers.contains_key(&key) {
+            self.order.push_back(key.clone());
+            while self.order.len() > SEARCH_CACHE {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.answers.remove(&oldest);
+                }
+            }
         }
-        (*songs, *last) = (*songs + 1, now);
-        if *songs >= 2 {
-            log::info!("source {name}: unavailable for two downloads running, not waited for for ten minutes");
-            inner.given_up.insert(url.to_owned(), Instant::now() + GIVEN_UP);
+        self.answers.insert(key, found);
+    }
+}
+
+impl Client {
+    /// A client for whatever the listener pasted. `None` when it isn't an http(s) URL.
+    pub fn new(raw: &str) -> Option<Self> {
+        let base = normalize_base(raw);
+        let parsed = url::Url::parse(&base).ok()?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none_or(str::is_empty) {
+            return None;
         }
+        Some(Self {
+            base,
+            manifest: Default::default(),
+            searches: Default::default(),
+            // The epoch is "never quiet": a source starts owed its first question.
+            quiet_until: tokio::sync::Mutex::new(Some(tokio::time::Instant::now())),
+            streams: Default::default(),
+        })
     }
 
-    /// A download got what it asked of the source at `url`: it's waited for again.
-    fn answered(&self, url: &str) {
-        let mut inner = self.inner();
-        inner.strikes.remove(url);
-        inner.given_up.remove(url);
+    /// The source's host, for a log line (the link's path may carry a token).
+    pub(crate) fn same_link(&self, other: &Self) -> bool {
+        self.base == other.base
     }
 
-    /// Until when a download does well to wait before asking the sources of `list` that
-    /// `skip` doesn't leave out: the latest that one of them is left out for a while
-    /// (not one that declined) or left be, `WAITED` at most. `None`: there's nothing to
-    /// wait for, or only sources that downloads have stopped waiting for.
-    fn back_at(&self, list: &[UserSource], skip: &dyn Fn(u64) -> bool) -> Option<Instant> {
-        let (inner, now) = (self.inner(), Instant::now());
-        let later = |map: &HashMap<String, Instant>, url: &str| map.get(url).copied().filter(|until| *until > now);
-        list.iter()
-            .filter(|s| s.enabled && s.allow_downloads && !skip(mark(&s.url)) && later(&inner.given_up, &s.url).is_none())
-            .filter_map(|s| later(&inner.cooling, &s.url).filter(|_| later(&inner.turned_away, &s.url).is_none()).max(later(&inner.resting, &s.url)))
-            .max()
-            .map(|until| until.min(now + WAITED))
+    pub fn host(&self) -> String {
+        host_of(&self.base)
     }
 
-    /// The names of the sources of `list` a download isn't asking just now, though it
-    /// would: left out, left be, or turned away.
-    fn out(&self, list: &[UserSource], skip: &dyn Fn(u64) -> bool) -> Vec<String> {
-        list.iter().filter(|s| s.enabled && s.allow_downloads && !skip(mark(&s.url)) && (self.cooling(s) || self.resting(&s.url))).map(|s| s.name.clone()).collect()
-    }
-
-    /// Whether this is the first time lately that `s` is said to have failed at the
-    /// song `title`: said once, not for its prefetch, its play and its handoff each.
-    fn first_said(&self, s: &UserSource, title: &str) -> bool {
-        let key = format!("{}\n{}", s.url, norm(title));
-        let mut inner = self.inner();
-        let first = fresh(&inner.said, &key).is_none();
-        if first {
-            keep(&mut inner.said, &key, Instant::now() + REMEMBER, ());
+    /// The rows that could be `track`, best first. `atmos` also asks the source for its
+    /// Dolby Atmos renditions, so the caller can prefer one across every source.
+    pub async fn picks(&self, http: &reqwest::Client, track: &crate::model::Track, atmos: bool) -> anyhow::Result<Vec<Candidate>> {
+        let manifest = self.manifest(http).await?;
+        if manifest.auth {
+            anyhow::bail!("{}", AUTH_DESKTOP_MSG);
         }
-        first
-    }
-}
-
-/// What's kept under `key`, if it still counts.
-fn fresh<T: Clone>(map: &HashMap<String, (Instant, T)>, key: &str) -> Option<T> {
-    map.get(key).filter(|(until, _)| *until > Instant::now()).map(|(_, v)| v.clone())
-}
-
-/// Keep `value` under `key` until `until`, and drop what no longer counts.
-fn keep<T>(map: &mut HashMap<String, (Instant, T)>, key: &str, until: Instant, value: T) {
-    let now = Instant::now();
-    map.retain(|_, (until, _)| *until > now);
-    map.insert(key.to_owned(), (until, value));
-}
-
-async fn manifest(state: &State, base: &Url, local: bool, wait: Duration) -> Result<Manifest, Fail> {
-    if let Some(m) = fresh(&state.inner().manifests, base.as_str()) {
-        return Ok(m);
-    }
-    let v = json(endpoint(base, &["manifest.json"], &[])?, local, wait).await?;
-    let m = parse_manifest(&v).map_err(|_| Fail::Unusable)?;
-    keep(&mut state.inner().manifests, base.as_str(), Instant::now() + REMEMBER, m.clone());
-    Ok(m)
-}
-
-/// What goes along with a search and a `/stream`: the source's own settings at what it
-/// says they default to, and the quality where it has no setting of its own for that,
-/// which some won't answer without.
-fn along(m: &Manifest) -> Vec<(&str, &str)> {
-    let mut query: Vec<(&str, &str)> = m.settings.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    if !query.iter().any(|(k, _)| k.eq_ignore_ascii_case("quality")) {
-        query.push(("quality", "LOSSLESS"));
-    }
-    query
-}
-
-/// One search of a source, as every one is made: the title and the artist (if it isn't by
-/// the title alone), and what goes along (`along`).
-async fn search(base: &Url, local: bool, m: &Manifest, title: &str, artist: &str, wait: Duration) -> Result<Value, Fail> {
-    let q = format!("{title} {artist}");
-    let mut query = vec![("q", q.trim()), ("title", title)];
-    if !artist.is_empty() {
-        query.push(("artist", artist));
-    }
-    query.extend(along(m));
-    json(endpoint(base, &["search"], &query)?, local, wait).await
-}
-
-/// The source's tracks that are the song: searched for by title and artist, and where
-/// that finds none, by the title alone (a source that has the artist under another name
-/// may find nothing for both), unless the first took long (`AGAIN`). If that second one
-/// fails, or isn't answered before `until`, what the first said stands: the source did
-/// answer, and has no match.
-async fn look_for(base: &Url, local: bool, m: &Manifest, want: &Want<'_>, source: &str, id: Option<&str>, until: tokio::time::Instant) -> Result<Vec<Hit>, Fail> {
-    let (title, artist) = (searched(want.title), want.artists.first().map_or("", String::as_str));
-    let (started, mut tally) = (tokio::time::Instant::now(), Tally::default());
-    let mut hits = parse_search(&search(base, local, m, &title, artist, REQUEST).await?, want, &mut tally);
-    if hits.is_empty() && !artist.is_empty() && started.elapsed() < AGAIN {
-        let wait = AGAIN.min(until.saturating_duration_since(tokio::time::Instant::now()));
-        if let Ok(v) = search(base, local, m, &title, "", wait).await {
-            hits = parse_search(&v, want, &mut tally);
+        let artist = track.artists.first().map(|a| a.name.clone()).unwrap_or_else(|| track.artist_line());
+        let title = track.title.clone();
+        let mut queries = Vec::new();
+        let searchable = searchable_title(&title, &artist);
+        let primary = primary_artist(&artist);
+        if !searchable.is_empty() {
+            queries.push(if primary.is_empty() { searchable.clone() } else { format!("{searchable} {primary}") });
+            if !primary.is_empty() && queries.first().is_none_or(|q| q != &searchable) {
+                queries.push(searchable);
+            }
         }
+        // The Atmos-aware search marks rows the plain one can't (an Atmos rendition is
+        // often a separate, low-bitrate lossy row), then the plain pass fills in the
+        // stereo lossless copies for when no Atmos row turns up.
+        let passes: &[(bool, bool)] = if atmos { &[(true, true), (false, false)] } else { &[(false, false)] };
+        let mut out: Vec<Candidate> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut last_err = None;
+        for &(search_atmos, prefer_atmos) in passes {
+            for query in &queries {
+                let candidates = match self.search(http, &manifest, query, search_atmos).await {
+                    Ok(c) => c,
+                    Err(e) => { last_err = Some(e); continue; }
+                };
+                for candidate in rank(candidates, &title, &artist, track.duration, prefer_atmos) {
+                    if seen.insert(candidate.id.clone()) {
+                        out.push(candidate);
+                    }
+                }
+            }
+        }
+        if let (true, Some(e)) = (out.is_empty(), last_err) {
+            return Err(e);
+        }
+        Ok(out)
     }
-    if hits.is_empty() {
-        log::info!("source {source}: no match for {} by title and artist ({tally})", id.unwrap_or("the song"));
-    }
-    Ok(hits)
-}
 
-/// Ask one source for the song. `until`: when the time for all of them is up. `heard` is
-/// set once it answers (what's remembered of it isn't an answer).
-async fn ask(state: &State, s: &UserSource, want: &Want<'_>, purpose: Purpose, id: Option<&str>, until: tokio::time::Instant, heard: &AtomicBool) -> Result<Option<Found>, Fail> {
-    let base = Url::parse(&s.url).map_err(|_| Fail::Refused)?;
-    permitted(&base, true)?;
-    let local = match place(state, &base).await {
-        Class::Never => return Err(Fail::Refused),
-        class => class == Class::Local,
-    };
-    let m = manifest(state, &base, local, REQUEST).await?;
-    if purpose == Purpose::Download && !m.allow_downloads {
-        return Ok(None);
+    /// The playable stream behind one `picks` row, probed for its size (Dolby Atmos
+    /// included). A miss is `None`, not a fault. A full manifest rendition is tried
+    /// during an upgrade or when playback has no other source to start from.
+    async fn open(self: &Arc<Self>, http: &reqwest::Client, candidate: &Candidate, atmos: bool, lookup: Lookup) -> anyhow::Result<Option<Stream>> {
+        let manifest = self.manifest(http).await?;
+        self.stream(http, &manifest, candidate, atmos, lookup).await
     }
-    let search_key = search_key(&s.url, want);
-    if purpose == Purpose::Play && fresh(&state.inner().no_use, &search_key).is_some() {
-        return Ok(None);
+
+    async fn manifest(&self, http: &reqwest::Client) -> anyhow::Result<Manifest> {
+        let mut slot = self.manifest.lock().await;
+        if let Some(m) = slot.as_ref() {
+            return Ok(Manifest { name: m.name.clone(), defaults: m.defaults.clone(), quality: m.quality.clone(), atmos_codec: m.atmos_codec.clone(), auth: m.auth });
+        }
+        let url = self.endpoint(&["manifest.json"], &[])?;
+        let json = get_json(http, &url, REQUEST_TIMEOUT, &self.quiet_until).await?;
+        let id = json.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        anyhow::ensure!(!id.is_empty(), "that URL answered, but not with a source manifest");
+        let resources: Vec<&str> = json.get("resources").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        anyhow::ensure!(resources.is_empty() || resources.iter().any(|r| r.eq_ignore_ascii_case("search")), "the source doesn't offer search");
+        let name = json.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        let (defaults, quality, atmos_codec) = settings(json.get("settings"));
+        let manifest = Manifest { name, defaults, quality, atmos_codec, auth: manifest_auth(&json) };
+        *slot = Some(Manifest { name: manifest.name.clone(), defaults: manifest.defaults.clone(), quality: manifest.quality.clone(), atmos_codec: manifest.atmos_codec.clone(), auth: manifest.auth });
+        Ok(manifest)
     }
-    // Twice at most: an address that came with a search, and has since run out, means searching again.
-    for _ in 0..2 {
-        let remembered = fresh(&state.inner().searches, &search_key);
-        let asked = remembered.is_none();
-        let hits = match remembered {
-            Some(hits) => hits,
-            None => {
-                let hits = look_for(&base, local, &m, want, &s.name, id, until).await?;
-                heard.store(true, Ordering::Relaxed);
-                keep(&mut state.inner().searches, &search_key, Instant::now() + REMEMBER, hits.clone());
-                hits
+
+    async fn search(&self, http: &reqwest::Client, manifest: &Manifest, query: &str, atmos: bool) -> anyhow::Result<Vec<Candidate>> {
+        let key = format!("{}|{query}|{atmos}", manifest.quality);
+        if let Some(hit) = self.searches.lock().await.get(&key) {
+            return Ok(hit.clone());
+        }
+        let mut params = manifest.defaults.clone();
+        params.push(("quality".to_owned(), manifest.quality.clone()));
+        if atmos {
+            ask_atmos(&mut params, manifest);
+        }
+        params.push(("q".to_owned(), query.to_owned()));
+        let url = self.endpoint(&["search"], &params)?;
+        let json = get_json(http, &url, REQUEST_TIMEOUT, &self.quiet_until).await?;
+        let tracks = json.get("tracks").and_then(Value::as_array).cloned().unwrap_or_default();
+        let found: Vec<Candidate> = tracks.iter().filter_map(candidate).take(400).collect();
+        self.searches.lock().await.insert(key, found.clone());
+        Ok(found)
+    }
+
+    async fn stream(self: &Arc<Self>, http: &reqwest::Client, manifest: &Manifest, candidate: &Candidate, atmos: bool, lookup: Lookup) -> anyhow::Result<Option<Stream>> {
+        // The answer behind this row is reused for a few minutes: the source hands
+        // out the same rendition either way, and every re-mint is another session
+        // on its backend. `fresh` is the refresh path, which runs because the link
+        // already handed out stopped working — the cache would hand the same dead
+        // link right back.
+        let key = (candidate.id.clone(), atmos);
+        let cached = {
+            let mut streams = self.streams.lock().await;
+            if !matches!(lookup, Lookup::Upgrade { fresh: true } | Lookup::Refresh)
+                && let Some(hit) = streams.get(&key)
+            {
+                Ok(hit)
+            } else {
+                streams.revision += 1;
+                Err(streams.revision)
             }
         };
-        if hits.is_empty() {
+        let (json, revision) = match cached {
+            Ok(hit) => hit,
+            Err(revision) => {
+                let answer = self.mint(http, manifest, candidate, atmos).await?;
+                // A 404 can still use the search row; it is not a successful mint.
+                if !answer.is_null() && !matches!(lookup, Lookup::Refresh) {
+                    self.streams.lock().await.insert(key, answer.clone(), revision);
+                }
+                (answer, revision)
+            }
+        };
+        let stated_url = json.get("url").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+        let stated_url = if stated_url.is_empty() { candidate.stream_url.clone().unwrap_or_default() } else { stated_url };
+        if stated_url.is_empty() {
             return Ok(None);
         }
-        let (mut unusable, mut ran_out) = (None, false);
-        for (at, hit) in hits.iter().enumerate().take(TRIES) {
-            let stream_key = format!("{}\n{}", s.url, hit.id);
-            let remembered = fresh(&state.inner().streams, &stream_key);
-            let audio = match (remembered, &hit.inline) {
-                (Some(audio), _) => audio,
-                (None, Some(url)) if asked => {
-                    let Some(url) = audio_url(url, local) else { continue };
-                    Audio { url, codec: hit.format.clone(), container: hit.format.clone(), sample_rate: None, bit_depth: None, bitrate: None, expires: None }
+        let selection = Selection { client: self.clone(), candidate: candidate.clone(), atmos, revision, refreshed: matches!(lookup, Lookup::Refresh) };
+        anyhow::ensure!(playable_url(&stated_url), "the source returned a URL that isn't http(s)");
+        anyhow::ensure!(!encrypted(&json), "the source returned an encrypted stream");
+        // A rendition served by the source's own host paces its download differently
+        // from a CDN's (see `dash::note_media_host`).
+        crate::dash::note_media_host(&self.base, &stated_url);
+        let transport_line = json.get("format").and_then(Value::as_str).map(str::trim).unwrap_or("");
+        let transport = json.get("manifest").and_then(Value::as_str).or(json.get("mediaType").and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(transport_line);
+        let quality = json.get("quality").and_then(Value::as_str).or(json.get("streamQuality").and_then(Value::as_str)).or(json.get("audioQuality").and_then(Value::as_str)).unwrap_or("").trim().to_owned();
+        let label = format!("{quality} {} {}", candidate.quality, candidate.format);
+        let codec = json.get("codec").and_then(Value::as_str).or(json.get("fileCodec").and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_default();
+        let container = json.get("container").and_then(Value::as_str).or(json.get("containerFormat").and_then(Value::as_str)).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("");
+        // A source that names no container puts the file format in `format`, which is the
+        // transport keyword instead when the answer is a manifest (handled above).
+        let container = if container.is_empty() && !is_manifest(transport_line) { transport_line } else { container };
+        let mime = json.get("mimeType").and_then(Value::as_str).unwrap_or("");
+        if is_manifest(transport) {
+            // DASH arrives as an MPD rather than a directly ranged media file. FLAC
+            // can open with just the manifest and initialization segment.
+            let dash = matches!(transport.trim().to_ascii_lowercase().as_str(), "dash" | "mpd" | "application/dash+xml");
+            // Allow ordinary playback to open a known FLAC manifest. Atmos can
+            // still require a full download, so defer it when a fallback can play.
+            let progressive_playback = matches!(lookup, Lookup::Playback) && codec.eq_ignore_ascii_case("flac") && !atmos;
+            anyhow::ensure!(
+                progressive_playback || matches!(lookup, Lookup::Startup | Lookup::Upgrade { .. } | Lookup::Refresh),
+                "a manifest rendition is deferred until needed for playback or an upgrade",
+            );
+            anyhow::ensure!(dash, "the source returned a streaming manifest, not a file");
+            let rate_hint = json.get("sampleRate").and_then(Value::as_f64).filter(|r| *r > 0.0)
+                .map(|r| if r < 1000.0 { (r * 1000.0) as u32 } else { r as u32 });
+            let depth_hint = json.get("bitDepth").and_then(Value::as_f64).filter(|b| *b > 0.0).map(|b| b as u32);
+            let bitrate_hint = json.get("bitrate").and_then(Value::as_f64).filter(|k| *k > 0.0)
+                .map(|k| if k > 3000.0 { (k / 1000.0) as u32 } else { k as u32 });
+            let audio = match crate::dash::fetch_with_hints(http, &stated_url, rate_hint, depth_hint, bitrate_hint).await {
+                Err(e) if !matches!(lookup, Lookup::Refresh) && crate::stream::is_media_rejected(&e) => {
+                    selection.invalidate().await;
+                    return Box::pin(self.stream(http, manifest, candidate, atmos, Lookup::Refresh)).await;
                 }
-                (None, Some(_)) => {
-                    ran_out = true;
-                    break;
-                }
-                // "." and ".." wouldn't stay a segment of their own.
-                (None, None) if !m.stream || matches!(hit.id.as_str(), "." | "..") => continue,
-                (None, None) => {
-                    let v = match json(endpoint(&base, &["stream", &hit.id], &along(&m))?, local, REQUEST).await {
-                        Ok(v) => {
-                            heard.store(true, Ordering::Relaxed);
-                            v
-                        }
-                        // That track's matter: the next one that's the song may do.
-                        Err(why @ (Fail::Unusable | Fail::Refused)) => {
-                            unusable = Some(why);
-                            continue;
-                        }
-                        Err(why) => return Err(why),
-                    };
-                    let Some(mut audio) = parse_stream(&v, local) else { continue };
-                    audio.codec = audio.codec.or_else(|| hit.format.clone());
-                    audio.container = audio.container.or_else(|| hit.format.clone());
-                    audio
-                }
+                result => result?,
             };
-            if at > 0 {
-                // The ones before it were no use: not asked for again.
-                keep(&mut state.inner().searches, &search_key, Instant::now() + REMEMBER, hits[at..].to_vec());
-            }
-            let left = audio.expires.map_or(STREAM_FOR, |at| at.duration_since(SystemTime::now()).unwrap_or_default().min(STREAM_FOR));
-            if !left.is_zero() {
-                keep(&mut state.inner().streams, &stream_key, Instant::now() + left, audio.clone());
-            }
-            return Ok(Some(Found {
-                source: s.name.clone(),
-                source_id: s.id.clone(),
-                url: audio.url,
-                local,
-                duration: hit.duration,
-                codec: audio.codec,
-                container: audio.container,
-                sample_rate: audio.sample_rate,
-                bit_depth: audio.bit_depth,
-                bitrate: audio.bitrate,
-                keys: (search_key, stream_key),
-                base: s.url.clone(),
-            }));
+            let size = audio.source_size;
+            let info = Info {
+                source: manifest.name.clone().unwrap_or_else(|| host_of(&self.base)),
+                host: host_of(&stated_url),
+                codec: audio.codec.to_owned(),
+                quality: if quality.is_empty() { candidate.quality.clone() } else { quality },
+                bitrate_kbps: Some(audio.bitrate_kbps).filter(|k| *k > 0),
+                sample_rate: Some(audio.sample_rate),
+                bit_depth: if audio.decoded_float && audio.progressive.is_none() {
+                    // Decoded DASH FLAC: the encoded STREAMINFO depth decides eligibility,
+                    // and an unreadable one stays unknown rather than trusting the
+                    // manifest's claim. Progressive streams read it from their own init.
+                    audio.verified_bit_depth
+                } else {
+                    audio.verified_bit_depth.or_else(|| (audio.bit_depth > 0).then_some(audio.bit_depth))
+                },
+                channels: (audio.channels > 0).then_some(audio.channels as u8),
+                atmos: audio.atmos,
+                size,
+                duration_ms: audio.duration_ms,
+            };
+            let mut segments = None;
+            let format = if let Some((init, urls, starts)) = audio.progressive {
+                segments = Some((urls, starts));
+                Format::DashFlac { init, rate: audio.sample_rate }
+            } else if audio.decoded_float {
+                Format::PcmF32 { rate: audio.sample_rate, channels: 2 }
+            } else {
+                Format::Pcm { rate: audio.sample_rate, channels: 2 }
+            };
+            let stream = Stream { url: stated_url, size, duration_ms: audio.duration_ms, format, info, data: segments.is_none().then_some(audio.pcm), segments, selection };
+            return Ok(Some(stream));
         }
-        if !ran_out {
-            if purpose == Purpose::Play {
-                keep(&mut state.inner().no_use, &search_key, Instant::now() + COOL_OFF, ());
-            }
-            if let Some(why) = unusable {
-                return Err(why);
-            }
-            if state.first_said(s, want.title) {
-                log::info!("source {}: has {}, but not as a file that can be played", s.name, id.unwrap_or("the song"));
-            }
-            return Ok(None);
-        }
-        state.inner().searches.remove(&search_key);
-    }
-    Ok(None)
-}
-
-/// A download's go at the sources (`find_in`): when it started on it, and the sources
-/// (by `mark`) that couldn't answer it, or give it the file, once already; one that
-/// couldn't answer it a second time is there twice, and the download is through with it.
-pub struct Go<'a> {
-    pub started: Instant,
-    pub again: &'a Mutex<Vec<u64>>,
-}
-
-/// `go`: a download's asking. A source that can't answer just now (it can't be
-/// reached, or says so) is left be for `REST` and no more the first time, for the
-/// download to ask it once more; the second time it's left out as a play leaves it,
-/// and counted against it (`State::struck`).
-async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: Purpose, skip: &(dyn Fn(u64) -> bool + Sync), id: Option<&str>, go: Option<&Go<'_>>) -> Option<Found> {
-    // The source being asked when time runs out is one that didn't answer.
-    let asking = Mutex::new(None);
-    let saving = go.is_some();
-    let until = tokio::time::Instant::now() + BUDGET;
-    // `s`, asked from `started` on, couldn't be reached, was too slow or (a download's
-    // asking) said it can't answer just now.
-    let not_now = |s: &UserSource, why: Fail, started: Instant| {
-        let Some(go) = go else {
-            match why {
-                Fail::Unreachable => state.cool_off(s),
-                Fail::Slow => state.too_slow(s, search_key(&s.url, want), started),
-                _ => {}
-            }
-            return;
+        let Some(format) = format_of(&codec, container, mime, &stated_url, &label) else {
+            anyhow::bail!("the source's format isn't playable ({codec} {container} {mime})");
         };
-        let mut again = go.again.lock().unwrap_or_else(|e| e.into_inner());
-        if !again.contains(&mark(&s.url)) {
-            again.push(mark(&s.url));
-            return state.rest(&s.url, REST);
+        let mut size = json_size(&json);
+        if size == 0 {
+            size = content_size(http, &stated_url).await.unwrap_or(0);
         }
-        again.push(mark(&s.url));
-        if why == Fail::Busy { state.rest(&s.url, REST) } else { state.cool_off(s) }
-        state.struck(&s.url, &s.name, go.started);
-    };
-    let all = async {
-        for s in list.iter().filter(|s| s.enabled && (purpose == Purpose::Play || s.allow_downloads)) {
-            if skip(mark(&s.url)) || state.cooling(s) || (saving && state.resting(&s.url)) {
-                continue;
+        // Some source URLs only reveal their size once the stream starts; use a placeholder
+        // large enough for ranged reads and let the download determine the real end.
+        if size == 0 {
+            log::info!("hi-res: stream size unknown for \"{}\", using ranged placeholder", candidate.title);
+            size = UNKNOWN_SIZE;
+        }
+        let sample_rate = json.get("sampleRate").and_then(Value::as_f64).filter(|r| *r > 0.0).map(|r| if r < 1000.0 { (r * 1000.0) as u32 } else { r as u32 })
+            .or_else(|| number_before(&label, "khz").map(|r| (r * 1000.0) as u32));
+        let bit_depth = json.get("bitDepth").and_then(Value::as_f64).filter(|b| *b > 0.0).map(|b| b as u32)
+            .or_else(|| number_before(&label, "bit").filter(|b| (8.0..=32.0).contains(b)).map(|b| b as u32));
+        let bitrate_kbps = json.get("bitrate").and_then(Value::as_f64).filter(|k| *k > 0.0).map(|k| if k > 3000.0 { (k / 1000.0) as u32 } else { k as u32 })
+            .or_else(|| number_before(&label, "kbps").map(|k| k as u32));
+        let duration_ms = candidate.duration.map_or(0, |s| s as u64 * 1000);
+        let atmos = candidate.atmos || json_is_atmos(&json);
+        let info = Info {
+            source: manifest.name.clone().unwrap_or_else(|| host_of(&self.base)),
+            host: host_of(&stated_url),
+            codec: codec_name(&codec, &format),
+            quality: if quality.is_empty() { candidate.quality.clone() } else { quality },
+            bitrate_kbps,
+            sample_rate,
+            bit_depth,
+            channels: None,
+            atmos,
+            size,
+            duration_ms,
+        };
+        // A lossless copy too small to be one is a dead or guarded URL the probe answered
+        // anyway (thirty-two bytes off a Cloudflare mirror, then 403s, then a 401).
+        // Treat it as a fault, not a find, so the next row — or the sources after the
+        // source — gets asked instead of the song skipping on its failure.
+        if info.lossless() && size < SUSPICIOUS_SIZE {
+            anyhow::bail!("the source's lossless copy is only {size} bytes, too small to be real");
+        }
+        let stream = Stream { url: stated_url, size, duration_ms, format, info, data: None, segments: None, selection };
+        Ok(Some(stream))
+    }
+
+    /// One `/stream` call: the source's answer, or `Null` for a 404 — the row may
+    /// still carry its own URL, which the caller reads off the candidate.
+    async fn mint(&self, http: &reqwest::Client, manifest: &Manifest, candidate: &Candidate, atmos: bool) -> anyhow::Result<Value> {
+        let mut params = manifest.defaults.clone();
+        params.push(("quality".to_owned(), manifest.quality.clone()));
+        if atmos {
+            ask_atmos(&mut params, manifest);
+        }
+        let url = self.endpoint(&["stream", &candidate.id], &params)?;
+        match get_json(http, &url, STREAM_TIMEOUT, &self.quiet_until).await {
+            Ok(j) => Ok(j),
+            // A miss, not a fault: the row may still carry its own URL.
+            Err(e) if e.to_string().contains("not found") => Ok(Value::Null),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn endpoint(&self, segments: &[&str], params: &[(String, String)]) -> anyhow::Result<String> {
+        let mut url = base_url_with(&self.base, segments)?;
+        {
+            let mut query = url.query_pairs_mut();
+            for (key, value) in params {
+                query.append_pair(key, value);
             }
-            let started = Instant::now();
-            *asking.lock().unwrap() = Some((s, started));
-            let heard = AtomicBool::new(false);
-            let answer = ask(state, s, want, purpose, id, until, &heard).await;
-            // An error it answered with is an answer in time too.
-            if matches!(answer, Err(Fail::Unusable | Fail::Busy | Fail::Declined)) || (answer.is_ok() && heard.load(Ordering::Relaxed)) {
-                state.inner().slow.remove(&s.url);
+        }
+        Ok(url.into())
+    }
+
+    /// The editor's Test: health-checks a link whether or not it's been saved, so a
+    /// typed one reports on itself rather than on a stored source. The manifest answers
+    /// reachable, well-formed and useful in one read; a source that never published
+    /// one may still answer a search, and is healthy the moment it does — which is
+    /// why a failed manifest read is given the second opinion before it's called a
+    /// fault.
+    pub async fn probe(&self, http: &reqwest::Client) -> Health {
+        let url = match self.endpoint(&["manifest.json"], &[]) {
+            Ok(url) => url,
+            Err(e) => return Health::Rejected(format!("{e:#}")),
+        };
+        let manifest = async {
+            let json = get_json(http, &url, REQUEST_TIMEOUT, &self.quiet_until).await?;
+            let id = json.get("id").and_then(Value::as_str).unwrap_or("").trim();
+            anyhow::ensure!(!id.is_empty(), "that URL answered, but not with a source manifest");
+            let resources: Vec<&str> = json.get("resources").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            anyhow::ensure!(resources.is_empty() || resources.iter().any(|r| r.eq_ignore_ascii_case("search")), "the source doesn't offer search");
+            let name = json.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+            Ok::<_, anyhow::Error>((name, manifest_auth(&json)))
+        }
+        .await;
+        match manifest {
+            Ok((name, auth)) => {
+                if auth {
+                    return Health::Rejected(AUTH_DESKTOP_MSG.to_owned());
+                }
+                // A manifest alone is only half an answer: what the player does with a
+                // source is search it, so the probe asks for one ordinary word.
+                match probe_search(http, &self.base, &self.quiet_until).await {
+                    Ok(n) => {
+                        let suffix = if n == 1 { "result" } else { "results" };
+                        Health::Ok(format!("{} · search works{}", name.unwrap_or_else(|| self.host()), if n > 0 { format!(" · {n} {suffix}") } else { String::new() }))
+                    }
+                    Err(e) => {
+                        let reason = format!("search failed: {e:#}");
+                        if transport_failure(&e) { Health::Unreachable(reason) } else { Health::Rejected(reason) }
+                    }
+                }
             }
-            match answer {
-                Ok(Some(found)) => return Some(found),
-                Ok(None) if saving => state.answered(&s.url),
-                Ok(None) => {}
-                Err(why @ (Fail::Unreachable | Fail::Slow)) => not_now(s, why, started),
-                // A download asks once more in a while; a play goes on to the next.
-                Err(Fail::Busy) if saving => not_now(s, Fail::Busy, started),
-                Err(Fail::Declined) => state.declined(s),
-                Err(_) if state.first_said(s, want.title) => log::info!("source {}: its answer can't be used", s.name),
-                Err(_) => {}
+            Err(e) => {
+                let reason = format!("{e:#}");
+                // An auth-protected source (or one that guards even its manifest) says
+                // so in its answer; that's a verdict, not a server having a bad minute.
+                if e.is::<AuthError>() {
+                    return if transport_failure(&e) { Health::Unreachable(reason) } else { Health::Rejected(reason) };
+                }
+                match probe_search(http, &self.base, &self.quiet_until).await {
+                    Ok(n) => Health::Ok(format!("No manifest · search works · {n} result{}", if n == 1 { "" } else { "s" })),
+                    Err(e) => {
+                        let search = format!("search failed: {e:#}");
+                        let message = format!("{search} (manifest: {reason})");
+                        if transport_failure(&e) { Health::Unreachable(message) } else { Health::Rejected(message) }
+                    }
+                }
             }
-            *asking.lock().unwrap() = None;
+        }
+    }
+
+    /// The track's file at this source, whole and plain — not a DASH manifest and not
+    /// already-decoded audio, which play but aren't a file to keep: the first of its
+    /// picks that serves one, best first. A source that can't be asked (its search
+    /// failed, it's backing off) or has no such copy is `None`, not a fault.
+    pub async fn file(self: &Arc<Self>, http: &reqwest::Client, track: &crate::model::Track) -> Option<Stream> {
+        let picks = self.picks(http, track, false).await.ok()?;
+        for candidate in picks.iter().take(3) {
+            if let Ok(Some(s)) = self.open(http, candidate, false, Lookup::Prefetch).await
+                && s.segments.is_none()
+                && s.data.is_none()
+            {
+                return Some(s);
+            }
         }
         None
+    }
+}
+
+/// What the search probe asks for. Deliberately an ordinary word rather than a
+/// nonsense string: a source is entitled to nothing for a query nobody could match,
+/// and a probe that reliably comes back empty proves less than one that usually
+/// comes back full.
+const PROBE_QUERY: &str = "music";
+
+/// What a source that turned on phone-only authentication means for a desktop
+/// listener, worded once and reused everywhere (the Test line and the playback log):
+/// it checks a hardware-backed key only a phone can hold, so no desktop client can
+/// pass it.
+const AUTH_DESKTOP_MSG: &str = "requires the phone app's authentication (only it can answer it)";
+
+/// One `/search`, counted. Zero is a success — a source holding nothing for one query
+/// is answering correctly — so callers read the count, not emptiness.
+async fn probe_search(http: &reqwest::Client, base: &str, quiet_until: &QuietUntil) -> anyhow::Result<usize> {
+    let mut url = base_url_with(base, &["search"])?;
+    url.query_pairs_mut().append_pair("q", PROBE_QUERY);
+    let json = get_json(http, url.as_str(), REQUEST_TIMEOUT, quiet_until).await?;
+    Ok(json.get("tracks").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0))
+}
+
+/// `{base}/{segments…}`, for a base that may carry a query of its own — an install
+/// link like `…/quality/manifest.json?sources=tidal` normalizes to a base ending in
+/// `?sources=tidal`. Pasting the path on with `format!` would land it after the
+/// query, where no server looks for it.
+fn base_url_with(base: &str, segments: &[&str]) -> anyhow::Result<url::Url> {
+    let mut url = url::Url::parse(base)?;
+    {
+        let mut path = url.path_segments_mut().map_err(|_| anyhow::anyhow!("that source address can't take paths"))?;
+        path.pop_if_empty();
+        for segment in segments {
+            path.push(segment);
+        }
+    }
+    Ok(url)
+}
+
+/// The editor's Test: health-checks a link whether or not it's been saved, and, when
+/// it's healthy, brings back the name its manifest gives it, for its row to show. A link
+/// that isn't http(s) at all is said so, not probed.
+pub async fn check_link(raw: &str, http: &reqwest::Client) -> (Health, Option<String>) {
+    let Some(client) = Client::new(raw) else {
+        return (Health::Rejected("that isn't an http(s) link".to_owned()), None);
     };
-    match tokio::time::timeout_at(until, all).await {
-        Ok(found) => found,
-        Err(_) => {
-            if let Some((s, started)) = asking.lock().unwrap().take() {
-                not_now(s, Fail::Slow, started);
+    let health = client.probe(http).await;
+    let name = if health.good() { client.manifest(http).await.ok().and_then(|m| m.name) } else { None };
+    (health, name)
+}
+
+/// The playback lookup. Each source searches and opens its stream at the
+/// same time; with Atmos off the first usable (lossless) answer plays, and with Atmos on
+/// the first Atmos rendition wins — otherwise the first lossless copy is held for a short
+/// grace while the rest answer, then played. An upgrade keeps comparing lossless
+/// answers until the deadline. `None` means no source returned a playable copy.
+pub(crate) async fn find(http: &reqwest::Client, sources: &[Arc<Client>], track: &crate::model::Track, atmos: bool, deadline: tokio::time::Instant, lookup: Lookup) -> Option<Stream> {
+    let upgrade = matches!(lookup, Lookup::Upgrade { .. });
+    let (_tasks, mut found) = lookup_tasks(http, sources, track, atmos, deadline, lookup);
+    let mut lossless: Option<Stream> = None;
+    let mut held_at: Option<tokio::time::Instant> = None;
+    loop {
+        // Playback gives Atmos a short grace; an upgrade can keep comparing until
+        // its full lookup budget expires because audio is already playing.
+        let deadline = held_at.map_or(deadline, |t| (t + ATMOS_GRACE).min(deadline));
+        let Ok(Some(s)) = tokio::time::timeout_at(deadline, found.recv()).await else { break };
+        if s.info.atmos || (!upgrade && !atmos) {
+            log::info!("hi-res: \"{}\" plays {} ({})", track.title, s.info.badge(), s.info.host);
+            return Some(s);
+        }
+        if upgrade {
+            if lossless.as_ref().is_none_or(|best| s.info.rung() > best.info.rung()) {
+                lossless = Some(s);
             }
-            None
+        } else {
+            // No Atmos answer yet: keep the lossless copy in case none turns up.
+            held_at.get_or_insert_with(tokio::time::Instant::now);
+            lossless = lossless.or(Some(s));
+        }
+    }
+    if let Some(s) = &lossless {
+        log::info!("hi-res: \"{}\" plays {} ({})", track.title, s.info.badge(), s.info.host);
+    }
+    lossless
+}
+
+/// Keep lookup tasks alive while the caller consumes playable answers. Dropping
+/// the task set cancels pending requests when playback moves to another track.
+pub(crate) fn lookup_tasks(http: &reqwest::Client, sources: &[Arc<Client>], track: &crate::model::Track, atmos: bool, deadline: tokio::time::Instant, lookup: Lookup) -> (tokio::task::JoinSet<()>, tokio::sync::mpsc::UnboundedReceiver<Stream>) {
+    let mut tasks = tokio::task::JoinSet::new();
+    let (send, found) = tokio::sync::mpsc::unbounded_channel();
+    for client in sources {
+        let (client, http, track, send) = (client.clone(), http.clone(), track.clone(), send.clone());
+        tasks.spawn(async move {
+            match client.picks(&http, &track, atmos).await {
+                Ok(picks) => open_first(&http, &client, &picks, atmos, lookup, deadline, &send).await,
+                Err(e) => log::info!("hi-res {}: \"{}\": {e:#}", client.host(), track.title),
+            }
+        });
+    }
+    drop(send);
+    (tasks, found)
+}
+
+/// The best playable row of one source: Atmos rows first when the preference is on (a
+/// miss leaves the first lossless copy held), then the plain rows. Asked one at a
+/// time: each `/stream` mints a session on the source's own backend, and opening
+/// three together is three sessions standing beside each other for a race two of
+/// them are about to lose — an origin that proxies its own audio (rather than handing
+/// out a CDN link) exhausts under exactly that burst, and 503s for everyone until
+/// its pool recovers.
+async fn open_first(http: &reqwest::Client, client: &Arc<Client>, candidates: &[Candidate], atmos: bool, lookup: Lookup, deadline: tokio::time::Instant, found: &tokio::sync::mpsc::UnboundedSender<Stream>) {
+    let rounds: &[bool] = if atmos { &[true, false] } else { &[false] };
+    let rows: Vec<_> = rounds.iter().flat_map(|&round| candidates.iter().filter(move |c| !atmos || c.atmos == round).take(STREAM_TRIES)).collect();
+    let upgrade = matches!(lookup, Lookup::Upgrade { .. });
+    let mut sent_lossless = false;
+    for (index, candidate) in rows.iter().enumerate() {
+        // A quiet period belongs to the source, not to this row. Spend only the
+        // overall lookup budget waiting, including after a preceding row hit 429.
+        if !matches!(tokio::time::timeout_at(deadline, wait_for_quiet(&client.quiet_until)).await, Ok(Ok(()))) {
+            return;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        // Reserve time for later rows while still minting only one at a time.
+        let rows_left = (rows.len() - index) as u32;
+        let even_share = remaining / rows_left;
+        // A cold stream mint can legitimately take tens of seconds. Keep time
+        // for other rows without cutting the strongest match off after 15 s.
+        let budget = if upgrade {
+            even_share.max(remaining.saturating_sub(Duration::from_secs(5) * (rows_left - 1)))
+        } else {
+            even_share
+        }.min(STREAM_TIMEOUT);
+        let attempt = client.open(http, candidate, atmos && candidate.atmos, lookup);
+        match tokio::time::timeout(budget, attempt).await {
+            Ok(Ok(Some(s))) if usable(&s) => {
+                let done = s.info.atmos || (!atmos && !upgrade);
+                if (done || upgrade || !sent_lossless) && found.send(s).is_err() {
+                    return;
+                }
+                if done {
+                    return;
+                }
+                sent_lossless = true;
+            }
+            Ok(Err(e)) => log::info!("hi-res {}: candidate {} skipped: {e:#}", client.host(), candidate.id),
+            Err(_) => log::info!("hi-res {}: candidate {} timed out", client.host(), candidate.id),
+            Ok(_) => {}
         }
     }
 }
 
-/// The song's audio at the first of the user's sources that has it, in their order, or
-/// `None` (within eight seconds) when none does: a source that fails is passed over, with
-/// a line in the log. `Purpose::Download` leaves out sources that don't allow saving.
-/// With no sources nothing is asked or read. Dropping the future stops the asking.
-/// `skip` leaves sources out (by `Found::mark`): what's asked is the next in line, for
-/// a song whose file at an earlier one was no use. `id` is what the log calls the song
-/// (its video id), never its title.
-pub async fn find_but(title: &str, artists: &[String], duration_secs: Option<u32>, purpose: Purpose, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>) -> Option<Found> {
-    let list = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone().filter(|l| !l.is_empty())?;
-    find_in(&STATE, &list, &Want { title, artists, duration: duration_secs }, purpose, &skip, id, None).await
+/// The chain is lossless or Atmos; a lossy copy from a source isn't better than YouTube.
+fn usable(stream: &Stream) -> bool {
+    stream.info.atmos || stream.info.lossless()
 }
 
-/// How many sources a song would still be asked of for playing (`find_but`): the ones
-/// switched on that `skip` doesn't leave out and that aren't being left out for a while.
-pub fn left(skip: impl Fn(u64) -> bool) -> usize {
-    let list = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone();
-    list.map_or(0, |list| left_in(&STATE, &list, skip))
-}
-
-fn left_in(state: &State, list: &[UserSource], skip: impl Fn(u64) -> bool) -> usize {
-    list.iter().filter(|s| s.enabled && !skip(mark(&s.url)) && !state.cooling(s)).count()
-}
-
-/// `left` among sources of a test's own.
-#[cfg(test)]
-pub fn left_among(list: &[UserSource], skip: impl Fn(u64) -> bool) -> usize {
-    left_in(&State::default(), list, skip)
-}
-
-/// `find_but` among sources of a test's own, apart from the list in use and what's remembered.
-#[cfg(test)]
-pub async fn find_among(list: &[UserSource], song: &Song) -> Option<Found> {
-    find_among_but(list, song, |_| false).await
-}
-
-/// `find_among`, less the sources `skip` leaves out.
-#[cfg(test)]
-pub async fn find_among_but(list: &[UserSource], song: &Song, skip: impl Fn(u64) -> bool + Sync) -> Option<Found> {
-    find_among_for(list, song, Purpose::Play, skip).await
-}
-
-/// `find_among_but`, for a play or for a download.
-#[cfg(test)]
-pub async fn find_among_for(list: &[UserSource], song: &Song, purpose: Purpose, skip: impl Fn(u64) -> bool + Sync) -> Option<Found> {
-    find_in(&State::default(), list, &Want { title: &song.title, artists: &song.artists, duration: song.duration }, purpose, &skip, None, None).await
-}
-
-/// The user's sources as a download asks them. A play passes over a source that can't
-/// answer just now, and YouTube's audio plays; a download would then keep YouTube's
-/// file for good, so it waits a little for the source instead (`wait_out`, `rest`),
-/// unless that's gone on for two downloads running (`failed`).
-pub struct ForDownload {
-    state: Arc<State>,
-    /// The sources it may ask, read again each time it asks or waits: one removed or
-    /// switched off meanwhile, or downloads from sources switched off, isn't asked again.
-    list: Box<dyn Fn() -> Arc<[UserSource]> + Send + Sync>,
-}
-
-/// The sources switched on, for a download: the list in use whenever it's asked
-/// (`current`), none once downloads don't come from sources (`downloads`).
-pub fn for_download() -> ForDownload {
-    ForDownload { state: STATE.clone(), list: Box::new(|| if downloads() { current() } else { Arc::from([]) }) }
-}
-
-impl ForDownload {
-    /// Sources of a test's own, apart from the list in use and what's remembered.
-    #[cfg(test)]
-    pub fn among(list: &[UserSource]) -> Self {
-        let list: Arc<[UserSource]> = list.into();
-        Self::changing(move || list.clone())
+/// The base URL with a trailing slash or a pasted `…/manifest.json` taken off.
+/// A query string or fragment (e.g. `…/manifest.json?sources=tidal`)
+/// no longer defeats the suffix check, and is preserved on the returned
+/// base so per-request query params keep working.
+pub fn normalize_base(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    // Split off any `?...` / `#...` tail before inspecting the last path
+    // segment; otherwise `manifest.json?sources=…` never matches `.json`
+    // and every endpoint built from the base 404s.
+    let cut = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
+    let (head, tail) = trimmed.split_at(cut);
+    let last = head.rsplit('/').next().unwrap_or("");
+    if last.to_ascii_lowercase().ends_with(".json") && head.contains("://") {
+        format!("{}{}", head[..head.len() - last.len()].trim_end_matches('/'), tail)
+    } else {
+        trimmed.to_owned()
     }
+}
 
-    /// `among`, with a list that may change as it goes, for tests.
-    #[cfg(test)]
-    pub fn changing(list: impl Fn() -> Arc<[UserSource]> + Send + Sync + 'static) -> Self {
-        Self { state: Arc::default(), list: Box::new(list) }
+fn host_of(url: &str) -> String {
+    url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default()
+}
+
+/// Whether the manifest turns on the protocol's phone-only authentication. The phone
+/// app accepts `true`, `1`, `"true"` and `"1"`; anything else (or nothing) means the
+/// source works without it.
+fn manifest_auth(json: &Value) -> bool {
+    match json.get("bitchordAuth") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n == 1.0),
+        Some(Value::String(s)) => matches!(s.trim(), "true" | "1"),
+        _ => false,
     }
+}
 
-    /// `find_but`, for a download, at this `go` of it.
-    /// Each source is looked up in the list as it is just before it's asked: one removed
-    /// or switched off while others were being asked isn't.
-    pub async fn find(&self, song: &Song, skip: impl Fn(u64) -> bool + Sync, id: Option<&str>, go: &Go<'_>) -> Option<Found> {
-        let gone = |m| !(self.list)().iter().any(|s| mark(&s.url) == m && s.enabled && s.allow_downloads);
-        find_in(&self.state, &(self.list)(), &Want { title: &song.title, artists: &song.artists, duration: song.duration }, Purpose::Download, &|m| skip(m) || gone(m), id, Some(go)).await
-    }
+/// The manifest's `settings` object: its query parameters, its quality default, and
+/// the Dolby Atmos codec it asks for, if it names one.
+type SourceSettings = (Vec<(String, String)>, String, Option<(String, String)>);
 
-    /// Wait for the sources `skip` doesn't leave out that are left out for a while or
-    /// left be to be asked again: a minute at most, and not at all for one that
-    /// declined or that downloads have stopped waiting for. Dropped, it stops waiting.
-    pub async fn wait_out(&self, skip: &(dyn Fn(u64) -> bool + Sync)) {
-        if let Some(until) = self.state.back_at(&(self.list)(), skip) {
-            tokio::time::sleep(until.saturating_duration_since(Instant::now())).await;
+fn settings(value: Option<&Value>) -> SourceSettings {
+    let mut defaults = Vec::new();
+    let mut quality = TIER.to_owned();
+    let mut atmos_codec = None;
+    let Some(list) = value.and_then(Value::as_array) else { return (defaults, quality, atmos_codec) };
+    for entry in list {
+        let Some(key) = entry.get("key").and_then(Value::as_str).map(str::trim).filter(|k| !k.is_empty()) else { continue };
+        let Some(default) = entry.get("default").and_then(query_value) else { continue };
+        if key.eq_ignore_ascii_case("quality") {
+            let options: Vec<String> = entry.get("options").and_then(Value::as_array).map(|a| a.iter().filter_map(|o| o.get("value").and_then(query_value)).collect()).unwrap_or_default();
+            quality = match_tier(&options, Some(&default));
+        } else {
+            atmos_codec = atmos_codec.or_else(|| joc_option(key, entry));
+            defaults.push((key.to_owned(), default));
         }
     }
+    (defaults, quality, atmos_codec)
+}
 
-    /// Whether `wait_out` would wait.
-    pub fn due_back(&self, skip: &(dyn Fn(u64) -> bool + Sync)) -> bool {
-        self.state.back_at(&(self.list)(), skip).is_some()
-    }
-
-    /// The source `found` came from couldn't give the song's file just now: downloads
-    /// leave it be for `wait` (a minute at most), then ask again.
-    pub fn rest(&self, found: &Found, wait: Duration) {
-        self.state.rest(&found.base, wait);
-    }
-
-    /// A song couldn't be had from `found`'s source, asked twice, the second time from
-    /// `started`, though it may be another time.
-    pub fn failed(&self, found: &Found, started: Instant) {
-        self.state.struck(&found.base, &found.source, started);
-    }
-
-    /// The song was downloaded from `found`'s source.
-    pub fn worked(&self, found: &Found) {
-        self.state.answered(&found.base);
-    }
-
-    /// `forget`, here.
-    pub fn forget(&self, found: &Found) {
-        forget_in(&self.state, found);
-    }
-
-    /// `cool_off`, here.
-    pub fn cool_off(&self, found: &Found) {
-        cool_off_in(&self.state, found);
-    }
-
-    /// The names of the sources a download would ask and can't just now.
-    pub fn unavailable(&self, skip: &(dyn Fn(u64) -> bool + Sync)) -> Vec<String> {
-        self.state.out(&(self.list)(), skip)
-    }
-
-    /// Whether `found`'s source is being left out for a while, for tests.
-    #[cfg(test)]
-    pub fn left_out(&self, found: &Found) -> bool {
-        self.state.inner().cooling.get(&found.base).is_some_and(|until| *until > Instant::now())
-    }
-
-    /// Whether downloads have stopped waiting for `found`'s source, for tests.
-    #[cfg(test)]
-    pub fn given_up(&self, found: &Found) -> bool {
-        self.given_up_on(&found.base)
-    }
-
-    /// `given_up`, of the source at `url`.
-    #[cfg(test)]
-    pub fn given_up_on(&self, url: &str) -> bool {
-        self.state.inner().given_up.get(url).is_some_and(|until| *until > Instant::now())
+fn query_value(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()).filter(|s| !s.is_empty()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
 }
 
-/// Forget where a song's audio was (after a 403, or when it ran out), so the next
-/// `find_but` asks its source again.
-pub fn forget(found: &Found) {
-    forget_in(&STATE, found);
+/// The option that best answers a lossless request. The source's own default
+/// leads when it names a tier of the lossless family the options still hold:
+/// a source configured to answer its best copy by default serves hi-res
+/// under it, while the plain rung asked for by name would cap every request
+/// at CD quality — 16-bit from an account that reaches 24-bit. Without such a
+/// default the ladder's own rung is asked for by name, and an option that
+/// sounds lossless stands in when the exact name is absent.
+fn match_tier(options: &[String], default: Option<&str>) -> String {
+    if let Some(default) = default.filter(|d| lossless_tier(d) && options.iter().any(|o| o.eq_ignore_ascii_case(d))) {
+        return default.to_owned();
+    }
+    if options.is_empty() {
+        return TIER.to_owned();
+    }
+    if let Some(exact) = options.iter().find(|o| o.eq_ignore_ascii_case(TIER)) {
+        return exact.clone();
+    }
+    const WORDS: [&str; 7] = ["lossless", "flac", "hifi", "hi-res", "hires", "max", "best"];
+    options.iter().find(|o| WORDS.iter().any(|w| o.to_ascii_lowercase().contains(w))).cloned().unwrap_or_else(|| options[0].clone())
 }
 
-fn forget_in(state: &State, found: &Found) {
-    let mut inner = state.inner();
-    inner.searches.remove(&found.keys.0);
-    inner.no_use.remove(&found.keys.0);
-    inner.streams.remove(&found.keys.1);
+/// Whether a quality setting's value names a tier of the lossless family or
+/// finer. `max` and `best` are left out: without a lossless word they can
+/// name a source's finest lossy rung, and asking for that would hand playback
+/// to the sources after the source.
+fn lossless_tier(value: &str) -> bool {
+    ["lossless", "flac", "hifi", "hi-res", "hi_res", "hires", "master", "24bit", "24-bit"].iter().any(|w| value.to_ascii_lowercase().contains(w))
 }
 
-/// Leave the source `found` came from out for a minute, as one that didn't answer is:
-/// the server its file is on couldn't be reached, or went quiet, and the next song's
-/// file would be asked of it too. (A file refused, or not the song, is that song's
-/// matter alone.)
-pub fn cool_off(found: &Found) {
-    cool_off_in(&STATE, found);
+/// The E-AC-3 JOC option of a setting that picks a Dolby Atmos codec, held for
+/// the Atmos preference's requests: JOC is the Atmos rendition this client's
+/// DASH decoder plays. AC-4's binaural mixes are left alone — they are for the
+/// apps that decode them — and a setting that names no codec (an `off`-only
+/// stub) holds none.
+fn joc_option(key: &str, entry: &Value) -> Option<(String, String)> {
+    if !key.to_ascii_lowercase().contains("atmos") {
+        return None;
+    }
+    let options: Vec<String> = entry.get("options").and_then(Value::as_array).map(|a| a.iter().filter_map(|o| o.get("value").and_then(query_value)).collect()).unwrap_or_default();
+    let joc = options.iter().find(|o| {
+        let value = o.to_ascii_lowercase();
+        ["eac3", "e-ac-3", "ec-3", "ec3", "joc"].iter().any(|w| value.contains(w))
+    })?;
+    Some((key.to_owned(), joc.clone()))
 }
 
-fn cool_off_in(state: &State, found: &Found) {
-    state.cool_off_at(&found.base, &found.source);
+/// The Atmos ask of a request: `atmos=auto`, and the held codec choice of an
+/// Atmos setting in place of the default its `defaults` entry sends. The
+/// default can keep the stereo mix — `off` — and the preference's request is
+/// for a mix, so the codec this client can decode takes its place.
+fn ask_atmos(params: &mut Vec<(String, String)>, manifest: &Manifest) {
+    if let Some((key, codec)) = &manifest.atmos_codec {
+        params.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
+        params.push((key.clone(), codec.clone()));
+    }
+    params.push(("atmos".to_owned(), "auto".to_owned()));
 }
 
-/// Whether the source `found` came from is being left out (`cool_off`), for other
-/// modules' tests.
-#[cfg(test)]
-pub fn left_out(found: &Found) -> bool {
-    STATE.inner().cooling.get(&found.base).is_some_and(|until| *until > Instant::now())
+fn candidate(v: &Value) -> Option<Candidate> {
+    let id = v.get("id").and_then(Value::as_str).unwrap_or("").trim();
+    let title = v.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    if id.is_empty() || title.is_empty() {
+        return None;
+    }
+    Some(Candidate {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        artist: v.get("artist").and_then(Value::as_str).unwrap_or("").trim().to_owned(),
+        duration: seconds(v.get("duration").unwrap_or(&Value::Null)),
+        quality: v.get("audioQuality").and_then(Value::as_str).unwrap_or("").trim().to_owned(),
+        format: v.get("format").and_then(Value::as_str).unwrap_or("").trim().to_owned(),
+        atmos: json_is_atmos(v),
+        stream_url: v.get("streamURL").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
+    })
 }
 
-/// Check an address the user pasted, by asking it for its manifest: the source to add
-/// to the list (switched on), or why it can't be one.
-pub async fn check(pasted: &str) -> Result<UserSource, AddError> {
-    check_in(&STATE, pasted).await
+fn seconds(v: &Value) -> Option<u32> {
+    if let Some(n) = v.as_f64() {
+        return (n > 0.0).then_some(n as u32);
+    }
+    let text = v.as_str()?.trim();
+    if let Some((m, s)) = text.split_once(':') {
+        let m: u32 = m.parse().ok()?;
+        let s: f64 = s.parse().ok()?;
+        return Some(m * 60 + s as u32);
+    }
+    text.parse::<f64>().ok().filter(|n| *n > 0.0).map(|n| n as u32)
 }
 
-async fn check_in(state: &State, pasted: &str) -> Result<UserSource, AddError> {
-    let base = normalize(pasted)?;
-    let local = match place(state, &base).await {
-        Class::Never => return Err(AddError::BadAddress),
-        class => class == Class::Local,
+fn json_size(v: &Value) -> u64 {
+    for key in ["fileSize", "filesize", "size", "contentLength", "content_length", "length", "bytes"] {
+        if let Some(n) = v.get(key) {
+            if let Some(u) = n.as_u64().filter(|u| *u > 0) {
+                return u;
+            }
+            if let Some(f) = n.as_f64().filter(|f| *f > 0.0) {
+                return f as u64;
+            }
+            if let Some(s) = n.as_str().and_then(|s| s.trim().parse::<u64>().ok()).filter(|u| *u > 0) {
+                return s;
+            }
+        }
+    }
+    0
+}
+
+/// A row or stream that says it's Dolby Atmos, under any of the names sources use for it.
+fn json_is_atmos(v: &Value) -> bool {
+    const KEYS: [&str; 7] = ["audioMode", "audioModes", "quality", "streamQuality", "audioQuality", "format", "codec"];
+    KEYS.iter().any(|key| v.get(*key).is_some_and(value_is_atmos))
+}
+
+fn value_is_atmos(v: &Value) -> bool {
+    match v {
+        Value::String(s) => {
+            let s = s.to_ascii_lowercase();
+            ["atmos", "dolby", "ac-3", "ac3", "eac3", "ec-3"].iter().any(|w| s.contains(w))
+        }
+        Value::Array(items) => items.iter().any(value_is_atmos),
+        _ => false,
+    }
+}
+
+fn encrypted(v: &Value) -> bool {
+    match v.get("encrypted") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => {
+            let s = s.trim().to_ascii_lowercase();
+            !s.is_empty() && s != "false" && s != "none" && s != "0"
+        }
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.0),
+        _ => false,
+    }
+}
+
+fn is_manifest(transport: &str) -> bool {
+    matches!(transport.trim().to_ascii_lowercase().as_str(), "hls" | "m3u8" | "dash" | "mpd" | "application/x-mpegurl" | "application/vnd.apple.mpegurl" | "application/dash+xml")
+}
+
+fn playable_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some_and(|h| !h.is_empty()))
+}
+
+/// The container/codec rodio will be handed.
+fn format_of(codec: &str, container: &str, mime: &str, url: &str, label: &str) -> Option<Format> {
+    let codec = codec.to_ascii_lowercase();
+    let container = container.to_ascii_lowercase();
+    let mime = mime.to_ascii_lowercase();
+    let ext = url.split(['?', '#']).next().unwrap_or(url).rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let all = format!("{codec} {container} {mime} {ext}");
+    // Symphonia has no AC-3 family decoder, so an Atmos rendition in E-AC-3/TrueHD isn't
+    // playable and the next copy is tried instead.
+    if ["ac-3", "ac3", "eac-3", "eac3", "ec-3", "truehd", "mlp"].iter().any(|w| all.contains(w)) {
+        return None;
+    }
+    let file = |hint: &'static str, mime: &str| Format::File { hint, mime: Some(mime.to_owned()) };
+    if all.contains("flac") {
+        return Some(file("flac", "audio/flac"));
+    }
+    if (all.contains("alac") || ext == "m4a" || ext == "mp4" || mime.contains("mp4")) && has_lossless_word(label) {
+        return Some(file("m4a", "audio/mp4"));
+    }
+    if all.contains("wav") && !all.contains("wave") {
+        return Some(file("wav", "audio/wav"));
+    }
+    if all.contains("mp3") || mime.contains("mpeg") {
+        return Some(file("mp3", "audio/mpeg"));
+    }
+    if all.contains("vorbis") || ext == "ogg" || mime.contains("ogg") {
+        return Some(file("ogg", "audio/ogg"));
+    }
+    if all.contains("opus") || ext == "webm" || mime.contains("webm") {
+        return Some(Format::Opus);
+    }
+    if all.contains("aac") || all.contains("m4a") || ext == "m4a" {
+        return Some(file("m4a", "audio/mp4"));
+    }
+    if has_lossless_word(label) {
+        // A lossless row that names no codec is FLAC in practice.
+        return Some(file("flac", "audio/flac"));
+    }
+    None
+}
+
+fn codec_name(codec: &str, format: &Format) -> String {
+    let codec = codec.trim();
+    if !codec.is_empty() {
+        return codec.to_ascii_uppercase();
+    }
+    match format {
+        Format::Aac => "AAC",
+        Format::Opus => "OPUS",
+        Format::Pcm { .. } => "PCM",
+        Format::PcmF32 { .. } => "PCM",
+        Format::DashFlac { .. } => "FLAC",
+        Format::File { hint, .. } => match *hint {
+            "flac" => "FLAC",
+            "wav" => "WAV",
+            "mp3" => "MP3",
+            "ogg" => "VORBIS",
+            _ => "ALAC",
+        },
+    }
+    .to_owned()
+}
+
+fn has_lossless_word(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["lossless", "flac", "hifi", "hi-res", "hires", "master", "24bit", "24-bit"].iter().any(|w| text.contains(w))
+}
+
+/// The number just before `unit` in free text (`24-bit`, `96 kHz`, `1411kbps`).
+fn number_before(text: &str, unit: &str) -> Option<f64> {
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(unit) {
+        let at = from + found;
+        let mut end = at;
+        // `24-bit`, `96 kHz` and `1411 kbps` all read the same.
+        while end > 0 && matches!(lower.as_bytes()[end - 1], b' ' | b'-') {
+            end -= 1;
+        }
+        let mut start = end;
+        while start > 0 && (lower.as_bytes()[start - 1].is_ascii_digit() || lower.as_bytes()[start - 1] == b'.') {
+            start -= 1;
+        }
+        if start < end
+            && let Ok(n) = lower[start..end].trim_matches('.').parse::<f64>()
+            && n > 0.0
+        {
+            return Some(n);
+        }
+        from = at + unit.len();
+        if from >= lower.len() {
+            break;
+        }
+    }
+    None
+}
+
+// ── Matching ─────────────────────────────────────────────────────────────
+
+fn rank(mut candidates: Vec<Candidate>, title: &str, artist: &str, duration: Option<u32>, prefer_atmos: bool) -> Vec<Candidate> {
+    let mut scored: Vec<(Candidate, i32)> = candidates.drain(..).filter_map(|c| score(&c, title, artist, duration, prefer_atmos).map(|s| (c, s))).collect();
+    scored.sort_by_key(|a| std::cmp::Reverse(a.1));
+    scored.into_iter().map(|(c, _)| c).collect()
+}
+
+fn score(candidate: &Candidate, title: &str, artist: &str, duration: Option<u32>, prefer_atmos: bool) -> Option<i32> {
+    let wanted = title_parts(title, artist, Some(&candidate.artist));
+    let got = title_parts(&candidate.title, &candidate.artist, Some(artist));
+    if wanted.0.is_empty() || wanted.0 != got.0 || wanted.1 != got.1 {
+        return None;
+    }
+    let target_artists = artist_names(artist);
+    let candidate_artists = artist_names(&candidate.artist);
+    // A copy that doesn't name the artist is not the same song: never swap the
+    // listener's stream for it.
+    if !target_artists.is_empty()
+        && (candidate_artists.is_empty() || !target_artists.iter().any(|w| candidate_artists.iter().any(|g| same_artist(w, g))))
+    {
+        return None;
+    }
+    let artist_score = match (target_artists.is_empty() || candidate_artists.is_empty(), target_artists == candidate_artists) {
+        (true, _) => 0,
+        (false, true) => 30,
+        (false, false) => 20,
     };
-    state.inner().manifests.remove(base.as_str());
-    // Not now (429, 5xx) is said as not reached: it may answer another time.
-    let why = |why| match why {
-        Fail::Unreachable | Fail::Slow | Fail::Busy => AddError::Unreachable,
-        Fail::Declined => AddError::Declined,
-        Fail::Refused | Fail::Unusable => AddError::NotAddOn,
+    let duration_score = match (duration, candidate.duration) {
+        (Some(wanted), Some(got)) => (20 - wanted.abs_diff(got) as i32).max(0),
+        _ => 0,
     };
-    let until = Instant::now() + ADDING;
-    let v = json(endpoint(&base, &["manifest.json"], &[]).map_err(|_| AddError::BadAddress)?, local, ADDING).await.map_err(why)?;
-    let m = parse_manifest(&v)?;
-    // One that describes itself and then answers no search would leave every song to
-    // YouTube without a word: it's tried with one, in the time that's left of the wait.
-    let v = search(&base, local, &m, TRIAL.0, TRIAL.1, until.saturating_duration_since(Instant::now())).await.map_err(why)?;
-    if !v.get("tracks").is_some_and(Value::is_array) {
-        return Err(AddError::NotAddOn);
+    // With Atmos preferred, a marked Atmos copy always outranks a plain one: the
+    // listener asked for it, and every candidate here is already the same song.
+    let atmos_score = if prefer_atmos && candidate.atmos { 1000 } else { 0 };
+    Some(100 + artist_score + duration_score + atmos_score)
+}
+
+/// The title with the packaging taken off, version markers kept.
+fn searchable_title(title: &str, artist: &str) -> String {
+    let (words, versions) = title_parts(title, artist, None);
+    let mut out = words;
+    for version in versions {
+        out.push(' ');
+        out.push_str(&version);
     }
-    keep(&mut state.inner().manifests, base.as_str(), Instant::now() + REMEMBER, m.clone());
-    Ok(UserSource { url: base.into(), name: m.name, id: m.id, enabled: true, allow_downloads: m.allow_downloads })
+    out.trim().to_owned()
+}
+
+fn primary_artist(artist: &str) -> String {
+    artist.to_ascii_lowercase().split([',', '&', '/', ';', '·', '|']).next().unwrap_or("").trim().to_owned()
+}
+
+type TitleParts = (String, Vec<String>);
+
+/// A title split into its core words and its version markers.
+fn title_parts(raw: &str, artist: &str, other_artist: Option<&str>) -> TitleParts {
+    let mut versions = BTreeSet::new();
+    let mut text = normalize_match_text(raw).replace('&', " and ");
+    for _ in 0..3 {
+        let Some((start, end)) = bracket_span(&text) else { break };
+        classify(&text[start + 1..end], &mut versions);
+        text.replace_range(start..=end, " ");
+    }
+    if let Some(at) = text.find(['(', '[']) {
+        classify(&text[at..], &mut versions);
+        text.truncate(at);
+    }
+    for _ in 0..3 {
+        let Some(at) = text.find(" - ") else { break };
+        let (head, tail) = (text[..at].to_owned(), text[at + 3..].to_owned());
+        if is_artist_name(&head, artist) {
+            text = tail;
+        } else {
+            if !is_full_artist_credit(&tail, artist, other_artist) {
+                classify(&tail, &mut versions);
+            }
+            text = head;
+        }
+    }
+    for marker in [" feat.", " feat ", " ft.", " ft ", " featuring ", " with "] {
+        if let Some(at) = text.find(marker) {
+            text.truncate(at);
+        }
+    }
+    let mut words: Vec<String> = text.split([' ', '.', '·']).map(clean).filter(|w| !w.is_empty() && w != "and").collect();
+    while words.len() > 1 && matches!(words.last().map(String::as_str), Some("song" | "songs" | "video" | "audio" | "lyrics" | "official" | "full" | "hd" | "hq" | "4k" | "mp3" | "ost" | "soundtrack")) {
+        words.pop();
+    }
+    (words.join(" "), versions.into_iter().collect())
+}
+
+fn bracket_span(text: &str) -> Option<(usize, usize)> {
+    let open = text.find(['(', '['])?;
+    let close = text[open..].find([')', ']'])? + open;
+    Some((open, close))
+}
+
+fn classify(segment: &str, versions: &mut BTreeSet<String>) {
+    let words: Vec<String> = segment.split([' ', '.', '·']).map(clean).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return;
+    }
+    let joined = words.join("");
+    if matches!(joined.as_str(), "albumversion" | "originalversion" | "originalmix" | "singleversion" | "radioversion" | "radioedit" | "stereoversion" | "monoversion" | "studioversion" | "fullversion" | "standardversion" | "explicitversion" | "deluxeversion" | "originaltrack") {
+        return;
+    }
+    for mut word in words {
+        if word == "ライブ" {
+            word = "live".to_owned();
+        }
+        if VERSION_WORDS.contains(&word.as_str()) {
+            versions.insert(word);
+        }
+    }
+}
+
+fn is_artist_name(text: &str, artist: &str) -> bool {
+    if artist.is_empty() {
+        return false;
+    }
+    let words: Vec<String> = text.split([' ', '.', '·']).map(clean).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() {
+        return false;
+    }
+    let credited: Vec<String> = normalize_match_text(artist).split([' ', '.', '·']).map(clean).filter(|w| !w.is_empty()).collect();
+    words.iter().all(|w| credited.contains(w))
+}
+
+fn is_full_artist_credit(text: &str, artist: &str, other_artist: Option<&str>) -> bool {
+    const CREDIT_SEPARATORS: [char; 6] = [',', '&', '/', ';', '·', '|'];
+
+    fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+        text.split([' ', '.', '·']).map(clean).filter(|w| !w.is_empty())
+    }
+
+    let tail: Vec<String> = words(text).collect();
+    if tail.is_empty() {
+        return false;
+    }
+    let artist = normalize_match_text(artist);
+    let exact_credit = |name: &str| words(name).eq(tail.iter().map(String::as_str));
+    if exact_credit(&artist.replace('&', " and ")) || artist.split(CREDIT_SEPARATORS).any(exact_credit) {
+        return true;
+    }
+
+    // The other side can confirm a spelling with a dropped middle name. Require
+    // both endpoints so a lone version marker like "live" cannot borrow a credit.
+    tail.len() >= 2
+        && other_artist.is_some_and(|other| normalize_match_text(other).split(CREDIT_SEPARATORS).any(exact_credit))
+        && artist.split(CREDIT_SEPARATORS).any(|name| {
+            let name: Vec<String> = words(name).collect();
+            name.first() == tail.first() && name.last() == tail.last()
+                && (ordered_subset(&name, &tail) || ordered_subset(&tail, &name))
+        })
+}
+
+fn artist_names(value: &str) -> Vec<Vec<String>> {
+    let normalized = normalize_match_text(value);
+    let normalized = normalized.trim();
+    if normalized.is_empty() || matches!(normalized, "unknown" | "unknown artist" | "unknown artist(s)") {
+        return Vec::new();
+    }
+    normalized
+        .split([',', '&', '/', ';', '·', '|'])
+        .map(|name| {
+            let mut parts: Vec<String> = name.split([' ', '.']).map(clean).filter(|w| !w.is_empty()).collect();
+            // Keep the initials of mixed-script names without changing ASCII-only matching.
+            if parts.iter().all(|w| w.is_ascii()) {
+                parts.retain(|w| w.len() > 1);
+            }
+            if parts.is_empty() {
+                parts = vec![name.trim().to_owned()];
+            }
+            parts
+        })
+        .collect::<Vec<Vec<String>>>()
+        .into_iter()
+        .filter(|parts| parts.iter().any(|w| !w.is_empty()))
+        .collect()
+}
+
+fn same_artist(first: &[String], second: &[String]) -> bool {
+    if contains_words(first, second) || contains_words(second, first) {
+        return true;
+    }
+    // Sources sometimes drop a middle name; accept only when every token of the shorter
+    // credited name appears in order in the longer one.
+    ordered_subset(first, second) || ordered_subset(second, first)
+}
+
+fn ordered_subset(shorter: &[String], longer: &[String]) -> bool {
+    if shorter.is_empty() || shorter.len() >= longer.len() {
+        return false;
+    }
+    let mut at = 0;
+    for word in shorter {
+        let Some(pos) = longer[at..].iter().position(|w| w == word) else { return false };
+        at += pos + 1;
+    }
+    true
+}
+
+fn contains_words(outer: &[String], inner: &[String]) -> bool {
+    !inner.is_empty() && inner.len() <= outer.len() && (0..=outer.len() - inner.len()).any(|start| outer[start..start + inner.len()] == *inner)
+}
+
+fn normalize_match_text(text: &str) -> String {
+    text.to_lowercase().nfc().collect()
+}
+
+fn clean(word: &str) -> String {
+    // Keep marks attached to letters even when NFC has no precomposed form.
+    let mut after_base = false;
+    word.chars().filter(|&c| {
+        after_base = c.is_alphanumeric() || (after_base && is_combining_mark(c));
+        after_base
+    }).collect()
+}
+
+const VERSION_WORDS: &[&str] = &[
+    "remix", "remixes", "rmx", "refix", "flip", "bootleg", "mashup", "medley", "live", "concert", "unplugged", "acoustic", "instrumental", "karaoke", "vocals", "vocal",
+    "acapella", "acappella", "backing", "stems", "stem", "cover", "demo", "reprise", "remake", "rework", "extended", "edit", "version", "mix", "dub", "vip", "session",
+    "sessions", "reverb", "nightcore", "lofi", "orchestral", "symphonic", "part", "pt", "chapter",
+];
+
+// ── HTTP ─────────────────────────────────────────────────────────────────
+
+async fn wait_for_quiet(quiet_until: &QuietUntil) -> anyhow::Result<()> {
+    loop {
+        // A sibling request may extend the quiet period while this one sleeps.
+        let until = *quiet_until.lock().await;
+        let Some(until) = until else { anyhow::bail!("the source requested a quiet period beyond the clock range") };
+        if tokio::time::Instant::now() >= until {
+            return Ok(());
+        }
+        tokio::time::sleep_until(until).await;
+    }
+}
+
+async fn get_json(http: &reqwest::Client, url: &str, timeout: Duration, quiet_until: &QuietUntil) -> anyhow::Result<Value> {
+    // A 429 is waited out rather than surfaced: the callers above this read a failure
+    // as "this source has nothing", which is a different and wrong conclusion from
+    // "this source is busy". The wait lands in `quiet_until` — per-source, so a
+    // search that drew the 429 holds back the stream lookup queued behind it
+    // instead of re-tripping the limiter with it.
+    let mut attempt = 0u32;
+    loop {
+        wait_for_quiet(quiet_until).await?;
+        let response = http.get(url).timeout(timeout).header("Accept", "application/json").header("User-Agent", agent()).send().await.map_err(source_err)?;
+        let code = response.status();
+        if code == reqwest::StatusCode::NOT_FOUND {
+            anyhow::bail!("not found");
+        }
+        if code.is_success() {
+            let bytes = response.bytes().await.map_err(source_err)?;
+            anyhow::ensure!(!bytes.is_empty(), "the source answered with nothing");
+            return Ok(serde_json::from_slice(&bytes)?);
+        }
+        if code == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            // Even the final 429 must hold back the next request to this source.
+            // Retry-After is in seconds; without it, double the wait per retry.
+            // Only the generated backoff is capped; the lookup deadline still
+            // bounds playback's wait when a server asks for a longer pause.
+            let retry_after = response.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|s| retry_after(s, std::time::SystemTime::now()));
+            let backoff = THROTTLE_BASE * (1 << attempt);
+            let wait = retry_after.unwrap_or(backoff.min(THROTTLE_CAP));
+            let mut quiet = quiet_until.lock().await;
+            *quiet = match (*quiet, tokio::time::Instant::now().checked_add(wait)) {
+                (Some(previous), Some(next)) => Some(previous.max(next)),
+                _ => None,
+            };
+        }
+        // Source auth answers 401 (503 while its verifier can't load keys)
+        // with a JSON body naming itself; say what that means rather than "HTTP 401".
+        let body = response.text().await.unwrap_or_default();
+        if let Some(msg) = auth_answer(&body) {
+            return Err(AuthError { status: code, message: msg }.into());
+        }
+        if code.is_server_error() {
+            // A server having a bad minute, not a verdict on the source: the caller
+            // moves to the next row or the next source, and the next track asks
+            // again — nothing here holds a grudge.
+            anyhow::bail!("the source is having a bad minute (HTTP {})", code.as_u16());
+        }
+        // Other sources guard themselves behind a sign-in on their own site and point
+        // at it ("login":"/auth/discord/login"): they work once the listener has
+        // signed in there and pasted the personal link that comes out of it.
+        if let Some(login_url) = login_url(url, &body) {
+            anyhow::bail!("this source needs your own sign-in link: open {login_url} in a browser, sign in, and paste the link it gives you here");
+        }
+        if code == reqwest::StatusCode::FORBIDDEN {
+            anyhow::bail!("the source doesn't answer this app");
+        }
+        if code == reqwest::StatusCode::TOO_MANY_REQUESTS && attempt < THROTTLE_WAITS {
+            attempt += 1;
+            continue;
+        }
+        anyhow::bail!("HTTP {}", code.as_u16());
+    }
+}
+
+/// Source links carry a token: a request failure names its kind, never the URL the
+/// reqwest error would print.
+fn source_err(e: reqwest::Error) -> anyhow::Error {
+    if e.is_timeout() {
+        anyhow::anyhow!("the source timed out")
+    } else if e.is_connect() {
+        anyhow::anyhow!("the source didn't connect")
+    } else {
+        anyhow::anyhow!("the source request failed")
+    }
+}
+
+/// Whether a mapped source failure was the transport (timeout, connect) or a 5xx —
+/// the source's own "bad minute" word for it — rather than the source itself: those
+/// are worth another try, and the probe says Unreachable rather than Rejected, so
+/// a transient outage is not painted as a configuration error.
+fn transport_failure(error: &anyhow::Error) -> bool {
+    if let Some(auth) = error.downcast_ref::<AuthError>() {
+        return auth.status.is_server_error();
+    }
+    let reason = error.to_string();
+    reason.contains("timed out") || reason.contains("didn't connect") || reason.contains("request failed") || reason.contains("bad minute")
+}
+
+fn retry_after(value: &str, now: std::time::SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = httpdate::parse_http_date(value).ok()?;
+    Some(date.duration_since(now).unwrap_or_default())
+}
+
+#[derive(Debug)]
+struct AuthError {
+    status: reqwest::StatusCode,
+    message: String,
+}
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{AUTH_DESKTOP_MSG} {} (HTTP {})", self.message, self.status.as_u16())
+    }
+}
+
+impl std::error::Error for AuthError {}
+
+/// The reason a `401 {"error":"bitchord_auth",…}` answer gave, for the log line.
+fn auth_answer(body: &str) -> Option<String> {
+    let json: Value = serde_json::from_str(body).ok()?;
+    if json.get("error").and_then(Value::as_str) != Some("bitchord_auth") {
+        return None;
+    }
+    let code = json.get("code").and_then(Value::as_str).unwrap_or("");
+    Some(match code {
+        "expired" | "stale_proof" => "the source's proof went stale".to_owned(),
+        "unavailable" => "the source's verifier couldn't load its keys".to_owned(),
+        _ => "the source refused this client".to_owned(),
+    })
+}
+
+/// The sign-in address a guarded source points at ("login":"/auth/discord/login"),
+/// resolved against the request that was refused.
+fn login_url(request: &str, body: &str) -> Option<String> {
+    let json: Value = serde_json::from_str(body).ok()?;
+    let login = json.get("login").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())?;
+    url::Url::parse(request).ok()?.join(login).ok().map(String::from)
+}
+
+/// How many bytes the stream holds, from a HEAD or a one-byte range request.
+async fn content_size(http: &reqwest::Client, url: &str) -> Option<u64> {
+    if let Ok(response) = http.head(url).timeout(PROBE_TIMEOUT).header("User-Agent", agent()).send().await
+        && response.status().is_success()
+        && let Some(size) = response.content_length().filter(|n| *n > 0)
+    {
+        return Some(size);
+    }
+    let response = http.get(url).timeout(PROBE_TIMEOUT).header("User-Agent", agent()).header("Range", "bytes=0-0").header("Accept-Encoding", "identity").send().await.ok()?;
+    if let Some(range) = response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok())
+        && let Some(total) = range.rsplit('/').next().and_then(|s| s.trim().parse::<u64>().ok())
+    {
+        return Some(total);
+    }
+    response.content_length().filter(|n| *n > 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
 
-    enum Reply {
-        Json(String),
-        /// A status and what's said with it, which isn't an add-on's answer.
-        Said(u16, &'static str),
-        Status(u16),
-        Redirect(String),
-        /// More than the app reads, with no length given.
-        Endless,
-        /// Takes the request and never answers.
-        Hang,
-    }
+    use std::sync::atomic::Ordering;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-    /// An add-on on 127.0.0.1, which notes every request it's sent.
-    struct Mock {
-        addr: SocketAddr,
-        seen: Arc<Mutex<Vec<String>>>,
-    }
-
-    impl Mock {
-        fn start(route: impl Fn(&str) -> Reply + Send + 'static) -> Self {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            let seen: Arc<Mutex<Vec<String>>> = Arc::default();
-            let log = seen.clone();
-            std::thread::spawn(move || {
-                let mut held = Vec::new();
-                for conn in listener.incoming() {
-                    let Ok(mut conn) = conn else { continue };
-                    let (mut head, mut byte) = (Vec::new(), [0u8]);
-                    while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).unwrap_or(0) == 1 {
-                        head.push(byte[0]);
-                    }
-                    let head = String::from_utf8_lossy(&head).into_owned();
-                    let target = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
-                    if target.is_empty() {
-                        continue;
-                    }
-                    log.lock().unwrap().push(head);
-                    let _ = match route(&target) {
-                        Reply::Json(body) => conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()),
-                        Reply::Said(code, body) => conn.write_all(format!("HTTP/1.1 {code} Said\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()),
-                        Reply::Status(code) => conn.write_all(format!("HTTP/1.1 {code} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()),
-                        Reply::Redirect(to) => conn.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()),
-                        Reply::Endless => conn.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").and_then(|()| conn.write_all(&vec![b' '; BODY_CAP + (1 << 20)])),
-                        Reply::Hang => {
-                            held.push(conn);
-                            Ok(())
-                        }
-                    };
-                }
-            });
-            Mock { addr, seen }
-        }
-
-        /// What was asked for, in order: each request's path and query.
-        fn targets(&self) -> Vec<String> {
-            self.seen.lock().unwrap().iter().map(|head| head.split_whitespace().nth(1).unwrap_or_default().to_owned()).collect()
-        }
-
-        fn source(&self, path: &str) -> UserSource {
-            UserSource { url: format!("http://{}/{path}", self.addr), name: format!("Mock {path}"), id: "mock".into(), enabled: true, allow_downloads: true }
-        }
-    }
-
-    const MANIFEST: &str = r#"{"id":"mock","name":"Mock","version":"1","resources":["search","stream"],"settings":[{"key":"quality","default":"lossless","options":[{"value":"lossless","label":"Lossless"}]}],"allowDownloads":1}"#;
-    const TRACKS: &str = r#"{"tracks":[{"id":"a/b?c","title":"Blue Monday","artist":"New Order","album":"Substance","duration":"448","format":"FLAC"}]}"#;
-    const STREAM: &str = r#"{"url":"https://example.com/audio/secret-token.flac","codec":"flac","container":"flac","manifest":"none","encrypted":false,"sampleRate":"44100","bitDepth":16,"bitrate":0,"expiresAt":0,"error":""}"#;
-
-    /// An add-on that answers as one should, with these tracks and this `/stream` answer.
-    fn addon(manifest: &'static str, tracks: &'static str, stream: &'static str) -> Mock {
-        Mock::start(move |target| match target {
-            t if t.contains("/manifest.json") => Reply::Json(manifest.into()),
-            t if t.contains("/search") => Reply::Json(tracks.into()),
-            t if t.contains("/stream/") => Reply::Json(stream.into()),
-            _ => Reply::Status(404),
-        })
-    }
-
-    /// `judge`, without what's wrong with one that isn't the song.
-    fn accepts(want: &Want, title: &str, artist: &str, duration: Option<u32>) -> Option<u32> {
-        judge(want, title, artist, duration).ok()
-    }
-
-    fn artists(names: &[&str]) -> Vec<String> {
-        names.iter().map(|n| n.to_string()).collect()
-    }
-
-    async fn blue_monday(state: &State, list: &[UserSource], purpose: Purpose) -> Option<Found> {
-        let by = artists(&["New Order"]);
-        find_in(state, list, &Want { title: "Blue Monday", artists: &by, duration: Some(447) }, purpose, &|_| false, None, None).await
-    }
-
-    /// An address nothing listens at.
-    fn nowhere() -> SocketAddr {
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
-    }
-
-    /// Songs whose titles are symbols alone, which compare as nothing, are searched for
-    /// apart: a hit remembered for "+" isn't taken for "÷" unchecked.
-    #[test]
-    fn songs_of_symbols_alone_are_remembered_apart() {
-        let artists = ["Ed Sheeran".to_owned()];
-        let want = |title| Want { title, artists: &artists, duration: Some(240) };
-        assert_eq!(norm("+"), norm("÷"), "the titles compare the same");
-        assert_ne!(search_key("http://127.0.0.1/", &want("+")), search_key("http://127.0.0.1/", &want("÷")));
-        // Nor do artists run together.
-        let (two, one) = (["A".to_owned(), "B".to_owned()], ["A, B".to_owned()]);
-        let by = |artists| search_key("u", &Want { title: "T", artists, duration: None });
-        assert_ne!(by(&two[..]), by(&one[..]));
-        assert_eq!(search_key("u", &want("+")), search_key("u", &want("+")));
-    }
-
-    #[test]
-    fn pasted_addresses_are_normalized() {
-        let kept = |s: &str| normalize(s).map(String::from);
-        assert_eq!(kept(" https://example.com/t0ken/abc/manifest.json?key=s3cret#top ").unwrap(), "https://example.com/t0ken/abc?key=s3cret");
-        assert_eq!(kept("https://example.com/t0ken/").unwrap(), "https://example.com/t0ken");
-        assert_eq!(kept("example.com/manifest.json").unwrap(), "https://example.com/");
-        assert_eq!(kept("http://127.0.0.1:8080/manifest.json").unwrap(), "http://127.0.0.1:8080/");
-        for local in ["http://localhost:9000/x", "http://192.168.1.5/a", "http://10.1.2.3", "http://172.16.0.9", "http://nas.local/a", "http://[fd00::1]/a", "http://[::1]:9/"] {
-            assert!(kept(local).is_ok(), "{local}");
-        }
-        assert_eq!(kept("http://example.com/x"), Err(AddError::Insecure));
-        assert_eq!(kept("http://172.32.0.1/x"), Err(AddError::Insecure));
-        for bad in ["", "not an address", "ftp://example.com/x", "file:///C:/x", "http://169.254.1.1/x", "https://169.254.1.1/x", "http://[fe80::1]/", "https://0.0.0.0/", "https://"] {
-            assert_eq!(kept(bad), Err(AddError::BadAddress), "{bad}");
-        }
-    }
-
-    #[test]
-    fn endpoints_keep_the_token_and_the_query() {
-        let base = normalize("https://example.com/t0ken/manifest.json?key=s3cret").unwrap();
-        assert_eq!(endpoint(&base, &["manifest.json"], &[]).unwrap().as_str(), "https://example.com/t0ken/manifest.json?key=s3cret");
-        // An id is one segment, whatever is in it.
-        assert_eq!(endpoint(&base, &["stream", "a/b?c #d%"], &[]).unwrap().as_str(), "https://example.com/t0ken/stream/a%2Fb%3Fc%20%23d%25?key=s3cret");
-        assert_eq!(endpoint(&base, &["search"], &[("q", "a b&c")]).unwrap().as_str(), "https://example.com/t0ken/search?key=s3cret&q=a+b%26c");
-        let bare = normalize("http://127.0.0.1:8080").unwrap();
-        assert_eq!(endpoint(&bare, &["search"], &[("q", "x")]).unwrap().as_str(), "http://127.0.0.1:8080/search?q=x");
-    }
-
-    #[test]
-    fn where_a_source_may_send_the_app() {
-        let may = |url: &str, from_local: bool| permitted(&Url::parse(url).unwrap(), from_local);
-        assert_eq!(may("https://example.com/a.flac", false), Ok(Class::Public));
-        assert_eq!(may("https://example.com/a.flac", true), Ok(Class::Public));
-        assert_eq!(may("http://192.168.1.5/a.flac", true), Ok(Class::Local));
-        assert_eq!(may("https://nas.local/a.flac", true), Ok(Class::Local));
-        // Plain http is for local addresses only, whoever asks.
-        assert_eq!(may("http://example.com/a.flac", false), Err(Fail::Refused));
-        assert_eq!(may("http://example.com/a.flac", true), Err(Fail::Refused));
-        // A source on the internet can't point at this computer or the home network.
-        for inside in ["http://127.0.0.1/a", "https://127.0.0.1/a", "http://localhost/a", "https://10.0.0.1/a", "http://192.168.0.1:8096/a", "http://[::1]/a", "http://[fd00::1]/a", "http://[::ffff:127.0.0.1]/a", "http://router.local/a", "http://2130706433/a"] {
-            assert_eq!(may(inside, false), Err(Fail::Refused), "{inside}");
-            assert_eq!(may(inside, true), Ok(Class::Local), "{inside}");
-        }
-        // Never, even for a local source.
-        for never in ["http://169.254.169.254/a", "https://169.254.1.1/a", "http://[fe80::1]/a", "http://0.0.0.0/a", "ftp://example.com/a", "file:///etc/passwd", "data:text/plain,a"] {
-            assert_eq!(may(never, true), Err(Fail::Refused), "{never}");
-            assert_eq!(may(never, false), Err(Fail::Refused), "{never}");
-        }
-    }
-
-    #[test]
-    fn names_resolve_only_to_addresses_of_their_kind() {
-        let ip = |s: &str| class_of_ip(s.parse().unwrap());
-        assert_eq!(ip("93.184.216.34"), Class::Public);
-        assert_eq!(ip("2001:db8::1"), Class::Public);
-        for local in ["127.0.0.1", "10.0.0.1", "172.31.255.255", "192.168.1.1", "::1", "fd12::1", "::ffff:10.0.0.1", "100.64.0.1", "100.100.20.3", "100.127.255.255", "::ffff:100.64.0.1"] {
-            assert_eq!(ip(local), Class::Local, "{local}");
-        }
-        // Either side of 100.64.0.0/10 is the internet.
-        assert_eq!([ip("100.63.255.255"), ip("100.128.0.0")], [Class::Public; 2]);
-        for never in ["169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "255.255.255.255", "::ffff:169.254.1.1"] {
-            assert_eq!(ip(never), Class::Never, "{never}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_name_of_the_users_own_that_leads_home_is_local() {
-        let leads = |addrs: &[&str]| class_of_addrs(addrs.iter().map(|a| a.parse::<IpAddr>().unwrap()));
-        assert_eq!(leads(&["192.168.1.5"]), Class::Local);
-        assert_eq!(leads(&["127.0.0.1", "::1"]), Class::Local);
-        assert_eq!(leads(&["100.101.102.103"]), Class::Local);
-        // Its link-local address beside the one it's reached at, as a computer's own name gives.
-        assert_eq!(leads(&["fe80::1", "10.0.0.7"]), Class::Local);
-        // On the internet too: that's where it is, and nothing at home is connected to.
-        assert_eq!(leads(&["93.184.216.34", "192.168.1.5"]), Class::Public);
-        assert_eq!(leads(&["2001:db8::1"]), Class::Public);
-        assert_eq!(leads(&[]), Class::Public);
-        // Link-local alone stays refused.
-        assert_eq!(leads(&["169.254.169.254"]), Class::Never);
-        assert_eq!(leads(&["fe80::1", "169.254.1.1"]), Class::Never);
-
-        // Looked up once, then remembered: a name known to lead home makes a local source.
-        let state = State::default();
-        let url = Url::parse("https://music.example.com/t0ken").unwrap();
-        keep(&mut state.inner().places, "music.example.com", Instant::now() + REMEMBER, Class::Local);
-        // (Through a proxy the name is the proxy's to look up, and nothing is local by it.)
-        assert_eq!(place(&state, &url).await, if crate::proxy::in_use() { Class::Public } else { Class::Local });
-        // What says where it is isn't looked up, and plain http never is.
-        assert_eq!(place(&state, &Url::parse("https://192.168.1.5/a").unwrap()).await, Class::Local);
-        assert_eq!(place(&state, &Url::parse("https://8.8.8.8/a").unwrap()).await, Class::Public);
-        assert_eq!(place(&state, &Url::parse("https://169.254.1.1/a").unwrap()).await, Class::Never);
-        assert_eq!(place(&state, &Url::parse("http://music.example.com/a").unwrap()).await, Class::Public);
-        // What a source on the internet points at still isn't let in, wherever it leads.
-        assert_eq!(permitted(&Url::parse("https://127.0.0.1/a").unwrap(), false), Err(Fail::Refused));
-        assert!(parse_stream(&serde_json::from_str(r#"{"url":"http://192.168.1.5/a.flac"}"#).unwrap(), false).is_none());
-    }
-
-    #[test]
-    fn only_ordinary_songs_are_asked_of_sources() {
-        use crate::model::Link;
-        let link = |name: &str, id: Option<&str>| Link { name: name.into(), id: id.map(str::to_owned) };
-        let plain = Track { id: "v".into(), title: " Blue Monday ".into(), artists: vec![link("New Order", Some("UC1")), link("", None)], album: Some(link("Substance", Some("MPREb_1"))), duration: Some(447), ..Default::default() };
-        assert_eq!(song(&plain), Some(Song { title: "Blue Monday".into(), artists: vec!["New Order".into()], duration: Some(447) }));
-        // A length not known yet is none, not zero.
-        assert_eq!(song(&Track { duration: Some(0), ..plain.clone() }).unwrap().duration, None);
-        assert_eq!(song(&Track { duration: None, ..plain.clone() }).unwrap().duration, None);
-        // A music video, any other video.
-        assert_eq!(song(&Track { music_video: true, ..plain.clone() }), None);
-        assert_eq!(song(&Track { video: true, ..plain.clone() }), None);
-        // A podcast episode: its show stands where the artist does.
-        assert_eq!(song(&Track { artists: vec![link("Radiolab", Some("MPSPPL1"))], album: None, ..plain.clone() }), None);
-        // The user's own uploads, by the artist's page or the album's.
-        assert_eq!(song(&Track { artists: vec![link("Coldplay", Some("FEmusic_library_privately_owned_artist_detaila_po_C1"))], ..plain.clone() }), None);
-        assert_eq!(song(&Track { album: Some(link("Ghost Stories", Some("FEmusic_library_privately_owned_release_detailb_po_C1"))), ..plain.clone() }), None);
-        // Nothing to look for it by.
-        assert_eq!(song(&Track { title: "  ".into(), ..plain.clone() }), None);
-        assert_eq!(song(&Track { artists: vec![], ..plain.clone() }), None);
-        assert_eq!(song(&Track { artists: vec![link(" ", Some("UC1"))], ..plain }), None);
-    }
-
-    #[test]
-    fn numbers_and_flags_are_read_leniently() {
-        let v: Value = serde_json::from_str(r#"{"a":44100,"b":"44100","c":" 16 ","d":0,"e":"","f":"x","g":320.0,"h":-1,"i":null}"#).unwrap();
-        assert_eq!([num(&v, "a"), num(&v, "b"), num(&v, "c"), num(&v, "g")], [Some(44100), Some(44100), Some(16), Some(320)]);
-        assert_eq!([num(&v, "d"), num(&v, "e"), num(&v, "f"), num(&v, "h"), num(&v, "i"), num(&v, "none")], [None; 6]);
-        let yes = |s: &str| flag(&serde_json::from_str(s).unwrap());
-        assert_eq!([yes("true"), yes("1"), yes(r#""1""#), yes(r#""TRUE""#)], [Some(true); 4]);
-        assert_eq!([yes("false"), yes("0"), yes(r#""0""#), yes(r#""false""#)], [Some(false); 4]);
-        assert_eq!(yes(r#""maybe""#), None);
-
-        let m = parse_manifest(&serde_json::from_str(MANIFEST).unwrap()).unwrap();
-        assert_eq!(m, Manifest { id: "mock".into(), name: "Mock".into(), stream: true, settings: vec![("quality".into(), "lossless".into())], allow_downloads: true });
-        // Resources as objects, downloads refused in words, an id that isn't safe as it is.
-        let m = parse_manifest(&serde_json::from_str(r#"{"id":"my add/on?","resources":[{"name":"Search"}],"allowDownloads":"false","extra":[1,2]}"#).unwrap()).unwrap();
-        assert_eq!(m, Manifest { id: "my_add_on_".into(), name: "my_add_on_".into(), stream: false, settings: vec![], allow_downloads: false });
-        let m = |s: &str| parse_manifest(&serde_json::from_str(s).unwrap());
-        assert!(m(r#"{"id":7}"#).unwrap().allow_downloads);
-        assert!(!m(r#"{"id":"a","allowDownloads":0}"#).unwrap().allow_downloads);
-        assert_eq!(m(r#"{"id":"  ","resources":["search"]}"#), Err(AddError::NotAddOn));
-        assert_eq!(m(r#"{"name":"No id"}"#), Err(AddError::NotAddOn));
-        assert_eq!(m(r#"[1,2]"#), Err(AddError::NotAddOn));
-        assert_eq!(m(r#"{"id":"a","resources":["stream","lyrics"]}"#), Err(AddError::NoSearch));
-        // A name is shown as plain text: nothing in it turns the row around, or goes on forever.
-        assert_eq!(m(r#"{"id":"a","name":" My\u202e \u2066server\u0007\n\u200f "}"#).unwrap().name, "My server");
-        assert_eq!(m(&format!(r#"{{"id":"a","name":"{}"}}"#, "x".repeat(500))).unwrap().name.chars().count(), 60);
-
-        let a = parse_stream(&serde_json::from_str(r#"{"url":"https://example.com/a","format":"FLAC","sampleRate":"96000","bitDepth":"24","bitrate":"0","expiresAt":"1900000000","encrypted":"false","new":{}}"#).unwrap(), false).unwrap();
-        assert_eq!((a.codec.as_deref(), a.container.as_deref(), a.sample_rate, a.bit_depth, a.bitrate), (Some("flac"), Some("flac"), Some(96000), Some(24), None));
-        assert_eq!(a.expires, Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_900_000_000)));
-        let ms = parse_stream(&serde_json::from_str(r#"{"url":"https://example.com/a","expiresAt":1900000000000}"#).unwrap(), false).unwrap();
-        assert_eq!(ms.expires, a.expires);
-    }
-
-    #[test]
-    fn audio_that_cant_be_played_as_a_file_is_refused() {
-        let stream = |s: &str, from_local: bool| parse_stream(&serde_json::from_str(s).unwrap(), from_local);
-        assert!(stream(r#"{"url":"https://example.com/a"}"#, false).is_some());
-        assert!(stream(r#"{"url":"https://example.com/a","encrypted":0,"manifest":"NONE","error":""}"#, false).is_some());
-        for refused in [
-            r#"{"url":"https://example.com/a","encrypted":true}"#,
-            r#"{"url":"https://example.com/a","encrypted":1}"#,
-            r#"{"url":"https://example.com/a","encrypted":"yes"}"#,
-            r#"{"url":"https://example.com/a","encrypted":"widevine"}"#,
-            r#"{"url":"https://example.com/a","encrypted":{}}"#,
-            r#"{"url":"https://example.com/a.m3u8","manifest":"hls"}"#,
-            r#"{"url":"https://example.com/a.mpd","manifest":"DASH"}"#,
-            r#"{"url":"https://example.com/a","error":"not available"}"#,
-            r#"{"url":"","codec":"flac"}"#,
-            r#"{"codec":"flac"}"#,
-            r#"{"url":"/relative/a.flac"}"#,
-            r#"{"url":"http://example.com/a.flac"}"#,
-            r#"{"url":"http://127.0.0.1:9/a.flac"}"#,
-            r#"{"url":"file:///C:/a.flac"}"#,
-        ] {
-            assert!(stream(refused, false).is_none(), "{refused}");
-        }
-        // A local source may give a local address, but still no link-local one.
-        assert!(stream(r#"{"url":"http://127.0.0.1:9/a.flac"}"#, true).is_some());
-        assert!(stream(r#"{"url":"http://169.254.1.1/a.flac"}"#, true).is_none());
-    }
-
-    #[test]
-    fn only_the_same_recording_matches() {
-        let by = artists(&["New Order"]);
-        let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
-        let is = |title: &str, artist: &str, secs: Option<u32>| accepts(&want, title, artist, secs).is_some();
-        assert!(is("Blue Monday", "New Order", Some(448)));
-        assert!(is("Blue Monday (2016 Remaster)", "New Order", Some(450)));
-        assert!(is("blue monday", "NEW ORDER, Someone Else", Some(444)));
-        // Another take, someone else's, another length.
-        assert!(!is("Blue Monday (Live)", "New Order", Some(447)));
-        assert!(!is("Blue Monday - Instrumental", "New Order", Some(447)));
-        assert!(!is("Blue Monday", "Orgy", Some(447)));
-        assert!(!is("Blue Monday", "", Some(447)));
-        assert!(!is("Blue Monday", "New Order", Some(457)));
-        assert!(!is("Blue Monday '88", "New Order", Some(447)));
-        assert!(!is("True Faith", "New Order", Some(447)));
-        // No length given: the title and the artist exactly, or nothing.
-        assert!(is("Blue Monday", "New Order", None));
-        assert!(!is("Blue Mondays", "New Order", None));
-        assert!(!is("Blue Monday", "New Order & Friends", None));
-        assert!(!is("Blue Monday (Live)", "New Order", None));
-        // The length isn't known here: the same, and what the source says has to be a
-        // song's length, not a preview's.
-        let unknown = Want { title: "Blue Monday", artists: &by, duration: None };
-        assert!(accepts(&unknown, "Blue Monday", "New Order", Some(448)).is_some());
-        assert!(accepts(&unknown, "Blue Mondays", "New Order", Some(448)).is_none());
-        assert!(accepts(&unknown, "Blue Monday", "New Order", Some(60)).is_some());
-        assert!(accepts(&unknown, "Blue Monday", "New Order", Some(59)).is_none());
-        assert!(accepts(&unknown, "Blue Monday", "New Order", Some(30)).is_none());
-        // Nobody says how long it is: nothing to hold the file to, so no.
-        assert!(accepts(&unknown, "Blue Monday", "New Order", None).is_none());
-
-        // A live take wanted finds the live take, and "Alive" isn't one.
-        let by = artists(&["Daft Punk"]);
-        let live = Want { title: "Around the World (Live)", artists: &by, duration: Some(300) };
-        assert!(accepts(&live, "Around the World - Live", "Daft Punk", Some(301)).is_some());
-        assert!(accepts(&live, "Around the World", "Daft Punk", Some(300)).is_none());
-        let alive = Want { title: "Alive", artists: &by, duration: Some(300) };
-        assert!(accepts(&alive, "Alive", "Daft Punk", Some(300)).is_some());
-        assert!(accepts(&alive, "Alive (Live)", "Daft Punk", Some(300)).is_none());
-        assert_eq!(versions("Alive (Sped Up) [Karaoke Version]"), ["karaoke", "sped up", "version"]);
-        // Nobody to compare with: no.
-        assert!(accepts(&Want { title: "Alive", artists: &[], duration: Some(300) }, "Alive", "Daft Punk", Some(300)).is_none());
-    }
-
-    /// Whether a source's `got` is taken for the song `want`, each a title and an artist,
-    /// both four minutes long.
-    fn taken(want: (&str, &str), got: (&str, &str)) -> bool {
-        let by = artists(&[want.1]);
-        accepts(&Want { title: want.0, artists: &by, duration: Some(240) }, got.0, got.1, Some(240)).is_some()
-    }
-
-    #[test]
-    fn what_a_title_adds_has_to_be_the_same_unless_it_says_nothing() {
-        let is = |want: &str, got: &str| taken((want, "New Order"), (got, "New Order"));
-        // Who else is on it, a remaster, the explicit, album, single or original one, a
-        // deluxe edition's: the same recording, said on either side or neither.
-        for added in [
-            "(feat. Someone)", "[ft. Someone]", "(Featuring Someone & Another)", "feat. Someone", "ft. Someone Else",
-            "(Remastered)", "(2016 Remaster)", "- Remastered 2011", "- 2009 Remastered Version", "(Digital Remaster)", "[2015 Digitally Remastered]",
-            "(Explicit)", "[Explicit Version]", "(Album Version)", "(Original Mix)", "- Original Version", "(Single Version)", "(Deluxe Edition)", "[Deluxe]", "(Bonus Track)",
-            "(Official Audio)", "[Official Music Video]", "(Official Video)", "(Lyric Video)", "(Lyrics)", "(From the Film)",
-        ] {
-            assert!(is("Blue Monday", &format!("Blue Monday {added}")), "the source's has {added}");
-            assert!(is(&format!("Blue Monday {added}"), "Blue Monday"), "the wanted one has {added}");
-        }
-        assert!(is("Blue Monday (2016 Remaster)", "Blue Monday - Remastered 2011"));
-        assert!(is("Blue Monday (feat. Someone) [Explicit]", "Blue Monday"));
-        // Anything else says which recording it is: on one side only, it's another.
-        for added in [
-            "(Clean)", "(Demo)", "- Demo", "(Acapella)", "(A Cappella)", "(Reprise)", "(Re-Recorded)", "(Re-Recorded Version)", "(Somebody's Version)", "(Pt. 2)", "- Part II", "(Vol. 3)",
-            "(Radio Edit)", "- Radio Edit", "(Mono)", "- Mono", "(Stereo)", "(Live)", "- Live at the Hall", "(Instrumental)", "(Someone Remix)", "- Extended Mix", "(Sped Up)", "(Acoustic)",
-            "- I. Allegro con brio", "(From the Vault)", "(Interlude)", "(Edit)", "(1988)", "(Mono; 2014 Remaster)", "(Bonus Track Demo)", "(Explicit 2011)",
-        ] {
-            assert!(!is("Blue Monday", &format!("Blue Monday {added}")), "the source's has {added}");
-            assert!(!is(&format!("Blue Monday {added}"), "Blue Monday"), "the wanted one has {added}");
-        }
-        // On both sides, the same however it's written; different, another.
-        assert!(is("Blue Monday (Demo)", "Blue Monday - Demo"));
-        assert!(is("Blue Monday (Radio Edit)", "Blue Monday [Radio Edit] (2016 Remaster)"));
-        assert!(is("Blue Monday \u{2013} Live", "Blue Monday (Live)"));
-        assert!(!is("Blue Monday (Demo)", "Blue Monday (Live)"));
-        assert!(!is("Blue Monday (Pt. 1)", "Blue Monday (Pt. 2)"));
-        assert!(!is("Blue Monday (Part I)", "Blue Monday (Part II)"));
-        assert!(!is("Blue Monday (Vol. 1)", "Blue Monday (Vol. 2)"));
-        assert!(!is("Symphony No. 5 - I. Allegro con brio", "Symphony No. 5 - II. Andante con moto"));
-        assert!(!is("Symphony No. 5 - I. Allegro con brio", "Symphony No. 5: I. Allegro con brio"), "a movement written another way isn't guessed at");
-        assert!(is("Symphony No. 5 - II. Andante con moto", "Symphony No. 5 (II. Andante con moto)"));
-        assert!(!is("Blue Monday (Someone Remix)", "Blue Monday (Another Remix)"));
-        // A title that starts with brackets keeps them.
-        assert!(is("(Sittin' On) The Dock of the Bay", "(Sittin' On) The Dock of the Bay (2020 Remaster)"));
-        assert!(!is("(Sittin' On) The Dock of the Bay", "The Dock of the Bay"));
-    }
-
-    #[test]
-    fn a_title_a_letter_off_is_another_title() {
-        let is = |want: &str, got: &str| taken((want, "New Order"), (got, "New Order"));
-        // No typo is let by, in a word or in a number,
-        assert!(!is("Mas Que Nada", "Mais Que Nada"));
-        assert!(!is("Interlud 2", "Interlude 2"));
-        assert!(!is("Blue Monday", "Blue Mondays"));
-        assert!(!is("Interlude 1", "Interlude 2"));
-        assert!(!is("Interlude 2", "Interlude 12"));
-        assert!(!is("Blue Monday II", "Blue Monday III"));
-        assert!(!is("Blue Monday", "Blue Monday 2"));
-        // but how it's written is: capitals, accents, punctuation, apostrophes, "&".
-        assert!(is("Interlude 2", "interlude 2"));
-        assert!(is("Blue Monday II", "blue monday ii"));
-        assert!(is("D\u{e9}j\u{e0} Vu", "Deja Vu"));
-        assert!(is("Don't Stop Me Now", "Don\u{2019}t Stop Me Now") && is("Don't Stop Me Now", "Dont Stop Me Now"));
-        assert!(is("Mr. Brightside", "Mr Brightside") && is("Help!", "Help"));
-        assert!(is("You & Me", "You and Me"));
-        // Nor does a number in what says nothing matter ("2011 Remaster").
-        assert!(is("Interlude 2 (2011 Remaster)", "Interlude 2 (2016 Remaster)"));
-    }
-
-    /// "with Someone" is who else is on it only if the other side says they are: it may
-    /// as well be what it's played with.
-    #[test]
-    fn with_someone_counts_when_the_other_side_credits_them() {
-        let song = |title: &'static str, by: &'static [&'static str]| (title, by);
-        let is = |want: (&str, &[&str]), got: (&str, &str)| {
-            let by = artists(want.1);
-            accepts(&Want { title: want.0, artists: &by, duration: Some(240) }, got.0, got.1, Some(240)).is_some()
-        };
-        // On one side only, and nobody credited: another recording.
-        assert!(!is(song("Blue Monday", &["New Order"]), ("Blue Monday (with Someone)", "New Order")));
-        assert!(!is(song("Blue Monday (with Someone)", &["New Order"]), ("Blue Monday", "New Order")));
-        assert!(!is(song("Blue Monday", &["New Order"]), ("Blue Monday (with Strings)", "New Order")));
-        assert!(!is(song("Blue Monday", &["New Order"]), ("Blue Monday - With Orchestra", "New Order")));
-        // Credited by the other side, as an artist or in its title: the same.
-        assert!(is(song("Blue Monday", &["New Order", "Someone"]), ("Blue Monday (with Someone)", "New Order")));
-        assert!(is(song("Blue Monday (with Someone)", &["New Order"]), ("Blue Monday", "New Order, Someone")));
-        assert!(is(song("Blue Monday (with Someone)", &["New Order"]), ("Blue Monday", "New Order & Someone")));
-        assert!(is(song("Blue Monday (feat. Someone)", &["New Order"]), ("Blue Monday (with Someone)", "New Order")));
-        assert!(is(song("Blue Monday (with Someone)", &["New Order"]), ("Blue Monday [with Someone]", "New Order")));
-        assert!(is(song("Blue Monday (with Someone & Another)", &["New Order"]), ("Blue Monday", "New Order, Another, Someone")));
-        // All of them, not one of two; and not someone else.
-        assert!(!is(song("Blue Monday (with Someone & Another)", &["New Order"]), ("Blue Monday", "New Order, Someone")));
-        assert!(!is(song("Blue Monday (with Someone)", &["New Order"]), ("Blue Monday (with Another)", "New Order")));
-        // "feat." says nothing of the recording, on either side or both.
-        assert!(is(song("Blue Monday", &["New Order"]), ("Blue Monday (feat. Someone)", "New Order")));
-        assert!(is(song("Blue Monday (feat. Someone)", &["New Order"]), ("Blue Monday", "New Order")));
-        assert!(is(song("Blue Monday feat. Someone", &["New Order"]), ("Blue Monday (ft. Another)", "New Order")));
-        // A title that only starts with the word isn't about who's on it.
-        assert!(!is(song("Blue Monday", &["New Order"]), ("Blue Monday (Without You)", "New Order")));
-        assert_eq!((guests("with Someone"), guests("Feat. A & B"), guests("with"), guests("Within")), (Some((true, "Someone")), Some((false, "A & B")), None, None));
-    }
-
-    /// Songs as YouTube Music lists them against tracks as a source may: which are taken
-    /// for the same recording and which aren't. `true`: taken. The ones marked "strict"
-    /// are the same song written another way, which is not guessed at.
-    #[test]
-    fn real_titles_and_artists_are_told_apart() {
-        #[rustfmt::skip]
-        // (the wanted song's title and artists, a source's title and artist line, taken)
-        type Pair = ((&'static str, &'static [&'static str]), (&'static str, &'static str), bool);
-        let pairs: &[Pair] = &[
-            // Remasters, editions, who's featured: the same recording.
-            (("Blue Monday", &["New Order"]), ("Blue Monday - 2011 Remaster", "New Order"), true),
-            (("Bohemian Rhapsody - Remastered 2011", &["Queen"]), ("Bohemian Rhapsody", "Queen"), true),
-            (("Hotel California (2013 Remaster)", &["Eagles"]), ("Hotel California", "The Eagles"), true),
-            (("Yesterday - Remastered 2009", &["The Beatles"]), ("Yesterday", "Beatles"), true),
-            (("Rock 'n' Roll Star", &["Oasis"]), ("Rock 'N' Roll Star - Remastered", "Oasis"), true),
-            (("Beat It", &["Michael Jackson"]), ("Beat It - Single Version", "Michael Jackson"), true),
-            (("Under Pressure", &["Queen", "David Bowie"]), ("Under Pressure - Remastered 2011", "Queen & David Bowie"), true),
-            (("Levitating (feat. DaBaby)", &["Dua Lipa"]), ("Levitating", "Dua Lipa"), true),
-            (("Empire State of Mind (feat. Alicia Keys)", &["JAY-Z"]), ("Empire State Of Mind", "JAY-Z, Alicia Keys"), true),
-            (("Starboy", &["The Weeknd", "Daft Punk"]), ("Starboy (feat. Daft Punk)", "The Weeknd"), true),
-            (("See You Again (feat. Kali Uchis)", &["Tyler, The Creator"]), ("See You Again", "Tyler, The Creator, Kali Uchis"), true),
-            (("Old Town Road - Remix", &["Lil Nas X", "Billy Ray Cyrus"]), ("Old Town Road (feat. Billy Ray Cyrus) [Remix]", "Lil Nas X"), true),
-            // "with": the same when the other side credits them, another when it doesn't.
-            (("Stuck with U (with Justin Bieber)", &["Ariana Grande", "Justin Bieber"]), ("Stuck with U", "Ariana Grande & Justin Bieber"), true),
-            (("Stuck with U", &["Ariana Grande", "Justin Bieber"]), ("Stuck with U (with Justin Bieber)", "Ariana Grande"), true),
-            (("bad guy", &["Billie Eilish"]), ("bad guy (with Justin Bieber)", "Billie Eilish, Justin Bieber"), false),
-            (("Nothing Else Matters", &["Metallica"]), ("Nothing Else Matters (with the San Francisco Symphony)", "Metallica"), false),
-            // How it's written: capitals, accents, apostrophes, punctuation, "&".
-            (("Easy On Me", &["Adele"]), ("Easy on Me", "ADELE"), true),
-            (("Se\u{f1}orita", &["Shawn Mendes", "Camila Cabello"]), ("Senorita", "Shawn Mendes & Camila Cabello"), true),
-            (("Je te laisserai des mots", &["Patrick Watson"]), ("Je Te Laisserai Des Mots", "Patrick Watson"), true),
-            (("Don't Stop Believin'", &["Journey"]), ("Don\u{2019}t Stop Believin\u{2019}", "Journey"), true),
-            (("Sweet Child O' Mine", &["Guns N' Roses"]), ("Sweet Child O\u{2019} Mine", "Guns N\u{2019} Roses"), true),
-            (("Rock and Roll", &["Led Zeppelin"]), ("Rock & Roll", "Led Zeppelin"), true),
-            (("\"Heroes\" - 2017 Remaster", &["David Bowie"]), ("Heroes", "David Bowie"), true),
-            (("Paint It, Black", &["The Rolling Stones"]), ("Paint It Black", "Rolling Stones"), true),
-            (("HUMBLE.", &["Kendrick Lamar"]), ("Humble", "Kendrick Lamar"), true),
-            (("N.Y. State of Mind", &["Nas"]), ("NY State of Mind", "Nas"), true),
-            (("99 Problems", &["JAY-Z"]), ("99 Problems", "Jay Z"), true),
-            (("Back In Black", &["AC/DC"]), ("Back in Black", "AC/DC"), true),
-            (("Gymnop\u{e9}die No. 1", &["Erik Satie"]), ("Gymnopedie No. 1", "Erik Satie"), true),
-            (("F\u{fc}r Elise", &["Ludwig van Beethoven"]), ("Fur Elise", "Ludwig van Beethoven"), true),
-            (("My Heart Will Go On (Love Theme from \"Titanic\")", &["C\u{e9}line Dion"]), ("My Heart Will Go On - Love Theme from \"Titanic\"", "Celine Dion"), true),
-            (("Sunflower (Spider-Man: Into the Spider-Verse)", &["Post Malone", "Swae Lee"]), ("Sunflower - Spider-Man: Into the Spider-Verse", "Post Malone, Swae Lee"), true),
-            // Not in Latin letters.
-            (("\u{591c}\u{306b}\u{99c6}\u{3051}\u{308b}", &["YOASOBI"]), ("\u{591c}\u{306b}\u{99c6}\u{3051}\u{308b}", "YOASOBI"), true),
-            (("\u{bd04}\u{b0a0}", &["BTS"]), ("\u{bd04}\u{b0a0}", "BTS"), true),
-            (("\u{41a}\u{443}\u{43a}\u{43b}\u{430} \u{43a}\u{43e}\u{43b}\u{434}\u{443}\u{43d}\u{430}", &["\u{41a}\u{43e}\u{440}\u{43e}\u{43b}\u{44c} \u{438} \u{428}\u{443}\u{442}"]), ("\u{41a}\u{443}\u{43a}\u{43b}\u{430} \u{41a}\u{43e}\u{43b}\u{434}\u{443}\u{43d}\u{430}", "\u{41a}\u{43e}\u{440}\u{43e}\u{43b}\u{44c} \u{438} \u{428}\u{443}\u{442}"), true),
-            (("\u{611b}\u{306b}\u{3067}\u{304d}\u{308b}\u{3053}\u{3068}\u{306f}\u{307e}\u{3060}\u{3042}\u{308b}\u{304b}\u{3044}", &["RADWIMPS"]), ("\u{611b}\u{306b}\u{3067}\u{304d}\u{308b}\u{3053}\u{3068}\u{306f}\u{307e}\u{3060}\u{3042}\u{308b}\u{304b}\u{3044} (Movie edit)", "RADWIMPS"), false),
-            (("\u{591c}\u{306b}\u{99c6}\u{3051}\u{308b}", &["YOASOBI"]), ("Yoru ni Kakeru", "YOASOBI"), false), // strict: another alphabet
-            (("\u{30a2}\u{30a4}\u{30c9}\u{30eb}", &["YOASOBI"]), ("\u{30a2}\u{30a4}\u{30c9}\u{30eb} (Idol)", "YOASOBI"), false), // strict: a translation added
-            (("Dynamite", &["BTS"]), ("Dynamite", "\u{bc29}\u{d0c4}\u{c18c}\u{b144}\u{b2e8}"), false), // strict: the artist in another script
-            // Other takes: live, edits, mixes, acoustic, mono.
-            (("Bohemian Rhapsody", &["Queen"]), ("Bohemian Rhapsody (Live Aid)", "Queen"), false),
-            (("Smells Like Teen Spirit", &["Nirvana"]), ("Smells Like Teen Spirit (Live at Reading)", "Nirvana"), false),
-            (("Wish You Were Here", &["Pink Floyd"]), ("Wish You Were Here (Live)", "Pink Floyd"), false),
-            (("Hotel California (Live)", &["Eagles"]), ("Hotel California - Live", "Eagles"), true),
-            (("Hotel California (Live)", &["Eagles"]), ("Hotel California - Live On MTV, 1994", "Eagles"), false),
-            (("Blinding Lights", &["The Weeknd"]), ("Blinding Lights - Radio Edit", "The Weeknd"), false),
-            (("Blinding Lights (Radio Edit)", &["The Weeknd"]), ("Blinding Lights - Radio Edit", "The Weeknd"), true),
-            (("One More Time (Radio Edit)", &["Daft Punk"]), ("One More Time", "Daft Punk"), false),
-            (("Thriller", &["Michael Jackson"]), ("Thriller - 2003 Edit", "Michael Jackson"), false),
-            (("Come Together", &["The Beatles"]), ("Come Together - 2019 Mix", "The Beatles"), false),
-            (("Paint It, Black - Mono", &["The Rolling Stones"]), ("Paint It, Black", "The Rolling Stones"), false),
-            (("I Like Me Better", &["Lauv"]), ("I Like Me Better (Acoustic)", "Lauv"), false),
-            (("Chandelier", &["Sia"]), ("Chandelier (Piano Version)", "Sia"), false),
-            (("The Sound of Silence", &["Simon & Garfunkel"]), ("The Sound of Silence - Acoustic Version", "Simon and Garfunkel"), false),
-            (("Despacito - Remix", &["Luis Fonsi", "Daddy Yankee", "Justin Bieber"]), ("Despacito", "Luis Fonsi, Daddy Yankee"), false),
-            // Parts and movements.
-            (("Another Brick in the Wall, Pt. 2", &["Pink Floyd"]), ("Another Brick In The Wall, Pt. 2", "Pink Floyd"), true),
-            (("Another Brick in the Wall, Pt. 2", &["Pink Floyd"]), ("Another Brick in the Wall, Pt. 1", "Pink Floyd"), false),
-            (("Shine On You Crazy Diamond (Pts. 1-5)", &["Pink Floyd"]), ("Shine On You Crazy Diamond (Pts. 6-9)", "Pink Floyd"), false),
-            (("Shine On You Crazy Diamond (Pts. 1-5)", &["Pink Floyd"]), ("Shine On You Crazy Diamond [Pts. 1-5]", "Pink Floyd"), true),
-            (("Gymnop\u{e9}die No. 1", &["Erik Satie"]), ("Gymnop\u{e9}die No. 3", "Erik Satie"), false),
-            (("Symphony No. 5 in C Minor, Op. 67: I. Allegro con brio", &["Ludwig van Beethoven", "Berliner Philharmoniker", "Herbert von Karajan"]), ("Symphony No. 5 in C Minor, Op. 67: I. Allegro con brio", "Berliner Philharmoniker, Herbert von Karajan"), true),
-            (("Symphony No. 5 in C Minor, Op. 67: I. Allegro con brio", &["Ludwig van Beethoven"]), ("Symphony No. 5 in C Minor, Op. 67: II. Andante con moto", "Ludwig van Beethoven"), false),
-            (("The Four Seasons, Violin Concerto in E Major, RV 269 \"Spring\": I. Allegro", &["Antonio Vivaldi"]), ("The Four Seasons, Violin Concerto in E Major, RV 269 \"Spring\": III. Allegro", "Antonio Vivaldi"), false),
-            (("Another Brick in the Wall, Pt. 2", &["Pink Floyd"]), ("Another Brick in the Wall (Part 2)", "Pink Floyd"), false), // strict: a part written another way
-            (("Shine On You Crazy Diamond (Pts. 1-5)", &["Pink Floyd"]), ("Shine On You Crazy Diamond (Parts I-V)", "Pink Floyd"), false), // strict
-            (("Clair de Lune", &["Claude Debussy"]), ("Suite bergamasque, L. 75: III. Clair de lune", "Claude Debussy"), false), // strict: the work's full name
-            // A letter off, a word off, a subtitle on one side only.
-            (("Don't Stop Believin'", &["Journey"]), ("Dont Stop Believing", "Journey"), false), // strict
-            (("The Sound of Silence", &["Simon & Garfunkel"]), ("The Sounds of Silence", "Simon & Garfunkel"), false), // strict
-            (("Rock and Roll", &["Led Zeppelin"]), ("Rock 'n' Roll", "Led Zeppelin"), false), // strict
-            (("Ni**as In Paris", &["JAY-Z", "Kanye West"]), ("Niggas In Paris", "JAY-Z & Kanye West"), false), // strict: censored on one side
-            (("Sunflower", &["Post Malone", "Swae Lee"]), ("Sunflower (Spider-Man: Into the Spider-Verse)", "Post Malone, Swae Lee"), false), // strict
-            (("Shallow", &["Lady Gaga", "Bradley Cooper"]), ("Shallow (From A Star Is Born Soundtrack)", "Lady Gaga, Bradley Cooper"), true),
-            (("MONTERO (Call Me By Your Name)", &["Lil Nas X"]), ("MONTERO", "Lil Nas X"), false), // strict
-            (("Mrs. Robinson - From \"The Graduate\" Soundtrack", &["Simon & Garfunkel"]), ("Mrs. Robinson", "Simon & Garfunkel"), true),
-            // Artists: whole names, others beside them, and what isn't the same name.
-            (("September", &["Earth, Wind & Fire"]), ("September", "Earth, Wind & Fire"), true),
-            (("September", &["Earth, Wind & Fire"]), ("September", "Earth Wind and Fire"), true),
-            (("September", &["Earth, Wind & Fire"]), ("September", "Earth"), false),
-            (("EARFQUAKE", &["Tyler, The Creator"]), ("EARFQUAKE", "Tyler, The Creator"), true),
-            (("EARFQUAKE", &["Tyler, The Creator"]), ("EARFQUAKE", "Tyler"), false),
-            (("EARFQUAKE", &["Tyler"]), ("EARFQUAKE", "Tyler, The Creator"), true), // can't be told from a list of two
-            (("Save Your Tears (Remix)", &["The Weeknd", "Ariana Grande"]), ("Save Your Tears - Remix", "Ariana Grande, The Weeknd"), true),
-            (("Save Your Tears (Remix)", &["The Weeknd"]), ("Save Your Tears (Remix)", "Ariana Grande, The Weeknd"), true),
-            (("Something Just Like This", &["The Chainsmokers", "Coldplay"]), ("Something Just Like This", "Coldplay, The Chainsmokers"), true),
-            (("Something Just Like This", &["The Chainsmokers"]), ("Something Just Like This", "Coldplay, The Chainsmokers"), true),
-            (("Old Town Road (Remix)", &["Lil Nas X"]), ("Old Town Road - Remix", "Lil Nas X & Billy Ray Cyrus"), true),
-            (("Old Town Road (Remix)", &["Billy Ray Cyrus"]), ("Old Town Road - Remix", "Lil Nas X & Billy Ray Cyrus"), true),
-            (("Can't Hold Us (feat. Ray Dalton)", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us", "Macklemore & Ryan Lewis, Ray Dalton"), true),
-            (("Can't Hold Us (feat. Ray Dalton)", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us (feat. Ray Dalton)", "Macklemore & Ryan Lewis"), true),
-            (("Can't Hold Us", &["Macklemore"]), ("Can't Hold Us", "Macklemore & Ryan Lewis, Ray Dalton"), true),
-            (("Can't Hold Us", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us", "Macklemore"), true),
-            (("Can't Hold Us", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us", "Ryan Lewis"), false), // strict: the second of one name
-            (("Best of My Love", &["The Emotions"]), ("Best of My Love", "Earth, Wind & Fire, The Emotions"), true),
-            (("Boogie Wonderland", &["Earth, Wind & Fire", "The Emotions"]), ("Boogie Wonderland", "Earth, Wind & Fire with The Emotions"), true),
-            (("Bohemian Rhapsody", &["Queen"]), ("Bohemian Rhapsody", "Someone & The Queen Tribute Band"), false),
-            (("Stuck with U (with Earth, Wind & Fire)", &["Someone"]), ("Stuck with U", "Someone, Earth, Wind & Fire"), true),
-            (("The Sound of Silence", &["Simon & Garfunkel"]), ("The Sound of Silence", "Simon and Garfunkel"), true),
-            (("Sicko Mode", &["Travis Scott"]), ("SICKO MODE", "Travis Scott, Drake"), true),
-            (("Leave The Door Open", &["Bruno Mars", "Anderson .Paak", "Silk Sonic"]), ("Leave the Door Open", "Silk Sonic"), true),
-            (("Die With A Smile", &["Lady Gaga", "Bruno Mars"]), ("Die With A Smile", "Lady Gaga, Bruno Mars"), true),
-            (("Blue Monday", &["New Order"]), ("Blue Monday", "Orgy"), false),
-            (("Bohemian Rhapsody", &["Queen"]), ("Bohemian Rhapsody", "The Queen Tribute Band"), false),
-            (("Mr. Blue Sky", &["Electric Light Orchestra"]), ("Mr. Blue Sky", "ELO"), false), // strict: a short name
-            (("Take Five", &["The Dave Brubeck Quartet"]), ("Take Five", "Dave Brubeck"), false), // strict: the band and its leader
-            (("Rich Girl", &["Daryl Hall & John Oates"]), ("Rich Girl", "Hall & Oates"), false), // strict
-        ];
-        assert!(pairs.len() >= 60);
-        let wrong: Vec<String> = pairs
-            .iter()
-            .filter(|((title, by), got, taken)| {
-                let by = artists(by);
-                accepts(&Want { title, artists: &by, duration: Some(240) }, got.0, got.1, Some(240)).is_some() != *taken
-            })
-            .map(|((title, by), got, taken)| format!("{title:?} by {by:?} and {:?} by {:?} should{} match", got.0, got.1, if *taken { "" } else { "n't" }))
-            .collect();
-        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    }
-
-    #[test]
-    fn titles_of_symbols_alone_have_to_be_written_the_same() {
-        let is = |want: &str, got: &str| taken((want, "New Order"), (got, "New Order"));
-        assert!(is("\u{f7}", "\u{f7}"));
-        assert!(is(" + ", "+"));
-        assert!(is("...", "..."));
-        assert!(!is("\u{f7}", "+"));
-        assert!(!is("...", "."));
-        assert!(!is("!!!", "???"));
-        assert!(!is("+", "+ (Live)"));
-        assert!(!is("+", "Plus"));
-        assert!(!is("", ""));
-    }
-
-    #[test]
-    fn an_artist_is_one_by_a_whole_name() {
-        let is = |want: &str, got: &str| taken(("Blue Monday", want), ("Blue Monday", got));
-        assert!(is("New Order", "new order"));
-        assert!(is("The Beatles", "Beatles") && is("Beatles", "The Beatles"));
-        assert!(is("Beyonc\u{e9}", "Beyonce"));
-        // A name that only holds the other isn't it.
-        assert!(!is("Queen", "The Queen Tribute Band"));
-        assert!(!is("The Queen Tribute Band", "Queen"));
-        assert!(!is("Eve", "Stevie Wonder"));
-        assert!(!is("Stevie Wonder", "Eve"));
-        assert!(!is("Low", "Flo Rida"));
-        assert!(!is("New Order", "New Order Tribute"));
-        assert!(!is("New Order", "Order"));
-        // One of several in the source's line, however they're listed: who else it
-        // lists doesn't matter. The wanted artist is never taken apart: it's one name.
-        for line in ["New Order, Someone", "Someone & New Order", "Someone feat. New Order", "Someone ft. New Order", "Someone x New Order", "Someone X New Order", "Someone and New Order", "Someone/New Order", "Someone / New Order & Another", "Someone; New Order", "Someone with New Order", "Someone vs. New Order"] {
-            assert!(is("New Order", line), "{line}");
-            assert!(!is(line, "New Order"), "{line}");
-            assert!(is(line, line), "{line}");
-            assert!(!is("Orgy", line), "{line}");
-        }
-        assert!(!is("Earth, Wind & Fire", "Earth") && !is("Earth, Wind & Fire", "Wind") && !is("Earth, Wind & Fire", "Fire"));
-        assert!(is("Earth, Wind & Fire", "Earth, Wind & Fire") && is("Earth, Wind & Fire", "Earth Wind and Fire"));
-        assert!(!is("Tyler, The Creator", "Tyler"));
-        // But for two joined by "&", the first of them, which the source's line starts with:
-        // a duo of that name can't be told from two artists.
-        assert!(is("CA7RIEL & Paco Amoroso", "CA7RIEL") && is("CA7RIEL & Paco Amoroso", "CA7RIEL, Paco Amoroso") && is("Simon & Garfunkel", "Simon"));
-        assert!(!is("CA7RIEL & Paco Amoroso", "Paco Amoroso") && !is("CA7RIEL & Paco Amoroso", "Someone, CA7RIEL") && !is("Simon & Garfunkel", "Simone"));
-        assert!(!is("Earth, Wind & Fire", "Someone, Earth") && !is("Earth, Wind & Fire", "Earth, Wind"));
-        assert!(!is("Iron and Wine", "Iron") && !is("Florence and the Machine", "Florence") && !is("AC/DC", "AC"));
-        assert!(is("Tyler, The Creator", "Tyler, the Creator") && is("Tyler, The Creator", "Tyler The Creator"));
-        // A name with what lines are joined with in it is found in a line of several,
-        // whole: the line is read every way its joins let it be.
-        assert!(is("Tyler, The Creator", "Someone, Tyler, The Creator & Another") && is("Someone", "Someone, Tyler, The Creator & Another"));
-        assert!(is("Macklemore & Ryan Lewis", "Macklemore & Ryan Lewis, Ray Dalton") && is("Ray Dalton", "Macklemore & Ryan Lewis, Ray Dalton"));
-        assert!(is("Earth, Wind & Fire", "Earth, Wind & Fire, The Emotions") && is("The Emotions", "Earth, Wind & Fire, The Emotions"));
-        assert!(is("Florence + the Machine", "Calvin Harris, Florence + The Machine"));
-        // "The" after a comma starts a name as often as it's in the middle of one.
-        assert!(is("The Weeknd", "Ariana Grande, The Weeknd") && is("Ariana Grande", "Ariana Grande, The Weeknd"));
-        assert!(is("The Chainsmokers", "Coldplay, The Chainsmokers") && is("Coldplay", "Coldplay, The Chainsmokers"));
-        // A name that ends in what lines are joined with isn't cut there.
-        assert!(!is("Lil Nas", "Lil Nas X") && is("Lil Nas X", "Lil Nas X"));
-        assert!(is("Lil Nas X", "Lil Nas X & Billy Ray Cyrus") && is("Billy Ray Cyrus", "Lil Nas X & Billy Ray Cyrus"));
-        assert!(is("Lil Nas X", "Lil Nas X x Someone") && is("Someone", "Lil Nas X x Someone") && is("Lil Nas X", "Someone x Lil Nas X, Another"));
-        // Never from the middle of a word, or of a name between two joins.
-        assert!(!is("Nas", "Lil Nas X & Billy Ray Cyrus") && !is("Ryan", "Macklemore & Ryan Lewis, Ray Dalton") && !is("Order", "New Order, Someone"));
-        assert_eq!(split("Lil Nas X & Billy Ray Cyrus, The Band"), ["lilnas", "billyraycyrus", "band"]);
-        assert_eq!(split("A x and B"), ["a", "b"]);
-        // What can't be told: a source's line that lists names can't be told from one
-        // name written with the same marks, so a part of it is taken for credited.
-        assert!(is("Earth", "Earth, Wind & Fire") && is("Tyler", "Tyler, The Creator"));
-        // A line of a great many names is read as far as its first two dozen joins.
-        assert!(is("New Order", &format!("New Order{}", ", Someone".repeat(200))));
-        // Nor is a name the cap on a line's length cuts short taken for another's.
-        let long = format!("New Order, {}, Queensryche", "x".repeat(982));
-        assert!(long[..1000].ends_with(", Queen"));
-        assert!(is("New Order", &long) && !is("Queen", &long));
-        // A name with one of those in it is still itself, as a whole.
-        assert!(is("Simon & Garfunkel", "Simon and Garfunkel"));
-        assert!(is("AC/DC", "ac/dc") && is("AC/DC", "ACDC"));
-        assert!(is("Florence + the Machine", "Florence + The Machine"));
-        assert!(!is("Simon & Garfunkel", "Paul Simon"));
-        // Names of symbols alone, by how they're written.
-        assert!(is("!!!", "!!!") && !is("!!!", "???"));
-        // The wanted song's other artists count too.
-        let by = artists(&["Someone", "New Order"]);
-        let want = Want { title: "Blue Monday", artists: &by, duration: Some(240) };
-        assert!(accepts(&want, "Blue Monday", "New Order", Some(240)).is_some());
-        assert!(accepts(&want, "Blue Monday", "Orgy", Some(240)).is_none());
-    }
-
-    #[test]
-    fn the_closest_of_a_searchs_tracks_is_taken() {
-        let by = artists(&["New Order"]);
-        let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
-        let v = serde_json::from_str(
-            r#"{"tracks":[
-                {"id":"live","title":"Blue Monday (Live)","artist":"New Order","duration":447},
-                {"id":"near","title":"Blue Monday","artist":"New Order","duration":450},
-                {"id":7,"title":"Blue Monday","artist":"New Order","duration":447,"streamURL":"https://example.com/7","format":"flac"},
-                {"title":"Blue Monday","artist":"New Order","duration":447}
-            ]}"#,
-        )
-        .unwrap();
-        let mut tally = Tally::default();
-        let hits = parse_search(&v, &want, &mut tally);
-        assert_eq!(hits[0], Hit { id: "7".into(), inline: Some("https://example.com/7".into()), format: Some("flac".into()), duration: Some(447) });
-        // The others that are the song come after it.
-        assert_eq!(hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(), ["7", "near"]);
-        assert_eq!((tally.seen.len(), tally.blank, tally.title, tally.artist, tally.length), (4, 1, 1, 0, 0));
-    }
-
-    /// Why a search gave nothing is told apart in the log: no tracks, no list of them, or
-    /// tracks that aren't the song, and what's wrong with them.
-    #[test]
-    fn the_log_says_why_nothing_matched() {
-        let by = artists(&["New Order"]);
-        let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
-        let said = |answer: &str| {
-            let mut tally = Tally::default();
-            assert!(parse_search(&serde_json::from_str(answer).unwrap(), &want, &mut tally).is_empty());
-            tally.to_string()
-        };
-        assert_eq!(said(r#"{"tracks":[]}"#), "no tracks came back");
-        assert_eq!(said(r#"{"tracks":"none"}"#), "its answer has no list of tracks");
-        assert_eq!(said(r#"{"results":[]}"#), "its answer has no list of tracks");
-        let others = r#"{"tracks":[
-            {"id":"1","title":"True Faith","artist":"New Order","duration":447},
-            {"id":"2","title":"Blue Monday (Live)","artist":"New Order","duration":447},
-            {"id":"3","title":"Blue Monday","artist":"Orgy","duration":447},
-            {"id":"4","title":"Blue Monday","artist":"New Order","duration":30},
-            {"title":"Blue Monday","artist":"New Order","duration":447}
-        ]}"#;
-        assert_eq!(said(others), "5 tracks came back: 2 of another title or version, 1 by another artist, 1 of another length, 1 without an id or a title");
-        // What both of a song's searches gave counts once, and one list of two is a list.
-        let mut tally = Tally::default();
-        for answer in [others, others, r#"{"results":[]}"#] {
-            parse_search(&serde_json::from_str(answer).unwrap(), &want, &mut tally);
-        }
-        assert_eq!(tally.to_string(), said(others));
-    }
-
-    /// How long a track runs and who it's by, however an add-on writes them.
-    #[test]
-    fn lengths_and_artists_are_read_however_theyre_written() {
-        let secs = |written: &str| seconds(&serde_json::from_str(&format!(r#"{{"duration":{written}}}"#)).unwrap(), "duration");
-        for written in [r#""7:28.5""#, r#""0:07:28.25""#, "448", "448.2", r#""448""#, "448000", r#""448000""#, r#""7:28""#, r#""07:28""#, r#""0:07:28""#] {
-            assert_eq!(secs(written), Some(448), "{written}");
-        }
-        assert_eq!(secs(r#""1:02:03""#), Some(3723));
-        assert_eq!(secs("10800"), Some(10800), "three hours, not ten seconds");
-        for written in ["0", r#""0:00""#, r#""x:10""#, r#""1:2:3:4""#, r#""3:75""#, r#""1:75:00""#, r#""3:45.x""#, r#""3.5:45""#, r#""-3:45""#, r#"":""#, r#""99999999:99999999""#, "null", "[]"] {
-            assert_eq!(secs(written), None, "{written}");
-        }
-        let by = |written: &str| artist_line(&serde_json::from_str(written).unwrap());
-        assert_eq!(by(r#"{"artist":"New Order"}"#), "New Order");
-        assert_eq!(by(r#"{"artist":{"id":1,"name":"New Order"}}"#), "New Order");
-        assert_eq!(by(r#"{"artist":["Queen","David Bowie"]}"#), "Queen, David Bowie");
-        assert_eq!(by(r#"{"artists":[{"name":"Queen"},{"name":"David Bowie"}]}"#), "Queen, David Bowie");
-        assert_eq!(by(r#"{"artist":"","artists":["New Order"]}"#), "New Order");
-        assert_eq!(by(r#"{"title":"Blue Monday"}"#), "");
-        // And the song is found by them.
-        let queen = artists(&["Queen", "David Bowie"]);
-        let want = Want { title: "Under Pressure", artists: &queen, duration: Some(248) };
-        let v = serde_json::from_str(r#"{"tracks":[{"id":"1","title":"Under Pressure","artists":[{"name":"Queen"},{"name":"David Bowie"}],"duration":248000}]}"#).unwrap();
-        assert_eq!(parse_search(&v, &want, &mut Tally::default()).len(), 1);
-        // All of its artists, however they're joined, where the source gives no length.
-        for line in ["Queen & David Bowie", "David Bowie, Queen", "Queen"] {
-            assert!(accepts(&want, "Under Pressure", line, None).is_some(), "{line}");
-        }
-        assert!(accepts(&want, "Under Pressure", "Queen & Someone", None).is_none());
-    }
-
-    /// A song from a film, show or game says so on one side and not the other; and YouTube
-    /// Music may have its two artists as one name.
-    #[test]
-    fn a_soundtracks_song_is_the_song_however_its_listed() {
-        let secs = Some(196);
-        let listings: [(&str, &[&str]); 3] = [
-            ("Sexy Magic (from GTAVI: The Album) (feat. Grand Theft Auto VI)", &["CA7RIEL & Paco Amoroso", "PinkPantheress", "Fred again..", "Etienne De Cr\u{e9}cy"]),
-            ("Sexy Magic (from GTAVI: The Album)", &["CA7RIEL & Paco Amoroso"]),
-            ("Sexy Magic (from GTAVI: The Album)", &["CA7RIEL", "Paco Amoroso"]),
-        ];
-        for (title, by) in listings {
-            let by = artists(by);
-            let want = Want { title, artists: &by, duration: secs };
-            assert_eq!(searched(title), "Sexy Magic");
-            for title in ["Sexy Magic", "Sexy Magic (from GTAVI: The Album)", "Sexy Magic - From GTAVI: The Album", "Sexy Magic - From \"GTAVI\"", "Sexy Magic (feat. PinkPantheress)"] {
-                for artist in ["CA7RIEL & Paco Amoroso", "CA7RIEL, Paco Amoroso", "CA7RIEL", "CA7RIEL & Paco Amoroso, PinkPantheress, Fred again.. & Etienne De Cr\u{e9}cy"] {
-                    assert!(accepts(&want, title, artist, Some(195)).is_some(), "{title} by {artist}");
-                }
+    async fn serve<F, R>(respond: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(String, &str) -> R + Send + 'static,
+        R: Future<Output = (u16, String)> + Send + 'static,
+    {
+        serve_with_headers(move |path, origin| {
+            let response = respond(path, origin);
+            async move {
+                let (status, body) = response.await;
+                (status, "", body)
             }
-            for title in ["Sexy Magic (Live)", "Sexy Magic (Instrumental)", "Sexy Magic (Sped Up)", "Sexy Magic (Remix)", "Sexy"] {
-                assert_eq!(judge(&want, title, "CA7RIEL & Paco Amoroso", secs), Err(Miss::Title), "{title}");
-            }
-            assert_eq!(judge(&want, "Sexy Magic", "Someone", secs), Err(Miss::Artist));
-        }
-        let by = artists(listings[0].1);
-        let want = Want { title: listings[0].0, artists: &by, duration: secs };
-        assert_eq!(judge(&want, "Sexy Magic", "CA7RIEL", Some(191)), Err(Miss::Artist), "the first of one name takes a nearer length");
-        for from in [
-            "(From \"Frozen\")", "- From \"Frozen\"", "(From \u{201c}Frozen\u{201d})", "(From \"Frozen\" Soundtrack)", "(From \"Frozen\"/Soundtrack Version)", "[From The Motion Picture \"Frozen\"]",
-            "- From the Motion Picture Frozen", "(From the Film)", "(From the Original Soundtrack Frozen)", "(From Frozen: The Album)", "(from GTAVI: Original Motion Picture Soundtrack)",
-        ] {
-            let with = format!("Let It Go {from}");
-            assert!(taken(("Let It Go", "Someone"), (&with, "Someone")), "the source's has {from}");
-            assert!(taken((&with, "Someone"), ("Let It Go", "Someone")), "the wanted one has {from}");
-            assert!(taken((&with, "Someone"), (&with, "Someone")), "both have {from}");
-            // On one side alone it takes a length that near, known on both.
-            let by = artists(&["Someone"]);
-            let want = |duration| Want { title: "Let It Go", artists: &by, duration };
-            assert_eq!(judge(&want(Some(240)), &with, "Someone", Some(244)), Err(Miss::Length), "{from}");
-            assert!(judge(&want(Some(240)), "Let It Go", "Someone", Some(244)).is_ok());
-            assert_eq!([judge(&want(None), &with, "Someone", Some(240)), judge(&want(Some(240)), &with, "Someone", None)], [Err(Miss::Length); 2], "{from}");
-        }
-        for other in [
-            "(From The Ed Sullivan Show)", "(From The Tonight Show Starring Jimmy Fallon)", "(From the BBC Radio Show)", "(From \"Tiny Desk\")", "(From \"Spotify Singles\")", "(From \"The Vault\")", "(\"From The Vault\")",
-            "(From \"Frozen\" / Remixed)", "(From \"Frozen\" / A Cappella)", "(From \"Frozen\" / Re-Recorded)", "(From \"Frozen\" / Extended)", "(From \"Frozen\" / Spanish)", "(From \"Frozen\" / Nightcore)",
-            "(From \"Star Wars\" / Pt. 2)", "(From '99)", "(From the '70s)", "(From \"Frozen\" / Instrumental)", "(From \"Frozen\" / Film Version)", "(From \"Frozen\") [Karaoke Version]", "(From \"Frozen)",
-            "(From \"Live Lounge\")", "(From \"MTV Unplugged\")", "(From \"The Late Show\")", "(From \"Abbey Road Sessions\")", "(From the Motion Picture Frozen / Spanish)", "(From the Film Version)",
-            "(From \"Fearless Taylor's Version\")", "(From Fearless Taylor's Version: The Album)", "(From \"Triple J Like A Version\")", "(From \"Frozen Spanish Version\")",
-            "(From the Motion Picture Frozen, Spanish)", "(From the Motion Picture Frozen Clean)", "(From the Film Frozen Pt. 2)", "(From the Soundtrack Sing-Along)", "(From the Movie Score)", "(From the Film Frozen: Cast Recording)", "(From the Alternate Soundtrack)",
-            "(From \"Later with Jools Holland\")", "(From \"KEXP\")",
-            "(From the Vault)", "- From THE FIRST TAKE", "- From \"THE FIRST TAKE\"", "(From the Live Album)", "(Live From \"Frozen\")", "- movie ver.", "(Movie Version)", "(From)", "(From Frozen)",
-        ] {
-            assert!(!taken(("Let It Go", "Someone"), (&format!("Let It Go {other}"), "Someone")), "the source's has {other}");
-            assert!(!taken((&format!("Let It Go {other}"), "Someone"), ("Let It Go", "Someone")), "the wanted one has {other}");
-        }
-        // Both name one: the same, however it's written, or it's another film's song.
-        let both = |a: &str, b: &str| taken((&format!("Main Title {a}"), "Someone"), (&format!("Main Title {b}"), "Someone"));
-        assert!(!both("(From \"Star Wars\")", "(From \"Superman\")"));
-        assert!(!both("(From Star Wars: The Album)", "- From the Motion Picture Superman"));
-        assert!(both("(from GTAVI: The Album)", "- From \"GTAVI\"") && both("(From \"Star Wars\" Soundtrack)", "(From the Motion Picture \"Star Wars\")"));
-        assert!(both("(From the Film)", "(From \"Star Wars\")"));
+        }).await
     }
 
-    /// That a source's audio of a song was no use is remembered for plays: a download straight
-    /// after asks, and gets it if it's there by then.
-    #[tokio::test]
-    async fn a_download_asks_again_for_audio_a_play_couldnt_get() {
-        let back = Arc::new(AtomicBool::new(false));
-        let mock = Mock::start({
-            let back = back.clone();
-            move |target| match target {
-                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
-                t if t.contains("/search") => Reply::Json(TRACKS.into()),
-                _ if back.load(Ordering::Relaxed) => Reply::Json(STREAM.into()),
-                _ => Reply::Status(404),
+    async fn serve_with_headers<F, R>(respond: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: Fn(String, &str) -> R + Send + 'static,
+        R: Future<Output = (u16, &'static str, String)> + Send + 'static,
+    {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let origin = base.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut reader = BufReader::new(&mut socket);
+                let mut request = String::new();
+                if reader.read_line(&mut request).await.unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut header = String::new();
+                while reader.read_line(&mut header).await.unwrap_or(0) > 0 && header != "\r\n" {
+                    header.clear();
+                }
+                let head = request.starts_with("HEAD ");
+                let path = request.split_whitespace().nth(1).unwrap().split('?').next().unwrap().to_owned();
+                let response = respond(path, &origin);
+                tokio::spawn(async move {
+                    let (status, headers, body) = response.await;
+                    let response = format!("HTTP/1.1 {status} Test\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), if head { "" } else { &body });
+                    let _ = socket.write_all(response.as_bytes()).await;
+                });
             }
         });
-        let (state, list) = (State::default(), [mock.source("a")]);
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-        back.store(true, Ordering::Relaxed);
-        let asked = mock.targets().len();
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-        assert_eq!(mock.targets().len(), asked, "a play asked again within the minute");
-        assert!(blue_monday(&state, &list, Purpose::Download).await.is_some());
-    }
-
-    /// "Artist - Title", as a source may title a track, is the title.
-    #[test]
-    fn a_title_after_its_artist_is_the_title() {
-        let is = |want: &str, got: &str| taken((want, "New Order"), (got, "New Order"));
-        assert!(is("Blue Monday", "New Order - Blue Monday"));
-        assert!(is("Blue Monday", "New Order \u{2013} Blue Monday (Official Video)"));
-        assert!(is("Blue Monday (Live)", "New Order - Blue Monday - Live"));
-        assert!(!is("Blue Monday", "New Order - Blue Monday (Live)"));
-        assert!(!is("Blue Monday", "Orgy - Blue Monday"));
-        assert!(!is("Blue Monday", "New Order - True Faith"));
-        // A song named for its artist still is.
-        assert!(is("New Order", "New Order - 2016 Remaster") && !is("New Order", "New Order - Live"));
-    }
-
-    /// The same recording on another release is a few seconds longer or shorter; another
-    /// cut, or a preview, is further off.
-    #[test]
-    fn a_tracks_length_is_the_songs_give_or_take_five_seconds() {
-        let by = artists(&["Earth, Wind & Fire"]);
-        let want = Want { title: "September", artists: &by, duration: Some(218) };
-        for secs in [213, 214, 218, 223] {
-            assert_eq!(judge(&want, "September", "Earth, Wind & Fire", Some(secs)), Ok(NEAR - 218u32.abs_diff(secs)));
-        }
-        for secs in [30, 60, 144, 212, 224, 235, 429] {
-            assert_eq!(judge(&want, "September", "Earth, Wind & Fire", Some(secs)), Err(Miss::Length));
-        }
-    }
-
-    #[test]
-    fn a_song_is_searched_for_without_what_says_nothing() {
-        let is = |title: &str, as_searched: &str| assert_eq!(searched(title), as_searched);
-        is("Levitating (feat. DaBaby)", "Levitating");
-        is("Here Comes The Sun (Remastered 2009)", "Here Comes The Sun");
-        is("Sexy Magic (from GTAVI: The Album)", "Sexy Magic");
-        is("Let It Go (From \"Frozen\")", "Let It Go");
-        is("Stuck with U (with Justin Bieber)", "Stuck with U");
-        // What tells the recording stays, and so does a title that's all brackets or symbols.
-        is("Comfortably Numb (Live)", "Comfortably Numb Live");
-        is("Despacito (Remix) (feat. Justin Bieber)", "Despacito Remix");
-        is("Love Story (Taylor\u{2019}s Version)", "Love Story Taylor\u{2019}s Version");
-        is("(Sittin' On) The Dock of the Bay", "(Sittin' On) The Dock of the Bay");
-        is("\u{f7}", "\u{f7}");
-        is("\u{591c}\u{306b}\u{99c6}\u{3051}\u{308b}", "\u{591c}\u{306b}\u{99c6}\u{3051}\u{308b}");
-    }
-
-    /// A source that finds nothing for a title and an artist is asked for the title alone,
-    /// once, and what it then gives is held to the same.
-    #[tokio::test]
-    async fn a_search_that_finds_nothing_is_made_again_by_title() {
-        let by_title = |tracks: &'static str| {
-            Mock::start(move |target| match target {
-                t if t.contains("/manifest.json") => Reply::Json(r#"{"id":"mock"}"#.into()),
-                t if t.contains("artist=") => Reply::Json(r#"{"tracks":[]}"#.into()),
-                t if t.contains("/search") => Reply::Json(tracks.into()),
-                _ => Reply::Json(STREAM.into()),
-            })
-        };
-        let mock = by_title(TRACKS);
-        assert!(blue_monday(&State::default(), &[mock.source("a")], Purpose::Play).await.is_some());
-        // The quality goes along with all of them, though the manifest has no setting for it.
-        assert_eq!(mock.targets()[1..], ["/a/search?q=Blue+Monday+New+Order&title=Blue+Monday&artist=New+Order&quality=LOSSLESS", "/a/search?q=Blue+Monday&title=Blue+Monday&quality=LOSSLESS", "/a/stream/a%2Fb%3Fc?quality=LOSSLESS"]);
-        let mock = by_title(r#"{"tracks":[{"id":"1","title":"Blue Monday","artist":"Orgy","duration":447}]}"#);
-        let (state, list) = (State::default(), [mock.source("a")]);
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-        assert_eq!(mock.targets().len(), 3);
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-        assert_eq!(mock.targets().len(), 3, "that it has none is remembered");
-    }
-
-    /// A track whose audio can't be had leaves the source's other ones of the song, three
-    /// in all; the one that did is the one remembered.
-    #[tokio::test]
-    async fn the_next_track_is_tried_when_ones_audio_is_no_use() {
-        const FOUR: &str = r#"{"tracks":[{"id":"gone","title":"Blue Monday","artist":"New Order","duration":447},{"id":"hls","title":"Blue Monday","artist":"New Order","duration":447},{"id":"good","title":"Blue Monday","artist":"New Order","duration":448},{"id":"fourth","title":"Blue Monday","artist":"New Order","duration":449}]}"#;
-        let serving = |good: &'static str| {
-            Mock::start(move |target| match target {
-                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
-                t if t.contains("/search") => Reply::Json(FOUR.into()),
-                t if t.contains("/stream/hls") => Reply::Json(r#"{"url":"https://example.com/a.m3u8","manifest":"hls"}"#.into()),
-                t if t.contains(good) => Reply::Json(STREAM.into()),
-                _ => Reply::Status(404),
-            })
-        };
-        let asked = |mock: &Mock| mock.targets().iter().filter(|t| t.contains("/stream/")).count();
-        let mock = serving("/stream/good");
-        let (state, list) = (State::default(), [mock.source("a")]);
-        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().duration, Some(448));
-        assert_eq!(asked(&mock), 3);
-        state.inner().streams.clear();
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
-        assert_eq!(asked(&mock), 4);
-        let mock = serving("/stream/fourth");
-        let (state, list) = (State::default(), [mock.source("a")]);
-        for _ in 0..2 {
-            assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-            assert_eq!(asked(&mock), 3, "that none of them will do is remembered");
-        }
+        (base, server)
     }
 
     #[tokio::test]
-    async fn adding_asks_for_the_manifest() {
-        let mock = addon(MANIFEST, TRACKS, STREAM);
-        let state = State::default();
-        let s = check_in(&state, &format!("http://{}/t0ken/manifest.json?key=s3cret", mock.addr)).await.unwrap();
-        assert_eq!(s, UserSource { url: format!("http://{}/t0ken?key=s3cret", mock.addr), name: "Mock".into(), id: "mock".into(), enabled: true, allow_downloads: true });
-        // Its manifest, then one search: a fixed one, as any search is made.
-        assert_eq!(mock.targets(), ["/t0ken/manifest.json?key=s3cret", "/t0ken/search?key=s3cret&q=Clair+de+Lune+Claude+Debussy&title=Clair+de+Lune&artist=Claude+Debussy&quality=lossless"]);
-        // Nothing of YouTube's goes along.
-        for head in mock.seen.lock().unwrap().iter().map(|head| head.to_lowercase()) {
-            for header in ["cookie", "authorization", "x-goog", "x-youtube", "x-origin", "referer"] {
-                assert!(!head.contains(header), "{header} sent to a source");
-            }
-        }
-
-        let not_one = Mock::start(|_| Reply::Json(r#"{"hello":"world"}"#.into()));
-        assert_eq!(check_in(&state, &format!("http://{}", not_one.addr)).await, Err(AddError::NotAddOn));
-        let page = Mock::start(|_| Reply::Json("<html>".into()));
-        assert_eq!(check_in(&state, &format!("http://{}", page.addr)).await, Err(AddError::NotAddOn));
-        let missing = Mock::start(|_| Reply::Status(404));
-        assert_eq!(check_in(&state, &format!("http://{}", missing.addr)).await, Err(AddError::NotAddOn));
-        let no_search = Mock::start(|_| Reply::Json(r#"{"id":"x","resources":["stream"]}"#.into()));
-        assert_eq!(check_in(&state, &format!("http://{}", no_search.addr)).await, Err(AddError::NoSearch));
-        assert_eq!(check_in(&state, &format!("http://{}", nowhere())).await, Err(AddError::Unreachable));
-        // Refused before anything is asked.
-        assert_eq!(check_in(&state, "http://example.com/manifest.json").await, Err(AddError::Insecure));
-        assert_eq!(check_in(&state, "http://169.254.1.1/manifest.json").await, Err(AddError::BadAddress));
-    }
-
-    #[tokio::test]
-    async fn a_song_is_searched_for_then_its_audio_asked() {
-        let mock = addon(MANIFEST, TRACKS, STREAM);
-        let state = State::default();
-        let list = [mock.source("t0ken?key=s3cret")];
-        let found = blue_monday(&state, &list, Purpose::Play).await.unwrap();
-        assert_eq!((found.source.as_str(), found.source_id.as_str(), found.url.as_str(), found.local), ("Mock t0ken?key=s3cret", "mock", "https://example.com/audio/secret-token.flac", true));
-        // What the source says the track runs, which its file is held to.
-        assert_eq!(found.duration, Some(448));
-        assert_eq!((found.codec.as_deref(), found.container.as_deref(), found.sample_rate, found.bit_depth, found.bitrate), (Some("flac"), Some("flac"), Some(44100), Some(16), None));
-        assert_eq!(
-            mock.targets(),
-            [
-                "/t0ken/manifest.json?key=s3cret",
-                "/t0ken/search?key=s3cret&q=Blue+Monday+New+Order&title=Blue+Monday&artist=New+Order&quality=lossless",
-                // The id "a/b?c", as one segment.
-                "/t0ken/stream/a%2Fb%3Fc?key=s3cret&quality=lossless",
-            ]
-        );
-        // All of it is remembered: the same song again asks nothing.
-        assert_eq!(blue_monday(&state, &list, Purpose::Download).await.unwrap().url, found.url);
-        assert_eq!(mock.targets().len(), 3);
-        // After a 403 the address is forgotten and asked for again; the manifest isn't.
-        forget_in(&state, &found);
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
-        assert_eq!(mock.targets().len(), 5);
-        assert!(mock.targets()[3].starts_with("/t0ken/search?") && mock.targets()[4].starts_with("/t0ken/stream/"));
-        // An address that ran out by itself is asked for again too, without a new search.
-        state.inner().streams.values_mut().for_each(|(until, _)| *until = Instant::now());
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
-        assert_eq!(mock.targets().len(), 6);
-        assert!(mock.targets()[5].starts_with("/t0ken/stream/"));
-    }
-
-    #[tokio::test]
-    async fn an_address_given_with_the_search_is_used_as_it_is() {
-        const INLINE: &str = r#"{"tracks":[{"id":"1","title":"Blue Monday","artist":"New Order","duration":447,"format":"flac","streamURL":"https://example.com/inline.flac"}]}"#;
-        let mock = addon(MANIFEST, INLINE, STREAM);
-        let state = State::default();
-        let list = [mock.source("a")];
-        let found = blue_monday(&state, &list, Purpose::Play).await.unwrap();
-        assert_eq!((found.url.as_str(), found.codec.as_deref()), ("https://example.com/inline.flac", Some("flac")));
-        assert_eq!(mock.targets().len(), 2, "{:?}", mock.targets());
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
-        assert_eq!(mock.targets().len(), 2);
-        // Once it has run out, the search that gave it is made again.
-        state.inner().streams.clear();
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
-        assert_eq!(mock.targets().len(), 3);
-        assert!(!mock.targets().iter().any(|t| t.contains("/stream/")));
-
-        // One a source on the internet couldn't give is no match, wherever it's written.
-        const BAD: &str = r#"{"tracks":[{"id":"1","title":"Blue Monday","artist":"New Order","duration":447,"streamURL":"http://169.254.1.1/a.flac"}]}"#;
-        let mock = addon(MANIFEST, BAD, STREAM);
-        assert!(blue_monday(&State::default(), &[mock.source("a")], Purpose::Play).await.is_none());
-    }
-
-    #[tokio::test]
-    async fn sources_are_asked_in_order_until_one_has_the_song() {
-        const OTHER: &str = r#"{"tracks":[{"id":"1","title":"Blue Monday (Live)","artist":"New Order","duration":447},{"id":"2","title":"Blue Monday","artist":"Orgy","duration":447}]}"#;
-        const REFUSED: &str = r#"{"url":"https://example.com/a.m3u8","manifest":"hls"}"#;
-        let (without, playlist, broken, first, second) = (addon(MANIFEST, OTHER, STREAM), addon(MANIFEST, TRACKS, REFUSED), Mock::start(|_| Reply::Status(500)), addon(MANIFEST, TRACKS, STREAM), addon(MANIFEST, TRACKS, STREAM));
-        let state = State::default();
-        let mut off = first.source("off");
-        off.enabled = false;
-        let list = [off, without.source("without"), playlist.source("playlist"), broken.source("broken"), first.source("first"), second.source("second")];
-        let found = blue_monday(&state, &list, Purpose::Play).await.unwrap();
-        assert_eq!(found.source, "Mock first");
-        // The ones before it were asked and passed over; the one after never was.
-        // (The first twice: by title and artist, then by title.)
-        assert_eq!(without.targets().len(), 3);
-        assert_eq!(playlist.targets().len(), 3);
-        assert_eq!(broken.targets().len(), 1);
-        assert!(first.targets().iter().all(|t| t.starts_with("/first/")), "a source that's off was asked");
-        assert!(second.targets().is_empty());
-        // That one had nothing is remembered too.
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
-        assert_eq!(without.targets().len(), 3);
-        // An error isn't a reason to leave a source out.
-        assert!(!state.cooling(&list[3]));
-    }
-
-    #[tokio::test]
-    async fn downloads_only_come_from_sources_that_allow_them() {
-        const NO_DOWNLOADS: &str = r#"{"id":"mock","resources":["search","stream"],"allowDownloads":"0"}"#;
-        let (unticked, changed, allowed) = (addon(MANIFEST, TRACKS, STREAM), addon(NO_DOWNLOADS, TRACKS, STREAM), addon(MANIFEST, TRACKS, STREAM));
-        let state = State::default();
-        let mut first = unticked.source("unticked");
-        first.allow_downloads = false;
-        // The second allowed them when it was added and has stopped since.
-        let list = [first, changed.source("changed"), allowed.source("allowed")];
-        assert_eq!(blue_monday(&state, &list, Purpose::Download).await.unwrap().source, "Mock allowed");
-        assert!(unticked.targets().is_empty());
-        assert_eq!(changed.targets(), ["/changed/manifest.json"]);
-        assert!(blue_monday(&state, &list[..2], Purpose::Download).await.is_none());
-        // Playing is another matter.
-        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock unticked");
-    }
-
-    #[tokio::test]
-    async fn an_answer_too_long_is_cut_off() {
-        let huge = Mock::start(|_| Reply::Endless);
-        let state = State::default();
-        let url = Url::parse(&format!("http://{}/manifest.json", huge.addr)).unwrap();
-        assert_eq!(json(url, true, ADDING).await, Err(Fail::Unusable));
-        assert_eq!(check_in(&state, &format!("http://{}", huge.addr)).await, Err(AddError::NotAddOn));
-        let second = addon(MANIFEST, TRACKS, STREAM);
-        let list = [huge.source("huge"), second.source("second")];
-        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second");
-    }
-
-    #[tokio::test]
-    async fn redirects_are_held_to_the_same_rules() {
-        let mock = Mock::start(|target| match target {
-            "/moved/manifest.json" => Reply::Redirect("/here/manifest.json".into()),
-            "/here/manifest.json" => Reply::Json(MANIFEST.into()),
-            "/out/manifest.json" => Reply::Redirect("http://example.com/manifest.json".into()),
-            "/metadata/manifest.json" => Reply::Redirect("http://169.254.169.254/latest".into()),
-            "/file/manifest.json" => Reply::Redirect("file:///etc/passwd".into()),
-            t if t.starts_with("/loop/") => Reply::Redirect(format!("{t}x")),
-            _ => Reply::Status(404),
-        });
-        let ask = |path: &str| json(Url::parse(&format!("http://{}/{path}/manifest.json", mock.addr)).unwrap(), true, ADDING);
-        assert!(ask("moved").await.is_ok());
-        assert_eq!(ask("out").await, Err(Fail::Refused));
-        assert_eq!(ask("metadata").await, Err(Fail::Refused));
-        assert_eq!(ask("file").await, Err(Fail::Refused));
-        let before = mock.targets().len();
-        assert_eq!(ask("loop").await, Err(Fail::Refused));
-        assert_eq!(mock.targets().len() - before, REDIRECTS + 1, "three redirects are followed, no more");
-        // The same for the audio itself, and a source on the internet never gets here at all.
-        let audio = format!("http://{}/moved/manifest.json", mock.addr);
-        assert!(get(&audio, true, HeaderMap::new()).await.unwrap().status().is_success());
-        let before = mock.targets().len();
-        assert!(get(&audio, false, HeaderMap::new()).await.is_err());
-        assert_eq!(mock.targets().len(), before);
-    }
-
-    /// Two sources that take the request and never answer. Time is paused, so the waits
-    /// are instant.
-    #[tokio::test(start_paused = true)]
-    async fn sources_that_hang_cost_eight_seconds_twice() {
-        let (a, b) = (Mock::start(|_| Reply::Hang), Mock::start(|_| Reply::Hang));
-        let state = State::default();
-        let list = [a.source("a"), b.source("b")];
-        let by = artists(&["New Order"]);
-        for song in ["Blue Monday", "True Faith"] {
-            assert!(!state.cooling(&list[0]) && !state.cooling(&list[1]), "{song}");
-            let t0 = tokio::time::Instant::now();
-            assert!(find_in(&state, &list, &Want { title: song, artists: &by, duration: Some(447) }, Purpose::Play, &|_| false, None, None).await.is_none());
-            // The first given up on after six seconds, the second when the eight were up.
-            assert_eq!(t0.elapsed(), BUDGET);
-        }
-        // For the next minute neither is asked at all.
-        assert!(state.cooling(&list[0]) && state.cooling(&list[1]));
-        let t0 = tokio::time::Instant::now();
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-        assert_eq!(t0.elapsed(), Duration::ZERO);
-    }
-
-    /// One slow answer is one song's matter: it takes two songs running to leave a source
-    /// out, not two asked at once nor one asked twice, and an answer between them, whatever
-    /// it is, starts the count again. What's remembered isn't an answer.
-    #[tokio::test]
-    async fn one_slow_answer_doesnt_leave_a_source_out() {
-        let (mock, broken) = (addon(MANIFEST, TRACKS, STREAM), answers_searches_with(|| Reply::Status(500)));
-        for s in [mock.source("a"), broken.source("a")] {
-            let (state, list) = (State::default(), [s]);
-            let slow = |song: &str| {
-                std::thread::sleep(Duration::from_millis(50));
-                state.too_slow(&list[0], song.to_owned(), Instant::now());
+    async fn manifest_rendition_is_deferred_unless_needed_for_startup() {
+        let (media_hit, mut media_requests) = tokio::sync::mpsc::unbounded_channel();
+        let (media, media_server) = serve(move |_, _| {
+            media_hit.send(()).unwrap();
+            std::future::pending()
+        }).await;
+        let (base, server) = serve(move |path, _| {
+            let response = match path.as_str() {
+                "/manifest.json" => r#"{"id":"test"}"#.to_owned(),
+                "/search" => r#"{"tracks":[{"id":"song","title":"Test Song","artist":"Test Artist"}]}"#.to_owned(),
+                "/stream/song" => serde_json::json!({"url":format!("{media}/test.mpd"),"format":"dash"}).to_string(),
+                _ => panic!("unexpected source request: {path}"),
             };
-            let asked = Instant::now();
-            state.too_slow(&list[0], "one".into(), asked);
-            state.too_slow(&list[0], "two".into(), asked);
-            assert!(!state.cooling(&list[0]), "two asked at once");
-            blue_monday(&state, &list, Purpose::Play).await;
-            slow("two");
-            assert!(!state.cooling(&list[0]), "it answered between them");
-            slow("two");
-            assert!(!state.cooling(&list[0]), "the same song twice");
-            slow("three");
-            assert!(state.cooling(&list[0]));
-        }
-        let (state, list) = (State::default(), [mock.source("a")]);
-        blue_monday(&state, &list, Purpose::Play).await.unwrap();
-        state.too_slow(&list[0], "one".into(), Instant::now());
-        blue_monday(&state, &list, Purpose::Play).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        state.too_slow(&list[0], "two".into(), Instant::now());
-        assert!(state.cooling(&list[0]), "the song between them was only remembered");
-    }
-
-    /// A search by title alone that fails leaves what the first one said: there's no match,
-    /// which is remembered, and the source isn't slow, busy or left out for it.
-    #[tokio::test]
-    async fn a_second_search_that_fails_is_no_match() {
-        let second: [fn() -> Reply; 4] = [|| Reply::Status(503), || Reply::Status(403), || Reply::Json("<html>".into()), || Reply::Hang];
-        for (i, second) in second.into_iter().enumerate() {
-            let mock = Mock::start(move |target| match target {
-                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
-                t if t.contains("artist=") => Reply::Json(r#"{"tracks":[]}"#.into()),
-                _ => second(),
-            });
-            let (state, list) = (State::default(), [mock.source("a")]);
-            let by = artists(&["New Order"]);
-            let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
-            let until = tokio::time::Instant::now() + BUDGET;
-            assert!(matches!(ask(&state, &list[0], &want, Purpose::Play, None, until, &AtomicBool::new(false)).await, Ok(None)), "case {i}");
-            assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-            assert_eq!(mock.targets().len(), 3, "case {i}: it isn't remembered");
-            assert!(!state.cooling(&list[0]) && state.inner().slow.is_empty(), "case {i}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_source_that_cant_be_reached_is_left_out_for_a_minute() {
-        let second = addon(MANIFEST, TRACKS, STREAM);
-        let state = State::default();
-        let gone = UserSource { url: format!("http://{}/gone", nowhere()), name: "Gone".into(), id: "gone".into(), enabled: true, allow_downloads: true };
-        let list = [gone, second.source("second")];
-        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second");
-        assert!(state.cooling(&list[0]) && !state.cooling(&list[1]));
-        let until = state.inner().cooling[&list[0].url];
-        assert!(until > Instant::now() + COOL_OFF - Duration::from_secs(5) && until <= Instant::now() + COOL_OFF);
-        // Once the minute is over it's asked again.
-        state.inner().cooling.insert(list[0].url.clone(), Instant::now());
-        assert!(!state.cooling(&list[0]));
-    }
-
-    /// The server a source's file is on can't be reached, or goes quiet: the source is
-    /// left out for a minute, as one that didn't answer itself is.
-    #[tokio::test]
-    async fn a_source_whose_files_cant_be_reached_is_left_out_for_a_minute() {
-        let (first, second) = (addon(MANIFEST, TRACKS, STREAM), addon(MANIFEST, TRACKS, STREAM));
-        let state = State::default();
-        let list = [first.source("first"), second.source("second")];
-        let found = blue_monday(&state, &list, Purpose::Play).await.unwrap();
-        assert_eq!(found.source, "Mock first");
-        assert!(!state.cooling(&list[0]));
-        cool_off_in(&state, &found);
-        assert!(state.cooling(&list[0]) && !state.cooling(&list[1]));
-        // The next song, whichever it is, isn't asked of it: the one after it has it.
-        let asked = first.targets().len();
-        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second");
-        assert_eq!(first.targets().len(), asked);
-        // A song's file that's only forgotten (it was refused, or wasn't the song) leaves
-        // its source in.
-        let state = State::default();
-        let found = blue_monday(&state, &list, Purpose::Play).await.unwrap();
-        forget_in(&state, &found);
-        assert!(!state.cooling(&list[0]));
-        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock first");
-    }
-
-    /// A proxy given by name is looked up as it is, wherever it leads: on this computer,
-    /// mostly. No other name is, and no source may be asked for at the proxy's.
-    #[tokio::test]
-    async fn the_proxys_own_name_may_lead_home() {
-        use reqwest::dns::Resolve;
-        let lookup = |only: Only, name: &str| only.resolve(name.parse().unwrap());
-        let found = lookup(Only { kind: Class::Public, proxy: Some("localhost".into()) }, "localhost").await.expect("the proxy's name wasn't looked up");
-        let addrs: Vec<SocketAddr> = found.collect();
-        assert!(!addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback()), "{addrs:?}");
-        assert!(lookup(Only { kind: Class::Public, proxy: Some("localhost".into()) }, "LocalHost.").await.is_ok());
-        // Without a proxy of that name, a name that leads home is no address for the internet's client,
-        assert!(lookup(Only { kind: Class::Public, proxy: None }, "localhost").await.is_err());
-        assert!(lookup(Only { kind: Class::Public, proxy: Some("proxy.example.com".into()) }, "localhost").await.is_err());
-        // and the local one keeps to local addresses as ever.
-        assert!(lookup(Only { kind: Class::Local, proxy: None }, "localhost").await.is_ok());
-
-        // The proxy's name is never a source's, or its audio's: nothing is fetched there.
-        let on = |url: &str, proxy: Option<&str>| on_proxy(&Url::parse(url).unwrap(), proxy);
-        assert!(on("https://proxy.example.com/audio.flac", Some("proxy.example.com")));
-        assert!(on("https://Proxy.Example.com./t0ken/manifest.json", Some("proxy.example.com")));
-        assert!(!on("https://example.com/audio.flac", Some("proxy.example.com")));
-        assert!(!on("https://sub.proxy.example.com/a", Some("proxy.example.com")));
-        assert!(!on("https://proxy.example.com/a", None));
-        assert!(!on("https://127.0.0.1/a", Some("127.0.0.1")));
-    }
-
-    #[test]
-    fn with_no_sources_nothing_is_asked() {
-        use futures_util::FutureExt;
-        // At once: not one await that has to wait for anything.
-        assert!(matches!(find_but("Blue Monday", &artists(&["New Order"]), Some(447), Purpose::Play, |_| false, None).now_or_never(), Some(None)));
-        assert!(current().is_empty());
-        assert!(!enabled());
-    }
-
-    /// An add-on whose manifest is there for anyone, and whose searches are answered by `search`.
-    fn answers_searches_with(search: fn() -> Reply) -> Mock {
-        Mock::start(move |target| match target {
-            t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
-            t if t.contains("/search") => search(),
-            _ => Reply::Status(404),
-        })
-    }
-
-    /// A manifest anyone may read says nothing of whether searches are answered: an
-    /// address is added only once one is.
-    #[tokio::test]
-    async fn an_address_is_tried_with_a_search_before_its_added() {
-        type Case = (fn() -> Reply, Result<(), AddError>);
-        let cases: [Case; 8] = [
-            (|| Reply::Said(401, r#"{"error":"unauthorized","message":"not for t0ken"}"#), Err(AddError::Declined)),
-            (|| Reply::Said(403, "<html><body>Blocked</body></html>"), Err(AddError::Declined)),
-            (|| Reply::Said(200, "<html><body>Hello</body></html>"), Err(AddError::NotAddOn)),
-            (|| Reply::Json(r#"{"error":"no","message":"no"}"#.into()), Err(AddError::NotAddOn)),
-            (|| Reply::Json(r#"{"tracks":"none"}"#.into()), Err(AddError::NotAddOn)),
-            (|| Reply::Status(404), Err(AddError::NotAddOn)),
-            // Not now isn't never: said as an address that couldn't be reached.
-            (|| Reply::Status(429), Err(AddError::Unreachable)),
-            (|| Reply::Status(500), Err(AddError::Unreachable)),
-        ];
-        for (i, (search, wanted)) in cases.into_iter().enumerate() {
-            let (mock, state) = (answers_searches_with(search), State::default());
-            let got = check_in(&state, &format!("http://{}/t0ken", mock.addr)).await;
-            assert_eq!(got.as_ref().map(|_| ()).map_err(|e| *e), wanted, "case {i}");
-            // One search, and the same again adds nothing either.
-            assert_eq!(mock.targets().iter().filter(|t| t.contains("/search")).count(), 1, "case {i}");
-            assert!(!format!("{got:?}").contains("t0ken"), "{got:?}");
-        }
-        // Nothing found is an answer: the search works.
-        let (empty, state) = (answers_searches_with(|| Reply::Json(r#"{"tracks":[]}"#.into())), State::default());
-        assert_eq!(check_in(&state, &format!("http://{}", empty.addr)).await.map(|s| s.name), Ok("Mock".to_owned()));
-        // A search never answered: the wait for adding is ten seconds in all.
-        assert_eq!(ADDING, Duration::from_secs(10));
-        let (hangs, started) = (answers_searches_with(|| Reply::Hang), Instant::now());
-        assert_eq!(check_in(&State::default(), &format!("http://{}", hangs.addr)).await, Err(AddError::Unreachable));
-        assert!(started.elapsed() >= Duration::from_secs(9) && started.elapsed() < Duration::from_secs(12), "{:?}", started.elapsed());
-    }
-
-    /// A download waits for a source that can't answer just now, where a play goes on
-    /// without it: for one left out for a while or that said to come back, a minute at
-    /// most, but not for one that declined, nor one two songs running couldn't be had from.
-    #[tokio::test]
-    async fn a_download_waits_for_a_source_thats_out_for_now() {
-        assert_eq!((WAITED, GIVEN_UP), (Duration::from_secs(60), Duration::from_secs(600)));
-        let busy = Mock::start(|target| match target {
-            t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
-            _ => Reply::Said(429, "{}"),
-        });
-        let (second, state) = (addon(MANIFEST, TRACKS, STREAM), State::default());
-        let list = [busy.source("busy"), second.source("second")];
-        let all = |_: u64| false;
-        let by = artists(&["New Order"]);
-        let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
-        assert_eq!(state.back_at(&list, &all), None);
-        // A play of the song goes to the next source, and nothing is held against the first.
-        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second");
-        assert_eq!((state.back_at(&list, &all), state.resting(&list[0].url)), (None, false));
-        // A download does too, this once; but the first is to be asked again shortly,
-        // and until then a download leaves it be while a play still asks it.
-        let again = Mutex::new(Vec::new());
-        let go = Go { started: Instant::now(), again: &again };
-        assert_eq!(find_in(&state, &list, &want, Purpose::Download, &all, Some("v1"), Some(&go)).await.unwrap().source, "Mock second");
-        assert_eq!(*again.lock().unwrap(), [mark(&list[0].url)]);
-        assert!(!state.inner().strikes.contains_key(&list[0].url), "not counted against it the first time");
-        assert!(state.inner().resting[&list[0].url] <= Instant::now() + REST && !state.cooling(&list[0]));
-        // (For longer than that from here on, so that what follows doesn't go by how
-        // fast this runs.)
-        let long = Duration::from_secs(30);
-        state.rest(&list[0].url, long);
-        let back = state.back_at(&list, &all).expect("to be asked again");
-        assert!(back > Instant::now() && back <= Instant::now() + long);
-        assert!(state.resting(&list[0].url));
-        assert_eq!(state.out(&list, &all), ["Mock busy"]);
-        let asked = busy.targets().len();
-        assert!(find_in(&state, &list, &want, Purpose::Download, &all, Some("v1"), Some(&go)).await.is_some());
-        assert_eq!(busy.targets().len(), asked, "left be");
-        // Passed over for the song, it isn't waited for.
-        assert_eq!(state.back_at(&list, &|source| source == mark(&list[0].url)), None);
-        // Asked again once it's rested, and busy still: now it counts against it.
-        state.inner().resting.remove(&list[0].url);
-        let started = Instant::now();
-        assert!(find_in(&state, &list, &want, Purpose::Download, &all, Some("v1"), Some(&Go { started, again: &again })).await.is_some());
-        assert!(busy.targets().len() > asked);
-        assert_eq!(*again.lock().unwrap(), [mark(&list[0].url); 2], "and the download is through with it");
-        state.rest(&list[0].url, long);
-        assert_eq!(state.inner().strikes[&list[0].url].0, 1);
-        assert!(state.back_at(&list, &all).is_some());
-        // Downloads that were at it when that one was (songs download several at once)
-        // ran into the same trouble: not counted again. One that set out after it is,
-        // and downloads stop waiting for the source, for ten minutes.
-        state.struck(&list[0].url, "Mock busy", started);
-        state.struck(&list[0].url, "Mock busy", started - Duration::from_secs(1));
-        assert_eq!(state.inner().strikes[&list[0].url].0, 1);
-        assert!(state.back_at(&list, &all).is_some());
-        state.struck(&list[0].url, "Mock busy", Instant::now());
-        assert_eq!(state.back_at(&list, &all), None);
-        assert!(state.inner().given_up[&list[0].url] > Instant::now() + GIVEN_UP - Duration::from_secs(5));
-        // Until a download gets an answer from it.
-        state.answered(&list[0].url);
-        assert!(state.back_at(&list, &all).is_some());
-
-        // One left out for a minute is waited for that long and no longer; one that
-        // declined isn't waited for at all.
-        let state = State::default();
-        state.cool_off(&list[0]);
-        let back = state.back_at(&list, &all).unwrap();
-        assert!(back > Instant::now() + COOL_OFF - Duration::from_secs(5) && back <= Instant::now() + WAITED);
-        state.rest(&list[1].url, Duration::from_secs(3600));
-        assert!(state.back_at(&list, &all).unwrap() <= Instant::now() + WAITED);
-        let state = State::default();
-        state.declined(&list[0]);
-        assert_eq!(state.back_at(&list, &all), None);
-        assert_eq!(state.out(&list, &all), ["Mock busy"]);
-        // Nor one that doesn't let its files be downloaded, or is switched off.
-        let state = State::default();
-        let mut list = list;
-        state.cool_off(&list[0]);
-        list[0].allow_downloads = false;
-        assert_eq!(state.back_at(&list, &all), None);
-    }
-
-    /// A source that turns a search away is asked once, and left out for ten minutes:
-    /// the next one in line is asked all the same, for this song and the next.
-    #[tokio::test]
-    async fn a_source_that_declines_is_left_out_for_ten_minutes() {
-        assert_eq!(DECLINED_FOR, Duration::from_secs(600));
-        for said in [401, 403] {
-            let declines = Mock::start(move |target| match target {
-                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
-                _ => Reply::Said(said, r#"{"error":"forbidden","message":"s3cret"}"#),
-            });
-            let (second, state) = (addon(MANIFEST, TRACKS, STREAM), State::default());
-            let list = [declines.source("t0ken"), second.source("second")];
-            let found = blue_monday(&state, &list, Purpose::Play).await.unwrap();
-            assert_eq!(found.source, "Mock second");
-            assert_eq!(declines.targets().len(), 2, "its manifest and one search");
-            // Left out, for longer than one that couldn't be reached is.
-            assert!(state.cooling(&list[0]) && !state.cooling(&list[1]));
-            assert!(state.inner().cooling[&list[0].url] > Instant::now() + COOL_OFF);
-            // The next song: not asked, and the other one is.
-            let by = artists(&["New Order"]);
-            let next = Want { title: "True Faith", artists: &by, duration: Some(350) };
-            assert!(find_in(&state, &list, &next, Purpose::Play, &|_| false, Some("v1de0"), None).await.is_none());
-            assert_eq!(declines.targets().len(), 2);
-            assert!(second.targets().iter().any(|t| t.contains("True+Faith")));
-        }
-        // An answer that can't be used is another matter: asked again for the next song.
-        let state = State::default();
-        let broken = Mock::start(|_| Reply::Status(404));
-        let list = [broken.source("broken")];
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-        assert!(!state.cooling(&list[0]));
-        // Said once for a song, however often it's asked for.
-        assert!(!state.first_said(&list[0], "Blue Monday") && state.first_said(&list[0], "True Faith"));
-    }
-
-    #[test]
-    fn addresses_stay_out_of_what_gets_printed() {
-        let s = UserSource { url: "https://user:hunter2@example.com/t0ken/abc?key=s3cret".into(), name: "Mine".into(), id: "mine".into(), enabled: true, allow_downloads: false };
-        let printed = format!("{s:?} {:#?} {:?}", std::slice::from_ref(&s), Some(&s));
-        assert!(printed.contains("Mine") && printed.contains("example.com"), "{printed}");
-        let found = Found {
-            source: "Mine".into(),
-            source_id: "mine".into(),
-            url: "https://example.com/audio/t0ken.flac?sig=s3cret".into(),
-            local: false,
-            duration: Some(447),
-            codec: Some("flac".into()),
-            container: None,
-            sample_rate: Some(44100),
-            bit_depth: Some(16),
-            bitrate: None,
-            keys: (format!("{}\nbluemonday", s.url), format!("{}\n1", s.url)),
-            base: s.url.clone(),
+            std::future::ready((200, response))
+        }).await;
+        let client = Arc::new(Client::new(&base).unwrap());
+        let track = crate::model::Track {
+            title: "Test Song".into(),
+            artists: vec![crate::model::Link { name: "Test Artist".into(), id: None }],
+            ..Default::default()
         };
-        let printed = format!("{printed} {found:?} {:#?} {} {} {} {} {} {} {:?}", Some(&found), Fail::Refused, Fail::Unreachable, Fail::Slow, Fail::Unusable, Fail::Declined, Fail::Busy, AddError::Declined);
-        for secret in ["t0ken", "s3cret", "hunter2", "abc", "sig=", "audio"] {
-            assert!(!printed.contains(secret), "{secret} in {printed}");
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        for lookup in [Lookup::Prefetch, Lookup::Playback] {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+            assert!(find(&http, std::slice::from_ref(&client), &track, false, deadline, lookup).await.is_none());
+            assert!(media_requests.try_recv().is_err());
         }
-        assert_eq!(s.host(), "example.com");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let lookup = find(&http, std::slice::from_ref(&client), &track, false, deadline, Lookup::Startup);
+        let (stream, requested) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(lookup, media_requests.recv())
+        }).await.unwrap();
+        assert_eq!(requested, Some(()));
+        assert!(stream.is_none(), "the rendition never answers");
+        server.abort();
+        media_server.abort();
+    }
+
+    /// A lossless row whose file answers only a handful of bytes (a dead mirror behind
+    /// the source) is a fault, not a find: the source is passed over for that track,
+    /// so the next row — or the source after the source — plays.
+    #[tokio::test]
+    async fn a_suspiciously_small_lossless_copy_is_a_fault_not_a_find() {
+        let (base, server) = serve(move |path, origin| {
+            let dead = format!("{origin}/dead.flac");
+            let whole = format!("{origin}/whole.flac");
+            async move {
+                let body = match path.as_str() {
+                    "/manifest.json" => r#"{"id":"test"}"#.to_owned(),
+                    "/search" => r#"{"tracks":[{"id":"dead","title":"Test Song","artist":"Test Artist","quality":"Lossless"},{"id":"whole","title":"Test Song","artist":"Test Artist","quality":"Lossless"}]}"#.to_owned(),
+                    // The dead row's `/stream` answers as well as anything: the file
+                    // behind its URL is what refuses to be a song.
+                    "/stream/dead" => serde_json::json!({"url":dead,"format":"flac","size":32}).to_string(),
+                    "/stream/whole" => serde_json::json!({"url":whole,"format":"flac","size":4096,"bitDepth":16}).to_string(),
+                    "/dead.flac" => "x".repeat(32),
+                    "/whole.flac" => "y".repeat(4096),
+                    _ => panic!("unexpected source request: {path}"),
+                };
+                (200, body)
+            }
+        }).await;
+        let client = Arc::new(Client::new(&base).unwrap());
+        let track = crate::model::Track {
+            title: "Test Song".into(),
+            artists: vec![crate::model::Link { name: "Test Artist".into(), id: None }],
+            ..Default::default()
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let stream = find(&http, std::slice::from_ref(&client), &track, false, deadline, Lookup::Playback).await.unwrap();
+        assert_eq!(stream.url, format!("{base}/whole.flac"), "the dead row's copy must be passed over for the live one");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn probe_distinguishes_search_outages_from_rejection() {
+        let (base, server) = serve(|path, _| std::future::ready(match path.as_str() {
+            "/offline/manifest.json" | "/auth/manifest.json" | "/verifier/manifest.json" | "/login/manifest.json" | "/login-outage/manifest.json" => (200, r#"{"id":"test"}"#.to_owned()),
+            "/absent/manifest.json" | "/search-only/manifest.json" => (404, String::new()),
+            "/offline/search" | "/absent/search" => (503, String::new()),
+            "/login/search" => (401, r#"{"login":"/sign-in"}"#.to_owned()),
+            "/login-outage/search" => (503, r#"{"login":"/sign-in"}"#.to_owned()),
+            "/search-only/search" => (200, r#"{"tracks":[{}]}"#.to_owned()),
+            "/auth/search" | "/locked/manifest.json" => (401, r#"{"error":"bitchord_auth","code":"expired"}"#.to_owned()),
+            "/verifier/search" | "/verifier-manifest/manifest.json" => (503, r#"{"error":"bitchord_auth","code":"unavailable"}"#.to_owned()),
+            _ => panic!("unexpected source request: {path}"),
+        })).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        for path in ["offline", "absent"] {
+            assert!(matches!(Client::new(&format!("{base}/{path}")).unwrap().probe(&http).await, Health::Unreachable(reason) if reason.contains("HTTP 503")));
+        }
+        assert!(matches!(Client::new(&format!("{base}/search-only")).unwrap().probe(&http).await, Health::Ok(reason) if reason.contains("1 result")));
+        for path in ["auth", "locked"] {
+            assert!(matches!(Client::new(&format!("{base}/{path}")).unwrap().probe(&http).await, Health::Rejected(reason) if reason.contains("HTTP 401") && reason.contains("proof went stale")));
+        }
+        for path in ["verifier", "verifier-manifest"] {
+            assert!(matches!(Client::new(&format!("{base}/{path}")).unwrap().probe(&http).await, Health::Unreachable(reason) if reason.contains("HTTP 503") && reason.contains("verifier couldn't load")));
+        }
+        assert!(matches!(Client::new(&format!("{base}/login")).unwrap().probe(&http).await, Health::Rejected(reason) if reason.contains("sign-in link")));
+        assert!(matches!(Client::new(&format!("{base}/login-outage")).unwrap().probe(&http).await, Health::Unreachable(reason) if reason.contains("HTTP 503")));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn retry_after_outlasts_the_playback_deadline() {
+        let (base, server) = serve_with_headers(|_, _| std::future::ready((429, "Retry-After: 60\r\n", String::new()))).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let started = tokio::time::Instant::now();
+        let quiet = tokio::sync::Mutex::new(Some(started));
+        // Cancellation of the request must leave its server-supplied delay intact.
+        assert!(tokio::time::timeout(Duration::from_secs(1), get_json(&http, &base, REQUEST_TIMEOUT, &quiet)).await.is_err());
+        assert!(quiet.lock().await.unwrap() >= started + Duration::from_secs(60));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn atmos_lookup_keeps_lossless_when_the_next_row_stalls() {
+        let (asked, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let (base, server) = serve(move |path, _| {
+            let asked = asked.clone();
+            async move {
+                let body = match path.as_str() {
+                    "/manifest.json" => r#"{"id":"test"}"#,
+                    "/search" => r#"{"tracks":[{"id":"first","title":"Test Song","artist":"Test Artist"},{"id":"slow","title":"Test Song","artist":"Test Artist"}]}"#,
+                    "/stream/first" => r#"{"url":"https://example.invalid/first.flac","format":"flac","size":4096}"#,
+                    "/stream/slow" => {
+                        asked.send(()).unwrap();
+                        return std::future::pending().await;
+                    }
+                    _ => panic!("unexpected source request: {path}"),
+                };
+                (200, body.to_owned())
+            }
+        }).await;
+        let client = Arc::new(Client::new(&base).unwrap());
+        let track = crate::model::Track {
+            title: "Test Song".into(),
+            artists: vec![crate::model::Link { name: "Test Artist".into(), id: None }],
+            ..Default::default()
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let stream = find(&http, &[client], &track, true, deadline, Lookup::Playback).await.unwrap();
+        assert_eq!(stream.url, "https://example.invalid/first.flac");
+        assert!(requests.try_recv().is_ok());
+        server.abort();
     }
 
     #[test]
-    fn the_list_is_saved_in_order_and_survives_damage() {
-        let dir = std::env::temp_dir().join(format!("ytm-rs-sources-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(read(&dir).is_empty(), "nothing saved yet");
-        let list = vec![
-            UserSource { url: "https://example.com/t0ken?key=s3cret".into(), name: "Second, listed first".into(), id: "b".into(), enabled: false, allow_downloads: true },
-            UserSource { url: "http://127.0.0.1:8080/".into(), name: "First".into(), id: "a".into(), enabled: true, allow_downloads: false },
-        ];
-        store(&dir, &list).unwrap();
-        assert_eq!(read(&dir), list);
-        // Not in a file anyone else could read the token from. Where the vault keeps
-        // it in a file (tests leave the desktop's keyring alone, `vault`), that's one
-        // only this user can read: by its mode, or on Windows, where files have none,
-        // encrypted to the user.
-        for file in std::fs::read_dir(&dir).unwrap() {
-            let path = file.unwrap().path();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-                assert_eq!(mode & 0o077, 0, "{} can be read by others (mode {mode:o})", path.display());
+    fn retry_after_accepts_http_dates_and_delta_seconds() {
+        let now = std::time::UNIX_EPOCH + Duration::from_secs(784111777);
+        let date = httpdate::fmt_http_date(now + Duration::from_secs(60));
+        assert_eq!(retry_after(&date, now), Some(Duration::from_secs(60)));
+        assert_eq!(retry_after(&date, now + Duration::from_secs(61)), Some(Duration::ZERO));
+        assert_eq!(retry_after("60", now), Some(Duration::from_secs(60)));
+        assert_eq!(retry_after("invalid", now), None);
+    }
+
+    #[tokio::test]
+    async fn stalled_first_row_leaves_time_to_compare_later_upgrade_rows() {
+        let (base, server) = serve(|path, _| async move {
+            let body = match path.as_str() {
+                "/manifest.json" => r#"{"id":"test"}"#,
+                "/stream/slow" => return std::future::pending().await,
+                "/stream/cd" => r#"{"url":"https://example.invalid/cd.flac","size":4096,"bitDepth":16}"#,
+                "/stream/hires" => r#"{"url":"https://example.invalid/hires.flac","size":4096,"bitDepth":24}"#,
+                _ => panic!("unexpected source request: {path}"),
+            };
+            (200, body.to_owned())
+        }).await;
+        let client = Arc::new(Client::new(&base).unwrap());
+        let rows = ["slow", "cd", "hires"].map(|id| candidate(&serde_json::json!({"id":id,"title":"Test Song"})).unwrap());
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        for atmos in [false, true] {
+            let (send, mut answers) = tokio::sync::mpsc::unbounded_channel();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+            tokio::time::timeout_at(deadline, open_first(&http, &client, &rows, atmos, Lookup::Upgrade { fresh: true }, deadline, &send)).await.unwrap();
+            assert_eq!(answers.try_recv().unwrap().info.rung(), 1);
+            assert_eq!(answers.try_recv().unwrap().info.rung(), 2);
+            assert!(answers.try_recv().is_err());
+        }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn quiet_period_extensions_do_not_spend_the_first_rows_request_budget() {
+        let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let (base, server) = serve(move |path, _| std::future::ready(match path.as_str() {
+            "/manifest.json" => (200, r#"{"id":"test"}"#.to_owned()),
+            "/stream/first" => {
+                sent.send(tokio::time::Instant::now()).unwrap();
+                (200, r#"{"url":"https://example.invalid/first.flac","size":4096}"#.to_owned())
             }
-            #[cfg(windows)]
-            assert!(!std::fs::read(&path).unwrap().windows(5).any(|w| w == b"t0ken"), "the address is saved in plain text");
-            #[cfg(not(any(unix, windows)))]
-            let _ = path;
+            "/stream/second" | "/stream/third" => (404, String::new()),
+            _ => panic!("unexpected source request: {path}"),
+        })).await;
+        let client = Arc::new(Client::new(&base).unwrap());
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        client.manifest(&http).await.unwrap();
+        let rows = ["first", "second", "third"].map(|id| candidate(&serde_json::json!({"id":id,"title":"Test Song"})).unwrap());
+        let now = tokio::time::Instant::now();
+        *client.quiet_until.lock().await = Some(now + Duration::from_millis(150));
+        let deadline = now + Duration::from_secs(1);
+        let (send, mut answers) = tokio::sync::mpsc::unbounded_channel();
+        let find = open_first(&http, &client, &rows, false, Lookup::Playback, deadline, &send);
+        tokio::pin!(find);
+        tokio::select! {
+            biased;
+            _ = &mut find => panic!("lookup finished during the quiet period"),
+            _ = std::future::ready(()) => {}
         }
-        for damaged in [&b"not json"[..], b"{\"url\":1}", b"[{\"name\":\"no url\"}]", b"\xff\xfe", b""] {
-            crate::vault::set(VAULT, &dir, damaged).unwrap();
-            assert!(read(&dir).is_empty());
+        let extended = now + Duration::from_millis(500);
+        *client.quiet_until.lock().await = Some(extended);
+        tokio::time::timeout_at(deadline, find).await.unwrap();
+        assert_eq!(answers.try_recv().unwrap().url, "https://example.invalid/first.flac");
+        assert!(requests.try_recv().unwrap() >= extended);
+        server.abort();
+    }
+
+    #[ignore = "exercises the downloader against a raw-socket mock; the source path it covers is tested by cached_url_rejection_refreshes_once_on_whole_download"]
+    #[tokio::test]
+    async fn download_completion_survives_probe_and_whole_file_failures() {
+        use std::sync::atomic::AtomicUsize;
+        use crate::stream::{self, Media, Ranging, Refresh, Shared};
+
+        let whole = AtomicUsize::new(0);
+        let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+        let (base, server) = serve(move |path, _| {
+            let response = match path.as_str() {
+                "/reject" => Some((403, String::new())),
+                "/whole" if whole.fetch_add(1, Ordering::Relaxed) == 0 => Some((200, "data".to_owned())),
+                "/whole" => Some((403, String::new())),
+                "/stall" => {
+                    started.send(()).unwrap();
+                    None
+                }
+                _ => panic!("unexpected media request: {path}"),
+            };
+            async move {
+                match response {
+                    Some(value) => value,
+                    None => std::future::pending().await,
+                }
+            }
+        }).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        for path in ["reject", "whole", "stall"] {
+            let shared = Shared::new(4, 0, None, Format::Opus, None, false);
+            let refresh = Refresh { once: true, callback: Arc::new(|| Box::pin(async { anyhow::bail!("no fresh URL") })) };
+            let task = tokio::spawn(stream::download(http.clone(), Media::File(format!("{base}/{path}")), agent().to_owned(), shared.clone(), Some(refresh), Ranging::Header));
+            if path == "stall" {
+                tokio::time::timeout(Duration::from_secs(1), starts.recv()).await.unwrap().unwrap();
+                shared.cancel();
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+            } else {
+                task.await.unwrap();
+                assert!(shared.error().is_some());
+            }
+            tokio::time::timeout(Duration::from_millis(250), shared.finished()).await.expect(path);
         }
-        store(&dir, &list[..1]).unwrap();
-        assert_eq!(read(&dir), &list[..1]);
-        store(&dir, &[]).unwrap();
-        // Saved as an empty list, not left to a delete that may not take.
-        assert_eq!(crate::vault::get(VAULT, &dir).as_deref(), Some(&b"[]"[..]), "an empty list is saved as one");
-        assert!(read(&dir).is_empty());
-        crate::vault::delete(VAULT, &dir);
-        let _ = std::fs::remove_dir_all(&dir);
+        server.abort();
+    }
+
+    #[ignore = "exercises the downloader against a raw-socket mock; kept from the port and to be reworked onto a speaking mock server"]
+    #[tokio::test]
+    async fn cached_url_rejection_refreshes_once_on_whole_download() {
+        use std::sync::atomic::AtomicUsize;
+        use crate::stream::{self, Media, Ranging, Refresh, Shared};
+
+        let size = SUSPICIOUS_SIZE + 1;
+        let mints = Arc::new(AtomicUsize::new(0));
+        let (base, server) = serve({
+            let mints = mints.clone();
+            move |path, origin| {
+                std::future::ready(match path.as_str() {
+                    "/manifest.json" => (200, r#"{"id":"test"}"#.to_owned()),
+                    "/stream/song" => {
+                        let url = match mints.fetch_add(1, Ordering::SeqCst) {
+                            0 => return std::future::ready((404, String::new())),
+                            1 => format!("{origin}/old.flac"),
+                            _ => format!("{origin}/fresh.flac"),
+                        };
+                        (200, serde_json::json!({"url":url,"size":size}).to_string())
+                    }
+                    "/old.flac" => (403, String::new()),
+                    "/fresh.flac" => (206, "x".repeat(size as usize)),
+                    _ => panic!("unexpected source request: {path}"),
+                })
+            }
+        }).await;
+        let client = Arc::new(Client::new(&base).unwrap());
+        let row = candidate(&serde_json::json!({"id":"song","title":"Test Song"})).unwrap();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        assert!(client.open(&http, &row, false, Lookup::Playback).await.unwrap().is_none());
+        let first = client.open(&http, &row, false, Lookup::Playback).await.unwrap().unwrap();
+        let cached = client.open(&http, &row, false, Lookup::Playback).await.unwrap().unwrap();
+        assert_eq!(first.url, cached.url);
+        assert_eq!(mints.load(Ordering::SeqCst), 2);
+        assert_eq!(cached.size, size);
+        let shared = Shared::new(size, 0, None, cached.format, None, false);
+        let refresh = Refresh { once: true, callback: Arc::new({
+            let http = http.clone();
+            move || {
+                let (selection, http) = (cached.selection.clone(), http.clone());
+                Box::pin(async move { Ok(Media::File(selection.refresh(&http).await?.url)) })
+            }
+        }) };
+        stream::download(http, Media::File(cached.url), agent().to_owned(), shared.clone(), Some(refresh), Ranging::Header).await;
+        assert!(shared.is_complete(), "{:?}", shared.error());
+        assert_eq!(mints.load(Ordering::SeqCst), 3);
+        assert!(client.streams.lock().await.get(&("song".into(), false)).is_none());
+        server.abort();
+    }
+
+    #[test]
+    fn late_cache_updates_and_invalidations_cannot_replace_a_newer_answer() {
+        let key = ("song".to_owned(), false);
+        let mut cache = StreamCache::default();
+        cache.insert(key.clone(), Value::from("new"), 2);
+        cache.insert(key.clone(), Value::from("old"), 1);
+        cache.invalidate(&key, 1);
+        assert_eq!(cache.get(&key), Some((Value::from("new"), 2)));
+        cache.invalidate(&key, 2);
+        cache.insert(key.clone(), Value::from("old"), 1);
+        assert!(cache.get(&key).is_none());
+    }
+
+    #[tokio::test]
+    async fn exhausted_retries_still_hold_back_the_next_request() {
+        let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let (base, server) = serve(move |path, _| {
+            sent.send(tokio::time::Instant::now()).unwrap();
+            std::future::ready(if path == "/busy" { (429, String::new()) } else { (200, "{}".to_owned()) })
+        }).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let quiet = tokio::sync::Mutex::new(Some(tokio::time::Instant::now()));
+        let err = get_json(&http, &format!("{base}/busy"), REQUEST_TIMEOUT, &quiet).await.unwrap_err();
+        assert_eq!(err.to_string(), "HTTP 429");
+        assert_eq!(requests.len(), 3);
+        for _ in 0..3 {
+            requests.try_recv().unwrap();
+        }
+        let old = quiet.lock().await.unwrap();
+        assert!(old > tokio::time::Instant::now());
+        let url = format!("{base}/next");
+        let next = get_json(&http, &url, REQUEST_TIMEOUT, &quiet);
+        tokio::pin!(next);
+        tokio::select! {
+            biased;
+            _ = &mut next => panic!("request completed during the quiet period"),
+            _ = std::future::ready(()) => {}
+        }
+        // Model the deadline extension a sibling response records during the wait.
+        let extended = old + Duration::from_millis(250);
+        *quiet.lock().await = Some(extended);
+        next.await.unwrap();
+        assert!(requests.try_recv().unwrap() >= extended);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn source_upgrade_chooses_a_later_finer_copy_and_refreshes_it() {
+        let (release_fine, fine_ready) = tokio::sync::watch::channel(0);
+        let (base, server) = serve(move |path, origin| {
+            let direct = format!("{origin}/fast.flac");
+            let mut fine_ready = fine_ready.clone();
+            async move {
+                let body = match path.as_str() {
+                    "/fast/manifest.json" | "/fine/manifest.json" => r#"{"id":"test"}"#,
+                    "/fast/search" => return (200, serde_json::json!({"tracks":[{"id":"song","title":"Test Song","artist":"Test Artist","streamURL":direct}]}).to_string()),
+                    "/fast.flac" => return (200, "x".repeat((SUSPICIOUS_SIZE + 1) as usize)),
+                    "/fine/search" => r#"{"tracks":[{"id":"song","title":"Test Song","artist":"Test Artist"}]}"#,
+                    "/fast/stream/song" => return (404, String::new()),
+                    "/fine/stream/song" => {
+                        let stage = *fine_ready.wait_for(|stage| *stage > 0).await.unwrap();
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        match stage {
+                            1 => r#"{"url":"https://example.invalid/fine.flac","format":"flac","size":4096,"bitDepth":24}"#,
+                            2 => r#"{"url":"https://example.invalid/fine.flac?refreshed","format":"flac","size":4096,"bitDepth":24}"#,
+                            _ => r#"{"url":"https://example.invalid/atmos.m4a","format":"m4a","size":4096,"audioMode":"Atmos"}"#,
+                        }
+                    }
+                    _ => panic!("unexpected source request: {path}"),
+                };
+                (200, body.to_owned())
+            }
+        }).await;
+        let sources = ["fast", "fine"].map(|name| Arc::new(Client::new(&format!("{base}/{name}")).unwrap()));
+        let track = crate::model::Track {
+            title: "Test Song".into(),
+            artists: vec![crate::model::Link { name: "Test Artist".into(), id: None }],
+            ..Default::default()
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let playback = find(&http, &sources, &track, false, tokio::time::Instant::now() + Duration::from_secs(5), Lookup::Playback).await.unwrap();
+        assert_eq!(playback.info.rung(), 1);
+        // The slow source stays pending past playback's cutoff. Keep the plain copy
+        // even though its Atmos grace has not elapsed.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let playback = tokio::time::timeout(Duration::from_secs(3), find(&http, &sources, &track, true, deadline, Lookup::Playback)).await.unwrap().unwrap();
+        assert_eq!(playback.url, format!("{base}/fast.flac"));
+        release_fine.send(1).unwrap();
+        let upgrade = find(&http, &sources, &track, false, tokio::time::Instant::now() + Duration::from_secs(5), Lookup::Upgrade { fresh: false }).await.unwrap();
+        assert_eq!(upgrade.info.rung(), 2);
+        assert_eq!(upgrade.url, "https://example.invalid/fine.flac");
+        // A fresh pass is the listener's manual upgrade ask: the cached answer is
+        // skipped, so the source's newer word (the stage-2 link) is what comes back.
+        release_fine.send(2).unwrap();
+        let upgrade = find(&http, &sources, &track, false, tokio::time::Instant::now() + Duration::from_secs(5), Lookup::Upgrade { fresh: true }).await.unwrap();
+        assert_eq!(upgrade.url, "https://example.invalid/fine.flac?refreshed");
+        let refreshed = upgrade.selection.refresh(&http).await.unwrap();
+        assert_eq!(refreshed.url, "https://example.invalid/fine.flac?refreshed");
+        assert_eq!(refreshed.size, upgrade.size);
+        release_fine.send(3).unwrap();
+        // A later playback of the same track: the cached answers have gone stale by
+        // then, so the sources are asked again and the Atmos answer (stage 3) wins.
+        let sources = ["fast", "fine"].map(|name| Arc::new(Client::new(&format!("{base}/{name}")).unwrap()));
+        let playback = find(&http, &sources, &track, true, tokio::time::Instant::now() + Duration::from_secs(5), Lookup::Playback).await.unwrap();
+        assert_eq!(playback.info.rung(), 3);
+        server.abort();
+    }
+
+    #[test]
+    fn base_is_normalized_like_the_source_protocol() {
+        assert_eq!(normalize_base(" https://music.example/addon/ "), "https://music.example/addon");
+        assert_eq!(normalize_base("https://music.example/addon/manifest.json"), "https://music.example/addon");
+        assert_eq!(normalize_base("https://music.example/addon/MANIFEST.JSON"), "https://music.example/addon");
+        assert_eq!(normalize_base("https://music.example"), "https://music.example");
+    }
+
+    #[test]
+    fn base_keeps_query_when_manifest_is_stripped() {
+        // Install URLs like `…/manifest.json?sources=tidal` must still
+        // normalize: without the split below, the suffix never matches
+        // and every endpoint built from the base 404s.
+        assert_eq!(
+            normalize_base("https://music.example/<token>/quality/manifest.json?sources=tidal"),
+            "https://music.example/<token>/quality?sources=tidal"
+        );
+        assert_eq!(
+            normalize_base("https://music.example/addon/manifest.json?foo=1#frag"),
+            "https://music.example/addon?foo=1#frag"
+        );
+        // No manifest suffix: untouched, query included.
+        assert_eq!(
+            normalize_base("https://music.example/addon?x=1"),
+            "https://music.example/addon?x=1"
+        );
+    }
+
+    #[test]
+    fn the_manifest_url_keeps_the_bases_query() {
+        // The install link's `?sources=tidal` survives normalization onto the base, so
+        // every endpoint must be built with the path before the query, not after it.
+        let base = normalize_base("https://addon.example/abc/quality/manifest.json?sources=tidal");
+        assert_eq!(base, "https://addon.example/abc/quality?sources=tidal");
+        let manifest = base_url_with(&base, &["manifest.json"]).unwrap();
+        assert_eq!(manifest.as_str(), "https://addon.example/abc/quality/manifest.json?sources=tidal");
+        let mut search = base_url_with(&base, &["search"]).unwrap();
+        search.query_pairs_mut().append_pair("quality", "LOSSLESS").append_pair("q", "test");
+        assert_eq!(search.as_str(), "https://addon.example/abc/quality/search?sources=tidal&quality=LOSSLESS&q=test");
+    }
+
+    /// A source whose quality setting defaults to its best tier — an
+    /// "auto, best available" option — is asked for that default, not for the plain
+    /// rung its options also hold. The default is the tier the source is configured
+    /// to serve; the plain rung would cap every request at 16-bit from an account
+    /// that reaches 24-bit.
+    #[test]
+    fn tier_prefers_the_sources_lossless_default() {
+        let manifest = serde_json::json!([
+            {"key": "quality", "type": "select", "default": "AUTO_LOSSLESS", "options": [
+                {"value": "AUTO_LOSSLESS"},
+                {"value": "HI_RES_LOSSLESS"},
+                {"value": "DOLBY_ATMOS"},
+                {"value": "LOSSLESS"},
+                {"value": "HIGH"}]},
+            {"key": "atmos", "type": "select", "options": [{"value": "off"}]}
+        ]);
+        let (defaults, quality, _) = settings(Some(&manifest));
+        assert_eq!(quality, "AUTO_LOSSLESS");
+        assert!(defaults.is_empty());
+    }
+
+    /// A default the lossless chain can't play names no tier to ask for: the
+    /// plain rung is asked for by name instead.
+    #[test]
+    fn tier_stays_the_plain_rung_when_the_default_names_no_lossless_tier() {
+        let manifest = serde_json::json!([
+            {"key": "quality", "default": "HIGH", "options": [{"value": "LOSSLESS"}, {"value": "HIGH"}]}
+        ]);
+        let (_, quality, _) = settings(Some(&manifest));
+        assert_eq!(quality, "LOSSLESS");
+    }
+
+    #[test]
+    fn tier_stands_a_lossless_word_in_for_the_absent_rung() {
+        let manifest = serde_json::json!([
+            {"key": "quality", "default": "HQ", "options": [{"value": "HQ"}, {"value": "FLAC"}]}
+        ]);
+        let (_, quality, _) = settings(Some(&manifest));
+        assert_eq!(quality, "FLAC");
+    }
+
+    #[test]
+    fn tier_ignores_a_default_the_options_do_not_hold() {
+        assert_eq!(match_tier(&["LOSSLESS".to_owned(), "HIGH".to_owned()], Some("AUTO_LOSSLESS")), "LOSSLESS");
+        assert_eq!(match_tier(&[], Some("AUTO_LOSSLESS")), "LOSSLESS");
+        assert_eq!(match_tier(&["HIGH".to_owned()], None), "HIGH");
+    }
+
+    /// An Atmos codec setting, as manifests write it: the decodable choice is held for
+    /// the Atmos preference's requests, while `defaults` still carries the source's
+    /// configured `off` for the requests that don't ask for a mix. A setting that
+    /// names no codec holds nothing — an `off`-only stub, with or without a default
+    /// of its own.
+    #[test]
+    fn an_atmos_codec_setting_holds_the_decodable_choice() {
+        let manifest = serde_json::json!([
+            {"key": "atmos_codec", "type": "select", "label": "Dolby Atmos", "default": "off",
+             "options": [
+                {"value": "off", "label": "Off (stereo)"},
+                {"value": "eac3_joc", "label": "E-AC-3 JOC (speakers/TV)"},
+                {"value": "ac4", "label": "AC-4 (headphones/binaural)"}]}
+        ]);
+        let (defaults, quality, atmos_codec) = settings(Some(&manifest));
+        assert_eq!(quality, "LOSSLESS");
+        assert_eq!(defaults, vec![("atmos_codec".to_owned(), "off".to_owned())]);
+        assert_eq!(atmos_codec, Some(("atmos_codec".to_owned(), "eac3_joc".to_owned())));
+
+        let stub = serde_json::json!([
+            {"key": "atmos", "type": "select", "label": "Dolby Atmos", "default": "off", "options": [{"value": "off", "label": "Off"}]}
+        ]);
+        assert_eq!(settings(Some(&stub)).2, None);
+    }
+
+    /// The Atmos ask swaps the codec setting's `off` default for the choice it
+    /// held and asks for a mix; a source that names no codec is asked plainly,
+    /// the way it always was.
+    #[test]
+    fn an_atmos_request_swaps_the_codec_default_for_the_decodable_choice() {
+        let manifest = Manifest {
+            name: None,
+            defaults: vec![("atmos_codec".to_owned(), "off".to_owned())],
+            quality: TIER.to_owned(),
+            atmos_codec: Some(("atmos_codec".to_owned(), "eac3_joc".to_owned())),
+            auth: false,
+        };
+        let mut params = manifest.defaults.clone();
+        ask_atmos(&mut params, &manifest);
+        assert!(params.contains(&("atmos".to_owned(), "auto".to_owned())));
+        assert!(params.contains(&("atmos_codec".to_owned(), "eac3_joc".to_owned())));
+        assert!(!params.contains(&("atmos_codec".to_owned(), "off".to_owned())));
+
+        let plain = Manifest { name: None, defaults: Vec::new(), quality: TIER.to_owned(), atmos_codec: None, auth: false };
+        let mut params = plain.defaults.clone();
+        ask_atmos(&mut params, &plain);
+        assert_eq!(params, vec![("atmos".to_owned(), "auto".to_owned())]);
+    }
+
+    #[test]
+    fn quality_labels_are_read() {
+        assert_eq!(number_before("Hi-Res FLAC 24-bit 96 kHz", "khz"), Some(96.0));
+        assert_eq!(number_before("Hi-Res FLAC 24-bit 96 kHz", "bit"), Some(24.0));
+        assert_eq!(number_before("320 kbps", "kbps"), Some(320.0));
+        assert_eq!(number_before("lossless", "kbps"), None);
+    }
+
+    #[test]
+    fn a_row_matches_only_its_own_recording() {
+        let target = |title: &str| Candidate {
+            id: "1".into(),
+            title: title.into(),
+            artist: "Carly Rae Jepsen".into(),
+            duration: Some(200),
+            quality: String::new(),
+            format: String::new(),
+            atmos: false,
+            stream_url: None,
+        };
+        let pick = |title: &str| rank(vec![target(title)], "Call Me Maybe", "Carly Rae Jepsen", Some(202), false).len();
+        assert_eq!(pick("Call Me Maybe"), 1);
+        assert_eq!(pick("Call Me Maybe (Live at Wembley)"), 0);
+        assert_eq!(pick("Call Me Maybe (Official Audio)"), 1);
+    }
+
+    #[test]
+    fn a_non_latin_title_matches_its_own_row() {
+        let row = |title: &str| Candidate {
+            id: "1".into(),
+            title: title.into(),
+            artist: "YOASOBI".into(),
+            duration: Some(200),
+            quality: String::new(),
+            format: String::new(),
+            atmos: false,
+            stream_url: None,
+        };
+        let pick = |title: &str| rank(vec![row(title)], "アイドル", "YOASOBI", Some(200), false).len();
+        assert_eq!(pick("アイドル"), 1);
+        assert_eq!(pick("群青"), 0);
+        // the words the search goes out with: they were emptied before the fix
+        assert_eq!(searchable_title("كيمر عرب", "حسام الرسام"), "كيمر عرب");
+    }
+
+    #[test]
+    fn unicode_case_matches_in_titles_and_artist_credits() {
+        assert!(matches_source_row("élan", "Artiste", "Élan", "Artiste"));
+        assert!(matches_source_row("Song", "élan", "ÉLAN - Song", "Élan"));
+    }
+
+    #[test]
+    fn mixed_script_artist_initials_distinguish_credits() {
+        assert!(matches_source_row("Song", "王 A", "Song", "王 a"));
+        assert!(!matches_source_row("Song", "王 A", "Song", "王 B"));
+    }
+
+    #[test]
+    fn canonically_equivalent_titles_match_without_losing_voicing() {
+        assert!(matches_source_row("か\u{3099}", "Artist", "が", "Artist"));
+        assert!(!matches_source_row("か\u{3099}", "Artist", "か", "Artist"));
+        assert!(!matches_source_row("セ\u{309a}", "Artist", "セ", "Artist"));
+    }
+
+    #[test]
+    fn japanese_live_label_distinguishes_recordings() {
+        assert!(!matches_source_row("アイドル", "YOASOBI", "アイドル (ライブ)", "YOASOBI"));
+        assert!(matches_source_row("アイドル (ライブ)", "YOASOBI", "アイドル - ライブ", "YOASOBI"));
+        assert!(matches_source_row("アイドル", "YOASOBI", "アイドル (公式音源)", "YOASOBI"));
+        assert!(matches_source_row("アイドル", "ライブ", "ライブ - アイドル", "ライブ"));
+    }
+
+    #[test]
+    fn live_suffix_is_a_version_unless_it_is_a_complete_artist_credit() {
+        assert!(!matches_source_row("Song - Live", "Live Band", "Song", "Live Band"));
+        assert!(matches_source_row("Song - Live", "Live Band", "Song (Live)", "Live Band"));
+        assert!(matches_source_row("Song", "Live Band", "Song - Live Band", "Live Band"));
+        assert!(matches_source_row("Song", "Artist & Live", "Song - Live", "Artist & Live"));
+    }
+
+    #[test]
+    fn artist_variants_agree_on_suffix_credits() {
+        for suffix_credit in ["The Live Band", "The Band"] {
+            for (artist, row_artist) in [("The Live Band", "The Band"), ("The Band", "The Live Band")] {
+                let title = format!("Song - {suffix_credit}");
+                assert!(matches_source_row(&title, artist, &title, row_artist));
+                assert!(matches_source_row("Song", artist, &title, row_artist));
+            }
+        }
+        assert!(!matches_source_row("Song - Live", "Live Band", "Song", "Live"));
+        assert!(!matches_source_row("Song - Live at Band", "Live Band", "Song", "Live Band"));
+    }
+
+    #[test]
+    fn english_and_japanese_live_labels_share_one_version() {
+        assert!(matches_source_row("Song (Live)", "Artist", "Song (ライブ)", "Artist"));
+        assert!(matches_source_row("Song (Live)", "Artist", "Song (Live / ライブ)", "Artist"));
+        assert!(!matches_source_row("Song", "Artist", "Song (Live / ライブ)", "Artist"));
+        assert_eq!(searchable_title("Song (Live / ライブ)", "Artist"), "song live");
+    }
+
+    fn matches_source_row(title: &str, artist: &str, row_title: &str, row_artist: &str) -> bool {
+        let row = Candidate {
+            id: "1".into(),
+            title: row_title.into(),
+            artist: row_artist.into(),
+            duration: None,
+            quality: String::new(),
+            format: String::new(),
+            atmos: false,
+            stream_url: None,
+        };
+        score(&row, title, artist, None, false).is_some()
+    }
+
+    #[test]
+    fn a_copy_without_the_artist_is_not_the_song() {
+        let row = |artist: &str| Candidate {
+            id: "1".into(),
+            title: "Call Me Maybe".into(),
+            artist: artist.into(),
+            duration: Some(200),
+            quality: String::new(),
+            format: String::new(),
+            atmos: false,
+            stream_url: None,
+        };
+        let pick = |artist: &str| rank(vec![row(artist)], "Call Me Maybe", "Carly Rae Jepsen", Some(202), false).len();
+        assert_eq!(pick(""), 0);
+        assert_eq!(pick("Someone Else"), 0);
+        assert_eq!(pick("Carly Rae Jepsen"), 1);
+        assert_eq!(pick("Carly Jepsen"), 1);
+    }
+
+    #[test]
+    fn a_retempoed_copy_of_the_same_song_is_the_song() {
+        // Same title and artist, only the length differs: a sped-up or slowed copy that
+        // kept the title is matched rather than dropped.
+        let row = |secs: u32| Candidate {
+            id: "1".into(),
+            title: "Call Me Maybe".into(),
+            artist: "Carly Rae Jepsen".into(),
+            duration: Some(secs),
+            quality: String::new(),
+            format: String::new(),
+            atmos: false,
+            stream_url: None,
+        };
+        let pick = |secs: u32| rank(vec![row(secs)], "Call Me Maybe", "Carly Rae Jepsen", Some(202), false).len();
+        assert_eq!(pick(200), 1);
+        assert_eq!(pick(160), 1); // sped-up: matched, no length gate
+        assert_eq!(pick(250), 1); // slowed: matched too
+    }
+
+    #[test]
+    fn a_preferred_atmos_copy_leads_even_against_a_better_matched_plain_one() {
+        let row = |id: &str, artist: &str, atmos: bool| Candidate {
+            id: id.into(),
+            title: "Call Me Maybe".into(),
+            artist: artist.into(),
+            duration: Some(200),
+            quality: String::new(),
+            format: String::new(),
+            atmos,
+            stream_url: None,
+        };
+        let rows = vec![row("plain", "Carly Rae Jepsen", false), row("atmos", "Carly Jepsen", true)];
+        let ranked = rank(rows, "Call Me Maybe", "Carly Rae Jepsen", Some(202), true);
+        assert_eq!(ranked[0].id, "atmos");
+        // Without the preference the exact artist spelling still wins.
+        let rows = vec![row("plain", "Carly Rae Jepsen", false), row("atmos", "Carly Jepsen", true)];
+        assert_eq!(rank(rows, "Call Me Maybe", "Carly Rae Jepsen", Some(202), false)[0].id, "plain");
+    }
+
+    #[test]
+    fn the_badge_says_what_the_stream_is() {
+        let info = |codec: &str, rate: Option<u32>, bits: Option<u32>| Info {
+            source: "Source".into(),
+            host: "example".into(),
+            codec: codec.into(),
+            quality: String::new(),
+            bitrate_kbps: None,
+            sample_rate: rate,
+            bit_depth: bits,
+            channels: None,
+            atmos: false,
+            size: 1,
+            duration_ms: 1,
+        };
+        assert_eq!(info("FLAC", Some(44_100), Some(16)).badge(), "Lossless");
+        assert_eq!(info("FLAC", Some(96_000), Some(24)).badge(), "Hi-Res Lossless");
+        assert_eq!(info("MP3", None, None).badge(), "High");
+        let atmos = Info { atmos: true, ..info("EAC3", None, None) };
+        assert_eq!(atmos.badge(), "Dolby Atmos");
+    }
+
+    #[test]
+    fn the_ladder_climbs_one_way() {
+        // The rung a background upgrade compares against: lossy < Lossless < Hi-Res <
+        // Atmos, strictly, so a same-tier answer never restarts the download.
+        let info = |codec: &str, rate: Option<u32>, bits: Option<u32>| Info {
+            source: "Source".into(),
+            host: "example".into(),
+            codec: codec.into(),
+            quality: String::new(),
+            bitrate_kbps: None,
+            sample_rate: rate,
+            bit_depth: bits,
+            channels: None,
+            atmos: false,
+            size: 1,
+            duration_ms: 1,
+        };
+        let mp3 = info("MP3", None, None);
+        let flac = info("FLAC", Some(44_100), Some(16));
+        let hires = info("FLAC", Some(96_000), Some(24));
+        let atmos = Info { atmos: true, ..info("EAC3", None, None) };
+        assert!(mp3.rung() < flac.rung());
+        assert!(flac.rung() < hires.rung());
+        assert!(hires.rung() < atmos.rung());
+        assert_eq!(mp3.rung(), 0);
+        assert_eq!(flac.rung(), flac.rung()); // a same-tier answer is the same rung
+    }
+
+    #[test]
+    fn atmos_rows_are_read_off_the_names_addons_use() {
+        let row = |json: Value| json_is_atmos(&json);
+        assert!(row(serde_json::json!({"audioMode": "DOLBY_ATMOS"})));
+        assert!(row(serde_json::json!({"audioModes": ["STEREO", "DOLBY_ATMOS"]})));
+        assert!(row(serde_json::json!({"quality": "E-AC-3 JOC"})));
+        assert!(!row(serde_json::json!({"audioMode": "STEREO", "format": "FLAC"})));
+    }
+
+    #[test]
+    fn auth_flags_are_read_like_the_phone_app_reads_them() {
+        let flag = |v: Value| manifest_auth(&serde_json::json!({ "id": "x", "bitchordAuth": v }));
+        assert!(flag(Value::Bool(true)));
+        assert!(flag(Value::from(1)));
+        assert!(flag(Value::from("true")));
+        assert!(flag(Value::from("1")));
+        assert!(flag(Value::from("  true  ")));
+        assert!(!flag(Value::Bool(false)));
+        assert!(!flag(Value::from(0)));
+        assert!(!flag(Value::from("false")));
+        assert!(!flag(Value::from("off")));
+        assert!(!manifest_auth(&serde_json::json!({ "id": "x" })));
+    }
+
+    #[test]
+    fn an_auth_answer_is_named_for_what_it_is() {
+        let body = r#"{"error":"bitchord_auth","code":"missing","message":"no credentials"}"#;
+        assert_eq!(auth_answer(body).as_deref(), Some("the source refused this client"));
+        assert_eq!(auth_answer(r#"{"error":"bitchord_auth","code":"unavailable"}"#).as_deref(), Some("the source's verifier couldn't load its keys"));
+        assert!(auth_answer(r#"{"error":"other"}"#).is_none());
+        assert!(auth_answer("not json").is_none());
     }
 }

@@ -36,7 +36,6 @@ mod jam;
 mod innertube;
 mod jsc;
 mod heatmap;
-mod hires;
 mod history;
 mod hook;
 mod lastfm;
@@ -158,10 +157,7 @@ fn main() -> eframe::Result {
     update::clean_portable();
     stream::init_dev_hooks();
     proxy::init(&data_dir());
-    // The user's own audio sources, read from the credential store: off this thread, so
-    // the window doesn't wait for it. A song started before they're read plays from YouTube.
-    std::thread::spawn(|| drop(sources::load(&data_dir())));
-    // What a run that ended badly left of a download from one of them.
+    // What a run that ended badly left of a download from one of the user's sources.
     std::thread::spawn(|| backend::sweep_own_parts(&data_dir()));
     rtss::init(&data_dir());
     // Installed themes, before the saved one is looked up by its id.

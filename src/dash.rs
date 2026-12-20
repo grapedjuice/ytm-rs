@@ -1,4 +1,4 @@
-//! Audio out of a DASH manifest: an add-on hands over an MPD whose Dolby Atmos (E-AC-3
+//! Audio out of a DASH manifest: an source hands over an MPD whose Dolby Atmos (E-AC-3
 //! JOC) or hi-res FLAC rendition is fetched whole, decoded to stereo PCM, so the player
 //! seeks and mixes it like any other file. Windows has no E-AC-3 decoder of its own and
 //! symphonia doesn't carry one; filmcraft-ac3 does that decode here, symphonia the FLAC.
@@ -21,10 +21,10 @@ const MAX_BYTES: usize = 96 * 1024 * 1024;
 /// Segments fetched at once from a CDN: the file is spread wide and six lanes
 /// fill it fast.
 const CDN_PARALLEL: usize = 6;
-/// Segments fetched at once from a host that serves the audio itself. An add-on
+/// Segments fetched at once from a host that serves the audio itself. An source
 /// that proxies its own renditions fronts a small upstream pool, and six lanes
 /// of ~900 KB segments is exactly the burst it exhausts under — a player that
-/// asks for one segment at a time is what those add-ons hold up with. Three
+/// asks for one segment at a time is what those sources hold up with. Three
 /// lanes measure a full ~35 MB rendition in well under half a minute on such a
 /// host while still leaving it room to breathe.
 const ADDON_PARALLEL: usize = 3;
@@ -50,7 +50,7 @@ pub struct Audio {
     pub atmos: bool,
 }
 
-/// Add-on metadata fills in MPDs that omit format details; explicit MPD values
+/// Source metadata fills in MPDs that omit format details; explicit MPD values
 /// remain authoritative.
 pub async fn fetch_with_hints(
     http: &reqwest::Client,
@@ -60,7 +60,7 @@ pub async fn fetch_with_hints(
     bitrate_kbps: Option<u32>,
 ) -> anyhow::Result<Audio> {
     let started = std::time::Instant::now();
-    let response = http.get(mpd_url).timeout(FETCH_TIMEOUT).header("User-Agent", crate::hires::agent()).send().await.map_err(wire)?.error_for_status().map_err(wire)?;
+    let response = http.get(mpd_url).timeout(FETCH_TIMEOUT).header("User-Agent", crate::sources::agent()).send().await.map_err(wire)?.error_for_status().map_err(wire)?;
     let base = response.url().clone();
     let text = response.text().await.map_err(wire)?;
     let manifest_fetch_ms = started.elapsed().as_millis();
@@ -68,8 +68,8 @@ pub async fn fetch_with_hints(
     let plan = Plan::parse_with_hints(&text, base.as_str(), sample_rate, bit_depth, bitrate_kbps)?;
     log::debug!("DASH manifest ready: segments={} fetch_ms={} parse_ms={}", plan.segments.len(), manifest_fetch_ms, parse_started.elapsed().as_millis());
     // The host the rendition comes from decides the pace. A CDN spreads a file
-    // wide enough for parallel lanes; an add-on serving its own audio (the MPD
-    // host matching the add-on host that handed it out) is carrying every byte
+    // wide enough for parallel lanes; an source serving its own audio (the MPD
+    // host matching the source host that handed it out) is carrying every byte
     // through one small origin and gets the gentle walk.
     let lanes = if serves_own_audio(mpd_url) { ADDON_PARALLEL } else { CDN_PARALLEL };
     let init = get(http, &plan.init).await?;
@@ -154,13 +154,13 @@ pub async fn fetch_with_hints(
 }
 
 async fn get(http: &reqwest::Client, url: &str) -> anyhow::Result<bytes::Bytes> {
-    // A segment 502/503/504 is the origin having a moment (an add-on proxying its
+    // A segment 502/503/504 is the origin having a moment (an source proxying its
     // own audio, mid-rendition): asked again at once it usually answers, and one
     // retry turns a whole-rendition failure back into the two-second delay it
     // should have been. Anything else, or a second refusal, is a real failure.
     let mut attempt = 0;
     loop {
-        let r = http.get(url).timeout(FETCH_TIMEOUT).header("User-Agent", crate::hires::agent()).send().await.map_err(wire)?;
+        let r = http.get(url).timeout(FETCH_TIMEOUT).header("User-Agent", crate::sources::agent()).send().await.map_err(wire)?;
         let status = r.status();
         if matches!(status.as_u16(), 502..=504) && attempt == 0 {
             attempt += 1;
@@ -171,7 +171,7 @@ async fn get(http: &reqwest::Client, url: &str) -> anyhow::Result<bytes::Bytes> 
     }
 }
 
-/// Whether the MPD's host is one of the configured add-ons' own: such a host is
+/// Whether the MPD's host is one of the configured sources' own: such a host is
 /// proxying the audio through the origin it also answers API calls on, rather
 /// than handing out a CDN's links. The set is fed by `hires::note_media_host` as
 /// links are seen, so a first-ever rendition from an unknown host takes the CDN
@@ -181,13 +181,13 @@ fn serves_own_audio(mpd_url: &str) -> bool {
     MEDIA_HOSTS.lock().unwrap_or_else(|p| p.into_inner()).contains(&host)
 }
 
-/// The hosts add-ons have been seen serving their own renditions from. Shared
-/// process-wide because the add-on list lives in the backend and `dash::fetch`
+/// The hosts sources have been seen serving their own renditions from. Shared
+/// process-wide because the source list lives in the backend and `dash::fetch`
 /// only ever sees one URL.
 static MEDIA_HOSTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-/// Record that an add-on handed out a rendition served from its own host, so
-/// `dash::fetch` paces that host's downloads accordingly. Called by the add-on
+/// Record that an source handed out a rendition served from its own host, so
+/// `dash::fetch` paces that host's downloads accordingly. Called by the source
 /// client as each stream answer arrives.
 pub fn note_media_host(addon_base: &str, rendition_url: &str) {
     let (Some(addon), Some(media)) = (url::Url::parse(addon_base).ok(), url::Url::parse(rendition_url).ok()) else { return };
@@ -397,7 +397,7 @@ fn decode(bytes: &[u8]) -> anyhow::Result<(Vec<u8>, u32)> {
                     downmix(&d.channels, &mut pcm);
                 }
                 // Enhanced coupling / AHT and the like: this copy can't play, so the
-                // caller falls back to the add-on's next one.
+                // caller falls back to the source's next one.
                 Err(filmcraft_ac3::Error::Unsupported(why)) => anyhow::bail!("the Atmos stream uses {why}"),
                 Err(_) => {}
             }
@@ -735,7 +735,7 @@ mod tests {
             </Representation>
           </AdaptationSet></Period>
         </MPD>"#;
-        // Add-on MPDs often use opaque, extensionless ticket URLs.
+        // Source MPDs often use opaque, extensionless ticket URLs.
         let plan = Plan::parse_with_hints(xml, "https://cdn.example.com/album/stream", None, None, None).unwrap();
         assert_eq!(plan.init, "https://cdn.example.com/album/init.mp4");
         assert_eq!(plan.segments, vec!["https://cdn.example.com/album/seg-1.m4s"]);

@@ -210,17 +210,9 @@ settings-sources-downloads = Descarcă din surse
 settings-sources-downloads-desc = Piesele se descarcă din sursele tale dacă sunt disponibile acolo. Se păstrează fișierul original, cu excepția cazului în care ai ales formatul MP3. Fișierele audio fără pierderi pot ocupa de cel puțin zece ori mai mult spațiu, inclusiv la descărcările automate.
 settings-source-address = Adresa sursei
 settings-source-add = Adaugă
-settings-source-kept-note = Adresa se păstrează în Managerul de acreditări Windows sau, dacă acesta nu poate fi folosit, într-un fișier pe care doar tu îl poți citi.
-settings-source-kept-note-system = Adresa se păstrează în depozitul de chei al sistemului sau, dacă acesta nu poate fi folosit, într-un fișier pe care doar tu îl poți citi.
-settings-source-added = S-a adăugat sursa { $name } ({ $host }).
+settings-source-kept-note = Adresa se păstrează în setările aplicației, doar pe acest computer, și nu este trimisă nicăieri.
 settings-source-bad-address = Adresa nu este validă pentru o sursă audio.
-settings-source-insecure = Folosește o adresă care începe cu https://. Adresele care încep cu http:// funcționează doar pe acest computer sau în rețeaua de acasă.
-settings-source-unreachable = Nu s-a putut stabili conexiunea la această adresă. Este posibil ca sursa să fie indisponibilă sau ca rețeaua ori furnizorul de internet să blocheze conexiunea.
-settings-source-not-a-source = Răspunsul primit de la această adresă nu corespunde unei surse audio.
-settings-source-no-search = Sursa nu poate căuta piese, așa că nu poate fi folosită.
-settings-source-declined = Sursa nu acceptă cereri de la Aeri.
 settings-source-already-added = Această sursă este deja în listă.
-settings-source-save-failed = Nu s-au putut salva sursele: { $error }
 
 ## Music videos
 

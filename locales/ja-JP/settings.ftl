@@ -213,19 +213,11 @@ settings-sources-downloads = 追加した取得元からダウンロード
 settings-sources-downloads-desc = 追加した取得元で利用できる曲は、そこからダウンロードします。ダウンロード形式が MP3 の場合を除き、元のファイル形式のまま保存します。ロスレス音源はファイルサイズが10倍以上になることがあり、自動ダウンロードにも適用されます。
 settings-source-address = 取得元のアドレス
 settings-source-add = 追加
-settings-source-kept-note = アドレスは Windows 資格情報マネージャーに保存されます。利用できない場合は、自分だけが読み取れるファイルに保存されます。
-settings-source-kept-note-system = アドレスはシステムのキーリングに保存されます。利用できない場合は、自分だけが読み取れるファイルに保存されます。
+settings-source-kept-note = アドレスはアプリの設定に保存されます。このパソコン上のみで、どこにも送信されません。
 # { $name }: what the source calls itself. { $host }: the host name in its address.
-settings-source-added = { $name }（{ $host }）を追加しました。
 # Under the source address, when it can't be added.
 settings-source-bad-address = 音源の取得元として有効なアドレスではありません。
-settings-source-insecure = https:// のアドレスを使用してください。暗号化されていない http:// は、このパソコンまたは自宅のネットワークでのみ利用できます。
-settings-source-unreachable = 指定したアドレスに接続できませんでした。サービスが停止しているか、ネットワークまたはインターネット接続事業者によってブロックされている可能性があります。
-settings-source-not-a-source = 指定したアドレスから音源の取得元として有効な応答がありませんでした。
-settings-source-no-search = この取得元は曲の検索に対応していないため、利用できません。
-settings-source-declined = この取得元は Aeri からのリクエストを受け付けていません。
 settings-source-already-added = この取得元はすでに追加されています。
-settings-source-save-failed = 音源の取得元を保存できませんでした：{ $error }
 
 ## Music videos
 

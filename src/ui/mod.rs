@@ -406,9 +406,6 @@ enum Dialog {
     ConfirmClearCache,
     /// Clearing the listening history (Settings › Storage), asked about first.
     ConfirmClearHistory,
-    /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
-    /// asked about first.
-    ConfirmSource(crate::sources::UserSource),
     /// Installing or switching to the theme of this id, which came by a link, asked about
     /// first. Settings › Themes doesn't ask.
     ConfirmTheme(String),
@@ -522,10 +519,8 @@ pub struct Channels {
 /// Settings › Network's connection test: not run (`None`), running (`Some(None)`), or
 /// its answer (works, message).
 type ProxyTest = Option<Option<(bool, String)>>;
-/// A check of a source's address: `Some(None)` while it runs, then what it found.
-type SourceCheck = Option<Option<Result<crate::sources::UserSource, crate::sources::AddError>>>;
-/// An add-on link's Test: `None` not run, `Some(None)` running, `Some(Some(..))` the verdict.
-type AddonTest = Option<Option<(bool, String)>>;
+/// A source's Test: `None` not run, `Some(None)` running, `Some(Some(..))` the verdict.
+type SourceTest = Option<Option<(bool, String, Option<String>)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
@@ -1139,24 +1134,20 @@ pub struct App {
     proxy_url: String,
     proxy_error: Option<String>,
     proxy_test: Arc<std::sync::Mutex<ProxyTest>>,
-    /// Settings › Playback › Sources: the address being typed, the check of it, and what
-    /// there is to say of the last change (an error when `false`).
+    /// Settings › Playback › Sources: the address being typed, and what there is to say
+    /// of the last change (an error when `false`).
     source_url: String,
-    source_check: Arc<std::sync::Mutex<SourceCheck>>,
     source_note: Option<(bool, String)>,
-    /// Settings › Playback › Add-ons: the links, in the order given, each one's switch,
-    /// and the Test verdicts keyed by the link as typed.
-    hires_sources: Vec<String>,
-    hires_enabled: Vec<bool>,
-    /// The add-a-link row is open, and what's typed in it.
-    hires_adding: bool,
-    hires_draft: String,
-    hires_focus: bool,
-    hires_tests: std::collections::HashMap<String, Arc<std::sync::Mutex<AddonTest>>>,
-    /// Ask the add-ons for Dolby Atmos renditions when they offer one.
+    /// The source links, in the order given, each one's switch, the name its manifest
+    /// gives it where one was read, and the Test verdicts keyed by the link as typed.
+    sources: Vec<String>,
+    sources_enabled: Vec<bool>,
+    source_names: std::collections::HashMap<String, String>,
+    source_tests: std::collections::HashMap<String, Arc<std::sync::Mutex<SourceTest>>>,
+    /// Ask the sources for Dolby Atmos renditions when they offer one.
     prefer_atmos: bool,
-    /// What the playing stream is, when an add-on supplied it, with its generation.
-    audio_info: Option<(u64, crate::hires::Info)>,
+    /// What the playing stream is, when an source supplied it, with its generation.
+    audio_info: Option<(u64, crate::sources::Info)>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
     /// The media controls' cover as a local file (video id, `file://` path), fetched
@@ -1364,11 +1355,13 @@ impl App {
         crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
         crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
         crate::sources::set_downloads(get("sources_downloads").is_some_and(|v| v == "1"));
-        // The add-on links and switches, as they were saved.
-        let hires_sources: Vec<String> = get("hires_source").unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
-        let hires_disabled: std::collections::HashSet<String> = get("hires_disabled").unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
-        let hires_enabled: Vec<bool> = hires_sources.iter().map(|s| !hires_disabled.contains(s.as_str())).collect();
-        backend.set_hires_source(&hires_sources.iter().enumerate().filter(|(i, _)| hires_enabled[*i]).map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("\n"));
+        // The source links, switches and names, as they were saved (from before they were
+        // sources, under their old keys).
+        let sources: Vec<String> = get("sources").or_else(|| get("hires_source")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+        let disabled: std::collections::HashSet<String> = get("sources_disabled").or_else(|| get("hires_disabled")).unwrap_or_default().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+        let sources_enabled: Vec<bool> = sources.iter().map(|s| !disabled.contains(s.as_str())).collect();
+        let source_names: std::collections::HashMap<String, String> = get("sources_names").and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+        backend.set_sources(&sources.iter().enumerate().filter(|(i, _)| sources_enabled[*i]).map(|(_, s)| s.as_str()).collect::<Vec<_>>().join("\n"));
         let prefer_atmos = get("prefer_atmos").is_some_and(|v| v == "1");
         backend.set_prefer_atmos(prefer_atmos);
         crate::lastfm::init(backend.data_dir());
@@ -1664,14 +1657,11 @@ impl App {
             proxy_error: None,
             proxy_test: Default::default(),
             source_url: String::new(),
-            source_check: Default::default(),
             source_note: None,
-            hires_sources,
-            hires_enabled,
-            hires_adding: false,
-            hires_draft: String::new(),
-            hires_focus: false,
-            hires_tests: Default::default(),
+            sources,
+            sources_enabled,
+            source_names,
+            source_tests: Default::default(),
             prefer_atmos,
             audio_info: None,
             restart_app: false,
@@ -3425,10 +3415,11 @@ impl App {
         storage.set_string("download_format", crate::downloads::format().key().to_owned());
         storage.set_string("download_opus_only", b(crate::downloads::opus_only()));
         storage.set_string("sources_downloads", b(crate::sources::downloads()));
-        let hires_source = self.hires_sources.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-        let hires_disabled: Vec<&str> = self.hires_sources.iter().enumerate().filter(|(i, _)| !self.hires_enabled.get(*i).copied().unwrap_or(true)).map(|(_, s)| s.trim()).filter(|s| !s.is_empty()).collect();
-        storage.set_string("hires_source", hires_source);
-        storage.set_string("hires_disabled", hires_disabled.join("\n"));
+        let sources = self.sources.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+        let disabled: Vec<&str> = self.sources.iter().enumerate().filter(|(i, _)| !self.sources_enabled.get(*i).copied().unwrap_or(true)).map(|(_, s)| s.trim()).filter(|s| !s.is_empty()).collect();
+        storage.set_string("sources", sources);
+        storage.set_string("sources_disabled", disabled.join("\n"));
+        storage.set_string("sources_names", serde_json::to_string(&self.source_names).unwrap_or_default());
         storage.set_string("prefer_atmos", b(self.prefer_atmos));
         storage.set_string("output_device", self.destination.key());
         storage.set_string("output_device_name", self.destination_name.clone());

@@ -30,17 +30,12 @@ const RETRIES: u32 = 6;
 /// A response that delivers nothing for this long is dead; a slow one that keeps
 /// delivering is fine, however long the block takes.
 const STALL: Duration = Duration::from_secs(20);
-/// For a file of one of the user's own sources, fewer tries and a shorter wait: one whose
-/// server dies or goes quiet mid-song is given up on in about ten seconds (two tries of
-/// five), and the song goes on from YouTube, which has it too, where it was.
-const SOURCE_RETRIES: u32 = 1;
+/// A source's file is given this long per read before it's called quiet: downloads
+/// from one, whole, never sit on a server that sends nothing.
 const SOURCE_STALL: Duration = Duration::from_secs(5);
 /// The largest file of a source's that's opened. The buffer's bookkeeping is sized by
 /// what the server says the file's size is, before a byte of it is read.
 pub const SOURCE_MAX: u64 = 2 * 1024 * 1024 * 1024;
-/// How much of a source's file is read to tell what it is (`probe_source`): an Ogg says
-/// what it holds 28 bytes in.
-const SOURCE_HEAD: usize = 64;
 /// googlevideo occasionally starts rejecting a URL partway through (HTTP 403);
 /// a freshly resolved URL for the same video resumes the download.
 pub(crate) const MAX_REFRESHES: u32 = 2;
@@ -83,10 +78,6 @@ pub enum Media {
     /// A podcast feed's file on its own server: the same ranges, asked for in a
     /// `Range` header (googlevideo's `&range=` means nothing there).
     Feed(String),
-    /// A file one of the user's own sources pointed at (`sources::Found`), `local` when
-    /// the source is: the same ranges in a `Range` header, asked as `sources::get` asks,
-    /// with nothing of YouTube's sent along.
-    Source { url: String, local: bool },
     /// An HLS playlist's segments, one block each.
     Segments(Vec<String>),
     /// HLS segments carrying audio and video in MPEG-TS. Only the AAC is buffered.
@@ -98,7 +89,7 @@ type RefreshCallback = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Resul
 
 pub struct Refresh {
     pub(crate) callback: RefreshCallback,
-    /// Add-on minting creates a session; one attempt is enough to replace a rejected URL.
+    /// Source minting creates a session; one attempt is enough to replace a rejected URL.
     pub(crate) once: bool,
 }
 
@@ -107,7 +98,7 @@ pub struct Refresh {
 pub enum Format {
     /// AAC in MP4: YouTube's streams, and saved songs.
     Aac,
-    /// Opus in WebM: YouTube without Premium, and add-ons that serve it.
+    /// Opus in WebM: YouTube without Premium, and sources that serve it.
     Opus,
     /// A file rodio opens with a hint and MIME type: FLAC, ALAC, WAV, MP3, Vorbis.
     File { hint: &'static str, mime: Option<String> },
@@ -126,7 +117,7 @@ impl Format {
 }
 
 /// How a source takes byte ranges: YouTube's URLs carry them in the query string,
-/// add-on servers expect the standard `Range` header.
+/// source servers expect the standard `Range` header.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ranging {
     Query,
@@ -205,22 +196,18 @@ pub struct Shared {
     /// A podcast feed's file (`Media::Feed`): MP3 mostly, which seeks by estimate,
     /// since an exact seek in MP3 reads every frame before the spot.
     pub feed: bool,
-    /// A file of one of the user's own sources (`Media::Source`): what it is (FLAC, ALAC or
-    /// AAC in an MP4, WAV, MP3) is told by its start, never by what the source said of it.
+    /// A song's file as one of the listener's sources served it (`from_bytes_with_format`):
+    /// what it is (FLAC, ALAC or AAC in an MP4, WAV, MP3) is told by its start, never by
+    /// what the source said of it.
     pub own: bool,
-    /// What the player can say about this stream, when its source reported it (add-ons).
-    pub hires_info: Option<crate::hires::Info>,
+    /// What the player can say about this stream, when its source reported it.
+    pub hires_info: Option<crate::sources::Info>,
     /// How long the audio runs by the file itself, where that was read (`set_length`).
     length: std::sync::OnceLock<u64>,
     /// What the file's start shows it to be, where that's not what it was taken for (`saw`).
     seen: std::sync::OnceLock<crate::quality::Codec>,
-    /// A source's file whose download stopped because its server wasn't reached, or went
-    /// quiet: not for what the server said of this file.
-    unreached: std::sync::atomic::AtomicBool,
     /// Not to be played from again (`retire`).
     retired: std::sync::atomic::AtomicBool,
-    /// Which of the user's sources its file is from (`set_from`).
-    from: std::sync::OnceLock<u64>,
     /// HLS: each segment's start (s). Its blocks are the segments.
     pub segments: Option<Arc<[f64]>>,
     /// Flips to true once the download task has stopped (complete, failed or cancelled).
@@ -246,7 +233,7 @@ impl Shared {
 
     /// A buffer for `total` bytes. `head_only` (a prefetch) fetches just the start until
     /// a reader opens it.
-    pub fn new(total: u64, duration_ms: u64, loudness_db: Option<f32>, format: Format, hires_info: Option<crate::hires::Info>, head_only: bool) -> Arc<Self> {
+    pub fn new(total: u64, duration_ms: u64, loudness_db: Option<f32>, format: Format, hires_info: Option<crate::sources::Info>, head_only: bool) -> Arc<Self> {
         Self::build(block_count(total), total, total > WINDOWED_FROM, duration_ms, loudness_db, format, false, false, None, hires_info, head_only)
     }
 
@@ -258,6 +245,7 @@ impl Shared {
     /// A buffer for a file of `total` bytes from one of the user's own sources. Its length
     /// isn't known before it's looked at (`look`, `set_length`), and nothing says how loud
     /// it is, so normalization leaves it as it is.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the constructor its tests open, for a file that decodes from its start alone"))]
     pub fn source(total: u64, opus: bool, head_only: bool) -> Arc<Self> {
         Self::build(block_count(total), total, total > WINDOWED_FROM, 0, None, Format::from_opus(opus), false, true, None, None, head_only)
     }
@@ -271,7 +259,7 @@ impl Shared {
 
     /// A buffer for a DASH FLAC stream's fragments, starting at `starts` (s): each block
     /// is one fragment, decoded to float PCM as it arrives (`dash::Source`).
-    pub fn dash(starts: Vec<f64>, duration_ms: u64, format: Format, hires_info: Option<crate::hires::Info>, head_only: bool) -> Arc<Self> {
+    pub fn dash(starts: Vec<f64>, duration_ms: u64, format: Format, hires_info: Option<crate::sources::Info>, head_only: bool) -> Arc<Self> {
         Self::build(starts.len(), 0, true, duration_ms, None, format, false, false, Some(starts.into()), hires_info, head_only)
     }
 
@@ -284,7 +272,7 @@ impl Shared {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn build(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, format: Format, feed: bool, own: bool, segments: Option<Arc<[f64]>>, hires_info: Option<crate::hires::Info>, head_only: bool) -> Arc<Self> {
+    fn build(n: usize, total: u64, windowed: bool, duration_ms: u64, loudness_db: Option<f32>, format: Format, feed: bool, own: bool, segments: Option<Arc<[f64]>>, hires_info: Option<crate::sources::Info>, head_only: bool) -> Arc<Self> {
         let limit = if head_only { HEAD_BLOCKS.min(n) } else { n };
         LIVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Arc::new(Self {
@@ -316,9 +304,7 @@ impl Shared {
             hires_info,
             length: std::sync::OnceLock::new(),
             seen: std::sync::OnceLock::new(),
-            unreached: std::sync::atomic::AtomicBool::new(false),
             retired: std::sync::atomic::AtomicBool::new(false),
-            from: std::sync::OnceLock::new(),
             segments,
             done: tokio::sync::watch::Sender::new(false),
             changed: tokio::sync::Notify::new(),
@@ -327,11 +313,6 @@ impl Shared {
             refusal_told: std::sync::atomic::AtomicBool::new(false),
             info: std::sync::OnceLock::new(),
         })
-    }
-
-    /// Says how long the audio runs, once, as the file itself has it.
-    pub fn set_length(&self, ms: u64) {
-        let _ = self.length.set(ms);
     }
 
     /// The track's length: the file's own where it was read (`set_length`), else what
@@ -351,12 +332,6 @@ impl Shared {
         self.seen.get().copied()
     }
 
-    /// A source's file whose download stopped because its server wasn't reached, or went
-    /// quiet, so it's the source that's left out for a while and not only this song.
-    pub fn unreached(&self) -> bool {
-        self.unreached.load(std::sync::atomic::Ordering::Acquire)
-    }
-
     /// What plays from it goes on, but the song isn't played from it again (a replay, a
     /// repeat): where its audio comes from has changed since it was opened.
     pub fn retire(&self) {
@@ -365,16 +340,6 @@ impl Shared {
 
     pub fn retired(&self) -> bool {
         self.retired.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// Which of the user's sources the file is from (`sources::Found::mark`), so a file
-    /// that's no use is held against that source alone.
-    pub fn set_from(&self, source: u64) {
-        let _ = self.from.set(source);
-    }
-
-    pub fn from(&self) -> Option<u64> {
-        self.from.get().copied()
     }
 
     /// Says what the audio is, once.
@@ -396,7 +361,7 @@ impl Shared {
     }
 
     /// A buffer that's already whole, in whatever container it was decoded to.
-    pub fn from_bytes_with_format(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>, format: Format, hires_info: Option<crate::hires::Info>) -> Arc<Self> {
+    pub fn from_bytes_with_format(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>, format: Format, hires_info: Option<crate::sources::Info>) -> Arc<Self> {
         let total = data.len() as u64;
         let shared = Self::new(total, duration_ms, loudness_db, format, hires_info, false);
         let data = Bytes::from(data);
@@ -609,12 +574,6 @@ impl Shared {
         self.changed.notify_waiters();
     }
 
-    /// How much of the file is in memory, for other modules' tests.
-    #[cfg(test)]
-    pub fn held_bytes(&self) -> u64 {
-        self.inner.lock().unwrap().blocks.iter().flatten().map(|b| b.len() as u64).sum()
-    }
-
     /// `put`, for other modules' tests.
     #[cfg(test)]
     pub fn put_for_test(&self, idx: usize, data: Bytes) {
@@ -683,7 +642,7 @@ impl UrlSlot {
         let urls: &mut [String] = match &mut slot.0 {
             Media::File(url) => std::slice::from_mut(url),
             Media::Segments(urls) | Media::TransportStream(urls) => urls,
-            Media::Feed(_) | Media::Source { .. } => return false,
+            Media::Feed(_) => return false,
         };
         if !urls.iter().any(|u| host_of(u) == Some(tried_host)) {
             return true;
@@ -737,7 +696,7 @@ fn unresponsive(e: &anyhow::Error) -> bool {
     e.is::<Stalled>() || e.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect)
 }
 
-/// Nothing came for this long (`STALL`, or `SOURCE_STALL` from one of the user's sources).
+/// Nothing came for this long (`STALL`, or `SOURCE_STALL` from a source's file).
 #[derive(Debug)]
 struct Stalled(Duration);
 
@@ -764,14 +723,7 @@ pub async fn download_behind(http: reqwest::Client, media: Media, ua: String, sh
     run(Some(http), media, ua, shared, refresh, ranging, ahead).await;
 }
 
-/// `download`, for a file of one of the user's own sources: every request for it goes
-/// through `sources::get`, so no client of the app's, and nothing it sends YouTube, is
-/// part of it.
-pub async fn download_source(url: String, local: bool, shared: Arc<Shared>, refresh: Option<Refresh>) {
-    run(None, Media::Source { url, local }, String::new(), shared, refresh, Ranging::Header, None).await;
-}
-
-/// `http`: the client the stream's URLs were resolved with (none for `Media::Source`).
+/// `http`: the client the stream's URLs were resolved with.
 async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Arc<Shared>, refresh: Option<Refresh>, ranging: Ranging, ahead: Option<Ahead>) {
     let segments = shared.segments.as_ref().map(|s| s.len());
     let transport_stream = matches!(&media, Media::TransportStream(_));
@@ -779,13 +731,10 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
     // than one AAC frame (e.g. 2 ms).
     let short_tail = transport_stream && shared.segments.as_ref().and_then(|starts| starts.last())
         .is_some_and(|&start| (shared.duration_ms as f64 - start * 1000.0) < 10.0);
-    // A source's file that stops for good is one the song isn't opened from again for a
-    // while (`on_refused`), whatever stopped it: YouTube has the song too.
-    let own = matches!(&media, Media::Source { .. });
-    let retries = if own { SOURCE_RETRIES } else { RETRIES };
-    // An add-on's URL is a minted link: a refusal means that link went stale, and
+    // An source's URL is a minted link: a refusal means that link went stale, and
     // one fresh mint replaces it (the refresh's `once`).
-    let addon = refresh.as_ref().is_some_and(|r| r.once);
+    let minted = refresh.as_ref().is_some_and(|r| r.once);
+    let retries = RETRIES;
     let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((media, 0)), refresh, segments });
     let mut set = tokio::task::JoinSet::new();
     for _ in 0..WORKERS {
@@ -813,47 +762,44 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                 let what = if segments.is_some() { format!("segment {idx}") } else { format!("range {a}-{b}") };
                 let mut attempt = 0;
                 loop {
-                    let (url, range, version, local) = {
-                        let slot = slot.url.lock().await;
-                        match &slot.0 {
-                            Media::File(url) => (match ranging {
-                                Ranging::Query => format!("{url}&range={a}-{b}"),
-                                Ranging::Header => url.clone(),
-                            }, match ranging {
-                                Ranging::Query => Range::Param(a, b),
-                                Ranging::Header => Range::Header(a, b),
-                            }, slot.1, None),
-                            Media::Feed(url) => (url.clone(), Range::Header(a, b), slot.1, None),
-                            Media::Source { url, local } => (url.clone(), Range::Header(a, b), slot.1, Some(*local)),
-                            Media::Segments(urls) | Media::TransportStream(urls) => (urls[idx].clone(), Range::Whole, slot.1, None),
+                let (url, range, version) = {
+                    let slot = slot.url.lock().await;
+                    match &slot.0 {
+                        Media::File(url) => (match ranging {
+                            Ranging::Query => format!("{url}&range={a}-{b}"),
+                            Ranging::Header => url.clone(),
+                        }, match ranging {
+                            Ranging::Query => Range::Param(a, b),
+                            Ranging::Header => Range::Header(a, b),
+                        }, slot.1),
+                        Media::Feed(url) => (url.clone(), Range::Header(a, b), slot.1),
+                        Media::Segments(urls) | Media::TransportStream(urls) => (urls[idx].clone(), Range::Whole, slot.1),
+                    }
+                };
+                let res = if idx >= FAIL_FROM.load(std::sync::atomic::Ordering::Relaxed) {
+                    Err(anyhow::anyhow!("simulated network failure"))
+                } else if segments.is_none() && idx >= REFUSE_FROM.load(std::sync::atomic::Ordering::Relaxed) {
+                    Err(anyhow::Error::new(SimulatedRefusal))
+                } else {
+                    // A refreshed URL is tied to the address that resolved it, which is the
+                    // current shared client's (a proxy may have switched exits since).
+                    let client = http.clone().filter(|_| version == 0).unwrap_or_else(crate::proxy::http);
+                    fetch(&client, &url, &ua, range).await.and_then(|data| {
+                        let empty_tail = short_tail && Some(idx + 1) == segments && data.is_empty();
+                        if transport_stream && !empty_tail {
+                            crate::hls::unpack_audio(&data)
+                        } else {
+                            Ok(data)
                         }
-                    };
-                    let res = if idx >= FAIL_FROM.load(std::sync::atomic::Ordering::Relaxed) {
-                        Err(anyhow::anyhow!("simulated network failure"))
-                    } else if segments.is_none() && idx >= REFUSE_FROM.load(std::sync::atomic::Ordering::Relaxed) {
-                        Err(anyhow::Error::new(SimulatedRefusal))
-                    } else if let Some(local) = local {
-                        fetch_source(&url, local, a, b, shared.total).await
-                    } else {
-                        // A refreshed URL is tied to the address that resolved it, which is the
-                        // current shared client's (a proxy may have switched exits since).
-                        let client = http.clone().filter(|_| version == 0).unwrap_or_else(crate::proxy::http);
-                        fetch(&client, &url, &ua, range).await.and_then(|data| {
-                            let empty_tail = short_tail && Some(idx + 1) == segments && data.is_empty();
-                            if transport_stream && !empty_tail {
-                                crate::hls::unpack_audio(&data)
-                            } else {
-                                Ok(data)
-                            }
-                        })
-                    };
+                    })
+                };
                     match res {
                         Ok(data) => {
                             shared.put(idx, data);
                             break;
                         }
-                        Err(e) if addon && is_media_rejected(&e) => {
-                            // An add-on's link went stale (or its session did): one fresh
+                        Err(e) if minted && is_media_rejected(&e) => {
+                            // An source's link went stale (or its session did): one fresh
                             // mint replaces it, and without one the stream is dead — failed
                             // like any download that ran out, so the player moves on.
                             if shared.is_stopped() || !slot.renew(version).await {
@@ -880,15 +826,9 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                             let refreshed = slot.url.lock().await.1;
                             let refused = is_forbidden(&e);
                             let tail = if refused { format!(" after {refreshed} URL refresh(es)") } else { String::new() };
-                            // One of the user's sources whose server wasn't reached is left out
-                            // altogether for a while (`Shared::unreached`), said before the
-                            // failure is.
-                            if own && unreached(&e) {
-                                shared.unreached.store(true, std::sync::atomic::Ordering::Release);
-                            }
                             // Only a source whose every fresh URL was refused too goes on record:
                             // a refresh that failed or came back different says nothing of it.
-                            shared.fail(format!("{what}: {e:#}{tail}"), refused, own || addon || (refused && refreshed >= MAX_REFRESHES));
+                            shared.fail(format!("{what}: {e:#}{tail}"), refused, minted || (refused && refreshed >= MAX_REFRESHES));
                             return;
                         }
                     }
@@ -919,7 +859,6 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
 
 pub(crate) fn is_forbidden(e: &anyhow::Error) -> bool {
     e.is::<SimulatedRefusal>()
-        || e.is::<RanOut>()
         || e.downcast_ref::<reqwest::Error>()
             .and_then(reqwest::Error::status)
             .is_some_and(|s| s == reqwest::StatusCode::FORBIDDEN)
@@ -929,7 +868,7 @@ fn rejected_media(status: reqwest::StatusCode) -> bool {
     matches!(status, reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE)
 }
 
-/// Whether the media a download asked for was refused (401/403/404/410): an add-on's
+/// Whether the media a download asked for was refused (401/403/404/410): an source's
 /// minted link went stale, and its stream answers a fresh mint rather than retries.
 pub(crate) fn is_media_rejected(error: &anyhow::Error) -> bool {
     error.is::<SimulatedRefusal>() || error.downcast_ref::<reqwest::Error>()
@@ -1007,55 +946,11 @@ async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range) -> any
     Ok(buf.freeze())
 }
 
-/// A source's address that doesn't answer for its file any more (it ran out, mostly):
-/// a fresh one is asked for, as after YouTube's 403.
-#[derive(Debug)]
-struct RanOut(reqwest::StatusCode);
-
-impl std::fmt::Display for RanOut {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "HTTP {}", self.0.as_u16())
-    }
-}
-
-impl std::error::Error for RanOut {}
-
-fn ran_out(status: reqwest::StatusCode) -> bool {
-    matches!(status.as_u16(), 401 | 403 | 404 | 410)
-}
-
 /// Whether a source's file failed at the connection (its server wasn't reached, sent
 /// nothing, or was cut off), as against by what the server answered for this file.
+#[cfg_attr(not(test), expect(dead_code, reason = "the pass-over ask was the old source files', which its tests still exercise"))]
 pub fn unreached(e: &anyhow::Error) -> bool {
-    e.is::<Stalled>() || e.is::<Unreached>() || e.is::<ComeBack>() || crate::sources::unreachable(e) || e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.status().is_none())
-}
-
-/// Bytes `a`-`b` of a file of one of the user's sources, through `sources::get`: its
-/// rules for where a source may send the app hold for every request, and nothing of
-/// YouTube's goes along. Errors leave the address out, which may hold a token.
-/// It's bytes `a`-`b` of a file `total` long, as the source said when it was opened, or
-/// an error: a server that sends another range, or another file's, would have the wrong
-/// bytes played as these.
-async fn fetch_source(url: &str, local: bool, a: u64, b: u64, total: u64) -> anyhow::Result<Bytes> {
-    let stalled = || anyhow::Error::new(Stalled(SOURCE_STALL));
-    let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(reqwest::header::RANGE, format!("bytes={a}-{b}").parse()?);
-    let mut resp = tokio::time::timeout(SOURCE_STALL, crate::sources::get(url, local, headers)).await.map_err(|_| stalled())??;
-    let status = resp.status();
-    if ran_out(status) {
-        return Err(RanOut(status).into());
-    }
-    anyhow::ensure!(status == reqwest::StatusCode::PARTIAL_CONTENT, "the source answered HTTP {} for a range", status.as_u16());
-    anyhow::ensure!(content_range(resp.headers()) == Some((a, b, total)), "the source sent another range than the one asked for");
-    let expect = (b - a + 1) as usize;
-    anyhow::ensure!(resp.content_length().is_none_or(|n| n <= expect as u64), "the source sent more than the range asked for");
-    let mut buf = bytes::BytesMut::with_capacity(expect);
-    while let Some(chunk) = tokio::time::timeout(SOURCE_STALL, resp.chunk()).await.map_err(|_| stalled())?.map_err(reqwest::Error::without_url)? {
-        anyhow::ensure!(buf.len() + chunk.len() <= expect, "the source sent more than the range asked for");
-        buf.extend_from_slice(&chunk);
-    }
-    anyhow::ensure!(buf.len() == expect, "short read: {} of {expect} bytes", buf.len());
-    Ok(buf.freeze())
+    e.is::<Stalled>() || e.is::<Unreached>() || e.is::<ComeBack>() || e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.status().is_none())
 }
 
 /// Why a file of one of the user's sources couldn't be had just now, though it may be
@@ -1076,6 +971,7 @@ impl std::error::Error for NotNow {}
 /// time, its download stalled): then it's the source that's left out for a while, and
 /// not only this song.
 #[derive(Debug)]
+#[cfg_attr(not(test), expect(dead_code, reason = "constructed by its tests, as one kind of `unreached`"))]
 pub struct Unreached(pub String);
 
 impl std::fmt::Display for Unreached {
@@ -1091,6 +987,7 @@ impl std::error::Error for Unreached {}
 #[derive(Debug)]
 pub struct ComeBack {
     status: u16,
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by `retry_after`, which its tests exercise"))]
     after: Option<Duration>,
 }
 
@@ -1104,6 +1001,7 @@ impl std::error::Error for ComeBack {}
 
 /// How long the server a source's file is on asked to be left alone, if `e` is it
 /// saying so (`ComeBack`).
+#[cfg_attr(not(test), expect(dead_code, reason = "the wait-out ask was the old download pool's, which its tests exercise"))]
 pub fn retry_after(e: &anyhow::Error) -> Option<Duration> {
     e.downcast_ref::<ComeBack>()?.after
 }
@@ -1127,56 +1025,6 @@ fn retry_after_of(value: &str, now: std::time::SystemTime) -> Option<Duration> {
     let at = u64::try_from(days * 86_400 + h * 3_600 + m * 60 + s).ok()?;
     let now = now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     Some(Duration::from_secs(at.saturating_sub(now)))
-}
-
-/// A file one of the user's sources pointed at, before any of it is played: where it
-/// ends up after its redirects (so they aren't followed again for every range), its size
-/// and its first bytes. Asked with a small range, which also shows the server serves
-/// ranges: one that doesn't is no use here (the song plays from YouTube), since a file
-/// read from its start alone can't be seeked in or kept in memory in part. The size is
-/// the server's word, and the buffer is laid out by it: none, zero, one that isn't a
-/// number that fits, or more than `SOURCE_MAX` is refused.
-pub async fn probe_source(url: &str, local: bool) -> anyhow::Result<(String, u64, Bytes)> {
-    let mut headers = reqwest::header::HeaderMap::new();
-    headers.insert(reqwest::header::RANGE, format!("bytes=0-{}", SOURCE_HEAD - 1).parse()?);
-    let mut resp = crate::sources::get(url, local, headers).await?;
-    let status = resp.status();
-    // An error (its server's, an address that ran out) isn't the file's own doing.
-    if !status.is_success() {
-        return Err(NotNow(format!("the source's file wasn't served (HTTP {})", status.as_u16())).into());
-    }
-    anyhow::ensure!(status == reqwest::StatusCode::PARTIAL_CONTENT, "the source's file isn't served in ranges (HTTP {})", status.as_u16());
-    let (from, to, total) = content_range(resp.headers()).ok_or_else(|| anyhow::anyhow!("the source didn't give the file's size"))?;
-    anyhow::ensure!(total >= SOURCE_HEAD as u64, "the source's file is too short to be audio");
-    anyhow::ensure!(total <= SOURCE_MAX, "the source's file is too large ({} MB)", total / (1024 * 1024));
-    anyhow::ensure!((from, to) == (0, SOURCE_HEAD as u64 - 1), "the source sent another range than the one asked for");
-    anyhow::ensure!(resp.content_length().is_none_or(|n| n <= SOURCE_HEAD as u64), "the source sent more than the range asked for");
-    let at = resp.url().to_string();
-    let mut head = bytes::BytesMut::with_capacity(SOURCE_HEAD);
-    while let Some(chunk) = resp.chunk().await.map_err(reqwest::Error::without_url)? {
-        anyhow::ensure!(head.len() + chunk.len() <= SOURCE_HEAD, "the source sent more than the range asked for");
-        head.extend_from_slice(&chunk);
-    }
-    anyhow::ensure!(head.len() == SOURCE_HEAD, "the source's file is too short to be audio");
-    Ok((at, total, head.freeze()))
-}
-
-/// What a `Content-Range` header says was sent: `bytes a-b/total`, as three numbers.
-/// `None` for anything else, a total that isn't known ("*") too, or a range that
-/// doesn't lie within the file.
-fn content_range(headers: &reqwest::header::HeaderMap) -> Option<(u64, u64, u64)> {
-    parse_content_range(headers.get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?)
-}
-
-fn parse_content_range(value: &str) -> Option<(u64, u64, u64)> {
-    // The unit's name is any case (RFC 9110).
-    let value = value.trim();
-    value.get(..6).filter(|unit| unit.eq_ignore_ascii_case("bytes "))?;
-    let (range, total) = value[6..].split_once('/')?;
-    let (a, b) = range.split_once('-')?;
-    let number = |n: &str| n.trim().parse::<u64>().ok();
-    let (a, b, total) = (number(a)?, number(b)?, number(total)?);
-    (a <= b && b < total).then_some((a, b, total))
 }
 
 /// Whether a file starting with `head` is Opus as this app plays it: in WebM (where what
@@ -1725,23 +1573,23 @@ pub fn look_file(path: &Path) -> anyhow::Result<Looked> {
     Ok(Looked { codec, bit_depth, sample_rate, duration: duration.or(read).filter(|d| !d.is_zero()) })
 }
 
-/// The whole of a file one of the user's sources pointed at, written to `to` as it
-/// comes (never held in memory), for a download: asked through `sources::get`, as every
-/// request for a source's file is. An error, and no file, unless all of it came: as
-/// many bytes as its server said. One whose server asks to be left alone for now (HTTP
-/// 429) or fails is the source's doing, not the file's (`unreached`).
-pub async fn fetch_source_file(url: &str, local: bool, to: &Path) -> anyhow::Result<u64> {
-    let fetched = fetch_source_to(url, local, to).await;
+/// The whole of a file one of the listener's sources pointed at, written to `to` as it
+/// comes (never held in memory), for a download: asked with the client its link was
+/// resolved by, as the source's own name. An error, and no file, unless all of it came:
+/// as many bytes as its server said. One whose server asks to be left alone for now
+/// (HTTP 429) or fails is the source's doing, not the file's (`unreached`).
+pub async fn fetch_source_file(http: &reqwest::Client, url: &str, to: &Path) -> anyhow::Result<u64> {
+    let fetched = fetch_source_to(http, url, to).await;
     if fetched.is_err() {
         let _ = std::fs::remove_file(to);
     }
     fetched
 }
 
-async fn fetch_source_to(url: &str, local: bool, to: &Path) -> anyhow::Result<u64> {
+async fn fetch_source_to(http: &reqwest::Client, url: &str, to: &Path) -> anyhow::Result<u64> {
     use std::io::Write;
     let stalled = || anyhow::Error::new(Stalled(SOURCE_STALL));
-    let mut resp = tokio::time::timeout(SOURCE_STALL, crate::sources::get(url, local, reqwest::header::HeaderMap::new())).await.map_err(|_| stalled())??;
+    let mut resp = tokio::time::timeout(SOURCE_STALL, http.get(url).header("User-Agent", crate::sources::agent()).send()).await.map_err(|_| stalled())??;
     let status = resp.status();
     if status.as_u16() == 429 || status.is_server_error() {
         let after = resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| retry_after_of(v, std::time::SystemTime::now()));
@@ -1762,7 +1610,7 @@ async fn fetch_source_to(url: &str, local: bool, to: &Path) -> anyhow::Result<u6
     if let Some(said) = said.filter(|&n| n != got) {
         return Err(NotNow(format!("the source's file was cut short: {got} of {said} bytes")).into());
     }
-    anyhow::ensure!(got >= SOURCE_HEAD as u64, "the source's file is too short to be audio");
+    anyhow::ensure!(got > 0, "the source's file is empty");
     file.into_inner().map_err(|e| e.into_error())?.sync_all()?;
     Ok(got)
 }
@@ -1933,7 +1781,7 @@ fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
 
 /// A song's decoder: rodio's own (AAC, a downloaded .mp3, a podcast feed's MP3, or a file
 /// of one of the user's sources: FLAC, ALAC, WAV), Opus, or one of the decoded-in-process
-/// kinds (DASH FLAC fragments, PCM an add-on handed over already decoded).
+/// kinds (DASH FLAC fragments, PCM an source handed over already decoded).
 pub enum TrackDecoder {
     Aac(Mp4Trim<rodio::Decoder<StreamReader>>),
     /// Boxed: its decoder state is about 11 KB.
@@ -2726,19 +2574,6 @@ mod tests {
         assert_eq!(super::container(&wav24(48_000, 0..4)), Some(super::Container::Wav));
         assert_eq!(super::container(b"ID3\x04\0\0\0\0\0\0"), Some(super::Container::Mp3));
         assert_eq!(super::container(&page), None);
-    }
-
-    /// A `Content-Range` is taken only as `bytes a-b/total`, the range within the file.
-    #[test]
-    fn content_ranges_are_read_strictly() {
-        use super::parse_content_range as read;
-        assert_eq!(read("bytes 0-63/1000"), Some((0, 63, 1000)));
-        assert_eq!(read(" bytes 64-999/1000 "), Some((64, 999, 1000)));
-        assert_eq!(read("Bytes 0-63/1000"), Some((0, 63, 1000)), "the unit in any case");
-        assert_eq!(read("BYTES 0-63/1000"), Some((0, 63, 1000)));
-        for wrong in ["bytes 0-63/*", "bytes */1000", "bytes 0-1000/1000", "bytes 9-8/1000", "items 0-63/1000", "0-63/1000", "bytes 0-63", "bytes -1-63/1000", ""] {
-            assert_eq!(read(wrong), None, "{wrong:?}");
-        }
     }
 
     /// What a file holds is what its track says, wherever the track is: FLAC in an Ogg is

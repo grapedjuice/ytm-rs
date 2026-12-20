@@ -1823,6 +1823,17 @@ pub fn floating_rect(look: &crate::preset::Preset, slot: Rect) -> Rect {
     }
 }
 
+/// Where the floating bar is beside a sidebar as tall as the window. `slot` is its panel
+/// without the sidebar, `left` where the sidebar's panel leaves it to start.
+pub fn floating_rect_beside(look: &crate::preset::Preset, slot: Rect, left: f32) -> Rect {
+    let beside = floating_rect(look, slot.with_min_x(left));
+    match look.chrome.bar_align {
+        crate::preset::BarAlign::Content => beside,
+        // No wider than it is beside the sidebar, so it only ever has to move right.
+        crate::preset::BarAlign::Window => beside.translate(vec2((slot.center().x - beside.width() / 2.0).max(left) - beside.left(), 0.0)),
+    }
+}
+
 /// The floating bar, over the page. `slot`: its panel.
 pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     let look = app.look();
@@ -3459,7 +3470,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
 
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
@@ -3468,6 +3479,37 @@ mod tests {
         let c = egui::Color32::from_rgb(10, 80, 120);
         assert_eq!(super::bar_fill(Some(c), look, 0.5), c);
         assert_ne!(super::bar_fill(None, look, 1.0), c);
+    }
+
+    /// Beside a sidebar as tall as the window, the floating bar is in the middle of the window
+    /// or of what's beside the sidebar, and never over the sidebar.
+    #[test]
+    fn a_floating_bar_keeps_clear_of_a_full_height_sidebar() {
+        use crate::preset::{BarAlign, Preset};
+        // The sidebar is 236 wide, the bar's margin 14.
+        let at = |window: f32, align: BarAlign, max: Option<f32>| {
+            let mut look = Preset::default();
+            look.chrome.bar_align = align;
+            look.chrome.bar_max_px = max;
+            let slot = egui::Rect::from_min_max(egui::pos2(14.0, 700.0), egui::pos2(window - 14.0, 772.0));
+            let r = floating_rect_beside(&look, slot, 250.0);
+            assert!(r.left() >= 250.0 && r.right() <= slot.right() && r.y_range() == slot.y_range(), "{r:?} in {window}");
+            // With no sidebar in the way, it's where it always was.
+            assert_eq!(floating_rect_beside(&look, slot, slot.left()), floating_rect(&look, slot));
+            (r.left(), r.right())
+        };
+        // Room for both: each in its own middle.
+        assert_eq!(at(1400.0, BarAlign::Window, Some(800.0)), (300.0, 1100.0));
+        assert_eq!(at(1400.0, BarAlign::Content, Some(800.0)), (418.0, 1218.0));
+        // The window's middle would put it over the sidebar: moved right, just clear of it.
+        assert_eq!(at(1000.0, BarAlign::Window, Some(600.0)), (250.0, 850.0));
+        assert_eq!(at(1000.0, BarAlign::Content, Some(600.0)), (318.0, 918.0));
+        // No narrower limit than the room beside the sidebar: all of it, either way.
+        for align in [BarAlign::Window, BarAlign::Content] {
+            assert_eq!(at(760.0, align, Some(600.0)), (250.0, 746.0));
+            assert_eq!(at(1400.0, align, None), (250.0, 1386.0));
+            assert_eq!(at(1400.0, align, Some(5000.0)), (250.0, 1386.0));
+        }
     }
 
     #[test]

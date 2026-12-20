@@ -2958,7 +2958,11 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !self.fullscreen {
+        // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
+        let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
+        // What of the sidebar is below the Settings sheet's region.
+        let mut side_foot = None;
+        if !self.fullscreen && !beside_bar {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -3052,6 +3056,19 @@ impl eframe::App for App {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
+            }
+            if beside_bar {
+                let [x, y] = look.chrome.bar_margin;
+                let r = egui::Panel::bottom("player").resizable(false)
+                    .exact_size(self.bar_height())
+                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 }))
+                    .show_separator_line(false)
+                    .show(ui, |ui| ui.max_rect())
+                    .inner;
+                // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
+                let slot = r.with_min_x(r.left() - side.response.rect.width());
+                floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
+                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
@@ -3149,6 +3166,14 @@ impl eframe::App for App {
         }
         let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
+        // A click on the sidebar closes it all the way down, beside the bar too.
+        if let Some(r) = side_foot.filter(|_| self.settings_open) {
+            let area = egui::Area::new(egui::Id::unique("settings-side-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
+            ctx.move_to_top(area.layer());
+            if area.show(&ctx, |ui| ui.allocate_rect(r, egui::Sense::click()).clicked()).inner {
+                self.settings_open = false;
+            }
+        }
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);

@@ -27,12 +27,22 @@ fn request(action: &str, value: &str) -> anyhow::Result<String> {
     })
 }
 
+pub fn accent() -> Option<[egui::Color32; 2]> {
+    let colors = request("accent", "").ok()?;
+    let (dark, light) = colors.split_once(',')?;
+    let rgb = |s: &str| {
+        let [_, r, g, b] = s.parse::<i32>().ok()?.to_be_bytes();
+        Some(egui::Color32::from_rgb(r, g, b))
+    };
+    Some([rgb(dark)?, rgb(light)?])
+}
+
 pub fn message(action: &str, value: &str) {
     if let Err(e) = request(action, value) { log::warn!("Android {action}: {e}"); }
 }
 
 mod layout;
-pub use layout::Layout;
+pub use layout::{Layout, feedback, mini_slot, slider_touch};
 
 pub mod login {
     use super::*;

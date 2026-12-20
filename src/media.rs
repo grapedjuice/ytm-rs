@@ -217,6 +217,8 @@ impl Media {
             #[cfg(target_os = "android")]
             crate::android::message("media", &serde_json::json!({
                 "title":t.title,"artist":t.artist,"album":t.album,
+                "play":crate::tr!("ui-play").to_string(), "pause":crate::tr!("ui-pause").to_string(),
+                "next":crate::tr!("ui-next").to_string(), "previous":crate::tr!("ui-previous").to_string(),
                 "duration":t.len.map(|v| v.as_millis())
             }).to_string());
             let _ = controls.set_metadata(MediaMetadata {

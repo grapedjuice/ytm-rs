@@ -2793,6 +2793,11 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
 /// that matches.
 fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
+    #[cfg(target_os = "android")]
+    {
+        use egui::scroll_area::{DragScroll, ScrollSource};
+        area = area.scroll_source(ScrollSource { drag: DragScroll::Always, ..Default::default() });
+    }
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
@@ -2801,7 +2806,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     column.set_clip_rect(rect.intersect(ui.clip_rect()));
     area.show_viewport(&mut column, |ui, viewport| {
         let w = ui.available_width();
-        let col = (w - 48.0).clamp(0.0, SETTINGS_COLUMN);
+        let col = (w - if cfg!(target_os = "android") { 28.0 } else { 48.0 }).clamp(0.0, SETTINGS_COLUMN);
         let side = ((w - col) / 2.0).min(127.0) as i8;
         egui::Frame::new().inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 0 }).show(ui, |ui| {
             ui.set_width(col);
@@ -2938,7 +2943,12 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
     let accent = app.accent_color();
     let mut pick = None;
-    egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).show(ui, |ui| {
+    let area = egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false);
+    #[cfg(target_os = "android")]
+    let area = area.scroll_source(egui::scroll_area::ScrollSource {
+        drag: egui::scroll_area::DragScroll::Always, ..Default::default()
+    });
+    area.show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
@@ -4054,10 +4064,12 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         divider(ui);
         {
             use super::AccentSource;
-            // System is offered where there's a system accent to follow (Windows).
+            // System is offered where there's a system accent to follow.
             let has_system = theme::system_accent().is_some();
             let desc = if app.accent_source == AccentSource::File {
                 tr!("settings-accent-desc-file").to_owned()
+            } else if has_system && cfg!(target_os = "android") {
+                tr!("android-accent-desc").to_owned()
             } else if has_system {
                 tr!("settings-accent-desc-windows").to_owned()
             } else {
@@ -5901,7 +5913,7 @@ fn stereo_settings(app: &mut App, ui: &mut Ui) {
 
 /// A dropdown's closed state: the chosen value and a chevron on a glass pill.
 pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, if cfg!(target_os = "android") { 48.0 } else { 36.0 }), Sense::click());
     let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
@@ -5936,7 +5948,7 @@ pub(super) fn option_row(ui: &mut Ui, label: &str, selected: bool) -> egui::Resp
 
 /// An option with an icon before it.
 fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if cfg!(target_os = "android") { 48.0 } else { 34.0 }), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || selected {
@@ -6062,12 +6074,16 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
     // more, as wide as it was last frame, so the text never runs under it.
     let drawn = ui.scope_id().with(("setting-control", title));
     let control_w = control_w.max(ui.data(|d| d.get_temp::<f32>(drawn)).unwrap_or(0.0));
-    let stacked = cfg!(target_os = "android") && w < control_w + 220.0;
+    let stacked = cfg!(target_os = "android") && (w < 440.0 || w < control_w + 220.0);
     let text_w = if stacked { w } else { (w - control_w - 20.0).max(200.0) };
     let base = widgets::ui_base();
-    let title_g = widgets::galley_based(ui, title, theme::semibold(14.5), theme::text(), text_w, base);
+    let title_g = if stacked {
+        widgets::galley_wrapped_based(ui, title, theme::semibold(15.0), theme::text(), text_w, 4, base)
+    } else {
+        widgets::galley_based(ui, title, theme::semibold(14.5), theme::text(), text_w, base)
+    };
     // Up to three lines, and as many again for each line the description starts itself.
-    let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, 3 * (1 + d.matches('\n').count()), base));
+    let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, if stacked { 16 } else { 3 } * (1 + d.matches('\n').count()), base));
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
     let h = if stacked { text_h + 72.0 } else { (text_h + 26.0).max(58.0) };
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -6189,14 +6205,17 @@ pub(super) fn slider_track(ui: &mut Ui, v: &mut f32, range: (f32, f32, f32), fro
 
 /// [`slider_track`] with the fill's start and the double-click's home apart.
 pub(super) fn slider_track_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), fill_from: Option<f32>, home: Option<f32>, width: f32, name: &str) -> egui::Response {
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, if cfg!(target_os = "android") { 48.0 } else { 26.0 }), Sense::click_and_drag());
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, if cfg!(target_os = "android") { 48.0 } else { 26.0 }), if cfg!(target_os = "android") { Sense::click() } else { Sense::click_and_drag() });
+    #[cfg(target_os = "android")]
+    let change = crate::android::slider_touch(&resp);
+    #[cfg(not(target_os = "android"))]
+    let change = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked());
     let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 4.0));
     let old = *v;
     // Back home on a double-click, as the equalizer's bands go back to 0.
     if let Some(home) = home.filter(|_| resp.double_clicked()) {
         *v = home;
-    } else if let Some(p) = resp.interact_pointer_pos()
-        && (resp.dragged() || resp.clicked())
+    } else if let Some(p) = change
     {
         let t = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
         *v = (((lo + t * (hi - lo)) / step).round() * step).clamp(lo, hi);

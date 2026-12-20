@@ -5,6 +5,7 @@ pub struct Layout {
     landscape_zoom: Option<f32>,
     deferred: Vec<egui::Event>,
     origin: Option<egui::Pos2>,
+    contact: Option<(egui::TouchId, egui::Pos2)>,
 }
 
 impl Layout {
@@ -14,6 +15,42 @@ impl Layout {
 
     pub fn adapt_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         ctx.options_mut(|options| options.input_options.max_click_dist = 9.0);
+        // A canceled Android touch emits PointerGone without a button-up.
+        // egui deliberately keeps such drags alive for desktop windows.
+        // Invalidate the tap and release before the next gesture arrives.
+        use egui::{Event, TouchPhase};
+        if !raw.events.is_empty() {
+            for event in std::mem::take(&mut raw.events) {
+                if let Event::Touch { device_id, id, phase, pos, force } = event {
+                    match phase {
+                        TouchPhase::Start if self.contact.is_none() => self.contact = Some((id, pos)),
+                        _ if self.contact.map(|c| c.0) != Some(id) => (),
+                        TouchPhase::Move => self.contact = Some((id, pos)),
+                        TouchPhase::End => {
+                            // Fast swipes can arrive with only DOWN and UP. Winit's
+                            // release still uses the last move's coordinates.
+                            if self.contact.take().is_some_and(|(_, p)| p.distance(pos) > 9.0) {
+                                raw.events.push(Event::Touch { device_id, id, phase: TouchPhase::Move, pos, force });
+                                raw.events.push(Event::PointerMoved(pos));
+                            }
+                        }
+                        TouchPhase::Cancel => {
+                            self.contact = None;
+                            self.deferred.clear();
+                            ctx.stop_dragging();
+                            let start = self.origin.unwrap_or(pos);
+                            raw.events.push(Event::PointerMoved(start + egui::vec2(0., 12.)));
+                            raw.events.push(Event::PointerButton {
+                                pos, button: egui::PointerButton::Primary, pressed: false,
+                                modifiers: egui::Modifiers::NONE,
+                            });
+                        }
+                        _ => (),
+                    }
+                }
+                raw.events.push(event);
+            }
+        }
         // Android can deliver the whole gesture between two rendered frames.
         // Hit-test at the original press. A scroll needs a frame with motion
         // while the pointer is still down, even for a single batched flick.
@@ -22,7 +59,6 @@ impl Layout {
             self.deferred.append(&mut raw.events);
             std::mem::swap(&mut raw.events, &mut self.deferred);
         }
-        use egui::{Event, TouchPhase};
         let mut pressed = false;
         let mut moved = false;
         let mut split = None;
@@ -64,7 +100,8 @@ impl Layout {
         if size.min_elem() < 80.0 || !size.is_finite() {
             return;
         }
-        let portrait = size.y > size.x;
+        // The IME and split screen can make a narrow phone wider than it is tall.
+        let portrait = size.y > size.x || size.x < 540.0;
         let mut preferred = zoom;
         if portrait != self.portrait {
             self.portrait = portrait;
@@ -86,4 +123,51 @@ impl Layout {
             ctx.set_zoom_factor(target);
         }
     }
+}
+
+pub fn feedback(ctx: &egui::Context, id: egui::Id, active: bool) -> f32 {
+    ctx.animate_bool_with_time(id.with("feedback"), active, 0.14)
+}
+
+pub fn mini_slot(card: egui::Rect, i: f32) -> egui::Rect {
+    egui::Rect::from_center_size(
+        egui::pos2(card.right() - 28.0 - i * 50.0, card.center().y),
+        egui::vec2(50.0, 52.0),
+    )
+}
+
+// Let the surrounding scroll area own vertical drags even when the finger
+// lands on a slider. Lock the axis once per gesture, including reversals.
+pub fn slider_touch(resp: &egui::Response) -> Option<egui::Pos2> {
+    let ctx = &resp.ctx;
+    let key = resp.id.with("slider-axis");
+    let (pressed, down, origin, pos) = ctx.input(|i| (
+        i.pointer.primary_pressed(), i.pointer.primary_down(),
+        i.pointer.press_origin(), i.pointer.interact_pos(),
+    ));
+    if pressed || !down {
+        ctx.data_mut(|d| d.remove::<bool>(key));
+    }
+    if resp.clicked() {
+        return resp.interact_pointer_pos();
+    }
+    let origin = origin?;
+    let pos = pos?;
+    if !down || !resp.enabled() || !resp.interact_rect.contains(origin) {
+        return None;
+    }
+    if pressed && resp.is_pointer_button_down_on() {
+        ctx.data_mut(|d| d.insert_temp(key, false));
+    }
+    let delta = pos - origin;
+    let horizontal = ctx.data(|d| d.get_temp::<bool>(key))?;
+    if !horizontal {
+        if delta.length() <= 9.0 { return None; }
+        if delta.y.abs() >= delta.x.abs() {
+            ctx.data_mut(|d| d.remove::<bool>(key));
+            return None;
+        }
+        ctx.data_mut(|d| d.insert_temp(key, true));
+    }
+    Some(pos)
 }

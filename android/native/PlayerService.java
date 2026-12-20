@@ -12,6 +12,7 @@ public final class PlayerService extends Service {
     private static final String CHANNEL = "playback";
     private static PlayerService active;
     private static String title = "", artist = "", album = "";
+    private static String play = "", pause = "", next = "", previous = "";
     private static long duration, position;
     private static boolean playing;
     private MediaSession session;
@@ -35,6 +36,10 @@ public final class PlayerService extends Service {
             JSONObject state = new JSONObject(data);
             if (state.has("title")) {
                 title = state.getString("title");
+                play = state.optString("play");
+                pause = state.optString("pause");
+                next = state.optString("next");
+                previous = state.optString("previous");
                 artist = state.optString("artist");
                 album = state.optString("album", "");
                 duration = state.optLong("duration", -1);
@@ -81,8 +86,18 @@ public final class PlayerService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent != null && intent.hasExtra("transport")) {
+            int action = intent.getIntExtra("transport", -1);
+            if (action >= 0 && action <= 3) command(action, 0);
+        }
         refresh();
         return START_NOT_STICKY;
+    }
+
+    private Notification.Action control(int icon, String label, int action) {
+        Intent intent = new Intent(this, PlayerService.class).putExtra("transport", action);
+        PendingIntent tap = PendingIntent.getService(this, action, intent, PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, icon), label, tap).build();
     }
 
     private void refresh() {
@@ -98,7 +113,14 @@ public final class PlayerService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, AeriActivity.class), PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.icon)
             .setContentTitle(title).setContentText(artist).setContentIntent(open)
-            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())).build());
+            // Android 8–12 use explicit actions. Newer releases read the session state.
+            .setOnlyAlertOnce(true)
+            .addAction(control(android.R.drawable.ic_media_previous, previous, 3))
+            .addAction(playing ? control(android.R.drawable.ic_media_pause, pause, 0)
+                               : control(android.R.drawable.ic_media_play, play, 1))
+            .addAction(control(android.R.drawable.ic_media_next, next, 2))
+            .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())
+                .setShowActionsInCompactView(0, 1, 2)).build());
         if (playing && !focused) {
             focused = manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
             if (!focused) { command(0, 0); paused(); }

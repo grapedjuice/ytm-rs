@@ -43,6 +43,10 @@ public final class AeriActivity extends NativeActivity {
     // by Aeri on worker threads and the Android main looper stays responsive.
     public String aeriRequest(String op, String value) {
         switch (op) {
+            case "accent":
+                if (Build.VERSION.SDK_INT < 31) return "";
+                return getColor(android.R.color.system_accent1_200) + "," +
+                    getColor(android.R.color.system_accent1_700);
             case "background":
                 runOnUiThread(() -> moveTaskToBack(true));
                 return "";

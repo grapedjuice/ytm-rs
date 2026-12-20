@@ -609,10 +609,10 @@ fn system_light() -> Option<bool> {
     None
 }
 
-/// The Windows accent colour, in the shade Windows itself uses on the surface being drawn:
+/// The system accent colour on Android 12+ or Windows, in the shade Windows itself uses on the surface being drawn:
 /// `AccentPalette`'s second entry on dark, its fifth on light, or the base accent if
 /// there's no palette. Read again every couple of seconds, so a new colour picked in
-/// Windows' settings shows without a restart. `None` off Windows or when the setting
+/// Windows' settings shows without a restart. `None` on unsupported systems or when the setting
 /// can't be read.
 pub fn system_accent() -> Option<Color32> {
     use std::time::{Duration, Instant};
@@ -694,7 +694,12 @@ fn read_system_accent() -> Option<[Color32; 2]> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+fn read_system_accent() -> Option<[Color32; 2]> {
+    crate::android::accent()
+}
+
+#[cfg(not(any(windows, target_os = "android")))]
 fn read_system_accent() -> Option<[Color32; 2]> {
     None
 }

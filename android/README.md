@@ -75,3 +75,16 @@ The tests use the Android input adapter and a headless egui playlist fixture.
 They exercise taps, batched and continuous swipes, drag handles, screen rotation
 and a long Spanish heading at several widths. The fixture does not test the
 Android window manager, graphics driver, audio or online services.
+
+## Phone controls
+
+In Settings, swipe vertically over a horizontal slider to scroll. Drag
+sideways to change its value. On Android 12 and later, select System as
+the accent color to use the device palette. The playback notification
+includes previous, play/pause and next actions on Android 8–12.
+
+To check a build on a phone, start a long playlist, scroll over a song and
+reverse direction before lifting your finger. Open Settings and repeat on
+a slider, then try a horizontal adjustment. Interrupt a swipe by opening
+the notification shade and check that the next swipe still scrolls. With
+a song playing, try the media controls from the lock screen.

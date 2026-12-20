@@ -8,7 +8,10 @@ use egui::{
 mod layout;
 const MIN_SIZE: [f32; 2] = [760., 480.];
 fn touch(phase: TouchPhase, y: f32) -> Vec<Event> {
-    let p = pos2(172., y);
+    touch_at(phase, pos2(172., y))
+}
+
+fn touch_at(phase: TouchPhase, p: Pos2) -> Vec<Event> {
     let touch = Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(1),
@@ -234,4 +237,139 @@ fn dragging_the_handle_preserves_the_release_position() {
     frame(touch(TouchPhase::Move, 320.));
     frame(touch(TouchPhase::End, 320.));
     assert_eq!(drop_at, Some(pos2(22., 320.)));
+}
+
+#[test]
+fn keyboard_keeps_phone_controls() {
+    let ctx = Context::default();
+    let mut layout = layout::Layout::default();
+    for h in [800., 320., 800.] {
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(412., h))),
+            ..Default::default()
+        };
+        layout.adapt_input(&ctx, &mut raw);
+        assert!(layout.portrait);
+    }
+}
+
+#[test]
+fn mini_player_buttons_are_separate_touch_targets() {
+    for w in [320., 360., 412., 480., 600., 800.] {
+        let card = Rect::from_min_size(pos2(8., 10.), vec2(w - 16., 62.));
+        let slots = [0., 1., 2.].map(|i| layout::mini_slot(card, i));
+        for r in slots {
+            assert!(card.contains_rect(r) && r.size().min_elem() >= 48.);
+            assert_eq!(slots.iter().filter(|s| s.contains(r.center())).count(), 1);
+        }
+        assert!(slots.windows(2).all(|pair| pair[0].left() >= pair[1].right()));
+        assert!(slots[2].left() - card.left() >= 140.);
+    }
+}
+
+#[test]
+fn press_animation_reverses_and_settles() {
+    let ctx = Context::default();
+    let frame = |t, down| {
+        let mut value = 0.;
+        let mut output = ctx.run_ui(RawInput {time: Some(t), ..Default::default()}, |ui| {
+            value = layout::feedback(ui.ctx(), ui.scope_id(), down);
+        });
+        output.textures_delta.clear();
+        value
+    };
+    assert_eq!(frame(0., false), 0.);
+    let first = frame(0.03, true);
+    let second = frame(0.07, true);
+    assert!(first < second && second < 1.);
+    assert!(frame(0.10, false) < second);
+    for n in 1..16 { frame(0.1 + n as f64 / 60., false); }
+    assert_eq!(frame(0.4, false), 0.);
+}
+
+#[test]
+fn rapid_taps_trigger_only_the_intended_mini_player_button() {
+    for w in [360., 412., 480., 800.] {
+        let ctx = Context::default();
+        let mut layout = layout::Layout::default();
+        let card = Rect::from_min_size(pos2(8., 600.), vec2(w - 16., 62.));
+        let slots = [0., 1., 2.].map(|i| layout::mini_slot(card, i));
+        let mut hits = vec![];
+        let mut frame = |events| {
+            let mut raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, 1000.))),
+                events,
+                ..Default::default()
+            };
+            layout.adapt_input(&ctx, &mut raw);
+            let mut output = ctx.run_ui(raw, |ui| {
+                for (i, r) in slots.iter().enumerate() {
+                    if ui.interact(*r, ui.scope_id().with(i), Sense::click()).clicked() {
+                        hits.push(i);
+                    }
+                }
+            });
+            output.textures_delta.clear();
+        };
+        frame(vec![]);
+        frame(vec![]);
+        for i in [2, 1, 0, 2] {
+            let p = slots[i].center();
+            let mut events = touch_at(TouchPhase::Start, p);
+            events.extend(touch_at(TouchPhase::End, p));
+            frame(events);
+            frame(vec![]);
+        }
+        assert_eq!(hits, [2, 1, 0, 2]);
+    }
+}
+
+#[test]
+fn vertical_swipes_over_settings_never_change_a_slider() {
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    use TouchPhase::*;
+    let ctx = Context::default();
+    let mut layout = layout::Layout::default();
+    let mut changes = 0;
+    let mut frame = |events| {
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360., 740.))),
+            events, ..Default::default()
+        };
+        layout.adapt_input(&ctx, &mut raw);
+        let mut offset = 0.;
+        let mut output = ctx.run_ui(raw, |ui| {
+            let out = egui::ScrollArea::vertical()
+                .scroll_source(ScrollSource { drag: DragScroll::Always, ..Default::default() })
+                .show(ui, |ui| {
+                    for _ in 0..50 {
+                        let (_, resp) = ui.allocate_exact_size(vec2(320., 60.), Sense::click());
+                        if layout::slider_touch(&resp).is_some() { changes += 1; }
+                    }
+                });
+            offset = out.state.clamped_offset().y;
+        });
+        output.textures_delta.clear();
+        (changes, offset, ctx.input(|i| i.pointer.primary_down()))
+    };
+    frame(vec![]);
+    frame(vec![]);
+    frame(touch(Start, 480.));
+    let cancel = vec![touch(Cancel, 480.)[0].clone(), Event::PointerGone];
+    assert_eq!(frame(cancel), (0, 0., false));
+    frame(touch(Start, 480.));
+    frame(touch_at(Move, pos2(230., 481.)));
+    assert!(frame(touch_at(End, pos2(230., 481.))).0 > 0);
+    let count = frame(vec![]).0;
+    frame([touch(Start, 500.), touch(End, 360.)].concat());
+    frame(vec![]);
+    let after = frame(vec![]);
+    assert_eq!(after.0, count);
+    assert!(after.1 > 80., "{after:?}");
+    frame(touch(Start, 400.));
+    frame(touch(Move, 320.));
+    let up = frame(touch(Move, 260.));
+    let down = frame(touch(Move, 380.));
+    assert!(down.1 < up.1, "{up:?} {down:?}");
+    assert_eq!(frame(touch(End, 380.)).0, count);
 }

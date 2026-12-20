@@ -42,11 +42,12 @@ pub(super) fn bar(app: &mut App, ui: &mut Ui) {
             } else {
                 theme::text_dim()
             };
-            if active || resp.is_pointer_button_down_on() {
+            let pulse = crate::android::feedback(ui.ctx(), resp.id, active || resp.is_pointer_button_down_on());
+            if pulse > 0.0 {
                 ui.painter().rect_filled(
-                    Rect::from_center_size(center, vec2(54.0, 32.0)),
+                    Rect::from_center_size(center, vec2(32.0 + 22.0 * pulse, 32.0)),
                     16.0,
-                    theme::with_alpha(accent, 0.32),
+                    theme::with_alpha(accent, 0.32 * pulse),
                 );
             }
             icon_at(ui, center, glyph, 23.0, color);
@@ -101,12 +102,7 @@ pub(super) fn bar(app: &mut App, ui: &mut Ui) {
         let radius = if expanded { 27.0 } else { 21.0 };
         ui.painter().circle_filled(
             c,
-            radius
-                * if res.is_pointer_button_down_on() {
-                    0.9
-                } else {
-                    1.0
-                },
+            radius * (1.0 - 0.1 * crate::android::feedback(ui.ctx(), res.id, res.is_pointer_button_down_on())),
             theme::text(),
         );
         if playing {
@@ -123,9 +119,10 @@ pub(super) fn bar(app: &mut App, ui: &mut Ui) {
             ui.interact(rect, ui.scope_id().with(("mobile", glyph)), Sense::click()),
             label,
         );
-        if resp.is_pointer_button_down_on() {
+        let pulse = crate::android::feedback(ui.ctx(), resp.id, resp.is_pointer_button_down_on());
+        if pulse > 0.0 {
             ui.painter()
-                .circle_filled(rect.center(), 22.0, theme::glass(0.13));
+                .circle_filled(rect.center(), 18.0 + 4.0 * pulse, theme::glass(0.13 * pulse));
         }
         icon_at(
             ui,
@@ -268,12 +265,7 @@ pub(super) fn bar(app: &mut App, ui: &mut Ui) {
     } else {
         let card = r.with_max_y(bottom - 68.0).shrink2(vec2(8.0, 3.0));
         ui.painter().rect_filled(card, 14.0, theme::glass(0.09));
-        let slot = |i: f32| {
-            Rect::from_center_size(
-                pos2(card.right() - 28.0 - i * 50.0, card.center().y),
-                vec2(50.0, 52.0),
-            )
-        };
+        let slot = |i| crate::android::mini_slot(card, i);
         let info = card.with_max_x(slot(2.0).left());
         let cover =
             Rect::from_center_size(pos2(info.left() + 32.0, info.center().y), Vec2::splat(46.0));

@@ -966,7 +966,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 // Right-click: the menu a playlist's card has.
                 widgets::context_popup(&resp).show(|ui| widgets::card_menu_contents(ui, c, false, Some(widgets::Side { pinned, hidden: false }), &mut app.actions));
-                paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0);
+                match &c.target {
+                    Target::Album(id) | Target::Playlist(id) => widgets::paint_list_cover(ui, img, &c.thumbs, id, theme::thumb_radius(), 1.0),
+                    _ => paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0),
+                }
                 // Its play button's scrim, under the downloaded veil and the pin so both stay
                 // readable; the triangle rides on top of them.
                 if play_on > 0.0 {

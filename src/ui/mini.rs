@@ -2129,7 +2129,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         return;
     }
     let translate = mini_translates(app, lyrics);
-    let (mut roman, trans) = super::nowplaying::decorations(app.show_roman, translate, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let (mut roman, trans) = super::nowplaying::decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     if translate {
         pill_lines(&mut roman, &trans);
     }
@@ -2217,7 +2217,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
     let translate = mini_translates(app, lyrics);
-    let (roman, trans) = super::nowplaying::decorations(app.show_roman, translate, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let (roman, trans) = super::nowplaying::decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();

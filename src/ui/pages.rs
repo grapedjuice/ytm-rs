@@ -96,6 +96,7 @@ pub(super) struct Rows {
     accent: Color32,
     now: f64,
     hide_explicit: bool,
+    hiding: std::sync::Arc<super::hidden::Hidden>,
     replays: bool,
     /// A match for a transferred song is being chosen: a song row picks its song.
     pub(super) transfer_pick: bool,
@@ -112,6 +113,7 @@ impl Rows {
             accent: app.accent_color(),
             now,
             hide_explicit: app.hide_explicit,
+            hiding: app.hiding.clone(),
             replays: app.click_replays(),
             transfer_pick: app.xfer.picking.is_some(),
             artist_column: app.artist_column,
@@ -139,9 +141,9 @@ impl Rows {
         self
     }
 
-    /// `t` is listed: it isn't an explicit song while those are hidden.
+    /// `t` is listed: it isn't an explicit song while those are hidden, nor by a hidden artist.
     pub(super) fn shows(&self, t: &Track) -> bool {
-        !(self.hide_explicit && t.explicit)
+        !(self.hide_explicit && t.explicit) && !self.hiding.by_artist(t)
     }
 
     pub(super) fn opts(&self, liked: &HashSet<String>, t: &Track, number: Option<usize>, show_album: bool) -> RowOpts {
@@ -1911,7 +1913,13 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         placeholder(app, ui, now, 2, CARD);
         return;
     }
-    let rows = Rows::new(app, now);
+    let mut rows = Rows::new(app, now);
+    // A hidden artist's own page still lists their songs.
+    let ids = app.artist.as_ref().map(|a| super::hidden::artist_ids(id, &a.name, a.channel_id.as_deref(), &a.top)).unwrap_or_default();
+    let hidden = ids.iter().any(|id| app.hiding.artist(id));
+    if hidden {
+        rows.hiding = Default::default();
+    }
     let accent = app.accent_color();
     let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
@@ -1993,6 +2001,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
         {
             acts.push(Action::Subscribe(!a.subscribed));
+        }
+        if pill(ui, if hidden { crate::tr!("ui-unhide-artist") } else { crate::tr!("ui-hide-artist") }, None, false).clicked() {
+            acts.push(Action::HideArtist { ids, name: a.name.clone(), hide: !hidden });
         }
     });
     if !top.is_empty() {
@@ -3392,6 +3403,7 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
             });
         });
     });
+    settings_hidden(app, ui);
     settings_section(ui, tr!("settings-song-ratings"), None, None, |ui| {
         let ratings = &mut app.rating_settings;
         for (i, (title, description, value)) in [
@@ -4379,10 +4391,40 @@ fn settings_sharing(app: &mut App, ui: &mut Ui) {
 /// Settings › General › Home: the sections hidden from Home (each one's ⋮ › Hide this
 /// section), each with a button that brings it back.
 fn settings_home(app: &mut App, ui: &mut Ui) {
-    settings_section(ui, tr!("settings-hidden-home"), None, None, |ui| {
-        if app.hidden_home.is_empty() {
+    let labels: Vec<&str> = app.hidden_home.iter().map(|t| home_label(t)).collect();
+    if let Some(i) = hidden_list(ui, tr!("settings-hidden-home"), tr!("settings-hidden-home-none"), &labels) {
+        // Both names of Listen again go, or the one left would keep it hidden.
+        let title = app.hidden_home.remove(i);
+        app.hidden_home.retain(|t| !same_home_section(t, &title));
+    }
+}
+
+/// Settings › Content & ratings: the artists and songs hidden from their menus.
+fn settings_hidden(app: &mut App, ui: &mut Ui) {
+    let hiding = app.hiding.clone();
+    let mut artists = hiding.artist_list();
+    artists.sort_by_key(|(_, name)| *name);
+    let names: Vec<&str> = artists.iter().map(|(_, name)| *name).collect();
+    if let Some(i) = hidden_list(ui, tr!("settings-hidden-artists"), tr!("settings-hidden-artists-none"), &names) {
+        app.change_hidden(|h| h.set_artist(std::slice::from_ref(artists[i].0), "", false));
+    }
+    // One hidden before titles were kept goes by its id.
+    let mut songs: Vec<(&str, &String)> = hiding.songs.iter().map(|id| (hiding.titles.get(id).unwrap_or(id).as_str(), id)).collect();
+    songs.sort_unstable();
+    let titles: Vec<&str> = songs.iter().map(|(title, _)| *title).collect();
+    if let Some(i) = hidden_list(ui, tr!("settings-hidden-songs"), tr!("settings-hidden-songs-none"), &titles) {
+        app.change_hidden(|h| h.unhide_song(songs[i].1));
+    }
+}
+
+/// A settings card of what's hidden, each with a button that brings it back: the one
+/// clicked. `none`: what it says with nothing hidden.
+fn hidden_list(ui: &mut Ui, title: &str, none: &str, labels: &[&str]) -> Option<usize> {
+    let mut show = None;
+    settings_section(ui, title, None, None, |ui| {
+        if labels.is_empty() {
             // As tall as a setting row, the line centered in it like a row's text.
-            let text = tr!("settings-hidden-home-none");
+            let text = none;
             if !filter_show(ui, text) {
                 return;
             }
@@ -4394,23 +4436,18 @@ fn settings_home(app: &mut App, ui: &mut Ui) {
             ui.painter().galley(pos2(x, rect.center().y - g.size().y / 2.0), g, theme::text_dim());
             return;
         }
-        let mut show = None;
-        for (i, t) in app.hidden_home.iter().enumerate() {
+        for (i, label) in labels.iter().enumerate() {
             if i > 0 {
                 divider(ui);
             }
-            setting_row(ui, home_label(t), None, |ui| {
+            setting_row(ui, label, None, |ui| {
                 if widgets::pill(ui, tr!("settings-hidden-home-show"), None, false).clicked() {
                     show = Some(i);
                 }
             });
         }
-        if let Some(i) = show {
-            // Both names of Listen again go, or the one left would keep it hidden.
-            let title = app.hidden_home.remove(i);
-            app.hidden_home.retain(|t| !same_home_section(t, &title));
-        }
     });
+    show
 }
 
 /// Settings › Window.
@@ -6637,7 +6674,7 @@ mod transfer_pick_tests {
     use super::*;
 
     fn rows(transfer_pick: bool) -> Rows {
-        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, replays: false, transfer_pick, artist_column: false }
+        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, hiding: Default::default(), replays: false, transfer_pick, artist_column: false }
     }
 
     /// While a transfer match is chosen, a song row picks its song; the header's Play,
@@ -6722,6 +6759,7 @@ mod song_grid_tests {
             accent: Color32::WHITE,
             now: 0.0,
             hide_explicit,
+            hiding: Default::default(),
             replays: false,
             transfer_pick: false,
             artist_column: false,

@@ -367,6 +367,10 @@ impl App {
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
+        // Play on a list whose first song is by a hidden artist, which the list leaves out.
+        if played && !self.jam.guest() && self.current().is_some_and(|t| self.hiding.by_artist(t)) {
+            self.advance_skipping_hidden();
+        }
         if played {
             super::jam::requeue(self, queued);
         }
@@ -437,6 +441,9 @@ impl App {
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
         let queued = super::jam::to_come(self);
         let played = self.queue.replace_shuffled(tracks, fill);
+        if played && self.current().is_some_and(|t| self.hiding.hides(t)) {
+            self.advance_skipping_hidden();
+        }
         if played {
             super::jam::requeue(self, queued);
             super::jam::queue_came_back(self);
@@ -1025,7 +1032,7 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
+        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);
@@ -1080,7 +1087,7 @@ impl App {
 
     /// What track gapless handoff should stage after the current song (`Queue::gapless_next`).
     fn gapless_next(&self, repeat_one: bool) -> Option<&Track> {
-        self.queue.gapless_next(repeat_one, &self.hidden_tracks)
+        self.queue.gapless_next(repeat_one, &self.hiding)
     }
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
@@ -1135,7 +1142,7 @@ impl App {
         self.audio.send(AudioCmd::Stop);
         if !self.jam.guest() {
             self.park_at_start();
-            self.ended = self.queue.at_end();
+            self.ended = self.queue.at_end_past(&self.hiding);
             if self.ended {
                 self.top_up();
             }
@@ -1275,7 +1282,7 @@ impl App {
     /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish
     /// when those were hidden.
     pub(super) fn repeats_one(&self) -> bool {
-        self.queue.repeats_one(&self.hidden_tracks)
+        self.queue.repeats_one(&self.hiding)
     }
 
     /// Speakers are looked for while they may be wanted: the music plays on them (or
@@ -1451,7 +1458,7 @@ impl App {
 
     /// Advance the queue past hidden songs (`Queue::advance_past`).
     fn advance_skipping_hidden(&mut self) -> bool {
-        self.queue.advance_past(&self.hidden_tracks)
+        self.queue.advance_past(&self.hiding)
     }
 
     pub(super) fn next(&mut self) {
@@ -1502,7 +1509,7 @@ impl App {
             self.seek_to(Duration::ZERO);
             return;
         }
-        if self.queue.back_past(&self.hidden_tracks) {
+        if self.queue.back_past(&self.hiding) {
             self.play_current();
         }
     }

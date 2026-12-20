@@ -142,11 +142,35 @@ impl DownloadConfirmations {
 }
 
 impl App {
+    /// Whether something is open, or waiting to be answered, that a question nobody here
+    /// asked for (a theme link's, or about moving the downloads) must not cover or close.
+    /// Modals drawn elsewhere count by their layer, which the caller looks at.
+    pub(super) fn something_open(&self, ctx: &egui::Context) -> bool {
+        self.dialog.is_some()
+            || self.done_adds.waiting()
+            || !self.download_confirmations.is_empty()
+            || self.backup_prompt == BackupPrompt::Open
+            || self.notes_dialog.is_some()
+            || self.palette.is_open()
+            || self.hotkeys.capturing()
+            || egui::Popup::is_any_open(ctx)
+    }
+
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        if self.move_downloads.moving() {
+            return;
+        }
         // Done added to playlists that had some of the songs: their questions, one by one,
         // once nothing else is open.
         if self.dialog.is_none() && !self.mini.busy() {
             self.dialog = self.done_adds.next_question();
+        }
+        // Then a theme link's.
+        if self.themes.link_waits() {
+            let open = self.something_open(ctx) || self.mini.busy() || ctx.memory(|m| m.top_modal_layer()).is_some();
+            if let Some(question) = self.themes.next_question(open) {
+                self.dialog = Some(question);
+            }
         }
         if self.dialog.is_none() {
             if !self.download_confirmations.is_empty() {
@@ -154,6 +178,7 @@ impl App {
             } else if self.backup_prompt == BackupPrompt::Open {
                 if self.backup_stream {
                     self.backup_prompt = BackupPrompt::Hidden;
+                    ctx.request_repaint();
                 } else {
                     self.backup_stream_dialog(ctx);
                 }
@@ -161,7 +186,7 @@ impl App {
             return;
         }
         self.draw_active_dialog(ctx);
-        if self.dialog.is_none() && (!self.download_confirmations.is_empty() || self.done_adds.waiting()) {
+        if self.dialog.is_none() && (!self.download_confirmations.is_empty() || self.done_adds.waiting() || self.themes.link_waits()) {
             ctx.request_repaint();
         }
     }
@@ -182,6 +207,17 @@ impl App {
             }
             return;
         }
+        if let Some(Dialog::ConfirmClearHistory) = &self.dialog {
+            match confirm(ctx, crate::tr!("dialog-clear-history-title"), crate::tr!("dialog-clear-history-body"), crate::tr!("settings-clear"), crate::tr!("settings-clear-history")) {
+                Some(true) => {
+                    self.listening.clear();
+                    self.dialog = None;
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
         if let Some(Dialog::ConfirmSource(source)) = &self.dialog {
             let body = crate::tr!("dialog-add-source-body", name = source.name.as_str(), host = source.host());
             match question(ctx, crate::tr!("dialog-add-source-title"), &body, crate::tr!("dialog-add-source"), self.accent_color()) {
@@ -195,6 +231,19 @@ impl App {
                     self.dialog = None;
                     self.source_url.clear();
                 }
+                None => {}
+            }
+            return;
+        }
+        if let Some(Dialog::ConfirmTheme(slug)) = &self.dialog {
+            let (title, body, button) = super::theme_store::theme_link_question(slug);
+            match question(ctx, title, &body, button, self.accent_color()) {
+                Some(true) => {
+                    if let Some(Dialog::ConfirmTheme(slug)) = self.dialog.take() {
+                        self.install_theme(slug, true);
+                    }
+                }
+                Some(false) => self.dialog = None,
                 None => {}
             }
             return;
@@ -277,7 +326,9 @@ impl App {
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
+            Dialog::ConfirmClearHistory => crate::tr!("settings-clear-history"),
             Dialog::ConfirmSource(_) => crate::tr!("dialog-add-source"),
+            Dialog::ConfirmTheme(_) => crate::tr!("dialog-theme-link-title"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
@@ -307,7 +358,7 @@ impl App {
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
                 Dialog::ManualLyrics(_) => 9,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmSource(_) | Dialog::AlbumCover(_) => 6,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -447,7 +498,7 @@ impl App {
                         done = song_info_dialog(ui, track, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmSource(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });
@@ -859,6 +910,11 @@ fn lyrics_search_stays(song_changed: bool, body_done: bool, closed: bool) -> boo
 }
 
 fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: bool, accent: Color32) -> (bool, bool, bool) {
+    dialog_buttons_or(ui, primary, middle, crate::tr!("ui-cancel"), enabled, accent)
+}
+
+/// `dialog_buttons`, with what its Cancel says.
+pub(super) fn dialog_buttons_or(ui: &mut Ui, primary: &str, middle: Option<&str>, other: &str, enabled: bool, accent: Color32) -> (bool, bool, bool) {
     use egui::{Sense, vec2};
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
     // Just the buttons' height: in a window with room below, a layout given all of it
@@ -878,7 +934,7 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
         if let Some(pill) = middle {
             middle_clicked = widgets::pill(ui, pill, None, false).clicked();
         }
-        cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+        cancel = widgets::pill(ui, other, None, false).clicked();
     });
     (ok, middle_clicked, cancel)
 }

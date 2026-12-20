@@ -1522,7 +1522,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let pad = 12.0;
     let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
     match &track {
-        Some(t) => widgets::paint_song_cover(ui, art, t, theme::thumb_radius() + 1.0),
+        Some(t) => cover(ui, "mini-bar", art, t, theme::thumb_radius() + 1.0),
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 1.0, theme::glass_panel(0.08));
             icon_at(ui, art.center(), icon::MUSIC, 28.0, theme::text_faint());
@@ -1924,7 +1924,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     }
     let art = Rect::from_center_size(c, Vec2::splat(32.0));
     match track {
-        Some(t) => widgets::paint_song_cover(ui, art, t, 16.0),
+        Some(t) => cover(ui, "mini-round", art, t, 16.0),
         None => {
             ui.painter().rect_filled(art, 16.0, theme::glass_panel(0.08));
             icon_at(ui, c, icon::MUSIC, 15.0, theme::text_faint());
@@ -2479,7 +2479,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     // The cover, title, artists, album and rating controls.
     let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(68.0));
     match &track {
-        Some(t) => widgets::paint_song_cover(ui, art, t, theme::thumb_radius() + 4.0),
+        Some(t) => cover(ui, "mini", art, t, theme::thumb_radius() + 4.0),
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 4.0, theme::glass_panel(0.08));
             icon_at(ui, art.center(), icon::MUSIC, 26.0, theme::text_faint());
@@ -2888,7 +2888,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
             let fit = vec2(16.0, 9.0) * (r.width() / 16.0).min(r.height() / 9.0);
             super::nowplaying::video_placeholder(ui, Rect::from_center_size(r.center(), fit), v, 0.0);
         }
-        (None, None, Some(t)) => widgets::paint_song_cover(ui, Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), t, theme::thumb_radius() + 2.0),
+        (None, None, Some(t)) => cover(ui, "pip", Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), t, theme::thumb_radius() + 2.0),
         (None, None, None) => icon_at(ui, r.center(), icon::MUSIC, 32.0, theme::text_faint()),
     }
 
@@ -2976,6 +2976,12 @@ fn close_window(app: &mut App, ctx: &egui::Context) {
 }
 
 /// The song's length in seconds: its stream's, else what it's listed with, else 0.
+/// The song's cover at `art`, dissolving from the last song's (see [`super::cover_fade`]).
+fn cover(ui: &mut Ui, place: &str, art: Rect, t: &crate::model::Track, radius: f32) {
+    let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, place, t, |ui, t| widgets::paint_song_cover_shown(ui, art, t, radius, px));
+}
+
 fn song_length(app: &App, track: Option<&crate::model::Track>) -> f32 {
     app.audio.status.duration().map(|d| d.as_secs_f32()).or(track.and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
 }

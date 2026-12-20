@@ -841,13 +841,15 @@ fn sync(app: &mut App) {
     if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at.is_some() {
         // The room moved on while our song was still playing: crossfade into the next
         // one, as the host's app did. Joining or resuming cuts over.
-        let fade = app.crossfade
-            && app.jam.loaded.is_some()
-            && app.resume_at.is_none()
-            && !app.buffering
-            && app.playing()
-            && fades_in(app.audio.status.duration().map(|d| d.saturating_sub(app.audio.status.position())), app.crossfade_skips);
+        let ours = app.jam.loaded.is_some() && app.resume_at.is_none() && !app.buffering && app.playing();
+        let left = app.audio.status.duration().map(|d| d.saturating_sub(app.audio.status.position()));
+        let fade = app.crossfade && ours && fades_in(left, app.crossfade_skips);
+        // Ours was ending when the room moved on: for the listening history, it played out.
+        let ended = ours && fades_in(left, false);
         if tick.playing {
+            if ended {
+                app.listening.end(crate::history::End::Done);
+            }
             app.jam.fade_wait = None;
             // Opened a little ahead: by the time it starts, the host is there.
             let ahead = Duration::from_millis(app.jam.load_ms);
@@ -864,6 +866,9 @@ fn sync(app: &mut App) {
             // The host's next song is still loading: ours plays on until it starts, as
             // the host's does, to be faded out of then.
         } else if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at != Some(target) {
+            if ended {
+                app.listening.end(crate::history::End::Done);
+            }
             app.jam.fade_wait = None;
             app.jam.fading = None;
             // Paused: show the song at the host's position without loading it.

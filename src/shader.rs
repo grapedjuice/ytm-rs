@@ -23,6 +23,7 @@ uniform float u_time;
 uniform float u_scale;
 uniform float u_saturation;
 uniform float u_dim;
+uniform float u_dim_b;
 uniform float u_contrast;
 uniform float u_dither;
 uniform float u_rotate;
@@ -45,6 +46,13 @@ float hash(vec3 p) {
   return fract((p.x + p.y) * p.z);
 }
 
+vec3 grade(vec3 color, float vignette) {
+  color *= vignette;
+  float gray = dot(color, vec3(0.299, 0.587, 0.114));
+  color = mix(vec3(gray), color, u_saturation);
+  return (color - 0.5) * u_contrast + 0.5;
+}
+
 void main() {
   // Zoom in so warped edges never show the clamp.
   vec2 uv = (v_uv - 0.5) / u_scale + 0.5;
@@ -54,14 +62,11 @@ void main() {
   }
   vec2 w = clamp(uv + v_warp, 0.0, 1.0);
 
-  vec3 color = mix(TEX(u_b, w).rgb, TEX(u_a, w).rgb, u_blend);
-
   vec2 c = v_uv - 0.5;
-  color *= 1.0 - dot(c, c) * 0.3;
-  float gray = dot(color, vec3(0.299, 0.587, 0.114));
-  color = mix(vec3(gray), color, u_saturation);
-  color = (color - 0.5) * u_contrast + 0.5;
-  color *= u_dim;
+  float vignette = 1.0 - dot(c, c) * 0.3;
+  // Each cover at its own brightness before they're mixed: dimmed after, a bright cover
+  // fading out would show at the dark one's (much weaker) dimming.
+  vec3 color = mix(grade(TEX(u_b, w).rgb, vignette) * u_dim_b, grade(TEX(u_a, w).rgb, vignette) * u_dim, u_blend);
   // Dither to hide banding in the smooth gradients.
   color += (hash(vec3(floor(v_uv * u_resolution), floor(u_time * 30.0))) - 0.5) * u_dither;
   // Premultiplied, as egui blends: under 1 it shows what was painted before it.
@@ -166,6 +171,7 @@ struct U {
   dither: f32,
   rotate: f32,
   alpha: f32,
+  dim_b: f32,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var tex_a: texture_2d<f32>;
@@ -237,6 +243,12 @@ fn hash(q: vec3<f32>) -> f32 {
   return fract((p.x + p.y) * p.z);
 }
 
+fn grade(rgb: vec3<f32>, vignette: f32) -> vec3<f32> {
+  let color = rgb * vignette;
+  let gray = dot(color, vec3<f32>(0.299, 0.587, 0.114));
+  return (mix(vec3<f32>(gray), color, u.saturation) - 0.5) * u.contrast + 0.5;
+}
+
 @fragment
 fn fs_main(in: VOut) -> @location(0) vec4<f32> {
   var uv = (in.uv - 0.5) / u.scale + 0.5;
@@ -247,14 +259,9 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
   }
   let w = clamp(uv + in.warp, vec2<f32>(0.0), vec2<f32>(1.0));
 
-  var color = mix(textureSample(tex_b, samp, w).rgb, textureSample(tex_a, samp, w).rgb, u.blend);
-
   let c = in.uv - 0.5;
-  color = color * (1.0 - dot(c, c) * 0.3);
-  let gray = dot(color, vec3<f32>(0.299, 0.587, 0.114));
-  color = mix(vec3<f32>(gray), color, u.saturation);
-  color = (color - 0.5) * u.contrast + 0.5;
-  color = color * u.dim;
+  let vignette = 1.0 - dot(c, c) * 0.3;
+  var color = mix(grade(textureSample(tex_b, samp, w).rgb, vignette) * u.dim_b, grade(textureSample(tex_a, samp, w).rgb, vignette) * u.dim, u.blend);
   color = color + (hash(vec3<f32>(floor(in.uv * u.resolution), floor(u.time * 30.0))) - 0.5) * u.dither;
   return vec4<f32>(color * u.alpha, u.alpha);
 }
@@ -268,6 +275,9 @@ pub struct Params {
     pub saturation: f32,
     /// Brightness multiplier (lower behind text-heavy pages).
     pub dim: f32,
+    /// `dim` for the previous art, while it fades out: each cover keeps the dimming
+    /// worked out for its own brightness.
+    pub dim_prev: f32,
     /// Extra zoom (audio-reactive pulse rides on this).
     pub scale: f32,
     pub contrast: f32,
@@ -287,11 +297,12 @@ struct Gl {
     /// Index of the texture holding the current art.
     cur: usize,
     /// Uniform locations, looked up once: u_a, u_b, u_blend, u_time, u_intensity,
-    /// u_scale, u_saturation, u_dim, u_resolution, u_contrast, u_dither, u_rotate, u_alpha.
-    loc: [Option<glow::UniformLocation>; 13],
+    /// u_scale, u_saturation, u_dim, u_resolution, u_contrast, u_dither, u_rotate, u_alpha,
+    /// u_dim_b.
+    loc: [Option<glow::UniformLocation>; 14],
 }
 
-const UNIFORMS: [&str; 13] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", "u_scale", "u_saturation", "u_dim", "u_resolution", "u_contrast", "u_dither", "u_rotate", "u_alpha"];
+const UNIFORMS: [&str; 14] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", "u_scale", "u_saturation", "u_dim", "u_resolution", "u_contrast", "u_dither", "u_rotate", "u_alpha", "u_dim_b"];
 
 /// The wgpu side, kept in egui-wgpu's callback resources.
 struct Wgpu {
@@ -316,10 +327,17 @@ struct WgpuDraw {
 /// More than the background is ever drawn in one frame.
 const WGPU_DRAWS: usize = 8;
 
+/// The WGSL `U`: 13 floats, rounded up to its 8-byte alignment.
+const UNIFORM_BYTES: usize = 56;
+
 #[derive(Clone)]
 pub struct Background {
     gl: Arc<Mutex<Option<Gl>>>,
-    pending: Arc<Mutex<Option<Art>>>,
+    /// The previous art and the new one, both uploaded at the next paint.
+    pending: Arc<Mutex<Option<(Art, Art)>>>,
+    /// What the two slots hold, kept here too: a song skipped mid-fade hands over from
+    /// the mix on screen (see [`Background::set_art`]).
+    shown: Arc<Mutex<Shown>>,
     /// A video's picture, replacing the current art with no crossfade.
     live: Arc<Mutex<Option<Art>>>,
     /// Drawn through wgpu, whose state lives with the renderer (`gl` stays empty).
@@ -401,7 +419,7 @@ impl Background {
             .map(|_| {
                 let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("background uniforms"),
-                    size: 48,
+                    size: UNIFORM_BYTES as u64,
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
@@ -426,7 +444,7 @@ impl Background {
             upload_wgpu(&rs.queue, t, &idle);
         }
         rs.renderer.write().callback_resources.insert(Wgpu { pipeline, indices, tex, draws, next: 0, cur: 0 });
-        Self { gl: Default::default(), pending: Default::default(), live: Default::default(), wgpu: true }
+        Self { gl: Default::default(), pending: Default::default(), shown: Default::default(), live: Default::default(), wgpu: true }
     }
 
     pub fn new(gl: &glow::Context) -> anyhow::Result<Self> {
@@ -496,6 +514,7 @@ impl Background {
             let this = Self {
                 gl: Arc::new(Mutex::new(Some(Gl { program, vao, indices, tex, cur: 0, loc }))),
                 pending: Default::default(),
+                shown: Default::default(),
                 live: Default::default(),
                 wgpu: false,
             };
@@ -508,13 +527,23 @@ impl Background {
         }
     }
 
-    /// Queue new art; it is uploaded on the GL thread at the next paint.
-    pub fn set_art(&self, art: Art) {
-        *self.pending.lock().unwrap() = Some(art);
+    /// Queue new art, to crossfade to from what shows now: `blend` (0..1) of the way from
+    /// the previous art to the current. It is uploaded on the GL thread at the next paint.
+    pub fn set_art(&self, art: Art, blend: f32) {
+        let prev = self.shown.lock().unwrap().hand_over(&art, blend);
+        *self.pending.lock().unwrap() = Some((prev, art));
+    }
+
+    /// The dimming the background was last drawn with, for the art fading out and the art
+    /// fading in: a song skipped mid-fade hands over their mix in the proportions it showed
+    /// them at. Only the full background calls this, not the tints drawn from it.
+    pub fn note_dims(&self, dim_prev: f32, dim: f32) {
+        self.shown.lock().unwrap().dims = (dim_prev, dim);
     }
 
     /// Show this in place of the current art right away (a video's picture).
     pub fn set_live(&self, art: Art) {
+        self.shown.lock().unwrap().cur = art.clone();
         *self.live.lock().unwrap() = Some(art);
     }
 
@@ -529,17 +558,18 @@ impl Background {
             let mut guard = gl_state.lock().unwrap();
             let Some(s) = guard.as_mut() else { return };
             unsafe {
-                if let Some(art) = pending.lock().unwrap().take() {
+                if let Some((prev, art)) = pending.lock().unwrap().take() {
                     // New art goes into the other slot; the app animates `blend` 0→1.
                     s.cur ^= 1;
                     upload(gl, s.tex[s.cur], &art);
+                    upload(gl, s.tex[s.cur ^ 1], &prev);
                 }
                 if let Some(art) = live.lock().unwrap().take() {
                     upload(gl, s.tex[s.cur], &art);
                 }
                 gl.use_program(Some(s.program));
                 gl.bind_vertex_array(Some(s.vao));
-                let [a, b, blend, time, intensity, scale, saturation, dim, resolution, contrast, dither, rotate, alpha] = s.loc.each_ref();
+                let [a, b, blend, time, intensity, scale, saturation, dim, resolution, contrast, dither, rotate, alpha, dim_b] = s.loc.each_ref();
                 gl.active_texture(glow::TEXTURE0);
                 gl.bind_texture(glow::TEXTURE_2D, Some(s.tex[s.cur]));
                 gl.uniform_1_i32(a.as_ref(), 0);
@@ -553,6 +583,7 @@ impl Background {
                 gl.uniform_1_f32(scale.as_ref(), p.scale);
                 gl.uniform_1_f32(saturation.as_ref(), p.saturation);
                 gl.uniform_1_f32(dim.as_ref(), p.dim);
+                gl.uniform_1_f32(dim_b.as_ref(), p.dim_prev);
                 gl.uniform_1_f32(contrast.as_ref(), p.contrast);
                 gl.uniform_1_f32(dither.as_ref(), p.dither);
                 gl.uniform_1_f32(rotate.as_ref(), p.rotate);
@@ -579,8 +610,51 @@ impl Background {
     }
 }
 
+/// The art in the background's two slots: the one fading out and the one fading in.
+struct Shown {
+    prev: Art,
+    cur: Art,
+    /// What they were last drawn dimmed by (see [`Background::note_dims`]).
+    dims: (f32, f32),
+}
+
+impl Default for Shown {
+    /// Both slots start with the idle backdrop.
+    fn default() -> Self {
+        let idle = crate::art::idle();
+        Self { prev: idle.clone(), cur: idle, dims: (1.0, 1.0) }
+    }
+}
+
+impl Shown {
+    /// `next` comes in with the fade from `prev` to `cur` at `blend`: what fades out is
+    /// what's on screen, their mix, so a song skipped mid-fade doesn't snap back to either.
+    /// Each was dimmed for itself, so they mix in the share of light each gave: drawn at
+    /// their dims mixed by `blend` (what the app's `FadingArt` works out), every
+    /// spot of it shows as it did. Mixed by `blend` alone, a bright cover's spots would
+    /// darken in one frame and a dark one's lighten.
+    fn hand_over(&mut self, next: &Art, blend: f32) -> Art {
+        let (dim_prev, dim) = self.dims;
+        let blend = blend.clamp(0.0, 1.0);
+        let light = (1.0 - blend) * dim_prev + blend * dim;
+        let blend = if light > 1e-6 { blend * dim / light } else { blend };
+        let out = if blend >= 1.0 {
+            self.cur.clone()
+        } else if blend <= 0.0 {
+            self.prev.clone()
+        } else {
+            let rgba = self.prev.rgba.iter().zip(&self.cur.rgba).map(|(&a, &b)| (f32::from(a) + (f32::from(b) - f32::from(a)) * blend).round() as u8).collect();
+            let brightness = self.prev.brightness + (self.cur.brightness - self.prev.brightness) * blend;
+            Art { rgba, accent: self.cur.accent, brightness }
+        };
+        self.prev = out.clone();
+        self.cur = next.clone();
+        out
+    }
+}
+
 struct WgpuPaint {
-    pending: Arc<Mutex<Option<Art>>>,
+    pending: Arc<Mutex<Option<(Art, Art)>>>,
     live: Arc<Mutex<Option<Art>>>,
     rect: egui::Rect,
     p: Params,
@@ -598,22 +672,23 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
         resources: &mut eframe::egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(s) = resources.get_mut::<Wgpu>() else { return Vec::new() };
-        if let Some(art) = self.pending.lock().unwrap().take() {
+        if let Some((prev, art)) = self.pending.lock().unwrap().take() {
             // New art goes into the other slot; the app animates `blend` 0→1.
             s.cur ^= 1;
             upload_wgpu(queue, &s.tex[s.cur], &art);
+            upload_wgpu(queue, &s.tex[s.cur ^ 1], &prev);
         }
         if let Some(art) = self.live.lock().unwrap().take() {
             upload_wgpu(queue, &s.tex[s.cur], &art);
         }
         let p = &self.p;
         let px = self.rect.size() * screen.pixels_per_point;
-        let u = [p.blend, p.time, p.intensity, p.scale, p.saturation, p.dim, px.x, px.y, p.contrast, p.dither, p.rotate, p.alpha];
+        let u = [p.blend, p.time, p.intensity, p.scale, p.saturation, p.dim, px.x, px.y, p.contrast, p.dither, p.rotate, p.alpha, p.dim_prev];
         let draw = s.next;
         s.next = (s.next + 1) % s.draws.len();
         self.draw.store(draw, std::sync::atomic::Ordering::Relaxed);
-        // The 48 bytes on the stack: this runs for every draw of every frame.
-        let mut bytes = [0u8; 48];
+        // On the stack: this runs for every draw of every frame.
+        let mut bytes = [0u8; UNIFORM_BYTES];
         for (b, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(u) {
             *b = f.to_ne_bytes();
         }
@@ -712,12 +787,20 @@ uniform float u_contrast;
 uniform float u_fade;
 uniform float u_bright;
 uniform float u_feather;
+uniform float u_tame;
 void main() {
   vec3 c = at(mix(u_src.xy, u_src.zw, v_uv)).rgb;
   float gray = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(gray), c, u_saturate);
   c = clamp((c - 0.5) * u_contrast + 0.5, 0.0, 1.0);
   c = min(c * u_bright, vec3(1.0));
+  // Bright spots rolled off towards mid-gray, dark ones left as they are, so light controls
+  // over the glass stay readable without a dark shade over everything.
+  float hi = max(max(c.r, c.g), c.b);
+  if (u_tame > 0.0 && hi > 0.25) {
+    float rolled = 0.25 + (hi - 0.25) / (1.0 + (hi - 0.25) / 0.35);
+    c *= mix(1.0, rolled / hi, u_tame);
+  }
   vec2 p = (v_uv - 0.5) * u_size;
   vec2 q = abs(p) - u_size * 0.5 + u_radius;
   float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - u_radius;
@@ -757,6 +840,8 @@ struct Edges {
     contained: bool,
     /// Fades out at the left and right ends over this many points.
     feather: f32,
+    /// How much of its highlights it rolls off, 0 to 1.
+    tame: f32,
 }
 
 const LEVELS: usize = 6;
@@ -773,8 +858,8 @@ struct GlassGl {
     down: GlassProgram,
     up: GlassProgram,
     show: GlassProgram,
-    /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright, u_feather.
-    show_loc: [Option<glow::UniformLocation>; 8],
+    /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright, u_feather, u_tame.
+    show_loc: [Option<glow::UniformLocation>; 9],
     vao: glow::VertexArray,
     fbo: glow::Framebuffer,
     tex: [glow::Texture; LEVELS],
@@ -865,7 +950,7 @@ fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
             Ok(GlassProgram { program: p, tex: gl.get_uniform_location(p, "u_tex"), src: gl.get_uniform_location(p, "u_src"), lim: gl.get_uniform_location(p, "u_lim"), step: gl.get_uniform_location(p, "u_step") })
         };
         let (down, up, show) = (program(GLASS_DOWN)?, program(GLASS_UP)?, program(GLASS_SHOW)?);
-        let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright", "u_feather"].map(|n| gl.get_uniform_location(show.program, n));
+        let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright", "u_feather", "u_tame"].map(|n| gl.get_uniform_location(show.program, n));
         let vao = gl.create_vertex_array().map_err(anyhow::Error::msg)?;
         let fbo = gl.create_framebuffer().map_err(anyhow::Error::msg)?;
         let mut tex = Vec::new();
@@ -890,7 +975,13 @@ pub fn frost(painter: &egui::Painter, rect: egui::Rect, f: Frost) {
 /// beside the panel doesn't smear in. With `feather` points, it also fades out at its left
 /// and right ends.
 pub fn frost_contained(painter: &egui::Painter, rect: egui::Rect, f: Frost, feather: f32) {
-    frost_with(painter, rect, f, 1.0, Edges { contained: true, feather });
+    frost_with(painter, rect, f, 1.0, Edges { contained: true, feather, tame: 0.0 });
+}
+
+/// `frost_contained` for glass with controls on it: its highlights rolled off by `tame` (0 to
+/// 1) so bright art blurred under them doesn't wash them out, while dark parts stay as dark.
+pub fn frost_under_controls(painter: &egui::Painter, rect: egui::Rect, f: Frost, feather: f32, tame: f32) {
+    frost_with(painter, rect, f, 1.0, Edges { contained: true, feather, tame });
 }
 
 /// `frost`, with `brightness()` in the filter too.
@@ -1070,7 +1161,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         let src = [vp.left_px as f32 * 0.5 / w, vp.from_bottom_px as f32 * 0.5 / h, (vp.left_px + vp.width_px) as f32 * 0.5 / w, (vp.from_bottom_px + vp.height_px) as f32 * 0.5 / h];
         set(&g.show, src, if edges.contained { lim(0) } else { src }, [0.0, 0.0]);
         let ppp = info.pixels_per_point;
-        let [size, radius, opacity, saturate, contrast, fade, brightness, feather] = g.show_loc.each_ref();
+        let [size, radius, opacity, saturate, contrast, fade, brightness, feather, tame] = g.show_loc.each_ref();
         gl.uniform_2_f32(size.as_ref(), vp.width_px as f32, vp.height_px as f32);
         gl.uniform_1_f32(radius.as_ref(), (f.radius * ppp).min(vp.width_px.min(vp.height_px) as f32 / 2.0));
         gl.uniform_1_f32(opacity.as_ref(), f.opacity.clamp(0.0, 1.0));
@@ -1079,6 +1170,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         gl.uniform_1_f32(fade.as_ref(), f.fade * ppp);
         gl.uniform_1_f32(brightness.as_ref(), bright);
         gl.uniform_1_f32(feather.as_ref(), edges.feather * ppp);
+        gl.uniform_1_f32(tame.as_ref(), edges.tame.clamp(0.0, 1.0));
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
     }
 }
@@ -1086,6 +1178,97 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn flat(v: u8, brightness: f32) -> Art {
+        Art { rgba: vec![v; (SIZE * SIZE * 4) as usize], accent: egui::Color32::WHITE, brightness }
+    }
+
+    /// Now playing's dimming in the default theme: its `np_dim`, darker for bright art.
+    fn np_dim(brightness: f32) -> f32 {
+        0.85 * crate::art::readable_dim(brightness * 0.85)
+    }
+
+    /// How bright the background shows `t` of the way through a fade, as the shader mixes it.
+    fn shown(prev: f32, cur: f32, dim_prev: f32, dim: f32, t: f32) -> f32 {
+        prev * dim_prev + (cur * dim - prev * dim_prev) * t
+    }
+
+    /// A bright cover giving way to a dark one: each dimmed for its own brightness before
+    /// the mix, the fade starts exactly where the bright cover was and never gets brighter
+    /// on the way. Dimmed after the mix for the dark (new) cover, it starts at well over
+    /// twice that, the white flash; even easing one dim across the fade bumps up midway.
+    #[test]
+    fn bright_to_dark_fade_never_flashes() {
+        let (bright, dark) = (0.9, 0.1);
+        let before = bright * np_dim(bright);
+        let (dim_prev, dim) = (np_dim(bright), np_dim(dark));
+        assert!((shown(bright, dark, dim_prev, dim, 0.0) - before).abs() < 1e-6);
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            assert!(shown(bright, dark, dim_prev, dim, t) <= before + 1e-6, "at {t}");
+        }
+        // The old way: the mix dimmed with the dark cover's.
+        assert!(bright * np_dim(dark) > 2.0 * before);
+        let eased = |t: f32| (bright + (dark - bright) * t) * (dim_prev + (dim - dim_prev) * t);
+        assert!(eased(0.3) > before, "one dim eased across the fade still bumps: {} > {before}", eased(0.3));
+    }
+
+    /// New art over a finished fade hands over the current art, over one just begun the
+    /// previous art, and over one partway the mix on screen, brightness and all.
+    #[test]
+    fn hand_over_starts_from_what_shows() {
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        let out = s.hand_over(&flat(100, 0.4), 1.0);
+        assert_eq!((out.rgba[0], out.brightness), (200, 0.8));
+        assert_eq!(s.cur.rgba[0], 100);
+
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        assert_eq!(s.hand_over(&flat(100, 0.4), 0.0).rgba[0], 0);
+
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        let out = s.hand_over(&flat(100, 0.4), 0.25);
+        assert_eq!(out.rgba[0], 50);
+        assert!((out.brightness - 0.2).abs() < 1e-6);
+        assert_eq!((s.prev.rgba[0], s.cur.rgba[0]), (50, 100));
+    }
+
+    /// Skips faster than any fade: each new cover takes over from the last mix, so the
+    /// picture fading out is always the one that was on screen.
+    #[test]
+    fn rapid_skips_hand_over_in_turn() {
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        s.hand_over(&flat(100, 0.4), 0.5);
+        assert_eq!(s.prev.rgba[0], 100);
+        // Again before anything was drawn: blend still 0, so what fades out stays the same.
+        let out = s.hand_over(&flat(40, 0.1), 0.0);
+        assert_eq!(out.rgba[0], 100);
+        assert_eq!(s.cur.rgba[0], 40);
+    }
+
+    /// A bright cover dimmed hard going to a dark one dimmed little, skipped partway: the
+    /// mix handed over, drawn at the two dims mixed by `blend`, shows every spot as it was.
+    /// Mixed by `blend` alone, the bright cover's spots darken at once (the jump on skips).
+    #[test]
+    fn hand_over_keeps_every_spot() {
+        let (dim_prev, dim, t) = (0.3, 0.9, 0.4);
+        // The shader's grade is affine; any will do.
+        let grade = |x: f32| 0.8 * x + 0.05;
+        let spot = |rgba: &Art, i: usize| f32::from(rgba.rgba[i]) / 255.0;
+        let mut prev = flat(230, 0.9);
+        prev.rgba[4] = 40;
+        let mut cur = flat(30, 0.1);
+        cur.rgba[4] = 200;
+        let mut s = Shown { prev: prev.clone(), cur: cur.clone(), dims: (dim_prev, dim) };
+        let out = s.hand_over(&flat(0, 0.0), t);
+        let after_dim = (1.0 - t) * dim_prev + t * dim;
+        for i in [0, 4] {
+            let before = (1.0 - t) * dim_prev * grade(spot(&prev, i)) + t * dim * grade(spot(&cur, i));
+            let after = after_dim * grade(spot(&out, i));
+            assert!((after - before).abs() < 0.003, "spot {i}: {after} vs {before}");
+            let plain = after_dim * grade((1.0 - t) * spot(&prev, i) + t * spot(&cur, i));
+            assert!((plain - before).abs() > 0.05, "spot {i}: mixing by blend alone jumps too");
+        }
+    }
 
     #[test]
     fn indexed_grid_vertices_match_the_original_corner_order() {

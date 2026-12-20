@@ -55,3 +55,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Yine de ekle
 dialog-skip-duplicates = Yinelenenleri atla
+dialog-move-downloads-title = ytm-rs artık Aeri
+dialog-move-downloads-body = İndirdiğiniz müzikler eski klasörde. Yeni klasöre taşınsın mı?
+dialog-move-downloads-from = Eski klasör
+dialog-move-downloads-to = Yeni klasör
+dialog-move-downloads = Aeri klasörüne taşı
+dialog-move-downloads-keep = Eski klasörü koru
+dialog-move-downloads-moving = Müzikleriniz taşınıyor…

@@ -1077,7 +1077,7 @@ fn signed_out(e: &anyhow::Error) -> bool {
 /// person types it ("GO The Kid LAROI"), then everything Spotify lists. YouTube Music
 /// answers a query full of "(feat. ...)" and every featured artist with the featured
 /// artist's other songs, not the song.
-fn queries(t: &Track) -> Vec<String> {
+pub(crate) fn queries(t: &Track) -> Vec<String> {
     let title = plain_title(&t.name);
     let first = t.artists.first().map(String::as_str).unwrap_or_default();
     let mut out = vec![format!("{title} {first}").trim().to_owned()];
@@ -1106,7 +1106,7 @@ fn plain_title(s: &str) -> &str {
 /// a quarter or more of an account's when it's busy), and a refusal costs only that
 /// search. Signed-out results miss some major-label releases, so a song still not
 /// found surely gets one signed-in search before settling.
-async fn search_song(api: &Api, t: &Track) -> Result<Option<(YtTrack, bool)>> {
+pub(crate) async fn search_song(api: &Api, t: &Track) -> Result<Option<(YtTrack, bool)>> {
     let mut hits: Vec<YtTrack> = Vec::new();
     let add = |hits: &mut Vec<YtTrack>, found: Vec<YtTrack>| {
         let new: Vec<YtTrack> = found.into_iter().take(5).filter(|h| !hits.iter().any(|x| x.id == h.id)).collect();

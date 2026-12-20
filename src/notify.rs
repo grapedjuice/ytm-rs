@@ -256,7 +256,7 @@ mod os {
                 hints.insert("image-path".into(), Variant(Box::new(cover.to_string_lossy().into_owned())));
             }
             let proxy = bus.with_proxy(DEST, PATH, Duration::from_secs(5));
-            let res: Result<(u32,), _> = proxy.method_call(DEST, "Notify", ("ytm-rs", self.last, "ytm-rs", song.title.as_str(), body.as_str(), Vec::<String>::new(), hints, -1i32));
+            let res: Result<(u32,), _> = proxy.method_call(DEST, "Notify", ("Aeri", self.last, "ytm-rs", song.title.as_str(), body.as_str(), Vec::<String>::new(), hints, -1i32));
             match res {
                 Ok((id,)) => {
                     self.last = id;

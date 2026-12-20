@@ -50,3 +50,6 @@ discord-view-album = Lihat album
 status-kept-downloaded = Tetap terunduh: lagu yang ditambahkan ke playlist ini juga akan diunduh
 status-not-kept-downloaded = Tidak lagi tetap terunduh. Lagu yang telah diunduh akan tetap tersimpan
 status-resumed-at = Melanjutkan dari sebelumnya, pada { $time }
+status-downloads-moved = Musikmu sekarang ada di folder Aeri
+status-downloads-moved-but = { $count } file tidak bisa dipindahkan dan masih ada di folder lama
+status-downloads-not-moved = Musikmu tidak bisa dipindahkan. Semuanya masih di folder lama.

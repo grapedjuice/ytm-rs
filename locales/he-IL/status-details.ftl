@@ -62,3 +62,10 @@ discord-view-album = הצגת האלבום
 status-kept-downloaded = נשמר כהורדה: שירים שנוספים לפלייליסט הזה יורדו גם הם
 status-not-kept-downloaded = כבר לא נשמר כהורדה. שירים שכבר הורדו יישארו
 status-resumed-at = ממשיכים מהמקום שבו הפסקת, ב-{ $time }
+status-downloads-moved = המוזיקה שלך נמצאת עכשיו בתיקייה Aeri
+status-downloads-moved-but = { $count ->
+    [one] לא היה אפשר להעביר קובץ אחד, והוא עדיין בתיקייה הישנה
+    [two] לא היה אפשר להעביר שני קבצים, והם עדיין בתיקייה הישנה
+   *[other] לא היה אפשר להעביר { $count } קבצים, והם עדיין בתיקייה הישנה
+}
+status-downloads-not-moved = לא היה אפשר להעביר את המוזיקה. היא עדיין בתיקייה הישנה.

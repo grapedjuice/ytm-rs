@@ -46,3 +46,6 @@ discord-view-album = 查看相册
 status-kept-downloaded = 保持已下载：加入此播放列表的歌曲也会下载
 status-not-kept-downloaded = 不再保持已下载。已经下载的歌曲还在
 status-resumed-at = 从上次停下的地方继续，在 { $time }
+status-downloads-moved = 你的音乐现已在 Aeri 文件夹中
+status-downloads-moved-but = 有 { $count } 个文件无法移动，仍在旧文件夹中
+status-downloads-not-moved = 无法移动你的音乐，它们仍在旧文件夹中。

@@ -68,3 +68,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = أضف على أي حال
 dialog-skip-duplicates = تخطّ التكرارات
+dialog-move-downloads-title = أصبح ytm-rs الآن Aeri
+dialog-move-downloads-body = الموسيقى التي نزّلتها موجودة في المجلد القديم. هل تريد نقلها إلى المجلد الجديد؟
+dialog-move-downloads-from = المجلد القديم
+dialog-move-downloads-to = المجلد الجديد
+dialog-move-downloads = نقل إلى Aeri
+dialog-move-downloads-keep = إبقاء المجلد القديم
+dialog-move-downloads-moving = جارٍ نقل الموسيقى…

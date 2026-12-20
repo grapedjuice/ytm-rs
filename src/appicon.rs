@@ -896,7 +896,21 @@ mod desktop {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
         let Some(data_home) = data_home else { return Ok(0) };
-        let (apps, exe) = (data_home.join("applications"), std::env::current_exe()?);
+        let apps = data_home.join("applications");
+        if crate::update::appimage() {
+            let Some(image) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute()) else { return Ok(0) };
+            // Leave the integrated icon alone at startup if there is no custom choice.
+            if launch && v.id == super::CLASSIC {
+                return Ok(0);
+            }
+            let icon = icon_png(v, data_dir)?;
+            let changed = sync_appimage_at(&icon, &apps, &image)?;
+            if changed > 0 {
+                update_mime_cache(&apps);
+            }
+            return Ok(changed);
+        }
+        let exe = std::env::current_exe()?;
         // Classic at launch: the icon stays as it is, as the user may have given it another.
         if launch && v.id == super::CLASSIC {
             let changed = refresh_at(&apps, &exe)?;
@@ -934,6 +948,33 @@ mod desktop {
         Ok(path)
     }
 
+    /// An integrator can name the entry after the downloaded image. Match the
+    /// outer image in Exec, since the binary runs from a temporary mount.
+    fn sync_appimage_at(icon: &Path, user_dir: &Path, image: &Path) -> std::io::Result<usize> {
+        let entries = match std::fs::read_dir(user_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(err) => return Err(err),
+        };
+        let icon = icon.to_string_lossy();
+        let mut changed = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "desktop") || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let Ok(desktop) = std::fs::read_to_string(&path) else { continue };
+            if launches(&desktop, image) {
+                let updated = with_icon(&desktop, &icon, is_copy(&desktop));
+                if updated != desktop {
+                    write_entry(&path, &updated)?;
+                    changed += 1;
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     /// Give the user's entry in `user_dir` the `icon` (`None`: classic). Whether it changed.
     fn sync_at(icon: Option<&Path>, user_dir: &Path, system_dirs: &[PathBuf], exe: &Path) -> anyhow::Result<bool> {
         let user = user_dir.join(FILE);
@@ -959,7 +1000,8 @@ mod desktop {
         if own.as_deref() == Some(new.as_str()) {
             return Ok(false);
         }
-        write_entry(user_dir, &new)?;
+        std::fs::create_dir_all(user_dir)?;
+        write_entry(&user, &new)?;
         Ok(true)
     }
 
@@ -979,16 +1021,18 @@ mod desktop {
         if new == own {
             return Ok(false);
         }
-        write_entry(user_dir, &new)?;
+        write_entry(&user, &new)?;
         Ok(true)
     }
 
     /// Whole or not at all: the desktop watches this folder.
-    fn write_entry(user_dir: &Path, entry: &str) -> std::io::Result<()> {
-        std::fs::create_dir_all(user_dir)?;
-        let tmp = user_dir.join(format!(".{FILE}.tmp"));
+    fn write_entry(path: &Path, entry: &str) -> std::io::Result<()> {
+        let mut tmp_name = std::ffi::OsString::from(".");
+        tmp_name.push(path.file_name().unwrap_or_default());
+        tmp_name.push(".tmp");
+        let tmp = path.with_file_name(tmp_name);
         std::fs::write(&tmp, entry)?;
-        std::fs::rename(&tmp, user_dir.join(FILE))
+        std::fs::rename(&tmp, path)
     }
 
     /// install.sh's entry with the app's name, and opening all of its links
@@ -1046,18 +1090,60 @@ mod desktop {
         let Some(exec) = main_group(desktop).find(|l| key_is(l, "Exec")).and_then(|l| l.split_once('=')).map(|(_, v)| v.trim()) else {
             return false;
         };
-        let program = match exec.strip_prefix('"') {
-            Some(rest) => rest.split('"').next().unwrap_or(""),
-            None => exec.split_whitespace().next().unwrap_or(""),
-        };
-        let path = Path::new(program);
+        let mut exec = exec;
+        let Some(mut program) = exec_word(&mut exec) else { return false };
+        if program == "env" || program == "/usr/bin/env" || program == "/bin/env" {
+            loop {
+                let Some(word) = exec_word(&mut exec) else { return false };
+                if !env_assignment(&word) {
+                    program = word;
+                    break;
+                }
+            }
+        }
+        let path = Path::new(&program);
         let found = if path.is_absolute() || program.contains('/') {
             Some(path.to_owned())
         } else {
-            std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(program)).find(|p| p.is_file()))
+            std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(path)).find(|p| p.is_file()))
         };
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
         found.is_some_and(|f| canon(&f) == canon(exe))
+    }
+
+    fn env_assignment(word: &str) -> bool {
+        word.split_once('=').is_some_and(|(name, _)| {
+            let mut chars = name.chars();
+            chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    }
+
+    /// Read one Exec argument. Single quotes also occur in integrated launchers.
+    fn exec_word(exec: &mut &str) -> Option<String> {
+        let input = exec.trim_start();
+        let mut chars = input.char_indices();
+        let mut word = String::new();
+        let mut quote = None;
+        while let Some((index, ch)) = chars.next() {
+            match ch {
+                ch if Some(ch) == quote => quote = None,
+                '\'' | '"' if quote.is_none() => quote = Some(ch),
+                '\\' if quote != Some('\'') => {
+                    let (_, next) = chars.next()?;
+                    if quote == Some('"') && !matches!(next, '"' | '\\' | '$' | '\u{60}') {
+                        word.push('\\');
+                    }
+                    word.push(next);
+                }
+                ch if quote.is_none() && ch.is_whitespace() => {
+                    *exec = &input[index..];
+                    return Some(word);
+                }
+                ch => word.push(ch),
+            }
+        }
+        *exec = "";
+        (quote.is_none() && !input.is_empty()).then_some(word)
     }
 
     /// The entry with Icon= set to `icon` in its main group, marked as our copy or not.
@@ -1123,6 +1209,67 @@ mod desktop {
             // Back again: as it was.
             assert_eq!(with_icon(&f, "ytm-rs", false), ENTRY);
             assert_eq!(icon_line(&with_icon("[Desktop Entry]\nName=x\n", "a.png", false)), "Icon=a.png");
+        }
+
+        #[test]
+        fn launches_matches_env_and_quoted_executables() {
+            let image = Path::new("/home/listener/AppImages/YT Music=vinyl.appimage");
+            for exec in [
+                "env DESKTOPINTEGRATION=1 /home/listener/AppImages/yt_music.appimage %u",
+                "/home/listener/AppImages/yt_music.appimage %u",
+            ] {
+                let desktop = ENTRY.replace("EXE", exec);
+                assert!(launches(&desktop, Path::new("/home/listener/AppImages/yt_music.appimage")));
+            }
+            for exec in [
+                "'/home/listener/AppImages/YT Music=vinyl.appimage' %u",
+                "env DESKTOPINTEGRATION=1 EXTRA='two words' '/home/listener/AppImages/YT Music=vinyl.appimage' %u",
+                "env DESKTOPINTEGRATION=1 \"/home/listener/AppImages/YT Music=vinyl.appimage\" %u",
+            ] {
+                assert!(launches(&ENTRY.replace("EXE", exec), image));
+            }
+            for exec in [
+                "env DESKTOPINTEGRATION=1",
+                "env DESKTOPINTEGRATION=1 '/home/listener/AppImages/YT Music=vinyl.appimage",
+                "env DESKTOPINTEGRATION=1 /home/listener/AppImages/other.appimage '/home/listener/AppImages/YT Music=vinyl.appimage'",
+            ] {
+                assert!(!launches(&ENTRY.replace("EXE", exec), image));
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn appimage_icon_updates_entries_that_launch_the_same_image() {
+            let dir = scratch("appimage");
+            let apps = dir.join("applications");
+            let image = dir.join("YT Music.AppImage");
+            let other = dir.join("Other.AppImage");
+            std::fs::create_dir(&apps).unwrap();
+            let launcher = apps.join("yt_music.desktop");
+            let unrelated = apps.join(FILE);
+            let linked = apps.join("linked.desktop");
+            let link_target = dir.join("linked.desktop");
+            let exec = format!("env DESKTOPINTEGRATION=1 '{}' %u", image.display());
+            let original = ENTRY.replace("EXE", &exec).replace("Icon=ytm-rs", "Icon=/d/extracted.png");
+            std::fs::write(&launcher, &original).unwrap();
+            std::fs::write(&unrelated, entry(&other)).unwrap();
+            std::fs::write(&link_target, &original).unwrap();
+            std::os::unix::fs::symlink(&link_target, &linked).unwrap();
+
+            let vinyl = Path::new("/d/icons/vinyl.png");
+            assert_eq!(sync_appimage_at(vinyl, &apps, &image).unwrap(), 1);
+            assert_eq!(std::fs::read_to_string(&launcher).unwrap(), original.replace("Icon=/d/extracted.png", "Icon=/d/icons/vinyl.png"));
+            assert_eq!(std::fs::read_to_string(&unrelated).unwrap(), entry(&other));
+            assert_eq!(std::fs::read_to_string(&link_target).unwrap(), original);
+            assert_eq!(sync_appimage_at(vinyl, &apps, &image).unwrap(), 0);
+
+            // Reintegrating can restore the packaged icon in the same entry.
+            std::fs::write(&launcher, &original).unwrap();
+            assert_eq!(sync_appimage_at(vinyl, &apps, &image).unwrap(), 1);
+            let classic = Path::new("/d/icons/classic.png");
+            assert_eq!(sync_appimage_at(classic, &apps, &image).unwrap(), 1);
+            assert_eq!(icon_line(&std::fs::read_to_string(&launcher).unwrap()), "Icon=/d/icons/classic.png");
+            std::fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]

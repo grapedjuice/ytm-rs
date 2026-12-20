@@ -1391,6 +1391,8 @@ impl Mini {
             // on the way in, the window has the pill's size before it's clipped to the pill.
             self.cloaked = true;
             crate::fullscreen::set_cloaked(true);
+        }
+        if pill_now() || !to_mini || video_active() {
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
         }
@@ -1515,6 +1517,12 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     // Its background moves the window; a double-click goes back to the full window.
     if titlebar::drag_strip(ui, r, "mini").double_clicked() {
         app.actions.push(Action::Mini(false));
+    }
+    let radius = 24.0_f32.min(full.height() / 2.0);
+    // A window region turns off Windows' system frame, so leave it alone when the system draws
+    // the frame: that keeps the title bar and close button. The app's own frame is shaped.
+    if cfg!(target_os = "windows") && titlebar::custom() {
+        app.mini.shape_to(&ctx, full, radius);
     }
     ui.painter().rect_filled(full, 0.0, theme::panel(0.18));
 

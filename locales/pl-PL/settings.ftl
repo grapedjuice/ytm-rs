@@ -409,9 +409,6 @@ settings-autostart-tray = W zasobniku
 settings-autostart-failed = Nie udało się zmienić uruchamiania z systemem: { $error }
 settings-tray-click-plays = Kliknij ikonę w zasobniku, aby odtworzyć lub wstrzymać
 settings-tray-click-plays-desc = Kliknięcie ikony po chwili odtwarza lub wstrzymuje zamiast przywracać okno. Podwójne kliknięcie przywraca okno, podobnie jak kliknięcie, gdy nic nie jest odtwarzane.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Ikona w zasobniku wymaga GTK, którego nie udało się uruchomić ({ $error }).
-settings-tray-no-appindicator = Ikona w zasobniku wymaga biblioteki AppIndicator, która nie jest zainstalowana: libayatana-appindicator3-1 w Debianie i Ubuntu, libayatana-appindicator-gtk3 w Fedorze (w Bazzite, Silverblue i innych systemach atomowych: rpm-ostree install libayatana-appindicator-gtk3, a potem uruchom komputer ponownie), libayatana-appindicator w Archu.
 settings-song-notifications-desc = Pokazuje tytuł, wykonawcę i okładkę nowego utworu, gdy okno jest zminimalizowane, w zasobniku lub za innymi oknami.
 settings-song-notifications-unavailable = Wymaga zainstalowanej aplikacji. Windows pokazuje powiadomienia tylko z aplikacji w menu Start.
 settings-song-notifications = Powiadomienia o utworach

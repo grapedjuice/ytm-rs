@@ -409,9 +409,6 @@ settings-autostart-tray = 在托盘中
 settings-autostart-failed = 无法更改开机启动设置：{ $error }
 settings-tray-click-plays = 点击托盘图标播放或暂停
 settings-tray-click-plays-desc = 单击图标后稍候片刻即可播放或暂停，而不会还原窗口。双击可还原窗口，无播放内容时单击也可还原。
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = 托盘图标需要 GTK，但无法启动（{ $error }）。
-settings-tray-no-appindicator = 托盘图标需要未安装的 AppIndicator 库：Debian 和 Ubuntu 上为 libayatana-appindicator3-1，Fedora 上为 libayatana-appindicator-gtk3（在 Bazzite、Silverblue 等原子系统上：rpm-ostree install libayatana-appindicator-gtk3，然后重启电脑），Arch 上为 libayatana-appindicator。
 settings-song-notifications-desc = 当窗口最小化时在托盘中或其他窗口后面开始播放新歌曲时，会在通知中显示其标题、艺术家和封面。
 settings-song-notifications-unavailable = 需要安装的应用程序：Windows 仅在“开始”菜单中显示来自应用程序的通知。
 settings-song-notifications = 歌曲通知

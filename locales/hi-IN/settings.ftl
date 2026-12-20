@@ -409,9 +409,6 @@ settings-autostart-tray = ट्रे में
 settings-autostart-failed = कंप्यूटर के साथ शुरू होने वाले ऐप्स नहीं बदले जा सके: { $error }
 settings-tray-click-plays = चलाने या रोकने के लिए ट्रे आइकन पर क्लिक करें
 settings-tray-click-plays-desc = आइकन पर एक क्लिक विंडो को सामने लाने के बजाय थोड़ी देर बाद चलाता या रोकता है। डबल-क्लिक विंडो को सामने लाता है, और जब कुछ न चल रहा हो तब क्लिक भी।
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = ट्रे आइकन को GTK की आवश्यकता है, जो शुरू नहीं हो सका ({ $error })।
-settings-tray-no-appindicator = ट्रे आइकन को AppIndicator लाइब्रेरी की आवश्यकता है, जो इंस्टॉल नहीं है: Debian और Ubuntu पर libayatana-appindicator3-1, Fedora पर libayatana-appindicator-gtk3 (Bazzite, Silverblue और अन्य एटॉमिक सिस्टम पर: rpm-ostree install libayatana-appindicator-gtk3, फिर कंप्यूटर रीस्टार्ट करें), Arch पर libayatana-appindicator।
 settings-song-notifications-desc = जब कोई नया गाना विंडो के छोटा होने पर, ट्रे में या अन्य विंडो के पीछे शुरू होता है, तो एक अधिसूचना में उसका शीर्षक, कलाकार और कवर दिखाएं।
 settings-song-notifications-unavailable = इंस्टॉल किए गए ऐप की आवश्यकता है: Windows केवल स्टार्ट मेनू में ऐप्स से सूचनाएं दिखाता है।
 settings-song-notifications = गाने की सूचनाएं

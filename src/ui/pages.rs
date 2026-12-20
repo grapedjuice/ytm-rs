@@ -1623,8 +1623,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.horizontal_top(|ui| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
-        let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
-        widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
+        match look.app.header_art_shadow {
+            Some([sy, sb, sa]) => widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa),
+            // A faint close shadow under a wide, light one: the cover sits on the page
+            // without a dark halo round it. Lighter still on a pale page.
+            None => {
+                let k = if theme::light() { 0.6 } else { 1.0 };
+                widgets::soft_shadow_placed(ui, img.translate(vec2(0.0, 4.0)), 10.0, 12.0, 0.16 * k);
+                widgets::soft_shadow_placed(ui, img.translate(vec2(0.0, 14.0)), 10.0, 44.0, 0.26 * k);
+            }
+        }
         paint_cover(ui, img, &c.thumbs, theme::card_radius() + 2.0, 1.0);
         widgets::download_veil(ui, img, theme::card_radius() + 2.0, id);
         // Over the download's veil, so the pencil isn't split by it.
@@ -4040,12 +4048,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
                 netease_enabled |= p.is_netease() && enabled;
             }
             row.add_space(10.0);
-            let kind = match p.sync() {
-                crate::lyrics::SyncKind::Syllable => "syllable",
-                crate::lyrics::SyncKind::Word => "word",
-                crate::lyrics::SyncKind::Line => "line",
-                crate::lyrics::SyncKind::Unsynced => "plain",
-            };
+            let kind = super::nowplaying::sync_label(p.sync());
             row.label(egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() }));
             row.label(egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim()));
             row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4568,7 +4571,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
-        // Linux tray icons only open their menu on click.
+        // On some Linux desktops a click on the icon opens its menu.
         let how = if cfg!(target_os = "linux") {
             tr!("settings-close-to-tray-desc-linux")
         } else {
@@ -4577,12 +4580,13 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-close-to-tray"), Some(how), |ui| {
             toggle(ui, &mut app.close_to_tray, tr!("settings-close-to-tray"));
         });
-        if let Some(e) = &app.tray_error {
+        // On, with nowhere to put the icon (Linux): the same reason, while that lasts.
+        let no_tray = app.tray.is_some() && !app.tray_visible();
+        if let Some(e) = app.tray_error.as_deref().or(no_tray.then(|| tr!("settings-tray-no-host"))) {
             ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
             ui.add_space(8.0);
         }
-        // Linux tray icons can't tell a click from a menu request.
-        if app.close_to_tray && !cfg!(target_os = "linux") {
+        if app.close_to_tray {
             divider(ui);
             setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
                 toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));
@@ -5354,7 +5358,7 @@ fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
 }
 
 /// Paint `v` into `rect`, from the ICO entry that fits its size in physical pixels.
-fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
+pub(super) fn icon_at(ui: &Ui, v: &crate::appicon::Variant, rect: Rect) {
     let px = (rect.width() * ui.ctx().pixels_per_point()).ceil() as u32;
     // A texture per entry, not per size asked for: zooming mostly lands on the same entry.
     let w = v.entry_width(px);

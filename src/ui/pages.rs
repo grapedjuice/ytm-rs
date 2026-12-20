@@ -678,7 +678,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
-        ui.horizontal_wrapped(|ui| {
+        let filters = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             for (i, c) in h.chips.iter().enumerate() {
                 if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
@@ -686,7 +686,11 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                     app.actions.push(Action::HomeChip(params));
                 }
             }
-        });
+        };
+        #[cfg(target_os = "android")]
+        crate::android::filter_strip(ui, filters);
+        #[cfg(not(target_os = "android"))]
+        ui.horizontal_wrapped(filters);
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
@@ -2634,7 +2638,7 @@ const SETTINGS_MAX: Vec2 = vec2(1180.0, 860.0);
 const SETTINGS_NAV: f32 = 236.0;
 const SETTINGS_HEAD: f32 = 56.0;
 const SETTINGS_COLUMN: f32 = 760.0;
-const SETTINGS_SEARCH_H: f32 = 34.0;
+const SETTINGS_SEARCH_H: f32 = if cfg!(target_os = "android") { 48.0 } else { 34.0 };
 
 /// Settings, as a sheet over the app: its categories down the side and the one picked
 /// beside them. `region`: the window above the player bar, which stays usable under it.
@@ -2648,10 +2652,10 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     }
     let words = settings_words(&app.settings_query);
     FILTER.set(SettingsFilter { words, ..Default::default() });
-    let narrow = region.width() < SETTINGS_NARROW;
+    let narrow = app.phone_layout() || region.width() < SETTINGS_NARROW;
     // Clear of the window's own buttons, which stay over it.
     let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
-    let sheet = if narrow {
+    let sheet = if app.phone_layout() { region } else if narrow {
         region.with_min_y(region.top() + top)
     } else {
         let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
@@ -2969,11 +2973,15 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
 }
 
 fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if cfg!(target_os = "android") { 54.0 } else if chevron { 44.0 } else { 32.0 }), Sense::click());
+    let room = ui.available_width() - 40.0 - if chevron { 32.0 } else { 10.0 };
+    let text = if cfg!(target_os = "android") {
+        widgets::galley_wrapped_based(ui, tab.label(), theme::semibold(15.0), Color32::PLACEHOLDER, room, 3, widgets::ui_base())
+    } else {
+        widgets::galley_based(ui, tab.label(), theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base())
+    };
+    let height = if cfg!(target_os = "android") { (text.size().y + 18.0).max(54.0) } else if chevron { 44.0 } else { 32.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    // Too long for the column, it ends in "…", in full on hover.
-    let room = rect.width() - 40.0 - if chevron { 32.0 } else { 10.0 };
-    let text = widgets::galley_based(ui, tab.label(), theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base());
     let resp = if widgets::is_elided(&text, tab.label()) { resp.on_hover_text(tab.label()) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
@@ -5948,7 +5956,13 @@ pub(super) fn option_row(ui: &mut Ui, label: &str, selected: bool) -> egui::Resp
 
 /// An option with an icon before it.
 fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if cfg!(target_os = "android") { 48.0 } else { 34.0 }), Sense::click());
+    let wrapped = cfg!(target_os = "android").then(|| {
+        let room = ui.available_width() - if mark.is_some() { 70.0 } else { 44.0 };
+        widgets::galley_wrapped_based(ui, label, theme::semibold(14.0), theme::text(),
+            room.max(48.0), 4, widgets::ui_base())
+    });
+    let height = wrapped.as_ref().map_or(34.0, |g| (g.size().y + 16.0).max(48.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 || selected {
@@ -5960,7 +5974,11 @@ fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: boo
         widgets::icon_at(ui, pos2(x + 8.0, rect.center().y), m, 15.0, theme::text_dim());
         x += 26.0;
     }
-    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, font, theme::text(), rect.right() - 32.0 - x);
+    if let Some(text) = wrapped {
+        ui.painter().galley(pos2(x, rect.center().y - text.size().y / 2.0), text, theme::text());
+    } else {
+        widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, font, theme::text(), rect.right() - 32.0 - x);
+    }
     if selected {
         widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), theme::icon::CHECK, 15.0, theme::text());
     }
@@ -6085,7 +6103,9 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
     // Up to three lines, and as many again for each line the description starts itself.
     let desc_g = desc.map(|d| widgets::galley_wrapped_based(ui, d, theme::regular(12.5), theme::text_dim(), text_w, if stacked { 16 } else { 3 } * (1 + d.matches('\n').count()), base));
     let text_h = title_g.size().y + desc_g.as_ref().map_or(0.0, |g| g.size().y + 3.0);
-    let h = if stacked { text_h + 72.0 } else { (text_h + 26.0).max(58.0) };
+    let control_height = drawn.with("height");
+    let row_height = ui.data(|d| d.get_temp::<f32>(control_height)).unwrap_or(48.0);
+    let h = if stacked { text_h + 24.0 + row_height } else { (text_h + 26.0).max(58.0) };
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
     let top = if stacked { rect.top()+12.0 } else { rect.center().y - text_h / 2.0 };
@@ -6098,8 +6118,21 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
         widgets::galley_tipped(ui, desc_pos, g, theme::with_alpha(theme::text_dim(), fade), d);
     }
     let ctl = if stacked { rect.with_min_y(top + text_h) } else { Rect::from_min_max(pos2(rect.left() + text_w + 20.0, rect.top()), rect.max) };
-    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    let mut cui = if stacked {
+        let bounds = ctl.shrink2(vec2(0.0, 6.0));
+        ui.new_child(egui::UiBuilder::new().max_rect(bounds.with_max_y(bounds.top() + 48.0))
+            .layout(egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true)))
+    } else {
+        ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)))
+    };
     control(&mut cui);
+    if stacked {
+        let height = cui.min_rect().height().max(48.0);
+        if (height - row_height).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(control_height, height));
+            ui.ctx().request_repaint();
+        }
+    }
     let used = cui.min_rect().width();
     if used > control_w + 0.5 {
         ui.data_mut(|d| d.insert_temp(drawn, used));

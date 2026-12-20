@@ -42,7 +42,7 @@ pub fn message(action: &str, value: &str) {
 }
 
 mod layout;
-pub use layout::{Layout, feedback, mini_slot, slider_touch};
+pub use layout::{Layout, feedback, mini_slot, slider_touch, filter_strip, menu_width};
 
 pub mod login {
     use super::*;

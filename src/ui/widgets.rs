@@ -763,7 +763,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let chips = &crate::preset::active().app.chip_look;
     let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), if cfg!(target_os = "android") { chips.height.max(44.0) } else { chips.height }), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), if cfg!(target_os = "android") { chips.height.max(48.0) } else { chips.height }), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
@@ -1607,7 +1607,10 @@ pub fn menu_body(ui: &mut Ui, width: f32) {
     // themselves, so it is placed at its full width before it shows. After that, it takes
     // the widest the rows asked for in the frame before.
     let widest = if ui.is_sizing_pass() { 0.0 } else { ui.ctx().data(|d| d.get_temp::<(u64, f32)>(widest_id(ui))).map_or(0.0, |(_, w)| w) };
-    ui.set_width(width.max(widest));
+    let width = width.max(widest);
+    #[cfg(target_os = "android")]
+    let width = crate::android::menu_width(ui.ctx().content_rect().width(), width);
+    ui.set_width(width);
     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
 }
 
@@ -1686,16 +1689,22 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
 /// that's open, has a chevron at its end, and isn't picked itself.
 fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
+    let text = if cfg!(target_os = "android") {
+        galley_wrapped_based(ui, label, theme::regular(15.0), theme::text(),
+            (ui.available_width() - 84.0).max(64.0), 4, ui_base())
+    } else {
+        ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text())
+    };
     // The label after its icon (or before it, on the right), with room at the end, and as
     // far as the slides below move it: what the menu must be wide enough for.
     let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
+    let need = if cfg!(target_os = "android") { ui.available_width() } else { need };
     let (id, pass) = (widest_id(ui), ui.ctx().cumulative_pass_nr());
     ui.ctx().data_mut(|d| {
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
         *widest = (pass, if widest.0 == pass { widest.1.max(need) } else { need });
     });
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(if cfg!(target_os = "android") { 46.0 } else { 26.0 })), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(if cfg!(target_os = "android") { (text.size().y + 18.0).max(48.0) } else { 26.0 })), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let lit = response.hovered() || (opens && submenu_open(ui, &response));
     if lit {
@@ -3156,7 +3165,7 @@ fn scroll_strip<R>(
         .id_salt(sid)
         .max_width(viewport)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .scroll_source(ScrollSource { drag: if cfg!(target_os = "android") { DragScroll::OnTouch } else { DragScroll::Never }, ..ScrollSource::default() });
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
     if let Some(x) = held {
         area = area.horizontal_scroll_offset(x);
     } else if let Some(t) = target.or(coast) {

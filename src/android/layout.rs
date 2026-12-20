@@ -171,3 +171,46 @@ pub fn slider_touch(resp: &egui::Response) -> Option<egui::Pos2> {
     }
     Some(pos)
 }
+
+/// Only one gesture owner per strip. Forward vertical motion to the page
+/// before entering the horizontal ScrollArea, including on a diagonal swipe.
+pub fn filter_strip(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> f32 {
+    use egui::{Rect, Sense, ScrollArea, vec2, scroll_area::{ScrollSource, DragScroll, ScrollBarVisibility}};
+    let id = ui.scope_id().with("mobile-filters");
+    let width = ui.available_width();
+    let bounds = Rect::from_min_size(ui.cursor().min, vec2(width, 48.0));
+    let drag = ui.interact(bounds, id, Sense::DRAG);
+    let mut x = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or_default();
+    let axis = id.with("horizontal");
+    if drag.drag_started() {
+        ui.data_mut(|d| d.remove::<bool>(axis));
+    }
+    if drag.dragged() {
+        let v = if ui.data(|d| d.get_temp::<bool>(axis)).is_some() {
+            drag.drag_delta()
+        } else {
+            let v = drag.total_drag_delta().unwrap_or_default();
+            if v.length() > 9.0 {
+                ui.data_mut(|d| d.insert_temp(axis, v.x.abs() > v.y.abs()));
+                v
+            } else { egui::Vec2::ZERO }
+        };
+        if ui.data(|d| d.get_temp::<bool>(axis)).unwrap_or_default() {
+            x -= v.x;
+        } else {
+            ui.scroll_with_delta_animation(vec2(0., v.y), egui::style::ScrollAnimation::none());
+        }
+    }
+    let out = ScrollArea::horizontal().id_salt(id).max_width(width)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..Default::default() })
+        .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+        .horizontal_scroll_offset(x.max(0.))
+        .show(ui, |ui| ui.horizontal(content));
+    let offset = out.state.clamped_offset().x;
+    ui.data_mut(|d| d.insert_temp(id, offset));
+    offset
+}
+
+pub fn menu_width(screen: f32, requested: f32) -> f32 {
+    requested.max(240.).min((screen - 48.).max(1.))
+}

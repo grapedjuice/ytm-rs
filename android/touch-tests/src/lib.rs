@@ -373,3 +373,52 @@ fn vertical_swipes_over_settings_never_change_a_slider() {
     assert!(down.1 < up.1, "{up:?} {down:?}");
     assert_eq!(frame(touch(End, 380.)).0, count);
 }
+
+#[test]
+fn filters_scroll_sideways_or_pass_vertical_swipes_to_home() {
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    use TouchPhase::*;
+    for width in [320., 360., 412., 480.] {
+        assert!(layout::menu_width(width, 900.) <= width - 48.);
+        let ctx = Context::default();
+        let mut layout = layout::Layout::default();
+        let mut hits = 0;
+        let mut frame = |events| {
+            let mut raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 650.))),
+                events, ..Default::default()
+            };
+            layout.adapt_input(&ctx, &mut raw);
+            let mut offset = egui::Vec2::ZERO;
+            let mut output = ctx.run_ui(raw, |ui| {
+                ui.set_max_size(vec2(width, 650.));
+                let out = egui::ScrollArea::vertical()
+                    .scroll_source(ScrollSource { drag: DragScroll::Always, ..Default::default() })
+                    .show(ui, |ui| {
+                        ui.add_space(180.);
+                        offset.x = layout::filter_strip(ui, |ui| {
+                            for _ in 0..10 {
+                                let (_, b) = ui.allocate_exact_size(vec2(104., 48.), Sense::click());
+                                if b.clicked() { hits += 1; }
+                            }
+                        });
+                        ui.add_space(1200.);
+                    });
+                offset.y = out.state.clamped_offset().y;
+            });
+            output.textures_delta.clear();
+            (offset, hits)
+        };
+        frame(vec![]);
+        frame(vec![]);
+        frame(touch_at(Start, pos2(230., 204.)));
+        frame(touch_at(Move, pos2(90., 202.)));
+        let (side, _) = frame(touch_at(End, pos2(90., 202.)));
+        assert!(side.x > 90. && side.y < 2., "{side:?}");
+        frame(touch(Start, 206.));
+        frame(touch(Move, 90.));
+        let (up, hits) = frame(touch(End, 90.));
+        assert!(up.y > 70. && (up.x - side.x).abs() < 2., "{up:?}");
+        assert_eq!(hits, 0);
+    }
+}

@@ -3446,8 +3446,8 @@ impl Backend {
                 Place::Addons => {
                     if let Some(song) = &addon_ask {
                         let lookup = if head_only { crate::hires::Lookup::Prefetch } else { crate::hires::Lookup::Playback };
-                        if let Some(stream) = self.from_hires(&addon_track(song), lookup).await {
-                            return Ok(Found::Addons(stream));
+                        if let Some(stream) = self.hires_stream(&addon_track(song), lookup).await {
+                            return Ok(Found::Addons(Box::new(stream)));
                         }
                     }
                 }
@@ -3466,9 +3466,9 @@ impl Backend {
                             // The last copy worth trying: an add-on's manifest rendition,
                             // fetched whole, because nothing else answered.
                             if let Some(song) = &addon_ask
-                                && let Some(stream) = self.from_hires(&addon_track(song), crate::hires::Lookup::Startup).await
+                                && let Some(stream) = self.hires_stream(&addon_track(song), crate::hires::Lookup::Startup).await
                             {
-                                return Ok(Found::Addons(stream));
+                                return Ok(Found::Addons(Box::new(stream)));
                             }
                             return Err(e);
                         }
@@ -3495,7 +3495,7 @@ impl Backend {
     fn start_stream(&self, video_id: &str, found: Found, prefetch: bool) -> Arc<Shared> {
         let (source, s) = match found {
             Found::Saved(shared) | Found::Own(shared) => return shared,
-            Found::Addons(s) => return self.start_addon_stream(video_id, s, prefetch),
+            Found::Addons(s) => return self.start_addon_stream(video_id, *s, prefetch),
             Found::Url(source, s) => (source, s),
         };
         match &s.starts {
@@ -3526,7 +3526,7 @@ impl Backend {
 
     /// The listener's add-ons, searched together. Atmos leads when the preference is on,
     /// then hi-res/lossless; `None` when none of them has a copy (a miss, not a fault).
-    async fn from_hires(&self, track: &crate::model::Track, lookup: crate::hires::Lookup) -> Option<crate::hires::Stream> {
+    async fn hires_stream(&self, track: &crate::model::Track, lookup: crate::hires::Lookup) -> Option<crate::hires::Stream> {
         let sources = self.hires.read().unwrap().clone();
         if sources.is_empty() {
             return None;
@@ -4345,6 +4345,7 @@ impl Backend {
     /// Point the hi-res add-ons at the links in `links`, one per line (empty: none). The
     /// links themselves aren't logged: they can carry a token.
     pub fn set_hires_source(&self, links: &str) {
+        let old = self.hires.read().unwrap().clone();
         let mut clients: Vec<Arc<crate::hires::Client>> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let mut rejected = 0;
@@ -4357,7 +4358,10 @@ impl Backend {
                 continue;
             }
             match crate::hires::Client::new(line) {
-                Some(client) => clients.push(Arc::new(client)),
+                Some(client) => match old.iter().find(|kept| kept.same_link(&client)) {
+                    Some(kept) => clients.push(kept.clone()),
+                    None => clients.push(Arc::new(client)),
+                },
                 None => rejected += 1,
             }
         }
@@ -5257,7 +5261,7 @@ enum Found {
     /// At one of the user's own sources, its download under way.
     Own(Arc<Shared>),
     /// An add-on's stream, resolved but not opened yet.
-    Addons(crate::hires::Stream),
+    Addons(Box<crate::hires::Stream>),
     Url(Source, ResolvedStream),
 }
 

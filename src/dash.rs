@@ -50,11 +50,6 @@ pub struct Audio {
     pub atmos: bool,
 }
 
-/// Fetch the manifest's Dolby (E-)AC-3 or FLAC rendition and decode it to stereo PCM.
-pub async fn fetch(http: &reqwest::Client, mpd_url: &str) -> anyhow::Result<Audio> {
-    fetch_with_hints(http, mpd_url, None, None, None).await
-}
-
 /// Add-on metadata fills in MPDs that omit format details; explicit MPD values
 /// remain authoritative.
 pub async fn fetch_with_hints(
@@ -238,10 +233,6 @@ struct Plan {
 }
 
 impl Plan {
-    fn parse(xml: &str, mpd_url: &str) -> anyhow::Result<Self> {
-        Self::parse_with_hints(xml, mpd_url, None, None, None)
-    }
-
     fn parse_with_hints(xml: &str, mpd_url: &str, rate_hint: Option<u32>, depth_hint: Option<u32>, bitrate_hint: Option<u32>) -> anyhow::Result<Self> {
         let doc = roxmltree::Document::parse(xml)?;
         let mpd = doc.root_element();
@@ -601,7 +592,7 @@ fn downmix(channels: &[Vec<f32>], pcm: &mut Vec<u8>) {
     const C: f32 = std::f32::consts::FRAC_1_SQRT_2;
     match channels.len() {
         0 => {}
-        1 => for i in 0..n { push(channels[0][i], channels[0][i]); },
+        1 => for x in channels[0].iter().take(n) { push(*x, *x); },
         2 => for i in 0..n { push(channels[0][i], channels[1][i]); },
         // L R C
         3 => for i in 0..n { push(channels[0][i] + C * channels[2][i], channels[1][i] + C * channels[2][i]); },
@@ -614,28 +605,116 @@ fn downmix(channels: &[Vec<f32>], pcm: &mut Vec<u8>) {
     }
 }
 
-fn wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
-    let data = pcm.len() as u32;
-    let mut out = Vec::with_capacity(44 + pcm.len());
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&2u16.to_le_bytes()); // stereo
-    out.extend_from_slice(&sample_rate.to_le_bytes());
-    out.extend_from_slice(&(sample_rate * 4).to_le_bytes());
-    out.extend_from_slice(&4u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data.to_le_bytes());
-    out.extend_from_slice(pcm);
-    out
+/// Decodes one FLAC fragment at a time. FLAC frames do not depend on samples
+/// from earlier fragments, so a seek can start with the fragment it needs.
+pub struct Source {
+    shared: std::sync::Arc<crate::stream::Shared>,
+    reader: crate::stream::StreamReader,
+    init: bytes::Bytes,
+    starts: std::sync::Arc<[f64]>,
+    rate: u32,
+    source_channels: u16,
+    next: usize,
+    pcm: Vec<u8>,
+    offset: usize,
+}
+
+impl Source {
+    pub fn new(shared: std::sync::Arc<crate::stream::Shared>, init: bytes::Bytes, starts: std::sync::Arc<[f64]>, rate: u32, seekable: bool) -> anyhow::Result<Self> {
+        let reader = crate::stream::StreamReader::new(shared.clone());
+        let (source_channels, _) = probe_flac_init(&init).unwrap_or((2, None));
+        let mut source = Self { shared, reader, init, starts, rate, source_channels, next: 0, pcm: Vec::new(), offset: 0 };
+        if !seekable {
+            source.load()?;
+        }
+        Ok(source)
+    }
+
+    fn load(&mut self) -> anyhow::Result<()> {
+        let part = self.reader.block_at(self.next)?;
+        let (pcm, rate, src_channels, _) = decode_flac(vec![self.init.clone(), part])?;
+        anyhow::ensure!(!pcm.is_empty(), "empty DASH audio fragment");
+        self.rate = rate;
+        self.source_channels = src_channels;
+        self.pcm = pcm;
+        self.offset = 0;
+        self.next += 1;
+        Ok(())
+    }
+}
+
+impl Iterator for Source {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.offset >= self.pcm.len() {
+            if self.next >= self.starts.len() {
+                return None;
+            }
+            if self.load().is_err() {
+                self.shared.dash_decode_failed();
+                return None;
+            }
+        }
+        let sample = f32::from_le_bytes(self.pcm[self.offset..self.offset + 4].try_into().ok()?);
+        self.offset += 4;
+        Some(sample)
+    }
+}
+
+impl rodio::Source for Source {
+    fn current_span_len(&self) -> Option<usize> {
+        Some(((self.pcm.len() - self.offset) / 4).max(2))
+    }
+
+    fn channels(&self) -> rodio::ChannelCount {
+        std::num::NonZeroU16::new(2).unwrap()
+    }
+
+    fn sample_rate(&self) -> rodio::SampleRate {
+        std::num::NonZeroU32::new(self.rate).unwrap_or(std::num::NonZeroU32::MIN)
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        Some(Duration::from_millis(self.shared.duration_ms))
+    }
+
+    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        let seconds = pos.as_secs_f64();
+        let idx = self.starts.partition_point(|&start| start <= seconds).saturating_sub(1);
+        if self.pcm.is_empty() || self.next != idx + 1 {
+            self.next = idx;
+            self.load().map_err(|e| rodio::source::SeekError::Other(std::sync::Arc::new(std::io::Error::other(e))))?;
+        }
+        let frames = ((seconds - self.starts[idx]).max(0.0) * self.rate as f64) as usize;
+        self.offset = frames.saturating_mul(8).min(self.pcm.len());
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A WAV file of the PCM: how the player's own decoder hears a decoded manifest.
+    fn wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
+        let data = pcm.len() as u32;
+        let mut out = Vec::with_capacity(44 + pcm.len());
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        out.extend_from_slice(&sample_rate.to_le_bytes());
+        out.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        out.extend_from_slice(&4u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data.to_le_bytes());
+        out.extend_from_slice(pcm);
+        out
+    }
 
     #[test]
     fn iso_durations() {
@@ -657,7 +736,7 @@ mod tests {
           </AdaptationSet></Period>
         </MPD>"#;
         // Add-on MPDs often use opaque, extensionless ticket URLs.
-        let plan = Plan::parse(xml, "https://cdn.example.com/album/stream").unwrap();
+        let plan = Plan::parse_with_hints(xml, "https://cdn.example.com/album/stream", None, None, None).unwrap();
         assert_eq!(plan.init, "https://cdn.example.com/album/init.mp4");
         assert_eq!(plan.segments, vec!["https://cdn.example.com/album/seg-1.m4s"]);
         assert_eq!(plan.bandwidth, 769_208);
@@ -741,110 +820,5 @@ mod tests {
         hint.with_extension("wav");
         let probed = symphonia::default::get_probe().format(&hint, mss, &Default::default(), &Default::default());
         assert!(probed.is_ok(), "symphonia wav probe failed: {:?}", probed.err());
-    }
-}
-
-/// Decodes one FLAC fragment at a time. FLAC frames do not depend on samples
-/// from earlier fragments, so a seek can start with the fragment it needs.
-pub struct Source {
-    shared: std::sync::Arc<crate::stream::Shared>,
-    reader: crate::stream::StreamReader,
-    init: bytes::Bytes,
-    starts: std::sync::Arc<[f64]>,
-    rate: u32,
-    source_channels: u16,
-    /// The STREAMINFO depth of the init segment: the encoded truth eligibility
-    /// checks against, as distinct from the manifest's declared number.
-    bit_depth: Option<u32>,
-    next: usize,
-    pcm: Vec<u8>,
-    offset: usize,
-}
-
-impl Source {
-    pub fn new(shared: std::sync::Arc<crate::stream::Shared>, init: bytes::Bytes, starts: std::sync::Arc<[f64]>, rate: u32, seekable: bool) -> anyhow::Result<Self> {
-        let reader = crate::stream::StreamReader::new(shared.clone());
-        let (source_channels, bit_depth) = probe_flac_init(&init).unwrap_or((2, None));
-        let mut source = Self { shared, reader, init, starts, rate, source_channels, bit_depth, next: 0, pcm: Vec::new(), offset: 0 };
-        if !seekable {
-            source.load()?;
-        }
-        Ok(source)
-    }
-
-    pub fn downmixed(&self) -> bool {
-        self.source_channels != 2
-    }
-
-    pub fn encoded_bit_depth(&self) -> Option<u32> {
-        self.bit_depth
-    }
-
-    pub(crate) fn warm_next(&mut self) -> std::io::Result<()> {
-        if self.next < self.starts.len() {
-            self.reader.block_at(self.next)?;
-        }
-        Ok(())
-    }
-
-    fn load(&mut self) -> anyhow::Result<()> {
-        let part = self.reader.block_at(self.next)?;
-        let (pcm, rate, src_channels, _) = decode_flac(vec![self.init.clone(), part])?;
-        anyhow::ensure!(!pcm.is_empty(), "empty DASH audio fragment");
-        self.rate = rate;
-        self.source_channels = src_channels;
-        self.pcm = pcm;
-        self.offset = 0;
-        self.next += 1;
-        Ok(())
-    }
-}
-
-impl Iterator for Source {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<f32> {
-        if self.offset >= self.pcm.len() {
-            if self.next >= self.starts.len() {
-                return None;
-            }
-            if self.load().is_err() {
-                self.shared.dash_decode_failed();
-                return None;
-            }
-        }
-        let sample = f32::from_le_bytes(self.pcm[self.offset..self.offset + 4].try_into().ok()?);
-        self.offset += 4;
-        Some(sample)
-    }
-}
-
-impl rodio::Source for Source {
-    fn current_span_len(&self) -> Option<usize> {
-        Some(((self.pcm.len() - self.offset) / 4).max(2))
-    }
-
-    fn channels(&self) -> rodio::ChannelCount {
-        std::num::NonZeroU16::new(2).unwrap()
-    }
-
-    fn sample_rate(&self) -> rodio::SampleRate {
-        std::num::NonZeroU32::new(self.rate).unwrap_or(std::num::NonZeroU32::MIN)
-    }
-
-    fn total_duration(&self) -> Option<Duration> {
-        Some(Duration::from_millis(self.shared.duration_ms))
-    }
-
-    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
-        let seconds = pos.as_secs_f64();
-        let idx = self.starts.partition_point(|&start| start <= seconds).saturating_sub(1);
-        if self.pcm.is_empty() || self.next != idx + 1 {
-            self.next = idx;
-            self.load().map_err(|e| rodio::source::SeekError::Other(std::sync::Arc::new(std::io::Error::other(e))))?;
-        }
-        let frames = ((seconds - self.starts[idx]).max(0.0) * self.rate as f64) as usize;
-        self.offset = frames.saturating_mul(8).min(self.pcm.len());
-        Ok(())
     }
 }

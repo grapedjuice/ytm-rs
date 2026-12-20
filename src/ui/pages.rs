@@ -2829,7 +2829,6 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_playback(app, ui);
             settings_tempo(app, ui);
             settings_sources(app, ui);
-            settings_addons(app, ui);
         }
         SettingsTab::Sound => settings_sound(app, ui),
         SettingsTab::Equalizer => settings_equalizer(app, ui),
@@ -3231,11 +3230,15 @@ fn add_addon(app: &mut App, link: String) {
 }
 
 /// Settings › Playback › Add-ons: servers that serve lossless and hi-res copies of
-/// songs (`hires`), asked before YouTube Music. One row per link with its switch and
-/// Test; "Add an add-on" opens a fresh line. A switched-off add-on keeps its place in
-/// the list, but no song is looked up on it.
-fn settings_addons(app: &mut App, ui: &mut Ui) {
-    settings_section(ui, tr!("settings-addons"), None, Some(tr!("settings-addons-desc")), |ui| {
+/// songs (`hires`), asked after the listener's own sources. One row per link with its
+/// switch and Test; "Add an add-on" opens a fresh line. A switched-off add-on keeps its
+/// place in the list, but no song is looked up on it.
+fn addon_rows(app: &mut App, ui: &mut Ui) {
+    if filter_show(ui, tr!("settings-addons-desc")) {
+        widgets::note(ui, tr!("settings-addons-desc"), theme::regular(12.5), theme::text_dim());
+        ui.add_space(12.0);
+    }
+    {
         setting_row(ui, tr!("settings-prefer-atmos"), Some(tr!("settings-prefer-atmos-desc")), |ui| {
             if toggle(ui, &mut app.prefer_atmos, tr!("settings-prefer-atmos")).changed() {
                 app.backend.set_prefer_atmos(app.prefer_atmos);
@@ -3313,7 +3316,7 @@ fn settings_addons(app: &mut App, ui: &mut Ui) {
             app.hires_focus = true;
             app.hires_draft.clear();
         }
-    });
+    }
 }
 
 fn source_error(e: crate::sources::AddError) -> &'static str {
@@ -3426,6 +3429,12 @@ fn settings_sources(app: &mut App, ui: &mut Ui) {
                 }
             });
             divider(ui);
+        }
+        divider(ui);
+        // Add-ons are sources of a different kind: songs come from the links they
+        // serve, found by searching them. They're tried after these sources.
+        if filter_hit(&format!("{} {}", tr!("settings-addons"), tr!("settings-addons-desc"))) {
+            addon_rows(app, ui);
         }
         // Shown with the rest in a search for it.
         if !filter_hit(&format!("{} {note}", tr!("settings-source-address"))) {

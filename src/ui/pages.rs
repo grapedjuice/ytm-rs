@@ -3210,17 +3210,23 @@ fn source_error(e: crate::sources::AddError) -> &'static str {
 
 /// The user's sources, a row each in the order they're asked: its name and the host
 /// it's on (never the rest of its address, which can hold a token), with its switch and
-/// the buttons that move and remove it.
-fn source_rows(ui: &mut Ui, list: &[crate::sources::UserSource]) -> Option<SourceChange> {
-    let mut change = None;
+/// the buttons that move, remove and test it, and under it what `test` found, if that's
+/// the one tested. The change asked for, and which one is to be tested.
+fn source_rows(ui: &mut Ui, list: &[crate::sources::UserSource], test: &super::SourceTest) -> (Option<SourceChange>, Option<usize>) {
+    let (mut change, mut try_out) = (None, None);
+    let testing = matches!(test, Some((_, None)));
     for (i, s) in list.iter().enumerate() {
-        setting_row_wide(ui, &s.name, Some(&s.host()), 260.0, |ui| {
+        let row = setting_row_response(ui, &s.name, Some(&s.host()), 320.0, |ui| {
             let mut on = s.enabled;
             if toggle(ui, &mut on, &s.name).changed() {
                 change = Some(SourceChange::Switch(i, on));
             }
             if pill(ui, tr!("ui-remove"), None, false).clicked() {
                 change = Some(SourceChange::Remove(i));
+            }
+            // One at a time.
+            if ui.add_enabled_ui(!testing, |ui| pill(ui, tr!("settings-test"), None, false)).inner.clicked() {
+                try_out = Some(i);
             }
             if ui.add_enabled(i + 1 < list.len(), egui::Button::new("↓").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-lower")).clicked() {
                 change = Some(SourceChange::Swap(i, i + 1));
@@ -3229,9 +3235,23 @@ fn source_rows(ui: &mut Ui, list: &[crate::sources::UserSource]) -> Option<Sourc
                 change = Some(SourceChange::Swap(i, i - 1));
             }
         });
+        if let (Some(_), Some((_, found))) = (row, test.as_ref().filter(|(url, _)| *url == s.url)) {
+            let (text, color) = match found {
+                None => (tr!("settings-checking"), theme::text_dim()),
+                Some(Ok(())) => (tr!("settings-source-answered"), theme::text_dim()),
+                Some(Err(e)) => (source_error(*e), theme::RED),
+            };
+            widgets::note(ui, text, theme::regular(12.5), color);
+            ui.add_space(12.0);
+        }
         divider(ui);
     }
-    change
+    (change, try_out)
+}
+
+/// Let go of what a test of a source found once that source is gone from the list.
+fn forget_gone(test: &mut super::SourceTest, list: &[crate::sources::UserSource]) {
+    test.take_if(|(url, found)| found.is_some() && !list.iter().any(|s| s.url == *url));
 }
 
 /// Save the user's sources as changed, and say so if they couldn't be. The playing song
@@ -3288,7 +3308,12 @@ fn settings_sources(app: &mut App, ui: &mut Ui) {
         None => {}
     }
     let list = crate::sources::current();
-    let (mut change, mut add) = (None, false);
+    let test = {
+        let mut test = app.source_test.lock().unwrap();
+        forget_gone(&mut test, &list);
+        test.clone()
+    };
+    let (mut change, mut try_out, mut add) = (None, None, false);
     settings_section(ui, tr!("settings-sources"), None, None, |ui| {
         let note = if list.is_empty() { tr!("settings-sources-empty") } else { tr!("settings-sources-note") };
         if filter_show(ui, note) {
@@ -3297,7 +3322,7 @@ fn settings_sources(app: &mut App, ui: &mut Ui) {
             ui.add_space(12.0);
             divider(ui);
         }
-        change = source_rows(ui, &list);
+        (change, try_out) = source_rows(ui, &list, &test);
         if !list.is_empty() {
             setting_row(ui, tr!("settings-sources-downloads"), Some(tr!("settings-sources-downloads-desc")), |ui| {
                 let mut on = crate::sources::downloads();
@@ -3341,7 +3366,19 @@ fn settings_sources(app: &mut App, ui: &mut Ui) {
         change.apply(&mut changed);
         if save_sources(app, &changed) {
             app.source_note = None;
+            // (One that's still running goes on, and is said when it's done.)
+            app.source_test.lock().unwrap().take_if(|(_, found)| found.is_some());
         }
+    }
+    if let Some(s) = try_out.and_then(|i| list.get(i)) {
+        // Off this thread, as the check of one being added is.
+        let (slot, b, url) = (app.source_test.clone(), app.backend.clone(), s.url.clone());
+        *slot.lock().unwrap() = Some((url.clone(), None));
+        app.backend.spawn(async move {
+            let found = crate::sources::test(&url).await;
+            *slot.lock().unwrap() = Some((url, Some(found)));
+            b.wake();
+        });
     }
     if add {
         // Asked off this thread: the page stays as it is until the answer comes.
@@ -6828,6 +6865,11 @@ mod source_settings_tests {
 
     /// All the text drawn for the rows of `list`, in a search for `q`.
     fn rows_drawn(list: &[UserSource], q: &str) -> String {
+        rows_tested(list, q, &None)
+    }
+
+    /// `rows_drawn`, with a `test` of one of them.
+    fn rows_tested(list: &[UserSource], q: &str, test: &super::super::SourceTest) -> String {
         fn text(shape: &egui::Shape, out: &mut String) {
             match shape {
                 egui::Shape::Text(t) => {
@@ -6842,7 +6884,7 @@ mod source_settings_tests {
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
         let mut output = ctx.run_ui(raw, |ui| {
             FILTER.set(SettingsFilter { words: q.to_lowercase().split_whitespace().map(str::to_owned).collect(), ..Default::default() });
-            settings_section(ui, "Sources", None, None, |ui| assert_eq!(source_rows(ui, list), None));
+            settings_section(ui, "Sources", None, None, |ui| assert_eq!(source_rows(ui, list, test), (None, None)));
             FILTER.take();
         });
         output.textures_delta.clear();
@@ -6868,6 +6910,71 @@ mod source_settings_tests {
         assert!(drawn.contains("127.0.0.1") && !drawn.contains("My server"), "{drawn:?}");
         // With none, there are no rows.
         assert!(!rows_drawn(&[], "").contains("example.com"));
+    }
+
+    /// What a test found is said under the source it was of, wherever that has moved to, and
+    /// under no other; one of a source that's gone isn't said at all.
+    #[test]
+    fn a_test_is_said_under_the_source_it_was_of() {
+        let list = [source("https://example.com/t0ken", "First"), source("https://example.org/priv4te", "Second")];
+        let turned = [list[1].clone(), list[0].clone()];
+        let answered = tr!("settings-source-answered");
+        for (found, said) in [(None, tr!("settings-checking")), (Some(Ok(())), answered), (Some(Err(AddError::Declined)), source_error(AddError::Declined))] {
+            let test = Some((list[1].url.clone(), found));
+            let drawn = rows_tested(&list, "", &test);
+            assert_eq!(drawn.matches(said).count(), 1, "{drawn:?}");
+            assert!(drawn.find(said) > drawn.find("Second"), "{drawn:?}");
+            let drawn = rows_tested(&turned, "", &test);
+            assert!(drawn.find(said) > drawn.find("Second") && drawn.find(said) < drawn.find("First"), "{drawn:?}");
+            for secret in ["t0ken", "priv4te", "https://"] {
+                assert!(!drawn.contains(secret), "{secret} is in {drawn:?}");
+            }
+            // Nor where a search leaves its source out, or its source is gone.
+            assert!(!rows_tested(&list, "first", &test).contains(said));
+            assert!(!rows_tested(&list[..1], "", &test).contains(said));
+        }
+        // It's let go of then, once it's done; while it runs no other is started.
+        let done = Some((list[1].url.clone(), Some(Ok(()))));
+        for (test, list, kept) in [(done.clone(), &list[..], true), (done, &list[..1], false), (Some((list[1].url.clone(), None)), &list[..1], true)] {
+            let mut test = test;
+            forget_gone(&mut test, list);
+            assert_eq!(test.is_some(), kept);
+        }
+    }
+
+    /// Test asks for the source of its row to be tested, and for no change to the list; while
+    /// one runs, no row's does anything. The buttons keep clear of the name and the host in
+    /// the smallest window.
+    #[test]
+    fn a_test_is_asked_for_by_its_row_one_at_a_time() {
+        let list = [source("https://example.com/a", "First"), source("https://example.org/b", "Second")];
+        // The smallest window, less the page's margins and the card's.
+        let w = crate::MIN_SIZE[0] - 48.0 - 40.0;
+        let running = Some((list[0].url.clone(), None));
+        for (test, asked) in [(&None, Some(1)), (&running, None)] {
+            let ctx = egui::Context::default();
+            let (mut at, mut got) = (egui::Pos2::ZERO, Vec::new());
+            for frame in 0..6 {
+                let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                let events = match frame {
+                    3 => vec![egui::Event::PointerMoved(at), press(true)],
+                    4 => vec![press(false)],
+                    _ => Vec::new(),
+                };
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(w, 600.0))), events, ..Default::default() };
+                let mut output = ctx.run_ui(raw, |ui| got.push(source_rows(ui, &list, test)));
+                output.textures_delta.clear();
+                let texts: Vec<(String, Rect)> = output.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.visual_bounding_rect())) } else { None }).collect();
+                let of = |said: &str| texts.iter().filter(|(text, _)| text == said).map(|(_, r)| *r).collect::<Vec<_>>();
+                let buttons = of(tr!("settings-test"));
+                assert_eq!(buttons.len(), 2, "{texts:?}");
+                at = buttons[1].center();
+                let left = of("↑")[1].left();
+                assert!(left > of("example.org")[0].right() && left > 200.0 && buttons[1].right() < w, "{texts:?}");
+            }
+            assert!(got.iter().all(|(change, _)| change.is_none()));
+            assert_eq!(got.iter().filter_map(|(_, test)| *test).collect::<Vec<_>>(), asked.into_iter().collect::<Vec<_>>());
+        }
     }
 
     #[test]

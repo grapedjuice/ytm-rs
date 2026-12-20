@@ -1080,18 +1080,60 @@ mod desktop {
         let Some(exec) = main_group(desktop).find(|l| key_is(l, "Exec")).and_then(|l| l.split_once('=')).map(|(_, v)| v.trim()) else {
             return false;
         };
-        let program = match exec.strip_prefix('"') {
-            Some(rest) => rest.split('"').next().unwrap_or(""),
-            None => exec.split_whitespace().next().unwrap_or(""),
-        };
-        let path = Path::new(program);
+        let mut exec = exec;
+        let Some(mut program) = exec_word(&mut exec) else { return false };
+        if program == "env" || program == "/usr/bin/env" || program == "/bin/env" {
+            loop {
+                let Some(word) = exec_word(&mut exec) else { return false };
+                if !env_assignment(&word) {
+                    program = word;
+                    break;
+                }
+            }
+        }
+        let path = Path::new(&program);
         let found = if path.is_absolute() || program.contains('/') {
             Some(path.to_owned())
         } else {
-            std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(program)).find(|p| p.is_file()))
+            std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(path)).find(|p| p.is_file()))
         };
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
         found.is_some_and(|f| canon(&f) == canon(exe))
+    }
+
+    fn env_assignment(word: &str) -> bool {
+        word.split_once('=').is_some_and(|(name, _)| {
+            let mut chars = name.chars();
+            chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    }
+
+    /// Read one Exec argument. Single quotes also occur in integrated launchers.
+    fn exec_word(exec: &mut &str) -> Option<String> {
+        let input = exec.trim_start();
+        let mut chars = input.char_indices();
+        let mut word = String::new();
+        let mut quote = None;
+        while let Some((index, ch)) = chars.next() {
+            match ch {
+                ch if Some(ch) == quote => quote = None,
+                '\'' | '"' if quote.is_none() => quote = Some(ch),
+                '\\' if quote != Some('\'') => {
+                    let (_, next) = chars.next()?;
+                    if quote == Some('"') && !matches!(next, '"' | '\\' | '$' | '\u{60}') {
+                        word.push('\\');
+                    }
+                    word.push(next);
+                }
+                ch if quote.is_none() && ch.is_whitespace() => {
+                    *exec = &input[index..];
+                    return Some(word);
+                }
+                ch => word.push(ch),
+            }
+        }
+        *exec = "";
+        (quote.is_none() && !input.is_empty()).then_some(word)
     }
 
     /// The entry with Icon= set to `icon` in its main group, marked as our copy or not.
@@ -1160,6 +1202,33 @@ mod desktop {
         }
 
         #[test]
+        fn launches_matches_env_and_quoted_executables() {
+            let image = Path::new("/home/listener/AppImages/YT Music=vinyl.appimage");
+            for exec in [
+                "env DESKTOPINTEGRATION=1 /home/listener/AppImages/yt_music.appimage %u",
+                "/home/listener/AppImages/yt_music.appimage %u",
+            ] {
+                let desktop = ENTRY.replace("EXE", exec);
+                assert!(launches(&desktop, Path::new("/home/listener/AppImages/yt_music.appimage")));
+            }
+            for exec in [
+                "'/home/listener/AppImages/YT Music=vinyl.appimage' %u",
+                "env DESKTOPINTEGRATION=1 EXTRA='two words' '/home/listener/AppImages/YT Music=vinyl.appimage' %u",
+                "env DESKTOPINTEGRATION=1 \"/home/listener/AppImages/YT Music=vinyl.appimage\" %u",
+            ] {
+                assert!(launches(&ENTRY.replace("EXE", exec), image));
+            }
+            for exec in [
+                "env DESKTOPINTEGRATION=1",
+                "env DESKTOPINTEGRATION=1 '/home/listener/AppImages/YT Music=vinyl.appimage",
+                "env DESKTOPINTEGRATION=1 /home/listener/AppImages/other.appimage '/home/listener/AppImages/YT Music=vinyl.appimage'",
+            ] {
+                assert!(!launches(&ENTRY.replace("EXE", exec), image));
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
         fn appimage_icon_updates_entries_that_launch_the_same_image() {
             let dir = scratch("appimage");
             let apps = dir.join("applications");
@@ -1170,7 +1239,8 @@ mod desktop {
             let unrelated = apps.join(FILE);
             let linked = apps.join("linked.desktop");
             let link_target = dir.join("linked.desktop");
-            let original = entry(&image).replace("Icon=ytm-rs", "Icon=/d/extracted.png");
+            let exec = format!("env DESKTOPINTEGRATION=1 '{}' %u", image.display());
+            let original = ENTRY.replace("EXE", &exec).replace("Icon=ytm-rs", "Icon=/d/extracted.png");
             std::fs::write(&launcher, &original).unwrap();
             std::fs::write(&unrelated, entry(&other)).unwrap();
             std::fs::write(&link_target, &original).unwrap();

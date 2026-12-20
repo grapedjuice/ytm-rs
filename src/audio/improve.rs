@@ -611,7 +611,7 @@ mod tests {
         // crossfade, the two may be up to half a ms apart: not a match, nor quieter by much.)
         let level = (out.iter().map(|s| s * s).sum::<f32>() / (0..out.len()).map(|i| TUNE.at(i as f64 / RATE as f64, None).powi(2)).sum::<f32>()).sqrt();
         assert!((level - 0.5).abs() < 0.01, "{late}: {level}");
-        for (i, w) in out.chunks_exact(RATE / 25).enumerate() {
+        for (i, w) in out.as_chunks::<{ RATE / 25 }>().0.iter().enumerate() {
             let from = (i * RATE / 25) as f64 / RATE as f64;
             let (off, like) = behind(w, from);
             let rms = (w.iter().map(|s| s * s).sum::<f32>() / w.len() as f32).sqrt();

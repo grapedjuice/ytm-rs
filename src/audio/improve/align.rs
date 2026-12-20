@@ -315,7 +315,7 @@ pub(super) mod tests {
     fn opus_is_read_where_it_was_heard() {
         let webm = include_bytes!("../../testdata/opus-chirp.webm").to_vec();
         let decoder = || stream::decoder(Shared::from_bytes(webm.clone(), 2_010, None), true).unwrap();
-        let mono = |d: stream::TrackDecoder| d.collect::<Vec<f32>>().chunks_exact(2).map(|f| (f[0] + f[1]) / 2.0).collect::<Vec<f32>>();
+        let mono = |d: stream::TrackDecoder| d.collect::<Vec<f32>>().as_chunks::<2>().0.iter().map(|f| (f[0] + f[1]) / 2.0).collect::<Vec<f32>>();
         let at = Duration::from_millis(1_000);
         let read = clip(decoder(), at, Duration::from_millis(500)).unwrap();
         // How many samples `heard` (from `from`) is off from what was read.

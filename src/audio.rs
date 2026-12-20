@@ -2952,7 +2952,7 @@ fn run(
             let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, length, settled: seek_done == seek_seq, steady, status: &status };
             match i.step(&playing, &tx) {
                 // (Paused, nothing changes but by a command.)
-                improve::Step::Wait(t) => improve_in = Some(t).filter(|_| !player.is_paused()),
+                improve::Step::Wait(t) => improve_in = (!player.is_paused()).then_some(t),
                 improve::Step::Drop(why) => {
                     log::info!("audio: a source's file for generation {current} isn't gone over to: {why}");
                     improving = None;

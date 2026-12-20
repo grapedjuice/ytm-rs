@@ -482,15 +482,21 @@ impl App {
     /// On Wayland a window can't hide itself, so × minimizes it instead. It can't
     /// bring itself back either: the compositor is only asked for attention, and the
     /// window counts as hidden until it has focus again.
+    ///
+    /// On Linux the desktop may have no tray (`tray_visible`): × closes the app then.
     pub(super) fn tray_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         // Turning the setting off and on again tries again after a failure.
         self.tray_failed &= self.close_to_tray;
+        self.tray_wait &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
         if want && self.tray.is_none() {
             let c = ctx.clone();
             self.tray_error = None;
-            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), move || c.request_repaint()) {
-                Ok(t) => self.tray = Some(t),
+            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, move || c.request_repaint()) {
+                Ok(t) => {
+                    self.tray = Some(t);
+                    self.tray_wait = true;
+                }
                 // Without an icon there'd be no way back: × just closes.
                 Err(e) => {
                     log::warn!("tray icon unavailable: {e:#}");
@@ -511,7 +517,7 @@ impl App {
         }
         // A launch at sign-in: into the tray once it's there, else minimized.
         if let Some(start) = self.start_hidden.take() {
-            if start == crate::autostart::Start::Tray && self.tray.is_some() {
+            if start == crate::autostart::Start::Tray && self.tray_visible() {
                 ctx.send_viewport_cmd(hide_command(is_wayland(frame)));
                 self.in_tray = true;
                 self.tray_left_focus = false;
@@ -532,20 +538,26 @@ impl App {
             app.tray_left_focus = false;
         };
         let show = |app: &mut Self| app.bring_back(ctx, wayland);
-        if ctx.input(|i| i.viewport().close_requested()) && !self.exiting {
+        if close_hides(ctx.input(|i| i.viewport().close_requested()), self.exiting, self.tray_visible()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             hide(self);
         }
         // Minimized counts as hidden: "Show" is what brings it back.
         let shown = |app: &Self| !app.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
+        let toggle_window = |app: &mut Self| {
+            if shown(app) { hide(app) } else { show(app) }
+        };
         for cmd in crate::tray::take() {
             match cmd {
-                crate::tray::Cmd::Click if !self.tray_click_plays => show(self),
-                // Playing or pausing waits to see it isn't a double-click, which shows the window.
-                crate::tray::Cmd::Click if self.tray_click.take().is_some() => show(self),
+                crate::tray::Cmd::Click if !self.tray_click_plays => {
+                    if tray_click_toggles(&mut self.tray_toggled, std::time::Instant::now(), crate::tray::double_click_time()) {
+                        toggle_window(self);
+                    }
+                }
+                // Playing or pausing waits to see it isn't a double-click, which shows or hides the window.
+                crate::tray::Cmd::Click if self.tray_click.take().is_some() => toggle_window(self),
                 crate::tray::Cmd::Click => self.tray_click = Some(std::time::Instant::now()),
-                crate::tray::Cmd::Toggle if shown(self) => hide(self),
-                crate::tray::Cmd::Toggle => show(self),
+                crate::tray::Cmd::Toggle => toggle_window(self),
                 // As the media keys do.
                 crate::tray::Cmd::PlayPause => self.toggle(),
                 crate::tray::Cmd::Next => self.next(),
@@ -559,7 +571,7 @@ impl App {
             if self.queue.index.is_some() {
                 self.toggle();
             } else {
-                show(self);
+                toggle_window(self);
             }
         }
         let shown = shown(self);
@@ -570,6 +582,11 @@ impl App {
             t.set_shown(shown);
             t.set_now(song.as_ref().map(|(title, artist)| (title.as_str(), artist.as_str())), playing);
         }
+    }
+
+    /// Whether a tray icon is there to bring a hidden window back.
+    pub(super) fn tray_visible(&self) -> bool {
+        self.tray.as_ref().is_some_and(|t| t.visible())
     }
 
     /// macOS: the red button and ⌘W hide the window and the music plays on, as Mac apps
@@ -622,7 +639,7 @@ impl App {
         if self.in_tray || minimized == Some(true) || focused != Some(true) {
             return self.show_window(ctx);
         }
-        if self.tray.is_some() {
+        if self.tray_visible() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.in_tray = true;
             self.tray_left_focus = false;
@@ -722,7 +739,7 @@ fn window_title(song: Option<(&str, String)>) -> String {
     match song {
         Some((title, artist)) if !artist.is_empty() => format!("{title} – {artist}"),
         Some((title, _)) if !title.is_empty() => title.to_owned(),
-        _ => "YT Music".to_owned(),
+        _ => "Aeri".to_owned(),
     }
 }
 
@@ -734,6 +751,12 @@ pub(super) fn is_wayland(frame: &eframe::Frame) -> bool {
 /// `Visible(false)` does nothing on Wayland; minimizing is what's left.
 fn hide_command(wayland: bool) -> egui::ViewportCommand {
     if wayland { egui::ViewportCommand::Minimized(true) } else { egui::ViewportCommand::Visible(false) }
+}
+
+/// Whether × hides the window instead of closing the app: not without an icon to bring it
+/// back with, nor when closing for real.
+fn close_hides(requested: bool, exiting: bool, icon: bool) -> bool {
+    requested && !exiting && icon
 }
 
 /// Wayland doesn't say when a minimized window comes back (from the taskbar, say),
@@ -763,6 +786,16 @@ fn tray_click_due(ctx: &egui::Context, at: std::time::Instant, wait: std::time::
         ctx.request_repaint_after(left);
     }
     left.is_zero()
+}
+
+/// Whether a tray click at `now` shows or hides the window: not within `wait` (the
+/// double-click time) of the `last` one that did, so a double-click does it only once.
+fn tray_click_toggles(last: &mut Option<std::time::Instant>, now: std::time::Instant, wait: std::time::Duration) -> bool {
+    if last.is_some_and(|at| now.saturating_duration_since(at) <= wait) {
+        return false;
+    }
+    *last = Some(now);
+    true
 }
 
 #[cfg(test)]
@@ -807,17 +840,37 @@ mod tests {
     }
 
     #[test]
+    fn a_tray_double_click_toggles_the_window_once() {
+        let (start, wait) = (std::time::Instant::now(), std::time::Duration::from_millis(500));
+        let mut last = None;
+        let mut click = |ms| tray_click_toggles(&mut last, start + std::time::Duration::from_millis(ms), wait);
+        assert!(click(0));
+        assert!(!click(300));
+        // Counted from the click that toggled, not the ignored one.
+        assert!(click(600));
+        assert!(!click(700));
+    }
+
+    #[test]
     fn window_title_is_the_song() {
         assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned()))), "Get Lucky – Daft Punk");
         assert_eq!(window_title(Some(("Get Lucky", String::new()))), "Get Lucky");
-        assert_eq!(window_title(Some(("", String::new()))), "YT Music");
-        assert_eq!(window_title(None), "YT Music");
+        assert_eq!(window_title(Some(("", String::new()))), "Aeri");
+        assert_eq!(window_title(None), "Aeri");
     }
 
     #[test]
     fn wayland_minimizes_because_it_cannot_hide() {
         assert_eq!(hide_command(true), egui::ViewportCommand::Minimized(true));
         assert_eq!(hide_command(false), egui::ViewportCommand::Visible(false));
+    }
+
+    #[test]
+    fn closing_hides_only_behind_an_icon() {
+        assert!(close_hides(true, false, true));
+        assert!(!close_hides(true, false, false));
+        assert!(!close_hides(true, true, true));
+        assert!(!close_hides(false, false, true));
     }
 
     #[test]

@@ -40,6 +40,12 @@ link-open-album = เปิดอัลบั้มนี้
 link-open-playlist = เปิดเพลย์ลิสต์นี้
 link-open-artist = เปิดศิลปินนี้
 link-queue-hint = Shift+Enter เพิ่มลงในคิว
+link-find-song = ค้นหาเพลงนี้
+link-find-album = ค้นหาอัลบั้มนี้
+link-transfer-playlist = โอนเพลย์ลิสต์นี้
+link-finding-song = กำลังค้นหาเพลง…
+link-finding-album = กำลังค้นหาอัลบั้ม…
+link-search-instead = ไม่พบรายการที่ตรงกันทุกประการ จึงแสดงผลการค้นหาแทน
 
 nav-remove-recent-search = ลบออกจากการค้นหาล่าสุด
 nav-new-releases-for-you = รุ่นใหม่สำหรับคุณ

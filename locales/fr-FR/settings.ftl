@@ -191,7 +191,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Vitesse et effets
-settings-playback-speed-desc = Lit les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage de ytm-rs.
+settings-playback-speed-desc = Lit les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage d’Aeri.
 settings-speed = Vitesse
 settings-keep-pitch = Garder la hauteur
 settings-keep-pitch-desc = Plus vite ou plus lentement sans monter ni descendre. Désactivé, la hauteur suit la vitesse, comme un disque.
@@ -205,7 +205,7 @@ settings-reverb-hall = Salle
 settings-reverb-big-hall = Grande salle
 settings-playback-speed-jam-note = En écoute collective, la vitesse redevient normale pour que tout le monde entende le même titre.
 settings-sources = Sources
-settings-sources-empty = Ajoutez votre propre source audio, et les titres sont lus depuis elle lorsqu’elle les a. ytm-rs ne fournit aucune source.
+settings-sources-empty = Ajoutez votre propre source audio, et les titres sont lus depuis elle lorsqu’elle les a. Aeri ne fournit aucune source.
 settings-sources-note = Interrogées dans cet ordre, avant YouTube Music. Les changements s’appliquent à partir du titre suivant.
 settings-sources-downloads = Télécharger depuis les sources
 settings-sources-downloads-desc = Les titres que vous téléchargez viennent de vos sources lorsqu’elles les ont. Le fichier d’origine est conservé sauf si les téléchargements sont réglés sur MP3. Les fichiers sans perte peuvent être dix fois plus volumineux ou plus, y compris les titres téléchargés automatiquement.
@@ -221,7 +221,7 @@ settings-source-insecure = Utilisez une adresse https://. Le http:// simple ne f
 settings-source-unreachable = Impossible de se connecter à cette adresse. Elle est peut-être hors service, ou bloquée par votre réseau ou votre fournisseur d’accès.
 settings-source-not-a-source = Cette adresse n’a pas répondu comme le fait une source.
 settings-source-no-search = Cette source ne peut pas rechercher de titres, elle ne peut donc pas être utilisée.
-settings-source-declined = Cette source n’accepte pas les requêtes de ytm-rs.
+settings-source-declined = Cette source n’accepte pas les requêtes de Aeri.
 settings-source-already-added = Cette source est déjà dans votre liste.
 settings-source-save-failed = Impossible d’enregistrer vos sources : { $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = Expérimental. Les commandes de la petite pilul
 settings-pill-mini-player-desc-needs-opengl = Expérimental. Les commandes de la petite pilule apparaissent au survol. Nécessite OpenGL.
 settings-mini-player = Mini-lecteur
 settings-auto-mini-player = Mini-lecteur hors premier plan
-settings-auto-mini-player-desc = Lorsque vous passez à une autre application, la fenêtre devient le mini-lecteur. Revenir à ytm-rs ramène la fenêtre complète ; cliquer sur le mini-lecteur le conserve.
+settings-auto-mini-player-desc = Lorsque vous passez à une autre application, la fenêtre devient le mini-lecteur. Revenir à Aeri ramène la fenêtre complète ; cliquer sur le mini-lecteur le conserve.
 settings-pill-mini-player = Mini-lecteur en pilule
 settings-mini-autohide = Masquer les commandes automatiquement
 settings-mini-swipe = Glisser vers un coin
@@ -420,12 +420,12 @@ settings-app-icon-warp = Distorsion
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Autorise un module Stream Deck de cet ordinateur à contrôler la lecture.
 settings-lastfm-connected = Les écoutes sont scrobblées sur le profil de { $name }.
-settings-lastfm-allow = Autorisez ytm-rs sur la page Last.fm ouverte dans votre navigateur.
+settings-lastfm-allow = Autorisez Aeri sur la page Last.fm ouverte dans votre navigateur.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm n’a pas été autorisé à temps
 settings-lastfm-desc = Scrobblez vos écoutes sur votre profil Last.fm.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm n’est pas disponible dans cette version de ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm n’est pas disponible dans cette version d’Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm vous a déconnecté. Reconnectez-le dans Paramètres pour continuer à scrobbler.
 settings-disconnect = Déconnecter
@@ -475,8 +475,8 @@ settings-window = Fenêtre
 settings-open-on = Page au démarrage
 settings-open-on-desc = Page affichée au démarrage. Les onglets de la bibliothèque nécessitent une connexion, sauf Téléchargements. Sans connexion, l’accueil s’ouvre.
 settings-home = Accueil
-settings-close-to-tray-desc-linux = Garde une icône dans la zone de notification. × masque la fenêtre et laisse la musique jouer. Le menu de l’icône permet de réafficher, de masquer ou de quitter l’application. Un clic sur le titre dans les commandes multimédias du système réaffiche aussi la fenêtre. Ctrl+Q quitte l’application.
-settings-close-to-tray-desc = Garde une icône dans la zone de notification. × masque la fenêtre et laisse la musique jouer. Cliquez sur l’icône pour la réafficher ou utilisez le menu contextuel pour la masquer, l’afficher ou quitter l’application.
+settings-close-to-tray-desc-linux = Garde une icône dans la zone de notification. × masque la fenêtre et laisse la musique jouer. Cliquez sur l’icône pour afficher ou masquer la fenêtre, ou utilisez son menu pour l’afficher, la masquer ou quitter. Sur certains bureaux, comme GNOME, un clic ouvre le menu. Un clic sur le titre dans les commandes multimédias du système réaffiche aussi la fenêtre. Ctrl+Q quitte l’application.
+settings-close-to-tray-desc = Garde une icône dans la zone de notification. × masque la fenêtre et laisse la musique jouer. Cliquez sur l’icône pour afficher ou masquer la fenêtre, ou faites un clic droit pour la masquer, l’afficher ou quitter.
 settings-close-to-tray = Fermer vers la zone de notification
 settings-autostart = Ouvrir à la connexion
 settings-autostart-desc = Démarre l’application lorsque vous vous connectez à votre ordinateur. « Dans la zone de notification » active aussi « Fermer dans la zone de notification ».
@@ -486,10 +486,9 @@ settings-autostart-minimized = Réduit
 settings-autostart-tray = Dans la zone de notification
 settings-autostart-failed = Impossible de modifier le démarrage automatique : { $error }
 settings-tray-click-plays = Cliquer sur l’icône de la zone de notification pour lire ou mettre en pause
-settings-tray-click-plays-desc = Un clic sur l’icône lance la lecture ou met en pause un instant plus tard, au lieu de ramener la fenêtre. Un double-clic la ramène, tout comme un clic lorsqu’il n’y a rien à lire.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = L’icône de la zone de notification nécessite GTK, qui n’a pas pu démarrer ({ $error }).
-settings-tray-no-appindicator = L’icône de la zone de notification nécessite la bibliothèque AppIndicator, qui n’est pas installée : libayatana-appindicator3-1 sur Debian et Ubuntu, libayatana-appindicator-gtk3 sur Fedora (sur Bazzite, Silverblue et autres systèmes atomiques : rpm-ostree install libayatana-appindicator-gtk3, puis redémarrez l’ordinateur), libayatana-appindicator sur Arch.
+settings-tray-click-plays-desc = Un clic sur l’icône lance la lecture ou met en pause un instant plus tard, au lieu d’afficher ou de masquer la fenêtre. Un double-clic l’affiche ou la masque, tout comme un clic lorsqu’il n’y a rien à lire.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = Ce bureau n’a pas de zone de notification pour l’icône. Sous GNOME, l’extension AppIndicator en ajoute une.
 settings-song-notifications-desc = Affiche le titre, l’artiste et la pochette du nouveau morceau si la fenêtre est réduite, dans la zone de notification ou derrière d’autres fenêtres.
 settings-song-notifications-unavailable = Nécessite l’application installée. Windows affiche uniquement les notifications des applications du menu Démarrer.
 settings-song-notifications = Notifications de titre
@@ -497,7 +496,7 @@ settings-media-controls = Commandes multimédias
 settings-media-controls-desc = Affiche le titre dans les commandes multimédias du système, comme la superposition que Windows affiche pour les touches multimédias et de volume. Désactivé, les touches multimédias du clavier n’atteignent plus l’application.
 settings-close-to-tray-restart-desc = Sous Wayland, masquer et réafficher la fenêtre depuis la zone de notification nécessite un redémarrage. D’ici là, × réduit la fenêtre.
 settings-title-bar = Barre de titre
-settings-title-bar-desc = Choisit qui dessine la barre de titre et ses boutons. Le mode automatique utilise celle de ytm-rs si le bureau n’en fournit pas, comme GNOME sous Wayland.
+settings-title-bar-desc = Choisit qui dessine la barre de titre et ses boutons. Le mode automatique utilise celle d’Aeri si le bureau n’en fournit pas, comme GNOME sous Wayland.
 settings-title-bar-restart-desc = La barre de titre changera au prochain démarrage.
 settings-collapse-sidebar = Réduire la barre latérale
 settings-collapse-sidebar-desc = Affiche seulement les icônes pour les fenêtres étroites. Le bouton de menu en haut de la barre fait la même chose.
@@ -566,11 +565,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Utiliser les paramètres de Windows
 settings-proxy-use-system-system = Utiliser les paramètres du système
 settings-proxy-off = Aucun proxy
-settings-proxy-desc = Fait passer tout le trafic de ytm-rs par un proxy, notamment les titres, les paroles, la connexion et l’écoute collective.
+settings-proxy-desc = Fait passer tout le trafic d’Aeri par un proxy, notamment les titres, les paroles, la connexion et l’écoute collective.
 settings-proxy-windows-uses = Windows est configuré pour utiliser { $proxy }.
-settings-proxy-windows-none = Windows n’a pas de proxy configuré. ytm-rs se connecte directement.
+settings-proxy-windows-none = Windows n’a pas de proxy configuré. Aeri se connecte directement.
 settings-proxy-environment-sets = L’environnement définit { $proxy }.
-settings-proxy-environment-none = Ni HTTPS_PROXY ni ALL_PROXY ne sont définis. ytm-rs se connecte directement.
+settings-proxy-environment-none = Ni HTTPS_PROXY ni ALL_PROXY ne sont définis. Aeri se connecte directement.
 settings-windows-proxy = Proxy de Windows
 settings-system-proxy = Proxy système
 settings-proxy-address = Adresse du proxy
@@ -614,6 +613,17 @@ settings-audio-cache-desc = Les titres que vous lisez sont conservés dans le ca
 settings-audio-cache-limit = Espace pour les titres lus
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } sur { $limit } utilisés
+settings-history = Conserver l’historique d’écoute
+settings-history-desc = Note ce que vous écoutez et combien vous en entendez, pour vos statistiques. Cela reste sur cet ordinateur et n’est envoyé nulle part. Désactivé, rien de nouveau n’est noté.
+settings-history-data = Historique d’écoute
+settings-clear-history = Effacer l’historique
+settings-export-history = Exporter l’historique
+settings-history-cleared = Historique d’écoute effacé
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] { $count } lecture exportée
+   *[other] { $count } lectures exportées
+    }
 
 ## Keyboard shortcuts
 
@@ -659,7 +669,7 @@ settings-updates-dev-build = Les mises à jour fonctionnent avec l’application
 settings-checking-for-updates = Recherche de mises à jour…
 settings-up-to-date = Vous utilisez la dernière version ({ $version }).
 settings-update-downloading = Téléchargement de { $version }… { $percent } %
-settings-update-ready = La version { $version } est prête. Elle s’installera à la fermeture de ytm-rs.
+settings-update-ready = La version { $version } est prête. Elle s’installera à la fermeture d’Aeri.
 settings-update-available = La version { $version } est disponible. { $step }
 settings-update-failed = Impossible de rechercher les mises à jour : { $error }
 settings-update-rate-limited = { $minutes ->
@@ -678,7 +688,7 @@ settings-restart-to-update = Redémarrer pour mettre à jour
 settings-download = Télécharger
 settings-check-now = Vérifier maintenant
 settings-another-copy = Autre installation
-settings-another-copy-desc = ytm-rs est aussi installé depuis { $kind }. Commande de désinstallation : { $cmd }
+settings-another-copy-desc = Aeri est aussi installé depuis { $kind }. Commande de désinstallation : { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = le paquet .deb
 settings-another-copy-arch = le paquet Arch
@@ -693,7 +703,7 @@ settings-copy = Copier
 settings-copy-version-tip = Double-cliquez pour copier la version
 settings-version-copied = Version copiée
 settings-log-files = Fichiers journaux
-settings-log-files-desc = Le fichier ytm-rs.log de cette session et ytm-rs.prev.log de la précédente, à joindre à un rapport de bogue.
+settings-log-files-desc = Le fichier aeri.log de cette session et aeri.prev.log de la précédente, à joindre à un rapport de bogue.
 settings-about-lyrics-sources = Better Lyrics API : LRCLIB, QQ, KuGou et Better Lyrics TTML
 settings-about-themes-credit = Adaptés du catalogue Better Lyrics. Chaque carte indique les auteurs du thème.
 settings-background = Arrière-plan

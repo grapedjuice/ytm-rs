@@ -127,6 +127,11 @@ pub struct AudioStatus {
     started_gen: AtomicU64,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
     stream_ms: AtomicU64,
+    /// Song time played on, in µs, over every song: grows only as a song plays through,
+    /// never with a seek or while paused, for the listening history.
+    listened_us: AtomicU64,
+    /// `(generation, listened_us)` as the engine last started a song.
+    listen_mark: std::sync::Mutex<(u64, u64)>,
     /// What the started song's audio is, with its generation: set only as a song starts
     /// playing, so a prefetch never shows.
     stream_info: std::sync::Mutex<Option<(u64, crate::quality::StreamInfo)>>,
@@ -297,6 +302,36 @@ impl AudioStatus {
     /// The visualizer's bars, 0..1 each, low to high.
     pub fn spectrum(&self) -> [f32; spectrum::BARS] {
         std::array::from_fn(|i| f32::from_bits(self.spectrum[i].load(Ordering::Relaxed)))
+    }
+
+    /// Song time played on so far, in µs, over every song (see `listened_since`).
+    pub fn listened_us(&self) -> u64 {
+        self.listened_us.load(Ordering::Relaxed)
+    }
+
+    /// `listened_us` as `generation` started playing; `None` until it has (or once
+    /// another has started).
+    pub fn listened_since(&self, generation: u64) -> Option<u64> {
+        let (g, at) = *self.listen_mark.lock().unwrap();
+        (g == generation).then_some(at)
+    }
+
+    pub(crate) fn mark_listen(&self, generation: u64) {
+        *self.listen_mark.lock().unwrap() = (generation, self.listened_us());
+    }
+
+    /// Count the playing song's progress since `last` (same song, moved forward a little:
+    /// a seek or a new song counts nothing).
+    fn count_listened(&self, generation: u64, pos: Duration, last: &mut Option<(u64, Duration)>) {
+        if let Some((g, was)) = *last
+            && g == generation
+            && pos > was
+            && pos - was < Duration::from_secs(2)
+            && !self.previewing.load(Ordering::Relaxed)
+        {
+            self.listened_us.fetch_add((pos - was).as_micros() as u64, Ordering::Relaxed);
+        }
+        *last = Some((generation, pos));
     }
 
     fn set_position(&self, ms: u64) {
@@ -2134,6 +2169,8 @@ fn run(
     // The hook preview playing, and ones fading out.
     let mut preview: Option<Preview> = None;
     let mut leaving: Vec<(Player, Arc<Shared>)> = Vec::new();
+    // The song and position last counted toward `listened_us`.
+    let mut listened_at: Option<(u64, Duration)> = None;
     loop {
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
         // waking to let go of the device.
@@ -2243,6 +2280,7 @@ fn run(
                 ending_sent = false;
                 status.stream_ms.store(s.length_ms(), Ordering::Relaxed);
                 status.publish_info(generation, &s, rate);
+                status.mark_listen(generation);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::Started { generation });
@@ -2317,6 +2355,7 @@ fn run(
                 show_norm(&status, Some(&q.shared));
                 status.stream_ms.store(q.shared.length_ms(), Ordering::Relaxed);
                 status.publish_info(q.generation, &q.shared, q.rate);
+                status.mark_listen(q.generation);
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
@@ -2866,6 +2905,7 @@ fn run(
         }
         if current != 0 {
             let pos = song_pos(&song_ms);
+            status.count_listened(current, pos, &mut listened_at);
             let published = if status.cast_clock.load(Ordering::Relaxed) {
                 rewind.unwrap_or_else(|| status.heard_position(pos, position_start))
             } else {
@@ -2973,6 +3013,32 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_playing_on_counts_as_listened() {
+        let status = AudioStatus::default();
+        let mut last = None;
+        let s = Duration::from_secs;
+        status.mark_listen(1);
+        for p in [0, 1, 2, 3] {
+            status.count_listened(1, s(p), &mut last);
+        }
+        // A seek past half the song counts nothing, nor going back.
+        status.count_listened(1, s(120), &mut last);
+        status.count_listened(1, s(121), &mut last);
+        status.count_listened(1, s(10), &mut last);
+        // Nor a paused song standing still.
+        status.count_listened(1, s(10), &mut last);
+        assert_eq!(status.listened_us(), 4_000_000);
+        assert_eq!(status.listened_since(1), Some(0));
+        // The next song's start isn't the last one's progress.
+        status.mark_listen(2);
+        status.count_listened(2, s(1), &mut last);
+        status.count_listened(2, s(2), &mut last);
+        assert_eq!(status.listened_since(2), Some(4_000_000));
+        assert_eq!(status.listened_since(1), None);
+        assert_eq!(status.listened_us(), 5_000_000);
+    }
 
     #[test]
     fn surround_outputs_open_as_stereo() {

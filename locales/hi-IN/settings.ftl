@@ -191,7 +191,7 @@ settings-0-db = 0 डीबी
 ## Speed and effects
 
 settings-playback-speed = गति और प्रभाव
-settings-playback-speed-desc = गानों को तेज़ या धीमा, किसी अन्य स्वर में या रिवर्ब के साथ चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। ytm-rs हर बार शुरू होने पर सामान्य हो जाता है।
+settings-playback-speed-desc = गानों को तेज़ या धीमा, किसी अन्य स्वर में या रिवर्ब के साथ चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। Aeri हर बार शुरू होने पर सामान्य हो जाता है।
 settings-speed = गति
 settings-keep-pitch = पिच बनाए रखें
 settings-keep-pitch-desc = तेज़ या धीमा, बिना ऊँचा या नीचा सुनाई दिए। बंद होने पर पिच गति के साथ बदलती है, रिकॉर्ड की तरह।
@@ -205,7 +205,7 @@ settings-reverb-hall = हॉल
 settings-reverb-big-hall = बड़ा हॉल
 settings-playback-speed-jam-note = जब आप जाम में हों तो वापस सामान्य हो जाएं, ताकि हर कोई एक ही गाना सुन सके।
 settings-sources = स्रोत
-settings-sources-empty = अपना ऑडियो स्रोत जोड़ें, और जब उसके पास गाने हों तो वे उसी से चलते हैं। ytm-rs कोई स्रोत नहीं देता।
+settings-sources-empty = अपना ऑडियो स्रोत जोड़ें, और जब उसके पास गाने हों तो वे उसी से चलते हैं। Aeri कोई स्रोत नहीं देता।
 settings-sources-note = इसी क्रम में पूछा जाता है, YouTube Music से पहले। बदलाव अगले गाने से लागू होते हैं।
 settings-sources-downloads = स्रोतों से डाउनलोड
 settings-sources-downloads-desc = जो गाने आप डाउनलोड करते हैं, वे आपके स्रोतों से आते हैं जब उनके पास हों। मूल फ़ाइल रखी जाती है जब तक डाउनलोड MP3 पर न हों। बिना हानि वाली फ़ाइलें दस गुना या उससे बड़ी हो सकती हैं, अपने आप डाउनलोड होने वाले गानों सहित।
@@ -221,7 +221,7 @@ settings-source-insecure = https:// पता इस्तेमाल करे
 settings-source-unreachable = उस पते से जुड़ नहीं सके। हो सकता है वह बंद हो, या आपके नेटवर्क या इंटरनेट प्रदाता ने उसे रोक रखा हो।
 settings-source-not-a-source = उस पते ने स्रोत की तरह जवाब नहीं दिया।
 settings-source-no-search = वह स्रोत गाने नहीं खोज सकता, इसलिए उसका इस्तेमाल नहीं हो सकता।
-settings-source-declined = यह स्रोत ytm-rs से अनुरोध स्वीकार नहीं करता।
+settings-source-declined = यह स्रोत Aeri से अनुरोध स्वीकार नहीं करता।
 settings-source-already-added = वह स्रोत पहले से आपकी सूची में है।
 settings-source-save-failed = आपके स्रोत सहेजे नहीं जा सके: { $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = प्रायोगिक। एक छोट
 settings-pill-mini-player-desc-needs-opengl = प्रायोगिक। एक छोटी सी गोली जो आपके इशारा करने पर अपना नियंत्रण दिखाती है। OpenGL की आवश्यकता है, Vulkan की नहीं।
 settings-mini-player = मिनी प्लेयर
 settings-auto-mini-player = फ़ोकस हटने पर मिनी प्लेयर पर जाएँ
-settings-auto-mini-player-desc = जब आप किसी और ऐप पर जाते हैं, विंडो मिनी प्लेयर बन जाती है। ytm-rs पर लौटने से पूरी विंडो लौटती है; मिनी प्लेयर पर क्लिक उसे वैसा ही रखता है।
+settings-auto-mini-player-desc = जब आप किसी और ऐप पर जाते हैं, विंडो मिनी प्लेयर बन जाती है। Aeri पर लौटने से पूरी विंडो लौटती है; मिनी प्लेयर पर क्लिक उसे वैसा ही रखता है।
 settings-pill-mini-player = पिल मिनी प्लेयर
 settings-mini-autohide = नियंत्रण अपने आप छिपाएँ
 settings-mini-swipe = कोने तक स्वाइप करें
@@ -420,12 +420,12 @@ settings-app-icon-warp = वार्प
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = इस कंप्यूटर पर एक Stream Deck प्लगइन को प्लेबैक नियंत्रित करने दें।
 settings-lastfm-connected = आप जो भी खेलते हैं उसे { $name } की प्रोफ़ाइल पर स्क्रॉल करें।
-settings-lastfm-allow = अपने ब्राउज़र में खुले Last.fm पेज पर ytm-rs को अनुमति दें।
+settings-lastfm-allow = अपने ब्राउज़र में खुले Last.fm पेज पर Aeri को अनुमति दें।
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm को समय पर अनुमति नहीं मिली
 settings-lastfm-desc = आप अपनी Last.fm प्रोफ़ाइल पर जो भी खेलते हैं उसे स्क्रोबल करें।
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = इस ytm-rs बिल्ड में Last.fm उपलब्ध नहीं है।
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = इस Aeri बिल्ड में Last.fm उपलब्ध नहीं है।
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm ने आपको साइन आउट कर दिया। स्क्रॉबल जारी रखने के लिए सेटिंग्स में इसे फिर से कनेक्ट करें।
 settings-disconnect = डिस्कनेक्ट करें
@@ -475,8 +475,8 @@ settings-window = खिड़की
 settings-open-on = शुरुआती पेज
 settings-open-on-desc = वह पेज जिस पर ऐप शुरू होता है। डाउनलोड को छोड़कर, लाइब्रेरी के स्वयं के टैब में आपको साइन इन करना होगा; साइन आउट करने पर, ऐप होम पर खुलता है।
 settings-home = होम
-settings-close-to-tray-desc-linux = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। आइकन का मेनू इसे वापस लाता है, छुपाता है या छोड़ देता है। सिस्टम के मीडिया नियंत्रण में गाने पर क्लिक करने से वह भी वापस आ जाता है, और Ctrl+Q बंद हो जाता है।
-settings-close-to-tray-desc = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। इसे वापस लाने के लिए आइकन पर क्लिक करें, या छिपाने, दिखाने या छोड़ने के लिए राइट-क्लिक करें।
+settings-close-to-tray-desc-linux = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। विंडो दिखाने या छिपाने के लिए आइकन पर क्लिक करें, या दिखाने, छिपाने या छोड़ने के लिए मेनू इस्तेमाल करें। GNOME जैसे कुछ डेस्कटॉप पर क्लिक मेनू खोलता है। सिस्टम के मीडिया नियंत्रण में गाने पर क्लिक करने से विंडो भी वापस आती है, और Ctrl+Q बंद करता है।
+settings-close-to-tray-desc = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। विंडो दिखाने या छिपाने के लिए आइकन पर क्लिक करें, या छिपाने, दिखाने या छोड़ने के लिए राइट-क्लिक करें।
 settings-close-to-tray = बंद करने पर सिस्टम ट्रे में रखें
 settings-autostart = साइन इन करने पर खोलें
 settings-autostart-desc = जब आप अपने कंप्यूटर में साइन इन करते हैं तो ऐप शुरू हो जाता है। ट्रे में विकल्प ट्रे में बंद करें को भी चालू करता है।
@@ -486,10 +486,9 @@ settings-autostart-minimized = मिनिमाइज़्ड
 settings-autostart-tray = ट्रे में
 settings-autostart-failed = कंप्यूटर के साथ शुरू होने वाले ऐप्स नहीं बदले जा सके: { $error }
 settings-tray-click-plays = चलाने या रोकने के लिए ट्रे आइकन पर क्लिक करें
-settings-tray-click-plays-desc = आइकन पर एक क्लिक विंडो को सामने लाने के बजाय थोड़ी देर बाद चलाता या रोकता है। डबल-क्लिक विंडो को सामने लाता है, और जब कुछ न चल रहा हो तब क्लिक भी।
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = ट्रे आइकन को GTK की आवश्यकता है, जो शुरू नहीं हो सका ({ $error })।
-settings-tray-no-appindicator = ट्रे आइकन को AppIndicator लाइब्रेरी की आवश्यकता है, जो इंस्टॉल नहीं है: Debian और Ubuntu पर libayatana-appindicator3-1, Fedora पर libayatana-appindicator-gtk3 (Bazzite, Silverblue और अन्य एटॉमिक सिस्टम पर: rpm-ostree install libayatana-appindicator-gtk3, फिर कंप्यूटर रीस्टार्ट करें), Arch पर libayatana-appindicator।
+settings-tray-click-plays-desc = आइकन पर एक क्लिक विंडो दिखाने या छिपाने के बजाय थोड़ी देर बाद चलाता या रोकता है। डबल-क्लिक विंडो दिखाता या छिपाता है, और जब कुछ न चल रहा हो तब क्लिक भी।
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = इस डेस्कटॉप पर आइकन रखने के लिए ट्रे नहीं है। GNOME पर AppIndicator एक्सटेंशन एक ट्रे जोड़ता है।
 settings-song-notifications-desc = जब कोई नया गाना विंडो के छोटा होने पर, ट्रे में या अन्य विंडो के पीछे शुरू होता है, तो एक अधिसूचना में उसका शीर्षक, कलाकार और कवर दिखाएं।
 settings-song-notifications-unavailable = इंस्टॉल किए गए ऐप की आवश्यकता है: Windows केवल स्टार्ट मेनू में ऐप्स से सूचनाएं दिखाता है।
 settings-song-notifications = गाने की सूचनाएं
@@ -497,7 +496,7 @@ settings-media-controls = मीडिया नियंत्रण
 settings-media-controls-desc = गाना सिस्टम के मीडिया नियंत्रण में दिखाता है, जैसे Windows मीडिया और वॉल्यूम कुंजियों के लिए दिखाता है। बंद होने पर कीबोर्ड की मीडिया कुंजियाँ ऐप तक नहीं पहुँचतीं।
 settings-close-to-tray-restart-desc = Wayland पर विंडो केवल ट्रे में छिप सकती है और पुनरारंभ होने के बाद वापस आ सकती है। तब तक × इसे छोटा कर देता है।
 settings-title-bar = टाइटल बार
-settings-title-bar-desc = विंडो का टाइटल बार और बटन कौन खींचता है। स्वचालित ytm-rs का उपयोग करता है जहां डेस्कटॉप कोई नहीं खींचता (Wayland पर GNOME)।
+settings-title-bar-desc = विंडो का टाइटल बार और बटन कौन खींचता है। स्वचालित Aeri का उपयोग करता है जहां डेस्कटॉप कोई नहीं खींचता (Wayland पर GNOME)।
 settings-title-bar-restart-desc = अगली शुरुआत से शीर्षक पट्टी बदल जाती है।
 settings-collapse-sidebar = साइडबार को संक्षिप्त करें
 settings-collapse-sidebar-desc = संकीर्ण विंडो के लिए, साइडबार में केवल आइकन दिखाएं। इसके शीर्ष पर स्थित मेनू बटन भी यही कार्य करता है।
@@ -566,11 +565,11 @@ settings-proxy = प्रॉक्सी
 settings-proxy-use-system = Windows की सेटिंग इस्तेमाल करें
 settings-proxy-use-system-system = सिस्टम की सेटिंग इस्तेमाल करें
 settings-proxy-off = कोई प्रॉक्सी नहीं
-settings-proxy-desc = ytm-rs द्वारा प्राप्त सभी चीजें प्रॉक्सी के माध्यम से भेजें: गाने, गीत, साइन-इन और एक साथ सुनें।
+settings-proxy-desc = Aeri द्वारा प्राप्त सभी चीजें प्रॉक्सी के माध्यम से भेजें: गाने, गीत, साइन-इन और एक साथ सुनें।
 settings-proxy-windows-uses = Windows को { $proxy } का उपयोग करने के लिए सेट किया गया है।
-settings-proxy-windows-none = Windows प्रॉक्सी का उपयोग करने के लिए सेट नहीं है, इसलिए ytm-rs सीधे कनेक्ट होता है।
+settings-proxy-windows-none = Windows प्रॉक्सी का उपयोग करने के लिए सेट नहीं है, इसलिए Aeri सीधे कनेक्ट होता है।
 settings-proxy-environment-sets = पर्यावरण { $proxy } सेट करता है।
-settings-proxy-environment-none = कोई HTTPS_PROXY या ALL_PROXY सेट नहीं है, इसलिए ytm-rs सीधे कनेक्ट होता है।
+settings-proxy-environment-none = कोई HTTPS_PROXY या ALL_PROXY सेट नहीं है, इसलिए Aeri सीधे कनेक्ट होता है।
 settings-windows-proxy = Windows प्रॉक्सी
 settings-system-proxy = सिस्टम प्रॉक्सी
 settings-proxy-address = प्रॉक्सी पता
@@ -614,6 +613,17 @@ settings-audio-cache-desc = जो गाने आप चलाते हैं
 settings-audio-cache-limit = चलाए गए गानों के लिए जगह
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } में से { $used } इस्तेमाल
+settings-history = सुनने का इतिहास रखें
+settings-history-desc = आप क्या चलाते हैं और कितना सुनते हैं, यह आँकड़ों के लिए दर्ज करता है। यह इसी कंप्यूटर पर रहता है और कहीं नहीं भेजा जाता। बंद होने पर कुछ नया दर्ज नहीं होता।
+settings-history-data = सुनने का इतिहास
+settings-clear-history = इतिहास साफ़ करें
+settings-export-history = इतिहास निर्यात करें
+settings-history-cleared = सुनने का इतिहास साफ़ हो गया
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] { $count } प्ले निर्यात की गई
+   *[other] { $count } प्ले निर्यात की गईं
+    }
 
 ## Keyboard shortcuts
 
@@ -659,7 +669,7 @@ settings-updates-dev-build = अपडेट केवल इंस्टॉल 
 settings-checking-for-updates = अपडेट की जांच की जा रही है...
 settings-up-to-date = आप नवीनतम संस्करण ({ $version }) पर हैं।
 settings-update-downloading = डाउनलोड हो रहा है { $version }… { $percent }%
-settings-update-ready = संस्करण { $version } तैयार है। जब आप ytm-rs बंद करते हैं तो यह इंस्टॉल हो जाता है।
+settings-update-ready = संस्करण { $version } तैयार है। जब आप Aeri बंद करते हैं तो यह इंस्टॉल हो जाता है।
 settings-update-available = संस्करण { $version } आ गया है। { $step }
 settings-update-failed = अपडेट की जांच नहीं की जा सकी: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -678,7 +688,7 @@ settings-restart-to-update = अद्यतन करने के लिए �
 settings-download = डाउनलोड करें
 settings-check-now = अभी जांचें
 settings-another-copy = एक और प्रति
-settings-another-copy-desc = { $kind } से ytm-rs भी इंस्टॉल किया गया है। उस प्रतिलिपि को हटाने के लिए, { $cmd } चलाएँ
+settings-another-copy-desc = { $kind } से Aeri भी इंस्टॉल किया गया है। उस प्रतिलिपि को हटाने के लिए, { $cmd } चलाएँ
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb पैकेज
 settings-another-copy-arch = Arch पैकेज
@@ -693,7 +703,7 @@ settings-copy = कॉपी करें
 settings-copy-version-tip = संस्करण कॉपी करने के लिए डबल-क्लिक करें
 settings-version-copied = संस्करण कॉपी हो गया
 settings-log-files = लॉग फ़ाइलें
-settings-log-files-desc = बग रिपोर्ट के साथ संलग्न करने के लिए इस सत्र की ytm-rs.log और पिछले सत्र की ytm-rs.prev.log फ़ाइल।
+settings-log-files-desc = बग रिपोर्ट के साथ संलग्न करने के लिए इस सत्र की aeri.log और पिछले सत्र की aeri.prev.log फ़ाइल।
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou और Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics थीम स्टोर से अनुकूलित; प्रत्येक कार्ड अपने रचनाकारों को श्रेय देता है
 settings-background = पृष्ठभूमि

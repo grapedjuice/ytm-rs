@@ -40,6 +40,12 @@ link-open-album = Buka album ini
 link-open-playlist = Buka playlist ini
 link-open-artist = Buka artis ini
 link-queue-hint = Shift+Enter menambahkannya ke antrean
+link-find-song = Cari lagu ini
+link-find-album = Cari album ini
+link-transfer-playlist = Transfer playlist ini
+link-finding-song = Mencari lagu…
+link-finding-album = Mencari album…
+link-search-instead = Tidak ada kecocokan persis, jadi ini hasil pencariannya
 
 nav-remove-recent-search = Hapus dari pencarian terakhir
 nav-new-releases-for-you = Rilis baru untuk Anda

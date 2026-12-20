@@ -3,7 +3,7 @@
 jam-start = Start a jam
 jam-end = End the jam
 jam-leave = Leave the jam
-jam-intro = Start a jam and friends hear what you play, at the same moment. Everyone listens on their own ytm-rs, and anyone can add songs.
+jam-intro = Start a jam and friends hear what you play, at the same moment. Everyone listens on their own Aeri, and anyone can add songs.
 jam-guest = Guest
 jam-name = Your name
 jam-name-desc = What others in the jam see.

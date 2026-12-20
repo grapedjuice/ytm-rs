@@ -77,3 +77,7 @@ status-settings-from-newer-app = 那些設定來自比較新的應用程式。�
 status-settings-file-empty = 那個設定檔裡沒有任何設定。什麼都沒改。
 status-settings-file-unreadable = 讀不到那個檔案。什麼都沒改。
 status-settings-bad-value = 那個設定檔裡有應用程式不能拿來用在「{ $setting }」的值。什麼都沒改。
+
+status-downloads-moved = 你的音樂現已在 Aeri 資料夾中
+status-downloads-moved-but = 有 { $count } 個檔案無法移動，仍在舊資料夾中
+status-downloads-not-moved = 無法移動你的音樂，它們仍在舊資料夾中。

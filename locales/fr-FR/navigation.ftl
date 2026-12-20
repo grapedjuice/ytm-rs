@@ -40,6 +40,12 @@ link-open-album = Ouvrir cet album
 link-open-playlist = Ouvrir cette playlist
 link-open-artist = Ouvrir cet artiste
 link-queue-hint = Maj+Entrée l’ajoute à la file d’attente
+link-find-song = Trouver ce titre
+link-find-album = Trouver cet album
+link-transfer-playlist = Transférer cette playlist
+link-finding-song = Recherche du titre…
+link-finding-album = Recherche de l’album…
+link-search-instead = Pas de correspondance exacte, voici donc une recherche
 
 nav-remove-recent-search = Retirer des recherches récentes
 nav-new-releases-for-you = Nouveautés pour vous

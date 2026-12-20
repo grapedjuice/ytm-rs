@@ -40,6 +40,12 @@ link-open-album = Dieses Album öffnen
 link-open-playlist = Diese Playlist öffnen
 link-open-artist = Diesen Künstler öffnen
 link-queue-hint = Umschalt+Eingabe fügt es der Warteschlange hinzu
+link-find-song = Diesen Titel finden
+link-find-album = Dieses Album finden
+link-transfer-playlist = Diese Playlist übertragen
+link-finding-song = Titel wird gesucht…
+link-finding-album = Album wird gesucht…
+link-search-instead = Keine genaue Übereinstimmung, deshalb hier eine Suche danach
 
 nav-remove-recent-search = Aus den letzten Suchen entfernen
 nav-new-releases-for-you = Neue Veröffentlichungen für dich

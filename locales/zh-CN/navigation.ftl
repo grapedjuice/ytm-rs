@@ -40,6 +40,12 @@ link-open-album = 打开这张专辑
 link-open-playlist = 打开这个播放列表
 link-open-artist = 打开这位艺人
 link-queue-hint = Shift+Enter 将其加入队列
+link-find-song = 查找这首歌
+link-find-album = 查找这张专辑
+link-transfer-playlist = 转移这个播放列表
+link-finding-song = 正在查找歌曲…
+link-finding-album = 正在查找专辑…
+link-search-instead = 没有完全匹配的结果，因此显示搜索结果
 
 nav-remove-recent-search = 从最近的搜索中删除
 nav-new-releases-for-you = 为您准备的新版本

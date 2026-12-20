@@ -9,8 +9,10 @@ use std::path::PathBuf;
 
 use super::App;
 
-/// What a settings file says it is.
+/// What a settings file says it is: the app's old name, which older versions look for too.
 const APP: &str = "ytm-rs settings";
+/// What one may say as well.
+const APP_NOW: &str = "Aeri settings";
 const VERSION: u32 = 1;
 /// No file of preferences comes close; a bigger one isn't read.
 pub const MAX_BYTES: u64 = 1 << 20;
@@ -31,7 +33,7 @@ pub const KEYS: &[&str] = &[
     // Downloads
     "download_liked", "keep_downloaded_playlists", "kept_cleanup", "download_folder_per_list", "download_folder_per_artist", "download_lyrics", "download_format", "download_opus_only", "sources_downloads",
     // Storage
-    "audio_cache", "audio_cache_gb",
+    "audio_cache", "audio_cache_gb", "listening_history",
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
@@ -141,7 +143,7 @@ impl App {
     pub(super) fn pick_settings_export(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.settings_file.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-export-settings-title")).set_file_name("ytm-rs settings.json").add_filter("JSON", &["json"]);
+            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-export-settings-title")).set_file_name("Aeri settings.json").add_filter("JSON", &["json"]);
             if let Some(path) = super::picking(|| dialog.save_file()) {
                 *slot.lock().unwrap() = Some(Picked::Export(path));
                 ctx.request_repaint();
@@ -200,7 +202,7 @@ impl App {
 /// have saved fails the whole file.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, Bad> {
     let file: File = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| Bad::NotSettings)?;
-    if file.app != APP {
+    if ![APP, APP_NOW].contains(&file.app.as_str()) {
         return Err(Bad::NotSettings);
     }
     if file.version > VERSION {
@@ -233,6 +235,8 @@ mod tests {
             ("session", "secret"),
             ("window", "(maximized:true)"),
             ("download_dir", "D:\\Music"),
+            ("download_default", "Aeri"),
+            ("download_move_asked", "1"),
             ("output_device", "speakers"),
             ("autostart", "tray"),
             ("jam_name", "Me"),
@@ -243,7 +247,7 @@ mod tests {
             ("pinned_b_name", "USB Headset"),
         ]);
         let text = export(|k| saved.get(k).map(|v| (*v).to_owned()));
-        for kept_out in ["account_cache", "session", "window", "download_dir", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
+        for kept_out in ["account_cache", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
@@ -255,13 +259,25 @@ mod tests {
         let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"theme":"midnight","account_cache":"x","session":"y","volume":"1.0","lastfm_session":"z"}}"#;
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
-            "account_cache", "session", "window", "egui", "download_dir", "output_device", "output_device_name", "autostart", "jam_name",
+            "account_cache", "session", "window", "egui", "download_dir", "download_default", "download_move_asked", "output_device", "output_device_name", "autostart", "jam_name",
             "remote_enabled", "kept_downloaded", "pinned_playlists", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
             "mini_x11", "pinned_a", "pinned_a_name", "pinned_b", "pinned_b_name",
         ];
         for k in KEYS {
             assert!(!never.contains(k), "{k}");
         }
+    }
+
+    #[test]
+    fn a_file_by_either_of_the_apps_names_is_imported() {
+        for app in ["ytm-rs settings", "Aeri settings"] {
+            let text = serde_json::json!({ "app": app, "version": 1, "settings": { "theme": "ytm-rs" } }).to_string();
+            let settings = parse(&text).unwrap();
+            // The theme by its old id is the app's own, once the app starts again with it.
+            assert_eq!(super::super::saved_theme(None, &|k| settings.get(k).cloned()), "aeri", "{app}");
+        }
+        // Written so that older versions take it too.
+        assert!(export(|k| (k == "theme").then(|| "aeri".to_owned())).contains(r#""app": "ytm-rs settings""#));
     }
 
     #[test]

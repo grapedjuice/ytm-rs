@@ -40,6 +40,12 @@ link-open-album = 開啟這張專輯
 link-open-playlist = 開啟這個播放清單
 link-open-artist = 開啟這位藝人
 link-queue-hint = Shift+Enter 可以加到待播清單
+link-find-song = 尋找這首歌
+link-find-album = 尋找這張專輯
+link-transfer-playlist = 轉移這個播放清單
+link-finding-song = 正在尋找歌曲…
+link-finding-album = 正在尋找專輯…
+link-search-instead = 沒有完全符合的結果，因此顯示搜尋結果
 
 nav-remove-recent-search = 從最近的搜尋中移除
 nav-new-releases-for-you = 為你推薦的新作品

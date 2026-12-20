@@ -191,7 +191,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Hız ve efektler
-settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş, başka bir tonda veya yankıyla çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. ytm-rs her başladığında normale döner.
+settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş, başka bir tonda veya yankıyla çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. Aeri her başladığında normale döner.
 settings-speed = Hız
 settings-keep-pitch = Perdeyi koru
 settings-keep-pitch-desc = Daha tiz veya daha pes olmadan hızlanır ya da yavaşlar. Kapalıyken perde hıza göre değişir, plak gibi.
@@ -205,7 +205,7 @@ settings-reverb-hall = Salon
 settings-reverb-big-hall = Büyük salon
 settings-playback-speed-jam-note = Jam'deyken normale döner, böylece herkes aynı şarkıyı duyar.
 settings-sources = Kaynaklar
-settings-sources-empty = Kendi ses kaynağınızı ekleyin; kaynakta varsa şarkılar oradan çalınır. ytm-rs hiçbir kaynak sağlamaz.
+settings-sources-empty = Kendi ses kaynağınızı ekleyin; kaynakta varsa şarkılar oradan çalınır. Aeri hiçbir kaynak sağlamaz.
 settings-sources-note = Bu sırayla, YouTube Music'den önce sorulur. Değişiklikler sonraki şarkıdan itibaren geçerlidir.
 settings-sources-downloads = Kaynaklardan indir
 settings-sources-downloads-desc = İndirdiğiniz şarkılar, kaynaklarınızda varsa oradan gelir. İndirmeler MP3 olarak ayarlanmadıkça özgün dosya korunur. Kayıpsız dosyalar on kat veya daha büyük olabilir; otomatik indirilen şarkılar da buna dahildir.
@@ -221,7 +221,7 @@ settings-source-insecure = https:// adresi kullanın. Düz http:// yalnızca bu 
 settings-source-unreachable = Bu adrese bağlanılamadı. Kapalı olabilir veya ağınız ya da internet sağlayıcınız tarafından engelleniyor olabilir.
 settings-source-not-a-source = Bu adres bir kaynağın yanıt verdiği gibi yanıt vermedi.
 settings-source-no-search = Bu kaynak şarkı arayamıyor, bu yüzden kullanılamaz.
-settings-source-declined = Bu kaynak ytm-rs isteklerini kabul etmiyor.
+settings-source-declined = Bu kaynak Aeri isteklerini kabul etmiyor.
 settings-source-already-added = Bu kaynak zaten listenizde.
 settings-source-save-failed = Kaynaklarınız kaydedilemedi: { $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = Deneysel. İşaret ettiğinizde kontrollerini g
 settings-pill-mini-player-desc-needs-opengl = Deneysel. İşaret ettiğinizde kontrollerini gösteren küçük bir hap. Vulkan'ye değil, OpenGL'ye ihtiyaç vardır.
 settings-mini-player = Mini oynatıcı
 settings-auto-mini-player = Odak kaybolunca mini oynatıcıya geç
-settings-auto-mini-player-desc = Başka bir uygulamaya geçtiğinizde pencere mini oynatıcı olur. ytm-rs'ye dönmek tam pencereyi geri getirir; mini oynatıcıya tıklamak onu korur.
+settings-auto-mini-player-desc = Başka bir uygulamaya geçtiğinizde pencere mini oynatıcı olur. Aeri'ye dönmek tam pencereyi geri getirir; mini oynatıcıya tıklamak onu korur.
 settings-pill-mini-player = Hap mini oynatıcısı
 settings-mini-autohide = Denetimleri otomatik gizle
 settings-mini-swipe = Köşeye kaydır
@@ -420,12 +420,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Bu bilgisayardaki bir Stream Deck eklentisinin oynatmayı kontrol etmesine izin verin.
 settings-lastfm-connected = Oynadığınız içerik { $name }'nin profiline aktarılıyor.
-settings-lastfm-allow = Tarayıcınızda açılan Last.fm sayfasında ytm-rs'ye izin verin.
+settings-lastfm-allow = Tarayıcınızda açılan Last.fm sayfasında Aeri'ye izin verin.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm için zamanında izin verilmedi
 settings-lastfm-desc = Oynattığınız şeyi Last.fm profilinize scrobble yapın.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm bu ytm-rs derlemesinde kullanılamıyor.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm bu Aeri derlemesinde kullanılamıyor.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm oturumunuzu kapattı. Scrobble’a devam etmek için Ayarlar’dan yeniden bağlayın.
 settings-disconnect = Bağlantıyı kes
@@ -475,8 +475,8 @@ settings-window = Pencere
 settings-open-on = Başlangıç sayfası
 settings-open-on-desc = Uygulamanın başladığı sayfa. İndirilenler dışında Kitaplığın kendi sekmelerinde oturum açmanız gerekir; Oturum kapatıldığında uygulama Ana Sayfa'da açılır.
 settings-home = Ana Sayfa
-settings-close-to-tray-desc-linux = Tepside bir simge tutar. × öğesine tıklamak oradaki pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Simgenin menüsü onu geri getirir, gizler veya çıkar. Sistemin medya kontrollerinde şarkıya tıklamak da şarkıyı geri getirir ve Ctrl+Q sonlandırılır.
-settings-close-to-tray-desc = Tepside bir simge tutar. × öğesine tıklamak oradaki pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Geri getirmek için simgeye tıklayın veya gizlemek, göstermek veya çıkmak için sağ tıklayın.
+settings-close-to-tray-desc-linux = Tepside bir simge tutar. × öğesine tıklamak pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Pencereyi göstermek veya gizlemek için simgeye tıklayın ya da göstermek, gizlemek veya çıkmak için menüyü kullanın. GNOME gibi bazı masaüstlerinde tıklamak menüyü açar. Sistemin medya kontrollerinde şarkıya tıklamak da pencereyi geri getirir ve Ctrl+Q çıkar.
+settings-close-to-tray-desc = Tepside bir simge tutar. × öğesine tıklamak pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Pencereyi göstermek veya gizlemek için simgeye tıklayın ya da gizlemek, göstermek veya çıkmak için sağ tıklayın.
 settings-close-to-tray = Kapatınca sistem tepsisine küçült
 settings-autostart = Oturum açıldığında aç
 settings-autostart-desc = Bilgisayarınızda oturum açtığınızda uygulamayı başlatır. Tepside seçeneği, Tepsiye küçült ayarını da açar.
@@ -486,10 +486,9 @@ settings-autostart-minimized = Simge durumunda
 settings-autostart-tray = Tepside
 settings-autostart-failed = Bilgisayarla birlikte başlayanlar değiştirilemedi: { $error }
 settings-tray-click-plays = Oynatmak veya duraklatmak için tepsi simgesine tıklayın
-settings-tray-click-plays-desc = Simgeye tıklamak pencereyi öne getirmek yerine kısa bir an sonra oynatır veya duraklatır. Çift tıklama pencereyi öne getirir; çalacak bir şey yokken tıklamak da öyle.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Tepsi simgesi GTK gerektirir, ancak başlatılamadı ({ $error }).
-settings-tray-no-appindicator = Tepsi simgesi yüklü olmayan AppIndicator kitaplığını gerektirir: Debian ve Ubuntu’da libayatana-appindicator3-1, Fedora’da libayatana-appindicator-gtk3 (Bazzite, Silverblue ve diğer atomik sistemlerde: rpm-ostree install libayatana-appindicator-gtk3, ardından bilgisayarı yeniden başlatın), Arch’ta libayatana-appindicator.
+settings-tray-click-plays-desc = Simgeye tıklamak pencereyi göstermek veya gizlemek yerine kısa bir an sonra oynatır veya duraklatır. Çift tıklama pencereyi gösterir veya gizler; çalacak bir şey yokken tıklamak da öyle.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = Bu masaüstünde simgenin konacağı bir tepsi yok. GNOME’da AppIndicator uzantısı bir tane ekler.
 settings-song-notifications-desc = Pencere simge durumuna küçültülmüş haldeyken, tepside veya diğer pencerelerin arkasında yeni bir şarkı başladığında, bir bildirimde şarkının başlığını, sanatçısını ve kapağını gösterin.
 settings-song-notifications-unavailable = Yüklü uygulamaya ihtiyaç var: Windows yalnızca Başlat menüsündeki uygulamalardan gelen bildirimleri gösterir.
 settings-song-notifications = Şarkı bildirimleri
@@ -497,7 +496,7 @@ settings-media-controls = Medya denetimleri
 settings-media-controls-desc = Şarkıyı sistemin medya denetimlerinde gösterir; örneğin Windows'un medya ve ses tuşları için gösterdiği katman. Kapalıyken klavyenin medya tuşları artık uygulamaya ulaşmaz.
 settings-close-to-tray-restart-desc = Wayland'de pencere yalnızca tepside gizlenebilir ve yeniden başlatmanın ardından geri gelebilir. O zamana kadar × onu en aza indirir.
 settings-title-bar = Başlık çubuğu
-settings-title-bar-desc = Pencerenin başlık çubuğunu ve düğmelerini kim çizer? Otomatik, masaüstünün hiçbir şey çekmediği ytm-rs'leri kullanır (Wayland'de GNOME).
+settings-title-bar-desc = Pencerenin başlık çubuğunu ve düğmelerini kim çizer? Otomatik, masaüstünün hiçbir şey çizmediği yerlerde Aeri'ninkini kullanır (Wayland'de GNOME).
 settings-title-bar-restart-desc = Başlık çubuğu bir sonraki başlangıçtan itibaren değişir.
 settings-collapse-sidebar = Kenar çubuğunu daralt
 settings-collapse-sidebar-desc = Dar pencereler için yalnızca kenar çubuğundaki simgeleri göster. Üstteki menü düğmesi de aynısını yapar.
@@ -566,11 +565,11 @@ settings-proxy = Vekil
 settings-proxy-use-system = Windows ayarlarını kullan
 settings-proxy-use-system-system = Sistem ayarlarını kullan
 settings-proxy-off = Proxy yok
-settings-proxy-desc = ytm-rs'nin getirdiği her şeyi bir proxy aracılığıyla gönderin: şarkılar, şarkı sözleri, oturum açma ve birlikte dinleme.
+settings-proxy-desc = Aeri'nin getirdiği her şeyi bir proxy aracılığıyla gönderin: şarkılar, şarkı sözleri, oturum açma ve birlikte dinleme.
 settings-proxy-windows-uses = Windows, { $proxy }'yi kullanacak şekilde ayarlandı.
-settings-proxy-windows-none = Windows proxy kullanacak şekilde ayarlanmadığından ytm-rs doğrudan bağlanır.
+settings-proxy-windows-none = Windows proxy kullanacak şekilde ayarlanmadığından Aeri doğrudan bağlanır.
 settings-proxy-environment-sets = Ortam { $proxy }'yi ayarlar.
-settings-proxy-environment-none = HTTPS_PROXY veya ALL_PROXY ayarlanmadığından ytm-rs doğrudan bağlanır.
+settings-proxy-environment-none = HTTPS_PROXY veya ALL_PROXY ayarlanmadığından Aeri doğrudan bağlanır.
 settings-windows-proxy = Windows proxy
 settings-system-proxy = Sistem proxy'si
 settings-proxy-address = Proxy adresi
@@ -614,6 +613,17 @@ settings-audio-cache-desc = Çaldığınız şarkılar önbellekte tutulur; yeni
 settings-audio-cache-limit = Çalınan şarkılar için alan
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } içinden { $used } kullanıldı
+settings-history = Dinleme geçmişini tut
+settings-history-desc = Ne çaldığınızı ve ne kadarını dinlediğinizi, dinleme istatistikleriniz için kaydeder. Bu bilgisayarda kalır ve hiçbir yere gönderilmez. Kapalıyken yeni bir şey kaydedilmez.
+settings-history-data = Dinleme geçmişi
+settings-clear-history = Geçmişi sil
+settings-export-history = Geçmişi dışa aktar
+settings-history-cleared = Dinleme geçmişi silindi
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] { $count } çalma dışa aktarıldı
+   *[other] { $count } çalma dışa aktarıldı
+    }
 
 ## Keyboard shortcuts
 
@@ -659,7 +669,7 @@ settings-updates-dev-build = Güncellemeler yalnızca yüklü veya taşınabilir
 settings-checking-for-updates = Güncellemeler kontrol ediliyor…
 settings-up-to-date = En son sürümdesiniz ({ $version }).
 settings-update-downloading = { $version } indiriliyor… { $percent }%
-settings-update-ready = { $version } Sürümü hazır. ytm-rs'yi kapattığınızda yüklenir.
+settings-update-ready = { $version } Sürümü hazır. Aeri'yi kapattığınızda yüklenir.
 settings-update-available = { $version } Sürümü çıktı. { $step }
 settings-update-failed = Güncellemeler kontrol edilemedi: { $error }
 settings-update-rate-limited = GitHub ağınızdaki güncelleme denetimlerini sınırlıyor. { $minutes } dakika sonra yeniden deneyin.
@@ -675,7 +685,7 @@ settings-restart-to-update = Güncellemek için yeniden başlatın
 settings-download = İndir
 settings-check-now = Şimdi kontrol et
 settings-another-copy = Başka bir kopya
-settings-another-copy-desc = ytm-rs ayrıca { $kind }'den yüklenir. Bu kopyayı kaldırmak için { $cmd } komutunu çalıştırın
+settings-another-copy-desc = Aeri ayrıca { $kind }'den yüklenir. Bu kopyayı kaldırmak için { $cmd } komutunu çalıştırın
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb paketi
 settings-another-copy-arch = Arch paketi
@@ -690,7 +700,7 @@ settings-copy = Kopyala
 settings-copy-version-tip = Sürümü kopyalamak için çift tıklayın
 settings-version-copied = Sürüm kopyalandı
 settings-log-files = Günlük dosyaları
-settings-log-files-desc = Bir hata raporuna eklemek için bu oturumun ytm-rs.log ve önceki oturumun ytm-rs.prev.log dosyaları.
+settings-log-files-desc = Bir hata raporuna eklemek için bu oturumun aeri.log ve önceki oturumun aeri.prev.log dosyaları.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ve Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics tema mağazasından uyarlanmıştır; her kart yaratıcılarına kredi verir
 settings-background = Arkaplan

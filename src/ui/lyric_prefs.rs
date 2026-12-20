@@ -80,7 +80,7 @@ impl Prefs {
             weight: get("lyric_weight").and_then(|v| Weight::from_key(&v)),
             deco_scale: super::shell::load_factor(get("lyric_deco_scale"), DECO_SCALE),
             // A theme since removed: the one in use.
-            look: get("lyric_look").filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
+            look: get("lyric_look").map(|id| crate::preset::current_id(&id).to_owned()).filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
             song_offsets: get("lyric_song_offsets")
                 .and_then(|s| serde_json::from_str::<HashMap<String, f32>>(&s).ok())
                 .map(|m| m.into_iter().map(|(k, v)| (saved_offset_key(k), v)).collect())
@@ -317,6 +317,9 @@ mod tests {
         assert!(std::ptr::eq(p.style(theme), &spicy.lyrics));
         let p = Prefs::load(&|k| (k == "lyric_look").then(|| "gone".to_owned()));
         assert!(p.look.is_none());
+        // The app's own theme, picked before the app was renamed.
+        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "ytm-rs".to_owned()));
+        assert_eq!(p.look.as_deref(), Some("aeri"));
     }
 
     /// Unsaved, or saved as anything unreadable, the weight and translation size are the theme's own.

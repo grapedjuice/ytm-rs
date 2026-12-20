@@ -164,18 +164,50 @@ pub fn apply(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     apply_with(b, active())
 }
 
+/// The client of `http`, and how it was built to go out: through which exit of which proxy.
+struct Shared {
+    client: reqwest::Client,
+    circuit: u32,
+    via: Option<url::Url>,
+}
+
+impl Shared {
+    fn new(circuit: u32) -> Self {
+        let via = active().resolve();
+        Self { client: build_for(circuit, via.clone()), circuit, via }
+    }
+}
+
 /// Tor gives each SOCKS username a circuit of its own, so a new name is a new exit.
 /// 0 = no name (the proxy's own choice).
 static CIRCUIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static HTTP: std::sync::RwLock<Option<reqwest::Client>> = std::sync::RwLock::new(None);
+static HTTP: std::sync::RwLock<Option<Shared>> = std::sync::RwLock::new(None);
+
+/// Which exit is in use: it changes with each switch (`new_circuit`).
+pub fn circuit() -> u32 {
+    CIRCUIT.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// The client for YouTube Music and its streams. It's rebuilt when `new_circuit`
 /// picks another exit: pooled connections would otherwise stay on the old one.
 pub fn http() -> reqwest::Client {
-    if let Some(c) = HTTP.read().unwrap().as_ref() {
-        return c.clone();
+    shared(|s| s.client.clone())
+}
+
+fn shared<T>(get: impl FnOnce(&Shared) -> T) -> T {
+    if let Some(s) = HTTP.read().unwrap().as_ref() {
+        return get(s);
     }
-    HTTP.write().unwrap().get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed))).clone()
+    get(HTTP.write().unwrap().get_or_insert_with(|| Shared::new(circuit())))
+}
+
+/// One like `http`, with connections of its own: for a thread that only drives them while
+/// it waits on them. In the shared client's pool, the next request to take one up, a
+/// song's perhaps, would get no answer until then. It goes out as `http` does, even if the
+/// system's proxy has changed since: a stream's URL is tied to the address it was made for.
+pub fn http_alone() -> reqwest::Client {
+    let (circuit, via) = shared(|s| (s.circuit, s.via.clone()));
+    build_for(circuit, via)
 }
 
 /// How long finding and reaching YouTube's servers may take, proxy or not. On a slow
@@ -220,14 +252,17 @@ fn redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|a| if is_bot_check(a.url()) { a.error(BotCheck) } else { reqwest::redirect::Policy::default().redirect(a) })
 }
 
-fn build_for(n: u32) -> reqwest::Client {
-    let b = match (n, active().resolve()) {
-        (1.., Some(mut p)) => {
+/// `via`: the proxy the active setting resolved to.
+fn build_for(n: u32, via: Option<url::Url>) -> reqwest::Client {
+    let apply = |via| apply_via(reqwest::Client::builder(), active(), via);
+    let b = match (n, via) {
+        (1.., Some(plain)) => {
+            let mut p = plain.clone();
             let _ = p.set_username(&format!("ytm-rs-{n}"));
             let _ = p.set_password(Some("x"));
-            reqwest::Proxy::all(p.as_str()).map_or_else(|_| apply(reqwest::Client::builder()), |p| reqwest::Client::builder().proxy(p))
+            reqwest::Proxy::all(p.as_str()).map_or_else(|_| apply(Some(plain)), |p| reqwest::Client::builder().proxy(p))
         }
-        _ => apply(reqwest::Client::builder()),
+        (_, via) => apply(via),
     };
     waits(b)
         .redirect(redirects())
@@ -257,15 +292,15 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
         let tries = (1..=AT_ONCE).map(|i| base + round * AT_ONCE + i).map(|n| {
             let available = &available;
             async move {
-                let c = build_for(n);
-                anyhow::ensure!(available(&c).await, "no");
-                anyhow::Ok((n, c))
+                let s = Shared::new(n);
+                anyhow::ensure!(available(&s.client).await, "no");
+                anyhow::Ok(s)
             }
         });
-        if let Ok(((n, c), _)) = futures_util::future::select_ok(tries.map(Box::pin)).await {
-            log::info!("proxy: switched to another exit (circuit {n})");
-            CIRCUIT.store(n, Relaxed);
-            *HTTP.write().unwrap() = Some(c);
+        if let Ok((s, _)) = futures_util::future::select_ok(tries.map(Box::pin)).await {
+            log::info!("proxy: switched to another exit (circuit {})", s.circuit);
+            CIRCUIT.store(s.circuit, Relaxed);
+            *HTTP.write().unwrap() = Some(s);
             return true;
         }
     }
@@ -273,7 +308,12 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
 }
 
 fn apply_with(b: reqwest::ClientBuilder, s: &Setting) -> reqwest::ClientBuilder {
-    match (s, s.resolve()) {
+    apply_via(b, s, s.resolve())
+}
+
+/// `apply_with`, once `s` is resolved: to `via`.
+fn apply_via(b: reqwest::ClientBuilder, s: &Setting, via: Option<url::Url>) -> reqwest::ClientBuilder {
+    match (s, via) {
         // Outside Windows that's the environment, which reqwest reads by itself (NO_PROXY too).
         (Setting::System, _) if cfg!(not(windows)) => b,
         (_, Some(p)) => match reqwest::Proxy::all(p.as_str()) {
@@ -491,7 +531,7 @@ async fn socks5(s: &mut TcpStream, p: &url::Url, host: &str, port: u16) -> anyho
             s.read_exact(&mut reply).await?;
             anyhow::ensure!(reply[1] == 0, "the SOCKS proxy rejected the username or password");
         }
-        _ => anyhow::bail!("the SOCKS proxy wants a sign-in ytm-rs doesn't support"),
+        _ => anyhow::bail!("the SOCKS proxy wants a sign-in Aeri doesn't support"),
     }
     s.write_all(&socks5_connect(host, port)).await?;
     let mut head = [0u8; 4];
@@ -702,6 +742,19 @@ mod tests {
         let addr = serve_once(to_end).await;
         let resp = client().get(format!("http://{addr}/")).send().await.unwrap();
         assert_eq!(resp.text().await.unwrap(), "ok");
+    }
+
+    /// A client goes through the proxy it's given, not what the setting says by now.
+    #[tokio::test]
+    async fn a_client_keeps_to_the_proxy_its_given() {
+        const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let now = Setting::Custom("http://127.0.0.1:0".into());
+        for n in [0, 1] {
+            let via = parse(&serve_once(OK).await.to_string()).ok();
+            let client = if n == 0 { apply_via(reqwest::Client::builder(), &now, via).build().unwrap() } else { build_for(n, via) };
+            // A name only the proxy would take.
+            assert_eq!(client.get("http://example.invalid/").send().await.unwrap().text().await.unwrap(), "ok");
+        }
     }
 
     #[test]

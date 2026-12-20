@@ -2,6 +2,8 @@
 
 dialog-clear-cache-title = कैश साफ़ करें?
 dialog-cache-freed-size = यह { $size } को मुक्त कर देता है।
+dialog-clear-history-title = सुनने का इतिहास साफ़ करें?
+dialog-clear-history-body = इस कंप्यूटर पर दर्ज हर प्ले हटा दी जाएगी, सभी खातों के लिए। इसे पहले जैसा नहीं किया जा सकता।
 dialog-cache-frees-space = इससे जगह खाली हो जाती है।
 dialog-delete-playlist-title = प्लेलिस्ट हटाएं?
 dialog-delete-playlist = प्लेलिस्ट हटाएं
@@ -10,8 +12,18 @@ dialog-delete-upload = अपलोड हटाएं
 # Before each of the listener's own audio sources is added.
 dialog-add-source-title = यह स्रोत जोड़ें?
 dialog-add-source = स्रोत जोड़ें
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = यह थीम इंस्टॉल करें?
+dialog-theme-link-body = Aeri थीम गैलरी से थीम { $id } डाउनलोड करेगा और उस पर स्विच करेगा।
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = यह इंस्टॉल थीम { $name } की जगह लेती है, जिसका वही ID है।
+dialog-theme-link-install = थीम इंस्टॉल करें
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = थीम बदलें?
+dialog-theme-switch-body = पहले से मौजूद थीम { $name } पर स्विच करें?
+dialog-theme-switch = बदलें
 # { $name }: what the source calls itself. { $host }: the host name in its address.
-dialog-add-source-body = { $name } ({ $host }) को उन गानों का शीर्षक और कलाकार भेजा जाएगा जिन्हें आप चलाते हैं और जो आगे कतार में हैं, और जिन्हें आप डाउनलोड करते हैं अगर आप स्रोतों से डाउनलोड चालू करते हैं, और वह आपका IP पता देख सकता है, या प्रॉक्सी का अगर आप उसका इस्तेमाल करते हैं। ytm-rs स्रोत नहीं देता और न ही जाँचता है। केवल वे स्रोत जोड़ें जिन पर आप भरोसा करते हैं और जिनके इस्तेमाल का आपको अधिकार है।
+dialog-add-source-body = { $name } ({ $host }) को उन गानों का शीर्षक और कलाकार भेजा जाएगा जिन्हें आप चलाते हैं और जो आगे कतार में हैं, और जिन्हें आप डाउनलोड करते हैं अगर आप स्रोतों से डाउनलोड चालू करते हैं, और वह आपका IP पता देख सकता है, या प्रॉक्सी का अगर आप उसका इस्तेमाल करते हैं। Aeri स्रोत नहीं देता और न ही जाँचता है। केवल वे स्रोत जोड़ें जिन पर आप भरोसा करते हैं और जिनके इस्तेमाल का आपको अधिकार है।
 dialog-name = नाम
 dialog-my-playlist = मेरी प्लेलिस्ट
 dialog-search-playlists = अपनी प्लेलिस्ट खोजें
@@ -88,3 +100,11 @@ dialog-export-playlist = प्लेलिस्ट निर्यात क�
 dialog-export-csv = CSV के रूप में सहेजें…
 dialog-export-json = JSON के रूप में सहेजें…
 dialog-export-extension = इस फ़ॉर्मैट के लिए .{ $extension } फ़ाइल एक्सटेंशन इस्तेमाल करें।
+
+dialog-move-downloads-title = ytm-rs अब Aeri है
+dialog-move-downloads-body = आपका डाउनलोड किया गया संगीत पुराने फ़ोल्डर में है। इसे नए फ़ोल्डर में ले जाएँ?
+dialog-move-downloads-from = पुराना फ़ोल्डर
+dialog-move-downloads-to = नया फ़ोल्डर
+dialog-move-downloads = Aeri में ले जाएँ
+dialog-move-downloads-keep = पुराना फ़ोल्डर रखें
+dialog-move-downloads-moving = आपका संगीत ले जाया जा रहा है…

@@ -191,7 +191,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = מהירות ואפקטים
-settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של ytm-rs.
+settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של Aeri.
 settings-speed = מהירות
 settings-keep-pitch = שמירה על גובה הצליל
 settings-keep-pitch-desc = מהר או לאט יותר בלי להישמע גבוה או נמוך יותר. כשהאפשרות כבויה, גובה הצליל משתנה עם המהירות, כמו באקדח תקליטים.
@@ -205,7 +205,7 @@ settings-reverb-hall = אולם
 settings-reverb-big-hall = אולם גדול
 settings-playback-speed-jam-note = חוזר לרגיל בזמן האזנה משותפת, כך שכולם שומעים את אותו שיר.
 settings-sources = מקורות
-settings-sources-empty = אפשר להוסיף מקור שמע משלכם, ושירים יתנגנו ממנו כשיש לו אותם. ytm-rs לא מספק מקורות.
+settings-sources-empty = אפשר להוסיף מקור שמע משלכם, ושירים יתנגנו ממנו כשיש לו אותם. Aeri לא מספק מקורות.
 settings-sources-note = נשאלים בסדר הזה, לפני YouTube Music. השינויים חלים מהשיר הבא.
 settings-sources-downloads = הורדה ממקורות
 settings-sources-downloads-desc = שירים שאתם מורידים מגיעים מהמקורות שלכם כשיש להם אותם. הקובץ המקורי נשמר אלא אם ההורדות מוגדרות ל-MP3. קבצים בלי אובדן יכולים להיות גדולים פי עשרה או יותר, כולל שירים שיורדים אוטומטית.
@@ -221,7 +221,7 @@ settings-source-insecure = יש להשתמש בכתובת https://. ‏http:// �
 settings-source-unreachable = לא ניתן להתחבר לכתובת הזו. ייתכן שהיא לא זמינה, או חסומה ברשת או אצל ספק האינטרנט.
 settings-source-not-a-source = הכתובת הזו לא ענתה כמו שמקור עונה.
 settings-source-no-search = המקור הזה לא יכול לחפש שירים, ולכן אי אפשר להשתמש בו.
-settings-source-declined = המקור הזה לא מקבל בקשות מ-ytm-rs.
+settings-source-declined = המקור הזה לא מקבל בקשות מ-Aeri.
 settings-source-already-added = המקור הזה כבר ברשימה שלכם.
 settings-source-save-failed = לא ניתן לשמור את המקורות: { $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = ניסיוני. כמוסה קטנה שמציג�
 settings-pill-mini-player-desc-needs-opengl = ניסיוני. כמוסה קטנה שמציגה את הבקרים שלה כשמצביעים עליה. דורש OpenGL, לא Vulkan.
 settings-mini-player = נגן מוקטן
 settings-auto-mini-player = מעבר לנגן מוקטן כשהחלון לא בפוקוס
-settings-auto-mini-player-desc = כשעוברים לאפליקציה אחרת, החלון הופך לנגן המוקטן. חזרה ל-ytm-rs מחזירה את החלון המלא; לחיצה על הנגן המוקטן משאירה אותו.
+settings-auto-mini-player-desc = כשעוברים לאפליקציה אחרת, החלון הופך לנגן המוקטן. חזרה ל-Aeri מחזירה את החלון המלא; לחיצה על הנגן המוקטן משאירה אותו.
 settings-pill-mini-player = נגן מוקטן בצורת כמוסה
 settings-mini-autohide = הסתרת בקרים אוטומטית
 settings-mini-swipe = החלקה לפינה
@@ -420,12 +420,12 @@ settings-app-icon-warp = עיוות
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = מאפשר לתוסף Stream Deck במחשב הזה לשלוט בהשמעה.
 settings-lastfm-connected = שולח סקרובלים של מה שמתנגן לפרופיל של { $name }.
-settings-lastfm-allow = יש לאשר את ytm-rs בדף Last.fm שנפתח בדפדפן.
+settings-lastfm-allow = יש לאשר את Aeri בדף Last.fm שנפתח בדפדפן.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm לא אושר בזמן
 settings-lastfm-desc = שליחת סקרובלים של מה שמתנגן לפרופיל Last.fm שלך.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm לא זמין בגרסה הזו של ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm לא זמין בגרסה הזו של Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm ניתק אותך. יש להתחבר אליו שוב בהגדרות כדי להמשיך לשלוח סקרובלים.
 settings-disconnect = ניתוק
@@ -478,8 +478,8 @@ settings-window = חלון
 settings-open-on = פתיחה ב
 settings-open-on-desc = הדף שבו האפליקציה מתחילה. הלשוניות של הספרייה דורשות התחברות, חוץ מהורדות; בלי התחברות האפליקציה נפתחת בדף הבית.
 settings-home = דף הבית
-settings-close-to-tray-desc-linux = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. תפריט הסמל מחזיר אותו, מסתיר או סוגר. לחיצה על השיר בבקרי המדיה של המערכת מחזירה אותו גם כן, ו-Ctrl+Q סוגר.
-settings-close-to-tray-desc = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. לחיצה על הסמל מחזירה אותו, ולחיצה ימנית מאפשרת להסתיר, להציג או לסגור.
+settings-close-to-tray-desc-linux = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. לחיצה על הסמל מציגה או מסתירה את החלון, או משתמשים בתפריט כדי להציג, להסתיר או לסגור. בחלק משולחנות העבודה, כמו GNOME, לחיצה פותחת את התפריט. לחיצה על השיר בבקרי המדיה של המערכת מחזירה את החלון גם כן, ו-Ctrl+Q סוגר.
+settings-close-to-tray-desc = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. לחיצה על הסמל מציגה או מסתירה את החלון, ולחיצה ימנית מאפשרת להסתיר, להציג או לסגור.
 settings-close-to-tray = סגירה למגש המערכת
 settings-autostart = פתיחה בהתחברות
 settings-autostart-desc = מפעיל את האפליקציה כשמתחברים למחשב. האפשרות במגש המערכת מפעילה גם סגירה למגש המערכת.
@@ -489,10 +489,9 @@ settings-autostart-minimized = ממוזער
 settings-autostart-tray = במגש המערכת
 settings-autostart-failed = לא ניתן לשנות מה מופעל עם המחשב: { $error }
 settings-tray-click-plays = לחיצה על סמל המגש להפעלה או השהיה
-settings-tray-click-plays-desc = לחיצה על הסמל מפעילה או משהה, אחרי רגע, במקום להחזיר את החלון. לחיצה כפולה מחזירה אותו, וכך גם לחיצה כשאין מה להשמיע.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = סמל המגש דורש GTK, שלא הצליח להיפתח ({ $error }).
-settings-tray-no-appindicator = סמל המגש דורש את ספריית AppIndicator, שאינה מותקנת: libayatana-appindicator3-1 ב-Debian וב-Ubuntu, libayatana-appindicator-gtk3 ב-Fedora (ב-Bazzite, ב-Silverblue ובמערכות אטומיות אחרות: rpm-ostree install libayatana-appindicator-gtk3, ואז הפעלה מחדש של המחשב), libayatana-appindicator ב-Arch.
+settings-tray-click-plays-desc = לחיצה על הסמל מפעילה או משהה, אחרי רגע, במקום להציג או להסתיר את החלון. לחיצה כפולה מציגה או מסתירה אותו, וכך גם לחיצה כשאין מה להשמיע.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = בשולחן העבודה הזה אין מגש לשים בו את הסמל. ב-GNOME התוסף AppIndicator מוסיף מגש.
 settings-song-notifications-desc = כשמתחיל שיר חדש בזמן שהחלון ממוזער, במגש המערכת או מאחורי חלונות אחרים, מציג את הכותרת, האומן והעטיפה בהתראה.
 settings-song-notifications-unavailable = דורש את האפליקציה המותקנת: Windows מציג התראות רק מאפליקציות בתפריט התחלה.
 settings-song-notifications = התראות שירים
@@ -500,7 +499,7 @@ settings-media-controls = בקרי מדיה
 settings-media-controls-desc = מציג את השיר בבקרי המדיה של המערכת, כמו השכבה ש-Windows מציג למקשי המדיה ועוצמת השמע. כשהאפשרות כבויה, מקשי המדיה במקלדת כבר לא מגיעים לאפליקציה.
 settings-close-to-tray-restart-desc = ב-Wayland החלון יכול להיעלם רק למגש המערכת ולחזור אחרי הפעלה מחדש. עד אז × ממזער אותו.
 settings-title-bar = שורת כותרת
-settings-title-bar-desc = מי מצייר את שורת הכותרת והכפתורים של החלון. אוטומטי משתמש בזו של ytm-rs כששולחן העבודה לא מצייר אחת (GNOME ב-Wayland).
+settings-title-bar-desc = מי מצייר את שורת הכותרת והכפתורים של החלון. אוטומטי משתמש בזו של Aeri כששולחן העבודה לא מצייר אחת (GNOME ב-Wayland).
 settings-title-bar-restart-desc = שורת הכותרת תשתנה מההפעלה הבאה.
 settings-collapse-sidebar = כיווץ סרגל הצד
 settings-collapse-sidebar-desc = מציג רק סמלים בסרגל הצד, לחלונות צרים. כפתור התפריט שבראשו עושה אותו דבר.
@@ -569,11 +568,11 @@ settings-proxy = פרוקסי
 settings-proxy-use-system = שימוש בהגדרות Windows
 settings-proxy-use-system-system = שימוש בהגדרות המערכת
 settings-proxy-off = ללא פרוקסי
-settings-proxy-desc = שליחת כל מה ש-ytm-rs מביא דרך פרוקסי: שירים, מילים, התחברות והאזנה משותפת.
+settings-proxy-desc = שליחת כל מה ש-Aeri מביא דרך פרוקסי: שירים, מילים, התחברות והאזנה משותפת.
 settings-proxy-windows-uses = Windows מוגדר להשתמש ב-{ $proxy }.
-settings-proxy-windows-none = Windows לא מוגדר להשתמש בפרוקסי, ולכן ytm-rs מתחבר ישירות.
+settings-proxy-windows-none = Windows לא מוגדר להשתמש בפרוקסי, ולכן Aeri מתחבר ישירות.
 settings-proxy-environment-sets = הסביבה מגדירה את { $proxy }.
-settings-proxy-environment-none = לא הוגדר HTTPS_PROXY או ALL_PROXY, ולכן ytm-rs מתחבר ישירות.
+settings-proxy-environment-none = לא הוגדר HTTPS_PROXY או ALL_PROXY, ולכן Aeri מתחבר ישירות.
 settings-windows-proxy = פרוקסי של Windows
 settings-system-proxy = פרוקסי של המערכת
 settings-proxy-address = כתובת פרוקסי
@@ -617,6 +616,18 @@ settings-audio-cache-desc = שירים שאתם מפעילים נשמרים במ
 settings-audio-cache-limit = מקום לשירים שהושמעו
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } מתוך { $limit } בשימוש
+settings-history = שמירת היסטוריית האזנה
+settings-history-desc = רושמת מה מושמע וכמה ממנו נשמע, לסטטיסטיקות ההאזנה. היא נשארת במחשב הזה ולא נשלחת לשום מקום. כשהאפשרות כבויה, לא נרשם שום דבר חדש.
+settings-history-data = היסטוריית האזנה
+settings-clear-history = ניקוי ההיסטוריה
+settings-export-history = ייצוא ההיסטוריה
+settings-history-cleared = היסטוריית ההאזנה נוקתה
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] יוצאה השמעה אחת
+    [two] יוצאו שתי השמעות
+   *[other] יוצאו { $count } השמעות
+    }
 
 ## Keyboard shortcuts
 
@@ -662,7 +673,7 @@ settings-updates-dev-build = עדכונים עובדים רק באפליקציה
 settings-checking-for-updates = בודק עדכונים…
 settings-up-to-date = הגרסה שלך עדכנית ({ $version }).
 settings-update-downloading = מוריד את { $version }… { $percent }%
-settings-update-ready = גרסה { $version } מוכנה. היא מותקנת כשסוגרים את ytm-rs.
+settings-update-ready = גרסה { $version } מוכנה. היא מותקנת כשסוגרים את Aeri.
 settings-update-available = גרסה { $version } זמינה. { $step }
 settings-update-failed = לא ניתן לבדוק עדכונים: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -682,7 +693,7 @@ settings-restart-to-update = הפעלה מחדש לעדכון
 settings-download = הורדה
 settings-check-now = בדיקה עכשיו
 settings-another-copy = עותק נוסף
-settings-another-copy-desc = ytm-rs מותקן גם מ{ $kind }. כדי להסיר את העותק הזה, יש להריץ { $cmd }
+settings-another-copy-desc = Aeri מותקן גם מ{ $kind }. כדי להסיר את העותק הזה, יש להריץ { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = ה-.deb
 settings-another-copy-arch = חבילת Arch
@@ -697,7 +708,7 @@ settings-copy = העתקה
 settings-copy-version-tip = לחיצה כפולה להעתקת הגרסה
 settings-version-copied = הגרסה הועתקה
 settings-log-files = קובצי יומן
-settings-log-files-desc = ytm-rs.log של ההפעלה הזו ו-ytm-rs.prev.log של ההפעלה הקודמת, לצירוף לדיווח על באג.
+settings-log-files-desc = aeri.log של ההפעלה הזו ו-aeri.prev.log של ההפעלה הקודמת, לצירוף לדיווח על באג.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ו-Better Lyrics TTML
 settings-about-themes-credit = הותאם מחנות ערכות הנושא של Better Lyrics; כל כרטיס נותן קרדיט ליוצריו
 settings-background = רקע

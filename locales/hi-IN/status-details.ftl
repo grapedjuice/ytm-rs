@@ -84,3 +84,10 @@ status-settings-from-newer-app = वे सेटिंग्स ऐप के �
 status-settings-file-empty = उस सेटिंग्स फ़ाइल में कोई सेटिंग नहीं है। कुछ नहीं बदला गया।
 status-settings-file-unreadable = वह फ़ाइल नहीं पढ़ी जा सकी। कुछ नहीं बदला गया।
 status-settings-bad-value = उस सेटिंग्स फ़ाइल में “{ $setting }” के लिए ऐसा मान है जिसे ऐप इस्तेमाल नहीं कर सकता। कुछ नहीं बदला गया।
+
+status-downloads-moved = आपका संगीत अब Aeri फ़ोल्डर में है
+status-downloads-moved-but = { $count ->
+    [one] { $count } फ़ाइल नहीं ले जाई जा सकी और अब भी पुराने फ़ोल्डर में है
+   *[other] { $count } फ़ाइलें नहीं ले जाई जा सकीं और अब भी पुराने फ़ोल्डर में हैं
+}
+status-downloads-not-moved = आपका संगीत नहीं ले जाया जा सका। वह अब भी पुराने फ़ोल्डर में है।

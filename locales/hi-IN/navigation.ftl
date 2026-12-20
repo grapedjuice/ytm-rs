@@ -40,6 +40,12 @@ link-open-album = यह एल्बम खोलें
 link-open-playlist = यह प्लेलिस्ट खोलें
 link-open-artist = इस कलाकार को खोलें
 link-queue-hint = Shift+Enter इसे कतार में जोड़ता है
+link-find-song = यह गाना खोजें
+link-find-album = यह एल्बम खोजें
+link-transfer-playlist = यह प्लेलिस्ट ट्रांसफ़र करें
+link-finding-song = गाना खोजा जा रहा है…
+link-finding-album = एल्बम खोजा जा रहा है…
+link-search-instead = कोई सटीक मेल नहीं मिला, इसलिए खोज के नतीजे दिखाए गए हैं
 
 nav-remove-recent-search = हाल की खोजों से हटाएँ
 nav-new-releases-for-you = आपके लिए नई रिलीज़

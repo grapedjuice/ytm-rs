@@ -40,6 +40,12 @@ link-open-album = 이 앨범 열기
 link-open-playlist = 이 재생목록 열기
 link-open-artist = 이 아티스트 열기
 link-queue-hint = Shift+Enter로 대기열에 추가
+link-find-song = 이 노래 찾기
+link-find-album = 이 앨범 찾기
+link-transfer-playlist = 이 재생목록 이전
+link-finding-song = 노래를 찾는 중…
+link-finding-album = 앨범을 찾는 중…
+link-search-instead = 정확히 일치하는 항목이 없어 검색 결과를 보여 줍니다
 
 nav-remove-recent-search = 최근 검색에서 삭제
 nav-new-releases-for-you = 당신을 위한 새로운 릴리스

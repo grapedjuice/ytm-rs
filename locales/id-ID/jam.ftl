@@ -3,7 +3,7 @@
 jam-start = Mulai sesi Jam
 jam-end = Akhiri sesi Jam
 jam-leave = Keluar dari sesi Jam
-jam-intro = Mulai sesi Jam, dan teman-teman Anda dapat mendengarkan lagu yang Anda putar secara bersamaan. Semua orang mendengarkan melalui ytm-rs masing-masing, dan siapa pun dapat menambahkan lagu.
+jam-intro = Mulai sesi Jam, dan teman-teman Anda dapat mendengarkan lagu yang Anda putar secara bersamaan. Semua orang mendengarkan melalui Aeri masing-masing, dan siapa pun dapat menambahkan lagu.
 jam-guest = Tamu
 jam-name = Nama Anda
 jam-name-desc = Nama yang dilihat peserta lain di sesi Jam.

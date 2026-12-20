@@ -191,7 +191,7 @@ settings-0-db = 0 дБ
 ## Speed and effects
 
 settings-playback-speed = Скорость и эффекты
-settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, в другой тональности или с реверберацией — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске ytm-rs.
+settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, в другой тональности или с реверберацией — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске Aeri.
 settings-speed = Скорость
 settings-keep-pitch = Сохранять высоту тона
 settings-keep-pitch-desc = Быстрее или медленнее, без повышения и понижения тона. Выключено — высота меняется вместе со скоростью, как у пластинки.
@@ -205,7 +205,7 @@ settings-reverb-hall = Зал
 settings-reverb-big-hall = Большой зал
 settings-playback-speed-jam-note = При совместном прослушивании скорость возвращается к обычной, чтобы все слышали одну и ту же песню.
 settings-sources = Источники
-settings-sources-empty = Добавьте свой аудиоисточник — треки будут играть из него, если он их содержит. ytm-rs не предоставляет источники.
+settings-sources-empty = Добавьте свой аудиоисточник — треки будут играть из него, если он их содержит. Aeri не предоставляет источники.
 settings-sources-note = Запрашиваются в этом порядке, до YouTube Music. Изменения действуют со следующего трека.
 settings-sources-downloads = Скачивать из источников
 settings-sources-downloads-desc = Треки, которые вы скачиваете, берутся из ваших источников, если они там есть. Исходный файл сохраняется, если загрузки не настроены на MP3. Файлы без потерь могут быть в десять раз больше и даже крупнее, включая треки, скачанные автоматически.
@@ -221,7 +221,7 @@ settings-source-insecure = Используйте адрес https://. Обыч�
 settings-source-unreachable = Не удалось подключиться к этому адресу. Возможно, он недоступен или заблокирован вашей сетью или интернет-провайдером.
 settings-source-not-a-source = Этот адрес не ответил так, как отвечает источник.
 settings-source-no-search = Этот источник не умеет искать треки, поэтому его нельзя использовать.
-settings-source-declined = Этот источник не принимает запросы от ytm-rs.
+settings-source-declined = Этот источник не принимает запросы от Aeri.
 settings-source-already-added = Этот источник уже есть в вашем списке.
 settings-source-save-failed = Не удалось сохранить источники: { $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = Экспериментальная функци
 settings-pill-mini-player-desc-needs-opengl = Экспериментальная функция. При наведении на капсулу появляются кнопки управления. Требуется OpenGL.
 settings-mini-player = Мини-плеер
 settings-auto-mini-player = Переключаться на мини-плеер при потере фокуса
-settings-auto-mini-player-desc = Когда вы переходите в другое приложение, окно становится мини-плеером. Возврат в ytm-rs возвращает полное окно; щелчок по мини-плееру оставляет его.
+settings-auto-mini-player-desc = Когда вы переходите в другое приложение, окно становится мини-плеером. Возврат в Aeri возвращает полное окно; щелчок по мини-плееру оставляет его.
 settings-pill-mini-player = Мини-плеер в форме капсулы
 settings-mini-autohide = Скрывать управление само
 settings-mini-swipe = Смахнуть в угол
@@ -420,12 +420,12 @@ settings-app-icon-warp = Искажение
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Разрешает плагину Stream Deck на этом компьютере управлять воспроизведением.
 settings-lastfm-connected = Прослушивания записываются в профиль { $name }.
-settings-lastfm-allow = Разрешите доступ для ytm-rs на странице Last.fm, открывшейся в браузере.
+settings-lastfm-allow = Разрешите доступ для Aeri на странице Last.fm, открывшейся в браузере.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm не получил разрешение вовремя
 settings-lastfm-desc = Записывает прослушивания в ваш профиль Last.fm.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm недоступен в этой сборке ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm недоступен в этой сборке Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm завершил ваш сеанс. Подключите его снова в настройках, чтобы продолжить скробблинг.
 settings-disconnect = Отключить
@@ -475,8 +475,8 @@ settings-window = Окно
 settings-open-on = Страница при запуске
 settings-open-on-desc = Выбирает страницу при запуске. Для вкладок медиатеки, кроме загрузок, нужен вход. Без входа откроется главная.
 settings-home = Главная
-settings-close-to-tray-desc-linux = Оставляет значок в области уведомлений. Кнопка × скрывает окно, музыка продолжает играть. Через меню значка можно показать или скрыть окно либо выйти. Щелчок по треку в системных элементах управления воспроизведением тоже возвращает окно. Ctrl+Q закрывает приложение.
-settings-close-to-tray-desc = Оставляет значок в области уведомлений. Кнопка × скрывает окно, музыка продолжает играть. Щёлкните по значку, чтобы вернуть окно, или щёлкните правой кнопкой, чтобы скрыть, показать окно или выйти.
+settings-close-to-tray-desc-linux = Оставляет значок в области уведомлений. Кнопка × скрывает окно, музыка продолжает играть. Щёлкните по значку, чтобы показать или скрыть окно, или откройте меню, чтобы показать, скрыть окно или выйти. На некоторых рабочих столах, например в GNOME, щелчок открывает меню. Щелчок по треку в системных элементах управления воспроизведением тоже возвращает окно. Ctrl+Q закрывает приложение.
+settings-close-to-tray-desc = Оставляет значок в области уведомлений. Кнопка × скрывает окно, музыка продолжает играть. Щёлкните по значку, чтобы показать или скрыть окно, или щёлкните правой кнопкой, чтобы скрыть, показать окно или выйти.
 settings-close-to-tray = Сворачивать в область уведомлений
 settings-autostart = Открывать при входе в систему
 settings-autostart-desc = Запускает приложение при входе в систему. «В трее» также включает «Сворачивать в трей».
@@ -486,10 +486,9 @@ settings-autostart-minimized = Свёрнутым
 settings-autostart-tray = В трее
 settings-autostart-failed = Не удалось изменить автозапуск: { $error }
 settings-tray-click-plays = Нажатие на значок в трее для воспроизведения или паузы
-settings-tray-click-plays-desc = Нажатие на значок через мгновение запускает или ставит на паузу вместо показа окна. Двойное нажатие возвращает окно, как и нажатие, когда нечего воспроизводить.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Для значка в трее нужен GTK, но его не удалось запустить ({ $error }).
-settings-tray-no-appindicator = Для значка в трее нужна библиотека AppIndicator, которая не установлена: libayatana-appindicator3-1 в Debian и Ubuntu, libayatana-appindicator-gtk3 в Fedora (в Bazzite, Silverblue и других атомарных системах: rpm-ostree install libayatana-appindicator-gtk3, затем перезагрузите компьютер), libayatana-appindicator в Arch.
+settings-tray-click-plays-desc = Нажатие на значок через мгновение запускает или ставит на паузу вместо показа или скрытия окна. Двойное нажатие показывает или скрывает окно, как и нажатие, когда нечего воспроизводить.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = На этом рабочем столе нет области уведомлений для значка. В GNOME её добавляет расширение AppIndicator.
 settings-song-notifications-desc = Показывает название, исполнителя и обложку нового трека, если окно свёрнуто, скрыто в области уведомлений или перекрыто другими окнами.
 settings-song-notifications-unavailable = Нужна установленная версия. Windows показывает уведомления только от приложений из меню «Пуск».
 settings-song-notifications = Уведомления о треках
@@ -497,7 +496,7 @@ settings-media-controls = Элементы управления мультиме
 settings-media-controls-desc = Показывает трек в системных элементах управления мультимедиа, например в панели, которую Windows показывает для клавиш мультимедиа и громкости. Если выключить, мультимедийные клавиши клавиатуры больше не доходят до приложения.
 settings-close-to-tray-restart-desc = В Wayland скрытие и возврат окна через область уведомлений заработают после перезапуска. До этого кнопка × сворачивает окно.
 settings-title-bar = Строка заголовка
-settings-title-bar-desc = Выбирает, кто рисует строку заголовка и кнопки окна. В автоматическом режиме ytm-rs рисует свою строку, если среда её не предоставляет, как GNOME в Wayland.
+settings-title-bar-desc = Выбирает, кто рисует строку заголовка и кнопки окна. В автоматическом режиме Aeri рисует свою строку, если среда её не предоставляет, как GNOME в Wayland.
 settings-title-bar-restart-desc = Строка заголовка изменится при следующем запуске.
 settings-collapse-sidebar = Свернуть боковую панель
 settings-collapse-sidebar-desc = Оставляет на боковой панели только значки, чтобы освободить место в узких окнах. Кнопка меню вверху делает то же самое.
@@ -566,11 +565,11 @@ settings-proxy = Прокси
 settings-proxy-use-system = Использовать параметры Windows
 settings-proxy-use-system-system = Использовать параметры системы
 settings-proxy-off = Без прокси
-settings-proxy-desc = Направляет весь трафик ytm-rs через прокси, включая треки, тексты, вход и совместное прослушивание.
+settings-proxy-desc = Направляет весь трафик Aeri через прокси, включая треки, тексты, вход и совместное прослушивание.
 settings-proxy-windows-uses = В Windows настроен прокси { $proxy }.
-settings-proxy-windows-none = В Windows прокси не настроен, поэтому ytm-rs подключается напрямую.
+settings-proxy-windows-none = В Windows прокси не настроен, поэтому Aeri подключается напрямую.
 settings-proxy-environment-sets = В переменных окружения указан прокси { $proxy }.
-settings-proxy-environment-none = Переменные HTTPS_PROXY и ALL_PROXY не заданы, поэтому ytm-rs подключается напрямую.
+settings-proxy-environment-none = Переменные HTTPS_PROXY и ALL_PROXY не заданы, поэтому Aeri подключается напрямую.
 settings-windows-proxy = Прокси Windows
 settings-system-proxy = Системный прокси
 settings-proxy-address = Адрес прокси
@@ -614,6 +613,19 @@ settings-audio-cache-desc = Треки, которые вы слушаете, о
 settings-audio-cache-limit = Место для прослушанных треков
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Использовано { $used } из { $limit }
+settings-history = Сохранять историю прослушивания
+settings-history-desc = Записывает, что вы слушаете и сколько прослушали, для статистики. Данные остаются на этом компьютере и никуда не отправляются. Если выключить, новые записи не сохраняются.
+settings-history-data = История прослушивания
+settings-clear-history = Очистить историю
+settings-export-history = Экспортировать историю
+settings-history-cleared = История прослушивания очищена
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] Экспортировано { $count } прослушивание
+    [few] Экспортировано { $count } прослушивания
+    [many] Экспортировано { $count } прослушиваний
+   *[other] Экспортировано { $count } прослушивания
+    }
 
 ## Keyboard shortcuts
 
@@ -659,7 +671,7 @@ settings-updates-dev-build = Обновления доступны в устан
 settings-checking-for-updates = Проверка обновлений…
 settings-up-to-date = Установлена последняя версия ({ $version }).
 settings-update-downloading = Загрузка { $version }… { $percent }%
-settings-update-ready = Версия { $version } готова. Она установится при закрытии ytm-rs.
+settings-update-ready = Версия { $version } готова. Она установится при закрытии Aeri.
 settings-update-available = Доступна версия { $version }. { $step }
 settings-update-failed = Не удалось проверить обновления: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -680,7 +692,7 @@ settings-restart-to-update = Перезапустить для обновлен�
 settings-download = Скачать
 settings-check-now = Проверить сейчас
 settings-another-copy = Другая копия
-settings-another-copy-desc = ytm-rs также установлен через { $kind }. Команда удаления этой копии: { $cmd }
+settings-another-copy-desc = Aeri также установлен через { $kind }. Команда удаления этой копии: { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = пакет .deb
 settings-another-copy-arch = пакет Arch
@@ -695,7 +707,7 @@ settings-copy = Копировать
 settings-copy-version-tip = Дважды нажмите, чтобы скопировать версию
 settings-version-copied = Версия скопирована
 settings-log-files = Файлы журнала
-settings-log-files-desc = ytm-rs.log этого запуска и ytm-rs.prev.log предыдущего — чтобы приложить к сообщению об ошибке.
+settings-log-files-desc = aeri.log этого запуска и aeri.prev.log предыдущего — чтобы приложить к сообщению об ошибке.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou и Better Lyrics TTML
 settings-about-themes-credit = Адаптировано из магазина тем Better Lyrics. Авторы указаны на карточках тем.
 settings-background = Фон

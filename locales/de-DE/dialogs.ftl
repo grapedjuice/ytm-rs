@@ -2,6 +2,8 @@
 
 dialog-clear-cache-title = Cache leeren?
 dialog-cache-freed-size = Dadurch werden { $size } frei.
+dialog-clear-history-title = Hörverlauf löschen?
+dialog-clear-history-body = Jede auf diesem Computer vermerkte Wiedergabe wird gelöscht, für alle Konten. Das lässt sich nicht rückgängig machen.
 dialog-cache-frees-space = Dadurch wird Speicherplatz frei.
 dialog-delete-playlist-title = Playlist löschen?
 dialog-delete-playlist = Playlist löschen
@@ -10,8 +12,18 @@ dialog-delete-upload = Upload löschen
 # Before each of the listener's own audio sources is added.
 dialog-add-source-title = Diese Quelle hinzufügen?
 dialog-add-source = Quelle hinzufügen
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = Dieses Thema installieren?
+dialog-theme-link-body = Aeri lädt das Thema { $id } aus der Themen-Galerie herunter und wechselt dazu.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = Es ersetzt dein installiertes Thema { $name }, das dieselbe ID hat.
+dialog-theme-link-install = Thema installieren
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = Thema wechseln?
+dialog-theme-switch-body = Zum mitgelieferten Thema { $name } wechseln?
+dialog-theme-switch = Wechseln
 # { $name }: what the source calls itself. { $host }: the host name in its address.
-dialog-add-source-body = { $name } ({ $host }) erhält Titel und Interpret der Titel, die du abspielst, derer, die als Nächstes kommen, und derer, die du herunterlädst, wenn du „Von Quellen herunterladen“ einschaltest, und kann deine IP-Adresse sehen oder die deines Proxys, falls du einen verwendest. ytm-rs stellt keine Quellen bereit und prüft sie nicht. Füge nur solche hinzu, denen du vertraust und die du nutzen darfst.
+dialog-add-source-body = { $name } ({ $host }) erhält Titel und Interpret der Titel, die du abspielst, derer, die als Nächstes kommen, und derer, die du herunterlädst, wenn du „Von Quellen herunterladen“ einschaltest, und kann deine IP-Adresse sehen oder die deines Proxys, falls du einen verwendest. Aeri stellt keine Quellen bereit und prüft sie nicht. Füge nur solche hinzu, denen du vertraust und die du nutzen darfst.
 dialog-name = Name
 dialog-my-playlist = Meine Playlist
 dialog-search-playlists = Deine Playlists durchsuchen
@@ -89,3 +101,11 @@ dialog-export-playlist = Playlist exportieren
 dialog-export-csv = Als CSV speichern…
 dialog-export-json = Als JSON speichern…
 dialog-export-extension = Verwende für dieses Format die Dateiendung .{ $extension }.
+
+dialog-move-downloads-title = ytm-rs heißt jetzt Aeri
+dialog-move-downloads-body = Deine heruntergeladene Musik liegt im alten Ordner. In den neuen verschieben?
+dialog-move-downloads-from = Alter Ordner
+dialog-move-downloads-to = Neuer Ordner
+dialog-move-downloads = Nach Aeri verschieben
+dialog-move-downloads-keep = Alten Ordner behalten
+dialog-move-downloads-moving = Deine Musik wird verschoben…

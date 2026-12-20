@@ -40,6 +40,12 @@ link-open-album = פתיחת האלבום הזה
 link-open-playlist = פתיחת הפלייליסט הזה
 link-open-artist = פתיחת האומן הזה
 link-queue-hint = Shift+Enter מוסיף אותו לתור
+link-find-song = חיפוש השיר הזה
+link-find-album = חיפוש האלבום הזה
+link-transfer-playlist = העברת הפלייליסט הזה
+link-finding-song = מחפשים את השיר…
+link-finding-album = מחפשים את האלבום…
+link-search-instead = אין התאמה מדויקת, ולכן מוצגים תוצאות חיפוש
 
 nav-remove-recent-search = הסרה מחיפושים אחרונים
 nav-new-releases-for-you = יצירות חדשות בשבילך

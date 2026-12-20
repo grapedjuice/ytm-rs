@@ -191,7 +191,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Kecepatan dan efek
-settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali ytm-rs dimulai.
+settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali Aeri dimulai.
 settings-speed = Kecepatan
 settings-keep-pitch = Jaga nada
 settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Kalau dimatiin, nadanya ikut berubah sama kecepatan, kayak piringan hitam.
@@ -205,7 +205,7 @@ settings-reverb-hall = Aula
 settings-reverb-big-hall = Aula besar
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
 settings-sources = Sumber
-settings-sources-empty = Tambahkan sumber audio Anda sendiri, dan lagu diputar darinya jika sumber itu memilikinya. ytm-rs tidak menyediakan sumber apa pun.
+settings-sources-empty = Tambahkan sumber audio Anda sendiri, dan lagu diputar darinya jika sumber itu memilikinya. Aeri tidak menyediakan sumber apa pun.
 settings-sources-note = Ditanyakan dalam urutan ini, sebelum YouTube Music. Perubahan berlaku mulai lagu berikutnya.
 settings-sources-downloads = Unduh dari sumber
 settings-sources-downloads-desc = Lagu yang Anda unduh berasal dari sumber Anda jika sumber itu memilikinya. File asli disimpan kecuali unduhan diatur ke MP3. File lossless dapat sepuluh kali lebih besar atau lebih, termasuk lagu yang diunduh secara otomatis.
@@ -221,7 +221,7 @@ settings-source-insecure = Gunakan alamat https://. http:// biasa hanya berfungs
 settings-source-unreachable = Tidak dapat terhubung ke alamat itu. Mungkin sedang tidak aktif, atau diblokir oleh jaringan atau penyedia internet Anda.
 settings-source-not-a-source = Alamat itu tidak menjawab seperti sumber.
 settings-source-no-search = Sumber itu tidak dapat mencari lagu, jadi tidak dapat digunakan.
-settings-source-declined = Sumber ini tidak menerima permintaan dari ytm-rs.
+settings-source-declined = Sumber ini tidak menerima permintaan dari Aeri.
 settings-source-already-added = Sumber itu sudah ada di daftar Anda.
 settings-source-save-failed = Tidak dapat menyimpan sumber Anda: { $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = Eksperimental. Tampilan pil ringkas yang menamp
 settings-pill-mini-player-desc-needs-opengl = Eksperimental. Tampilan pil ringkas yang menampilkan kontrol saat kursor diarahkan. Memerlukan OpenGL, bukan Vulkan.
 settings-mini-player = Mini player
 settings-auto-mini-player = Beralih ke mini player saat tidak fokus
-settings-auto-mini-player-desc = Saat Anda beralih ke aplikasi lain, jendela menjadi mini player. Kembali ke ytm-rs mengembalikan jendela penuh; mengklik mini player mempertahankannya.
+settings-auto-mini-player-desc = Saat Anda beralih ke aplikasi lain, jendela menjadi mini player. Kembali ke Aeri mengembalikan jendela penuh; mengklik mini player mempertahankannya.
 settings-pill-mini-player = Mini player model pil
 settings-mini-autohide = Sembunyikan kontrol otomatis
 settings-mini-swipe = Geser ke sudut
@@ -420,12 +420,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Izinkan plugin Stream Deck di komputer ini untuk mengontrol pemutaran.
 settings-lastfm-connected = Lagu yang kamu putar di-scrobble ke profil { $name }.
-settings-lastfm-allow = Izinkan ytm-rs di halaman Last.fm yang kebuka di browsermu.
+settings-lastfm-allow = Izinkan Aeri di halaman Last.fm yang kebuka di browsermu.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = izin Last.fm melewati batas waktu
 settings-lastfm-desc = Scrobble lagu yang kamu putar ke profil Last.fm kamu.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm tidak tersedia di build ytm-rs ini.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm tidak tersedia di build Aeri ini.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm mengeluarkan Anda. Hubungkan lagi di Pengaturan agar scrobbling tetap berjalan.
 settings-disconnect = Putuskan
@@ -475,8 +475,8 @@ settings-window = Jendela
 settings-open-on = Halaman awal
 settings-open-on-desc = Halaman awal saat aplikasi dibuka. Tab di Koleksi butuh kamu masuk dulu, kecuali Unduhan; kalau belum masuk, aplikasi dibuka di Beranda.
 settings-home = Beranda
-settings-close-to-tray-desc-linux = Simpan ikon di tray. Mengklik × akan menyembunyikan jendela ke tray dan musik tetap diputar. Menu pada ikon dapat menampilkan kembali, menyembunyikan, atau menutup aplikasi. Mengklik lagu pada kontrol media sistem juga akan menampilkannya kembali, dan gunakan Ctrl+Q untuk keluar.
-settings-close-to-tray-desc = Simpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan kembali jendela, atau klik kanan untuk menyembunyikan, menampilkan, atau keluar.
+settings-close-to-tray-desc-linux = Menyimpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan atau menyembunyikan jendela, atau gunakan menunya untuk menampilkan, menyembunyikan, atau keluar. Di beberapa desktop seperti GNOME, klik membuka menu. Mengklik lagu pada kontrol media sistem juga menampilkan jendela kembali, dan Ctrl+Q keluar.
+settings-close-to-tray-desc = Menyimpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan atau menyembunyikan jendela, atau klik kanan untuk menyembunyikan, menampilkan, atau keluar.
 settings-close-to-tray = Tutup ke tray
 settings-autostart = Buka saat masuk
 settings-autostart-desc = Menjalankan aplikasi saat Anda masuk ke komputer. Di baki juga mengaktifkan Tutup ke baki.
@@ -486,10 +486,9 @@ settings-autostart-minimized = Diminimalkan
 settings-autostart-tray = Di baki
 settings-autostart-failed = Tidak dapat mengubah aplikasi yang berjalan bersama komputer: { $error }
 settings-tray-click-plays = Klik ikon tray untuk memutar atau menjeda
-settings-tray-click-plays-desc = Klik pada ikon akan memutar atau menjeda sesaat kemudian, alih-alih menampilkan jendela. Klik dua kali akan menampilkan jendela kembali, begitu pula klik saat tidak ada yang bisa diputar.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Ikon tray memerlukan GTK, yang tidak dapat dimulai ({ $error }).
-settings-tray-no-appindicator = Ikon tray memerlukan pustaka AppIndicator yang belum terpasang: libayatana-appindicator3-1 di Debian dan Ubuntu, libayatana-appindicator-gtk3 di Fedora (pada Bazzite, Silverblue, dan sistem atomik lainnya: rpm-ostree install libayatana-appindicator-gtk3, lalu mulai ulang komputer), libayatana-appindicator di Arch.
+settings-tray-click-plays-desc = Klik pada ikon akan memutar atau menjeda sesaat kemudian, alih-alih menampilkan atau menyembunyikan jendela. Klik dua kali menampilkan atau menyembunyikannya, begitu pula klik saat tidak ada yang bisa diputar.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = Desktop ini tidak punya tray untuk ikon. Di GNOME, ekstensi AppIndicator menambahkan satu.
 settings-song-notifications-desc = Saat lagu baru mulai diputar ketika jendela diminimalkan, berada di tray, atau tertutup jendela lain, tampilkan judul, artis, dan sampulnya melalui notifikasi.
 settings-song-notifications-unavailable = Memerlukan aplikasi yang sudah terpasang: Windows hanya menampilkan notifikasi dari aplikasi di menu Start.
 settings-song-notifications = Notifikasi lagu
@@ -497,7 +496,7 @@ settings-media-controls = Kontrol media
 settings-media-controls-desc = Menampilkan lagu di kontrol media sistem, seperti overlay yang ditampilkan Windows untuk tombol media dan volume. Jika mati, tombol media keyboard tidak lagi sampai ke aplikasi.
 settings-close-to-tray-restart-desc = Di Wayland, jendela hanya dapat disembunyikan di tray dan ditampilkan kembali setelah aplikasi dimulai ulang. Hingga saat itu, tombol × hanya akan meminimalkannya.
 settings-title-bar = Bilah judul
-settings-title-bar-desc = Menentukan dekorasi bilah judul dan tombol jendela. Opsi Otomatis akan menggunakan dekorasi bawaan ytm-rs jika lingkungan desktop tidak menyediakannya (misalnya GNOME di Wayland).
+settings-title-bar-desc = Menentukan dekorasi bilah judul dan tombol jendela. Opsi Otomatis akan menggunakan dekorasi bawaan Aeri jika lingkungan desktop tidak menyediakannya (misalnya GNOME di Wayland).
 settings-title-bar-restart-desc = Bilah judul berubah mulai dari peluncuran berikutnya.
 settings-collapse-sidebar = Ciutkan bilah samping
 settings-collapse-sidebar-desc = Hanya menampilkan ikon pada bilah samping, cocok untuk layar sempit. Tombol menu di bagian atas juga dapat digunakan.
@@ -566,11 +565,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Pakai pengaturan Windows
 settings-proxy-use-system-system = Pakai pengaturan sistem
 settings-proxy-off = Tanpa proxy
-settings-proxy-desc = Kirim semua yang diambil ytm-rs lewat proxy: lagu, lirik, proses masuk, dan Mendengarkan bersama.
+settings-proxy-desc = Kirim semua yang diambil Aeri lewat proxy: lagu, lirik, proses masuk, dan Mendengarkan bersama.
 settings-proxy-windows-uses = Windows dikonfigurasi untuk menggunakan { $proxy }.
-settings-proxy-windows-none = Windows tidak dikonfigurasi menggunakan proxy, sehingga ytm-rs terhubung langsung.
+settings-proxy-windows-none = Windows tidak dikonfigurasi menggunakan proxy, sehingga Aeri terhubung langsung.
 settings-proxy-environment-sets = Environment mengatur { $proxy }.
-settings-proxy-environment-none = HTTPS_PROXY atau ALL_PROXY tidak disetel, sehingga ytm-rs terhubung langsung.
+settings-proxy-environment-none = HTTPS_PROXY atau ALL_PROXY tidak disetel, sehingga Aeri terhubung langsung.
 settings-windows-proxy = Proxy Windows
 settings-system-proxy = Proxy sistem
 settings-proxy-address = Alamat proxy
@@ -614,6 +613,16 @@ settings-audio-cache-desc = Lagu yang Anda putar disimpan di cache, jadi memutar
 settings-audio-cache-limit = Ruang untuk lagu yang diputar
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } dari { $limit } terpakai
+settings-history = Simpan riwayat dengar
+settings-history-desc = Mencatat apa yang Anda putar dan seberapa banyak yang didengar, untuk statistik. Catatan tetap di komputer ini dan tidak dikirim ke mana pun. Jika dimatikan, tidak ada catatan baru.
+settings-history-data = Riwayat dengar
+settings-clear-history = Hapus riwayat
+settings-export-history = Ekspor riwayat
+settings-history-cleared = Riwayat dengar dihapus
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+   *[other] { $count } pemutaran diekspor
+    }
 
 ## Keyboard shortcuts
 
@@ -659,7 +668,7 @@ settings-updates-dev-build = Pembaruan hanya berfungsi pada aplikasi yang terpas
 settings-checking-for-updates = Lagi ngecek pembaruan…
 settings-up-to-date = Anda sudah menggunakan versi terbaru ({ $version }).
 settings-update-downloading = Mengunduh { $version }… { $percent }%
-settings-update-ready = Versi { $version } sudah siap. Akan dipasang saat Anda menutup ytm-rs.
+settings-update-ready = Versi { $version } sudah siap. Akan dipasang saat Anda menutup Aeri.
 settings-update-available = Versi { $version } telah dirilis. { $step }
 settings-update-failed = Gagal memeriksa pembaruan: { $error }
 settings-update-rate-limited = GitHub sedang membatasi pemeriksaan pembaruan dari jaringan Anda. Coba lagi dalam { $minutes } menit.
@@ -675,7 +684,7 @@ settings-restart-to-update = Mulai ulang untuk memperbarui
 settings-download = Unduh
 settings-check-now = Periksa sekarang
 settings-another-copy = Salinan lain
-settings-another-copy-desc = ytm-rs juga terpasang melalui { $kind }. Untuk menghapus salinan tersebut, jalankan { $cmd }
+settings-another-copy-desc = Aeri juga terpasang melalui { $kind }. Untuk menghapus salinan tersebut, jalankan { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = paket .deb
 settings-another-copy-arch = paket Arch
@@ -690,7 +699,7 @@ settings-copy = Salin
 settings-copy-version-tip = Klik ganda untuk menyalin versi
 settings-version-copied = Versi disalin
 settings-log-files = Berkas log
-settings-log-files-desc = ytm-rs.log sesi ini dan ytm-rs.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
+settings-log-files-desc = aeri.log sesi ini dan aeri.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
 settings-about-themes-credit = Diadaptasi dari toko tema Better Lyrics; tiap kartu mencantumkan pembuatnya
 settings-background = Latar belakang

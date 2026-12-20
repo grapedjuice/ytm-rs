@@ -40,6 +40,12 @@ link-open-album = فتح هذا الألبوم
 link-open-playlist = فتح قائمة التشغيل هذه
 link-open-artist = فتح هذا الفنان
 link-queue-hint = Shift+Enter يضيفه إلى قائمة الانتظار
+link-find-song = العثور على هذه الأغنية
+link-find-album = العثور على هذا الألبوم
+link-transfer-playlist = نقل قائمة التشغيل هذه
+link-finding-song = جارٍ البحث عن الأغنية…
+link-finding-album = جارٍ البحث عن الألبوم…
+link-search-instead = لا توجد مطابقة تامة، لذلك تظهر نتائج البحث
 
 nav-remove-recent-search = إزالة من عمليات البحث الأخيرة
 nav-new-releases-for-you = إصدارات جديدة لك

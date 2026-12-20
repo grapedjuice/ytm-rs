@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::App;
+use super::{App, Dialog};
 use crate::preset::{self, InstallError};
 use crate::themes_site::{self, Card, FetchError};
 
@@ -44,12 +44,33 @@ pub(super) struct Themes {
     top_failed: bool,
     /// Each installed theme's picture on the site, read once from beside its file.
     images: HashMap<String, Option<String>>,
+    /// The theme of a link still to be asked about, once nothing else is open.
+    link: Option<String>,
+}
+
+impl Themes {
+    /// A link to the theme `slug` came, with `showing` open: the newest is the one asked
+    /// about, after the one on screen. That one again changes nothing.
+    fn ask_link(&mut self, slug: String, showing: Option<&Dialog>) {
+        if !matches!(showing, Some(Dialog::ConfirmTheme(shown)) if *shown == slug) {
+            self.link = Some(slug);
+        }
+    }
+
+    pub(super) fn link_waits(&self) -> bool {
+        self.link.is_some()
+    }
+
+    /// The waiting link's question, unless something else is `open`.
+    pub(super) fn next_question(&mut self, open: bool) -> Option<Dialog> {
+        if open { None } else { self.link.take().map(Dialog::ConfirmTheme) }
+    }
 }
 
 impl Default for Themes {
     fn default() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
-        Self { tx, rx, installing: HashSet::new(), top: Vec::new(), top_asked: None, top_loading: false, top_failed: false, images: HashMap::new() }
+        Self { tx, rx, installing: HashSet::new(), top: Vec::new(), top_asked: None, top_loading: false, top_failed: false, images: HashMap::new(), link: None }
     }
 }
 
@@ -108,6 +129,27 @@ fn id_in(json: &str) -> Option<String> {
     serde_json::from_str::<Named>(json).ok().map(|n| n.id)
 }
 
+/// What a theme link asks before anything is downloaded or changed: its title, its text
+/// and its button. `builtin` names the app's own theme of that id, `installed` the
+/// installed one the download would replace.
+fn link_question(slug: &str, builtin: Option<&str>, installed: Option<&str>) -> (&'static str, String, &'static str) {
+    if let Some(name) = builtin {
+        return (crate::tr!("dialog-theme-switch-title"), crate::tr!("dialog-theme-switch-body", name = name), crate::tr!("dialog-theme-switch"));
+    }
+    let mut body = crate::tr!("dialog-theme-link-body", id = slug);
+    if let Some(name) = installed {
+        body.push_str("\n\n");
+        body.push_str(&crate::tr!("dialog-theme-link-replace", name = name));
+    }
+    (crate::tr!("dialog-theme-link-title"), body, crate::tr!("dialog-theme-link-install"))
+}
+
+/// The question for a link to the theme `slug`, by the themes here now.
+pub(super) fn theme_link_question(slug: &str) -> (&'static str, String, &'static str) {
+    let name = || preset::get(slug).name.as_str();
+    link_question(slug, preset::is_builtin(slug).then(name), preset::is_installed(slug).then(name))
+}
+
 /// Where an installed theme's picture is noted: not `.json`, which is a theme's own file.
 fn image_note(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.meta"))
@@ -154,6 +196,7 @@ impl App {
 
     /// Changes the theme, as a click on its card in Settings does.
     pub(super) fn set_theme(&mut self, id: &str) {
+        let id = preset::current_id(id);
         if self.theme_id == id {
             return;
         }
@@ -200,6 +243,17 @@ impl App {
             let _ = tx.send(Event::Downloaded { slug, file, show });
             backend.wake();
         });
+    }
+
+    /// A theme by a link, from outside the app or pasted in search: asked about first, as it
+    /// downloads a theme and changes to it. Whatever is open stays, and the question waits
+    /// for it to close (`draw_dialog`). With nowhere to download from, that's said and
+    /// nothing is asked.
+    pub(super) fn ask_theme_link(&mut self, slug: String) {
+        if !preset::is_builtin(&slug) && themes_site::base().is_none() {
+            return self.install_theme(slug, true);
+        }
+        self.themes.ask_link(slug, self.dialog.as_ref());
     }
 
     /// Removes an installed theme; the app's own takes its place if it was in use.
@@ -363,6 +417,67 @@ mod tests {
         let said: HashSet<&str> = all.iter().map(|f| f.say()).collect();
         assert_eq!(said.len(), all.len());
         assert!(said.iter().all(|s| !s.is_empty()));
+    }
+
+    #[test]
+    fn a_theme_link_says_what_it_will_do() {
+        let (title, body, button) = link_question("midnight-drive", None, None);
+        assert!(body.contains("midnight-drive"), "{body}");
+        assert!(!title.is_empty() && !button.is_empty());
+        // One installed by that id: said that it goes, and which one.
+        let (_, replacing, _) = link_question("midnight-drive", None, Some("Midnight Drive"));
+        assert!(replacing.starts_with(&body) && replacing.contains("Midnight Drive"), "{replacing}");
+        assert!(!body.contains("Midnight Drive"));
+        // The app's own: only picked, nothing downloaded.
+        let (switch_title, switch, switch_button) = link_question("classic", Some("Classic"), None);
+        assert!(switch.contains("Classic"), "{switch}");
+        assert_ne!((switch_title, switch_button), (title, button));
+    }
+
+    fn asked_about(dialog: Option<Dialog>) -> Option<String> {
+        match dialog? {
+            Dialog::ConfirmTheme(slug) => Some(slug),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_theme_link_waits_for_what_is_open() {
+        let mut themes = Themes::default();
+        assert!(!themes.link_waits() && themes.next_question(false).is_none());
+        // Nothing open: asked at once, and once.
+        themes.ask_link("midnight-drive".into(), None);
+        assert_eq!(asked_about(themes.next_question(false)).as_deref(), Some("midnight-drive"));
+        assert!(!themes.link_waits() && themes.next_question(false).is_none());
+        // Over a dialog: not until it's closed.
+        let editing = Dialog::NewPlaylist { title: "Half typed".into(), tracks: Vec::new() };
+        themes.ask_link("midnight-drive".into(), Some(&editing));
+        assert!(themes.next_question(true).is_none() && themes.link_waits());
+        assert_eq!(asked_about(themes.next_question(false)).as_deref(), Some("midnight-drive"));
+    }
+
+    #[test]
+    fn the_newest_waiting_theme_link_is_asked_about() {
+        let mut themes = Themes::default();
+        let open = Dialog::Description { title: "t".into(), text: "x".into() };
+        themes.ask_link("first".into(), Some(&open));
+        themes.ask_link("second".into(), Some(&open));
+        assert_eq!(asked_about(themes.next_question(false)).as_deref(), Some("second"));
+        assert!(!themes.link_waits());
+    }
+
+    #[test]
+    fn a_theme_link_waits_for_the_theme_question_showing() {
+        let mut themes = Themes::default();
+        let showing = Dialog::ConfirmTheme("first".into());
+        // The one showing again: nothing more to ask.
+        themes.ask_link("first".into(), Some(&showing));
+        assert!(!themes.link_waits());
+        // Another: after it, and the one showing again doesn't take its place.
+        themes.ask_link("second".into(), Some(&showing));
+        themes.ask_link("first".into(), Some(&showing));
+        assert!(themes.next_question(true).is_none());
+        assert_eq!(asked_about(themes.next_question(false)).as_deref(), Some("second"));
     }
 
     #[test]

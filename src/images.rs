@@ -34,6 +34,32 @@ fn is_http(uri: &str) -> bool {
     uri.starts_with("https://") || uri.starts_with("http://")
 }
 
+/// The most a picture may be: far over any cover or theme picture, and short of what an
+/// answer that never ends would take of memory.
+const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The picture at `uri` and its type, read no further than `max` bytes.
+async fn fetch(http: &reqwest::Client, uri: &str, max: usize) -> Result<(Vec<u8>, Option<String>), String> {
+    let mut resp = http.get(uri).send().await.map_err(|e| e.to_string())?;
+    // Not 2xx, a redirect included where the client doesn't follow them.
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let mime = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(str::to_owned);
+    let too_large = || format!("larger than {max} bytes");
+    if resp.content_length().is_some_and(|len| len > max as u64) {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((body, mime))
+}
+
 /// A downloaded song's cover, read from its file: this and the song's id.
 pub const FILE_COVER: &str = "song-cover://";
 
@@ -154,13 +180,9 @@ impl BytesLoader for HttpImages {
             }
             let res = async {
                 let _turn = turns.acquire().await;
-                let resp = http.get(&uri).send().await?.error_for_status()?;
-                let mime = resp
-                    .headers()
-                    .get(reqwest::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned);
-                Ok::<_, reqwest::Error>((resp.bytes().await?, mime))
+                // A theme's picture as the site's other files are asked for: never followed elsewhere.
+                let http = if crate::themes_site::owns(&uri) { crate::themes_site::client(Duration::from_secs(20)).map_err(|e| e.to_string())? } else { http };
+                fetch(&http, &uri, MAX_IMAGE_BYTES).await
             }
             .await;
             let entry = match res {
@@ -168,9 +190,9 @@ impl BytesLoader for HttpImages {
                     if bytes.len() <= DISK_MAX_FILE {
                         let _ = std::fs::write(&file, &bytes);
                     }
-                    Entry::Ready(Arc::from(&bytes[..]), mime)
+                    Entry::Ready(Arc::from(bytes), mime)
                 }
-                Err(e) => Entry::Failed(e.to_string(), Instant::now()),
+                Err(e) => Entry::Failed(e, Instant::now()),
             };
             store(&cache, &uri, entry);
             backend.wake();
@@ -550,5 +572,67 @@ mod downscale_tests {
         assert_eq!(state.cache.len(), 1);
         assert!(state.cache.keys().all(|key| key.uri == "song-cover://two"));
         assert_eq!(state.total_bytes, 4);
+    }
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A server on this machine that answers each path as `answer` says, and notes the paths asked for.
+    async fn serve(answer: fn(&str) -> Vec<u8>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (base, asked) = (format!("http://{}", listener.local_addr().unwrap()), Arc::new(Mutex::new(Vec::new())));
+        let noted = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && conn.read(&mut byte).await.is_ok_and(|n| n == 1) {
+                    head.push(byte[0]);
+                }
+                let path = String::from_utf8_lossy(&head).split(' ').nth(1).unwrap_or_default().to_owned();
+                noted.lock().unwrap().push(path.clone());
+                let _ = conn.write_all(&answer(&path)).await;
+                let _ = conn.shutdown().await;
+            }
+        });
+        (base, asked)
+    }
+
+    fn answer(path: &str) -> Vec<u8> {
+        let body = |len: usize| vec![b'x'; len];
+        let mut out = match path {
+            "/small" => b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 100\r\n\r\n".to_vec(),
+            // No length given: only reading it tells.
+            "/endless" => b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec(),
+            "/says-large" => b"HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n".to_vec(),
+            "/moved" => return b"HTTP/1.1 302 Found\r\nLocation: /small\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            _ => return b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        };
+        out.extend(body(if path == "/small" { 100 } else { 5000 }));
+        out
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_read_no_further_than_its_cap() {
+        let (base, _) = serve(answer).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (bytes, mime) = super::fetch(&http, &format!("{base}/small"), 1000).await.unwrap();
+        assert_eq!((bytes.len(), mime.as_deref()), (100, Some("image/png")));
+        for path in ["/endless", "/says-large"] {
+            assert!(super::fetch(&http, &format!("{base}{path}"), 1000).await.is_err(), "{path}");
+        }
+        assert!(super::fetch(&http, &format!("{base}/none"), 1000).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_not_followed_is_no_picture() {
+        let (base, asked) = serve(answer).await;
+        let http = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        assert!(super::fetch(&http, &format!("{base}/moved"), 1000).await.is_err());
+        assert_eq!(*asked.lock().unwrap(), ["/moved"]);
     }
 }

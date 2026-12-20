@@ -732,7 +732,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         }
         x += icon_w;
     } else if let Some(g) = glyph {
-        icon_at(ui, pos2(x + 8.0, r.center().y), g, 17.0, fg);
+        icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
         x += icon_w;
     }
     if labelled {
@@ -975,12 +975,24 @@ pub fn paint_song_cover_px(ui: &Ui, rect: Rect, t: &Track, radius: f32, px: u32)
 
 /// [`paint_song_cover_px`] showing the middle of the cover, `zoom` times its size.
 fn paint_song_cover_zoomed(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) {
+    song_cover_shown(ui, rect, t, radius, zoom, px);
+}
+
+/// [`paint_song_cover_px`], saying whether the picture itself showed (not yet while it loads).
+pub fn paint_song_cover_shown(ui: &Ui, rect: Rect, t: &Track, radius: f32, px: u32) -> bool {
+    song_cover_shown(ui, rect, t, radius, 1.0, px)
+}
+
+fn song_cover_shown(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) -> bool {
     if !ui.is_rect_visible(rect) {
-        return;
+        return true;
     }
     match file_cover(ui, t, px) {
-        Some((texture, uv)) => paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE),
-        None => paint_cover_px(ui, rect, &t.thumbs, radius, zoom, px),
+        Some((texture, uv)) => {
+            paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE);
+            true
+        }
+        None => cover_px_shown(ui, rect, &t.thumbs, radius, zoom, px, false),
     }
 }
 
@@ -1121,19 +1133,21 @@ pub fn paint_when_ready(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect) {
     }
 }
 
-/// [`paint_song_cover_px`] with its own corners.
-pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRadius, px: u32) {
+/// [`paint_song_cover_px`] with its own corners, saying whether the picture showed.
+pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRadius, px: u32) -> bool {
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
     if let Some((texture, uv)) = file_cover(ui, song, px) {
         egui::Image::from_texture(texture).uv(uv).corner_radius(corners).paint_at(ui, rect);
-        return;
+        return true;
     }
-    let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
+    let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return false };
     let url = steady_url(ui.ctx(), &t.url, px);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
         egui::Image::from_texture(texture).uv(t.square_uv()).corner_radius(corners).paint_at(ui, rect);
+        return true;
     }
+    false
 }
 
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
@@ -1177,16 +1191,17 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
 /// The cover as a disc rotated by `angle` (radians): a textured triangle fan, since
 /// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]);
 /// the song's cover, or the one in its file like [`paint_song_cover`].
-pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint: Color32, px: u32) {
+/// Says whether the picture showed (not while it loads).
+pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint: Color32, px: u32) -> bool {
     ui.painter().circle_filled(center, r, theme::glass_panel(0.07));
     let px = fetch_px(px);
     let (texture, uv) = if let Some(file) = file_cover(ui, song, px) {
         file
     } else {
-        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
+        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return false };
         let url = steady_url(ui.ctx(), &t.url, px);
         // While it loads, the loader wakes the UI once it's ready.
-        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return };
+        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return false };
         (texture, t.square_uv())
     };
     let (uc, uh) = (uv.center(), uv.width() / 2.0);
@@ -1213,6 +1228,7 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint:
         }
     }
     ui.painter().add(egui::Shape::mesh(mesh));
+    true
 }
 
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
@@ -2757,8 +2773,30 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
 /// shelf, and the ⋮ when `hide` is given. Returns the arrow clicks and whether the action
 /// was clicked.
 pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
+    let (res, clicked) = shelf_header_buttons(ui, title, strap, strap_thumb, arrows, action.map(HeaderButton::new).as_slice(), hide);
+    (res, clicked.is_some())
+}
+
+/// A button in a shelf's heading.
+pub struct HeaderButton<'a> {
+    pub label: &'a str,
+    pub glyph: Option<char>,
+    pub hint: Option<&'a str>,
+    pub enabled: bool,
+}
+
+impl<'a> HeaderButton<'a> {
+    pub fn new(label: &'a str) -> Self {
+        Self { label, glyph: None, hint: None, enabled: true }
+    }
+}
+
+/// [`shelf_header`] with `buttons` left of the arrows, in order, and the ⋮ when `hide` is
+/// given. Where the title wouldn't fit on one line beside them, those with an icon show only
+/// that. Returns the arrow clicks and which button was clicked.
+pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, buttons: &[HeaderButton], hide: Option<&mut bool>) -> ((bool, bool), Option<usize>) {
     let mut res = (false, false);
-    let mut clicked = false;
+    let mut clicked = None;
     let look = &crate::preset::active().app;
     ui.add_space(26.0);
     ui.horizontal(|ui| {
@@ -2769,20 +2807,24 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
             ui.add_space(4.0);
         }
         // The buttons' room is kept free, so a long title wraps before it: 34 per icon
-        // button, plus the action pill's own width where there is one.
-        let buttons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
-        let mut room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
-        if let Some(label) = action {
-            room += pill_width(ui, label, None) + ui.spacing().item_spacing.x;
+        // button, plus the pills' own widths.
+        let icons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
+        let mut room = icons as f32 * (34.0 + ui.spacing().item_spacing.x);
+        room += buttons.iter().map(|b| pill_width(ui, b.label, b.glyph) + ui.spacing().item_spacing.x).sum::<f32>();
+        let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text());
+        let icon_only = buttons.iter().any(|b| b.glyph.is_some())
+            && egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x > ui.available_width() - room;
+        if icon_only {
+            room -= buttons.iter().filter(|b| b.glyph.is_some()).map(|b| pill_width(ui, b.label, b.glyph) - 38.0).sum::<f32>();
         }
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
+            ui.label(heading);
         });
-        if arrows.is_some() || action.is_some() || hide.is_some() {
+        if arrows.is_some() || !buttons.is_empty() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(hide) = hide {
                     // Keyed by the title, so a menu left open closes when a refreshed Home puts
@@ -2811,8 +2853,15 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
                     });
                 }
                 // Left of the arrows, so they and the menu line up with every other shelf's.
-                if let Some(label) = action {
-                    clicked = pill(ui, label, None, false).clicked();
+                for (i, b) in buttons.iter().enumerate().rev() {
+                    let labelled = b.glyph.is_none() || !icon_only;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None).0).inner;
+                    if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
+                        resp = resp.on_hover_text(hint);
+                    }
+                    if resp.clicked() {
+                        clicked = Some(i);
+                    }
                 }
             });
         }
@@ -2989,6 +3038,9 @@ fn h_scroll_with<R>(
     (inner, reached_end)
 }
 
+/// How far past a shelf's end its end card's shadow may show: about the page's left margin.
+const SHADOW_ROOM: f32 = 28.0;
+
 #[allow(clippy::too_many_arguments)]
 fn scroll_strip<R>(
     ui: &mut Ui,
@@ -3089,7 +3141,14 @@ fn scroll_strip<R>(
             stop_glide(ui.ctx());
         }
     }
+    let page_clip = ui.clip_rect();
     let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
+        // At either end, that end's card is whole: its shadow reaches past the shelf into
+        // the page's margin instead of being cut off at the shelf's edge.
+        let (clip, start) = (ui.clip_rect(), ui.max_rect().left());
+        let left = if clip.left() - start < 0.5 { clip.left() - SHADOW_ROOM } else { clip.left() };
+        let right = if start + content_width - clip.right() < 0.5 { clip.right() + SHADOW_ROOM } else { clip.right() };
+        ui.set_clip_rect(Rect::from_x_y_ranges(left..=right, clip.y_range()).intersect(page_clip));
         ui.set_min_width(content_width);
         add(ui)
     }).inner);
@@ -4008,6 +4067,55 @@ mod go_to_album_tests {
     fn without_an_album_there_is_no_go_to_album() {
         let t = Track { id: "F9apex1lPEw".into(), video: true, ..Default::default() };
         assert_eq!(go_to_album(&t, None), None);
+    }
+}
+
+#[cfg(test)]
+mod shelf_header_tests {
+    use super::{HeaderButton, shelf_header_buttons};
+    use crate::theme::icon;
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    /// `buttons` in the heading of a page `width` wide: which was clicked,
+    /// where each is, and where the cards start.
+    fn header(ctx: &egui::Context, width: f32, buttons: &[HeaderButton], events: Vec<Event>) -> (Option<usize>, Vec<Rect>, f32) {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 400.0))), events, ..Default::default() };
+        let (mut clicked, mut below) = (None, 0.0);
+        let mut out = ctx.run_ui(raw, |ui| {
+            clicked = shelf_header_buttons(ui, "From your library", None, None, Some((false, true)), buttons, None).1;
+            below = ui.cursor().top();
+        });
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let rects = buttons.iter().map(|b| {
+            let r = nodes.iter().find_map(|(_, n)| (n.label() == Some(b.label)).then(|| n.bounds()).flatten()).unwrap();
+            Rect::from_min_max(egui::pos2(r.x0 as f32, r.y0 as f32), egui::pos2(r.x1 as f32, r.y1 as f32))
+        });
+        (clicked, rects.collect(), below)
+    }
+
+    #[test]
+    fn a_shelf_s_buttons_are_told_apart_and_keep_its_height() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let buttons = [
+            HeaderButton { glyph: Some(icon::PLAY), ..HeaderButton::new("Play") },
+            HeaderButton { glyph: Some(icon::SHUFFLE), ..HeaderButton::new("Shuffle") },
+            HeaderButton::new("Show all"),
+        ];
+        let bare = header(&ctx, 900.0, &[], vec![]).2;
+        let (_, wide, below) = header(&ctx, 900.0, &buttons, vec![]);
+        assert!((below - bare).abs() <= 4.0, "{below} with buttons, {bare} without");
+        assert!(wide[0].right() < wide[1].left() && wide[1].right() < wide[2].left(), "{wide:?}");
+        for (i, r) in wide.iter().enumerate() {
+            let button = |pressed| Event::PointerButton { pos: r.center(), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            header(&ctx, 900.0, &buttons, vec![Event::PointerMoved(r.center()), button(true)]);
+            assert_eq!(header(&ctx, 900.0, &buttons, vec![button(false)]).0, Some(i));
+        }
+        // With no room for the title beside them, only those with an icon lose their label.
+        let narrow = header(&ctx, 440.0, &buttons, vec![]).1;
+        assert!(narrow[0].width() < wide[0].width() && narrow[1].width() < wide[1].width(), "{narrow:?}");
+        assert_eq!(narrow[2].width(), wide[2].width());
     }
 }
 

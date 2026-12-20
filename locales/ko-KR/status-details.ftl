@@ -77,3 +77,7 @@ status-settings-from-newer-app = 그 설정은 더 새로운 버전의 앱에서
 status-settings-file-empty = 그 설정 파일에 설정이 없습니다. 아무것도 바꾸지 않았습니다.
 status-settings-file-unreadable = 그 파일을 읽지 못했습니다. 아무것도 바꾸지 않았습니다.
 status-settings-bad-value = 그 설정 파일에 “{ $setting }”에 쓸 수 없는 값이 있습니다. 아무것도 바꾸지 않았습니다.
+
+status-downloads-moved = 이제 음악이 Aeri 폴더에 있습니다
+status-downloads-moved-but = 파일 { $count }개를 옮기지 못해 아직 이전 폴더에 있습니다
+status-downloads-not-moved = 음악을 옮기지 못했습니다. 아직 이전 폴더에 있습니다.

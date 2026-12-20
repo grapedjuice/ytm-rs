@@ -40,6 +40,12 @@ link-open-album = Bu albümü aç
 link-open-playlist = Bu çalma listesini aç
 link-open-artist = Bu sanatçıyı aç
 link-queue-hint = Shift+Enter sıraya ekler
+link-find-song = Bu şarkıyı bul
+link-find-album = Bu albümü bul
+link-transfer-playlist = Bu çalma listesini aktar
+link-finding-song = Şarkı aranıyor…
+link-finding-album = Albüm aranıyor…
+link-search-instead = Tam eşleşme yok, bu yüzden arama sonuçları gösteriliyor
 
 nav-remove-recent-search = Son aramalardan kaldır
 nav-new-releases-for-you = Sizin için yeni çıkanlar

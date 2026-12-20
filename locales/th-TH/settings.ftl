@@ -191,7 +191,7 @@ settings-0-db = 0 เดซิเบล
 ## Speed and effects
 
 settings-playback-speed = ความเร็วและเอฟเฟกต์
-settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง ในคีย์อื่น หรือพร้อมรีเวิร์บ รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม ytm-rs
+settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง ในคีย์อื่น หรือพร้อมรีเวิร์บ รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม Aeri
 settings-speed = ความเร็ว
 settings-keep-pitch = คงระดับเสียง
 settings-keep-pitch-desc = เร็วขึ้นหรือช้าลงโดยไม่สูงหรือต่ำลง เมื่อปิด ระดับเสียงจะเปลี่ยนตามความเร็ว เหมือนแผ่นเสียง
@@ -205,7 +205,7 @@ settings-reverb-hall = หอประชุม
 settings-reverb-big-hall = หอประชุมใหญ่
 settings-playback-speed-jam-note = กลับมาเป็นปกติในขณะที่คุณติดขัด ทุกคนจึงได้ยินเพลงเดียวกัน
 settings-sources = แหล่ง
-settings-sources-empty = เพิ่มแหล่งเสียงของคุณเอง แล้วเพลงจะเล่นจากแหล่งนั้นเมื่อแหล่งมีเพลง ytm-rs ไม่ได้จัดหาแหล่งใด ๆ
+settings-sources-empty = เพิ่มแหล่งเสียงของคุณเอง แล้วเพลงจะเล่นจากแหล่งนั้นเมื่อแหล่งมีเพลง Aeri ไม่ได้จัดหาแหล่งใด ๆ
 settings-sources-note = ถามตามลำดับนี้ ก่อน YouTube Music การเปลี่ยนแปลงมีผลตั้งแต่เพลงถัดไป
 settings-sources-downloads = ดาวน์โหลดจากแหล่ง
 settings-sources-downloads-desc = เพลงที่คุณดาวน์โหลดมาจากแหล่งของคุณเมื่อแหล่งมีเพลงนั้น ไฟล์ต้นฉบับจะถูกเก็บไว้ เว้นแต่ตั้งค่าดาวน์โหลดเป็น MP3 ไฟล์ lossless อาจใหญ่กว่าสิบเท่าหรือมากกว่า รวมถึงเพลงที่ดาวน์โหลดอัตโนมัติ
@@ -221,7 +221,7 @@ settings-source-insecure = ใช้ที่อยู่ https:// http:// ธ�
 settings-source-unreachable = เชื่อมต่อที่อยู่นั้นไม่ได้ อาจไม่ทำงาน หรือถูกเครือข่ายหรือผู้ให้บริการอินเทอร์เน็ตของคุณบล็อก
 settings-source-not-a-source = ที่อยู่นั้นไม่ได้ตอบแบบที่แหล่งตอบ
 settings-source-no-search = แหล่งนั้นค้นหาเพลงไม่ได้ จึงใช้ไม่ได้
-settings-source-declined = แหล่งนี้ไม่รับคำขอจาก ytm-rs
+settings-source-declined = แหล่งนี้ไม่รับคำขอจาก Aeri
 settings-source-already-added = แหล่งนั้นอยู่ในรายการของคุณแล้ว
 settings-source-save-failed = บันทึกแหล่งของคุณไม่ได้: { $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = การทดลอง ยาเม็ดเ�
 settings-pill-mini-player-desc-needs-opengl = การทดลอง ยาเม็ดเล็กๆ ที่แสดงการควบคุมเมื่อคุณชี้ไปที่มัน ต้องการ OpenGL ไม่ใช่ Vulkan
 settings-mini-player = เครื่องเล่นขนาดเล็ก
 settings-auto-mini-player = สลับเป็นเครื่องเล่นขนาดเล็กเมื่อไม่ได้โฟกัส
-settings-auto-mini-player-desc = เมื่อคุณสลับไปแอปอื่น หน้าต่างจะกลายเป็นเครื่องเล่นขนาดเล็ก การกลับมาที่ ytm-rs จะคืนหน้าต่างเต็ม การคลิกเครื่องเล่นขนาดเล็กจะคงไว้
+settings-auto-mini-player-desc = เมื่อคุณสลับไปแอปอื่น หน้าต่างจะกลายเป็นเครื่องเล่นขนาดเล็ก การกลับมาที่ Aeri จะคืนหน้าต่างเต็ม การคลิกเครื่องเล่นขนาดเล็กจะคงไว้
 settings-pill-mini-player = เครื่องเล่นพิลมินิ
 settings-mini-autohide = ซ่อนตัวควบคุมอัตโนมัติ
 settings-mini-swipe = ปัดไปมุม
@@ -420,12 +420,12 @@ settings-app-icon-warp = วาร์ป
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = ให้ปลั๊กอิน Stream Deck บนคอมพิวเตอร์เครื่องนี้ควบคุมการเล่น
 settings-lastfm-connected = กำลังเล่นสิ่งที่คุณเล่นในโปรไฟล์ของ { $name }
-settings-lastfm-allow = อนุญาต ytm-rs บนเพจ Last.fm ที่เปิดในเบราว์เซอร์ของคุณ
+settings-lastfm-allow = อนุญาต Aeri บนเพจ Last.fm ที่เปิดในเบราว์เซอร์ของคุณ
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = ไม่ได้รับอนุญาต Last.fm ภายในเวลาที่กำหนด
 settings-lastfm-desc = เลื่อนสิ่งที่คุณเล่นไปยังโปรไฟล์ Last.fm ของคุณ
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm ไม่พร้อมใช้งานในบิลด์นี้ของ ytm-rs
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm ไม่พร้อมใช้งานในบิลด์นี้ของ Aeri
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm ออกจากระบบของคุณแล้ว เชื่อมต่ออีกครั้งในการตั้งค่าเพื่อสครอบเบิลต่อ
 settings-disconnect = ตัดการเชื่อมต่อ
@@ -475,8 +475,8 @@ settings-window = หน้าต่าง
 settings-open-on = หน้าเมื่อเปิดแอป
 settings-open-on-desc = หน้าที่แอปเริ่มต้น คุณต้องลงชื่อเข้าใช้แท็บของไลบรารี ยกเว้นการดาวน์โหลด ออกจากระบบแล้ว แอปจะเปิดบนหน้าแรก
 settings-home = หน้าแรก
-settings-close-to-tray-desc-linux = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป เมนูของไอคอนจะนำกลับมา ซ่อน หรือออก การคลิกเพลงในตัวควบคุมสื่อของระบบจะเป็นการนำเพลงนั้นกลับมาด้วย และ Ctrl+Q จะหยุดทำงาน
-settings-close-to-tray-desc = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป คลิกที่ไอคอนเพื่อนำกลับมา หรือคลิกขวาเพื่อซ่อน แสดง หรือออก
+settings-close-to-tray-desc-linux = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป คลิกที่ไอคอนเพื่อแสดงหรือซ่อนหน้าต่าง หรือใช้เมนูเพื่อแสดง ซ่อน หรือออก บนเดสก์ท็อปบางตัว เช่น GNOME การคลิกจะเปิดเมนู การคลิกเพลงในตัวควบคุมสื่อของระบบจะนำหน้าต่างกลับมาด้วย และ Ctrl+Q จะออก
+settings-close-to-tray-desc = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป คลิกที่ไอคอนเพื่อแสดงหรือซ่อนหน้าต่าง หรือคลิกขวาเพื่อซ่อน แสดง หรือออก
 settings-close-to-tray = ซ่อนไปที่ถาดระบบเมื่อปิด
 settings-autostart = เปิดเมื่อลงชื่อเข้าใช้
 settings-autostart-desc = เปิดแอปเมื่อคุณลงชื่อเข้าใช้คอมพิวเตอร์ ตัวเลือกในถาดระบบจะเปิดใช้งานปิดไปยังถาดระบบด้วย
@@ -486,10 +486,9 @@ settings-autostart-minimized = ย่อเล็กสุด
 settings-autostart-tray = ในถาดระบบ
 settings-autostart-failed = ไม่สามารถเปลี่ยนการเปิดพร้อมระบบได้: { $error }
 settings-tray-click-plays = คลิกไอคอนถาดระบบเพื่อเล่นหรือหยุดชั่วคราว
-settings-tray-click-plays-desc = คลิกที่ไอคอนจะเล่นหรือหยุดชั่วคราวในอีกสักครู่ แทนการดึงหน้าต่างกลับมา ดับเบิลคลิกจะดึงหน้าต่างกลับมา เช่นเดียวกับการคลิกเมื่อไม่มีอะไรกำลังเล่น
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = ไอคอนถาดระบบต้องใช้ GTK ซึ่งไม่สามารถเริ่มต้นได้ ({ $error })
-settings-tray-no-appindicator = ไอคอนถาดระบบต้องใช้ไลบรารี AppIndicator ซึ่งยังไม่ได้ติดตั้ง: libayatana-appindicator3-1 บน Debian และ Ubuntu, libayatana-appindicator-gtk3 บน Fedora (บน Bazzite, Silverblue และระบบอะตอมมิกอื่นๆ: rpm-ostree install libayatana-appindicator-gtk3 แล้วรีสตาร์ทคอมพิวเตอร์), libayatana-appindicator บน Arch
+settings-tray-click-plays-desc = คลิกที่ไอคอนจะเล่นหรือหยุดชั่วคราวในอีกสักครู่ แทนการแสดงหรือซ่อนหน้าต่าง ดับเบิลคลิกจะแสดงหรือซ่อนหน้าต่าง เช่นเดียวกับการคลิกเมื่อไม่มีอะไรกำลังเล่น
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = เดสก์ท็อปนี้ไม่มีถาดสำหรับวางไอคอน บน GNOME ส่วนขยาย AppIndicator จะเพิ่มถาดให้
 settings-song-notifications-desc = เมื่อเพลงใหม่เริ่มเล่นในขณะที่หน้าต่างย่อเล็กสุด ในถาดหรือหลังหน้าต่างอื่นๆ ให้แสดงชื่อเพลง ศิลปิน และเพลงคัฟเวอร์ในการแจ้งเตือน
 settings-song-notifications-unavailable = ต้องการแอปที่ติดตั้ง: Windows แสดงเฉพาะการแจ้งเตือนจากแอปในเมนู Start
 settings-song-notifications = การแจ้งเตือนเพลง
@@ -497,7 +496,7 @@ settings-media-controls = ตัวควบคุมสื่อ
 settings-media-controls-desc = แสดงเพลงในตัวควบคุมสื่อของระบบ เช่น โอเวอร์เลย์ที่ Windows แสดงสำหรับปุ่มสื่อและระดับเสียง เมื่อปิด ปุ่มสื่อบนแป้นพิมพ์จะไม่ถึงแอปอีกต่อไป
 settings-close-to-tray-restart-desc = ใน Wayland หน้าต่างสามารถซ่อนอยู่ในถาดเท่านั้นและกลับมาอีกครั้งหลังจากรีสตาร์ท จนกว่าจะถึงตอนนั้น x ย่อให้เล็กสุด
 settings-title-bar = แถบหัวเรื่อง
-settings-title-bar-desc = ใครเป็นคนวาดแถบหัวเรื่องและปุ่มของหน้าต่าง อัตโนมัติใช้ ytm-rs โดยที่เดสก์ท็อปไม่ดึงเลย (GNOME บน Wayland)
+settings-title-bar-desc = ใครเป็นคนวาดแถบหัวเรื่องและปุ่มของหน้าต่าง อัตโนมัติใช้ Aeri โดยที่เดสก์ท็อปไม่ดึงเลย (GNOME บน Wayland)
 settings-title-bar-restart-desc = แถบหัวเรื่องเปลี่ยนจากจุดเริ่มต้นครั้งถัดไป
 settings-collapse-sidebar = ยุบแถบด้านข้าง
 settings-collapse-sidebar-desc = แสดงเฉพาะไอคอนในแถบด้านข้างสำหรับหน้าต่างแคบ ปุ่มเมนูที่ด้านบนก็ทำเช่นเดียวกัน
@@ -566,11 +565,11 @@ settings-proxy = หนังสือมอบฉันทะ
 settings-proxy-use-system = ใช้การตั้งค่า Windows
 settings-proxy-use-system-system = ใช้การตั้งค่าระบบ
 settings-proxy-off = ไม่มีพร็อกซี
-settings-proxy-desc = ส่งทุกสิ่งที่ ytm-rs ดึงมาผ่านพร็อกซี: เพลง เนื้อเพลง ลงชื่อเข้าใช้ และฟังด้วยกัน
+settings-proxy-desc = ส่งทุกสิ่งที่ Aeri ดึงมาผ่านพร็อกซี: เพลง เนื้อเพลง ลงชื่อเข้าใช้ และฟังด้วยกัน
 settings-proxy-windows-uses = Windows ถูกตั้งค่าให้ใช้ { $proxy }
-settings-proxy-windows-none = Windows ไม่ได้ตั้งค่าให้ใช้พรอกซี ดังนั้น ytm-rs จึงเชื่อมต่อโดยตรง
+settings-proxy-windows-none = Windows ไม่ได้ตั้งค่าให้ใช้พรอกซี ดังนั้น Aeri จึงเชื่อมต่อโดยตรง
 settings-proxy-environment-sets = สภาพแวดล้อมตั้งค่า { $proxy }
-settings-proxy-environment-none = ไม่มีการตั้งค่า HTTPS_PROXY หรือ ALL_PROXY ดังนั้น ytm-rs จึงเชื่อมต่อโดยตรง
+settings-proxy-environment-none = ไม่มีการตั้งค่า HTTPS_PROXY หรือ ALL_PROXY ดังนั้น Aeri จึงเชื่อมต่อโดยตรง
 settings-windows-proxy = พร็อกซี Windows
 settings-system-proxy = พร็อกซีของระบบ
 settings-proxy-address = ที่อยู่พร็อกซี
@@ -614,6 +613,16 @@ settings-audio-cache-desc = เพลงที่คุณเล่นถูก�
 settings-audio-cache-limit = พื้นที่สำหรับเพลงที่เล่น
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = ใช้แล้ว { $used } จาก { $limit }
+settings-history = เก็บประวัติการฟัง
+settings-history-desc = บันทึกสิ่งที่คุณเล่นและฟังไปมากน้อยเพียงใด เพื่อใช้ในสถิติการฟัง ข้อมูลอยู่บนคอมพิวเตอร์เครื่องนี้และไม่ถูกส่งไปที่ใด เมื่อปิด จะไม่บันทึกรายการใหม่
+settings-history-data = ประวัติการฟัง
+settings-clear-history = ล้างประวัติ
+settings-export-history = ส่งออกประวัติ
+settings-history-cleared = ล้างประวัติการฟังแล้ว
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+   *[other] ส่งออกการเล่น { $count } รายการแล้ว
+    }
 
 ## Keyboard shortcuts
 
@@ -659,7 +668,7 @@ settings-updates-dev-build = การอัปเดตใช้งานได
 settings-checking-for-updates = กำลังตรวจสอบการอัปเดต...
 settings-up-to-date = คุณกำลังใช้เวอร์ชันล่าสุด ({ $version })
 settings-update-downloading = กำลังดาวน์โหลด { $version }… { $percent }%
-settings-update-ready = เวอร์ชัน { $version } พร้อมใช้งานแล้ว จะติดตั้งเมื่อคุณปิด ytm-rs
+settings-update-ready = เวอร์ชัน { $version } พร้อมใช้งานแล้ว จะติดตั้งเมื่อคุณปิด Aeri
 settings-update-available = เวอร์ชัน { $version } ออกแล้ว { $step }
 settings-update-failed = ไม่สามารถตรวจสอบการอัปเดต: { $error }
 settings-update-rate-limited = GitHub กำลังจำกัดการตรวจอัปเดตจากเครือข่ายของคุณ ลองอีกครั้งใน { $minutes } นาที
@@ -675,7 +684,7 @@ settings-restart-to-update = เริ่มต้นใหม่เพื่อ
 settings-download = ดาวน์โหลด
 settings-check-now = ตรวจสอบเลย
 settings-another-copy = อีกฉบับหนึ่ง
-settings-another-copy-desc = ytm-rs ได้รับการติดตั้งจาก { $kind } ด้วย หากต้องการลบสำเนานั้น ให้รัน { $cmd }
+settings-another-copy-desc = Aeri ได้รับการติดตั้งจาก { $kind } ด้วย หากต้องการลบสำเนานั้น ให้รัน { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = แพ็กเกจ .deb
 settings-another-copy-arch = แพ็กเกจ Arch
@@ -690,7 +699,7 @@ settings-copy = คัดลอก
 settings-copy-version-tip = ดับเบิลคลิกเพื่อคัดลอกเวอร์ชัน
 settings-version-copied = คัดลอกเวอร์ชันแล้ว
 settings-log-files = ไฟล์บันทึก
-settings-log-files-desc = ytm-rs.log ของรอบนี้ และ ytm-rs.prev.log ของรอบก่อนหน้า สำหรับแนบไปกับรายงานข้อผิดพลาด
+settings-log-files-desc = aeri.log ของรอบนี้ และ aeri.prev.log ของรอบก่อนหน้า สำหรับแนบไปกับรายงานข้อผิดพลาด
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou และ Better Lyrics TTML
 settings-about-themes-credit = ดัดแปลงมาจากที่เก็บธีม Better Lyrics การ์ดแต่ละใบให้เครดิตผู้สร้าง
 settings-background = พื้นหลัง

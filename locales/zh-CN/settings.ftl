@@ -191,7 +191,7 @@ settings-0-db = 0 分贝
 ## Speed and effects
 
 settings-playback-speed = 速度与效果
-settings-playback-speed-desc = 加快、放慢、变调或加入混响播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。每次启动 ytm-rs 时恢复正常。
+settings-playback-speed-desc = 加快、放慢、变调或加入混响播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。每次启动 Aeri 时恢复正常。
 settings-speed = 速度
 settings-keep-pitch = 保持音高
 settings-keep-pitch-desc = 加快或放慢，但不会变高或变低。关闭后，音高会随速度变化，像唱片一样。
@@ -205,7 +205,7 @@ settings-reverb-hall = 大厅
 settings-reverb-big-hall = 大礼堂
 settings-playback-speed-jam-note = 当你陷入困境时恢复正常，这样每个人都会听到同一首歌。
 settings-sources = 来源
-settings-sources-empty = 添加你自己的音频来源后，来源里有的歌就会从那里播放。ytm-rs 不提供任何来源。
+settings-sources-empty = 添加你自己的音频来源后，来源里有的歌就会从那里播放。Aeri 不提供任何来源。
 settings-sources-note = 按此顺序询问，并且先于 YouTube Music。更改从下一首歌开始生效。
 settings-sources-downloads = 从来源下载
 settings-sources-downloads-desc = 你下载的歌如果来源里有，就从来源获取。除非下载设为 MP3，否则保留原始文件。无损文件可能大十倍甚至更多，自动下载的歌也一样。
@@ -221,7 +221,7 @@ settings-source-insecure = 请使用 https:// 地址。普通的 http:// 只在�
 settings-source-unreachable = 无法连接到该地址。它可能已停止，或被你的网络或互联网服务商拦截。
 settings-source-not-a-source = 该地址没有按来源的方式应答。
 settings-source-no-search = 该来源无法查找歌曲，因此不能使用。
-settings-source-declined = 此来源不接受来自 ytm-rs 的请求。
+settings-source-declined = 此来源不接受来自 Aeri 的请求。
 settings-source-already-added = 该来源已在你的列表中。
 settings-source-save-failed = 无法保存你的来源：{ $error }
 
@@ -371,7 +371,7 @@ settings-pill-mini-player-desc = 实验性的。一个小药丸，当您指向�
 settings-pill-mini-player-desc-needs-opengl = 实验性的。一个小药丸，当您指向它时就会显示其控件。需要 OpenGL，而不是 Vulkan。
 settings-mini-player = 迷你播放器
 settings-auto-mini-player = 失去焦点时切换到迷你播放器
-settings-auto-mini-player-desc = 切换到其他应用时，窗口会变成迷你播放器。回到 ytm-rs 会恢复完整窗口；点击迷你播放器则保持迷你播放器。
+settings-auto-mini-player-desc = 切换到其他应用时，窗口会变成迷你播放器。回到 Aeri 会恢复完整窗口；点击迷你播放器则保持迷你播放器。
 settings-pill-mini-player = 药丸迷你播放器
 settings-mini-autohide = 自动隐藏控件
 settings-mini-swipe = 滑动到角落
@@ -420,12 +420,12 @@ settings-app-icon-warp = 跃迁
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 让这台计算机上的 Stream Deck 插件控制播放。
 settings-lastfm-connected = 将您所玩的内容记录到 { $name } 的个人资料中。
-settings-lastfm-allow = 允许在浏览器中打开的 Last.fm 页面上使用 ytm-rs。
+settings-lastfm-allow = 允许在浏览器中打开的 Last.fm 页面上使用 Aeri。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm 未在规定时间内获得授权
 settings-lastfm-desc = 将您播放的内容记录到您的 Last.fm 个人资料中。
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = 此 ytm-rs 构建中无法使用 Last.fm。
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = 此 Aeri 构建中无法使用 Last.fm。
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm 已将您退出登录。请在设置中重新连接以继续记录听歌记录。
 settings-disconnect = 断开连接
@@ -475,8 +475,8 @@ settings-window = 窗口
 settings-open-on = 启动页面
 settings-open-on-desc = 应用程序启动的页面。图书馆自己的选项卡需要您登录（下载除外）；注销后，应用程序将在主页上打开。
 settings-home = 首页
-settings-close-to-tray-desc-linux = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。图标的菜单可以将其恢复、隐藏或退出。单击系统媒体控件中的歌曲也会将其恢复，然后按 Ctrl+Q 退出。
-settings-close-to-tray-desc = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。单击该图标可将其恢复，或右键单击该图标可隐藏、显示或退出。
+settings-close-to-tray-desc-linux = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。单击该图标可显示或隐藏窗口，或使用菜单显示、隐藏或退出。在 GNOME 等部分桌面上，单击会打开菜单。单击系统媒体控件中的歌曲也会恢复窗口，然后按 Ctrl+Q 退出。
+settings-close-to-tray-desc = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。单击该图标可显示或隐藏窗口，或右键单击以隐藏、显示或退出。
 settings-close-to-tray = 关闭时隐藏到系统托盘
 settings-autostart = 登录时打开
 settings-autostart-desc = 登录电脑时启动应用。选择“在托盘中”会同时开启“关闭到托盘”。
@@ -486,10 +486,9 @@ settings-autostart-minimized = 最小化
 settings-autostart-tray = 在托盘中
 settings-autostart-failed = 无法更改开机启动设置：{ $error }
 settings-tray-click-plays = 点击托盘图标播放或暂停
-settings-tray-click-plays-desc = 单击图标后稍候片刻即可播放或暂停，而不会还原窗口。双击可还原窗口，无播放内容时单击也可还原。
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = 托盘图标需要 GTK，但无法启动（{ $error }）。
-settings-tray-no-appindicator = 托盘图标需要未安装的 AppIndicator 库：Debian 和 Ubuntu 上为 libayatana-appindicator3-1，Fedora 上为 libayatana-appindicator-gtk3（在 Bazzite、Silverblue 等原子系统上：rpm-ostree install libayatana-appindicator-gtk3，然后重启电脑），Arch 上为 libayatana-appindicator。
+settings-tray-click-plays-desc = 单击图标后稍候片刻即可播放或暂停，而不会显示或隐藏窗口。双击可显示或隐藏窗口，无播放内容时单击也可。
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = 这个桌面没有可放置图标的托盘。在 GNOME 上，AppIndicator 扩展会添加一个。
 settings-song-notifications-desc = 当窗口最小化时在托盘中或其他窗口后面开始播放新歌曲时，会在通知中显示其标题、艺术家和封面。
 settings-song-notifications-unavailable = 需要安装的应用程序：Windows 仅在“开始”菜单中显示来自应用程序的通知。
 settings-song-notifications = 歌曲通知
@@ -497,7 +496,7 @@ settings-media-controls = 媒体控件
 settings-media-controls-desc = 在系统的媒体控件里显示歌曲，例如 Windows 在按媒体键和音量键时出现的浮层。关闭后，键盘上的媒体键不再作用到本应用。
 settings-close-to-tray-restart-desc = 在Wayland上，窗口只能隐藏在托盘中，并在重新启动后返回。直到那时×将其最小化。
 settings-title-bar = 标题栏
-settings-title-bar-desc = 谁绘制窗口的标题栏和按钮。自动使用 ytm-rs，桌面不绘制（GNOME 在 Wayland 上）。
+settings-title-bar-desc = 谁绘制窗口的标题栏和按钮。自动使用 Aeri，桌面不绘制（GNOME 在 Wayland 上）。
 settings-title-bar-restart-desc = 标题栏从下次开始时发生变化。
 settings-collapse-sidebar = 折叠侧边栏
 settings-collapse-sidebar-desc = 对于狭窄的窗口，仅在侧边栏中显示图标。顶部的菜单按钮具有相同的作用。
@@ -566,11 +565,11 @@ settings-proxy = 代理
 settings-proxy-use-system = 使用 Windows 设置
 settings-proxy-use-system-system = 使用系统设置
 settings-proxy-off = 不使用代理
-settings-proxy-desc = 发送 ytm-rs 通过代理获取的所有内容：歌曲、歌词、登录并一起收听。
+settings-proxy-desc = 发送 Aeri 通过代理获取的所有内容：歌曲、歌词、登录并一起收听。
 settings-proxy-windows-uses = Windows 设置为使用 { $proxy }。
-settings-proxy-windows-none = Windows 未设置为使用代理，因此 ytm-rs 直接连接。
+settings-proxy-windows-none = Windows 未设置为使用代理，因此 Aeri 直接连接。
 settings-proxy-environment-sets = 环境设置{ $proxy }。
-settings-proxy-environment-none = 没有设置HTTPS_PROXY或ALL_PROXY，所以ytm-rs直接连接。
+settings-proxy-environment-none = 没有设置HTTPS_PROXY或ALL_PROXY，所以Aeri直接连接。
 settings-windows-proxy = Windows代理
 settings-system-proxy = 系统代理
 settings-proxy-address = 代理地址
@@ -614,6 +613,17 @@ settings-audio-cache-desc = 你播放过的歌会留在缓存里，再播一次�
 settings-audio-cache-limit = 播放过的歌可用空间
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = 已用 { $used } / { $limit }
+settings-history = 保留收听记录
+settings-history-desc = 记下你播放的内容和听了多少，供收听统计使用。记录只留在这台电脑上，不会发送到任何地方。关闭后不再记下新内容。
+settings-history-data = 收听记录
+settings-clear-history = 清除记录
+settings-export-history = 导出记录
+settings-history-cleared = 已清除收听记录
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] 已导出 { $count } 次播放
+   *[other] 已导出 { $count } 次播放
+    }
 
 ## Keyboard shortcuts
 
@@ -659,7 +669,7 @@ settings-updates-dev-build = 更新仅适用于已安装或便携式应用程序
 settings-checking-for-updates = 正在检查更新...
 settings-up-to-date = 您使用的是最新版本 ({ $version })。
 settings-update-downloading = 正在下载{ $version }…{ $percent }%
-settings-update-ready = { $version } 版本已准备就绪。它会在您关闭 ytm-rs 时安装。
+settings-update-ready = { $version } 版本已准备就绪。它会在您关闭 Aeri 时安装。
 settings-update-available = 版本 { $version } 已发布。 { $step }
 settings-update-failed = 无法检查更新：{ $error }
 settings-update-rate-limited = GitHub 正在限制你所在网络的更新检查。请在 { $minutes } 分钟后再试。
@@ -675,7 +685,7 @@ settings-restart-to-update = 重新启动以更新
 settings-download = 下载
 settings-check-now = 立即检查
 settings-another-copy = 另一份
-settings-another-copy-desc = ytm-rs 也是从 { $kind } 安装的。要删除该副本，请运行 { $cmd }
+settings-another-copy-desc = Aeri 也是从 { $kind } 安装的。要删除该副本，请运行 { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb 包
 settings-another-copy-arch = Arch 包
@@ -690,7 +700,7 @@ settings-copy = 复制
 settings-copy-version-tip = 双击以复制版本
 settings-version-copied = 已复制版本
 settings-log-files = 日志文件
-settings-log-files-desc = 本次运行的 ytm-rs.log 和上次运行的 ytm-rs.prev.log，可用于附在错误报告中。
+settings-log-files-desc = 本次运行的 aeri.log 和上次运行的 aeri.prev.log，可用于附在错误报告中。
 settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、KuGou 和 Better Lyrics TTML
 settings-about-themes-credit = 改编自Better Lyrics主题商店；每张卡都归功于其创造者
 settings-background = 背景

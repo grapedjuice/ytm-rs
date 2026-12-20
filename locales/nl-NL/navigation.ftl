@@ -40,6 +40,12 @@ link-open-album = Dit album openen
 link-open-playlist = Deze afspeellijst openen
 link-open-artist = Deze artiest openen
 link-queue-hint = Shift+Enter voegt het toe aan de wachtrij
+link-find-song = Dit nummer zoeken
+link-find-album = Dit album zoeken
+link-transfer-playlist = Deze afspeellijst overzetten
+link-finding-song = Nummer zoeken…
+link-finding-album = Album zoeken…
+link-search-instead = Geen exacte overeenkomst, dus hier is een zoekopdracht
 
 nav-remove-recent-search = Uit recente zoekopdrachten verwijderen
 nav-new-releases-for-you = Nieuwe releases voor jou

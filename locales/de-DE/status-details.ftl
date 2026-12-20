@@ -86,3 +86,10 @@ status-settings-from-newer-app = Diese Einstellungen stammen von einer neueren V
 status-settings-file-empty = Diese Einstellungsdatei enthält keine Einstellungen. Nichts wurde geändert.
 status-settings-file-unreadable = Diese Datei konnte nicht gelesen werden. Nichts wurde geändert.
 status-settings-bad-value = Diese Einstellungsdatei hat einen Wert, den die App für „{ $setting }“ nicht verwenden kann. Nichts wurde geändert.
+
+status-downloads-moved = Deine Musik liegt jetzt im Aeri-Ordner
+status-downloads-moved-but = { $count ->
+    [one] 1 Datei konnte nicht verschoben werden und liegt weiterhin im alten Ordner
+   *[other] { $count } Dateien konnten nicht verschoben werden und liegen weiterhin im alten Ordner
+}
+status-downloads-not-moved = Deine Musik konnte nicht verschoben werden. Sie liegt weiterhin im alten Ordner.

@@ -73,3 +73,7 @@ status-settings-from-newer-app = การตั้งค่านั้นม�
 status-settings-file-empty = ไฟล์การตั้งค่านั้นไม่มีการตั้งค่า ไม่มีอะไรถูกเปลี่ยน
 status-settings-file-unreadable = อ่านไฟล์นั้นไม่ได้ ไม่มีอะไรถูกเปลี่ยน
 status-settings-bad-value = ไฟล์การตั้งค่านั้นมีค่าที่แอปใช้ไม่ได้สำหรับ “{ $setting }” ไม่มีอะไรถูกเปลี่ยน
+
+status-downloads-moved = เพลงของคุณอยู่ในโฟลเดอร์ Aeri แล้ว
+status-downloads-moved-but = ย้ายไม่ได้ { $count } ไฟล์ และยังอยู่ในโฟลเดอร์เก่า
+status-downloads-not-moved = ย้ายเพลงของคุณไม่ได้ เพลงยังอยู่ในโฟลเดอร์เก่า

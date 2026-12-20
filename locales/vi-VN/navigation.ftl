@@ -40,6 +40,12 @@ link-open-album = Mở album này
 link-open-playlist = Mở danh sách phát này
 link-open-artist = Mở nghệ sĩ này
 link-queue-hint = Shift+Enter thêm vào hàng đợi
+link-find-song = Tìm bài hát này
+link-find-album = Tìm album này
+link-transfer-playlist = Chuyển danh sách phát này
+link-finding-song = Đang tìm bài hát…
+link-finding-album = Đang tìm album…
+link-search-instead = Không có kết quả khớp chính xác, nên đây là kết quả tìm kiếm
 
 nav-remove-recent-search = Xóa khỏi các tìm kiếm gần đây
 nav-new-releases-for-you = Bản phát hành mới dành cho bạn

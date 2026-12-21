@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::jam::QueueEntry as JamEntry;
-use crate::model::{Link, Track};
+use crate::model::{Link, RadioChip, Track};
 
 /// A song at one place in the playback queue.
 #[derive(Clone, Default)]
@@ -16,6 +16,8 @@ pub struct Entry {
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
+    /// A radio put it here (`Queue::add_radio`), so another of its mixes takes it out.
+    pub radio: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -70,14 +72,14 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None }
+        Self { track, jam: jam.map(Arc::new), row: None, radio: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row }
+        Self { track, jam: None, row, radio: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -223,6 +225,9 @@ pub struct Queue {
     /// The rows picked while selecting songs out of the queue (`Picked`): kept on the songs
     /// they name as songs join, go and move around them, and gone when the order does.
     pub sel: Picked,
+    /// The chips over the last radio that joined, none before one does: another mix each
+    /// for its songs still to come (see `take_mix`).
+    pub chips: Vec<RadioChip>,
     /// Playback can start on the audio thread just before the UI skips to another song.
     pending_plays: BTreeMap<u64, String>,
     played: HashSet<String>,
@@ -256,7 +261,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), chips: Vec::new(), pending_plays: Default::default(), played: Default::default() }
     }
 
     /// The picks from row `from` on move down one: a song joining at or above them.
@@ -362,6 +367,7 @@ impl Queue {
         self.unshuffled = None;
         self.mixed.clear();
         self.sel.clear();
+        self.chips.clear();
         true
     }
 
@@ -389,6 +395,7 @@ impl Queue {
         self.mixed.clear();
         self.fill = None;
         self.sel.clear();
+        self.chips.clear();
         Some(track)
     }
 
@@ -417,6 +424,7 @@ impl Queue {
         self.unshuffled = unshuffled;
         self.mixed.clear();
         self.sel.clear();
+        self.chips.clear();
         self.drop_explicit();
     }
 
@@ -885,8 +893,25 @@ impl Queue {
         let was_at_end = self.at_end();
         let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !(self.hide_explicit && t.explicit)).collect();
         self.elsewhere.extend(added.iter().map(|t| t.id.clone()));
-        self.entries.extend(added.into_iter().map(Entry::from));
+        self.entries.extend(added.into_iter().map(|t| Entry { radio: true, ..t.into() }));
         was_at_end
+    }
+
+    /// A chip's mix is here, for `add_radio`: the radio songs still to come make way, and the
+    /// ones added by hand stay. `mix`: the chip's; `None` when it couldn't be made, and it's
+    /// the song's own radio, the first chip's.
+    pub fn take_mix(&mut self, mix: Option<&str>) {
+        for (i, c) in self.chips.iter_mut().enumerate() {
+            c.selected = mix.map_or(i == 0, |m| c.mix == m);
+        }
+        // Songs go from among the ones to come: the picks would follow them across.
+        self.sel.clear();
+        let from = self.index.map_or(0, |i| i + 1);
+        let mut i = 0;
+        self.entries.retain(|e| {
+            i += 1;
+            i <= from || !e.radio
+        });
     }
 
     /// The next page of the playlist the queue fills from (`id`, `load`) joins it; `more`:
@@ -975,7 +1000,7 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, JamEntry, Queue, QueueFill, QueueList, Repeat, Track, pauses_in};
+    use super::{Entry, JamEntry, Queue, QueueFill, QueueList, RadioChip, Repeat, Track, pauses_in};
 
     #[test]
     fn pauses_in_matches_list_and_elsewhere() {
@@ -1610,6 +1635,35 @@ mod tests {
         assert!(q.add_radio("seed", vec![track("seed"), track("a"), track("b"), track("c")]));
         assert_eq!(ids(&q), ["seed", "a", "b", "c"]);
         assert!(!q.add_radio("seed", vec![track("d")]));
+    }
+
+    #[test]
+    fn a_chips_mix_takes_the_place_of_the_radio_songs_to_come() {
+        let chip = |mix: &str, selected| RadioChip { title: mix.to_uppercase(), mix: mix.into(), selected };
+        let selected = |q: &Queue| q.chips.iter().filter(|c| c.selected).map(|c| c.mix.clone()).collect::<Vec<_>>();
+        let mut q = queue(&["seed"], 0, Repeat::Off);
+        q.add_radio("seed", vec![track("r1"), track("r2"), track("r3")]);
+        q.chips = vec![chip("all", true), chip("discover", false)];
+        q.index = Some(1);
+        q.play_next(track("mine"));
+        q.enqueue(track("last"));
+        // A radio song queued again by hand is the listener's too.
+        q.enqueue(track("r3"));
+        assert_eq!(ids(&q), ["seed", "r1", "mine", "r2", "r3", "last", "r3"]);
+
+        // Those played and the one playing stay, and so do the ones added by hand.
+        q.take_mix(Some("discover"));
+        q.add_radio("r1", vec![track("seed"), track("d1"), track("last"), track("r2")]);
+        assert_eq!(ids(&q), ["seed", "r1", "mine", "last", "r3", "d1", "r2"]);
+        assert_eq!((q.current().unwrap().id.as_str(), selected(&q)), ("r1", vec!["discover".to_owned()]));
+
+        // One that couldn't be made is the song's own radio.
+        q.take_mix(None);
+        assert_eq!((ids(&q), selected(&q)), (vec!["seed", "r1", "mine", "last", "r3"], vec!["all".to_owned()]));
+
+        // Another queue has no radio yet.
+        q.replace(vec![track("a")], 0, None);
+        assert!(q.chips.is_empty());
     }
 
     #[test]

@@ -685,7 +685,8 @@ pub enum Resp {
     /// be fetched).
     Art { key: String, art: Option<Art> },
     /// `ask`: the request's (`Req::Radio`).
-    Radio { seed: String, tracks: Vec<Track>, smart: bool, ask: u64 },
+    /// `mix`: the mix it's from, `None` when that couldn't be made and it's the song's radio.
+    Radio { seed: String, tracks: Vec<Track>, chips: Vec<crate::model::RadioChip>, mix: Option<String>, smart: bool, ask: u64 },
     /// The radio asked for as `ask` (not a smart shuffle's) failed, or its answer was
     /// dropped: sent after the error, so autoplay may ask again.
     RadioFailed { ask: u64 },
@@ -1711,24 +1712,24 @@ impl Backend {
     }
 
     /// `from`'s radio, or the list's `mix`, without `from`, which plays already.
-    async fn radio(&self, from: &str, mix: Option<&str>, me: bool) -> anyhow::Result<Vec<Track>> {
+    async fn radio(&self, from: &str, mix: Option<&str>, me: bool) -> anyhow::Result<ytm::Radio> {
         let api = &self.api;
         // Signed in, the account's own radio, as music.youtube.com plays it: it
         // follows what the account listens to, so it isn't the same list each time.
-        let mut tracks = if me {
+        let mut radio = if me {
             ytm::radio(api, from, mix, true, 50).await.unwrap_or_else(|e| {
                 log::info!("radio for {from}: signed in failed ({e:#}); asking signed out");
-                Vec::new()
+                ytm::Radio::default()
             })
         } else {
-            Vec::new()
+            ytm::Radio::default()
         };
-        tracks.retain(|t| t.id != from);
-        if tracks.is_empty() {
-            tracks = ytm::radio(api, from, mix, false, 50).await?;
-            tracks.retain(|t| t.id != from);
+        radio.tracks.retain(|t| t.id != from);
+        if radio.tracks.is_empty() {
+            radio = ytm::radio(api, from, mix, false, 50).await?;
+            radio.tracks.retain(|t| t.id != from);
         }
-        Ok(tracks)
+        Ok(radio)
     }
 
     /// The name of what's asked to play, and its songs.
@@ -1793,7 +1794,7 @@ impl Backend {
                 Req::Home(params, videos) => Resp::Home(ytm::home(api, params.as_deref(), me, videos).await?),
                 Req::HomeMore(token, videos) => Resp::HomeMore(ytm::home_more(api, &token, me, videos).await?),
                 Req::MoreQuickPicks(seed) => {
-                    let tracks = ytm::radio(api, &seed, None, me, 0).await?;
+                    let tracks = ytm::radio(api, &seed, None, me, 0).await?.tracks;
                     Resp::QuickPicksMore { seed, tracks }
                 }
                 Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
@@ -2037,19 +2038,19 @@ impl Backend {
                     let song = self.song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
                     let from = song.as_ref().map_or(&seed, |s| &s.id);
                     // A list's mix it won't make (a private playlist signed out): the song's radio.
-                    let mut tracks = match mix.as_deref() {
+                    let mut radio = match mix.as_deref() {
                         Some(mix) => self.radio(from, Some(mix), me).await.unwrap_or_else(|e| {
                             log::info!("mix {mix}: {e:#}; playing {from}'s radio");
-                            Vec::new()
+                            ytm::Radio::default()
                         }),
-                        None => Vec::new(),
+                        None => ytm::Radio::default(),
                     };
-                    let made = mix.as_ref().filter(|_| !tracks.is_empty());
-                    log::info!("radio for {from}{}: {} songs", made.map(|m| format!(" from {m}")).unwrap_or_default(), tracks.len());
-                    if tracks.is_empty() {
-                        tracks = self.radio(from, None, me).await?;
+                    let made = mix.filter(|_| !radio.tracks.is_empty());
+                    log::info!("radio for {from}{}: {} songs", made.as_ref().map(|m| format!(" from {m}")).unwrap_or_default(), radio.tracks.len());
+                    if radio.tracks.is_empty() {
+                        radio = self.radio(from, None, me).await?;
                     }
-                    Resp::Radio { seed, tracks, smart, ask }
+                    Resp::Radio { seed, tracks: radio.tracks, chips: radio.chips, mix: made, smart, ask }
                 }
                 Req::Link { link, to } => {
                     let found = match self.follow(&link, to, me).await {

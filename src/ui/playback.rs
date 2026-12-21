@@ -431,6 +431,19 @@ impl App {
         self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
     }
 
+    /// A chip over Up next: its mix takes the place of the radio songs to come once it's
+    /// here (`Queue::take_mix`), so they stay when it can't be fetched.
+    pub(super) fn pick_radio_chip(&mut self, mix: String) {
+        let Some(seed) = self.current().cloned() else { return };
+        self.ask_radio(seed, Some(mix.clone()));
+        self.radio_chip = Some((self.radio_asks, mix));
+    }
+
+    /// The mix of the chip picked last, while it's on its way.
+    pub(super) fn radio_chip_pending(&self) -> Option<&str> {
+        self.radio_chip.as_ref().filter(|(ask, _)| self.radio_pending == Some(*ask)).map(|(_, mix)| mix.as_str())
+    }
+
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
     pub(super) fn play_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();

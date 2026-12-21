@@ -3193,6 +3193,39 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
 }
 
+/// The chips over a radio's songs, in one row that scrolls sideways: each puts another mix
+/// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's.
+fn radio_chips(app: &mut App, ui: &mut Ui, pad: f32, salt: &str) {
+    if app.queue.chips.is_empty() || app.jam.guest() {
+        return;
+    }
+    ui.add_space(6.0);
+    let pending = app.radio_chip_pending();
+    let mut picked = None;
+    ui.scope(|ui| {
+        // A plain mouse wheel scrolls it too.
+        ui.style_mut().always_scroll_the_only_direction = true;
+        egui::ScrollArea::horizontal()
+            .id_salt(("radio-chips", salt))
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    for c in &app.queue.chips {
+                        let on = pending.map_or(c.selected, |mix| c.mix == mix);
+                        if widgets::chip(ui, &c.title, on).clicked() && !on {
+                            picked = Some(c.mix.clone());
+                        }
+                    }
+                });
+            });
+    });
+    if let Some(mix) = picked {
+        app.actions.push(Action::RadioChip(mix));
+    }
+}
+
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
@@ -3214,6 +3247,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     if app.jam.is_host() {
         super::jam::order_row(app, ui, q.side_pad);
     }
+    radio_chips(app, ui, q.side_pad, salt);
     ui.add_space(6.0);
     // A new current song (or a new queue) brings it back to the top of the list.
     let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);

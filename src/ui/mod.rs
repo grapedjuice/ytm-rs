@@ -287,6 +287,8 @@ pub enum Action {
     QueueNext(usize),
     /// Everything in the queue but the song playing goes.
     QueueClear,
+    /// A chip over Up next: its mix, for the radio songs still to come.
+    RadioChip(String),
     /// Take back what the toast up now says was done.
     Undo,
     /// A song to come dragged to the gap between songs (see `Queue::move_track`), if the
@@ -888,6 +890,8 @@ pub struct App {
     /// The last radio asked for by Autoplay at the queue's end (`top_up`), rather than by
     /// Start radio: unchecking Autoplay before it comes drops it (#648).
     radio_top_up: Option<u64>,
+    /// The radio asked for by a chip over Up next, and the chip's mix (`pick_radio_chip`).
+    radio_chip: Option<(u64, String)>,
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
@@ -1655,6 +1659,7 @@ impl App {
             radio_pending: None,
             radio_asks: 0,
             radio_top_up: None,
+            radio_chip: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
             smart_seed: None,

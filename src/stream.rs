@@ -199,6 +199,8 @@ pub struct Shared {
     unreached: std::sync::atomic::AtomicBool,
     /// Not to be played from again (`retire`).
     retired: std::sync::atomic::AtomicBool,
+    /// A visionOS file (`mark_visionos_file`): what YouTube may refuse past its start.
+    visionos_file: std::sync::atomic::AtomicBool,
     /// Which of the user's sources its file is from (`set_from`).
     from: std::sync::OnceLock<u64>,
     /// HLS, and a source's DASH: each segment's start (s). Its blocks are the segments.
@@ -292,6 +294,7 @@ impl Shared {
             seen: std::sync::OnceLock::new(),
             unreached: std::sync::atomic::AtomicBool::new(false),
             retired: std::sync::atomic::AtomicBool::new(false),
+            visionos_file: std::sync::atomic::AtomicBool::new(false),
             from: std::sync::OnceLock::new(),
             segments,
             fragments,
@@ -340,6 +343,15 @@ impl Shared {
 
     pub fn retired(&self) -> bool {
         self.retired.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// It's the visionOS player's file, not its HLS or another source's stream.
+    pub fn mark_visionos_file(&self) {
+        self.visionos_file.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn visionos_file(&self) -> bool {
+        self.visionos_file.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Which of the user's sources the file is from (`sources::Found::mark`), so a file

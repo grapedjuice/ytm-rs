@@ -351,6 +351,10 @@ The worker (`ytm-rs-lyrics`) comes up at `https://ytm-rs-lyrics.<your-subdomain>
 Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers.dev/invalidate`
 (here `https://ytm-rs-lyrics.<your-subdomain>.workers.dev/invalidate`).
 
+The production deploy also answers at the custom domain `lyrics.aerimusic.app` (the `routes`
+entry in `wrangler.jsonc`), which is the address the app uses. A fork removes or changes that
+entry before deploying.
+
 ## Develop and test
 
 Unit tests cover the pure logic (cache key and the canonical details, video ids, clean and empty

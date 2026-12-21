@@ -1402,6 +1402,9 @@ pub struct Backend {
     /// Songs written to it this session, to trim it every so often.
     audio_cache_writes: Arc<std::sync::atomic::AtomicUsize>,
     backup_stream: Arc<std::sync::atomic::AtomicBool>,
+    /// Settings › Account › My account has YouTube Music Premium: the account counts as
+    /// Premium whatever the check says (`is_premium`).
+    music_premium: Arc<std::sync::atomic::AtomicBool>,
     /// Explicit songs are hidden: a music video's song version has to be clean.
     clean: Arc<std::sync::atomic::AtomicBool>,
     /// The visionOS player's file URLs were refused past 1 MiB this session (YouTube
@@ -1448,7 +1451,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), lookups: Default::default(), listed: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), music_premium: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), lookups: Default::default(), listed: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -4123,16 +4126,17 @@ impl Backend {
 
     /// For a song visionOS says isn't available, ask the signed-in web player: an RSS
     /// episode plays from its feed, and a song it plays comes from it with Premium, else
-    /// from yt-dlp. A video that's gone costs that one request, as it did before.
+    /// from yt-dlp (`signed_in_retry_source`). A video that's gone costs that one request,
+    /// as it did before.
     async fn signed_in_retry(&self, session: &webmusic::Session, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
         if !self.refused(video_id, Source::Feed)
             && let Some(feed) = session.feed(&self.http(), &self.jsc, video_id).await?
         {
             return Ok((Source::Feed, self.feed_stream(feed).await?));
         }
-        let source = if self.is_premium(session).await { Source::WebMusic } else { Source::YtDlp };
+        let premium = self.is_premium(session).await;
         // iOS Producer, after this, may still have it.
-        anyhow::ensure!(!self.refused(video_id, source), "{source:?} refused this song lately");
+        let source = signed_in_retry_source(premium, |s| self.refused(video_id, s)).ok_or_else(|| anyhow::anyhow!("{:?} refused this song lately", Source::YtDlp))?;
         Ok((source, self.resolve_from(source, video_id, want, cancel).await?))
     }
 
@@ -4290,29 +4294,39 @@ impl Backend {
     /// The Premium check has answered, and the account doesn't have it. Doesn't ask or
     /// wait: while a check is running, it's not known yet.
     fn known_not_premium(&self) -> bool {
-        self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok(false)))
+        !self.music_premium.load(Ordering::Relaxed) && self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok(false)))
     }
 
     /// [`Self::known_not_premium`], for the sign-in and channel of `epoch` only. A switch
     /// changes the epoch before it forgets the old account's answer.
     fn not_premium_as_of(&self, epoch: u64) -> bool {
-        self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok(false)) && self.api.epoch() == epoch)
+        !self.music_premium.load(Ordering::Relaxed) && self.premium.try_lock().is_ok_and(|p| matches!(*p, Ok(false)) && self.api.epoch() == epoch)
     }
 
-    /// Premium accounts can stream signed-in web player URLs without a PO token.
+    /// Premium accounts can stream signed-in web player URLs without a PO token. With
+    /// Settings › Account › My account has YouTube Music Premium on, the account has it
+    /// without asking; should YouTube refuse a stream after all, the song plays from the
+    /// next source in line (`note_refusal`).
     async fn is_premium(&self, session: &webmusic::Session) -> bool {
         const PREMIUM_RETRY: std::time::Duration = std::time::Duration::from_secs(300);
+        if self.music_premium.load(Ordering::Relaxed) {
+            return true;
+        }
         let mut premium = self.premium.lock().await;
         match *premium {
             Ok(p) => return p,
             Err(Some(at)) if at.elapsed() < PREMIUM_RETRY => return false,
             Err(_) => {}
         }
-        match session.is_premium(&self.http()).await {
-            Ok(p) => {
-                log::info!("account has Premium: {p}");
-                *premium = Ok(p);
-                p
+        match session.premium(&self.http()).await {
+            Ok(from) => {
+                match from {
+                    Some(webmusic::PremiumFrom::YouTube) => log::info!("account has Premium: true (YouTube Premium)"),
+                    Some(webmusic::PremiumFrom::Music) => log::info!("account has Premium: true (YouTube Music Premium)"),
+                    None => log::info!("account has Premium: false"),
+                }
+                *premium = Ok(from.is_some());
+                from.is_some()
             }
             Err(e) => {
                 log::warn!("Premium check failed: {e:#}");
@@ -4364,11 +4378,12 @@ impl Backend {
         &self.data_dir
     }
 
-    /// What a prefetch is opened for: High quality, the backup stream, and the list of
-    /// the user's sources. Changed while one is under way, it's dropped
-    /// (`set_high_quality`, `set_backup_stream`, `sources_changed`).
+    /// What a prefetch is opened for: High quality, the backup stream, Music Premium set
+    /// by hand, and the list of the user's sources. Changed while one is under way, it's
+    /// dropped (`set_high_quality`, `set_backup_stream`, `set_music_premium`,
+    /// `sources_changed`).
     fn stream_settings(&self) -> StreamSettings {
-        StreamSettings::read(&self.hq, &self.backup_stream)
+        StreamSettings::read(&self.hq, &self.backup_stream, &self.music_premium)
     }
 
     /// The next song, fetched ahead in the old quality, is fetched again in the new one.
@@ -4384,6 +4399,18 @@ impl Backend {
     pub fn set_backup_stream(&self, on: bool) {
         let mut prefetched = self.prefetched.lock().unwrap();
         if self.backup_stream.swap(on, Ordering::Relaxed) != on {
+            let next = prefetched.take();
+            drop(prefetched);
+            self.drop_next(next);
+        }
+    }
+
+    /// Settings › Account › My account has YouTube Music Premium. The next song, fetched
+    /// ahead as the account was taken to be, is fetched again. (Turned on in Settings, the
+    /// signed-in player is warmed there, `warm_signed_in`; at launch it is anyway.)
+    pub fn set_music_premium(&self, on: bool) {
+        let mut prefetched = self.prefetched.lock().unwrap();
+        if self.music_premium.swap(on, Ordering::Relaxed) != on {
             let next = prefetched.take();
             drop(prefetched);
             self.drop_next(next);
@@ -5342,6 +5369,13 @@ fn signed_in_order(premium: bool, safari: bool, blocked: bool, refused: impl Fn(
     [premium.then_some(Source::WebMusic), (safari && blocked).then_some(Source::SafariHls), Some(ytdlp)].into_iter().flatten().filter(|&s| !refused(s)).collect()
 }
 
+/// The one signed-in player `signed_in_retry` asks: Premium's web player, else yt-dlp.
+/// One that refused the song's stream lately (`refused`) is passed over, so an account
+/// taken to have Premium by mistake still gets yt-dlp. `None`: each one refused it.
+fn signed_in_retry_source(premium: bool, refused: impl Fn(Source) -> bool) -> Option<Source> {
+    [premium.then_some(Source::WebMusic), Some(Source::YtDlp)].into_iter().flatten().find(|&s| !refused(s))
+}
+
 /// Whether visionOS's file is out for a song: it refused the song's stream lately
 /// (`refused`), or, for a download (`best`), its files are refused past 1 MiB here
 /// (`hls_only`). A download takes the whole file, so it would stop there too.
@@ -5396,13 +5430,20 @@ fn drop_prefetch(prefetched: &StreamSlot) {
 struct StreamSettings {
     high_quality: bool,
     backup_stream: bool,
+    /// Settings › Account › My account has YouTube Music Premium.
+    music_premium: bool,
     /// The list of the user's sources it was found by (`sources::changes`).
     sources: u64,
 }
 
 impl StreamSettings {
-    fn read(hq: &std::sync::atomic::AtomicBool, backup_stream: &std::sync::atomic::AtomicBool) -> Self {
-        Self { high_quality: hq.load(Ordering::Relaxed), backup_stream: backup_stream.load(Ordering::Relaxed), sources: crate::sources::changes() }
+    fn read(hq: &std::sync::atomic::AtomicBool, backup_stream: &std::sync::atomic::AtomicBool, music_premium: &std::sync::atomic::AtomicBool) -> Self {
+        Self {
+            high_quality: hq.load(Ordering::Relaxed),
+            backup_stream: backup_stream.load(Ordering::Relaxed),
+            music_premium: music_premium.load(Ordering::Relaxed),
+            sources: crate::sources::changes(),
+        }
     }
 }
 
@@ -5684,30 +5725,34 @@ mod stream_settings_tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
-    /// A prefetch under way when High quality (or the backup stream) changes is for the
-    /// old setting: what it was opened for no longer matches, so it isn't installed.
+    /// A prefetch under way when High quality (the backup stream, Music Premium set by
+    /// hand) changes is for the old setting: what it was opened for no longer matches, so
+    /// it isn't installed.
     #[test]
     fn a_prefetch_from_before_a_quality_change_is_stale() {
-        let (hq, backup) = (AtomicBool::new(false), AtomicBool::new(false));
-        let opened_for = StreamSettings::read(&hq, &backup);
-        assert_eq!(StreamSettings::read(&hq, &backup), opened_for);
+        let (hq, backup, music_premium) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+        let opened_for = StreamSettings::read(&hq, &backup, &music_premium);
+        assert_eq!(StreamSettings::read(&hq, &backup, &music_premium), opened_for);
         hq.store(true, Ordering::Relaxed);
-        assert_ne!(StreamSettings::read(&hq, &backup), opened_for, "High quality turned on");
+        assert_ne!(StreamSettings::read(&hq, &backup, &music_premium), opened_for, "High quality turned on");
         hq.store(false, Ordering::Relaxed);
         backup.store(true, Ordering::Relaxed);
-        assert_ne!(StreamSettings::read(&hq, &backup), opened_for, "the backup stream turned on");
+        assert_ne!(StreamSettings::read(&hq, &backup, &music_premium), opened_for, "the backup stream turned on");
+        backup.store(false, Ordering::Relaxed);
+        music_premium.store(true, Ordering::Relaxed);
+        assert_ne!(StreamSettings::read(&hq, &backup, &music_premium), opened_for, "Music Premium set by hand");
     }
 
     /// Nor one opened while the user's list of sources changed: it was found by the old
     /// list, and would put a removed source's file back where `sources_changed` cleared it.
     #[test]
     fn a_prefetch_from_before_the_sources_changed_is_stale() {
-        let (hq, backup) = (AtomicBool::new(false), AtomicBool::new(false));
-        let opened_for = StreamSettings::read(&hq, &backup);
+        let (hq, backup, music_premium) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+        let opened_for = StreamSettings::read(&hq, &backup, &music_premium);
         // (A folder with nothing saved: the list in use becomes an empty one.)
         let dir = std::env::temp_dir().join(format!("ytm-rs-stream-settings-{}", std::process::id()));
         crate::sources::load(&dir);
-        assert_ne!(StreamSettings::read(&hq, &backup), opened_for, "the list was put to use again");
+        assert_ne!(StreamSettings::read(&hq, &backup, &music_premium), opened_for, "the list was put to use again");
     }
 }
 
@@ -6214,6 +6259,18 @@ mod resolve_tests {
         assert_eq!(signed_in_order(false, true, true, |s| s == SafariHls), [YtDlpAfterBotCheck]);
         // Each one refused: none is left, and the song fails rather than loops.
         assert!(signed_in_order(true, true, true, |_| true).is_empty());
+    }
+
+    #[test]
+    fn a_signed_in_retry_falls_back_to_ytdlp() {
+        use Source::*;
+        let none = |_: Source| false;
+        assert_eq!(signed_in_retry_source(false, none), Some(YtDlp));
+        assert_eq!(signed_in_retry_source(true, none), Some(WebMusic));
+        // Taken to have Premium, and the web player refused it: yt-dlp, not nothing.
+        assert_eq!(signed_in_retry_source(true, |s| s == WebMusic), Some(YtDlp));
+        assert_eq!(signed_in_retry_source(false, |s| s == YtDlp), None);
+        assert_eq!(signed_in_retry_source(true, |_| true), None);
     }
 
     #[test]
@@ -7003,21 +7060,21 @@ mod own_source_tests {
     fn a_prefetch_is_moot_once_the_account_or_settings_change() {
         use std::sync::atomic::{AtomicBool, AtomicU64};
         let api = ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-prefetch-asked-as-test"));
-        let (generation, hq, backup) = (AtomicU64::new(1), AtomicBool::new(true), AtomicBool::new(false));
-        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup));
-        assert_eq!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup)), asked);
+        let (generation, hq, backup, music_premium) = (AtomicU64::new(1), AtomicBool::new(true), AtomicBool::new(false), AtomicBool::new(false));
+        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium));
+        assert_eq!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium)), asked);
 
         api.sign_out();
-        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup)), asked, "another account's prefetch was kept");
-        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup));
+        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium)), asked, "another account's prefetch was kept");
+        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium));
         hq.store(false, Ordering::Relaxed);
-        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup)), asked, "a prefetch in the old quality was kept");
-        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup));
+        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium)), asked, "a prefetch in the old quality was kept");
+        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium));
         backup.store(true, Ordering::Relaxed);
-        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup)), asked, "a prefetch for the old stream was kept");
-        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup));
+        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium)), asked, "a prefetch for the old stream was kept");
+        let asked = AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium));
         generation.store(2, Ordering::Relaxed);
-        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup)), asked, "a prefetch from before a skip was kept");
+        assert_ne!(AskedAs::read(&generation, &api, StreamSettings::read(&hq, &backup, &music_premium)), asked, "a prefetch from before a skip was kept");
 
         let head = Shared::new(1 << 20, 0, None, true, true);
         let prefetched: StreamSlot = Arc::new(std::sync::Mutex::new(Some(("v".to_owned(), head.clone()))));

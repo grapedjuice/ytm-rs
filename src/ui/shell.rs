@@ -2800,6 +2800,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if right_btn(ui, if app.np_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, crate::tr!("ui-now-playing"), app.np_open).clicked() {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
+    // Copy link: the song playing, as the bar's song menu shares it; gone once the bar folds twice.
+    if fold < 2 && let Some(t) = app.playing_track() {
+        let target = Target::Song(t.clone());
+        if super::actions::shareable(&target) && right_btn(ui, icon::LINK, crate::tr!("ui-copy-link"), false).clicked() {
+            app.actions.push(Action::Share(target));
+        }
+    }
     if fold < 2 && right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
         app.actions.push(Action::Mini(true));
     }
@@ -2965,9 +2972,9 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
 
 /// The player bar's right-hand buttons, with `fold` of the bar's buttons folded away (see
 /// `song_left_fold`): now playing, the mini player, the queue, lyrics and where it plays,
-/// 40 apart. Volume and speed aside.
+/// and the song's copy link while the mini player's there, 40 apart. Volume and speed aside.
 fn bar_right_buttons(fold: usize) -> f32 {
-    (5 - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
+    (5 + usize::from(fold < 2) - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
 }
 
 /// One of the player bar's transport buttons, `dx` off its middle `center` with its icon
@@ -3030,9 +3037,9 @@ fn left_transport(row: egui::Rangef, song_x: Option<f32>, right: f32, time_w: f3
 /// without a song), and `speed` wide for the speed button: how many of the buttons that have
 /// another way in fold away. A window narrower than the least it asks for, as a tiling window
 /// manager makes it (#685), gives them up in turn, until the transport fits in the bar and the
-/// title has some room before it: where it plays (in Settings), the mini player and lyrics (in
-/// the command palette), shuffle and repeat (both), the song's heart and menu (a right click
-/// on the song has them), the queue (Q).
+/// title has some room before it: where it plays (in Settings), the song's copy link (in its
+/// menu), the mini player and lyrics (in the command palette), shuffle and repeat (both), the
+/// song's heart and menu (a right click on the song has them), the queue (Q).
 fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32, disliked: bool, look: [f32; 2]) -> usize {
     (0..6)
         .find(|&fold| {
@@ -3650,7 +3657,7 @@ mod tests {
                     assert!(width < least || x + title + tail + 14.0 <= mid - half, "{width} {disliked}: fold {fold}");
                 }
                 // As wide as the window's least, or wider, nothing folds and it's in the middle.
-                if width >= 760 && !disliked {
+                if width >= 840 && !disliked {
                     assert_eq!(fold, 0, "{width} {song:?}");
                     assert_eq!(mid, row.center(), "{width} {song:?}");
                 }

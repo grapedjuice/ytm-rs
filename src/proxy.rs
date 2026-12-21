@@ -236,10 +236,19 @@ impl std::fmt::Display for BotCheck {
 
 impl std::error::Error for BotCheck {}
 
-/// Whether `u` is Google's bot check (see [`BotCheck`]).
+/// Whether `u` is Google's bot check (see [`BotCheck`]), on google.com or a country's
+/// own Google (google.de, google.co.jp, www.google.com.hk), which some connections get.
 fn is_bot_check(u: &url::Url) -> bool {
-    let host = u.host_str().unwrap_or_default();
-    (host == "google.com" || host.ends_with(".google.com")) && (u.path() == "/sorry" || u.path().starts_with("/sorry/"))
+    let labels: Vec<&str> = u.host_str().unwrap_or_default().split('.').collect();
+    let country = |l: &str| l.len() == 2 && l.bytes().all(|b| b.is_ascii_lowercase());
+    let google = |suffix: usize| labels.len() > suffix && labels[labels.len() - 1 - suffix] == "google";
+    let on_google = match labels.as_slice() {
+        [.., "com"] => google(1),
+        [.., "com" | "co", cc] if country(cc) && google(2) => true,
+        [.., cc] => country(cc) && google(1),
+        [] => false,
+    };
+    on_google && (u.path() == "/sorry" || u.path().starts_with("/sorry/"))
 }
 
 /// Whether a request failed at Google's bot check: `e` or what it came from is [`BotCheck`].
@@ -646,7 +655,8 @@ pub async fn test(s: &Setting) -> anyhow::Result<Duration> {
     }
     let took = t0.elapsed();
     // Reaching YouTube isn't enough: where the proxy comes out, YouTube Music must be offered.
-    if !crate::ytmapi::offered(&http).await? {
+    // Only its "not available" page says it isn't; an answer that says nothing sure passes (#1224).
+    if crate::ytmapi::offered(&http).await? == Some(false) {
         let tor = s.resolve().is_some_and(|p| p.scheme().starts_with("socks") && p.username().is_empty());
         anyhow::ensure!(tor, "it connects, but YouTube Music isn't available where this proxy comes out. Try a server in another country.");
         log::info!("proxy test: this exit isn't offered YouTube Music; the app switches exits by itself");
@@ -706,7 +716,19 @@ mod tests {
         assert!(check("https://www.google.com/sorry/index?continue=https://music.youtube.com/&q=x"));
         assert!(check("https://google.com/sorry"));
         assert!(check("https://ipv4.google.com/sorry/index"));
+        // A country's own Google.
+        assert!(check("https://www.google.com.hk/sorry/index?continue=https://music.youtube.com/"));
+        assert!(check("https://www.google.de/sorry/index"));
+        assert!(check("https://www.google.co.jp/sorry/index"));
+        assert!(check("https://google.co.uk/sorry"));
         // Not the check: other paths, other hosts, hosts dressed up as Google.
+        assert!(!check("https://www.google.de/search?q=sorry"));
+        assert!(!check("https://google.com.evil.net/sorry/index"));
+        assert!(!check("https://google.evil.com/sorry/index"));
+        assert!(!check("https://www.google.co.evil/sorry/index"));
+        assert!(!check("https://google.example/sorry/index"));
+        assert!(!check("https://notgoogle.de/sorry/index"));
+        assert!(!check("https://google.de.evil.net/sorry/index"));
         assert!(!check("https://www.google.com/search?q=sorry"));
         assert!(!check("https://www.google.com/sorrynotsorry"));
         assert!(!check("https://music.youtube.com/sorry/index"));

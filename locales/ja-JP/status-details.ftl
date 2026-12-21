@@ -85,3 +85,4 @@ status-settings-bad-value = 設定ファイル内の「{ $setting }」に、こ�
 status-downloads-moved = 音楽を Aeri フォルダーに移動しました
 status-downloads-moved-but = { $count } 個のファイルは移動できず、以前のフォルダーに残っています
 status-downloads-not-moved = 音楽を移動できませんでした。以前のフォルダーに残っています。
+status-upload-premium = アップロードした曲は、現時点ではこのアプリでYouTube Music Premiumが必要です

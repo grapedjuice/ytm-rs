@@ -4120,6 +4120,10 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
 /// Settings › Appearance: the background, the window and the type.
 fn settings_appearance(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-appearance"), None, None, |ui| {
+        setting_row(ui, tr!("settings-copy-link-button"), Some(tr!("settings-copy-link-button-desc")), |ui| {
+            toggle(ui, &mut app.copy_link_on, tr!("settings-copy-link-button"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
         });

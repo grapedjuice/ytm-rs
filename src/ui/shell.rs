@@ -2368,7 +2368,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let right_button_step = 40.0;
     let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
-    let right_buttons = |fold: usize| bar_right_buttons(fold) + speed_w;
+    let right_buttons = |fold: usize| bar_right_buttons(fold, app.copy_link_on) + speed_w;
     // How the theme spreads and scales the transport's buttons.
     let spread = [chrome.transport_gap.clamp(0.7, 1.5), bar_scale * chrome.transport_scale.clamp(0.75, 1.5)];
     let shift = chrome.transport_shift + chrome.transport_shift_frac * full.width();
@@ -2413,7 +2413,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // As few folded as leave the volume's icon its room right of the song.
         (0..6).find(|&fold| fits(place(plain_text, fold).3, fold).2 >= 36.0).unwrap_or(6)
     } else {
-        song_left_fold(row.x_range(), left_x, speed_w, time_w, disliked, spread)
+        song_left_fold(row.x_range(), left_x, speed_w, time_w, disliked, app.copy_link_on, spread)
     };
     // The album only takes room that's free: never the volume slider's or the time's.
     let room_at = |song_end: f32| {
@@ -2800,8 +2800,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if right_btn(ui, if app.np_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, crate::tr!("ui-now-playing"), app.np_open).clicked() {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
-    // Copy link: the song playing, as the bar's song menu shares it; gone once the bar folds twice.
-    if fold < 2 && let Some(t) = app.playing_track() {
+    // Copy link: the song playing, as the bar's song menu shares it; gone once the bar
+    // folds twice or it's switched off in Settings.
+    if app.copy_link_on && fold < 2 && let Some(t) = app.playing_track() {
         let target = Target::Song(t.clone());
         if super::actions::shareable(&target) && right_btn(ui, icon::LINK, crate::tr!("ui-copy-link"), false).clicked() {
             app.actions.push(Action::Share(target));
@@ -2972,9 +2973,10 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
 
 /// The player bar's right-hand buttons, with `fold` of the bar's buttons folded away (see
 /// `song_left_fold`): now playing, the mini player, the queue, lyrics and where it plays,
-/// and the song's copy link while the mini player's there, 40 apart. Volume and speed aside.
-fn bar_right_buttons(fold: usize) -> f32 {
-    (5 + usize::from(fold < 2) - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
+/// and the song's copy link, if `copy_link` is on, while the mini player's there, 40 apart.
+/// Volume and speed aside.
+fn bar_right_buttons(fold: usize, copy_link: bool) -> f32 {
+    (5 + usize::from(copy_link && fold < 2) - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
 }
 
 /// One of the player bar's transport buttons, `dx` off its middle `center` with its icon
@@ -3040,10 +3042,10 @@ fn left_transport(row: egui::Rangef, song_x: Option<f32>, right: f32, time_w: f3
 /// title has some room before it: where it plays (in Settings), the song's copy link (in its
 /// menu), the mini player and lyrics (in the command palette), shuffle and repeat (both), the
 /// song's heart and menu (a right click on the song has them), the queue (Q).
-fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32, disliked: bool, look: [f32; 2]) -> usize {
+fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32, disliked: bool, copy_link: bool, look: [f32; 2]) -> usize {
     (0..6)
         .find(|&fold| {
-            let (_, half, mid, _) = left_transport(row, song_x, bar_right_buttons(fold) + speed, time_w, fold, disliked, look);
+            let (_, half, mid, _) = left_transport(row, song_x, bar_right_buttons(fold, copy_link) + speed, time_w, fold, disliked, look);
             let left = mid - half;
             left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold, disliked) - x >= 10.0)
         })
@@ -3635,10 +3637,10 @@ mod tests {
                 // The bar's row, inside its padding.
                 let row = egui::Rangef::new(16.0, width as f32 - 16.0);
                 let song_x = song.map(|x| row.min + x);
-                let fold = song_left_fold(row, song_x, 0.0, 80.0, disliked, flat);
+                let fold = song_left_fold(row, song_x, 0.0, 80.0, disliked, true, flat);
                 assert!(fold >= folded, "{width} {song:?}: a narrower bar folds less ({fold} < {folded})");
                 folded = fold;
-                let right = bar_right_buttons(fold);
+                let right = bar_right_buttons(fold, true);
                 let (tight, half, mid, _) = left_transport(row, song_x, right, 80.0, fold, disliked, flat);
                 // The buttons as drawn end where its half says.
                 let (outer, inner) = transport_dx(tight);
@@ -3665,8 +3667,8 @@ mod tests {
             assert!(folded > 0, "{song:?}");
         }
         // Nothing playing, a narrow window folds too rather than run off the left.
-        assert!(song_left_fold(egui::Rangef::new(16.0, 434.0), None, 0.0, 0.0, false, flat) > 0);
-        assert_eq!(song_left_fold(egui::Rangef::new(16.0, 339.0), Some(83.0), 0.0, 80.0, false, flat), 6);
+        assert!(song_left_fold(egui::Rangef::new(16.0, 434.0), None, 0.0, 0.0, false, true, flat) > 0);
+        assert_eq!(song_left_fold(egui::Rangef::new(16.0, 339.0), Some(83.0), 0.0, 80.0, false, true, flat), 6);
     }
 
     /// With the song in the middle, as in Lucid, the cover never reaches the transport on its

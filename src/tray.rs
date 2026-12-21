@@ -175,7 +175,7 @@ impl Tray {
         #[cfg(not(target_os = "linux"))]
         self.icon.set_now(&now);
         #[cfg(target_os = "linux")]
-        let _ = self.changes.send(Box::new(move |t| t.now = now));
+        let _ = self.changes.send(Box::new(move |t| t.set_now(now)));
     }
 }
 
@@ -240,6 +240,72 @@ fn cut(s: &str, max: usize, len: impl Fn(&str) -> usize) -> String {
     out
 }
 
+/// Add a small, opaque play/pause badge without changing the selected app icon underneath it.
+/// The badge is drawn into the bitmap so Windows, macOS and Linux show the same state.
+fn state_badge(mut image: image::RgbaImage, playing: bool) -> image::RgbaImage {
+    let side = image.width().min(image.height());
+    if side < 8 {
+        return image;
+    }
+    let cx = image.width() as f32 * 0.76;
+    let cy = image.height() as f32 * 0.76;
+    let radius = side as f32 * 0.235;
+    let blend = |dst: &mut image::Rgba<u8>, src: [u8; 4]| {
+        let sa = src[3] as f32 / 255.0;
+        let da = dst[3] as f32 / 255.0;
+        let out_a = sa + da * (1.0 - sa);
+        if out_a == 0.0 {
+            *dst = image::Rgba([0, 0, 0, 0]);
+            return;
+        }
+        for i in 0..3 {
+            dst[i] = (((src[i] as f32 * sa) + (dst[i] as f32 * da * (1.0 - sa))) / out_a).round() as u8;
+        }
+        dst[3] = (out_a * 255.0).round() as u8;
+    };
+    for y in 0..image.height() {
+        for x in 0..image.width() {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            if dx * dx + dy * dy <= radius * radius {
+                blend(image.get_pixel_mut(x, y), [20, 20, 20, 235]);
+            }
+        }
+    }
+    if playing {
+        let half_w = (side as f32 * 0.075).max(1.0);
+        let half_h = side as f32 * 0.22;
+        for bar_x in [cx - side as f32 * 0.085, cx + side as f32 * 0.085] {
+            let left = (bar_x - half_w).max(0.0) as u32;
+            let right = (bar_x + half_w).min(image.width() as f32 - 1.0) as u32;
+            let top = (cy - half_h).max(0.0) as u32;
+            let bottom = (cy + half_h).min(image.height() as f32 - 1.0) as u32;
+            for y in top..=bottom {
+                for x in left..=right {
+                    blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
+                }
+            }
+        }
+    } else {
+        let half_h = side as f32 * 0.22;
+        let left = cx - side as f32 * 0.13;
+        let right = cx + side as f32 * 0.18;
+        for y in 0..image.height() {
+            let fy = y as f32 + 0.5 - cy;
+            if fy.abs() > half_h {
+                continue;
+            }
+            let inset = fy.abs() / half_h * (right - left) * 0.5;
+            let from = (left + inset).max(0.0) as u32;
+            let to = (right - inset).min(image.width() as f32 - 1.0) as u32;
+            for x in from..=to {
+                blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
+            }
+        }
+    }
+    image
+}
+
 fn push(cmd: Cmd, wake: &impl Fn()) {
     INTERACTING.store(true, Ordering::Relaxed);
     PENDING.lock().unwrap().push(cmd);
@@ -279,6 +345,7 @@ mod desktop {
     /// The icon and the menu items that change.
     pub struct Icon {
         icon: TrayIcon,
+        png: image::RgbaImage,
         song: MenuItem,
         play: MenuItem,
         next: MenuItem,
@@ -292,6 +359,15 @@ mod desktop {
         }
 
         pub fn set_now(&self, now: &Now) {
+            let (w, h) = self.png.dimensions();
+            match tray_icon::Icon::from_rgba(state_badge(self.png.clone(), now.playing).into_raw(), w, h) {
+                Ok(icon) => {
+                    if let Err(e) = self.icon.set_icon(Some(icon)) {
+                        log::warn!("tray: couldn't update play/pause badge: {e}");
+                    }
+                }
+                Err(e) => log::warn!("tray: couldn't build play/pause badge: {e}"),
+            }
             self.song.set_text(now.song.as_deref().map_or_else(|| crate::tr!("player-nothing-playing").to_owned(), menu_song));
             self.play.set_text(if now.playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
             // Nothing to play, skip or go back to.
@@ -343,13 +419,14 @@ mod desktop {
             &MenuItem::with_id("quit", crate::tr!("window-quit"), true, None),
         ])?;
         let (w, h) = png.dimensions();
+        let initial = state_badge(png.clone(), false);
         let icon = TrayIconBuilder::new()
-            .with_icon(tray_icon::Icon::from_rgba(png.into_raw(), w, h)?)
+            .with_icon(tray_icon::Icon::from_rgba(initial.into_raw(), w, h)?)
             .with_tooltip("Aeri")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
-        Ok(Icon { icon, song, play, next, prev, toggle })
+        Ok(Icon { icon, png, song, play, next, prev, toggle })
     }
 }
 
@@ -359,6 +436,7 @@ use desktop::{Icon, build};
 #[cfg(target_os = "linux")]
 struct LinuxTray {
     icon: ksni::Icon,
+    png: image::RgbaImage,
     shown: bool,
     now: Now,
     online: std::sync::Arc<AtomicBool>,
@@ -369,14 +447,16 @@ struct LinuxTray {
 impl LinuxTray {
     fn new(png: image::RgbaImage, online: std::sync::Arc<AtomicBool>, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (width, height) = png.dimensions();
+        let initial = state_badge(png.clone(), false);
         // ksni expects ARGB32 in network byte order.
         let mut argb = Vec::with_capacity((width * height * 4) as usize);
-        for p in png.pixels() {
+        for p in initial.pixels() {
             let [r, g, b, a] = p.0;
             argb.extend_from_slice(&[a, r, g, b]);
         }
         Self {
             icon: ksni::Icon { width: width as i32, height: height as i32, data: argb },
+            png,
             shown: false,
             now: Now::default(),
             online,
@@ -386,6 +466,16 @@ impl LinuxTray {
 
     fn push(&self, cmd: Cmd) {
         push(cmd, &self.wake);
+    }
+
+    fn set_now(&mut self, now: Now) {
+        self.now = now.clone();
+        let image = state_badge(self.png.clone(), now.playing);
+        self.icon.data.clear();
+        for p in image.pixels() {
+            let [r, g, b, a] = p.0;
+            self.icon.data.extend_from_slice(&[a, r, g, b]);
+        }
     }
 }
 
@@ -550,5 +640,14 @@ mod tests {
         assert_eq!(menu_song(&e.repeat(100)), format!("{}…", e.repeat(59)));
         // No space left hanging before the "…".
         assert_eq!(menu_song(&format!("{} b{}", "a".repeat(58), "c".repeat(50))), format!("{}…", "a".repeat(58)));
+    }
+
+    #[test]
+    fn state_badge_changes_with_playback_state() {
+        let base = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 80, 255]));
+        let paused = state_badge(base.clone(), false);
+        let playing = state_badge(base, true);
+        assert_ne!(paused, playing);
+        assert_eq!(paused.dimensions(), playing.dimensions());
     }
 }

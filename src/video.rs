@@ -465,6 +465,52 @@ fn annex_b(sample: &[u8], nal_len: usize) -> Vec<u8> {
     out
 }
 
+/// The NAL units of Annex B bytes, as HLS segments have them: each after a start code
+/// (3 bytes, or 4 with the zero before it), without it.
+fn split_annex_b(b: &[u8]) -> Vec<&[u8]> {
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i + 3 <= b.len() {
+        if b[i..i + 3] == [0, 0, 1] {
+            starts.push(i + 3);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(k, &s)| {
+            let mut nal = &b[s..starts.get(k + 1).map_or(b.len(), |&n| n - 3)];
+            // A unit never ends in a zero byte: those are the next start code's.
+            while let [rest @ .., 0] = nal {
+                nal = rest;
+            }
+            nal
+        })
+        .filter(|nal| !nal.is_empty())
+        .collect()
+}
+
+/// An HLS segment's pictures as a fragment's samples: each NAL unit after its length in 4
+/// bytes, as [`annex_b`] and [`disposable`] take them. `offset` (s) comes off their times.
+fn hls_samples(units: &[crate::hls::AccessUnit], offset: f64) -> (Vec<u8>, Vec<Sample>) {
+    let mut bytes = Vec::with_capacity(units.iter().map(|u| u.data.len() + 16).sum());
+    let samples = units
+        .iter()
+        .map(|unit| {
+            let at = bytes.len();
+            for nal in split_annex_b(&unit.data) {
+                bytes.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+                bytes.extend_from_slice(nal);
+            }
+            Sample { at, size: bytes.len() - at, pts: unit.pts - offset }
+        })
+        .collect();
+    (bytes, samples)
+}
+
 // ---------------------------------------------------------------------------- player
 
 pub struct Frame {
@@ -585,7 +631,9 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn start(stream: VideoStream, status: Arc<AudioStatus>, refresh: Refresh) -> Self {
+    /// `hls_first`: whether visionOS's file URLs are refused partway here, so the video
+    /// plays from its HLS segments; set when this finds that out itself.
+    pub fn start(stream: VideoStream, status: Arc<AudioStatus>, refresh: Refresh, hls_first: Arc<AtomicBool>) -> Self {
         let height = stream.height;
         let shared = Arc::new(Shared::default());
         let (s, clock) = (shared.clone(), status.clone());
@@ -593,7 +641,7 @@ impl Player {
             .name("video".into())
             .spawn(move || {
                 // Stopped while asking for a fresh URL isn't a failure.
-                if let Err(e) = run(&stream, crate::proxy::http_alone(), &clock, &s, &refresh)
+                if let Err(e) = run(&stream, crate::proxy::http_alone(), &clock, &s, &refresh, &hls_first)
                     && !s.stop.load(Ordering::Relaxed)
                 {
                     log::warn!("video: {e:#}");
@@ -677,27 +725,78 @@ fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorI
     egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
 }
 
-fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh) -> anyhow::Result<()> {
+/// The decoder's setup and the fragments, from the start of the file: its header, and the
+/// index after it.
+fn file_track(start: &[u8], stream: &VideoStream) -> anyhow::Result<(Track, Vec<Fragment>)> {
+    let head = start.get(..=stream.init_end as usize).ok_or_else(|| anyhow::anyhow!("short header"))?;
+    let index = start.get(stream.index.0 as usize..).ok_or_else(|| anyhow::anyhow!("short index"))?;
+    let track = parse_track(find(head, &["moov"]).ok_or_else(|| anyhow::anyhow!("no moov"))?).ok_or_else(|| anyhow::anyhow!("not H.264 in MP4"))?;
+    let fragments = find(index, &["sidx"]).and_then(|s| parse_index(s, stream.index.1 + 1)).filter(|f| !f.is_empty()).ok_or_else(|| anyhow::anyhow!("no index"))?;
+    Ok((track, fragments))
+}
+
+fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh, hls_first: &AtomicBool) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     // One for all of the video's requests: once on the second host, each goes there.
     let url = RefCell::new(stream.url.clone());
     let http = RefCell::new(http);
     let user_agent = RefCell::new(stream.user_agent.clone());
     let renewal = Renewal { stream, refresh, shared, count: Cell::new(0) };
-    let download = |from: u64, to: u64| Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, renewal: &renewal, from, to, resp: None, tries: 0 };
-    // The header and the index after it, in one request.
-    let start = download(0, stream.index.1).all()?;
-    let head = start.get(..=stream.init_end as usize).ok_or_else(|| anyhow::anyhow!("short header"))?;
-    let index = start.get(stream.index.0 as usize..).ok_or_else(|| anyhow::anyhow!("short index"))?;
-    let track = parse_track(find(head, &["moov"]).ok_or_else(|| anyhow::anyhow!("no moov"))?).ok_or_else(|| anyhow::anyhow!("not H.264 in MP4"))?;
-    let fragments = find(index, &["sidx"]).and_then(|s| parse_index(s, stream.index.1 + 1)).filter(|f| !f.is_empty()).ok_or_else(|| anyhow::anyhow!("no index"))?;
-    log::info!("video: {}x{}, {} fragments", stream.width, stream.height, fragments.len());
+    // The HLS master playlist of the latest URL the file came at: a refresh brings its own.
+    let master = RefCell::new(stream.hls.clone());
+    let download = |from: u64, to: u64| Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, master: &master, renewal: &renewal, from, to, resp: None, tries: 0 };
+    // The video's HLS segments, as fragments (their starts) and URLs.
+    let load_hls = |master: &str| -> anyhow::Result<(Vec<Fragment>, Vec<String>)> {
+        let segments = rt.block_on(crate::innertube::hls_video(&http.borrow(), master, &user_agent.borrow(), stream.height))?;
+        Ok(segments.into_iter().map(|(start, url)| (Fragment { offset: 0, size: 0, start }, url)).unzip())
+    };
+    // The header and the index after it, in one request: the file's first bytes, which
+    // even a network that refuses the rest of it gets.
+    let (mut track, mut fragments) = match download(0, stream.index.1).all().and_then(|start| file_track(&start, stream)) {
+        Ok(found) => found,
+        Err(e) if stream.hls.is_some() && !shared.stop.load(Ordering::Relaxed) => {
+            // The segments carry their own setup, before each picture everything after starts from.
+            log::warn!("video: no header from the file ({e:#}); playing HLS");
+            (Track { params: Vec::new(), nal_len: 4, timescale: 90_000, default_duration: 0, start: 0, colors: Colors::default() }, Vec::new())
+        }
+        Err(e) => return Err(e),
+    };
+    let header = !fragments.is_empty();
+    if header {
+        log::info!("video: {}x{}, {} fragments", stream.width, stream.height, fragments.len());
+    }
+    // Each segment's URL, while playing those.
+    let mut hls: Option<Vec<String>> = None;
+    // What comes off the segments' times to make them the file's: their pictures show a frame
+    // later, where the file's edit list takes the delay B-frames make back out.
+    let mut delay = header.then(|| track.start as f64 / track.timescale.max(1) as f64);
+    // And should their clock not start at 0 as the playlist's does, how far off it is.
+    let mut shift = None;
+    let mut colors_known = header;
+    if let Some(master) = stream.hls.as_deref()
+        && (!header || hls_first.load(Ordering::Relaxed))
+    {
+        // (A playlist that reads has segments: `hls::media_playlist`.)
+        match load_hls(master) {
+            Ok((f, urls)) => {
+                if header {
+                    log::info!("video: visionOS file streams are refused here; playing HLS");
+                }
+                (fragments, hls) = (f, Some(urls));
+            }
+            Err(e) if !header => return Err(e),
+            Err(e) => log::warn!("video: HLS: {e:#}; playing the file"),
+        }
+    }
 
     let mut decoder = new_decoder(&track)?;
     let mut next = fragment_at(&fragments, status.position_smooth().as_secs_f64());
     let mut pending: BinaryHeap<Pts> = BinaryHeap::new();
     // The last frame out of the decoder: with none waiting to show, where the picture is.
     let mut last_out = fragments[next].start;
+    // The last frame put up to show, and the frames up to which are shown already: going
+    // over to HLS partway through a fragment, its start is decoded again.
+    let (mut pushed, mut skip_to) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
     // Where to start over, from deeper in.
     let mut restart = None;
     // Since starting or starting over, until there's a picture: for the log.
@@ -713,6 +812,7 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
             decoder = new_decoder(&track)?;
             pending.clear();
             shared.frames.lock().unwrap().clear();
+            (pushed, skip_to) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
         }
         if next >= fragments.len() {
             // All decoded: only a seek back starts it again.
@@ -726,11 +826,57 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
         let f = fragments[next];
         next += 1;
         // Decoded as it arrives: each picture once its bytes are in, not after all of them.
-        let mut dl = download(f.offset, f.offset + f.size as u64 - 1);
+        let mut dl = hls.is_none().then(|| download(f.offset, f.offset + f.size as u64 - 1));
         let (mut bytes, mut done) = (Vec::with_capacity(f.size as usize), 0);
+        // An HLS segment's samples come whole, after their length in 4 bytes.
+        let nal_len = if hls.is_some() { 4 } else { track.nal_len };
         loop {
-            let more = dl.more(&mut bytes)?;
-            let samples = parse_fragment(&bytes, &track);
+            let (more, samples) = match (&mut dl, &mut hls) {
+                (Some(dl), _) => match dl.more(&mut bytes) {
+                    Ok(more) => (more, parse_fragment(&bytes, &track)),
+                    // Refused even at fresh URLs: on from the same place in its segments.
+                    Err(e) if crate::stream::is_forbidden(&e) && !shared.stop.load(Ordering::Relaxed) && let Some(latest) = master.borrow().clone() => {
+                        let (segments, urls) = match load_hls(&latest) {
+                            Ok(found) => found,
+                            Err(hls_e) => return Err(e.context(format!("and HLS: {hls_e:#}"))),
+                        };
+                        if !hls_first.swap(true, Ordering::Relaxed) {
+                            log::warn!("visionOS file streams are refused here partway; playing HLS from now on");
+                        }
+                        log::warn!("video: file refused at {:.1} s; playing HLS from there", f.start);
+                        // Segment i is fragment i; should the two not line up, the one that has its start.
+                        next = if segments.len() == fragments.len() { next - 1 } else { fragment_at(&segments, f.start + 0.05) };
+                        (fragments, hls) = (segments, Some(urls));
+                        // From that segment's first picture, which needs nothing before it.
+                        decoder = new_decoder(&track)?;
+                        pending.clear();
+                        skip_to = pushed;
+                        waiting_since = Some((std::time::Instant::now(), f.start));
+                        continue 'play;
+                    }
+                    Err(e) => return Err(e),
+                },
+                (None, Some(urls)) => {
+                    let segment = hls_segment(&rt, &http, &user_agent, &renewal, urls, next - 1)?;
+                    let units = crate::hls::unpack_video(&segment)?;
+                    let delay = *delay.get_or_insert(units[0].pts - units[0].dts);
+                    let shift = *shift.get_or_insert_with(|| {
+                        let off = units[0].dts - f.start;
+                        if off.abs() <= 1.0 {
+                            return 0.0;
+                        }
+                        log::info!("video: HLS times run {off:.3} s from the playlist's; taken off");
+                        off
+                    });
+                    if !colors_known && let Some(colors) = units.iter().flat_map(|u| split_annex_b(&u.data)).find_map(sps_colors) {
+                        (track.colors, colors_known) = (colors, true);
+                    }
+                    let (segment, samples) = hls_samples(&units, delay + shift);
+                    bytes = segment;
+                    (false, samples)
+                }
+                (None, None) => unreachable!("a fragment of the file is downloaded"),
+            };
             while let Some(sample) = samples.get(done).filter(|s| s.at + s.size <= bytes.len()) {
                 done += 1;
                 let data = &bytes[sample.at..sample.at + sample.size];
@@ -742,14 +888,14 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
                 }
                 // Catching up (starting, or after a seek): a picture nothing else is made
                 // from needn't be decoded to get to the ones that show. About half the work.
-                if sample.pts < clock - LATE && disposable(data, track.nal_len) {
+                if (sample.pts < clock - LATE || sample.pts <= skip_to) && disposable(data, nal_len) {
                     continue;
                 }
                 pending.push(Pts(sample.pts));
-                let Ok(Some(yuv)) = decoder.decode(&annex_b(data, track.nal_len)) else { continue };
+                let Ok(Some(yuv)) = decoder.decode(&annex_b(data, nal_len)) else { continue };
                 let Some(Pts(pts)) = pending.pop() else { continue };
                 last_out = pts;
-                if pts < clock - LATE {
+                if pts < clock - LATE || pts <= skip_to {
                     continue;
                 }
                 let frame = Frame { pts, image: to_image(&yuv, track.colors) };
@@ -769,6 +915,7 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
                     shared.nap(|f| f.len() >= READY, LOOK_EVERY);
                 }
                 shared.frames.lock().unwrap().push_back(frame);
+                pushed = pts;
                 if let Some((since, from)) = waiting_since.take() {
                     log::info!("video: picture {:.0} ms after starting at {from:.1} s", since.elapsed().as_secs_f64() * 1000.0);
                 }
@@ -779,6 +926,57 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
         }
     }
     Ok(())
+}
+
+/// Segment `i` of the video's HLS, whole. As [`Download`] does: the second host for one
+/// that doesn't answer, three tries, and fresh URLs (the segments of a fresh playlist) for
+/// refused ones.
+fn hls_segment(rt: &tokio::runtime::Runtime, http: &RefCell<reqwest::Client>, user_agent: &RefCell<String>, renewal: &Renewal<'_>, urls: &mut Vec<String>, i: usize) -> anyhow::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        let got = rt.block_on(async {
+            let request = http.borrow().get(&urls[i]).header("User-Agent", user_agent.borrow().as_str());
+            request.timeout(Duration::from_secs(30)).send().await?.error_for_status()?.bytes().await
+        });
+        // Errors leave the URL out: it carries the client's IP address and signatures (logs).
+        let e = match got.map_err(|e: reqwest::Error| anyhow::Error::from(e.without_url())) {
+            Ok(segment) => {
+                renewal.count.set(0);
+                return Ok(segment.into());
+            }
+            Err(e) => e,
+        };
+        // Not a try lost: the first host was never going to answer. Each segment goes there.
+        if unresponsive(&e) && crate::stream::second_host(&urls[i]).is_some() {
+            log::warn!("video host unreachable or not answering, trying the other one YouTube named");
+            for url in urls.iter_mut() {
+                if let Some(next) = crate::stream::second_host(url) {
+                    *url = next;
+                }
+            }
+            continue;
+        }
+        if crate::stream::is_forbidden(&e) {
+            let Some((fresh_http, fresh)) = renewal.renew(rt, &urls[i]) else { return Err(e) };
+            let Some(master) = fresh.hls.as_deref() else { return Err(e) };
+            let segments = match rt.block_on(crate::innertube::hls_video(&fresh_http, master, &fresh.user_agent, fresh.height)) {
+                Ok(segments) => segments,
+                Err(hls_e) => return Err(e.context(format!("and HLS: {hls_e:#}"))),
+            };
+            // What's decoded so far, and where each segment starts, are the first one's.
+            if segments.len() != urls.len() {
+                return Err(e.context("and the HLS video changed segments"));
+            }
+            *urls = segments.into_iter().map(|(_, url)| url).collect();
+            *http.borrow_mut() = fresh_http;
+            *user_agent.borrow_mut() = fresh.user_agent;
+            continue;
+        }
+        tries += 1;
+        if tries >= 3 {
+            return Err(e);
+        }
+    }
 }
 
 /// Where to start decoding over when the clock has jumped: back before what's waiting to
@@ -881,6 +1079,8 @@ struct Download<'a> {
     url: &'a RefCell<String>,
     /// The one `url` was made for.
     user_agent: &'a RefCell<String>,
+    /// The HLS master playlist that came with `url`.
+    master: &'a RefCell<Option<String>>,
     renewal: &'a Renewal<'a>,
     from: u64,
     to: u64,
@@ -928,6 +1128,9 @@ impl Download<'_> {
                         *self.http.borrow_mut() = http;
                         *self.url.borrow_mut() = fresh.url;
                         *self.user_agent.borrow_mut() = fresh.user_agent;
+                        if fresh.hls.is_some() {
+                            *self.master.borrow_mut() = fresh.hls;
+                        }
                         continue;
                     }
                     self.tries += 1;
@@ -1222,14 +1425,15 @@ mod tests {
         let refresh: Refresh = Box::new(|_| unreachable!("nothing was refused"));
         let renewal = Renewal { stream: &file_at(String::new(), 3), refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
         let user_agent = RefCell::default();
-        let download = || Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, renewal: &renewal, from: 0, to: 2, resp: None, tries: 0 };
+        let master = RefCell::new(None);
+        let download = || Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, master: &master, renewal: &renewal, from: 0, to: 2, resp: None, tries: 0 };
         assert_eq!(download().all().unwrap(), b"abc");
         assert!(url.borrow().contains("//rr2---sn-second.googlevideo.com:"));
         assert_eq!(download().all().unwrap(), b"abc");
     }
 
     fn file_at(url: String, size: u64) -> VideoStream {
-        VideoStream { url, itag: 136, size: Some(size), width: 1280, height: 720, init_end: 99, index: (100, 199), user_agent: "agent 0".into() }
+        VideoStream { url, itag: 136, size: Some(size), width: 1280, height: 720, init_end: 99, index: (100, 199), user_agent: "agent 0".into(), hls: None }
     }
 
     /// Downloads a file of 1000 bytes whose `n`th URL (0: the first) is refused from byte
@@ -1284,7 +1488,8 @@ mod tests {
         let (url, user_agent) = (RefCell::new(stream.url.clone()), RefCell::new(stream.user_agent.clone()));
         let renewal = Renewal { stream: &stream, refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
         // In two requests, as a video's fragments are: the second goes on with what the first got.
-        let part = |from, to| Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, renewal: &renewal, from, to, resp: None, tries: 0 }.all();
+        let master = RefCell::new(None);
+        let part = |from, to| Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, master: &master, renewal: &renewal, from, to, resp: None, tries: 0 }.all();
         let got = part(0, 499).and_then(|start| Ok([start, part(500, 999)?].concat()));
         (got, asked.load(Ordering::Relaxed))
     }
@@ -1384,7 +1589,7 @@ mod tests {
         });
 
         let stream = VideoStream { init_end, index: (init_end + 1, index_end), ..file_at(url.clone(), size) };
-        let player = Player::start(stream, Arc::default(), Box::new(|_| unreachable!("nothing was refused")));
+        let player = Player::start(stream, Arc::default(), Box::new(|_| unreachable!("nothing was refused")), Arc::default());
         for _ in 0..=PARTS {
             served.recv_timeout(Duration::from_secs(10)).unwrap();
         }
@@ -1405,7 +1610,7 @@ mod tests {
         let url = RefCell::new(format!("http://{closed}/file0?ip=192.0.2.1"));
         let refresh: Refresh = Box::new(|_| unreachable!("nothing was refused"));
         let renewal = Renewal { stream: &file_at(String::new(), 3), refresh: &refresh, shared: &Shared::default(), count: Cell::new(0) };
-        let e = Download { rt: &rt, http: &http, url: &url, user_agent: &RefCell::default(), renewal: &renewal, from: 0, to: 2, resp: None, tries: 0 }.all().unwrap_err();
+        let e = Download { rt: &rt, http: &http, url: &url, user_agent: &RefCell::default(), master: &RefCell::new(None), renewal: &renewal, from: 0, to: 2, resp: None, tries: 0 }.all().unwrap_err();
         assert_no_url(&e);
     }
 
@@ -1548,7 +1753,7 @@ mod tests {
         let visitor = crate::ytmapi::Api::new(&dir).visitor_data(false).await.unwrap();
         let http = crate::proxy::http();
         let picture = async |stream: VideoStream| {
-            let player = Player::start(stream, Arc::default(), Box::new(|_| unreachable!("nothing was refused")));
+            let player = Player::start(stream, Arc::default(), Box::new(|_| unreachable!("nothing was refused")), Arc::default());
             for _ in 0..300 {
                 if let Some(f) = player.take_due() {
                     return Some(f.image.size);
@@ -1572,7 +1777,7 @@ mod tests {
             ytdlp::wait_for_file(&http, &v.url, &v.user_agent, v.available_at, &|| false).await?;
             let mut url = v.url.clone();
             let (init_end, index) = fetch_ranges(&http, &mut url, &v.user_agent).await?;
-            anyhow::Ok(VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent.clone() })
+            anyhow::Ok(VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent.clone(), hls: None })
         };
         let mut failed = Vec::new();
         for id in ["1Qq2NCtweGs", "9-dPp7Aqeio"] {
@@ -1797,6 +2002,21 @@ mod tests {
         assert_eq!(annex_b(&sample, 4), [0, 0, 0, 1, 9, 9, 0, 0, 0, 1, 7]);
         // Cut off: what's whole stays.
         assert_eq!(annex_b(&sample[..9], 4), [0, 0, 0, 1, 9, 9]);
+    }
+
+    #[test]
+    fn hls_pictures_become_samples_as_the_file_has_them() {
+        // An access unit delimiter, an SPS after a 4-byte start code, a slice after a 3-byte one.
+        let idr = [0, 0, 0, 1, 9, 0xf0, 0, 0, 0, 1, 0x67, 0x4d, 0, 0, 1, 0x65, 0x88, 0];
+        let p = [0, 0, 1, 0x01, 0x9a];
+        assert_eq!(split_annex_b(&idr), [&[9, 0xf0][..], &[0x67, 0x4d], &[0x65, 0x88]]);
+        let units = [crate::hls::AccessUnit { pts: 0.5, dts: 0.45, data: idr.to_vec() }, crate::hls::AccessUnit { pts: 0.55, dts: 0.5, data: p.to_vec() }];
+        let (bytes, samples) = hls_samples(&units, 0.05);
+        assert_eq!(bytes, [0, 0, 0, 2, 9, 0xf0, 0, 0, 0, 2, 0x67, 0x4d, 0, 0, 0, 2, 0x65, 0x88, 0, 0, 0, 2, 0x01, 0x9a]);
+        assert_eq!(samples, [Sample { at: 0, size: 18, pts: 0.45 }, Sample { at: 18, size: 6, pts: 0.55 - 0.05 }]);
+        // Back to start codes for the decoder; a slice nothing refers to can be left out.
+        assert_eq!(annex_b(&bytes[18..], 4), [0, 0, 0, 1, 0x01, 0x9a]);
+        assert!(disposable(&bytes[18..], 4) && !disposable(&bytes[..18], 4));
     }
 
     #[test]

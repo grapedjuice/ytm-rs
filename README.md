@@ -23,6 +23,10 @@
     <a href="https://github.com/grapedjuice/ytm-rs/discussions">Discussions</a> ·
     <a href="https://discord.gg/wj9ycNgHV6">Discord</a>
   </p>
+
+  <p>
+    <a href="https://trendshift.io/repositories/297103?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-297103" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/297103" alt="grapedjuice%2Fytm-rs | Trendshift" width="250" height="55"/></a>
+  </p>
 </div>
 
 <p align="center">

@@ -28,7 +28,7 @@ const API: &str = "https://lyrics.api.dacubeking.com/";
 /// The maintainer's caching proxy in front of `API`, asked first for the Better Lyrics
 /// stream. `YTM_LYRICS_SERVER` overrides it (e.g. `http://127.0.0.1:8787/` for `wrangler
 /// dev`); empty or `off` skips it, so `API` is used only with `YTM_LYRICS_DIRECT`.
-const LYRICS_PROXY: &str = "https://ytm-rs-lyrics.grapedjuice.workers.dev/";
+const LYRICS_PROXY: &str = "https://lyrics.aerimusic.app/";
 const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 const NETEASE: &str = "https://music.163.com";

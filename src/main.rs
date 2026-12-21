@@ -6,6 +6,7 @@ mod i18n;
 mod appicon;
 mod autostart;
 mod fullscreen;
+mod dash;
 mod hls;
 mod proxy;
 mod quality;
@@ -45,6 +46,7 @@ mod login;
 mod link;
 mod listenbrainz;
 mod locale;
+mod lookups;
 mod lyrics;
 mod lyrics_cache;
 #[cfg(target_os = "macos")]

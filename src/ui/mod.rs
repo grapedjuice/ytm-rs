@@ -524,6 +524,9 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 /// A check of a source's address: `Some(None)` while it runs, then what it found.
 type SourceCheck = Option<Option<Result<crate::sources::UserSource, crate::sources::AddError>>>;
+/// A test of one of the saved sources: its address, which tells it from the others and is
+/// never shown, and what came of it (`None` while it runs).
+type SourceTest = Option<(String, Option<Result<(), crate::sources::AddError>>)>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
@@ -1138,10 +1141,12 @@ pub struct App {
     proxy_error: Option<String>,
     proxy_test: Arc<std::sync::Mutex<ProxyTest>>,
     /// Settings › Playback › Sources: the address being typed, the check of it, and what
-    /// there is to say of the last change (an error when `false`).
+    /// there is to say of the last change (an error when `false`); and the test of one
+    /// that's saved.
     source_url: String,
     source_check: Arc<std::sync::Mutex<SourceCheck>>,
     source_note: Option<(bool, String)>,
+    source_test: Arc<std::sync::Mutex<SourceTest>>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
     /// The media controls' cover as a local file (video id, `file://` path), fetched
@@ -1644,6 +1649,7 @@ impl App {
             source_url: String::new(),
             source_check: Default::default(),
             source_note: None,
+            source_test: Default::default(),
             restart_app: false,
             media_cover: Default::default(),
             radio_pending: None,

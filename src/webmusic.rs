@@ -388,9 +388,40 @@ impl Session {
         checked(send.timeout(std::time::Duration::from_secs(send_secs)).send().await?).await
     }
 
+    /// Whether the account has Premium, and which check said so: YouTube's top bar logo
+    /// (YouTube Premium), or YouTube Music's account menu (YouTube Music Premium, which
+    /// the logo doesn't show). Either one saying so is enough. The logo's no stands when
+    /// the account menu can't be read, as it did before that check; an error only counts
+    /// when the logo's check failed and the menu didn't say yes.
+    pub async fn premium(&self, http: &reqwest::Client) -> anyhow::Result<Option<PremiumFrom>> {
+        let (youtube, music) = tokio::join!(self.is_premium(http), self.has_music_premium(http));
+        match (youtube, music) {
+            (Ok(true), _) => Ok(Some(PremiumFrom::YouTube)),
+            (_, Ok(true)) => Ok(Some(PremiumFrom::Music)),
+            (Ok(false), Ok(false)) => Ok(None),
+            (Ok(false), Err(music)) => {
+                log::warn!("YouTube Music Premium check failed, taken as without it: {music:#}");
+                Ok(None)
+            }
+            (Err(e), Ok(false)) => Err(e),
+            (Err(youtube), Err(music)) => {
+                log::warn!("YouTube Music Premium check failed too: {music:#}");
+                Err(youtube)
+            }
+        }
+    }
+
+    /// Whether the account has YouTube Music Premium, from its account menu on
+    /// music.youtube.com (`music_premium_in_menu`).
+    async fn has_music_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
+        let body = json!({"context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}});
+        let resp = self.post(http, "https://music.youtube.com", "account/account_menu", ("67", VERSION, UA), body).await?;
+        music_premium_in_menu(&resp).ok_or_else(|| anyhow::anyhow!("no account menu"))
+    }
+
     /// Whether the account has YouTube Premium, read from the YouTube top bar logo
     /// the way yt-dlp does.
-    pub async fn is_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
+    async fn is_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
         const WEB: &str = "2.20260708.00.00";
         // English: the logo's tooltip is matched as English text below.
         let body = json!({"context": {"client": {"clientName": "WEB", "clientVersion": WEB, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}, "browseId": "FEwhat_to_watch"});
@@ -481,6 +512,59 @@ pub struct Feed {
     pub duration_ms: u64,
 }
 
+/// Which check found the account's Premium (`Session::premium`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PremiumFrom {
+    /// YouTube Premium: YouTube's top bar shows the Premium logo.
+    YouTube,
+    /// YouTube Music Premium: YouTube Music's account menu says so.
+    Music,
+}
+
+/// Whether YouTube Music's account menu (`account/account_menu`) is a member's: signed
+/// in, with no "Get Music Premium" entry (icon `UNLIMITED`, browse id `SPunlimited`,
+/// `/music_premium`) and with "Paid memberships" (icon `MONETIZATION_ON`, browse id
+/// `SPmemberships`, `/paid_memberships`). Matched by ids and icons, never by the
+/// translated titles. Both are asked for: a country without Music Premium offers no
+/// upgrade either. `None` when `menu` isn't an account menu at all.
+fn music_premium_in_menu(menu: &Value) -> Option<bool> {
+    fn all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(o) => {
+                for (k, v) in o {
+                    if k == key {
+                        out.push(v);
+                    }
+                    all(v, key, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| all(v, key, out)),
+            _ => {}
+        }
+    }
+    let find = |key: &str| {
+        let mut out = Vec::new();
+        all(menu, key, &mut out);
+        out
+    };
+    if find("multiPageMenuRenderer").is_empty() {
+        return None;
+    }
+    if find("activeAccountHeaderRenderer").is_empty() {
+        return Some(false);
+    }
+    let links = find("compactLinkRenderer");
+    let icon = |icon: &str| links.iter().any(|l| l["icon"]["iconType"] == icon);
+    let browse = find("browseEndpoint");
+    let page = |id: &str, path: &str| {
+        browse.iter().any(|b| b["browseId"] == id || b["canonicalBaseUrl"].as_str().is_some_and(|u| u.starts_with(path)))
+            || find("url").iter().any(|u| u.as_str().is_some_and(|u| u.contains(path)))
+    };
+    let upgrade = icon("UNLIMITED") || page("SPunlimited", "/music_premium");
+    let member = icon("MONETIZATION_ON") || page("SPmemberships", "/paid_memberships");
+    Some(!upgrade && member)
+}
+
 /// The web player's request for `video_id`. Without `sts` (the player script's
 /// signature timestamp) it answers "UNPLAYABLE: The page needs to be reloaded", for an
 /// episode of a podcast added by RSS too.
@@ -547,6 +631,53 @@ mod tests {
         assert!(!has("SID=x; SAPISID="));
         assert!(!has("SAPISID= ; __Secure-1PAPISID="));
         assert!(!has("__Secure-3PAPISID=abc"));
+    }
+
+    /// An account menu as music.youtube.com sends it (trimmed): signed in when `header`,
+    /// with the menu's links, each an icon and a browse id.
+    fn account_menu(header: bool, links: &[(&str, &str, &str)]) -> Value {
+        let items: Vec<Value> = links
+            .iter()
+            .map(|(icon, id, path)| {
+                json!({"compactLinkRenderer": {
+                    "icon": {"iconType": icon},
+                    "title": {"runs": [{"text": "translated"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": id, "canonicalBaseUrl": path}},
+                }})
+            })
+            .collect();
+        let mut menu = json!({
+            "sections": [{"multiPageMenuSectionRenderer": {"items": items}}],
+            "style": "MULTI_PAGE_MENU_STYLE_TYPE_ACCOUNT",
+        });
+        if header {
+            menu["header"] = json!({"activeAccountHeaderRenderer": {"accountName": {"runs": [{"text": "Someone"}]}}});
+        }
+        json!({"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": menu}, "popupType": "DROPDOWN"}}]})
+    }
+
+    #[test]
+    fn music_premium_is_read_from_the_account_menu() {
+        const CHANNEL: (&str, &str, &str) = ("ACCOUNT_BOX", "UCabc", "/channel/UCabc");
+        const UPGRADE: (&str, &str, &str) = ("UNLIMITED", "SPunlimited", "/music_premium");
+        const MEMBERSHIPS: (&str, &str, &str) = ("MONETIZATION_ON", "SPmemberships", "/paid_memberships");
+        const SETTINGS: (&str, &str, &str) = ("SETTINGS", "", "");
+        // A member: paid memberships, no upgrade.
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, MEMBERSHIPS, SETTINGS])), Some(true));
+        // Free: the upgrade, with or without paid memberships (a channel membership).
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, UPGRADE, SETTINGS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, UPGRADE, MEMBERSHIPS])), Some(false));
+        // Only by its icon, or only by its page, each still counts.
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("UNLIMITED", "", ""), MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("", "", "/music_premium"), MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("MONETIZATION_ON", "", "")])), Some(true));
+        // No upgrade and no memberships (a country without Music Premium): not a member.
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, SETTINGS])), Some(false));
+        // Signed out, the menu offers the upgrade and has no header.
+        assert_eq!(music_premium_in_menu(&account_menu(false, &[UPGRADE, SETTINGS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(false, &[MEMBERSHIPS])), Some(false));
+        // Not an account menu.
+        assert_eq!(music_premium_in_menu(&json!({"responseContext": {}})), None);
     }
 
     #[test]

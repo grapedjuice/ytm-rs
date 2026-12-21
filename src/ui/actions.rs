@@ -266,10 +266,13 @@ impl App {
                 }
                 // Set here, it speaks for this play too; an earlier switch choice gives way.
                 self.video_choice = None;
+                self.video_pref = None;
             }
             // The Song/Video switch, on a song's music video or a music video itself. The
-            // choice is for this play only: the setting stays as it was.
+            // side picked carries on for the queue; the "Show music videos" setting stays
+            // as it was.
             Action::SongVideo(video) => {
+                self.video_pref = Some(video);
                 if video == self.current().is_some_and(Track::has_video) {
                     self.play_listed_upload();
                 } else if video {

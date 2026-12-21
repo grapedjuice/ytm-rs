@@ -29,6 +29,17 @@ fn video_on(setting: bool, choice: Option<bool>) -> bool {
     choice.unwrap_or(setting)
 }
 
+/// Whether a queued song starts as Video because the listener picked Video by hand:
+/// not in a jam, on a song rather than a video upload, and before any stand-in plays.
+fn auto_song_video(pref: Option<bool>, jam: bool, has_video: bool, playing_as: bool) -> bool {
+    pref == Some(true) && !jam && !has_video && !playing_as
+}
+
+/// The Song/Video default for the queue: a side picked by hand, else the setting.
+fn video_default(pref: Option<bool>, setting: bool) -> bool {
+    pref.unwrap_or(setting)
+}
+
 /// Whether playing the listed upload has something to put back: the other version was
 /// `playing_as`, or a music video's song version is on show before `playing_as` caught up.
 fn has_stand_in(playing_as: bool, song_on_show: bool) -> bool {
@@ -292,7 +303,13 @@ impl App {
 
     /// The setting as the default for a new play: songs rather than their music videos.
     pub(super) fn allows_song_versions(&self) -> bool {
-        self.play_songs && !self.show_video && !self.jam.active()
+        self.play_songs && !self.video_default() && !self.jam.active()
+    }
+
+    /// The Song/Video default for the queue: a side picked by hand, else the "Show music
+    /// videos" setting.
+    pub(super) fn video_default(&self) -> bool {
+        video_default(self.video_pref, self.show_video)
     }
 
     fn wants_song_version(&self, t: &Track) -> bool {
@@ -308,7 +325,7 @@ impl App {
     /// The current track as its song version, following the switch's choice for this play
     /// before the setting.
     fn song_of_current(&self, t: &Track) -> Option<Track> {
-        as_song_version(self.play_songs, self.show_video, self.video_choice(), t.music_video, self.jam.active()).then(|| t.clone())
+        as_song_version(self.play_songs, self.video_default(), self.video_choice(), t.music_video, self.jam.active()).then(|| t.clone())
     }
 
     /// The Song/Video switch's choice for the current track, if one was picked this play.
@@ -321,9 +338,9 @@ impl App {
     }
 
     /// Whether the current play shows video rather than its song: the switch's choice for
-    /// it, or the setting.
+    /// it, or the default for the queue.
     fn video_on(&self) -> bool {
-        video_on(self.show_video, self.video_choice())
+        video_on(self.video_default(), self.video_choice())
     }
 
     pub(super) fn playing(&self) -> bool {
@@ -470,6 +487,7 @@ impl App {
         self.recoveries = 0;
         // Its first song starts from the setting, not the switch's choice of before.
         self.video_choice = None;
+        self.video_pref = None;
         self.start_current(Duration::ZERO, true, start);
     }
 
@@ -561,6 +579,7 @@ impl App {
         // Not a new play: an old song version mustn't come back with its video.
         self.playing_as = None;
         self.video_choice = None;
+        self.video_pref = None;
         self.queue_source = None;
         self.queue_list = None;
         self.listened_at = q.watched_at;
@@ -723,15 +742,24 @@ impl App {
     pub(super) fn video_picked(&self) -> bool {
         match self.current() {
             Some(t) if !t.has_video() => self.playing_as().is_some(),
-            Some(_) => self.video_choice().unwrap_or(self.show_video && self.playing_as().is_none()),
-            None => self.show_video,
+            Some(_) => self.video_choice().unwrap_or(self.video_default() && self.playing_as().is_none()),
+            None => self.video_default(),
         }
     }
 
     /// The current song's music video, for its Song/Video switch. Asked for the first
     /// time it's wanted, once per song.
-    pub(super) fn song_video(&mut self) -> Option<&crate::ytm::MusicVideo> {
-        let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?;
+    pub(super) fn song_video(&mut self) -> Option<crate::ytm::MusicVideo> {
+        let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?.clone();
+        self.song_video_of(&t)
+    }
+
+    /// `t`'s music video, looked up and cached once. `None` while it's looked up, when it
+    /// has none, or when it's hidden here.
+    fn song_video_of(&mut self, t: &Track) -> Option<crate::ytm::MusicVideo> {
+        if t.has_video() || self.jam.active() {
+            return None;
+        }
         if !self.music_videos.contains_key(&t.id) {
             let t = t.clone();
             if self.music_videos.len() >= 1000 {
@@ -747,8 +775,20 @@ impl App {
                 return None;
             }
         }
-        let found = self.current().and_then(|t| self.music_videos.get(&t.id))?.as_ref()?;
-        (!(self.hide_explicit && found.video.explicit)).then_some(found)
+        let found = self.music_videos.get(&t.id)?.as_ref()?;
+        (!(self.hide_explicit && found.video.explicit)).then(|| found.clone())
+    }
+
+    /// A remembered Video pick: start the current song's music video when it's known, or
+    /// ask for it first and let the answer swap it in. Nothing for a video or with none.
+    pub(super) fn play_remembered_video(&mut self) {
+        let Some(t) = self.current().cloned() else { return };
+        if !auto_song_video(self.video_pref, self.jam.active(), t.has_video(), self.playing_as().is_some()) {
+            return;
+        }
+        if self.song_video_of(&t).is_some() {
+            self.play_music_video();
+        }
     }
 
     /// Where the current track is: where it's to start from when it's waiting to (a
@@ -786,7 +826,7 @@ impl App {
         if self.playing_as().is_some() {
             return;
         }
-        let Some(found) = self.song_video().cloned() else { return };
+        let Some(found) = self.song_video() else { return };
         let Some(listed) = self.current_id().map(str::to_owned) else { return };
         self.choose_video(true);
         let at = shifted(self.current_at(), found.offset_ms);
@@ -830,9 +870,20 @@ impl App {
         // Picking up mid-song (a resume, a download that broke off): the position is the
         // song version's when one was playing, so that goes on; a music video stays one.
         // Likewise a song's music video.
-        let carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
+        let mut carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
+        // A remembered Video pick starts the next song as its music video when one is
+        // known, from the song's place in it; an unknown one is looked up and swapped in.
+        let mut video_offset = None;
+        if !swap
+            && auto_song_video(self.video_pref, self.jam.active(), track.has_video(), carried.is_some())
+            && let Some(found) = self.song_video_of(&track)
+        {
+            carried = Some(found.video);
+            video_offset = Some(found.offset_ms);
+        }
         // A link's time is a new play starting partway in: no picking up, as from 0:00.
         let from = linked.unwrap_or(at);
+        let from = video_offset.map_or(from, |ms| shifted(from, ms));
         self.queue.started();
         self.clear_staged();
         self.resume_at = None;
@@ -1211,6 +1262,7 @@ impl App {
         self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
+        self.play_remembered_video();
         self.prefetch_next();
     }
 
@@ -1590,7 +1642,7 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_default, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 
     /// Last session's song, paused: fetched ahead as Play will ask for it. As the song version
@@ -1809,6 +1861,29 @@ mod tests {
         assert!(has_song_version(true, true, false));
         // Video again shows it.
         assert!(video_on(true, Some(true)));
+    }
+
+    /// A side picked by hand for the queue outlives the track's own switch choice. With
+    /// Video remembered, a song starts as its music video; a music video with Song
+    /// remembered starts as its song; no manual pick falls back to the setting.
+    #[test]
+    fn a_remembered_side_carries_the_queue() {
+        assert!(video_default(Some(true), false));
+        assert!(!video_default(Some(false), true));
+        assert!(video_default(None, true));
+        assert!(!video_default(None, false));
+
+        assert!(auto_song_video(Some(true), false, false, false));
+        assert!(!auto_song_video(Some(true), true, false, false), "a jam plays the host's upload");
+        assert!(!auto_song_video(Some(true), false, true, false), "a video upload is already a video");
+        assert!(!auto_song_video(Some(true), false, false, true), "a stand-in is already playing");
+        assert!(!auto_song_video(Some(false), false, false, false));
+        assert!(!auto_song_video(None, false, false, false));
+
+        // A music video follows a remembered Song side into its song version.
+        assert!(as_song_version(true, video_default(Some(false), true), None, true, false));
+        // And a remembered Video side keeps it as the video.
+        assert!(!as_song_version(true, video_default(Some(true), false), None, true, false));
     }
 
     #[test]

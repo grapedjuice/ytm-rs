@@ -856,8 +856,11 @@ pub struct App {
     /// whether a song version or the video plays isn't known yet.
     song_lookup: Option<u64>,
     /// The Song/Video switch's choice for the current play, apart from the "Show music
-    /// videos" setting. A new play starts from the setting again.
+    /// videos" setting and the remembered choice for the queue.
     video_choice: Option<VideoChoice>,
+    /// The Song/Video side picked by hand for this queue: songs after it start the same
+    /// way (Video where a music video is available), until a new queue or the setting.
+    video_pref: Option<bool>,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -1576,6 +1579,7 @@ impl App {
             playing_as: None,
             song_lookup: None,
             video_choice: None,
+            video_pref: None,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),

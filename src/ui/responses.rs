@@ -970,6 +970,8 @@ impl App {
             }
             Resp::MusicVideo { song, video } => {
                 self.music_videos.insert(song, video);
+                // A remembered Video pick may have been waiting for this song's music video.
+                self.play_remembered_video();
             }
             Resp::PlayError { generation, msg, offer_backup_at, without_premium } => self.on_play_error(generation, msg, offer_backup_at, without_premium),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),

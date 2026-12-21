@@ -250,6 +250,13 @@ pub(super) fn queue_float_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("queue-float"))
 }
 
+/// The floating Up next drawer's rect on a narrow window: full height beside a full-height
+/// sidebar and floating player bar, otherwise it stops above the bar.
+fn floating_queue_rect(screen: egui::Rect, width: f32, beside_bar: bool, bar_height: f32) -> egui::Rect {
+    let bottom = if beside_bar { screen.bottom() } else { screen.bottom() - bar_height };
+    egui::Rect::from_min_max(egui::pos2(screen.right() - width, screen.top()), egui::pos2(screen.right(), bottom))
+}
+
 /// User intents collected while drawing; applied after the frame's UI pass.
 pub enum Action {
     Play(Vec<Track>, usize),
@@ -3063,25 +3070,12 @@ impl eframe::App for App {
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
             }
-            if beside_bar {
-                let [x, y] = look.chrome.bar_margin;
-                let r = egui::Panel::bottom("player").resizable(false)
-                    .exact_size(self.bar_height())
-                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 }))
-                    .show_separator_line(false)
-                    .show(ui, |ui| ui.max_rect())
-                    .inner;
-                // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
-                let slot = r.with_min_x(r.left() - side.response.rect.width());
-                floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
-                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
-            }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
+                let r = floating_queue_rect(screen, w * q, beside_bar, self.bar_height());
                 self.queue_float = Some(r);
                 egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
@@ -3105,6 +3099,21 @@ impl eframe::App for App {
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
+            }
+            // After Up next, so a full-height drawer reaches the window's bottom beside the
+            // floating player bar instead of stopping above it (#1217).
+            if beside_bar {
+                let [x, y] = look.chrome.bar_margin;
+                let r = egui::Panel::bottom("player").resizable(false)
+                    .exact_size(self.bar_height())
+                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 }))
+                    .show_separator_line(false)
+                    .show(ui, |ui| ui.max_rect())
+                    .inner;
+                // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
+                let slot = r.with_min_x(r.left() - side.response.rect.width());
+                floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
+                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
@@ -4413,6 +4422,25 @@ mod focus_mini_tests {
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
+}
+
+#[cfg(test)]
+mod floating_queue_tests {
+    use super::floating_queue_rect;
+
+    /// Up next reaches the window's bottom beside a full-height sidebar and floating bar,
+    /// and stops above the bar otherwise (#1217).
+    #[test]
+    fn a_full_height_queue_reaches_the_windows_bottom() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let full = floating_queue_rect(screen, 300.0, true, 72.0);
+        assert_eq!(full, egui::Rect::from_min_max(egui::pos2(600.0, 0.0), egui::pos2(900.0, 600.0)));
+        let above_bar = floating_queue_rect(screen, 300.0, false, 72.0);
+        assert_eq!(above_bar, egui::Rect::from_min_max(egui::pos2(600.0, 0.0), egui::pos2(900.0, 528.0)));
+        // As the drawer slides out, its right edge stays at the window's.
+        let partway = floating_queue_rect(screen, 150.0, true, 72.0);
+        assert_eq!((partway.left(), partway.right()), (750.0, 900.0));
+    }
 }
 
 #[cfg(test)]

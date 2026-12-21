@@ -45,6 +45,13 @@ settings-not-signed-in = Belum masuk
 settings-not-signed-in-desc = Masuk untuk mengakses beranda, koleksi, dan lagu yang Anda sukai.
 settings-sign-in-with-google = Masuk dengan Google
 settings-sign-in-finish = Selesaikan proses masuk pada jendela yang baru terbuka.
+settings-sign-in-with-cookies = Masuk dengan cookie
+settings-sign-in-with-cookies-desc = Tempel header Cookie dari youtube.com atau music.youtube.com di browser Anda.
+settings-paste-cookies = Tempel cookie
+settings-open-in-browser = Buka di browser
+settings-cookie-instructions = Masuk di youtube.com atau music.youtube.com di jendela browser privat dan buka alat pengembang (F12, atau ⌥⌘I di Mac). Di Network, muat ulang halaman, klik permintaan mana pun dan salin header Cookie-nya. Lalu tutup jendela privat tersebut tanpa keluar, agar browser berhenti menggunakan sesi masuk itu.
+settings-cookie-hint = Header Cookie (SAPISID=…; SID=…)
+settings-sign-in = Masuk
 settings-no-channel = { $name } (Tanpa channel)
 settings-another-channel = Channel lain
 settings-channel-not-during-transfer = Tidak dapat dilakukan saat transfer sedang berjalan
@@ -58,6 +65,8 @@ settings-pick-up-queue = Ambil antrean dari perangkat lain
 settings-pick-up-queue-desc = Saat tidak ada yang diputar di sini, ambil antrean yang terakhir diputar di ponsel atau tempat lain, dalam keadaan dijeda. Memerlukan Premium.
 settings-resume-on-open = Lanjutkan pemutaran saat aplikasi dibuka
 settings-resume-on-open-desc = Putar lagu terakhir dari tempat Anda berhenti, juga saat aplikasi dimulai di baki saat Anda masuk ke komputer.
+settings-shuffle-unplayed-albums = Acak hanya lagu album yang belum diputar
+settings-shuffle-unplayed-albums-desc = Saat Anda menyalakan acak selama album, hanya lagu yang belum mulai diputar di antrean ini yang diacak berikutnya.
 settings-smart-shuffle = Acak pintar
 settings-smart-shuffle-desc = Saat acak, lagu yang mirip dengan yang lagi diputar diselipkan, satu setiap tiga lagu. Hilang lagi kalau acaknya dimatikan.
 settings-gapless-playback = Putar tanpa jeda
@@ -65,14 +74,23 @@ settings-gapless-playback-desc = Putar lagu berurutan tanpa jeda, untuk album da
 settings-crossfade-songs = Crossfade lagu
 settings-crossfade-songs-desc = Memudarkan akhir setiap lagu dengan awal lagu berikutnya agar transisi mulus.
 settings-crossfade-length = Durasi crossfade
+settings-crossfade-style = Gaya crossfade
+settings-crossfade-style-desc = Campur dengan laju tetap, perlahan masuk dan keluar dari fade, atau tukar bass di dekat tengah.
+settings-crossfade-linear = Linear
+settings-crossfade-smooth = Mulus
+settings-crossfade-bass-swap = Tukar bass
 settings-crossfade-when-skipping = Crossfade saat lompat lagu
 settings-crossfade-when-skipping-desc = Lagu juga memudar ke lagu berikutnya saat Anda beralih maju. Saat beralih mundur atau memilih lagu secara langsung, pemutaran tetap berpindah seketika.
 settings-skip-silence = Lewati hening di akhir
 settings-skip-silence-desc = Jika lagu hening selama beberapa detik di paruh akhir, pemutaran akan beralih ke lagu berikutnya. Fitur ini melewati bagian akhir yang hening lama dan trek tersembunyi sesudahnya.
 settings-keep-screen-on = Biarkan layar tetap menyala saat musik diputar
 settings-keep-screen-on-desc = Saat lagu diputar, aplikasi meminta sistem agar layar tetap menyala, seperti saat memutar video musik. Bagaimanapun, musik meminta komputer agar tidak tidur.
+settings-double-click-play = Klik dua kali untuk memutar lagu
+settings-double-click-play-desc = Sekali klik pada lagu di daftar akan memilihnya alih-alih memutar; klik dua kali untuk memutar.
 settings-hide-explicit-songs = Sembunyikan lagu eksplisit
 settings-hide-explicit-songs-desc = Lagu bertanda E tidak ditampilkan di daftar lagu, hasil pencarian, antrean, dan putar otomatis. Lagu yang sedang diputar tetap dilanjutkan hingga selesai.
+settings-playlist-suggestions = Lagu yang disarankan di playlist
+settings-playlist-suggestions-desc = Di bawah playlist milik Anda, lagu yang disarankan YouTube Music untuk playlist tersebut, masing-masing dengan tombol untuk menambahkannya.
 settings-show-podcasts = Tampilkan podcast
 settings-show-podcasts-desc = Acara dan episode podcast: filter Podcast akan muncul di Beranda, pada hasil pencarian, serta podcast yang telah Anda simpan di koleksi.
 settings-show-comments = Tampilkan komentar
@@ -105,6 +123,8 @@ settings-sound = Suara
 settings-volume-normalization = Normalisasi volume
 settings-logarithmic-volume = Volume logaritmik
 settings-logarithmic-volume-desc = Kurva penggeser volume disesuaikan dengan persepsi pendengaran manusia terhadap kenyaringan suara, sehingga tingkat volume rendah tidak menumpuk di beberapa piksel pertama.
+settings-volume-step = Langkah volume
+settings-volume-step-desc = Seberapa jauh satu langkah roda mouse, atau Volume naik / turun, mengubah volume.
 settings-fade-when-pausing = Memudar saat jeda
 settings-fade-when-pausing-desc = Volume musik diturunkan perlahan saat dijeda, dan dinaikkan kembali saat diputar, selama seperlima detik. Jika dinonaktifkan, musik langsung berhenti dan mulai seketika.
 settings-high-quality-audio = Audio kualitas tinggi
@@ -112,6 +132,11 @@ settings-high-quality-audio-desc = 256 kbps, bukan 128 kbps, untuk akun YouTube 
 settings-output-device = Putar di
 settings-output-device-desc = Perangkat pemutaran musik: speaker atau headphone komputer ini, atau speaker di jaringan Anda (dengan Cari speaker di jaringan aktif). Jika perangkat yang dipilih tidak ada, sistem akan menggunakan perangkat default Windows hingga perangkat tersebut tersedia kembali.
 settings-output-device-desc-system = Tempat musik diputar: speaker atau headphone komputer ini, atau speaker di jaringanmu (dengan Cari speaker di jaringanmu nyala). Yang dipilih kalau tidak ada memakai default sistem sampai kembali.
+settings-pinned-devices = Perangkat yang disematkan
+settings-pinned-devices-desc = Menyematkan dua kartu suara; pintasan keyboard beralih pemutaran di antara keduanya. Atur pintasannya di Pengaturan › Pintasan keyboard.
+settings-pin-a = Sematkan A
+settings-pin-b = Sematkan B
+settings-pin-none = Tidak ada yang disematkan
 settings-this-computer = Komputer ini
 settings-on-your-network = Di jaringanmu
 settings-playing-on = Diputar di { $name }
@@ -122,7 +147,8 @@ settings-couldnt-play-on = Tidak dapat memutar di { $name }: diputar di komputer
 settings-windows-default = Default Windows
 settings-system-default = Default sistem
 settings-not-connected = { $name } (tidak tersambung)
-settings-normalization-off-desc = Lagu diputar dengan volume aslinya. Normal menyamakan semua lagu ke level yang sama, dan Pelan ke level yang sama tapi lebih rendah.
+settings-normalization-off-desc = Lagu diputar dengan volume aslinya. Normal menyamakan semua lagu ke level yang sama, Keras ke level yang sama tapi lebih tinggi, dan Pelan ke level yang sama tapi lebih rendah.
+settings-normalization-loud-desc = Semua lagu diputar di tingkat yang sama lebih tinggi, 3 dB di atas Normal: lagu yang keras diturunkan lebih sedikit, dan lagu yang pelan dinaikkan hingga 6 dB.
 settings-normalization-normal-desc = Semua lagu diputar di tingkat volume yang sama: lagu yang keras diturunkan seperti di YouTube Music, dan lagu yang pelan dinaikkan hingga 6 dB.
 settings-normalization-quiet-desc = Semua lagu diputar di tingkat volume yang sama tetapi lebih rendah: lagu yang keras diturunkan lebih jauh, sehingga lagu yang pelan jarang perlu dinaikkan.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -179,6 +205,31 @@ settings-reverb-hall = Aula
 settings-reverb-big-hall = Aula besar
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
 
+## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
+
+settings-sources = Sumber
+settings-sources-empty = Tambahkan sumber audio milik Anda sendiri, dan lagu akan diputar darinya jika sumber tersebut memilikinya. Aeri tidak menyediakan sumber apa pun.
+settings-sources-note = Dicoba sesuai urutan ini, sebelum YouTube Music. Perubahan berlaku mulai lagu berikutnya.
+settings-sources-downloads = Unduh dari sumber
+settings-sources-downloads-desc = Lagu yang Anda unduh berasal dari sumber Anda jika sumber tersebut memilikinya. File asli dipertahankan kecuali unduhan diatur ke MP3. File lossless bisa berukuran sepuluh kali lipat atau lebih, termasuk lagu yang diunduh otomatis.
+settings-source-address = Alamat sumber
+settings-source-add = Tambah
+settings-source-kept-note = Alamatnya disimpan di Windows Credential Manager, atau jika tidak dapat digunakan, di file yang hanya dapat dibaca oleh Anda.
+settings-source-kept-note-system = Alamatnya disimpan di keyring sistem, atau jika tidak dapat digunakan, di file yang hanya dapat dibaca oleh Anda.
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+settings-source-added = { $name } ({ $host }) ditambahkan.
+# Under the source address, when it can't be added.
+settings-source-bad-address = Itu bukan alamat yang dapat dimiliki sebuah sumber.
+settings-source-insecure = Gunakan alamat https://. http:// biasa hanya berfungsi di komputer ini atau jaringan rumah Anda.
+settings-source-unreachable = Tidak dapat terhubung ke alamat tersebut. Alamat tersebut mungkin sedang tidak aktif, atau diblokir oleh jaringan atau penyedia internet Anda.
+settings-source-not-a-source = Alamat tersebut tidak merespons seperti sebuah sumber.
+settings-source-no-search = Sumber tersebut tidak dapat mencari lagu, sehingga tidak dapat digunakan.
+settings-source-declined = Sumber ini tidak menerima permintaan dari Aeri.
+settings-source-already-added = Sumber tersebut sudah ada di daftar Anda.
+settings-source-save-failed = Tidak dapat menyimpan sumber Anda: { $error }
+# Under a source in the list, when its Test found that it works.
+settings-source-answered = Sumber ini merespons.
+
 ## Music videos
 
 settings-music-videos = Video musik
@@ -194,6 +245,10 @@ settings-animated-covers = Sampul bergerak
 settings-animated-covers-desc = Sampul beberapa album bergerak di layar Sedang diputar kalau Apple Music punya klip-nya.
 settings-hide-videos-in-search = Sembunyikan video dari pencarian
 settings-hide-videos-in-search-desc = Hasil pencarian hanya menampilkan lagu, album, artis, dan playlist.
+settings-home-music-videos = Tampilkan video musik di Beranda
+settings-home-music-videos-desc = Sertakan rak video musik dan video di beranda Anda alih-alih menyembunyikannya.
+settings-widescreen-home-videos = Thumbnail layar lebar di Beranda
+settings-widescreen-home-videos-desc = Tampilkan video musik di Beranda dalam format layar lebar 16:9 alih-alih memotongnya menjadi persegi.
 settings-skip-non-music-parts = Lewati bagian non-musik
 settings-skip-non-music-parts-desc = Lompati bagian percakapan, skit, dan jeda sponsor pada video musik berdasarkan penanda komunitas SponsorBlock. Tidak berlaku untuk versi album lagu.
 
@@ -201,9 +256,13 @@ settings-skip-non-music-parts-desc = Lompati bagian percakapan, skit, dan jeda s
 
 settings-romanization = Romanisasi
 settings-romanization-desc = Aksara Jepang, Korea, Mandarin, Kiril, dan lainnya ditampilkan dalam huruf Latin. Sinkron dengan lirik kalau sumbernya menyediakan.
+settings-roman-only = Hanya lirik yang diromanisasi
+settings-roman-only-desc = Tampilkan romanisasi sebagai pengganti setiap baris. Pertahankan teks asli jika romanisasi tidak tersedia.
 settings-translation = Terjemahan
 settings-translation-desc = Diterjemahkan oleh Unison, atau Google jika Unison tidak tersedia. Lirik yang menyertakan terjemahan bawaan akan menggunakan terjemahan tersebut.
 settings-translate-into = Terjemahkan ke
+settings-skip-translation = Jangan terjemahkan bahasa ini
+settings-skip-translation-desc = Pertahankan lirik asli saat sumber mengidentifikasi salah satu bahasa ini. Romanisasi tetap berfungsi.
 settings-lyrics-look = Gaya lirik
 settings-lyrics-look-desc = Lirik dari tema lain, seperti Spicy, sementara bagian lain aplikasi tetap punyamu.
 settings-text-size = Ukuran teks
@@ -213,6 +272,9 @@ settings-smaller = Lebih kecil
 settings-line-weight = Ketebalan huruf
 settings-line-weight-desc = Seberapa tebal liriknya, menggantikan bawaan tema.
 settings-theme-default = Bawaan tema
+settings-lyrics-font = Font lirik
+settings-lyrics-font-desc = Hanya untuk baris lirik. Romanisasi dan terjemahan tetap memakai font aplikasi.
+settings-lyrics-font-app = Font aplikasi
 settings-weight-light = Tipis
 settings-weight-regular = Biasa
 settings-weight-medium = Sedang
@@ -263,6 +325,8 @@ settings-always-show-seek-knob = Selalu tampilkan seek bar
 settings-always-show-seek-knob-desc = Kenop pada garis progres selalu ditampilkan, bukan hanya saat kursor diarahkan, pada tema yang memiliki kenop.
 settings-centered-search-bar = Bilah pencarian di tengah
 settings-centered-search-bar-desc = Letakkan kotak pencarian di tengah bilah atas, bukan di samping tombol navigasi.
+settings-artist-column = Kolom artis di daftar lagu
+settings-artist-column-desc = Tampilkan artis di kolomnya sendiri pada daftar lagu yang lebar alih-alih di bawah judul.
 settings-animated-background = Latar belakang bergerak
 settings-animated-background-desc = Sampul album bergeser pelan di belakang semuanya, di tema yang latarnya bergerak.
 settings-background-speed = Kecepatan latar
@@ -277,6 +341,8 @@ settings-animation-speed = Kecepatan animasi
 settings-animation-speed-desc = Seberapa cepat halaman, menu, dan panel bergerak serta memudar masuk. Lirik tetap mengikuti tempo lagu. 100% adalah bawaan tema.
 settings-smooth-scrolling = Gulir halus
 settings-smooth-scrolling-desc = Putaran roda tetikus meluncur halus. Jika mati, setiap langkah langsung bergulir. Panel sentuh menggulir sama saja dalam kedua kondisi.
+settings-rubber-band-scrolling = Gulir dengan pantulan
+settings-rubber-band-scrolling-desc = Halaman dapat ditarik melewati bagian atas atau bawahnya lalu memantul kembali. Saat mati, halaman berhenti di ujungnya.
 settings-flat-background = Latar datar
 settings-flat-background-desc = Satu warna di belakang halaman dan Sedang diputar, tanpa sampul dan tanpa gradien.
 settings-flat-background-colour = Warna latar
@@ -309,17 +375,27 @@ settings-looking-for-fonts = Mencari font…
 settings-pill-mini-player-desc = Eksperimental. Tampilan pil ringkas yang menampilkan kontrol saat kursor diarahkan. Klik dua kali untuk membuka jendela penuh.
 settings-pill-mini-player-desc-needs-opengl = Eksperimental. Tampilan pil ringkas yang menampilkan kontrol saat kursor diarahkan. Memerlukan OpenGL, bukan Vulkan.
 settings-mini-player = Mini player
+settings-auto-mini-player = Beralih ke mini player saat tidak fokus
+settings-auto-mini-player-desc = Saat Anda beralih ke aplikasi lain, jendela menjadi mini player. Kembali ke Aeri akan mengembalikan jendela penuh; mengklik mini player akan mempertahankannya.
 settings-pill-mini-player = Mini player model pil
 settings-mini-autohide = Sembunyikan kontrol otomatis
+settings-mini-swipe = Geser ke sudut
+settings-mini-swipe-desc = Geseran dua jari di touchpad di atas mini player mengirimnya ke sudut layar, alih-alih mengubah volume.
 settings-mini-autohide-desc = Di mode lirik, bilah atas dan kontrol pemutar masuk, tinggal liriknya. Mereka kembali saat kamu menunjuk mini player.
+settings-mini-translation = Tampilkan terjemahan lirik
+settings-mini-translation-desc = Saat terjemahan aktif di Lirik, tampilkan terjemahan di bawah setiap baris pada kartu atau di posisinya pada pil.
 settings-mini-pill-extended = Biarkan pil tetap terbuka di mode lirik
 settings-mini-pill-extended-desc = Mini player tetap selebar saat ditunjuk selama lirik tampil, jadi barisnya lebih lega. Menunjuknya tetap menampilkan kontrol.
 settings-mini-cover-bg = Latar sampul
 settings-mini-cover-bg-desc = Sampul lagu mengisi kartu mini player, diredupkan di belakang lirik dan kontrol.
 settings-mini-cover-blur = Indeks blur sampul
 settings-mini-cover-opacity = Opasitas sampul
+settings-mini-pill-opacity = Opasitas pil
+settings-mini-pill-opacity-desc = Seberapa solid latar pil, dan latar kartu jika tanpa sampul. Teks, sampul, dan tombol tetap solid.
 settings-keep-on-top = Selalu di atas
 settings-keep-on-top-desc = Mini player tetap di atas jendela lain.
+settings-mini-all-spaces = Tampilkan di semua desktop
+settings-mini-all-spaces-desc = Matikan ini untuk mempertahankan mini player yang disematkan di satu desktop.
 settings-pill-mini-player-restart-desc = Gaya mini player berubah mulai dari peluncuran berikutnya.
 settings-keep-on-top-wayland = Selalu di atas di Wayland
 settings-keep-on-top-wayland-desc = Wayland tidak mengizinkan aplikasi menahan jendelanya di atas yang lain, jadi aplikasi terbuka lewat XWayland. Guliran touchpad di sana tidak meluncur terus, dan teks bisa terlihat lebih lembut dengan skala pecahan.
@@ -329,6 +405,7 @@ settings-keep-on-top-wayland-restart-desc = Jendelanya berubah mulai peluncuran 
 
 settings-app-icon-note-linux = Mengubah ikon di menu aplikasi, di jendela, dan di tray
 settings-app-icon-note = Mengubah ikon di jendela, taskbar, tray, dan menu Start
+settings-app-icon-note-desktop = Pintasan desktop dipasang untuk semua pengguna, jadi ikonnya tetap seperti saat dipasang
 settings-app-icon = Ikon aplikasi
 settings-preview = Pratinjau
 settings-preview-desc = Tampilannya di taskbar dan di tray.
@@ -391,6 +468,15 @@ settings-song-info-language-desc = Bahasa yang digunakan untuk judul lagu, nama 
 settings-song-info-country = Negara info lagu
 settings-song-info-country-desc = Negara yang jadi acuan tangga lagu dan rekomendasi.
 
+## Sharing: what Copy link and Share hand out.
+
+settings-sharing = Berbagi
+settings-youtube-links = Salin sebagai tautan YouTube
+settings-youtube-links-desc = Tautan yang disalin dan dibagikan mengarah ke youtube.com alih-alih music.youtube.com.
+settings-hidden-home = Disembunyikan di Beranda
+settings-hidden-home-none = Tidak ada yang disembunyikan. Untuk menyembunyikan bagian di Beranda, gunakan ⋮ di samping judulnya.
+settings-hidden-home-show = Tampilkan
+
 ## Window
 
 settings-window = Jendela
@@ -398,7 +484,7 @@ settings-open-on = Halaman awal
 settings-open-on-desc = Halaman awal saat aplikasi dibuka. Tab di Koleksi butuh kamu masuk dulu, kecuali Unduhan; kalau belum masuk, aplikasi dibuka di Beranda.
 settings-home = Beranda
 settings-close-to-tray-desc-linux = Simpan ikon di tray. Mengklik × akan menyembunyikan jendela ke tray dan musik tetap diputar. Menu pada ikon dapat menampilkan kembali, menyembunyikan, atau menutup aplikasi. Mengklik lagu pada kontrol media sistem juga akan menampilkannya kembali, dan gunakan Ctrl+Q untuk keluar.
-settings-close-to-tray-desc = Simpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan kembali jendela, atau klik kanan untuk menyembunyikan, menampilkan, atau keluar.
+settings-close-to-tray-desc = Simpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan atau menyembunyikannya, atau klik kanan untuk menyembunyikan, menampilkan, atau keluar.
 settings-close-to-tray = Tutup ke tray
 settings-autostart = Buka saat masuk
 settings-autostart-desc = Menjalankan aplikasi saat Anda masuk ke komputer. Di baki juga mengaktifkan Tutup ke baki.
@@ -408,10 +494,14 @@ settings-autostart-minimized = Diminimalkan
 settings-autostart-tray = Di baki
 settings-autostart-failed = Tidak dapat mengubah aplikasi yang berjalan bersama komputer: { $error }
 settings-tray-click-plays = Klik ikon tray untuk memutar atau menjeda
-settings-tray-click-plays-desc = Klik pada ikon akan memutar atau menjeda sesaat kemudian, alih-alih menampilkan jendela. Klik dua kali akan menampilkan jendela kembali, begitu pula klik saat tidak ada yang bisa diputar.
+settings-tray-click-plays-desc = Klik pada ikon akan memutar atau menjeda sesaat kemudian, alih-alih menampilkan atau menyembunyikan jendela. Klik dua kali akan menampilkan atau menyembunyikannya, begitu pula klik saat tidak ada yang bisa diputar.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = Desktop ini tidak memiliki tray untuk menaruh ikon. Di GNOME, ekstensi AppIndicator menambahkannya.
 settings-song-notifications-desc = Saat lagu baru mulai diputar ketika jendela diminimalkan, berada di tray, atau tertutup jendela lain, tampilkan judul, artis, dan sampulnya melalui notifikasi.
 settings-song-notifications-unavailable = Memerlukan aplikasi yang sudah terpasang: Windows hanya menampilkan notifikasi dari aplikasi di menu Start.
 settings-song-notifications = Notifikasi lagu
+settings-media-controls = Kontrol media
+settings-media-controls-desc = Menampilkan lagu di kontrol media sistem, seperti overlay Windows untuk tombol media dan volume. Saat mati, tombol media keyboard tidak lagi menjangkau aplikasi.
 settings-close-to-tray-restart-desc = Di Wayland, jendela hanya dapat disembunyikan di tray dan ditampilkan kembali setelah aplikasi dimulai ulang. Hingga saat itu, tombol × hanya akan meminimalkannya.
 settings-title-bar = Bilah judul
 settings-title-bar-desc = Menentukan dekorasi bilah judul dan tombol jendela. Opsi Otomatis akan menggunakan dekorasi bawaan Aeri jika lingkungan desktop tidak menyediakannya (misalnya GNOME di Wayland).
@@ -422,6 +512,12 @@ settings-draw-with = Gambar pakai { $api }
 settings-renderer-restart-desc = Aplikasi menggambar pakai renderer baru mulai dari peluncuran berikutnya.
 settings-disable-rtss = Nonaktifkan overlay RTSS
 settings-disable-rtss-desc = Minta RivaTuner Statistics Server untuk tidak menampilkan overlay FPS dan perangkat keras di atas jendela ini.
+settings-settings-file = File pengaturan
+settings-settings-file-desc = Simpan preferensi Anda ke file, atau impor dari file, misalnya di komputer lain. Sesi masuk dan akun Anda tidak ada di dalamnya, begitu juga jendela, perangkat audio, dan folder unduhan komputer ini. Mengimpor akan memulai ulang aplikasi.
+settings-export-settings = Ekspor…
+settings-import-settings = Impor…
+settings-export-settings-title = Ekspor pengaturan
+settings-import-settings-title = Impor pengaturan
 settings-rtss-restart-desc = Pengaturan overlay RTSS berlaku mulai pemulaian berikutnya.
 
 ## Downloads
@@ -433,8 +529,14 @@ settings-change = Ubah
 settings-open = Buka
 settings-download-liked = Unduh lagu yang disukai
 settings-download-liked-desc = Lagu yang kamu suka langsung diunduh. Saat ini dinyalakan, dan setiap aplikasi dibuka, lagu suka yang belum terunduh ikut diunduh. Hanya kalau sudah masuk; sekitar 4 MB per lagu.
+settings-keep-downloaded-playlists = Playlist terunduh tetap sinkron
+settings-keep-downloaded-playlists-desc = Mengunduh playlist juga mengaktifkan Tetap terunduh, sehingga lagu yang ditambahkan ke playlist tersebut nanti ikut diunduh. Hanya saat masuk.
+settings-kept-cleanup = Hapus lagu yang keluar dari playlist tersimpan
+settings-kept-cleanup-desc = Menghapus file lagu saat lagu keluar dari playlist yang tetap terunduh, atau saat tanda sukanya dihapus dengan Unduh lagu yang disukai aktif. Lagu yang Anda unduh sendiri atau yang masih ada di playlist tersimpan lain tetap dipertahankan, begitu juga lagu yang diunduh sebelum pengaturan ini aktif.
 settings-folder-per-list = Taruh album dan playlist di foldernya sendiri
 settings-folder-per-list-desc = Kalau kamu mengunduh album atau playlist dari halaman atau menunya, lagunya disimpan di folder yang dinamai sesuai album atau playlist itu. Lagu yang sudah diunduh sebelumnya tetap di tempatnya.
+settings-folder-per-artist = Taruh album di folder artisnya
+settings-folder-per-artist-desc = Dengan pengaturan di atas aktif, folder album ditempatkan di dalam folder yang diberi nama sesuai artisnya. Album yang tidak memiliki satu artis di semua lagunya, dan playlist, tetap di folder unduhan. Album yang sudah diunduh tetap di tempatnya.
 settings-file-lyrics = Lirik di file
 settings-file-lyrics-desc = Lagu yang diunduh membawa lirik yang kamu lihat untuk lagu itu, untuk pemutar musik lain. Lirik tersinkron disimpan sebagai LRC.
 settings-file-lyrics-synced = Tersinkron
@@ -444,6 +546,8 @@ settings-file-format = Format file
 settings-file-format-desc = Untuk lagu yang diunduh mulai sekarang. AAC bisa diputar hampir di mana saja. Opus terdengar sedikit lebih baik dengan ukuran yang sama, tetapi beberapa pemutar dan perangkat tidak bisa memutarnya.
 settings-file-format-aac = AAC (.m4a)
 settings-file-format-opus = Opus (.opus)
+settings-file-format-mp3 = MP3 (dikonversi)
+settings-file-format-mp3-desc = Untuk lagu yang diunduh mulai sekarang. MP3 dapat diputar di semua pemutar dan perangkat, tetapi dikonversi dari stream YouTube, jadi suaranya sedikit lebih buruk daripada AAC atau Opus dan ukuran filenya lebih besar.
 settings-no-opus = Jika lagu tidak punya Opus
 settings-no-opus-desc = Beberapa lagu hanya ada dalam AAC.
 settings-no-opus-aac = Simpan sebagai AAC
@@ -512,6 +616,21 @@ settings-clearing = Lagi dibersihin…
 settings-measuring = Lagi ngukur…
 settings-cache = Cache
 settings-clear-cache = Bersihkan cache
+settings-audio-cache = Simpan lagu yang diputar di disk
+settings-audio-cache-desc = Lagu yang Anda putar disimpan di cache, sehingga memutar lagu yang sama tidak mengunduhnya lagi. Unduhan tetap diutamakan. Saat dimatikan, lagu yang tersimpan tetap ada sampai Anda membersihkan cache.
+settings-audio-cache-limit = Ruang untuk lagu yang diputar
+# How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
+settings-audio-cache-used = { $used } dari { $limit } terpakai
+settings-history = Simpan riwayat mendengarkan
+settings-history-desc = Mencatat lagu yang Anda putar dan seberapa banyak bagian yang Anda dengar, untuk statistik mendengarkan Anda. Data tetap di komputer ini dan tidak dikirim ke mana pun. Saat dimatikan, tidak ada data baru yang dicatat.
+settings-history-data = Riwayat mendengarkan
+settings-clear-history = Hapus riwayat
+settings-export-history = Ekspor riwayat
+settings-history-cleared = Riwayat mendengarkan dihapus
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+   *[other] Diekspor { $count } pemutaran
+}
 
 ## Keyboard shortcuts
 
@@ -521,7 +640,14 @@ settings-next-previous-song = Lagu berikutnya / sebelumnya
 settings-ctrl = Ctrl
 settings-volume-up-down = Volume naik / turun
 settings-shortcut-seek = Mundur / maju 5 detik di lagu
+settings-shortcut-jump = Lompat ke 0%, 10% … 90% lagu
+settings-shortcut-now-playing = Buka / tutup Sedang diputar
+settings-shortcut-device = Beralih antara dua perangkat keluaran yang disematkan
+settings-shortcut-like = Sukai lagu yang sedang diputar, atau hapus sukanya
 settings-shortcut-command-palette = Command palette: halaman, pengaturan, playlist, dan aksi
+settings-shortcut-open-settings = Buka Pengaturan
+settings-shortcut-toggle-window = Tampilkan atau sembunyikan jendela
+settings-other-keyboard-shortcuts = Pintasan keyboard lain di aplikasi
 settings-search = Cari
 settings-shortcut-find-in-list = Cari di daftar lagu
 settings-shift = Shift
@@ -539,6 +665,8 @@ settings-f5-ctrl-r = F5 / Ctrl + R
 settings-zoom-in-out = Perbesar / perkecil
 settings-shortcut-zoom-reset = Atur ulang zoom ke 100%
 settings-shortcut-leave = Keluar dari layar penuh, sedang diputar, atau mode pilih
+settings-shortcut-undo = Urungkan hal yang ditawarkan pesan terakhir untuk diurungkan
+settings-shortcut-quit = Keluar, meskipun Tutup ke tray aktif
 settings-esc = Esc
 
 ## Updates
@@ -591,3 +719,9 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } unduhan dan terus bertambah
 }
 settings-counting-downloads = Menghitung jumlah unduhan…
+
+settings-sing-desc = Unduhan Sing: { $size }
+settings-sing-none = Belum diunduh
+settings-sing-remove = Hapus
+settings-sing-removed = Unduhan Sing dihapus
+settings-sing-remove-failed = Tidak dapat menghapus seluruh unduhan Sing: { $error }

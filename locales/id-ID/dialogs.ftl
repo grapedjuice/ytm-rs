@@ -2,11 +2,28 @@
 
 dialog-clear-cache-title = Bersihkan cache?
 dialog-cache-freed-size = Ini membebaskan { $size }.
+dialog-clear-history-title = Hapus riwayat mendengarkan?
+dialog-clear-history-body = Semua pemutaran yang dicatat di komputer ini akan dihapus, untuk semua akun. Tindakan ini tidak dapat dibatalkan.
 dialog-cache-frees-space = Ini membebaskan ruang penyimpanan.
 dialog-delete-playlist-title = Hapus playlist?
 dialog-delete-playlist = Hapus playlist
 dialog-delete-upload-title = Hapus unggahan?
 dialog-delete-upload = Hapus unggahan
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Tambahkan sumber ini?
+dialog-add-source = Tambahkan sumber
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = Pasang tema ini?
+dialog-theme-link-body = Aeri akan mengunduh tema { $id } dari galeri tema dan beralih ke tema tersebut.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = Ini menggantikan tema terpasang Anda { $name }, yang memiliki ID sama.
+dialog-theme-link-install = Pasang tema
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = Ganti tema?
+dialog-theme-switch-body = Beralih ke tema bawaan { $name }?
+dialog-theme-switch = Ganti
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) akan dikirimi judul dan artis lagu yang Anda putar serta lagu berikutnya dalam antrean, dan lagu yang Anda unduh jika Anda mengaktifkan Unduh dari sumber, serta dapat melihat alamat IP Anda, atau alamat IP proxy jika Anda menggunakan proxy. Aeri tidak menyediakan atau memeriksa sumber. Hanya tambahkan sumber yang Anda percaya dan berhak Anda gunakan.
 dialog-name = Nama
 dialog-my-playlist = Playlist Saya
 dialog-search-playlists = Cari playlist
@@ -53,8 +70,39 @@ dialog-add-duplicates-body = { $count ->
 }
 dialog-add-anyway = Tetap tambahkan
 dialog-skip-duplicates = Lewati duplikat
+dialog-lyrics-title = Cari lirik
+dialog-lyrics-field-title = Judul
+dialog-lyrics-hint-title = Judul lagu
+dialog-lyrics-field-artist = Artis
+dialog-lyrics-hint-artist = Nama artis
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Opsional
+dialog-lyrics-field-duration = Durasi
+dialog-lyrics-hint-duration = mis. 3:45
+dialog-lyrics-search = Cari
+dialog-lyrics-import = Impor file…
+dialog-lyrics-searching = Mencari…
+dialog-lyrics-no-results = Tidak ada lirik ditemukan. Coba sesuaikan judul atau artis, atau impor file.
+dialog-lyrics-import-empty = File tersebut tidak berisi lirik yang dapat digunakan.
+dialog-lyrics-import-failed = Tidak dapat membaca file: { $error }
+dialog-lyrics-import-too-large = File tersebut terlalu besar untuk lirik (lebih dari { $limit } MB).
+dialog-lyrics-import-not-utf8 = File tersebut bukan teks UTF-8 atau UTF-16, sehingga tidak dapat dibaca sebagai lirik.
+dialog-lyrics-search-failed = Tidak dapat menjangkau layanan lirik. Periksa koneksi Anda lalu coba lagi.
+dialog-lyrics-file-filter = Lirik
+lyrics-source-local-file = File lokal
+dialog-lyrics-lines =
+    { $count ->
+       *[other] { $count } baris
+    }
+
+dialog-export-playlist = Ekspor playlist
+dialog-export-csv = Simpan sebagai CSV…
+dialog-export-json = Simpan sebagai JSON…
+dialog-export-extension = Gunakan ekstensi file .{ $extension } untuk format ini.
+# Asked once, on the first start since the app was renamed. ytm-rs is its old name, Aeri its new one.
 dialog-move-downloads-title = ytm-rs sekarang bernama Aeri
 dialog-move-downloads-body = Musik yang kamu unduh ada di folder lama. Pindahkan ke folder baru?
+# Each before the folder's path, on a line of its own.
 dialog-move-downloads-from = Folder lama
 dialog-move-downloads-to = Folder baru
 dialog-move-downloads = Pindahkan ke Aeri

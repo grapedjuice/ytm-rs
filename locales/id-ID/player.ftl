@@ -15,6 +15,10 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Sesuaikan dengan layar
 player-fill-video = Penuhi layar
 player-comments = Komentar
+# YouTube's graph of the parts of a song people play again, shown over the progress line.
+player-most-replayed = Paling sering diputar ulang
+# The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
+player-most-replayed-at = Paling sering diputar ulang · { $time }
 player-related = Terkait
 player-loading-related = Memuat yang terkait…
 player-no-related = Tidak ada yang terkait untuk lagu ini
@@ -80,3 +84,33 @@ player-sleep-timer = Pengatur waktu tidur
 player-sleep-off = Mati
 player-sleep-minutes = { $minutes } mnt
 player-sleep-song-end = Akhir lagu
+player-search-lyrics = Cari lirik…
+player-reset-lyrics = Atur ulang ke lirik otomatis
+
+# Sing: turns the singer down so you can sing along
+sing = Sing
+sing-tip = Nyanyi bersama: kecilkan suara penyanyi
+sing-unavailable = Sing tidak tersedia untuk podcast, live stream, atau lagu tanpa durasi yang diketahui
+sing-intro = Sing mengecilkan suara penyanyi agar Anda dapat bernyanyi bersama, untuk lagu apa pun.
+sing-download = Perlu unduhan sekali sebesar { $size }.
+sing-local = Berjalan di komputer ini: tidak ada yang dikirim ke mana pun.
+sing-off-idle = Tidak ada yang berjalan saat fitur ini mati.
+sing-install = Unduh
+sing-downloading = Mengunduh { $done } dari { $total }
+sing-cancel = Batal
+sing-install-failed = Unduhan tidak selesai: { $error }
+sing-damaged = Beberapa file Sing rusak. Unduh ulang untuk memperbaikinya.
+sing-turn-on = Aktifkan
+sing-turn-off = Nonaktifkan
+sing-reset = Atur ulang
+sing-vocals = Vokal
+sing-preparing = Menyiapkan vokal…
+sing-full = Vokal penuh: tidak ada yang berjalan.
+sing-failed = Sing berhenti: { $error }
+sing-out-of-step = Vokal tidak selaras dengan lagu ini, jadi lagu diputar apa adanya.
+sing-jam = Hanya Anda yang mendengar ini, bukan peserta lain di sesi Jam.
+sing-model = Vokal mana
+sing-model-all = Semua vokal
+sing-model-lead = Hanya vokal utama
+sing-model-all-desc = Menghilangkan semua suara, termasuk vokal latar.
+sing-model-lead-desc = Mempertahankan vokal latar dan harmoni. Vokal utama yang berlapis atau digandakan bisa tetap terdengar.

@@ -58,3 +58,9 @@ discord-view-album = Ir para o álbum
 status-kept-downloaded = Mantida baixada: as músicas adicionadas a esta playlist também são baixadas
 status-not-kept-downloaded = Não está mais mantida baixada. As músicas já baixadas continuam
 status-resumed-at = Continuando de onde você parou, em { $time }
+status-downloads-moved = Suas músicas agora estão na pasta Aeri
+status-downloads-moved-but = { $count ->
+    [one] Não foi possível mover { $count } arquivo, que continua na pasta antiga
+   *[other] Não foi possível mover { $count } arquivos, que continuam na pasta antiga
+}
+status-downloads-not-moved = Não foi possível mover suas músicas. Elas continuam na pasta antiga.

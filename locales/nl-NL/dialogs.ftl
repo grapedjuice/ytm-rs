@@ -55,3 +55,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Toch toevoegen
 dialog-skip-duplicates = Duplicaten overslaan
+dialog-move-downloads-title = ytm-rs heet nu Aeri
+dialog-move-downloads-body = Je gedownloade muziek staat in de oude map. Naar de nieuwe verplaatsen?
+dialog-move-downloads-from = Oude map
+dialog-move-downloads-to = Nieuwe map
+dialog-move-downloads = Naar Aeri verplaatsen
+dialog-move-downloads-keep = Oude map houden
+dialog-move-downloads-moving = Je muziek wordt verplaatst…

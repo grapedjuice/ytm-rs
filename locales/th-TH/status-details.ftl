@@ -46,3 +46,6 @@ discord-view-album = ดูอัลบั้ม
 status-kept-downloaded = คงไว้ที่ดาวน์โหลด: เพลงที่เพิ่มในเพลย์ลิสต์นี้จะถูกดาวน์โหลดด้วย
 status-not-kept-downloaded = ไม่คงไว้ที่ดาวน์โหลดแล้ว เพลงที่ดาวน์โหลดไว้ยังอยู่
 status-resumed-at = เล่นต่อจากที่ค้างไว้ ที่ { $time }
+status-downloads-moved = เพลงของคุณอยู่ในโฟลเดอร์ Aeri แล้ว
+status-downloads-moved-but = ย้ายไม่ได้ { $count } ไฟล์ และยังอยู่ในโฟลเดอร์เก่า
+status-downloads-not-moved = ย้ายเพลงของคุณไม่ได้ เพลงยังอยู่ในโฟลเดอร์เก่า

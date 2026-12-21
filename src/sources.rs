@@ -3,8 +3,16 @@
 //!
 //! An add-on is an address that answers three GETs with JSON; nothing it sends is ever run:
 //! - `{base}/manifest.json`: what it's called and what it can do
-//! - `{base}/search?q=&title=&artist=`: the tracks it has for a song
-//! - `{base}/stream/{id}`: where one of them is, as a plain audio file
+//! - `{base}/search?q=`: the tracks it has for a song, by its title and artist in one line.
+//!   The two aren't sent by themselves too: a source may take each for a filter, and have
+//!   neither written just so ("Song Aquafina" for "Song (Aquafina)", "One" for "One, Two").
+//! - `{base}/stream/{id}`: where one of them is, as a plain audio file, or as the manifest
+//!   of a DASH stream (`"manifest":"dash"`) that has it in FLAC (`dash.rs`). That one is
+//!   only played: a download passes it over, and asks the next.
+//!
+//! A source knows nothing of YouTube's ids: a song is looked for by its title and artist,
+//! and what comes back is told by its title, artist and length (`judge`). The last two
+//! requests carry the add-on's own settings at their defaults, and the quality asked for.
 //!
 //! The address can hold a private token (in its path or its query), so the list is kept
 //! in the credential store, and logs and errors only ever name a source, never its address.
@@ -13,7 +21,8 @@
 //! - `https` anywhere; plain `http` only on this computer, the home network (private
 //!   addresses) and `.local` names. Never link-local addresses, never another scheme.
 //! - A source on the internet can't send the app to this computer or the home network,
-//!   by the audio's address or by a redirect. One that's itself local may.
+//!   by the audio's address or by a redirect. One that's itself local may. A DASH manifest's
+//!   own address, and every one in it, are held to the same.
 //! - The address the user gave is theirs to give: an `https` name that leads to this
 //!   computer or the home network (a name of one's own for a server at home) is a local
 //!   source. Not through a proxy that looks names up itself: the name is the proxy's then.
@@ -24,9 +33,10 @@
 //!   as often as not), and is no name a source's address or its audio's may have.
 //! - Local addresses are reached directly; everything else goes by the proxy setting.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -38,17 +48,32 @@ use crate::model::Track;
 use crate::transfer::{VARIANTS, norm};
 
 const VAULT: &str = "sources";
-/// How long all sources together may take before playback goes on without them.
-const BUDGET: Duration = Duration::from_secs(6);
-/// How long one answer may take, so a source that hangs leaves time for the next.
-const REQUEST: Duration = Duration::from_secs(4);
+/// How long all sources together may take over a song. Nobody waits this long: a song that's
+/// to play now starts from elsewhere after a few seconds (`backend::HEAD_START`), and the
+/// asking goes on behind it, as it does for the next song and for downloads.
+const BUDGET: Duration = Duration::from_secs(60);
+/// How long one answer may take, so a source that hangs leaves time for the next. Some
+/// fetch a song from elsewhere first, and take ten seconds and more to say where it is.
+const REQUEST: Duration = Duration::from_secs(45);
+/// How many of a source's tracks that are the song are asked for their audio, the
+/// nearest first, before the source is passed over.
+const TRIES: usize = 3;
 /// How long adding a source waits for its manifest.
 const ADDING: Duration = Duration::from_secs(10);
-const CONNECT: Duration = Duration::from_secs(4);
-/// A source that couldn't be reached isn't asked again for this long.
+/// How long connecting may take. In tests longer than `REQUEST`: paused time jumps to the
+/// next limit while a connection is still being made, and a source that hangs would be
+/// taken for one that can't be reached.
+const CONNECT: Duration = Duration::from_secs(if cfg!(test) { 46 } else { 4 });
+/// A source that couldn't be reached, or was too slow for two songs running, isn't asked
+/// again for this long.
 const COOL_OFF: Duration = Duration::from_secs(60);
 /// How long a source that declines what it's asked is left out.
 const DECLINED_FOR: Duration = Duration::from_secs(10 * 60);
+/// The longest a play waits for a source that said it's asked too much (HTTP 429), to ask
+/// it once more.
+const SHORT: Duration = Duration::from_secs(2);
+/// The longest playing leaves out a source that said so, however long it asked for.
+const LEFT_ALONE: Duration = Duration::from_secs(10 * 60);
 /// The longest a download waits for a source that can't answer just now.
 const WAITED: Duration = Duration::from_secs(60);
 /// How long a download leaves be a source that said it can't answer just now, and not
@@ -59,13 +84,13 @@ pub const REST: Duration = if cfg!(test) { Duration::from_millis(200) } else { D
 const GIVEN_UP: Duration = Duration::from_secs(10 * 60);
 /// The search an address is tried with before it's added: a fixed one, of a work long
 /// in the public domain, and none of the user's songs.
-const TRIAL: (&str, &str) = ("Clair de Lune", "Claude Debussy");
+const TRIAL: &str = "Clair de Lune Claude Debussy";
 /// How long a manifest, and what a search found, are remembered.
 const REMEMBER: Duration = Duration::from_secs(10 * 60);
 /// How long an audio address is used at most; less when the source says it expires sooner.
 const STREAM_FOR: Duration = Duration::from_secs(5 * 60);
-/// The most JSON read from a source.
-const BODY_CAP: usize = 2 * 1024 * 1024;
+/// The most JSON read from a source, and the most of a DASH manifest.
+pub const BODY_CAP: usize = 2 * 1024 * 1024;
 const REDIRECTS: usize = 3;
 
 /// One source in the user's list.
@@ -179,6 +204,8 @@ pub struct Found {
     pub source_id: String,
     /// The audio file. May hold a token: never shown or logged.
     pub url: String,
+    /// Whether `url` is a DASH stream's manifest, and not the file itself.
+    pub dash: bool,
     /// Whether the source is a local one, which `get` needs to know to fetch `url`.
     pub local: bool,
     /// How long the source says the track runs (seconds): what its file is held to.
@@ -384,6 +411,12 @@ fn permitted(url: &Url, from_local: bool) -> Result<Class, Fail> {
     if ok { Ok(class) } else { Err(Fail::Refused) }
 }
 
+/// `permitted`, of an address in something a source pointed at (a DASH manifest). `get`
+/// sees to it too, and to where its name and its redirects lead.
+pub fn may_fetch(url: &Url, from_local: bool) -> bool {
+    permitted(url, from_local).is_ok()
+}
+
 /// The address a user pasted, as it's kept: without `/manifest.json` and any fragment,
 /// with its query (a token can be there as well as in the path).
 fn normalize(pasted: &str) -> Result<Url, AddError> {
@@ -425,24 +458,30 @@ fn endpoint(base: &Url, segments: &[&str], query: &[(&str, &str)]) -> Result<Url
 enum Fail {
     /// An address the rules above don't allow, or too many redirects.
     Refused,
-    /// No connection, or no answer in time.
+    /// No connection.
     Unreachable,
+    /// No answer in time.
+    Slow,
     /// An answer that isn't an add-on's: an error status, too much, not the JSON expected.
     Unusable,
     /// Turned away: HTTP 401 or 403.
     Declined,
-    /// Not now: HTTP 429, or an error of the server's own (5xx).
+    /// Not now: an error of the server's own (5xx).
     Busy,
+    /// Asked too much: HTTP 429, and how long it wants to be left alone, if it said.
+    TooMany(Option<Duration>),
 }
 
 impl std::fmt::Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(match self {
             Fail::Refused => "the source pointed somewhere it may not",
-            Fail::Unreachable => "the source didn't answer",
+            Fail::Unreachable => "the source can't be reached",
+            Fail::Slow => "the source didn't answer in time",
             Fail::Unusable => "the source's answer can't be used",
             Fail::Declined => "the source declined the request",
             Fail::Busy => "the source can't answer just now",
+            Fail::TooMany(_) => "the source is asked too much just now",
         })
     }
 }
@@ -452,7 +491,7 @@ impl std::error::Error for Fail {}
 /// Whether `e` is a source that couldn't be reached, or didn't answer in time: it may
 /// another time, which isn't so of an address it may not point at.
 pub fn unreachable(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<Fail>() == Some(&Fail::Unreachable)
+    matches!(e.downcast_ref::<Fail>(), Some(Fail::Unreachable | Fail::Slow))
 }
 
 /// A host name as names are compared: without the dot it may end in, in small letters.
@@ -525,8 +564,9 @@ fn client(class: Class) -> Option<reqwest::Client> {
         let b = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT)
-            .read_timeout(Duration::from_secs(30))
-            .user_agent(concat!("ytm-rs/", env!("CARGO_PKG_VERSION")));
+            // (Only so that nothing hangs for good: what asks has a shorter limit of its own.)
+            .read_timeout(BUDGET)
+            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")));
         let b = if local { b.no_proxy() } else { crate::proxy::apply(b) };
         // Set after `proxy::apply` so DoH doesn't replace `Only`'s address-class guard;
         // `Only` itself consults DoH for public sources when DoH is active.
@@ -573,7 +613,8 @@ async fn json(url: Url, from_local: bool, wait: Duration) -> Result<Value, Fail>
         let mut resp = fetch(url, from_local, &headers).await?;
         match resp.status().as_u16() {
             401 | 403 => return Err(Fail::Declined),
-            429 | 500..=599 => return Err(Fail::Busy),
+            429 => return Err(Fail::TooMany(crate::stream::asked_for(resp.headers()))),
+            500..=599 => return Err(Fail::Busy),
             _ => {}
         }
         if !resp.status().is_success() || resp.content_length().is_some_and(|n| n > BODY_CAP as u64) {
@@ -588,7 +629,32 @@ async fn json(url: Url, from_local: bool, wait: Duration) -> Result<Value, Fail>
         }
         serde_json::from_slice(&body).map_err(|_| Fail::Unusable)
     };
-    tokio::time::timeout(wait, answer).await.unwrap_or(Err(Fail::Unreachable))
+    tokio::time::timeout(wait, answer).await.unwrap_or(Err(Fail::Slow))
+}
+
+/// One source's turn in a lookup: until when there's time for it, and whether it has had
+/// its wait (`json_patient`).
+struct Turn {
+    /// When the time for all the sources is up.
+    until: tokio::time::Instant,
+    /// Whether it's for a play: a download has waits of its own (`find_in`).
+    play: bool,
+    waited: AtomicBool,
+}
+
+/// `json`, where a play waits for a source that says it's asked too much: when it asks for
+/// no more than `SHORT`, and there's that much time, the same is asked of it once more,
+/// the once in its `turn`.
+async fn json_patient(url: Url, from_local: bool, wait: Duration, turn: &Turn) -> Result<Value, Fail> {
+    let first = json(url.clone(), from_local, wait).await;
+    let Err(Fail::TooMany(Some(after))) = first else { return first };
+    let left = turn.until.saturating_duration_since(tokio::time::Instant::now());
+    if !turn.play || after > SHORT || after >= left || turn.waited.swap(true, Ordering::Relaxed) {
+        return first;
+    }
+    tokio::time::sleep(after).await;
+    // Cut off by the time being up, it's still one that did answer, and not a slow one.
+    tokio::time::timeout_at(turn.until, json(url, from_local, wait)).await.unwrap_or(first)
 }
 
 // ---- what a source says ----
@@ -599,7 +665,7 @@ struct Manifest {
     name: String,
     /// Whether it gives audio addresses at `/stream`: unsaid counts as yes.
     stream: bool,
-    /// Its settings and their defaults, which go along with a search.
+    /// Its settings and their defaults, which go along with a search and a `/stream`.
     settings: Vec<(String, String)>,
     allow_downloads: bool,
 }
@@ -622,6 +688,37 @@ fn num(v: &Value, key: &str) -> Option<u32> {
         _ => return None,
     };
     (1.0..=u32::MAX as f64).contains(&n).then_some(n as u32)
+}
+
+/// How long a track runs, in seconds: written as a number or as text, in seconds or in
+/// milliseconds, or as a clock has it ("3:45", "1:02:03"). From 30,000 up it's read as
+/// milliseconds: what is eight hours and more in seconds is read wrong, and so is what is
+/// under half a minute in milliseconds. Neither is a song's length.
+fn seconds(v: &Value, key: &str) -> Option<u32> {
+    if let Some(clock) = v.get(key).and_then(Value::as_str).filter(|s| s.contains(':')) {
+        // "3:45.5": only the last may have a part of a second, which is left out.
+        let (whole, rest) = clock.trim().split_once('.').unwrap_or((clock.trim(), ""));
+        let parts = whole.split(':').map(|part| part.parse::<u32>().ok()).collect::<Option<Vec<u32>>>()?;
+        let secs = parts.iter().try_fold(0u32, |sum, part| sum.checked_mul(60)?.checked_add(*part))?;
+        let clocks = parts.len() <= 3 && parts[1..].iter().all(|part| *part < 60) && rest.chars().all(|c| c.is_ascii_digit());
+        return (clocks && secs > 0).then_some(secs);
+    }
+    num(v, key).map(|n| if n >= 30_000 { n / 1000 } else { n })
+}
+
+/// Who a track is by, as one line: `artist`, or `artists` without it, each written as a
+/// name, as something with a `name`, or as a list of either.
+fn artist_line(v: &Value) -> String {
+    fn line(v: &Value) -> String {
+        match v {
+            Value::String(s) => s.trim().to_owned(),
+            Value::Number(n) => n.to_string(),
+            Value::Object(_) => text(v, "name").unwrap_or_default(),
+            Value::Array(list) => list.iter().map(line).filter(|name| !name.is_empty()).collect::<Vec<_>>().join(", "),
+            _ => String::new(),
+        }
+    }
+    ["artist", "artists"].iter().filter_map(|key| v.get(*key)).map(line).find(|line| !line.is_empty()).unwrap_or_default()
 }
 
 /// Yes or no, written as true/false, 1/0 or either as text.
@@ -749,10 +846,10 @@ fn guests(added: &str) -> Option<(bool, &str)> {
 
 /// Whether what a title adds (`take_apart`) says nothing of which recording it is, so
 /// one side may have it and the other not: who's featured on it, that it was remastered
-/// (and when), that it's the explicit one, the album's, the single's or the original, or
-/// that it came with a deluxe edition. Anything else ("Clean", "Demo", "Acapella",
-/// "Reprise", "Re-Recorded", "Pt. 2", "Radio Edit", "Mono", a movement's name) has to be
-/// on both sides, the same. So does "with Someone", unless the other side credits them
+/// (and when), that it's the explicit one, the album's, the single's or the original,
+/// that it came with a deluxe edition, or what was uploaded ("Official Audio"). Anything
+/// else ("Clean", "Demo", "Acapella", "Reprise", "Re-Recorded", "Pt. 2", "Radio Edit",
+/// "Mono", a movement's name) has to be on both sides, the same. So does "with Someone", unless the other side credits them
 /// (`same_title`): "with Strings" is another recording.
 fn benign(added: &str) -> bool {
     if let Some((with, _)) = guests(added) {
@@ -764,8 +861,64 @@ fn benign(added: &str) -> bool {
     let rest = words.iter().map(String::as_str).filter(|w| !year(w)).collect::<Vec<_>>().join(" ");
     const REMASTER: &[&str] = &["remaster", "remastered", "remaster version", "remastered version", "digital remaster", "digitally remastered"];
     const SAME: &[&str] = &["explicit", "explicit version", "album version", "original", "original mix", "original version", "single version", "deluxe", "deluxe edition", "deluxe version", "bonus", "bonus track"];
+    const UPLOAD: &[&str] = &["official audio", "audio", "official video", "official music video", "official lyric video", "lyric video", "lyrics", "official visualizer", "visualizer"];
     // A year goes with a remaster, and with nothing else.
-    REMASTER.contains(&rest.as_str()) || (years == 0 && SAME.contains(&rest.as_str()))
+    REMASTER.contains(&rest.as_str()) || (years == 0 && (SAME.contains(&rest.as_str()) || UPLOAD.contains(&rest.as_str())))
+}
+
+/// The film, game or album a title says the song is from, as names are compared, where
+/// that's what it adds (`take_apart`) and all of it: `From "Frozen"`, "From GTAVI: The
+/// Album", "From the Motion Picture Barbie" (and nothing for "From the Film", which
+/// doesn't name it). Only in these forms, since "from" is as often where a take was
+/// played ("From the Vault", `From "Tiny Desk"`): not a name in quotes with more after it
+/// than that it's the soundtrack, and not one with a word for a performance in it.
+fn film(added: &str) -> Option<String> {
+    const KIND: &[&str] = &["the", "original", "motion", "picture", "film", "movie", "soundtrack", "album"];
+    const ALBUM: &[&str] = &["album", "soundtrack", "original soundtrack", "motion picture soundtrack", "original motion picture soundtrack", "soundtrack version"];
+    const PLAYED: &[&str] = &[
+        "desk", "session", "sessions", "single", "singles", "vault", "radio", "show", "lounge", "tonight", "late", "later", "kexp", "take", "takes", "unplugged", "concert", "tour", "stage", "festival", "performance", "performed",
+        "room", "rehearsal", "demo", "demos", "outtake", "reprise", "mono", "stripped", "piano", "orchestral", "acapella", "cappella", "remixed", "recorded", "extended", "nightcore", "ver",
+    ];
+    /// What says, after a film's name with no quotes to end it, that it's another take.
+    const TAKE: &[&str] = &["clean", "pt", "part", "score", "alternate", "sing", "cast", "spanish"];
+    const QUOTES: [(char, char); 4] = [('"', '"'), ('\u{201c}', '\u{201d}'), ('\u{201e}', '\u{201c}'), ('\u{ab}', '\u{bb}')];
+    let added = added.trim();
+    let rest = added.get(..5).filter(|p| p.eq_ignore_ascii_case("from ")).map(|_| added[5..].trim())?;
+    if versions(added).iter().any(|v| *v != "version") || words_of(added).iter().any(|w| PLAYED.contains(&w.as_str())) {
+        return None;
+    }
+    let album = |text: &str| {
+        let words = words_of(text).join(" ");
+        ALBUM.contains(&words.strip_prefix("the ").unwrap_or(&words))
+    };
+    let opened = QUOTES.iter().filter_map(|&(open, close)| Some((rest.find(open)?, open, close))).min();
+    let named = if let Some((at, open, close)) = opened {
+        let (named, after) = rest[at + open.len_utf8()..].split_once(close)?;
+        let kind = words_of(&rest[..at]).iter().all(|w| KIND.contains(&w.as_str()));
+        (kind && !named.trim().is_empty() && (after.trim().is_empty() || album(after))).then_some(named)?
+    } else if let Some((named, _)) = rest.rsplit_once(':').filter(|(named, after)| !named.trim().is_empty() && album(after)) {
+        named
+    } else {
+        // "The film X", or "X soundtrack".
+        let words = words_of(rest);
+        let words: Vec<&str> = words.iter().map(String::as_str).skip_while(|w| matches!(*w, "the" | "original")).collect();
+        let said = matches!(words[..], ["motion", "picture", ..] | ["film" | "movie" | "soundtrack", ..] | [.., "soundtrack"]);
+        (said && !words.iter().any(|w| TAKE.contains(w)) && !rest.contains(['/', ';', ',', ':'])).then_some(rest)?
+    };
+    let named = words_of(named);
+    // "Taylor's Version" is whose recording it is, whatever it's put among.
+    (!named.iter().any(|w| w == "version")).then(|| named.iter().filter(|w| !KIND.contains(&w.as_str())).map(|w| norm(w)).collect())
+}
+
+/// A title as a source is searched for it: without what it adds that says nothing of the
+/// recording (`benign`), the film it's from (`film`) or who else is on it, which the source
+/// may well not have in its own, and a search for every word would then find nothing. What
+/// tells the recording ("Live") stays.
+fn searched(title: &str) -> String {
+    let (main, added) = take_apart(title);
+    let kept = added.iter().map(|text| text.trim()).filter(|text| !text.is_empty() && !benign(text) && film(text).is_none() && guests(text).is_none());
+    let plain = std::iter::once(main.trim()).chain(kept).collect::<Vec<_>>().join(" ");
+    if norm(&plain).is_empty() { title.trim().to_owned() } else { plain }
 }
 
 /// `norm`, or for text that's nothing but symbols (which `norm` leaves nothing of) the
@@ -796,25 +949,48 @@ impl Side<'_> {
 /// more or less), the same version words, and the same additions, less the ones that
 /// say nothing of the recording (`benign`), and less a "with Someone" whose someone the
 /// other side credits, as an artist or in its own title. Titles that are nothing but
-/// symbols ("÷", "+") have to be written the same.
-fn same_title(got: &Side, want: &Side) -> bool {
+/// symbols ("÷", "+") have to be written the same. A source's "Artist - Title" is read as
+/// that too, where the artist is one the song is by.
+///
+/// `None`: it isn't. Otherwise whether the titles alone don't settle it, and the length has
+/// to be near (`NEARER`): only one of them says which film the song is from (`film`), and
+/// it may be the film's own recording. Two that name different films aren't the same.
+fn same_title(got: &Side, want: &Side) -> Option<bool> {
+    let after_artist = || {
+        let title = got.title.replace(" \u{2013} ", " - ").replace(" \u{2014} ", " - ");
+        let (artist, title) = title.split_once(" - ")?;
+        let credited = got.by.iter().chain(want.by).any(|by| listed(by).contains(&name(artist)));
+        credited.then(|| title.to_owned())
+    };
+    as_titled(got, want).or_else(|| as_titled(&Side { title: &after_artist()?, by: got.by }, want))
+}
+
+/// `same_title`, of the titles as they stand.
+fn as_titled(got: &Side, want: &Side) -> Option<bool> {
     let ((got_main, got_added), (want_main, want_added)) = (take_apart(got.title), take_apart(want.title));
     let (a, b) = (norm(&got_main), norm(&want_main));
     if a.is_empty() || b.is_empty() {
-        return got.title.trim() == want.title.trim() && !got.title.trim().is_empty();
+        return (got.title.trim() == want.title.trim() && !got.title.trim().is_empty()).then_some(false);
     }
     if a != b {
-        return false;
+        return None;
+    }
+    let films = |added: &[String]| added.iter().filter_map(|text| film(text)).collect::<Vec<_>>();
+    let (got_films, want_films) = (films(&got_added), films(&want_added));
+    let (got_film, want_film) = (got_films.concat(), want_films.concat());
+    if got_film != want_film && !got_film.is_empty() && !want_film.is_empty() {
+        return None;
     }
     let kept = |added: &[String], others: &[String]| {
         let credited = |text: &str| guests(text).is_some_and(|(_, who)| others.contains(&name(who)) || split(who).iter().all(|name| others.contains(name)));
-        let mut kept: Vec<String> = added.iter().map(|text| text.trim()).filter(|text| !text.is_empty() && !benign(text) && !credited(text)).map(key).collect();
+        let mut kept: Vec<String> = added.iter().map(|text| text.trim()).filter(|text| !text.is_empty() && !benign(text) && film(text).is_none() && !credited(text)).map(key).collect();
         kept.sort();
         kept
     };
     let (got_kept, want_kept) = (kept(&got_added, &want.credited(&want_added)), kept(&want_added, &got.credited(&got_added)));
     // Version words in the main part itself ("Song Live") count as they did.
-    got_kept == want_kept && versions(&got_main) == versions(&want_main)
+    let same = got_kept == want_kept && versions(&got_main) == versions(&want_main);
+    same.then(|| got_film != want_film || got_films.is_empty() != want_films.is_empty())
 }
 
 /// A name as names are compared: as `norm` has it, less a leading "The".
@@ -861,8 +1037,11 @@ fn split(line: &str) -> Vec<String> {
 /// whatever joins are between left in. A name may have any of them in it ("Earth, Wind
 /// & Fire", "Tyler, The Creator", "Lil Nas X" before an "&"), and the line doesn't say
 /// which of its commas are whose; but a name never starts or ends partway through a
-/// word of the line.
+/// word of the line. Of a line longer than any credit, the names whole in its first
+/// thousand bytes.
 fn listed(line: &str) -> Vec<String> {
+    let start = &line[..line.floor_char_boundary(1000)];
+    let line = if start.len() == line.len() { line } else { joins(start).last().map_or("", |(end, _)| &start[..*end]) };
     let joins = joins(line);
     let starts: Vec<usize> = std::iter::once(0).chain(joins.iter().map(|(_, end)| *end)).collect();
     let ends: Vec<usize> = joins.iter().map(|(start, _)| *start).chain([line.len()]).collect();
@@ -876,44 +1055,79 @@ fn listed(line: &str) -> Vec<String> {
 /// Whether a source's artist line credits this artist, as YouTube Music names them: the
 /// line is that name, or has it among others (`listed`; who else it has doesn't
 /// matter). By the whole name, give or take "The": never by a name that only holds it
-/// ("Queen" isn't "The Queen Tribute Band"), and never by a part of the wanted name,
-/// which is one artist's however it's written ("Earth" isn't "Earth, Wind & Fire", nor
-/// "Tyler" "Tyler, The Creator").
+/// ("Queen" isn't "The Queen Tribute Band").
 fn same_artist(got: &str, want: &str) -> bool {
     listed(got).contains(&name(want))
+}
+
+/// Whether a source's artist line starts with the first of two artists YouTube Music has
+/// as one name ("CA7RIEL & Paco Amoroso"), where the source may credit only that one. By
+/// " & " alone, and not in a name with a comma in it ("Earth, Wind & Fire"), which is one
+/// band's. A duo that goes by such a name ("Simon & Garfunkel") can't be told from that, so
+/// "Simon" is taken for them: it takes a length as near as `judge` asks to go by it.
+fn first_artist(got: &str, want: &str) -> bool {
+    let Some((first, _)) = want.split_once(" & ").filter(|_| !want.contains(',')) else { return false };
+    let starts = joins(got).into_iter().map(|(start, _)| &got[..start]).chain([got]);
+    !first.trim().is_empty() && starts.map(name).any(|start| start == name(first))
 }
 
 /// The shortest a track may be when it's the source alone that says how long the song
 /// is: a preview isn't the song.
 const SHORTEST: u32 = 60;
 
+/// How far (seconds) a track may be from the song's length. The same recording runs a
+/// few seconds more or less from one release to another, by the silence at its ends, and
+/// YouTube Music rounds up: 3 s turned such ones away. Another cut of a song, or a
+/// preview, is seldom this near.
+pub const NEAR: u32 = 5;
+
+/// How near its length has to be for a track that's less sure to be the song: credited to
+/// only the first of the artists YouTube Music has as one name (`first_artist`), or said to
+/// be from a film by one side alone (`same_title`).
+const NEARER: u32 = 3;
+
+/// What's wrong with a track that isn't the song: the first of these that is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Miss {
+    Title,
+    Artist,
+    Length,
+}
+
 /// Whether a source's track is the song, and how near its length is (higher is
 /// nearer). No rather than maybe: the title (`same_title`), one of its artists
-/// (`same_artist`) and the length to 3 s. Where only one side says how long it is, the
-/// artist has to be the same outright, not one among others, and a length the source
-/// gives has to be a song's (`SHORTEST`); the file is then held to whichever length there
-/// is (`Found::duration`). Where neither does, no.
-fn accepts(want: &Want, title: &str, artist: &str, duration: Option<u32>) -> Option<u32> {
+/// (`same_artist`) and the length (`NEAR`). Where only one side says how long it is, the
+/// artist has to be the same outright, or all of them, not one among others, and a length
+/// the source gives has to be a song's (`SHORTEST`); the file is then held to whichever
+/// length there is (`Found::duration`). Where neither does, no.
+fn judge(want: &Want, title: &str, artist: &str, duration: Option<u32>) -> Result<u32, Miss> {
     let by: Vec<&str> = want.artists.iter().map(String::as_str).collect();
-    if !same_title(&Side { title, by: &[artist] }, &Side { title: want.title, by: &by }) {
-        return None;
+    let unsure = same_title(&Side { title, by: &[artist] }, &Side { title: want.title, by: &by }).ok_or(Miss::Title)?;
+    let near = want.duration.zip(duration).is_some_and(|(a, b)| a.abs_diff(b) <= NEARER);
+    if !want.artists.iter().any(|a| same_artist(artist, a) || (near && first_artist(artist, a))) {
+        return Err(Miss::Artist);
     }
-    if !want.artists.iter().any(|a| same_artist(artist, a)) {
-        return None;
+    if unsure && !near {
+        return Err(Miss::Length);
     }
     match (want.duration, duration) {
-        (Some(a), Some(b)) => (a.abs_diff(b) <= 3).then(|| 3 - a.abs_diff(b)),
-        (None, None) => None,
-        (None, Some(b)) if b < SHORTEST => None,
+        (Some(a), Some(b)) => NEAR.checked_sub(a.abs_diff(b)).ok_or(Miss::Length),
+        (None, None) => Err(Miss::Length),
+        (None, Some(b)) if b < SHORTEST => Err(Miss::Length),
         _ => {
             let got = norm(artist);
-            let same = want.artists.iter().any(|a| norm(a) == got) || norm(&want.artists.join(", ")) == got;
-            same.then_some(0)
+            let names = |lines: &[&str]| {
+                let mut names: Vec<String> = lines.iter().flat_map(|line| split(line)).collect();
+                names.sort();
+                names
+            };
+            let same = want.artists.iter().any(|a| norm(a) == got) || names(&by) == names(&[artist]);
+            if same { Ok(0) } else { Err(Miss::Artist) }
         }
     }
 }
 
-/// The track a search found for the song.
+/// A track a search found for the song.
 #[derive(Clone, Debug, PartialEq)]
 struct Hit {
     id: String,
@@ -924,24 +1138,63 @@ struct Hit {
     duration: Option<u32>,
 }
 
-/// The best of a search's tracks that is the song, the source's order deciding ties.
-fn parse_search(v: &Value, want: &Want) -> Option<Hit> {
-    let mut best: Option<(u32, Hit)> = None;
-    for t in v.get("tracks")?.as_array()?.iter().take(50) {
-        let (Some(id), Some(title)) = (text(t, "id"), text(t, "title")) else { continue };
-        let duration = num(t, "duration");
-        let Some(fit) = accepts(want, &title, &text(t, "artist").unwrap_or_default(), duration) else { continue };
-        if best.as_ref().is_none_or(|(b, _)| fit > *b) {
-            best = Some((fit, Hit { id, inline: text(t, "streamURL"), format: hint(text(t, "format")), duration }));
+/// What became of the tracks a song's searches gave, each counted once, for the log to say
+/// why none is the song.
+#[derive(Debug, Default)]
+struct Tally {
+    /// The ones counted, by id (by all that's said of it, for one without).
+    seen: HashSet<String>,
+    /// Without an id or a title.
+    blank: usize,
+    title: usize,
+    artist: usize,
+    length: usize,
+    /// Whether an answer had a list of tracks in it.
+    listed: bool,
+}
+
+impl std::fmt::Display for Tally {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Tally { listed: false, .. } => f.write_str("its answer has no list of tracks"),
+            t if t.seen.is_empty() => f.write_str("no tracks came back"),
+            t => write!(f, "{} tracks came back: {} of another title or version, {} by another artist, {} of another length, {} without an id or a title", t.seen.len(), t.title, t.artist, t.length, t.blank),
         }
     }
-    best.map(|(_, hit)| hit)
+}
+
+/// A search's tracks that are the song, the nearest first, the source's order deciding
+/// ties; and what was wrong with the others (added to `tally`).
+fn parse_search(v: &Value, want: &Want, tally: &mut Tally) -> Vec<Hit> {
+    let Some(tracks) = v.get("tracks").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    tally.listed = true;
+    let mut hits: Vec<(u32, Hit)> = Vec::new();
+    for t in tracks.iter().take(50) {
+        let new = usize::from(tally.seen.insert(text(t, "id").unwrap_or_else(|| t.to_string())));
+        let (Some(id), Some(title)) = (text(t, "id"), text(t, "title")) else {
+            tally.blank += new;
+            continue;
+        };
+        let duration = seconds(t, "duration");
+        match judge(want, &title, &artist_line(t), duration) {
+            Ok(fit) => hits.push((fit, Hit { id, inline: text(t, "streamURL"), format: hint(text(t, "format")), duration })),
+            Err(Miss::Title) => tally.title += new,
+            Err(Miss::Artist) => tally.artist += new,
+            Err(Miss::Length) => tally.length += new,
+        }
+    }
+    hits.sort_by_key(|(fit, _)| std::cmp::Reverse(*fit));
+    hits.into_iter().map(|(_, hit)| hit).collect()
 }
 
 /// Where a track's audio is, and what the source says about it.
 #[derive(Clone, PartialEq)]
 struct Audio {
     url: String,
+    /// `url` is a DASH manifest.
+    dash: bool,
     codec: Option<String>,
     container: Option<String>,
     sample_rate: Option<u32>,
@@ -957,15 +1210,16 @@ fn audio_url(s: &str, from_local: bool) -> Option<String> {
     Some(u.into())
 }
 
-/// A `/stream` answer, unless it's something that can't be played as a plain file:
-/// encrypted, a playlist of segments, an error, or no address.
+/// A `/stream` answer, unless it's something that can't be played:
+/// encrypted, a playlist of segments (other than a DASH manifest), an error, or no address.
 fn parse_stream(v: &Value, from_local: bool) -> Option<Audio> {
     let encrypted = match v.get("encrypted") {
         None | Some(Value::Null) => false,
         Some(said) => flag(said) != Some(false),
     };
-    let plain = text(v, "manifest").is_none_or(|m| m.eq_ignore_ascii_case("none"));
-    if encrypted || !plain || text(v, "error").is_some() {
+    let manifest = text(v, "manifest").map(|m| m.to_ascii_lowercase());
+    let dash = matches!(manifest.as_deref(), Some("dash" | "mpd" | "application/dash+xml"));
+    if encrypted || !(dash || manifest.is_none_or(|m| m == "none")) || text(v, "error").is_some() {
         return None;
     }
     let format = hint(text(v, "format"));
@@ -973,6 +1227,7 @@ fn parse_stream(v: &Value, from_local: bool) -> Option<Audio> {
     let expires = v.get("expiresAt").and_then(|e| e.as_f64().or_else(|| e.as_str()?.trim().parse().ok())).filter(|e| e.is_finite() && *e >= 1.0).map(|e| if e > 1e11 { e / 1000.0 } else { e });
     Some(Audio {
         url: audio_url(&text(v, "url")?, from_local)?,
+        dash,
         codec: hint(text(v, "codec")).or_else(|| format.clone()),
         container: hint(text(v, "container")).or(format),
         sample_rate: num(v, "sampleRate"),
@@ -994,17 +1249,26 @@ struct State {
 struct Inner {
     /// By source address; each with when it stops counting.
     manifests: HashMap<String, (Instant, Manifest)>,
-    /// By source and song: the track found, or that there was none.
-    searches: HashMap<String, (Instant, Option<Hit>)>,
+    /// By source and song: the tracks found (`parse_search`), or that there were none.
+    searches: HashMap<String, (Instant, Vec<Hit>)>,
     /// By source and track.
     streams: HashMap<String, (Instant, Audio)>,
     /// Sources that couldn't be reached, or declined, and until when they're skipped.
     cooling: HashMap<String, Instant>,
     /// The ones of those that declined: not for a download to wait out.
     turned_away: HashMap<String, Instant>,
+    /// For plays alone, by source: until when one that's asked too much is left out
+    /// (`leave_alone`). Downloads ask it all the same, and wait as it tells them (`find_in`):
+    /// for as long as it may ask for here, they'd give the song up to YouTube without asking.
+    left_alone: HashMap<String, Instant>,
     /// For downloads alone, by source: until when one that asked for time (`REST`, or
     /// what its server said) is left be.
     resting: HashMap<String, Instant>,
+    /// By source and song: that it has the song but no audio of it that can be played. For
+    /// plays alone: a download, which keeps what it gets, asks again.
+    no_use: HashMap<String, (Instant, ())>,
+    /// By source: how many songs running it was too slow for, and which the last was and when.
+    slow: HashMap<String, (u32, String, Instant)>,
     /// By source: how many downloads running found it unavailable, and when the last did.
     strikes: HashMap<String, (u32, Instant)>,
     /// By source: until when downloads don't wait for it (`GIVEN_UP`).
@@ -1040,12 +1304,56 @@ impl State {
         self.inner().cooling.insert(url.to_owned(), Instant::now() + COOL_OFF);
     }
 
+    /// A source didn't answer in time, asked from `started` on. Once may be that song's
+    /// matter (one it had to look up first), so the next song is still asked of it; two
+    /// running, and it's left out for a minute. The same `song` again (its prefetch, then
+    /// its play) isn't a second, and one asked before the last was counted ran into the
+    /// same wait: neither is counted.
+    fn too_slow(&self, s: &UserSource, song: String, started: Instant) {
+        let mut inner = self.inner();
+        let (songs, which, last) = inner.slow.entry(s.url.clone()).or_insert((0, String::new(), started));
+        if *songs > 0 && (*which == song || started <= *last) {
+            return;
+        }
+        (*songs, *which, *last) = (*songs + 1, song, Instant::now());
+        if *songs < 2 {
+            log::info!("source {}: didn't answer in time", s.name);
+            return;
+        }
+        log::info!("source {}: didn't answer in time for two songs running, left out for a minute", s.name);
+        inner.cooling.insert(s.url.clone(), Instant::now() + COOL_OFF);
+    }
+
     /// A source that turns the app away isn't asked again for every song.
     fn declined(&self, s: &UserSource) {
         log::info!("source {}: declined the request, left out for ten minutes", s.name);
         let mut inner = self.inner();
         inner.cooling.insert(s.url.clone(), Instant::now() + DECLINED_FOR);
         inner.turned_away.insert(s.url.clone(), Instant::now() + DECLINED_FOR);
+    }
+
+    /// A source said it's asked too much: playing leaves it out for as long as it `asked`
+    /// for, `LEFT_ALONE` at most, or `COOL_OFF` if it didn't say (or said no time at all,
+    /// which a play has tried by then). Told twice, the longer stands.
+    fn leave_alone(&self, s: &UserSource, asked: Option<Duration>) {
+        let wait = asked.filter(|wait| !wait.is_zero()).unwrap_or(COOL_OFF).min(LEFT_ALONE);
+        log::info!("source {}: asked too much, left out of playing for {wait:.0?}", s.name);
+        let until = Instant::now() + wait;
+        self.inner().left_alone.entry(s.url.clone()).and_modify(|at| *at = until.max(*at)).or_insert(until);
+    }
+
+    /// Whether playing leaves `s` out for now, as one that's asked too much.
+    fn left_alone(&self, s: &UserSource) -> bool {
+        self.inner().left_alone.get(&s.url).is_some_and(|until| *until > Instant::now())
+    }
+
+    /// The source at `url` answers after all: it's asked again from the next song on.
+    fn lift(&self, url: &str) {
+        let mut inner = self.inner();
+        inner.cooling.remove(url);
+        inner.turned_away.remove(url);
+        inner.left_alone.remove(url);
+        inner.slow.remove(url);
     }
 
     /// Whether downloads are leaving the source at `url` be for now (`rest`).
@@ -1128,96 +1436,173 @@ fn keep<T>(map: &mut HashMap<String, (Instant, T)>, key: &str, until: Instant, v
     map.insert(key.to_owned(), (until, value));
 }
 
-async fn manifest(state: &State, base: &Url, local: bool, wait: Duration) -> Result<Manifest, Fail> {
+async fn manifest(state: &State, base: &Url, local: bool, turn: &Turn) -> Result<Manifest, Fail> {
     if let Some(m) = fresh(&state.inner().manifests, base.as_str()) {
         return Ok(m);
     }
-    let v = json(endpoint(base, &["manifest.json"], &[])?, local, wait).await?;
+    let v = json_patient(endpoint(base, &["manifest.json"], &[])?, local, REQUEST, turn).await?;
     let m = parse_manifest(&v).map_err(|_| Fail::Unusable)?;
     keep(&mut state.inner().manifests, base.as_str(), Instant::now() + REMEMBER, m.clone());
     Ok(m)
 }
 
-/// One search of a source, as every one is made: the title and the artist, and the
-/// source's own settings at what it says they default to.
-async fn search(base: &Url, local: bool, m: &Manifest, title: &str, artist: &str, wait: Duration) -> Result<Value, Fail> {
-    let q = format!("{title} {artist}");
-    let mut query = vec![("q", q.trim()), ("title", title), ("artist", artist)];
-    query.extend(m.settings.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-    json(endpoint(base, &["search"], &query)?, local, wait).await
+/// What goes along with a search and a `/stream`: the source's own settings at what it
+/// says they default to, and the quality where it has no setting of its own for that,
+/// which some won't answer without.
+fn along(m: &Manifest) -> Vec<(&str, &str)> {
+    let mut query: Vec<(&str, &str)> = m.settings.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    if !query.iter().any(|(k, _)| k.eq_ignore_ascii_case("quality")) {
+        query.push(("quality", "LOSSLESS"));
+    }
+    query
 }
 
-/// Ask one source for the song.
-async fn ask(state: &State, s: &UserSource, want: &Want<'_>, purpose: Purpose, id: Option<&str>) -> Result<Option<Found>, Fail> {
+/// One search of a source, as every one is made: for `q`, with what goes along (`along`).
+fn search_url(base: &Url, m: &Manifest, q: &str) -> Result<Url, Fail> {
+    let mut query = vec![("q", q)];
+    query.extend(along(m));
+    endpoint(base, &["search"], &query)
+}
+
+/// The source's tracks that are the song: searched for by title and artist, and where
+/// that finds none, by the title alone (a source that has the artist under another name
+/// may find nothing for both), if there's time left for it. If that second one
+/// fails, or isn't answered in its `turn`, what the first said stands: the source did
+/// answer, and has no match. (For a play, not when it says it's asked too much: it's left
+/// out then, as it would be for saying so at the first.) But that's this once: whether what's
+/// returned is all there is to know, and may be remembered, comes with it.
+async fn look_for(base: &Url, local: bool, m: &Manifest, want: &Want<'_>, source: &str, id: Option<&str>, turn: &Turn) -> Result<(Vec<Hit>, bool), Fail> {
+    let title = searched(want.title);
+    let both = format!("{title} {}", want.artists.first().map_or("", String::as_str));
+    let (title, both, mut sure) = (title.trim(), both.trim(), true);
+    let mut tally = Tally::default();
+    let mut hits = parse_search(&json_patient(search_url(base, m, both)?, local, REQUEST, turn).await?, want, &mut tally);
+    let wait = REQUEST.min(turn.until.saturating_duration_since(tokio::time::Instant::now()));
+    if hits.is_empty() && title != both && !wait.is_zero() {
+        match json_patient(search_url(base, m, title)?, local, wait, turn).await {
+            Ok(v) => hits = parse_search(&v, want, &mut tally),
+            Err(why @ Fail::TooMany(_)) if turn.play => return Err(why),
+            Err(_) => sure = false,
+        }
+    }
+    if hits.is_empty() {
+        log::info!("source {source}: no match for {} by title and artist ({tally})", id.unwrap_or("the song"));
+    }
+    Ok((hits, sure))
+}
+
+/// Ask one source for the song, in its `turn`. `heard` is set once it answers (what's
+/// remembered of it isn't an answer).
+async fn ask(state: &State, s: &UserSource, want: &Want<'_>, purpose: Purpose, id: Option<&str>, turn: &Turn, heard: &AtomicBool) -> Result<Option<Found>, Fail> {
     let base = Url::parse(&s.url).map_err(|_| Fail::Refused)?;
     permitted(&base, true)?;
     let local = match place(state, &base).await {
         Class::Never => return Err(Fail::Refused),
         class => class == Class::Local,
     };
-    let m = manifest(state, &base, local, REQUEST).await?;
+    let m = manifest(state, &base, local, turn).await?;
     if purpose == Purpose::Download && !m.allow_downloads {
         return Ok(None);
     }
-    let artist = want.artists.first().map_or("", String::as_str);
     let search_key = search_key(&s.url, want);
+    if purpose == Purpose::Play && fresh(&state.inner().no_use, &search_key).is_some() {
+        return Ok(None);
+    }
     // Twice at most: an address that came with a search, and has since run out, means searching again.
     for _ in 0..2 {
         let remembered = fresh(&state.inner().searches, &search_key);
         let asked = remembered.is_none();
-        let hit = match remembered {
-            Some(hit) => hit,
+        let hits = match remembered {
+            Some(hits) => hits,
             None => {
-                let v = search(&base, local, &m, want.title, artist, REQUEST).await?;
-                let hit = parse_search(&v, want);
-                if hit.is_none() {
-                    log::info!("source {}: no match for {}", s.name, id.unwrap_or("the song"));
+                let (hits, sure) = look_for(&base, local, &m, want, &s.name, id, turn).await?;
+                heard.store(true, Ordering::Relaxed);
+                if sure {
+                    keep(&mut state.inner().searches, &search_key, Instant::now() + REMEMBER, hits.clone());
                 }
-                keep(&mut state.inner().searches, &search_key, Instant::now() + REMEMBER, hit.clone());
-                hit
+                hits
             }
         };
-        let Some(hit) = hit else { return Ok(None) };
-        let stream_key = format!("{}\n{}", s.url, hit.id);
-        let remembered = fresh(&state.inner().streams, &stream_key);
-        let audio = match (remembered, &hit.inline) {
-            (Some(audio), _) => audio,
-            (None, Some(url)) if asked => {
-                let Some(url) = audio_url(url, local) else { return Ok(None) };
-                Audio { url, codec: hit.format.clone(), container: hit.format.clone(), sample_rate: None, bit_depth: None, bitrate: None, expires: None }
-            }
-            (None, Some(_)) => {
-                state.inner().searches.remove(&search_key);
+        if hits.is_empty() {
+            return Ok(None);
+        }
+        let (mut unusable, mut ran_out, mut unsaved) = (None, false, false);
+        for (at, hit) in hits.iter().enumerate().take(TRIES) {
+            let stream_key = format!("{}\n{}", s.url, hit.id);
+            let remembered = fresh(&state.inner().streams, &stream_key);
+            let audio = match (remembered, &hit.inline) {
+                (Some(audio), _) => audio,
+                (None, Some(url)) if asked => {
+                    let Some(url) = audio_url(url, local) else { continue };
+                    Audio { url, dash: false, codec: hit.format.clone(), container: hit.format.clone(), sample_rate: None, bit_depth: None, bitrate: None, expires: None }
+                }
+                (None, Some(_)) => {
+                    ran_out = true;
+                    break;
+                }
+                // "." and ".." wouldn't stay a segment of their own.
+                (None, None) if !m.stream || matches!(hit.id.as_str(), "." | "..") => continue,
+                (None, None) => {
+                    let v = match json_patient(endpoint(&base, &["stream", &hit.id], &along(&m))?, local, REQUEST, turn).await {
+                        Ok(v) => {
+                            heard.store(true, Ordering::Relaxed);
+                            v
+                        }
+                        // That track's matter: the next one that's the song may do.
+                        Err(why @ (Fail::Unusable | Fail::Refused)) => {
+                            unusable = Some(why);
+                            continue;
+                        }
+                        Err(why) => return Err(why),
+                    };
+                    let Some(mut audio) = parse_stream(&v, local) else { continue };
+                    audio.codec = audio.codec.or_else(|| hit.format.clone());
+                    audio.container = audio.container.or_else(|| hit.format.clone());
+                    audio
+                }
+            };
+            // Saved as the file it came in, which a DASH stream isn't: the next may be one.
+            if audio.dash && purpose == Purpose::Download {
+                unsaved = true;
                 continue;
             }
-            // "." and ".." wouldn't stay a segment of their own.
-            (None, None) if !m.stream || matches!(hit.id.as_str(), "." | "..") => return Ok(None),
-            (None, None) => {
-                let v = json(endpoint(&base, &["stream", &hit.id], &[])?, local, REQUEST).await?;
-                let Some(mut audio) = parse_stream(&v, local) else { return Ok(None) };
-                audio.codec = audio.codec.or_else(|| hit.format.clone());
-                audio.container = audio.container.or_else(|| hit.format.clone());
-                audio
+            if at > 0 && !unsaved {
+                // The ones before it were no use: not asked for again.
+                keep(&mut state.inner().searches, &search_key, Instant::now() + REMEMBER, hits[at..].to_vec());
             }
-        };
-        let left = audio.expires.map_or(STREAM_FOR, |at| at.duration_since(SystemTime::now()).unwrap_or_default().min(STREAM_FOR));
-        if !left.is_zero() {
-            keep(&mut state.inner().streams, &stream_key, Instant::now() + left, audio.clone());
+            let left = audio.expires.map_or(STREAM_FOR, |at| at.duration_since(SystemTime::now()).unwrap_or_default().min(STREAM_FOR));
+            if !left.is_zero() {
+                keep(&mut state.inner().streams, &stream_key, Instant::now() + left, audio.clone());
+            }
+            return Ok(Some(Found {
+                source: s.name.clone(),
+                source_id: s.id.clone(),
+                url: audio.url,
+                dash: audio.dash,
+                local,
+                duration: hit.duration,
+                codec: audio.codec,
+                container: audio.container,
+                sample_rate: audio.sample_rate,
+                bit_depth: audio.bit_depth,
+                bitrate: audio.bitrate,
+                keys: (search_key, stream_key),
+                base: s.url.clone(),
+            }));
         }
-        return Ok(Some(Found {
-            source: s.name.clone(),
-            source_id: s.id.clone(),
-            url: audio.url,
-            local,
-            duration: hit.duration,
-            codec: audio.codec,
-            container: audio.container,
-            sample_rate: audio.sample_rate,
-            bit_depth: audio.bit_depth,
-            bitrate: audio.bitrate,
-            keys: (search_key, stream_key),
-            base: s.url.clone(),
-        }));
+        if !ran_out {
+            if purpose == Purpose::Play {
+                keep(&mut state.inner().no_use, &search_key, Instant::now() + COOL_OFF, ());
+            }
+            if let Some(why) = unusable {
+                return Err(why);
+            }
+            if state.first_said(s, want.title) {
+                log::info!("source {}: has {}, but not as a file that can be {}", s.name, id.unwrap_or("the song"), if unsaved { "saved" } else { "played" });
+            }
+            return Ok(None);
+        }
+        state.inner().searches.remove(&search_key);
     }
     Ok(None)
 }
@@ -1231,43 +1616,72 @@ pub struct Go<'a> {
 }
 
 /// `go`: a download's asking. A source that can't answer just now (it can't be
-/// reached, or says so) is left be for `REST` and no more the first time, for the
-/// download to ask it once more; the second time it's left out as a play leaves it,
-/// and counted against it (`State::struck`).
+/// reached, or says so) is left be for `REST`, or for as long as it asked, and no more
+/// the first time, for the download to ask it once more; the second time it's left out as
+/// a play leaves it, and counted against it (`State::struck`). One too slow to answer in
+/// time is through the first time.
 async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: Purpose, skip: &(dyn Fn(u64) -> bool + Sync), id: Option<&str>, go: Option<&Go<'_>>) -> Option<Found> {
     // The source being asked when time runs out is one that didn't answer.
     let asking = Mutex::new(None);
     let saving = go.is_some();
-    // `s` couldn't be reached, or (`busy`) said it can't answer just now.
-    let not_now = |s: &UserSource, busy: bool| {
+    let until = tokio::time::Instant::now() + BUDGET;
+    // `s`, asked from `started` on, couldn't be reached, was too slow, is asked too much or
+    // (a download's asking) said it can't answer just now.
+    let not_now = |s: &UserSource, why: Fail, started: Instant| {
         let Some(go) = go else {
-            if !busy {
-                state.cool_off(s);
+            match why {
+                Fail::Unreachable => state.cool_off(s),
+                Fail::Slow => state.too_slow(s, search_key(&s.url, want), started),
+                Fail::TooMany(asked) => state.leave_alone(s, asked),
+                _ => {}
             }
             return;
         };
+        // (No time at all is as good as none said: it's asked once more, not at once.)
+        let rest = match why {
+            Fail::TooMany(Some(asked)) if !asked.is_zero() => asked,
+            _ => REST,
+        };
         let mut again = go.again.lock().unwrap_or_else(|e| e.into_inner());
+        // One that took all of `REQUEST` and said nothing would take as long again: asking it
+        // once more would cost the download that much a song, so the once is enough.
+        if matches!(why, Fail::Slow) && !again.contains(&mark(&s.url)) {
+            again.push(mark(&s.url));
+        }
         if !again.contains(&mark(&s.url)) {
             again.push(mark(&s.url));
-            return state.rest(&s.url, REST);
+            return state.rest(&s.url, rest);
         }
         again.push(mark(&s.url));
-        if busy { state.rest(&s.url, REST) } else { state.cool_off(s) }
+        if matches!(why, Fail::Busy | Fail::TooMany(_)) { state.rest(&s.url, rest) } else { state.cool_off(s) }
         state.struck(&s.url, &s.name, go.started);
     };
     let all = async {
         for s in list.iter().filter(|s| s.enabled && (purpose == Purpose::Play || s.allow_downloads)) {
-            if skip(mark(&s.url)) || state.cooling(s) || (saving && state.resting(&s.url)) {
+            if skip(mark(&s.url)) || state.cooling(s) || (if saving { state.resting(&s.url) } else { state.left_alone(s) }) {
                 continue;
             }
-            *asking.lock().unwrap() = Some(s);
-            match ask(state, s, want, purpose, id).await {
+            // The one before it took what time there was: none to ask this one in, which
+            // isn't slow for it.
+            if tokio::time::Instant::now() >= until {
+                break;
+            }
+            let started = Instant::now();
+            *asking.lock().unwrap() = Some((s, started));
+            let heard = AtomicBool::new(false);
+            let turn = Turn { until, play: !saving, waited: AtomicBool::new(false) };
+            let answer = ask(state, s, want, purpose, id, &turn, &heard).await;
+            // An error it answered with is an answer in time too.
+            if matches!(answer, Err(Fail::Unusable | Fail::Busy | Fail::TooMany(_) | Fail::Declined)) || (answer.is_ok() && heard.load(Ordering::Relaxed)) {
+                state.inner().slow.remove(&s.url);
+            }
+            match answer {
                 Ok(Some(found)) => return Some(found),
                 Ok(None) if saving => state.answered(&s.url),
                 Ok(None) => {}
-                Err(Fail::Unreachable) => not_now(s, false),
+                Err(why @ (Fail::Unreachable | Fail::Slow | Fail::TooMany(_))) => not_now(s, why, started),
                 // A download asks once more in a while; a play goes on to the next.
-                Err(Fail::Busy) if saving => not_now(s, true),
+                Err(Fail::Busy) if saving => not_now(s, Fail::Busy, started),
                 Err(Fail::Declined) => state.declined(s),
                 Err(_) if state.first_said(s, want.title) => log::info!("source {}: its answer can't be used", s.name),
                 Err(_) => {}
@@ -1276,11 +1690,11 @@ async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: P
         }
         None
     };
-    match tokio::time::timeout(BUDGET, all).await {
+    match tokio::time::timeout_at(until, all).await {
         Ok(found) => found,
         Err(_) => {
-            if let Some(s) = asking.lock().unwrap().take() {
-                not_now(s, false);
+            if let Some((s, started)) = asking.lock().unwrap().take() {
+                not_now(s, Fail::Slow, started);
             }
             None
         }
@@ -1288,7 +1702,7 @@ async fn find_in(state: &State, list: &[UserSource], want: &Want<'_>, purpose: P
 }
 
 /// The song's audio at the first of the user's sources that has it, in their order, or
-/// `None` (within six seconds) when none does: a source that fails is passed over, with
+/// `None` (within `BUDGET`) when none does: a source that fails is passed over, with
 /// a line in the log. `Purpose::Download` leaves out sources that don't allow saving.
 /// With no sources nothing is asked or read. Dropping the future stops the asking.
 /// `skip` leaves sources out (by `Found::mark`): what's asked is the next in line, for
@@ -1307,7 +1721,7 @@ pub fn left(skip: impl Fn(u64) -> bool) -> usize {
 }
 
 fn left_in(state: &State, list: &[UserSource], skip: impl Fn(u64) -> bool) -> usize {
-    list.iter().filter(|s| s.enabled && !skip(mark(&s.url)) && !state.cooling(s)).count()
+    list.iter().filter(|s| s.enabled && !skip(mark(&s.url)) && !state.cooling(s) && !state.left_alone(s)).count()
 }
 
 /// `left` among sources of a test's own.
@@ -1447,6 +1861,7 @@ pub fn forget(found: &Found) {
 fn forget_in(state: &State, found: &Found) {
     let mut inner = state.inner();
     inner.searches.remove(&found.keys.0);
+    inner.no_use.remove(&found.keys.0);
     inner.streams.remove(&found.keys.1);
 }
 
@@ -1475,16 +1890,28 @@ pub async fn check(pasted: &str) -> Result<UserSource, AddError> {
     check_in(&STATE, pasted).await
 }
 
+/// Try a source that's in the list already, at its address there, as one is before it's
+/// added (`check`). One that answers is asked again from the next song on, if it was left
+/// out for a while; one that doesn't stays as it was. The list isn't changed either way.
+pub async fn test(url: &str) -> Result<(), AddError> {
+    test_in(&STATE, url).await
+}
+
+async fn test_in(state: &State, url: &str) -> Result<(), AddError> {
+    check_in(state, url).await?;
+    state.lift(url);
+    Ok(())
+}
+
 async fn check_in(state: &State, pasted: &str) -> Result<UserSource, AddError> {
     let base = normalize(pasted)?;
     let local = match place(state, &base).await {
         Class::Never => return Err(AddError::BadAddress),
         class => class == Class::Local,
     };
-    state.inner().manifests.remove(base.as_str());
     // Not now (429, 5xx) is said as not reached: it may answer another time.
     let why = |why| match why {
-        Fail::Unreachable | Fail::Busy => AddError::Unreachable,
+        Fail::Unreachable | Fail::Slow | Fail::Busy | Fail::TooMany(_) => AddError::Unreachable,
         Fail::Declined => AddError::Declined,
         Fail::Refused | Fail::Unusable => AddError::NotAddOn,
     };
@@ -1493,7 +1920,7 @@ async fn check_in(state: &State, pasted: &str) -> Result<UserSource, AddError> {
     let m = parse_manifest(&v)?;
     // One that describes itself and then answers no search would leave every song to
     // YouTube without a word: it's tried with one, in the time that's left of the wait.
-    let v = search(&base, local, &m, TRIAL.0, TRIAL.1, until.saturating_duration_since(Instant::now())).await.map_err(why)?;
+    let v = json(search_url(&base, &m, TRIAL).map_err(why)?, local, until.saturating_duration_since(Instant::now())).await.map_err(why)?;
     if !v.get("tracks").is_some_and(Value::is_array) {
         return Err(AddError::NotAddOn);
     }
@@ -1510,6 +1937,8 @@ mod tests {
         Json(String),
         /// A status and what's said with it, which isn't an add-on's answer.
         Said(u16, &'static str),
+        /// HTTP 429, with this for its `Retry-After`.
+        TooMany(&'static str),
         Status(u16),
         Redirect(String),
         /// More than the app reads, with no length given.
@@ -1547,6 +1976,7 @@ mod tests {
                     let _ = match route(&target) {
                         Reply::Json(body) => conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()),
                         Reply::Said(code, body) => conn.write_all(format!("HTTP/1.1 {code} Said\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()),
+                        Reply::TooMany(after) => conn.write_all(format!("HTTP/1.1 429 No\r\nRetry-After: {after}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()),
                         Reply::Status(code) => conn.write_all(format!("HTTP/1.1 {code} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()),
                         Reply::Redirect(to) => conn.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()),
                         Reply::Endless => conn.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").and_then(|()| conn.write_all(&vec![b' '; BODY_CAP + (1 << 20)])),
@@ -1582,6 +2012,11 @@ mod tests {
             t if t.contains("/stream/") => Reply::Json(stream.into()),
             _ => Reply::Status(404),
         })
+    }
+
+    /// `judge`, without what's wrong with one that isn't the song.
+    fn accepts(want: &Want, title: &str, artist: &str, duration: Option<u32>) -> Option<u32> {
+        judge(want, title, artist, duration).ok()
     }
 
     fn artists(names: &[&str]) -> Vec<String> {
@@ -1767,6 +2202,49 @@ mod tests {
     }
 
     #[test]
+    fn a_dash_manifest_is_told_from_a_file_and_from_other_manifests() {
+        let dash = |manifest: &str| parse_stream(&serde_json::json!({"url": "https://example.com/a.mpd", "manifest": manifest}), false).map(|a| a.dash);
+        for said in ["dash", "DASH", "mpd", "application/dash+xml", "Application/DASH+XML"] {
+            assert_eq!(dash(said), Some(true), "{said}");
+        }
+        for said in ["none", "None", ""] {
+            assert_eq!(dash(said), Some(false), "{said}");
+        }
+        for said in ["hls", "application/vnd.apple.mpegurl", "dash-ish", "bts", "true"] {
+            assert_eq!(dash(said), None, "{said}");
+        }
+        for refused in [r#"{"url":"https://example.com/a.mpd","manifest":"dash","encrypted":true}"#, r#"{"url":"https://example.com/a.mpd","manifest":"dash","error":"gone"}"#, r#"{"url":"http://127.0.0.1/a.mpd","manifest":"dash"}"#, r#"{"manifest":"dash"}"#] {
+            assert!(parse_stream(&serde_json::from_str(refused).unwrap(), false).is_none(), "{refused}");
+        }
+    }
+
+    /// A download has no use for a DASH stream: the source's next track of the song is asked
+    /// for, and a play that comes after still has the DASH one.
+    #[tokio::test]
+    async fn a_download_leaves_a_dash_stream_to_plays() {
+        const TWO: &str = r#"{"tracks":[{"id":"dash","title":"Blue Monday","artist":"New Order","duration":447},{"id":"file","title":"Blue Monday","artist":"New Order","duration":448}]}"#;
+        const DASH: &str = r#"{"url":"https://example.com/a.mpd","codec":"flac","manifest":"dash"}"#;
+        let serving = |file: bool| {
+            Mock::start(move |target| match target {
+                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+                t if t.contains("/search") => Reply::Json(TWO.into()),
+                t if file && t.contains("/stream/file") => Reply::Json(STREAM.into()),
+                _ => Reply::Json(DASH.into()),
+            })
+        };
+        let mock = serving(true);
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert_eq!(blue_monday(&state, &list, Purpose::Download).await.map(|f| (f.dash, f.duration)), Some((false, Some(448))));
+        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.map(|f| (f.dash, f.duration)), Some((true, Some(447))));
+        assert_eq!(blue_monday(&state, &list, Purpose::Download).await.map(|f| f.dash), Some(false));
+        let mock = serving(false);
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert!(blue_monday(&state, &list, Purpose::Download).await.is_none());
+        assert!(!state.cooling(&list[0]) && !state.resting(&list[0].url));
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some_and(|f| f.dash));
+    }
+
+    #[test]
     fn audio_that_cant_be_played_as_a_file_is_refused() {
         let stream = |s: &str, from_local: bool| parse_stream(&serde_json::from_str(s).unwrap(), from_local);
         assert!(stream(r#"{"url":"https://example.com/a"}"#, false).is_some());
@@ -1778,7 +2256,6 @@ mod tests {
             r#"{"url":"https://example.com/a","encrypted":"widevine"}"#,
             r#"{"url":"https://example.com/a","encrypted":{}}"#,
             r#"{"url":"https://example.com/a.m3u8","manifest":"hls"}"#,
-            r#"{"url":"https://example.com/a.mpd","manifest":"DASH"}"#,
             r#"{"url":"https://example.com/a","error":"not available"}"#,
             r#"{"url":"","codec":"flac"}"#,
             r#"{"codec":"flac"}"#,
@@ -1855,6 +2332,7 @@ mod tests {
             "(feat. Someone)", "[ft. Someone]", "(Featuring Someone & Another)", "feat. Someone", "ft. Someone Else",
             "(Remastered)", "(2016 Remaster)", "- Remastered 2011", "- 2009 Remastered Version", "(Digital Remaster)", "[2015 Digitally Remastered]",
             "(Explicit)", "[Explicit Version]", "(Album Version)", "(Original Mix)", "- Original Version", "(Single Version)", "(Deluxe Edition)", "[Deluxe]", "(Bonus Track)",
+            "(Official Audio)", "[Official Music Video]", "(Official Video)", "(Lyric Video)", "(Lyrics)", "(From the Film)",
         ] {
             assert!(is("Blue Monday", &format!("Blue Monday {added}")), "the source's has {added}");
             assert!(is(&format!("Blue Monday {added}"), "Blue Monday"), "the wanted one has {added}");
@@ -1865,7 +2343,7 @@ mod tests {
         for added in [
             "(Clean)", "(Demo)", "- Demo", "(Acapella)", "(A Cappella)", "(Reprise)", "(Re-Recorded)", "(Re-Recorded Version)", "(Somebody's Version)", "(Pt. 2)", "- Part II", "(Vol. 3)",
             "(Radio Edit)", "- Radio Edit", "(Mono)", "- Mono", "(Stereo)", "(Live)", "- Live at the Hall", "(Instrumental)", "(Someone Remix)", "- Extended Mix", "(Sped Up)", "(Acoustic)",
-            "- I. Allegro con brio", "(From the Film)", "(Interlude)", "(Edit)", "(1988)", "(Mono; 2014 Remaster)", "(Bonus Track Demo)", "(Explicit 2011)",
+            "- I. Allegro con brio", "(From the Vault)", "(Interlude)", "(Edit)", "(1988)", "(Mono; 2014 Remaster)", "(Bonus Track Demo)", "(Explicit 2011)",
         ] {
             assert!(!is("Blue Monday", &format!("Blue Monday {added}")), "the source's has {added}");
             assert!(!is(&format!("Blue Monday {added}"), "Blue Monday"), "the wanted one has {added}");
@@ -2028,9 +2506,9 @@ mod tests {
             (("Rock and Roll", &["Led Zeppelin"]), ("Rock 'n' Roll", "Led Zeppelin"), false), // strict
             (("Ni**as In Paris", &["JAY-Z", "Kanye West"]), ("Niggas In Paris", "JAY-Z & Kanye West"), false), // strict: censored on one side
             (("Sunflower", &["Post Malone", "Swae Lee"]), ("Sunflower (Spider-Man: Into the Spider-Verse)", "Post Malone, Swae Lee"), false), // strict
-            (("Shallow", &["Lady Gaga", "Bradley Cooper"]), ("Shallow (From A Star Is Born Soundtrack)", "Lady Gaga, Bradley Cooper"), false), // strict
+            (("Shallow", &["Lady Gaga", "Bradley Cooper"]), ("Shallow (From A Star Is Born Soundtrack)", "Lady Gaga, Bradley Cooper"), true),
             (("MONTERO (Call Me By Your Name)", &["Lil Nas X"]), ("MONTERO", "Lil Nas X"), false), // strict
-            (("Mrs. Robinson - From \"The Graduate\" Soundtrack", &["Simon & Garfunkel"]), ("Mrs. Robinson", "Simon & Garfunkel"), false), // strict
+            (("Mrs. Robinson - From \"The Graduate\" Soundtrack", &["Simon & Garfunkel"]), ("Mrs. Robinson", "Simon & Garfunkel"), true),
             // Artists: whole names, others beside them, and what isn't the same name.
             (("September", &["Earth, Wind & Fire"]), ("September", "Earth, Wind & Fire"), true),
             (("September", &["Earth, Wind & Fire"]), ("September", "Earth Wind and Fire"), true),
@@ -2047,7 +2525,8 @@ mod tests {
             (("Can't Hold Us (feat. Ray Dalton)", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us", "Macklemore & Ryan Lewis, Ray Dalton"), true),
             (("Can't Hold Us (feat. Ray Dalton)", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us (feat. Ray Dalton)", "Macklemore & Ryan Lewis"), true),
             (("Can't Hold Us", &["Macklemore"]), ("Can't Hold Us", "Macklemore & Ryan Lewis, Ray Dalton"), true),
-            (("Can't Hold Us", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us", "Macklemore"), false),
+            (("Can't Hold Us", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us", "Macklemore"), true),
+            (("Can't Hold Us", &["Macklemore & Ryan Lewis"]), ("Can't Hold Us", "Ryan Lewis"), false), // strict: the second of one name
             (("Best of My Love", &["The Emotions"]), ("Best of My Love", "Earth, Wind & Fire, The Emotions"), true),
             (("Boogie Wonderland", &["Earth, Wind & Fire", "The Emotions"]), ("Boogie Wonderland", "Earth, Wind & Fire with The Emotions"), true),
             (("Bohemian Rhapsody", &["Queen"]), ("Bohemian Rhapsody", "Someone & The Queen Tribute Band"), false),
@@ -2113,6 +2592,12 @@ mod tests {
         assert!(!is("Earth, Wind & Fire", "Earth") && !is("Earth, Wind & Fire", "Wind") && !is("Earth, Wind & Fire", "Fire"));
         assert!(is("Earth, Wind & Fire", "Earth, Wind & Fire") && is("Earth, Wind & Fire", "Earth Wind and Fire"));
         assert!(!is("Tyler, The Creator", "Tyler"));
+        // But for two joined by "&", the first of them, which the source's line starts with:
+        // a duo of that name can't be told from two artists.
+        assert!(is("CA7RIEL & Paco Amoroso", "CA7RIEL") && is("CA7RIEL & Paco Amoroso", "CA7RIEL, Paco Amoroso") && is("Simon & Garfunkel", "Simon"));
+        assert!(!is("CA7RIEL & Paco Amoroso", "Paco Amoroso") && !is("CA7RIEL & Paco Amoroso", "Someone, CA7RIEL") && !is("Simon & Garfunkel", "Simone"));
+        assert!(!is("Earth, Wind & Fire", "Someone, Earth") && !is("Earth, Wind & Fire", "Earth, Wind"));
+        assert!(!is("Iron and Wine", "Iron") && !is("Florence and the Machine", "Florence") && !is("AC/DC", "AC"));
         assert!(is("Tyler, The Creator", "Tyler, the Creator") && is("Tyler, The Creator", "Tyler The Creator"));
         // A name with what lines are joined with in it is found in a line of several,
         // whole: the line is read every way its joins let it be.
@@ -2136,6 +2621,10 @@ mod tests {
         assert!(is("Earth", "Earth, Wind & Fire") && is("Tyler", "Tyler, The Creator"));
         // A line of a great many names is read as far as its first two dozen joins.
         assert!(is("New Order", &format!("New Order{}", ", Someone".repeat(200))));
+        // Nor is a name the cap on a line's length cuts short taken for another's.
+        let long = format!("New Order, {}, Queensryche", "x".repeat(982));
+        assert!(long[..1000].ends_with(", Queen"));
+        assert!(is("New Order", &long) && !is("Queen", &long));
         // A name with one of those in it is still itself, as a whole.
         assert!(is("Simon & Garfunkel", "Simon and Garfunkel"));
         assert!(is("AC/DC", "ac/dc") && is("AC/DC", "ACDC"));
@@ -2163,9 +2652,287 @@ mod tests {
             ]}"#,
         )
         .unwrap();
-        assert_eq!(parse_search(&v, &want), Some(Hit { id: "7".into(), inline: Some("https://example.com/7".into()), format: Some("flac".into()), duration: Some(447) }));
-        assert_eq!(parse_search(&serde_json::from_str(r#"{"tracks":[]}"#).unwrap(), &want), None);
-        assert_eq!(parse_search(&serde_json::from_str(r#"{"tracks":"none"}"#).unwrap(), &want), None);
+        let mut tally = Tally::default();
+        let hits = parse_search(&v, &want, &mut tally);
+        assert_eq!(hits[0], Hit { id: "7".into(), inline: Some("https://example.com/7".into()), format: Some("flac".into()), duration: Some(447) });
+        // The others that are the song come after it.
+        assert_eq!(hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(), ["7", "near"]);
+        assert_eq!((tally.seen.len(), tally.blank, tally.title, tally.artist, tally.length), (4, 1, 1, 0, 0));
+    }
+
+    /// Why a search gave nothing is told apart in the log: no tracks, no list of them, or
+    /// tracks that aren't the song, and what's wrong with them.
+    #[test]
+    fn the_log_says_why_nothing_matched() {
+        let by = artists(&["New Order"]);
+        let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
+        let said = |answer: &str| {
+            let mut tally = Tally::default();
+            assert!(parse_search(&serde_json::from_str(answer).unwrap(), &want, &mut tally).is_empty());
+            tally.to_string()
+        };
+        assert_eq!(said(r#"{"tracks":[]}"#), "no tracks came back");
+        assert_eq!(said(r#"{"tracks":"none"}"#), "its answer has no list of tracks");
+        assert_eq!(said(r#"{"results":[]}"#), "its answer has no list of tracks");
+        let others = r#"{"tracks":[
+            {"id":"1","title":"True Faith","artist":"New Order","duration":447},
+            {"id":"2","title":"Blue Monday (Live)","artist":"New Order","duration":447},
+            {"id":"3","title":"Blue Monday","artist":"Orgy","duration":447},
+            {"id":"4","title":"Blue Monday","artist":"New Order","duration":30},
+            {"title":"Blue Monday","artist":"New Order","duration":447}
+        ]}"#;
+        assert_eq!(said(others), "5 tracks came back: 2 of another title or version, 1 by another artist, 1 of another length, 1 without an id or a title");
+        // What both of a song's searches gave counts once, and one list of two is a list.
+        let mut tally = Tally::default();
+        for answer in [others, others, r#"{"results":[]}"#] {
+            parse_search(&serde_json::from_str(answer).unwrap(), &want, &mut tally);
+        }
+        assert_eq!(tally.to_string(), said(others));
+    }
+
+    /// How long a track runs and who it's by, however an add-on writes them.
+    #[test]
+    fn lengths_and_artists_are_read_however_theyre_written() {
+        let secs = |written: &str| seconds(&serde_json::from_str(&format!(r#"{{"duration":{written}}}"#)).unwrap(), "duration");
+        for written in [r#""7:28.5""#, r#""0:07:28.25""#, "448", "448.2", r#""448""#, "448000", r#""448000""#, r#""7:28""#, r#""07:28""#, r#""0:07:28""#] {
+            assert_eq!(secs(written), Some(448), "{written}");
+        }
+        assert_eq!(secs(r#""1:02:03""#), Some(3723));
+        assert_eq!(secs("10800"), Some(10800), "three hours, not ten seconds");
+        for written in ["0", r#""0:00""#, r#""x:10""#, r#""1:2:3:4""#, r#""3:75""#, r#""1:75:00""#, r#""3:45.x""#, r#""3.5:45""#, r#""-3:45""#, r#"":""#, r#""99999999:99999999""#, "null", "[]"] {
+            assert_eq!(secs(written), None, "{written}");
+        }
+        let by = |written: &str| artist_line(&serde_json::from_str(written).unwrap());
+        assert_eq!(by(r#"{"artist":"New Order"}"#), "New Order");
+        assert_eq!(by(r#"{"artist":{"id":1,"name":"New Order"}}"#), "New Order");
+        assert_eq!(by(r#"{"artist":["Queen","David Bowie"]}"#), "Queen, David Bowie");
+        assert_eq!(by(r#"{"artists":[{"name":"Queen"},{"name":"David Bowie"}]}"#), "Queen, David Bowie");
+        assert_eq!(by(r#"{"artist":"","artists":["New Order"]}"#), "New Order");
+        assert_eq!(by(r#"{"title":"Blue Monday"}"#), "");
+        // And the song is found by them.
+        let queen = artists(&["Queen", "David Bowie"]);
+        let want = Want { title: "Under Pressure", artists: &queen, duration: Some(248) };
+        let v = serde_json::from_str(r#"{"tracks":[{"id":"1","title":"Under Pressure","artists":[{"name":"Queen"},{"name":"David Bowie"}],"duration":248000}]}"#).unwrap();
+        assert_eq!(parse_search(&v, &want, &mut Tally::default()).len(), 1);
+        // All of its artists, however they're joined, where the source gives no length.
+        for line in ["Queen & David Bowie", "David Bowie, Queen", "Queen"] {
+            assert!(accepts(&want, "Under Pressure", line, None).is_some(), "{line}");
+        }
+        assert!(accepts(&want, "Under Pressure", "Queen & Someone", None).is_none());
+    }
+
+    /// A song from a film, show or game says so on one side and not the other; and YouTube
+    /// Music may have its two artists as one name.
+    #[test]
+    fn a_soundtracks_song_is_the_song_however_its_listed() {
+        let secs = Some(196);
+        let listings: [(&str, &[&str]); 3] = [
+            ("Sexy Magic (from GTAVI: The Album) (feat. Grand Theft Auto VI)", &["CA7RIEL & Paco Amoroso", "PinkPantheress", "Fred again..", "Etienne De Cr\u{e9}cy"]),
+            ("Sexy Magic (from GTAVI: The Album)", &["CA7RIEL & Paco Amoroso"]),
+            ("Sexy Magic (from GTAVI: The Album)", &["CA7RIEL", "Paco Amoroso"]),
+        ];
+        for (title, by) in listings {
+            let by = artists(by);
+            let want = Want { title, artists: &by, duration: secs };
+            assert_eq!(searched(title), "Sexy Magic");
+            for title in ["Sexy Magic", "Sexy Magic (from GTAVI: The Album)", "Sexy Magic - From GTAVI: The Album", "Sexy Magic - From \"GTAVI\"", "Sexy Magic (feat. PinkPantheress)"] {
+                for artist in ["CA7RIEL & Paco Amoroso", "CA7RIEL, Paco Amoroso", "CA7RIEL", "CA7RIEL & Paco Amoroso, PinkPantheress, Fred again.. & Etienne De Cr\u{e9}cy"] {
+                    assert!(accepts(&want, title, artist, Some(195)).is_some(), "{title} by {artist}");
+                }
+            }
+            for title in ["Sexy Magic (Live)", "Sexy Magic (Instrumental)", "Sexy Magic (Sped Up)", "Sexy Magic (Remix)", "Sexy"] {
+                assert_eq!(judge(&want, title, "CA7RIEL & Paco Amoroso", secs), Err(Miss::Title), "{title}");
+            }
+            assert_eq!(judge(&want, "Sexy Magic", "Someone", secs), Err(Miss::Artist));
+        }
+        let by = artists(listings[0].1);
+        let want = Want { title: listings[0].0, artists: &by, duration: secs };
+        assert_eq!(judge(&want, "Sexy Magic", "CA7RIEL", Some(191)), Err(Miss::Artist), "the first of one name takes a nearer length");
+        for from in [
+            "(From \"Frozen\")", "- From \"Frozen\"", "(From \u{201c}Frozen\u{201d})", "(From \"Frozen\" Soundtrack)", "(From \"Frozen\"/Soundtrack Version)", "[From The Motion Picture \"Frozen\"]",
+            "- From the Motion Picture Frozen", "(From the Film)", "(From the Original Soundtrack Frozen)", "(From Frozen: The Album)", "(from GTAVI: Original Motion Picture Soundtrack)",
+        ] {
+            let with = format!("Let It Go {from}");
+            assert!(taken(("Let It Go", "Someone"), (&with, "Someone")), "the source's has {from}");
+            assert!(taken((&with, "Someone"), ("Let It Go", "Someone")), "the wanted one has {from}");
+            assert!(taken((&with, "Someone"), (&with, "Someone")), "both have {from}");
+            // On one side alone it takes a length that near, known on both.
+            let by = artists(&["Someone"]);
+            let want = |duration| Want { title: "Let It Go", artists: &by, duration };
+            assert_eq!(judge(&want(Some(240)), &with, "Someone", Some(244)), Err(Miss::Length), "{from}");
+            assert!(judge(&want(Some(240)), "Let It Go", "Someone", Some(244)).is_ok());
+            assert_eq!([judge(&want(None), &with, "Someone", Some(240)), judge(&want(Some(240)), &with, "Someone", None)], [Err(Miss::Length); 2], "{from}");
+        }
+        for other in [
+            "(From The Ed Sullivan Show)", "(From The Tonight Show Starring Jimmy Fallon)", "(From the BBC Radio Show)", "(From \"Tiny Desk\")", "(From \"Spotify Singles\")", "(From \"The Vault\")", "(\"From The Vault\")",
+            "(From \"Frozen\" / Remixed)", "(From \"Frozen\" / A Cappella)", "(From \"Frozen\" / Re-Recorded)", "(From \"Frozen\" / Extended)", "(From \"Frozen\" / Spanish)", "(From \"Frozen\" / Nightcore)",
+            "(From \"Star Wars\" / Pt. 2)", "(From '99)", "(From the '70s)", "(From \"Frozen\" / Instrumental)", "(From \"Frozen\" / Film Version)", "(From \"Frozen\") [Karaoke Version]", "(From \"Frozen)",
+            "(From \"Live Lounge\")", "(From \"MTV Unplugged\")", "(From \"The Late Show\")", "(From \"Abbey Road Sessions\")", "(From the Motion Picture Frozen / Spanish)", "(From the Film Version)",
+            "(From \"Fearless Taylor's Version\")", "(From Fearless Taylor's Version: The Album)", "(From \"Triple J Like A Version\")", "(From \"Frozen Spanish Version\")",
+            "(From the Motion Picture Frozen, Spanish)", "(From the Motion Picture Frozen Clean)", "(From the Film Frozen Pt. 2)", "(From the Soundtrack Sing-Along)", "(From the Movie Score)", "(From the Film Frozen: Cast Recording)", "(From the Alternate Soundtrack)",
+            "(From \"Later with Jools Holland\")", "(From \"KEXP\")",
+            "(From the Vault)", "- From THE FIRST TAKE", "- From \"THE FIRST TAKE\"", "(From the Live Album)", "(Live From \"Frozen\")", "- movie ver.", "(Movie Version)", "(From)", "(From Frozen)",
+        ] {
+            assert!(!taken(("Let It Go", "Someone"), (&format!("Let It Go {other}"), "Someone")), "the source's has {other}");
+            assert!(!taken((&format!("Let It Go {other}"), "Someone"), ("Let It Go", "Someone")), "the wanted one has {other}");
+        }
+        // Both name one: the same, however it's written, or it's another film's song.
+        let both = |a: &str, b: &str| taken((&format!("Main Title {a}"), "Someone"), (&format!("Main Title {b}"), "Someone"));
+        assert!(!both("(From \"Star Wars\")", "(From \"Superman\")"));
+        assert!(!both("(From Star Wars: The Album)", "- From the Motion Picture Superman"));
+        assert!(both("(from GTAVI: The Album)", "- From \"GTAVI\"") && both("(From \"Star Wars\" Soundtrack)", "(From the Motion Picture \"Star Wars\")"));
+        assert!(both("(From the Film)", "(From \"Star Wars\")"));
+    }
+
+    /// That a source's audio of a song was no use is remembered for plays: a download straight
+    /// after asks, and gets it if it's there by then.
+    #[tokio::test]
+    async fn a_download_asks_again_for_audio_a_play_couldnt_get() {
+        let back = Arc::new(AtomicBool::new(false));
+        let mock = Mock::start({
+            let back = back.clone();
+            move |target| match target {
+                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+                t if t.contains("/search") => Reply::Json(TRACKS.into()),
+                _ if back.load(Ordering::Relaxed) => Reply::Json(STREAM.into()),
+                _ => Reply::Status(404),
+            }
+        });
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
+        back.store(true, Ordering::Relaxed);
+        let asked = mock.targets().len();
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
+        assert_eq!(mock.targets().len(), asked, "a play asked again within the minute");
+        assert!(blue_monday(&state, &list, Purpose::Download).await.is_some());
+    }
+
+    /// "Artist - Title", as a source may title a track, is the title.
+    #[test]
+    fn a_title_after_its_artist_is_the_title() {
+        let is = |want: &str, got: &str| taken((want, "New Order"), (got, "New Order"));
+        assert!(is("Blue Monday", "New Order - Blue Monday"));
+        assert!(is("Blue Monday", "New Order \u{2013} Blue Monday (Official Video)"));
+        assert!(is("Blue Monday (Live)", "New Order - Blue Monday - Live"));
+        assert!(!is("Blue Monday", "New Order - Blue Monday (Live)"));
+        assert!(!is("Blue Monday", "Orgy - Blue Monday"));
+        assert!(!is("Blue Monday", "New Order - True Faith"));
+        // A song named for its artist still is.
+        assert!(is("New Order", "New Order - 2016 Remaster") && !is("New Order", "New Order - Live"));
+    }
+
+    /// The same recording on another release is a few seconds longer or shorter; another
+    /// cut, or a preview, is further off.
+    #[test]
+    fn a_tracks_length_is_the_songs_give_or_take_five_seconds() {
+        let by = artists(&["Earth, Wind & Fire"]);
+        let want = Want { title: "September", artists: &by, duration: Some(218) };
+        for secs in [213, 214, 218, 223] {
+            assert_eq!(judge(&want, "September", "Earth, Wind & Fire", Some(secs)), Ok(NEAR - 218u32.abs_diff(secs)));
+        }
+        for secs in [30, 60, 144, 212, 224, 235, 429] {
+            assert_eq!(judge(&want, "September", "Earth, Wind & Fire", Some(secs)), Err(Miss::Length));
+        }
+    }
+
+    /// Told by its length and its names, as sources write them: who else is on it in the artist
+    /// line, and a title's own brackets.
+    #[test]
+    fn a_track_found_by_one_line_is_told_from_the_others() {
+        assert!(taken(("Lost In The World", "Kanye West"), ("Lost In The World", "Kanye West, Bon Iver")));
+        let kanye = artists(&["Kanye West"]);
+        let want = Want { title: "Lost In The World", artists: &kanye, duration: Some(257) };
+        assert_eq!(judge(&want, "Lost In The World", "Kanye West, Bon Iver", Some(257)), Ok(NEAR));
+        assert_eq!(judge(&want, "Lost In The World", "Bon Iver", Some(257)), Err(Miss::Artist));
+        let juice = artists(&["Juice WRLD"]);
+        let want = Want { title: "World Tour (Aquafina)", artists: &juice, duration: Some(200) };
+        assert_eq!(judge(&want, "World Tour (Aquafina)", "Juice WRLD", Some(200)), Ok(NEAR));
+        assert_eq!(judge(&want, "World Tour", "Juice WRLD", Some(200)), Err(Miss::Title));
+        assert_eq!(judge(&want, "World Tour (Aquafina) [Live]", "Juice WRLD", Some(200)), Err(Miss::Title));
+    }
+
+    /// With no artist to add, there's one search to make and not the same twice.
+    #[tokio::test]
+    async fn the_same_search_isnt_made_twice() {
+        for by in [&[][..], &[" "]] {
+            let mock = addon(MANIFEST, r#"{"tracks":[]}"#, STREAM);
+            let by = artists(by);
+            let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
+            assert!(find_in(&State::default(), &[mock.source("a")], &want, Purpose::Play, &|_| false, None, None).await.is_none());
+            assert_eq!(mock.targets()[1..], ["/a/search?q=Blue+Monday&quality=lossless"]);
+        }
+    }
+
+    #[test]
+    fn a_song_is_searched_for_without_what_says_nothing() {
+        let is = |title: &str, as_searched: &str| assert_eq!(searched(title), as_searched);
+        is("Levitating (feat. DaBaby)", "Levitating");
+        is("Here Comes The Sun (Remastered 2009)", "Here Comes The Sun");
+        is("Sexy Magic (from GTAVI: The Album)", "Sexy Magic");
+        is("Let It Go (From \"Frozen\")", "Let It Go");
+        is("Stuck with U (with Justin Bieber)", "Stuck with U");
+        // What tells the recording stays, and so does a title that's all brackets or symbols.
+        is("Comfortably Numb (Live)", "Comfortably Numb Live");
+        is("Despacito (Remix) (feat. Justin Bieber)", "Despacito Remix");
+        is("World Tour (Aquafina)", "World Tour Aquafina");
+        is("Love Story (Taylor\u{2019}s Version)", "Love Story Taylor\u{2019}s Version");
+        is("(Sittin' On) The Dock of the Bay", "(Sittin' On) The Dock of the Bay");
+        is("\u{f7}", "\u{f7}");
+        is("\u{591c}\u{306b}\u{99c6}\u{3051}\u{308b}", "\u{591c}\u{306b}\u{99c6}\u{3051}\u{308b}");
+    }
+
+    /// A source that finds nothing for a title and an artist is asked for the title alone,
+    /// once, and what it then gives is held to the same.
+    #[tokio::test]
+    async fn a_search_that_finds_nothing_is_made_again_by_title() {
+        let by_title = |tracks: &'static str| {
+            Mock::start(move |target| match target {
+                t if t.contains("/manifest.json") => Reply::Json(r#"{"id":"mock"}"#.into()),
+                t if t.contains("New+Order") => Reply::Json(r#"{"tracks":[]}"#.into()),
+                t if t.contains("/search") => Reply::Json(tracks.into()),
+                _ => Reply::Json(STREAM.into()),
+            })
+        };
+        let mock = by_title(TRACKS);
+        assert!(blue_monday(&State::default(), &[mock.source("a")], Purpose::Play).await.is_some());
+        // The quality goes along with all of them, though the manifest has no setting for it.
+        assert_eq!(mock.targets()[1..], ["/a/search?q=Blue+Monday+New+Order&quality=LOSSLESS", "/a/search?q=Blue+Monday&quality=LOSSLESS", "/a/stream/a%2Fb%3Fc?quality=LOSSLESS"]);
+        let mock = by_title(r#"{"tracks":[{"id":"1","title":"Blue Monday","artist":"Orgy","duration":447}]}"#);
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
+        assert_eq!(mock.targets().len(), 3);
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
+        assert_eq!(mock.targets().len(), 3, "that it has none is remembered");
+    }
+
+    /// A track whose audio can't be had leaves the source's other ones of the song, three
+    /// in all; the one that did is the one remembered.
+    #[tokio::test]
+    async fn the_next_track_is_tried_when_ones_audio_is_no_use() {
+        const FOUR: &str = r#"{"tracks":[{"id":"gone","title":"Blue Monday","artist":"New Order","duration":447},{"id":"hls","title":"Blue Monday","artist":"New Order","duration":447},{"id":"good","title":"Blue Monday","artist":"New Order","duration":448},{"id":"fourth","title":"Blue Monday","artist":"New Order","duration":449}]}"#;
+        let serving = |good: &'static str| {
+            Mock::start(move |target| match target {
+                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+                t if t.contains("/search") => Reply::Json(FOUR.into()),
+                t if t.contains("/stream/hls") => Reply::Json(r#"{"url":"https://example.com/a.m3u8","manifest":"hls"}"#.into()),
+                t if t.contains(good) => Reply::Json(STREAM.into()),
+                _ => Reply::Status(404),
+            })
+        };
+        let asked = |mock: &Mock| mock.targets().iter().filter(|t| t.contains("/stream/")).count();
+        let mock = serving("/stream/good");
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().duration, Some(448));
+        assert_eq!(asked(&mock), 3);
+        state.inner().streams.clear();
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
+        assert_eq!(asked(&mock), 4);
+        let mock = serving("/stream/fourth");
+        let (state, list) = (State::default(), [mock.source("a")]);
+        for _ in 0..2 {
+            assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
+            assert_eq!(asked(&mock), 3, "that none of them will do is remembered");
+        }
     }
 
     #[tokio::test]
@@ -2175,7 +2942,7 @@ mod tests {
         let s = check_in(&state, &format!("http://{}/t0ken/manifest.json?key=s3cret", mock.addr)).await.unwrap();
         assert_eq!(s, UserSource { url: format!("http://{}/t0ken?key=s3cret", mock.addr), name: "Mock".into(), id: "mock".into(), enabled: true, allow_downloads: true });
         // Its manifest, then one search: a fixed one, as any search is made.
-        assert_eq!(mock.targets(), ["/t0ken/manifest.json?key=s3cret", "/t0ken/search?key=s3cret&q=Clair+de+Lune+Claude+Debussy&title=Clair+de+Lune&artist=Claude+Debussy&quality=lossless"]);
+        assert_eq!(mock.targets(), ["/t0ken/manifest.json?key=s3cret", "/t0ken/search?key=s3cret&q=Clair+de+Lune+Claude+Debussy&quality=lossless"]);
         // Nothing of YouTube's goes along.
         for head in mock.seen.lock().unwrap().iter().map(|head| head.to_lowercase()) {
             for header in ["cookie", "authorization", "x-goog", "x-youtube", "x-origin", "referer"] {
@@ -2211,9 +2978,9 @@ mod tests {
             mock.targets(),
             [
                 "/t0ken/manifest.json?key=s3cret",
-                "/t0ken/search?key=s3cret&q=Blue+Monday+New+Order&title=Blue+Monday&artist=New+Order&quality=lossless",
+                "/t0ken/search?key=s3cret&q=Blue+Monday+New+Order&quality=lossless",
                 // The id "a/b?c", as one segment.
-                "/t0ken/stream/a%2Fb%3Fc?key=s3cret",
+                "/t0ken/stream/a%2Fb%3Fc?key=s3cret&quality=lossless",
             ]
         );
         // All of it is remembered: the same song again asks nothing.
@@ -2266,14 +3033,15 @@ mod tests {
         let found = blue_monday(&state, &list, Purpose::Play).await.unwrap();
         assert_eq!(found.source, "Mock first");
         // The ones before it were asked and passed over; the one after never was.
-        assert_eq!(without.targets().len(), 2);
+        // (The first twice: by title and artist, then by title.)
+        assert_eq!(without.targets().len(), 3);
         assert_eq!(playlist.targets().len(), 3);
         assert_eq!(broken.targets().len(), 1);
         assert!(first.targets().iter().all(|t| t.starts_with("/first/")), "a source that's off was asked");
         assert!(second.targets().is_empty());
         // That one had nothing is remembered too.
         assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
-        assert_eq!(without.targets().len(), 2);
+        assert_eq!(without.targets().len(), 3);
         // An error isn't a reason to leave a source out.
         assert!(!state.cooling(&list[3]));
     }
@@ -2337,19 +3105,130 @@ mod tests {
     /// Two sources that take the request and never answer. Time is paused, so the waits
     /// are instant.
     #[tokio::test(start_paused = true)]
-    async fn sources_that_hang_cost_six_seconds_once() {
+    async fn sources_that_hang_are_given_up_on_twice() {
         let (a, b) = (Mock::start(|_| Reply::Hang), Mock::start(|_| Reply::Hang));
         let state = State::default();
         let list = [a.source("a"), b.source("b")];
-        let t0 = tokio::time::Instant::now();
-        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
-        // The first gave up on after four seconds, the second when the six were up.
-        assert_eq!(t0.elapsed(), BUDGET);
-        assert!(state.cooling(&list[0]) && state.cooling(&list[1]));
+        let by = artists(&["New Order"]);
+        for song in ["Blue Monday", "True Faith"] {
+            assert!(!state.cooling(&list[0]) && !state.cooling(&list[1]), "{song}");
+            let t0 = tokio::time::Instant::now();
+            assert!(find_in(&state, &list, &Want { title: song, artists: &by, duration: Some(447) }, Purpose::Play, &|_| false, None, None).await.is_none());
+            // The first given up on after `REQUEST`, the second when all the time was up.
+            assert_eq!(t0.elapsed(), BUDGET);
+        }
         // For the next minute neither is asked at all.
+        assert!(state.cooling(&list[0]) && state.cooling(&list[1]));
         let t0 = tokio::time::Instant::now();
         assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
         assert_eq!(t0.elapsed(), Duration::ZERO);
+    }
+
+    /// A download a source hangs on is through with it the first time: asked once more, it
+    /// would wait as long again, for every song. Time is paused.
+    #[tokio::test(start_paused = true)]
+    async fn a_download_doesnt_wait_twice_for_a_source_that_hangs() {
+        let hangs = Mock::start(|_| Reply::Hang);
+        let state = State::default();
+        let list = [hangs.source("hangs")];
+        let by = artists(&["New Order"]);
+        let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
+        let again = Mutex::new(Vec::new());
+        let go = Go { started: Instant::now(), again: &again };
+        let t0 = tokio::time::Instant::now();
+        assert!(find_in(&state, &list, &want, Purpose::Download, &|_| false, Some("v1"), Some(&go)).await.is_none());
+        assert_eq!(t0.elapsed(), REQUEST, "one wait of its own");
+        assert_eq!(*again.lock().unwrap(), [mark(&list[0].url); 2], "through with it at once");
+        assert_eq!(state.inner().strikes[&list[0].url].0, 1);
+        assert!(state.cooling(&list[0]) && !state.resting(&list[0].url));
+        // The next go at it doesn't wait for it again.
+        let (asked, t0) = (hangs.targets().len(), tokio::time::Instant::now());
+        assert!(find_in(&state, &list, &want, Purpose::Download, &|_| false, Some("v1"), Some(&go)).await.is_none());
+        assert_eq!((hangs.targets().len(), t0.elapsed()), (asked, Duration::ZERO));
+    }
+
+    /// One slow answer is one song's matter: it takes two songs running to leave a source
+    /// out, not two asked at once nor one asked twice, and an answer between them, whatever
+    /// it is, starts the count again. What's remembered isn't an answer.
+    #[tokio::test]
+    async fn one_slow_answer_doesnt_leave_a_source_out() {
+        let (mock, broken) = (addon(MANIFEST, TRACKS, STREAM), answers_searches_with(|| Reply::Status(500)));
+        for s in [mock.source("a"), broken.source("a")] {
+            let (state, list) = (State::default(), [s]);
+            let slow = |song: &str| {
+                std::thread::sleep(Duration::from_millis(50));
+                state.too_slow(&list[0], song.to_owned(), Instant::now());
+            };
+            let asked = Instant::now();
+            state.too_slow(&list[0], "one".into(), asked);
+            state.too_slow(&list[0], "two".into(), asked);
+            assert!(!state.cooling(&list[0]), "two asked at once");
+            blue_monday(&state, &list, Purpose::Play).await;
+            slow("two");
+            assert!(!state.cooling(&list[0]), "it answered between them");
+            slow("two");
+            assert!(!state.cooling(&list[0]), "the same song twice");
+            slow("three");
+            assert!(state.cooling(&list[0]));
+        }
+        let (state, list) = (State::default(), [mock.source("a")]);
+        blue_monday(&state, &list, Purpose::Play).await.unwrap();
+        state.too_slow(&list[0], "one".into(), Instant::now());
+        blue_monday(&state, &list, Purpose::Play).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        state.too_slow(&list[0], "two".into(), Instant::now());
+        assert!(state.cooling(&list[0]), "the song between them was only remembered");
+    }
+
+    /// A source that takes its time over the first search is asked by the title alone too:
+    /// there's time left for it.
+    #[tokio::test]
+    async fn a_slow_source_is_asked_by_title_too() {
+        let mock = Mock::start(|target| match target {
+            t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+            t if t.contains("New+Order") => {
+                std::thread::sleep(Duration::from_millis(2500));
+                Reply::Json(r#"{"tracks":[]}"#.into())
+            }
+            t if t.contains("/search") => Reply::Json(TRACKS.into()),
+            _ => Reply::Json(STREAM.into()),
+        });
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
+        assert_eq!(mock.targets().iter().filter(|t| t.contains("/search")).count(), 2);
+        assert!(state.inner().slow.is_empty());
+    }
+
+    /// A search by title alone that fails leaves what the first one said: there's no match,
+    /// and the source isn't slow, busy or left out for it. The next time it's asked again, since
+    /// what the second would have said isn't known.
+    #[tokio::test]
+    async fn a_second_search_that_fails_is_no_match() {
+        let second: [fn() -> Reply; 4] = [|| Reply::Hang, || Reply::Status(503), || Reply::Status(403), || Reply::Json("<html>".into())];
+        for (i, second) in second.into_iter().enumerate() {
+            let mock = Mock::start(move |target| match target {
+                t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+                t if t.contains("New+Order") => Reply::Json(r#"{"tracks":[]}"#.into()),
+                _ => second(),
+            });
+            let (state, list) = (State::default(), [mock.source("a")]);
+            let by = artists(&["New Order"]);
+            let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
+            // (The one that hangs has what's left of the time.)
+            let time = if i == 0 { Duration::from_secs(1) } else { BUDGET };
+            let turn = Turn { until: tokio::time::Instant::now() + time, play: true, waited: AtomicBool::new(false) };
+            assert!(matches!(ask(&state, &list[0], &want, Purpose::Play, None, &turn, &AtomicBool::new(false)).await, Ok(None)), "case {i}");
+            assert_eq!(mock.targets().len(), 3, "case {i}");
+            assert!(!state.cooling(&list[0]) && state.inner().slow.is_empty(), "case {i}");
+            if i == 0 {
+                continue;
+            }
+            for (asked, purpose) in [(5, Purpose::Download), (7, Purpose::Play)] {
+                assert!(blue_monday(&state, &list, purpose).await.is_none());
+                assert_eq!(mock.targets().len(), asked, "case {i}: that it has none was remembered");
+            }
+            assert!(!state.cooling(&list[0]) && state.inner().slow.is_empty(), "case {i}");
+        }
     }
 
     #[tokio::test]
@@ -2486,11 +3365,12 @@ mod tests {
         let by = artists(&["New Order"]);
         let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
         assert_eq!(state.back_at(&list, &all), None);
-        // A play of the song goes to the next source, and nothing is held against the first.
+        // A play of the song goes to the next source, and what it found the first to be is
+        // nothing to downloads.
         assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second");
         assert_eq!((state.back_at(&list, &all), state.resting(&list[0].url)), (None, false));
         // A download does too, this once; but the first is to be asked again shortly,
-        // and until then a download leaves it be while a play still asks it.
+        // and until then a download leaves it be.
         let again = Mutex::new(Vec::new());
         let go = Go { started: Instant::now(), again: &again };
         assert_eq!(find_in(&state, &list, &want, Purpose::Download, &all, Some("v1"), Some(&go)).await.unwrap().source, "Mock second");
@@ -2553,6 +3433,170 @@ mod tests {
         assert_eq!(state.back_at(&list, &all), None);
     }
 
+    /// An add-on that has the song, whose answers to the requests with `at` in their
+    /// address are HTTP 429 the first `times`, with `after` for when to come back.
+    fn too_many(at: &'static str, times: usize, after: &'static str) -> Mock {
+        let said = std::sync::atomic::AtomicUsize::new(0);
+        Mock::start(move |target| match target {
+            t if t.contains(at) && said.fetch_add(1, Ordering::Relaxed) < times => Reply::TooMany(after),
+            t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+            t if t.contains("/search") => Reply::Json(TRACKS.into()),
+            _ => Reply::Json(STREAM.into()),
+        })
+    }
+
+    /// A source that asks for a moment is given it, whichever request it says so to, and
+    /// the same is asked of it once more: once for a song, and then it's the next one's.
+    #[tokio::test]
+    async fn a_play_waits_out_a_short_wait_once() {
+        for (i, at) in ["/manifest.json", "/search", "/stream/"].into_iter().enumerate() {
+            let (first, second) = (too_many(at, 1, "1"), addon(MANIFEST, TRACKS, STREAM));
+            let (state, list, started) = (State::default(), [first.source("first"), second.source("second")], Instant::now());
+            assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock first", "{at}");
+            assert!(started.elapsed() >= Duration::from_secs(1));
+            let asked = first.targets();
+            assert_eq!((asked.len(), &asked[i]), (4, &asked[i + 1]), "{asked:?}");
+            assert!(!state.left_alone(&list[0]) && !state.cooling(&list[0]) && state.inner().slow.is_empty());
+        }
+        // Still too much, or at another request: not waited for twice.
+        let (first, second) = (too_many("/", 2, "1"), addon(MANIFEST, TRACKS, STREAM));
+        let (state, list) = (State::default(), [first.source("first"), second.source("second")]);
+        assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second");
+        assert_eq!(first.targets().len(), 2);
+        assert!(!state.cooling(&list[0]) && state.inner().slow.is_empty());
+        assert!(state.inner().left_alone[&list[0].url] <= Instant::now() + Duration::from_secs(1));
+    }
+
+    /// There has to be time left for the wait; and one that's cut off in its second go by
+    /// the time being up did answer: it isn't slow, nor is the one after it that there was
+    /// no time to ask.
+    #[tokio::test]
+    async fn a_wait_fits_in_the_time_there_is() {
+        let asks = std::sync::atomic::AtomicUsize::new(0);
+        let mock = Mock::start(move |_| if asks.fetch_add(1, Ordering::Relaxed) & 1 == 0 { Reply::TooMany("1") } else { Reply::Hang });
+        let url = || Url::parse(&format!("http://{}/search", mock.addr)).unwrap();
+        for (left, asked) in [(Duration::from_millis(900), 1), (Duration::from_millis(1500), 2)] {
+            let (before, started) = (mock.targets().len(), Instant::now());
+            let turn = Turn { until: tokio::time::Instant::now() + left, play: true, waited: AtomicBool::new(false) };
+            assert_eq!(json_patient(url(), true, REQUEST, &turn).await, Err(Fail::TooMany(Some(Duration::from_secs(1)))));
+            assert_eq!(mock.targets().len() - before, asked);
+            assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+            if asked == 1 {
+                // (The next to be asked is told 429 again.)
+                assert_eq!(json(url(), true, Duration::from_millis(300)).await, Err(Fail::Slow));
+            }
+        }
+        // Dropped while it waits, it asks nothing more.
+        let mock = too_many("/", 9, "2");
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert!(tokio::time::timeout(Duration::from_secs(1), blue_monday(&state, &list, Purpose::Play)).await.is_err());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(mock.targets().len(), 1);
+    }
+
+    /// One that asks for longer isn't waited for: it's the next source's song, and the
+    /// first is left out of playing until its time is over. What says nothing of when is a
+    /// minute, and nothing is more than ten.
+    #[tokio::test]
+    async fn a_source_asked_too_much_is_left_out_of_playing() {
+        assert_eq!((SHORT, LEFT_ALONE), (Duration::from_secs(2), Duration::from_secs(600)));
+        let minute = COOL_OFF.as_secs();
+        for (after, wait, asks) in [("30", 30, 1), ("5", 5, 1), ("", minute, 1), ("soon", minute, 1), ("-1", minute, 1), ("99999999999999999999", minute, 1), ("18446744073709551615", 600, 1), ("Fri, 31 Dec 9999 23:59:59 GMT", 600, 1), ("0", minute, 2)] {
+            let (first, second) = (too_many("/search", 9, after), addon(MANIFEST, TRACKS, STREAM));
+            let (state, list, started) = (State::default(), [first.source("first"), second.source("second")], Instant::now());
+            assert_eq!(blue_monday(&state, &list, Purpose::Play).await.unwrap().source, "Mock second", "{after:?}");
+            assert_eq!(first.targets().len(), 1 + asks, "{after:?}");
+            let until = state.inner().left_alone[&list[0].url];
+            assert!(until >= started + Duration::from_secs(wait) && until <= Instant::now() + Duration::from_secs(wait), "{after:?}");
+            // It answered: it's neither slow nor out of reach.
+            assert!(!state.cooling(&list[0]) && state.inner().slow.is_empty());
+            assert_eq!(left_in(&state, &list, |_| false), 1);
+            // The next song isn't asked of it, until the time is over.
+            let by = artists(&["New Order"]);
+            let next = Want { title: "True Faith", artists: &by, duration: Some(350) };
+            assert!(find_in(&state, &list, &next, Purpose::Play, &|_| false, None, None).await.is_none());
+            assert_eq!(first.targets().len(), 1 + asks, "{after:?}");
+            state.inner().left_alone.insert(list[0].url.clone(), Instant::now());
+            find_in(&state, &list, &next, Purpose::Play, &|_| false, None, None).await;
+            assert!(first.targets().len() > 1 + asks, "{after:?}");
+        }
+        // Told a shorter time meanwhile, by another lookup, the longer stands.
+        let (state, s) = (State::default(), addon(MANIFEST, TRACKS, STREAM).source("a"));
+        state.leave_alone(&s, Some(Duration::from_secs(300)));
+        state.leave_alone(&s, None);
+        assert!(state.inner().left_alone[&s.url] > Instant::now() + Duration::from_secs(290));
+        // The second search of a song too, though the first had an answer.
+        let mock = Mock::start(|target| match target {
+            t if t.contains("/manifest.json") => Reply::Json(MANIFEST.into()),
+            t if t.contains("New+Order") => Reply::Json(r#"{"tracks":[]}"#.into()),
+            _ => Reply::TooMany("30"),
+        });
+        let (state, list) = (State::default(), [mock.source("a")]);
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_none());
+        assert!(state.left_alone(&list[0]) && state.inner().searches.is_empty());
+    }
+
+    /// A play leaving a source out doesn't keep a download from asking it, waiting as long
+    /// as the source says (a minute at most) and asking it once more; and a download that
+    /// waits doesn't keep a play from asking.
+    #[tokio::test]
+    async fn a_download_waits_as_long_as_a_source_asks() {
+        for (after, wait) in [("30", Duration::from_secs(30)), ("3600", WAITED), ("0", REST), ("soon", REST)] {
+            let mock = too_many("/search", 2, after);
+            let (state, list, all) = (State::default(), [mock.source("a")], |_: u64| false);
+            state.leave_alone(&list[0], Some(LEFT_ALONE));
+            assert_eq!(state.back_at(&list, &all), None, "a play's matter");
+            assert!(state.out(&list, &all).is_empty());
+            let by = artists(&["New Order"]);
+            let want = Want { title: "Blue Monday", artists: &by, duration: Some(447) };
+            let (again, started) = (Mutex::new(Vec::new()), Instant::now());
+            let go = Go { started, again: &again };
+            for time in 1..=2 {
+                let asked = Instant::now();
+                assert!(find_in(&state, &list, &want, Purpose::Download, &all, None, Some(&go)).await.is_none());
+                assert_eq!(mock.targets().len(), 1 + time, "once each time: {after:?}");
+                let until = state.inner().resting[&list[0].url];
+                assert!(until >= asked + wait && until <= Instant::now() + wait, "{after:?}");
+                assert_eq!(state.inner().strikes.contains_key(&list[0].url), time == 2);
+                assert!(!state.cooling(&list[0]));
+                state.inner().resting.remove(&list[0].url);
+            }
+            assert_eq!(again.lock().unwrap().len(), 2);
+            // It has it the next time.
+            assert!(find_in(&state, &list, &want, Purpose::Download, &all, None, Some(&go)).await.is_some());
+            state.inner().left_alone.clear();
+            state.rest(&list[0].url, WAITED);
+            assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
+        }
+    }
+
+    /// Testing a source in the list asks what adding it did. One that answers is asked for
+    /// songs again; one that doesn't is left as it was.
+    #[tokio::test]
+    async fn a_test_that_succeeds_lets_a_source_back_in() {
+        let (good, bad) = (addon(MANIFEST, TRACKS, STREAM), too_many("/search", 9, "30"));
+        let mut list = [good.source("t0ken?key=s3cret"), bad.source("t0ken")];
+        list[0].enabled = false;
+        let state = State::default();
+        for s in &list {
+            state.declined(s);
+            state.leave_alone(s, None);
+            state.too_slow(s, "one".into(), Instant::now());
+            manifest(&state, &Url::parse(&s.url).unwrap(), true, &Turn { until: tokio::time::Instant::now() + BUDGET, play: false, waited: AtomicBool::new(false) }).await.unwrap();
+        }
+        assert_eq!(test_in(&state, &list[1].url).await, Err(AddError::Unreachable));
+        let left = |s: &UserSource| {
+            let inner = state.inner();
+            [&inner.cooling, &inner.turned_away, &inner.left_alone].iter().filter(|map| map.contains_key(&s.url)).count() + inner.slow.contains_key(&s.url) as usize + inner.manifests.contains_key(&s.url) as usize
+        };
+        assert_eq!((left(&list[0]), left(&list[1])), (5, 5), "a test that fails changes nothing");
+        assert_eq!(test_in(&state, &list[0].url).await, Ok(()));
+        assert_eq!((left(&list[0]), left(&list[1])), (1, 5), "its manifest alone is still remembered");
+        assert_eq!(good.targets()[1..], ["/t0ken/manifest.json?key=s3cret", "/t0ken/search?key=s3cret&q=Clair+de+Lune+Claude+Debussy&quality=lossless"]);
+        list[0].enabled = true;
+        assert!(blue_monday(&state, &list, Purpose::Play).await.is_some());
+    }
+
     /// A source that turns a search away is asked once, and left out for ten minutes:
     /// the next one in line is asked all the same, for this song and the next.
     #[tokio::test]
@@ -2597,6 +3641,7 @@ mod tests {
             source: "Mine".into(),
             source_id: "mine".into(),
             url: "https://example.com/audio/t0ken.flac?sig=s3cret".into(),
+            dash: false,
             local: false,
             duration: Some(447),
             codec: Some("flac".into()),
@@ -2607,7 +3652,7 @@ mod tests {
             keys: (format!("{}\nbluemonday", s.url), format!("{}\n1", s.url)),
             base: s.url.clone(),
         };
-        let printed = format!("{printed} {found:?} {:#?} {} {} {} {} {} {:?}", Some(&found), Fail::Refused, Fail::Unreachable, Fail::Unusable, Fail::Declined, Fail::Busy, AddError::Declined);
+        let printed = format!("{printed} {found:?} {:#?} {} {} {} {} {} {} {:?}", Some(&found), Fail::Refused, Fail::Unreachable, Fail::Slow, Fail::Unusable, Fail::Declined, Fail::Busy, AddError::Declined) + &Fail::TooMany(Some(COOL_OFF)).to_string();
         for secret in ["t0ken", "s3cret", "hunter2", "abc", "sig=", "audio"] {
             assert!(!printed.contains(secret), "{secret} in {printed}");
         }

@@ -165,7 +165,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Tốc độ và hiệu ứng
-settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở ytm-rs.
+settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở Aeri.
 settings-speed = Tốc độ
 settings-keep-pitch = Giữ cao độ
 settings-keep-pitch-desc = Nhanh hơn hoặc chậm hơn mà không cao giọng hay trầm hơn. Tắt thì cao độ đổi theo tốc độ, như đĩa than.
@@ -348,12 +348,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Cho phép plugin Stream Deck trên máy tính này điều khiển quá trình phát lại.
 settings-lastfm-connected = Ghi lại những gì bạn chơi vào hồ sơ của { $name }.
-settings-lastfm-allow = Cho phép ytm-rs trên trang Last.fm đã mở trong trình duyệt của bạn.
+settings-lastfm-allow = Cho phép Aeri trên trang Last.fm đã mở trong trình duyệt của bạn.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm chưa được cấp phép kịp thời
 settings-lastfm-desc = Ghi nhanh nội dung bạn chơi vào hồ sơ Last.fm của bạn.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm không khả dụng trong bản dựng ytm-rs này.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm không khả dụng trong bản dựng Aeri này.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm đã đăng xuất bạn. Hãy kết nối lại trong Cài đặt để tiếp tục scrobble.
 settings-disconnect = Ngắt kết nối
@@ -409,15 +409,12 @@ settings-autostart-tray = Trong khay hệ thống
 settings-autostart-failed = Không thể thay đổi mục khởi động cùng máy tính: { $error }
 settings-tray-click-plays = Nhấp biểu tượng khay hệ thống để phát hoặc tạm dừng
 settings-tray-click-plays-desc = Nhấp một lần vào biểu tượng sẽ phát hoặc tạm dừng ngay sau đó thay vì đưa cửa sổ trở lại. Nhấp đúp sẽ đưa cửa sổ trở lại, cũng như khi nhấp lúc không có gì đang phát.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Biểu tượng khay hệ thống cần GTK nhưng không thể khởi động ({ $error }).
-settings-tray-no-appindicator = Biểu tượng khay hệ thống cần thư viện AppIndicator chưa được cài đặt: libayatana-appindicator3-1 trên Debian và Ubuntu, libayatana-appindicator-gtk3 trên Fedora (trên Bazzite, Silverblue và các hệ thống nguyên tử khác: rpm-ostree install libayatana-appindicator-gtk3 rồi khởi động lại máy), libayatana-appindicator trên Arch.
 settings-song-notifications-desc = Khi một bài hát mới bắt đầu trong khi cửa sổ được thu nhỏ, trong khay hoặc phía sau các cửa sổ khác, hãy hiển thị tiêu đề, nghệ sĩ và bìa của bài hát đó trong thông báo.
 settings-song-notifications-unavailable = Cần ứng dụng đã cài đặt: Windows chỉ hiển thị thông báo từ các ứng dụng trong menu Bắt đầu.
 settings-song-notifications = Thông báo bài hát
 settings-close-to-tray-restart-desc = Trên Wayland, cửa sổ chỉ có thể ẩn trong khay và quay lại sau khi khởi động lại. Cho đến lúc đó × giảm thiểu nó.
 settings-title-bar = Thanh tiêu đề
-settings-title-bar-desc = Ai vẽ thanh tiêu đề và các nút của cửa sổ. Tự động sử dụng ytm-rs trong đó máy tính để bàn không vẽ gì (GNOME trên Wayland).
+settings-title-bar-desc = Ai vẽ thanh tiêu đề và các nút của cửa sổ. Tự động sử dụng Aeri trong đó máy tính để bàn không vẽ gì (GNOME trên Wayland).
 settings-title-bar-restart-desc = Thanh tiêu đề thay đổi kể từ lần bắt đầu tiếp theo.
 settings-collapse-sidebar = Thu gọn thanh bên
 settings-collapse-sidebar-desc = Chỉ hiển thị các biểu tượng trong thanh bên, dành cho các cửa sổ hẹp. Nút menu ở trên cùng của nó cũng làm như vậy.
@@ -472,11 +469,11 @@ settings-proxy = Ủy nhiệm
 settings-proxy-use-system = Dùng cài đặt Windows
 settings-proxy-use-system-system = Dùng cài đặt hệ thống
 settings-proxy-off = Không proxy
-settings-proxy-desc = Gửi mọi thứ ytm-rs tìm nạp thông qua proxy: bài hát, lời bài hát, đăng nhập và Nghe cùng nhau.
+settings-proxy-desc = Gửi mọi thứ Aeri tìm nạp thông qua proxy: bài hát, lời bài hát, đăng nhập và Nghe cùng nhau.
 settings-proxy-windows-uses = Windows được đặt để sử dụng { $proxy }.
-settings-proxy-windows-none = Windows không được đặt để sử dụng proxy, vì vậy ytm-rs kết nối trực tiếp.
+settings-proxy-windows-none = Windows không được đặt để sử dụng proxy, vì vậy Aeri kết nối trực tiếp.
 settings-proxy-environment-sets = Bộ môi trường { $proxy }.
-settings-proxy-environment-none = Không có HTTPS_PROXY hoặc ALL_PROXY nào được đặt, vì vậy ytm-rs kết nối trực tiếp.
+settings-proxy-environment-none = Không có HTTPS_PROXY hoặc ALL_PROXY nào được đặt, vì vậy Aeri kết nối trực tiếp.
 settings-windows-proxy = Proxy Windows
 settings-system-proxy = Proxy hệ thống
 settings-proxy-address = Địa chỉ proxy
@@ -551,7 +548,7 @@ settings-updates-dev-build = Các bản cập nhật chỉ hoạt động trong 
 settings-checking-for-updates = Đang kiểm tra cập nhật…
 settings-up-to-date = Bạn đang sử dụng phiên bản mới nhất ({ $version }).
 settings-update-downloading = Đang tải xuống { $version }… { $percent }%
-settings-update-ready = Phiên bản { $version } đã sẵn sàng. Nó cài đặt khi bạn đóng ytm-rs.
+settings-update-ready = Phiên bản { $version } đã sẵn sàng. Nó cài đặt khi bạn đóng Aeri.
 settings-update-available = Phiên bản { $version } đã ra mắt. { $step }
 settings-update-failed = Không thể kiểm tra các bản cập nhật: { $error }
 settings-update-rate-limited = GitHub đang giới hạn việc kiểm tra bản cập nhật từ mạng của bạn. Hãy thử lại sau { $minutes } phút.
@@ -567,7 +564,7 @@ settings-restart-to-update = Khởi động lại để cập nhật
 settings-download = Tải xuống
 settings-check-now = Kiểm tra ngay
 settings-another-copy = Một bản khác
-settings-another-copy-desc = ytm-rs cũng được cài đặt từ { $kind }. Để xóa bản sao đó, hãy chạy { $cmd }
+settings-another-copy-desc = Aeri cũng được cài đặt từ { $kind }. Để xóa bản sao đó, hãy chạy { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = gói .deb
 settings-another-copy-arch = gói Arch
@@ -582,7 +579,7 @@ settings-copy = Sao chép
 settings-copy-version-tip = Nhấp đúp để sao chép phiên bản
 settings-version-copied = Đã sao chép phiên bản
 settings-log-files = Tệp nhật ký
-settings-log-files-desc = ytm-rs.log của lần chạy này và ytm-rs.prev.log của lần chạy trước, để đính kèm vào báo cáo lỗi.
+settings-log-files-desc = aeri.log của lần chạy này và aeri.prev.log của lần chạy trước, để đính kèm vào báo cáo lỗi.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou và Better Lyrics TTML
 settings-about-themes-credit = Được chuyển thể từ kho chủ đề Better Lyrics; mỗi thẻ ghi công cho người tạo ra nó
 settings-background = Bối cảnh

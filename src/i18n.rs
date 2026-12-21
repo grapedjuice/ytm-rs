@@ -478,6 +478,18 @@ mod tests {
         }
     }
 
+    /// What's said once the downloads have moved is right for any count in every language.
+    #[test]
+    fn files_left_behind_are_counted_in_every_language() {
+        for Language { locale, .. } in LANGUAGES {
+            let of = |lang, n: usize| lookup(lang, "status-downloads-moved-but", Some(&FluentArgs::from_iter([("count", arg(n))])));
+            for n in [1, 2, 3, 11, 21, 100] {
+                assert!(*locale == "en-US" || of(locale, n) != of("en-US", n), "{locale} fell back to English for {n}");
+                assert!(n < 3 || of(locale, n).contains(&n.to_string()), "{locale}: {}", of(locale, n));
+            }
+        }
+    }
+
     /// The plural follows the count, not its short form, which Fluent can't read as a number.
     #[test]
     fn a_short_count_still_picks_its_plural() {

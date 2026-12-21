@@ -18,11 +18,14 @@ use crate::stream::{self, Shared};
 pub use crate::stream::TrackDecoder;
 
 pub mod eq;
+mod improve;
 pub mod limiter;
 pub mod reverb;
 pub mod spectrum;
 pub mod stereo;
 pub mod tempo;
+
+pub use improve::Better;
 
 pub enum AudioCmd {
     /// A decoder is ready for playback generation `generation`; stale generations are dropped.
@@ -36,6 +39,11 @@ pub enum AudioCmd {
     GaplessStarted(u64),
     /// A decoder positioned at `at`, replacing the current one; only the latest seek's lands.
     Replace { generation: u64, seek: u64, decoder: TrackDecoder, at: Duration, seekable: bool },
+    /// A better stream of the playing song has come (a source's file, after the song
+    /// started from elsewhere): go over to it, where the song is, if that gains something.
+    Improve(Better),
+    /// Internal: what was being made ready for that is, or it isn't to be.
+    Improved { generation: u64, song: improve::Prepared },
     Pause,
     Resume,
     Stop,
@@ -127,6 +135,11 @@ pub struct AudioStatus {
     started_gen: AtomicU64,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
     stream_ms: AtomicU64,
+    /// Song time played on, in µs, over every song: grows only as a song plays through,
+    /// never with a seek or while paused, for the listening history.
+    listened_us: AtomicU64,
+    /// `(generation, listened_us)` as the engine last started a song.
+    listen_mark: std::sync::Mutex<(u64, u64)>,
     /// What the started song's audio is, with its generation: set only as a song starts
     /// playing, so a prefetch never shows.
     stream_info: std::sync::Mutex<Option<(u64, crate::quality::StreamInfo)>>,
@@ -297,6 +310,36 @@ impl AudioStatus {
     /// The visualizer's bars, 0..1 each, low to high.
     pub fn spectrum(&self) -> [f32; spectrum::BARS] {
         std::array::from_fn(|i| f32::from_bits(self.spectrum[i].load(Ordering::Relaxed)))
+    }
+
+    /// Song time played on so far, in µs, over every song (see `listened_since`).
+    pub fn listened_us(&self) -> u64 {
+        self.listened_us.load(Ordering::Relaxed)
+    }
+
+    /// `listened_us` as `generation` started playing; `None` until it has (or once
+    /// another has started).
+    pub fn listened_since(&self, generation: u64) -> Option<u64> {
+        let (g, at) = *self.listen_mark.lock().unwrap();
+        (g == generation).then_some(at)
+    }
+
+    pub(crate) fn mark_listen(&self, generation: u64) {
+        *self.listen_mark.lock().unwrap() = (generation, self.listened_us());
+    }
+
+    /// Count the playing song's progress since `last` (same song, moved forward a little:
+    /// a seek or a new song counts nothing).
+    fn count_listened(&self, generation: u64, pos: Duration, last: &mut Option<(u64, Duration)>) {
+        if let Some((g, was)) = *last
+            && g == generation
+            && pos > was
+            && pos - was < Duration::from_secs(2)
+            && !self.previewing.load(Ordering::Relaxed)
+        {
+            self.listened_us.fetch_add((pos - was).as_micros() as u64, Ordering::Relaxed);
+        }
+        *last = Some((generation, pos));
     }
 
     fn set_position(&self, ms: u64) {
@@ -1157,6 +1200,8 @@ fn slider_gain(status: &AudioStatus, v: f32) -> f32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Normalize {
     Off,
+    /// -11 LUFS, like Spotify's Loud: 3 dB above Normal, for noisy places.
+    Loud,
     /// YouTube's (and Spotify's) -14 LUFS.
     #[default]
     Normal,
@@ -1165,11 +1210,12 @@ pub enum Normalize {
 }
 
 impl Normalize {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Normal, Self::Quiet];
+    pub const ALL: [Self; 4] = [Self::Off, Self::Loud, Self::Normal, Self::Quiet];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => crate::tr!("ui-off"),
+            Self::Loud => crate::tr!("ui-loud"),
             Self::Normal => crate::tr!("ui-normal"),
             Self::Quiet => crate::tr!("ui-quiet"),
         }
@@ -1179,6 +1225,7 @@ impl Normalize {
     pub fn key(self) -> &'static str {
         match self {
             Self::Off => "0",
+            Self::Loud => "loud",
             Self::Normal => "1",
             Self::Quiet => "quiet",
         }
@@ -1194,7 +1241,11 @@ impl Normalize {
 
     /// The level, in dB from YouTube's -14 LUFS target.
     fn offset_db(self) -> f32 {
-        if self == Self::Quiet { -5.0 } else { 0.0 }
+        match self {
+            Self::Loud => 3.0,
+            Self::Off | Self::Normal => 0.0,
+            Self::Quiet => -5.0,
+        }
     }
 }
 
@@ -1211,7 +1262,7 @@ fn norm_db(status: &AudioStatus, shared: Option<&Shared>) -> Option<f32> {
     if level == Normalize::Off {
         return None;
     }
-    Some((level.offset_db() - shared?.loudness_db?).min(MAX_BOOST_DB))
+    Some((level.offset_db() - shared?.loudness()?).min(MAX_BOOST_DB))
 }
 
 fn norm_gain(status: &AudioStatus, shared: Option<&Shared>) -> f32 {
@@ -1581,11 +1632,13 @@ fn clear(player: &mut Player, output: &Output) {
 }
 
 /// Puts `song`, the playing song at another spot (a seek's new decoder), in place of what
-/// `player` has. `heard`: the old spot is still going out, so it crossfades into the new one.
+/// `player` has. `fade_ms`: the old spot is still going out, so it crossfades into the new
+/// one over that. `old_shared`: the stream the old one played from, where that's another
+/// (`Better`), which then stops.
 #[allow(clippy::too_many_arguments)]
-fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer, fading: &mut Vec<Fading>, fade_out: &mut Arc<AtomicU32>, norm: &Arc<AtomicU32>, status: &Arc<AudioStatus>, song: S, heard: bool) {
+fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer, fading: &mut Vec<Fading>, fade_out: &mut Arc<AtomicU32>, norm: &Arc<AtomicU32>, status: &Arc<AudioStatus>, song: S, fade_ms: Option<u32>, old_shared: Option<Arc<Shared>>) {
     let paused = player.is_paused();
-    let fade = heard && !paused;
+    let fade = fade_ms.filter(|_| !paused);
     // The song in before the mixer gets it: the mixer takes the format it starts with.
     let (fresh, out) = Player::new();
     fresh.set_volume(player.volume());
@@ -1593,15 +1646,17 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
         fresh.pause();
     }
     let old_out = std::mem::replace(fade_out, Arc::new(AtomicU32::new(0)));
-    fresh.append(Meter::new(song, status.clone(), if fade { SEEK_FADE_MS } else { 0 }, fade_out.clone()).with_norm(norm.clone()));
+    fresh.append(Meter::new(song, status.clone(), fade.unwrap_or(0), fade_out.clone()).with_norm(norm.clone()));
     let old = std::mem::replace(player, fresh);
     mixer.add(out);
-    if fade {
-        old_out.store(SEEK_FADE_MS, Ordering::Relaxed);
-        // Its own `norm`: a volume change sets a fading song's from its `shared`, none here,
-        // which would turn the playing one's normalization off.
+    if let Some(ms) = fade {
+        old_out.store(ms, Ordering::Relaxed);
+        // Its own `norm`: a volume change sets a fading song's from its `shared`, none here
+        // for a seek, which would turn the playing one's normalization off.
         let norm = Arc::new(AtomicU32::new(norm.load(Ordering::Relaxed)));
-        fading.push(Fading { player: old, shared: None, norm, out: old_out, waiting: None, outro: false });
+        fading.push(Fading { player: old, shared: old_shared, norm, out: old_out, waiting: None, outro: false });
+    } else if let Some(old) = old_shared {
+        old.cancel();
     }
 }
 
@@ -2102,6 +2157,11 @@ fn run(
     let mut seek_seq: u64 = 0;
     let seek_job: Arc<std::sync::Mutex<Option<SeekJob>>> = Default::default();
     let seek_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // The latest seek whose spot the song plays from by now.
+    let mut seek_done: u64 = 0;
+    // A better stream of the playing song, being made ready, and when to look at it again.
+    let mut improving: Option<improve::Improving> = None;
+    let mut improve_in: Option<Duration> = None;
     // Dev hook: YTM_DEVICE_LOST=<secs> acts as if the output device disconnected that
     // long into the first song (the error callback firing for a device that's gone).
     let mut dev_lost = std::env::var("YTM_DEVICE_LOST").ok().and_then(|v| v.parse::<f32>().ok()).map(Duration::from_secs_f32);
@@ -2126,6 +2186,8 @@ fn run(
     // The hook preview playing, and ones fading out.
     let mut preview: Option<Preview> = None;
     let mut leaving: Vec<(Player, Arc<Shared>)> = Vec::new();
+    // The song and position last counted toward `listened_us`.
+    let mut listened_at: Option<(u64, Duration)> = None;
     loop {
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
         // waking to let go of the device.
@@ -2136,6 +2198,7 @@ fn run(
             Some(since) if output.is_open() => IDLE_CLOSE.saturating_sub(since.elapsed()).max(Duration::from_millis(10)),
             Some(_) => Duration::from_secs(3600),
         };
+        let timeout = improve_in.map_or(timeout, |t| timeout.min(t));
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
         match rx.recv_timeout(timeout) {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
@@ -2173,7 +2236,7 @@ fn run(
                 }
                 let gain = norm_gain(&status, Some(&s));
                 show_norm(&status, Some(&s));
-                log::info!("audio: loudness {:?} dB, normalization gain {gain:.3}", s.loudness_db);
+                log::info!("audio: loudness {:?} dB, normalization gain {gain:.3}", s.loudness());
                 // The timer's fade carries on across songs; one started after it went off
                 // plays at full volume.
                 if sleep_hush && sleep.is_none() {
@@ -2229,12 +2292,15 @@ fn run(
                     old.cancel();
                 }
                 current = generation;
+                // (A seek still on its way was for the song before.)
+                seek_done = seek_seq;
                 seekable = !at.is_zero();
                 // A new slot: a seek still being built for the last song keeps the old one.
                 prepared_seek = start_prepared_seek(&s, seekable);
                 ending_sent = false;
                 status.stream_ms.store(s.length_ms(), Ordering::Relaxed);
                 status.publish_info(generation, &s, rate);
+                status.mark_listen(generation);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::Started { generation });
@@ -2293,6 +2359,7 @@ fn run(
                     old.cancel();
                 }
                 current = q.generation;
+                seek_done = seek_seq;
                 fade_out = q.fade_out;
                 song_ms = q.song_ms;
                 position_start = Duration::ZERO;
@@ -2309,6 +2376,7 @@ fn run(
                 show_norm(&status, Some(&q.shared));
                 status.stream_ms.store(q.shared.length_ms(), Ordering::Relaxed);
                 status.publish_info(q.generation, &q.shared, q.rate);
+                status.mark_listen(q.generation);
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
@@ -2320,6 +2388,7 @@ fn run(
                     continue;
                 }
                 log::debug!("audio: seek to {at:?} via new decoder (seekable: {s})");
+                seek_done = seek;
                 seekable = s;
                 // The next song may have started behind this one meanwhile: it goes with it.
                 if let Some(q) = &queued {
@@ -2339,10 +2408,23 @@ fn run(
                     output.flush();
                 }
                 let heard = output.pulled();
-                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard);
+                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard.then_some(SEEK_FADE_MS), None);
                 // Paused, nothing else tells the UI (and the system media controls) where it is now.
                 status.set_position(at.as_millis() as u64);
                 wake();
+            }
+            Ok(AudioCmd::Improve(better)) => {
+                let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, length, settled: false, steady: false, status: &status };
+                improving = improve::Improving::new(better, &playing);
+            }
+            Ok(AudioCmd::Improved { generation, song }) => {
+                if generation == current
+                    && let Some(i) = &mut improving
+                    && let Err(why) = i.prepared(song)
+                {
+                    log::info!("audio: a source's file for generation {current} isn't gone over to: {why}");
+                    improving = None;
+                }
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
             Ok(AudioCmd::Preview { seq, decoder, shared: s }) => {
@@ -2555,6 +2637,10 @@ fn run(
                 if current == 0 {
                     continue;
                 }
+                // Wherever a better stream was being placed, it's the new spot that counts.
+                if let Some(i) = &mut improving {
+                    i.sought();
+                }
                 // Silence before the seek isn't silence after it (a hidden track's start).
                 quiet_from = None;
                 clear_queued(&mut queued, &mut prepare_sent, false);
@@ -2586,6 +2672,7 @@ fn run(
                 let in_place = seekable && shared.as_ref().is_none_or(|s| !(s.feed || s.own) || s.is_complete());
                 if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
+                    seek_done = seek_seq;
                     position_start = pos;
                     status.set_position(pos.as_millis() as u64);
                     wake();
@@ -2856,8 +2943,46 @@ fn run(
                 log::debug!("audio: crossfade done");
             }
         }
+        // A better stream goes with the song it's for.
+        improving.take_if(|i| i.generation() != current);
+        improve_in = None;
+        if let Some(i) = &mut improving {
+            fading.retain(|f| !f.player.empty());
+            let steady = !player.is_paused() && !player.empty() && !status.hushed.load(Ordering::Relaxed) && output.pulled() && fading.is_empty() && queued.is_none() && !ending_sent && !prepare_sent && status.wanted_gen.load(Ordering::Relaxed) == current;
+            let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, length, settled: seek_done == seek_seq, steady, status: &status };
+            match i.step(&playing, &tx) {
+                // (Paused, nothing changes but by a command.)
+                improve::Step::Wait(t) => improve_in = (!player.is_paused()).then_some(t),
+                improve::Step::Drop(why) => {
+                    log::info!("audio: a source's file for generation {current} isn't gone over to: {why}");
+                    improving = None;
+                }
+                improve::Step::Switch(song, ms) => {
+                    let rate = rodio::Source::sample_rate(&*song).get();
+                    // The same play goes on: its generation, history and gain stay as they are,
+                    // and nothing is told that a song started.
+                    let new = improving.take().unwrap().took_over(shared.as_deref());
+                    let old = shared.replace(new.clone());
+                    log::info!("audio: generation {current} goes on from a source's file at {:?}", song_pos(&ms));
+                    song_ms = ms;
+                    // The position is the new file's from here (`improve`): a step by how
+                    // far apart the two are, not time listened.
+                    listened_at = Some((current, song_pos(&song_ms)));
+                    put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, *song, Some(improve::FADE_MS), old);
+                    seekable = true;
+                    prepared_seek = Prepared::default();
+                    status.duration_ms.store(new.length_ms(), Ordering::Relaxed);
+                    status.stream_ms.store(new.length_ms(), Ordering::Relaxed);
+                    length = Some(Duration::from_millis(new.length_ms()));
+                    (quiet_from, tail) = (None, None);
+                    status.publish_info(current, &new, rate);
+                    wake();
+                }
+            }
+        }
         if current != 0 {
             let pos = song_pos(&song_ms);
+            status.count_listened(current, pos, &mut listened_at);
             let published = if status.cast_clock.load(Ordering::Relaxed) {
                 rewind.unwrap_or_else(|| status.heard_position(pos, position_start))
             } else {
@@ -2965,6 +3090,32 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_playing_on_counts_as_listened() {
+        let status = AudioStatus::default();
+        let mut last = None;
+        let s = Duration::from_secs;
+        status.mark_listen(1);
+        for p in [0, 1, 2, 3] {
+            status.count_listened(1, s(p), &mut last);
+        }
+        // A seek past half the song counts nothing, nor going back.
+        status.count_listened(1, s(120), &mut last);
+        status.count_listened(1, s(121), &mut last);
+        status.count_listened(1, s(10), &mut last);
+        // Nor a paused song standing still.
+        status.count_listened(1, s(10), &mut last);
+        assert_eq!(status.listened_us(), 4_000_000);
+        assert_eq!(status.listened_since(1), Some(0));
+        // The next song's start isn't the last one's progress.
+        status.mark_listen(2);
+        status.count_listened(2, s(1), &mut last);
+        status.count_listened(2, s(2), &mut last);
+        assert_eq!(status.listened_since(2), Some(4_000_000));
+        assert_eq!(status.listened_since(1), None);
+        assert_eq!(status.listened_us(), 5_000_000);
+    }
 
     #[test]
     fn surround_outputs_open_as_stereo() {
@@ -3741,10 +3892,32 @@ mod tests {
     }
 
     #[test]
+    fn loud_sits_3_db_above_normal() {
+        let (tx, _rx) = crossbeam_channel::unbounded();
+        let audio = AudioHandle { tx, status: Arc::new(AudioStatus::default()) };
+        let status = &audio.status;
+        let song = |db| Shared::new(1, 0, Some(db), false, false);
+        assert_eq!(Normalize::default(), Normalize::Normal);
+        audio.set_normalize(Normalize::Loud);
+        // Quiet songs are turned up past the 0 dB ceiling, so the limiter's on.
+        assert!(status.limit.load(Ordering::Relaxed));
+        assert_eq!(norm_db(status, Some(&song(6.5))), Some(-3.5));
+        assert_eq!(norm_db(status, Some(&song(1.0))), Some(2.0));
+        // Up by no more than 6 dB here either.
+        assert_eq!(norm_db(status, Some(&song(-5.0))), Some(MAX_BOOST_DB));
+        assert_eq!(norm_db(status, Some(&Shared::new(1, 0, None, false, false))), None);
+        assert_eq!(norm_gain(status, None), 1.0);
+        audio.set_normalize(Normalize::Off);
+        assert!(!status.limit.load(Ordering::Relaxed));
+        assert_eq!(norm_db(status, Some(&song(6.5))), None);
+    }
+
+    #[test]
     fn the_old_switch_keeps_its_meaning() {
         assert_eq!(Normalize::from_key("1"), Normalize::Normal);
         assert_eq!(Normalize::from_key("0"), Normalize::Off);
         assert_eq!(Normalize::from_key("quiet"), Normalize::Quiet);
+        assert_eq!(Normalize::from_key("loud"), Normalize::Loud);
         assert_eq!(Normalize::from_key(""), Normalize::Normal);
         for l in Normalize::ALL {
             assert_eq!(Normalize::from_u8(l as u8), l);
@@ -3920,7 +4093,7 @@ mod tests {
         let mut out: Vec<f32> = source.by_ref().take(48_000).collect();
         let mut later = sine();
         rodio::Source::try_seek(&mut later, Duration::from_millis(213)).unwrap();
-        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &norm, &status, later, true);
+        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &norm, &status, later, Some(SEEK_FADE_MS), None);
         out.extend(source.by_ref().take(9_600));
         assert!(largest_step(&out) < 0.03, "{}", largest_step(&out));
         // The old spot has faded out and is done.

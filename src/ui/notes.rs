@@ -266,6 +266,9 @@ pub struct NotesDialog {
 }
 
 pub fn dialog(app: &mut App, ctx: &egui::Context) {
+    if app.move_downloads.moving() {
+        return;
+    }
     let Some(d) = app.notes_dialog.clone() else { return };
     let body = app.updater.as_ref().and_then(|u| u.notes(&d.version));
     // For a packaged copy, which can't install it itself: the new package to download,
@@ -295,7 +298,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label(j);
             });
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("ytm-rs {}", d.version)).font(theme::bold(26.0)).color(theme::text()));
+            ui.label(egui::RichText::new(format!("Aeri {}", d.version)).font(theme::bold(26.0)).color(theme::text()));
             ui.add_space(6.0);
             let sub = if available.is_some() {
                 crate::tr!("window-notes-status", version = crate::update::current_version(), step = crate::update::package_step())
@@ -359,6 +362,9 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
 
 /// "Updated to X" in the corner on the first launch of a new version.
 pub fn card(app: &mut App, ctx: &egui::Context) {
+    if app.move_downloads.pending() {
+        return;
+    }
     let Some(version) = app.whats_new.clone() else { return };
     let Some(md) = app.updater.as_ref().and_then(|u| u.notes(&version)) else { return };
     let (items, more) = summary(&parse(&md));

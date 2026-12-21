@@ -94,3 +94,10 @@ status-settings-from-newer-app = Setările provin dintr-o versiune mai nouă a a
 status-settings-file-empty = Fișierul nu conține setări. Nu s-a modificat nimic.
 status-settings-file-unreadable = Nu s-a putut citi fișierul. Nu s-a modificat nimic.
 status-settings-bad-value = Fișierul conține o valoare neacceptată pentru „{ $setting }”. Nu s-a modificat nimic.
+status-downloads-moved = Muzica ta se află acum în dosarul Aeri
+status-downloads-moved-but = { RO_PLURAL($count) ->
+    [one] Un fișier nu a putut fi mutat și se află în continuare în dosarul vechi
+    [few] { $count } fișiere nu au putut fi mutate și se află în continuare în dosarul vechi
+   *[other] { $count } de fișiere nu au putut fi mutate și se află în continuare în dosarul vechi
+}
+status-downloads-not-moved = Muzica nu a putut fi mutată. Se află în continuare în dosarul vechi.

@@ -165,7 +165,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = 速度與效果
-settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響，也能從播放器列上的按鈕調。歌詞會跟著走。每次重開 ytm-rs 就回到正常。
+settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響，也能從播放器列上的按鈕調。歌詞會跟著走。每次重開 Aeri 就回到正常。
 settings-speed = 速度
 settings-keep-pitch = 保持音高
 settings-keep-pitch-desc = 播快播慢不變高變低。關掉的話，音高跟著速度變，像黑膠唱片一樣。
@@ -348,12 +348,12 @@ settings-app-icon-warp = 穿梭
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 讓這部電腦上的 Stream Deck 外掛控制播放。
 settings-lastfm-connected = 正在把你聽的歌記錄到 { $name } 的個人檔案。
-settings-lastfm-allow = 在瀏覽器開啟的 Last.fm 頁面上允許 ytm-rs。
+settings-lastfm-allow = 在瀏覽器開啟的 Last.fm 頁面上允許 Aeri。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = 來不及在那頁允許
 settings-lastfm-desc = 把你聽的歌記錄到你的 Last.fm 個人檔案。
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = 這個版本的 ytm-rs 無法使用 Last.fm。
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = 這個版本的 Aeri 無法使用 Last.fm。
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm 已將你登出，請在設定中重新連線以繼續記錄。
 settings-disconnect = 中斷連線
@@ -409,15 +409,12 @@ settings-autostart-tray = 收到系統匣
 settings-autostart-failed = 改不了開機啟動：{ $error }
 settings-tray-click-plays = 按系統匣圖示就播/暫停
 settings-tray-click-plays-desc = 按一下圖示，過一下就播或暫停，而不是叫回視窗。按兩下叫回來；沒東西可播時按一下也是叫回來。
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = 系統匣圖示要 GTK 才跑得動，但 GTK 起不來（{ $error }）。
-settings-tray-no-appindicator = 系統匣圖示要 AppIndicator 套件，沒裝：Debian 和 Ubuntu 裝 libayatana-appindicator3-1，Fedora 裝 libayatana-appindicator-gtk3（Bazzite、Silverblue 等原子系統：rpm-ostree install libayatana-appindicator-gtk3 再重開機），Arch 裝 libayatana-appindicator。
 settings-song-notifications-desc = 視窗最小化、收到系統匣或被別的視窗蓋住時換了新歌，用通知顯示歌名、藝人和封面。
 settings-song-notifications-unavailable = 需要安裝版才有：Windows 只會顯示開始功能表裡有的應用程式的通知。
 settings-song-notifications = 歌曲通知
 settings-close-to-tray-restart-desc = 在 Wayland 上，視窗重開後才能收到系統匣、叫回來。在那之前 × 只是最小化。
 settings-title-bar = 標題列
-settings-title-bar-desc = 誰來畫視窗的標題列和按鈕。自動就是桌面不畫的地方（Wayland 上的 GNOME）用 ytm-rs 的。
+settings-title-bar-desc = 誰來畫視窗的標題列和按鈕。自動就是桌面不畫的地方（Wayland 上的 GNOME）用 Aeri 的。
 settings-title-bar-restart-desc = 下次啟動時標題列才換。
 settings-collapse-sidebar = 收合側邊欄
 settings-collapse-sidebar-desc = 窄視窗只顯示側邊欄圖示。頂端的選單鍵一樣可以切。
@@ -472,11 +469,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = 使用 Windows 設定
 settings-proxy-use-system-system = 使用系統設定
 settings-proxy-off = 不用 Proxy
-settings-proxy-desc = ytm-rs 抓的所有東西都走 Proxy：歌曲、歌詞、登入和一起聽。
+settings-proxy-desc = Aeri 抓的所有東西都走 Proxy：歌曲、歌詞、登入和一起聽。
 settings-proxy-windows-uses = Windows 設了用 { $proxy }。
-settings-proxy-windows-none = Windows 沒設 Proxy，ytm-rs 直接連。
+settings-proxy-windows-none = Windows 沒設 Proxy，Aeri 直接連。
 settings-proxy-environment-sets = 環境變數設了 { $proxy }。
-settings-proxy-environment-none = 沒設 HTTPS_PROXY 或 ALL_PROXY，ytm-rs 直接連。
+settings-proxy-environment-none = 沒設 HTTPS_PROXY 或 ALL_PROXY，Aeri 直接連。
 settings-windows-proxy = Windows Proxy
 settings-system-proxy = 系統 Proxy
 settings-proxy-address = Proxy 位址
@@ -551,7 +548,7 @@ settings-updates-dev-build = 只有裝好的版和免安裝版才能更新（這
 settings-checking-for-updates = 正在檢查更新…
 settings-up-to-date = 已經是最新版（{ $version }）。
 settings-update-downloading = 正在下載 { $version }… { $percent }%
-settings-update-ready = { $version } 版已就緒。關掉 ytm-rs 時就會裝好。
+settings-update-ready = { $version } 版已就緒。關掉 Aeri 時就會裝好。
 settings-update-available = { $version } 版出了。{ $step }
 settings-update-failed = 查不到更新：{ $error }
 settings-update-rate-limited = GitHub 在限制你這個網路的更新檢查。{ $minutes } 分鐘後再試。
@@ -567,7 +564,7 @@ settings-restart-to-update = 重新啟動以更新
 settings-download = 下載
 settings-check-now = 立即檢查
 settings-another-copy = 另一份
-settings-another-copy-desc = ytm-rs 還從 { $kind } 裝了一份。要刪那份請跑 { $cmd }
+settings-another-copy-desc = Aeri 還從 { $kind } 裝了一份。要刪那份請跑 { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb 那份
 settings-another-copy-arch = Arch 套件那份
@@ -582,7 +579,7 @@ settings-copy = 複製
 settings-copy-version-tip = 按兩下複製版本
 settings-version-copied = 已複製版本
 settings-log-files = 記錄檔
-settings-log-files-desc = 這次跑的 ytm-rs.log 和上次跑的 ytm-rs.prev.log，回報問題時可以附上。
+settings-log-files-desc = 這次跑的 aeri.log 和上次跑的 aeri.prev.log，回報問題時可以附上。
 settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、酷狗和 Better Lyrics TTML
 settings-about-themes-credit = 改編自 Better Lyrics 主題商店；每張卡都有標原作者
 settings-background = 背景

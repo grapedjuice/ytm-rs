@@ -13,7 +13,6 @@
   gsettings-desktop-schemas,
   gst_all_1,
   gtk3,
-  libayatana-appindicator,
   libGL,
   libx11,
   libxkbcommon,
@@ -57,7 +56,6 @@ rustPlatform.buildRustPackage {
     gst_all_1.gst-plugins-base
     gst_all_1.gst-plugins-good
     gtk3
-    libayatana-appindicator
     libGL
     libx11
     libxkbcommon
@@ -76,7 +74,6 @@ rustPlatform.buildRustPackage {
     gappsWrapperArgs+=(
       --prefix LD_LIBRARY_PATH : "${
         lib.makeLibraryPath [
-          libayatana-appindicator
           libGL
           libx11
           libxkbcommon
@@ -102,7 +99,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Native YouTube Music client";
+    description = "Aeri, a native YouTube Music client";
     homepage = "https://github.com/grapedjuice/ytm-rs";
     license = lib.licenses.gpl3Only;
     mainProgram = "ytm-rs";

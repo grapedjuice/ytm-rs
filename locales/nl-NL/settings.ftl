@@ -165,7 +165,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Snelheid en effecten
-settings-playback-speed-desc = Speel nummers sneller of langzamer af, in een andere toonsoort of met galm, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer ytm-rs start weer normaal.
+settings-playback-speed-desc = Speel nummers sneller of langzamer af, in een andere toonsoort of met galm, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer Aeri start weer normaal.
 settings-speed = Snelheid
 settings-keep-pitch = Toonhoogte behouden
 settings-keep-pitch-desc = Sneller of langzamer zonder hoger of lager te klinken. Uit volgt de toonhoogte de snelheid, zoals bij een plaat.
@@ -348,12 +348,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Laat een Stream Deck-plug-in op deze computer het afspelen bedienen.
 settings-lastfm-connected = Je afgespeelde nummers worden naar het profiel van { $name } gescrobbeld.
-settings-lastfm-allow = Geef ytm-rs toestemming op de Last.fm-pagina in je browser.
+settings-lastfm-allow = Geef Aeri toestemming op de Last.fm-pagina in je browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm is niet op tijd toegestaan
 settings-lastfm-desc = Scrobble wat je afspeelt naar je Last.fm-profiel.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm is niet beschikbaar in deze build van ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm is niet beschikbaar in deze build van Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm heeft je afgemeld. Verbind het opnieuw in Instellingen om te blijven scrobblen.
 settings-disconnect = Verbinding verbreken
@@ -409,15 +409,12 @@ settings-autostart-tray = In het systeemvak
 settings-autostart-failed = Kon automatisch starten niet wijzigen: { $error }
 settings-tray-click-plays = Klik op het systeemvakpictogram om af te spelen of te pauzeren
 settings-tray-click-plays-desc = Een klik op het pictogram speelt af of pauzeert even later, in plaats van het venster terug te halen. Dubbelklikken haalt het terug, net als klikken wanneer er niets af te spelen is.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Het systeemvakpictogram vereist GTK, maar dat kon niet starten ({ $error }).
-settings-tray-no-appindicator = Het systeemvakpictogram vereist de AppIndicator-bibliotheek, die niet is geïnstalleerd: libayatana-appindicator3-1 op Debian en Ubuntu, libayatana-appindicator-gtk3 op Fedora (op Bazzite, Silverblue en andere atomische systemen: rpm-ostree install libayatana-appindicator-gtk3 en herstart daarna de computer), libayatana-appindicator op Arch.
 settings-song-notifications-desc = Toont een melding met titel, artiest en hoes als er een nieuw nummer begint terwijl het venster geminimaliseerd is, in het systeemvak staat of achter andere vensters zit.
 settings-song-notifications-unavailable = Vereist de geïnstalleerde app. Windows toont alleen meldingen van apps in het startmenu.
 settings-song-notifications = Nummermeldingen
 settings-close-to-tray-restart-desc = Op Wayland kun je het venster na een herstart verbergen in het systeemvak en weer terughalen. Tot die tijd minimaliseert × het venster.
 settings-title-bar = Titelbalk
-settings-title-bar-desc = Bepaalt wie de titelbalk en knoppen tekent. Automatisch gebruikt die van ytm-rs als de desktop er geen biedt, zoals GNOME op Wayland.
+settings-title-bar-desc = Bepaalt wie de titelbalk en knoppen tekent. Automatisch gebruikt die van Aeri als de desktop er geen biedt, zoals GNOME op Wayland.
 settings-title-bar-restart-desc = De titelbalk verandert bij de volgende start.
 settings-collapse-sidebar = Zijbalk inklappen
 settings-collapse-sidebar-desc = Toont alleen pictogrammen in de zijbalk voor smalle vensters. De menuknop bovenaan doet hetzelfde.
@@ -472,11 +469,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Windows-instellingen gebruiken
 settings-proxy-use-system-system = Systeeminstellingen gebruiken
 settings-proxy-off = Geen proxy
-settings-proxy-desc = Stuurt al het verkeer van ytm-rs via een proxy, inclusief nummers, songteksten, inloggen en Samen luisteren.
+settings-proxy-desc = Stuurt al het verkeer van Aeri via een proxy, inclusief nummers, songteksten, inloggen en Samen luisteren.
 settings-proxy-windows-uses = Windows is ingesteld om { $proxy } te gebruiken.
-settings-proxy-windows-none = Windows heeft geen proxy ingesteld. ytm-rs maakt rechtstreeks verbinding.
+settings-proxy-windows-none = Windows heeft geen proxy ingesteld. Aeri maakt rechtstreeks verbinding.
 settings-proxy-environment-sets = De omgeving stelt { $proxy } in.
-settings-proxy-environment-none = HTTPS_PROXY en ALL_PROXY zijn niet ingesteld. ytm-rs maakt rechtstreeks verbinding.
+settings-proxy-environment-none = HTTPS_PROXY en ALL_PROXY zijn niet ingesteld. Aeri maakt rechtstreeks verbinding.
 settings-windows-proxy = Windows-proxy
 settings-system-proxy = Systeemproxy
 settings-proxy-address = Proxyadres
@@ -551,7 +548,7 @@ settings-updates-dev-build = Updates werken alleen in de geïnstalleerde of draa
 settings-checking-for-updates = Zoeken naar updates…
 settings-up-to-date = Je gebruikt de nieuwste versie ({ $version }).
 settings-update-downloading = { $version } downloaden… { $percent }%
-settings-update-ready = Versie { $version } is klaar. De installatie begint als je ytm-rs sluit.
+settings-update-ready = Versie { $version } is klaar. De installatie begint als je Aeri sluit.
 settings-update-available = Versie { $version } is beschikbaar. { $step }
 settings-update-failed = Controleren op updates is mislukt: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -570,7 +567,7 @@ settings-restart-to-update = Herstarten om bij te werken
 settings-download = Downloaden
 settings-check-now = Nu controleren
 settings-another-copy = Andere installatie
-settings-another-copy-desc = ytm-rs is ook geïnstalleerd via { $kind }. Verwijderopdracht: { $cmd }
+settings-another-copy-desc = Aeri is ook geïnstalleerd via { $kind }. Verwijderopdracht: { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = het .deb-pakket
 settings-another-copy-arch = het Arch-pakket
@@ -585,7 +582,7 @@ settings-copy = Kopiëren
 settings-copy-version-tip = Dubbelklik om de versie te kopiëren
 settings-version-copied = Versie gekopieerd
 settings-log-files = Logbestanden
-settings-log-files-desc = ytm-rs.log van deze sessie en ytm-rs.prev.log van de vorige sessie, om bij een bugrapport te voegen.
+settings-log-files-desc = aeri.log van deze sessie en aeri.prev.log van de vorige sessie, om bij een bugrapport te voegen.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou en Better Lyrics TTML
 settings-about-themes-credit = Aangepast uit de Better Lyrics-themawinkel. Op elke kaart staan de makers.
 settings-background = Achtergrond

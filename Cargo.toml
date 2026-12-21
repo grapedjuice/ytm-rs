@@ -1,6 +1,6 @@
 [package]
 name = "ytm-rs"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/grapedjuice/ytm-rs"
@@ -36,12 +36,13 @@ sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.151"
+# Listening history: SQLite, built in (no system library).
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 souvlaki = "0.8.3"
 tao = "0.37.1"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
 wry = "0.57.0"
 rfd = "0.17.2"
-tray-icon = "0.26.1"
 url = "2.5.8"
 # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
@@ -106,8 +107,9 @@ windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_No
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service (GNOME Keyring, KWallet) for the sign-ins.
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
-# The tray icon needs GTK running on a thread of its own.
-gtk = "0.18"
+# The tray icon (tray.rs), over D-Bus. On async-io, as the other users of zbus 5 here are:
+# its default, tokio, would switch them too, and they would panic outside a tokio runtime.
+ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 # Keeping the computer awake while playing (awake.rs); souvlaki's MPRIS uses it already.
 dbus = "0.9"
 x11rb = { version = "0.13.2", default-features = false, features = ["screensaver"] }
@@ -125,6 +127,10 @@ keyring = { version = "3.6.3", features = ["apple-native"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSScreen", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAppleEventDescriptor", "NSAppleEventManager", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+# The tray icon on Windows and macOS.
+tray-icon = "0.26.1"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Recognize song: recording what plays (capture.rs). The version rodio plays through, so

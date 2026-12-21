@@ -66,3 +66,11 @@ discord-view-album = Przejdź do albumu
 status-kept-downloaded = Zostaw pobrane: utwory dodane do tej playlisty też są pobierane
 status-not-kept-downloaded = Już nie zostaje pobrana. Utwory pobrane wcześniej zostają
 status-resumed-at = Wznawianie tam, gdzie skończyłeś, o { $time }
+status-downloads-moved = Muzyka jest teraz w folderze Aeri
+status-downloads-moved-but = { $count ->
+    [one] Nie udało się przenieść 1 pliku. Nadal jest w starym folderze
+    [few] Nie udało się przenieść { $count } plików. Nadal są w starym folderze
+    [many] Nie udało się przenieść { $count } plików. Nadal są w starym folderze
+   *[other] Nie udało się przenieść { $count } pliku. Nadal są w starym folderze
+}
+status-downloads-not-moved = Nie udało się przenieść muzyki. Nadal jest w starym folderze.

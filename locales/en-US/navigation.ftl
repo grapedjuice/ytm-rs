@@ -40,6 +40,12 @@ link-open-album = Open this album
 link-open-playlist = Open this playlist
 link-open-artist = Open this artist
 link-queue-hint = Shift+Enter adds it to the queue
+link-find-song = Find this song
+link-find-album = Find this album
+link-transfer-playlist = Transfer this playlist
+link-finding-song = Looking for the song…
+link-finding-album = Looking for the album…
+link-search-instead = No exact match, so here's a search for it
 
 nav-remove-recent-search = Remove from recent searches
 nav-new-releases-for-you = New releases for you

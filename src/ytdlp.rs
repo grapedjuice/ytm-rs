@@ -6,16 +6,21 @@
 //!
 //! yt-dlp is downloaded into the app's data folder on first use and refreshed
 //! weekly; QuickJS likewise, only where there's no Node or Deno, and monthly. Both come
-//! from their latest GitHub release and must match the SHA-256 its API gives. The signed-in session is passed as a Netscape cookies file that exists
-//! only for the duration of the call.
+//! from their latest GitHub release and must match the SHA-256 its API gives. A refresh
+//! goes on in the background, while songs play with the copy that's here. The signed-in
+//! session is passed as a Netscape cookies file that exists only for the duration of the
+//! call.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, TryLockError, mpsc};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::sync::watch;
+use tokio::time::Instant;
 
 #[cfg(windows)]
 const BIN: &str = "yt-dlp.exe";
@@ -57,6 +62,37 @@ const QJS_REPO: &str = "quickjs-ng/quickjs";
 
 const QJS_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 
+/// A program kept in the data folder as `name`: `asset` of the latest release of GitHub's
+/// `repo`, with a newer one looked for once it's older than `max_age`.
+#[derive(Clone, Copy)]
+struct Tool {
+    name: &'static str,
+    repo: &'static str,
+    asset: &'static str,
+    max_age: Duration,
+}
+
+const YTDLP: Tool = Tool { name: BIN, repo: REPO, asset: ASSET, max_age: MAX_AGE };
+const QUICKJS: Tool = Tool { name: QJS, repo: QJS_REPO, asset: QJS_ASSET, max_age: QJS_MAX_AGE };
+
+/// The longest a song waits, in all, for programs that are being downloaded. The downloads
+/// go on without it, for the next one.
+const FETCH_WAIT: Duration = Duration::from_secs(180);
+
+/// The longest a download may take: slow connections included, as a song's own wait for
+/// it ends at `FETCH_WAIT`.
+const FETCH_LIMIT: Duration = Duration::from_secs(900);
+
+/// A stuck run (yt-dlp or its Node child hung on the network) would leave the song
+/// buffering for good: it gets a minute and a half, then its process tree is ended.
+const RUN_LIMIT: Duration = Duration::from_secs(90);
+
+/// The longest yt-dlp may take to say its version: songs go on without it.
+const VERSION_LIMIT: Duration = Duration::from_secs(15);
+
+/// How often a wait for a download or for yt-dlp looks at `cancel`.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     /// The AAC file (140).
@@ -83,6 +119,62 @@ pub struct Stream {
     pub itag: Option<u32>,
     /// The bitrate yt-dlp gives (bps).
     pub bitrate: Option<u64>,
+    /// The song's videos among the formats this run listed. Only those of a `File` or `Opus`
+    /// run are kept for later: `SafariHls` asks another client.
+    pub videos: Vec<Video>,
+}
+
+/// A video without sound that yt-dlp lists: H.264 in a direct MP4 file, which is what the
+/// player here takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Video {
+    pub url: String,
+    pub itag: u32,
+    /// Bytes in the whole file, when they're known exactly.
+    pub size: Option<u64>,
+    pub width: u32,
+    pub height: u32,
+    fps: Option<u64>,
+    pub user_agent: String,
+    pub available_at: Option<f64>,
+}
+
+impl Video {
+    /// When the URL stops working (Unix time, s).
+    pub fn expires(&self) -> Option<u64> {
+        let url = url::Url::parse(&self.url).ok()?;
+        url.query_pairs().find(|(k, _)| k == "expire")?.1.parse().ok()
+    }
+}
+
+/// The videos in yt-dlp's `-j` output.
+fn videos(v: &Value) -> Vec<Video> {
+    let h264 = |f: &Value| {
+        let is = |key: &str, what: &str| f[key].as_str() == Some(what);
+        // "https" is a plain file: HLS and DASH fragments are other protocols.
+        is("protocol", "https") && is("ext", "mp4") && is("acodec", "none") && f["vcodec"].as_str().is_some_and(|c| c.starts_with("avc1")) && f["has_drm"].as_bool() != Some(true)
+    };
+    let video = |f: &Value| {
+        Some(Video {
+            // Ranges are asked for in the query.
+            url: f["url"].as_str().filter(|u| u.starts_with("https://") && u.contains('?'))?.to_owned(),
+            itag: f["format_id"].as_str()?.split('-').next()?.parse().ok()?,
+            // Not `filesize_approx`, an estimate.
+            size: f["filesize"].as_u64(),
+            width: f["width"].as_u64()?.try_into().ok()?,
+            height: f["height"].as_u64()?.try_into().ok()?,
+            fps: f["fps"].as_f64().map(|n| n as u64),
+            user_agent: f["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
+            available_at: f["available_at"].as_f64(),
+        })
+    };
+    v["formats"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter(|f| h264(f)).filter_map(video).collect()
+}
+
+/// The best of `videos` at most `max_height` tall, chosen as `innertube` does: of two as
+/// tall, the lower frame rate.
+pub fn pick_video(videos: &[Video], max_height: u32) -> Option<&Video> {
+    videos.iter().filter(|v| v.height <= max_height).max_by_key(|v| (v.height, std::cmp::Reverse(v.fps)))
 }
 
 /// The longest wait for a stream's `available_at` (a 30 s ad, and some): one asking
@@ -172,79 +264,283 @@ async fn wait_until_open<F: Future<Output = Option<u16>>>(until: tokio::time::In
     }
 }
 
-/// Path to an up-to-date `name` in the data folder, downloading `asset` from the latest
-/// release of GitHub's `repo` if it's missing or older than `max_age`. When a newer one
-/// can't be fetched, the one there goes on being used, and the next song tries again.
-async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str, asset: &str, max_age: Duration) -> anyhow::Result<PathBuf> {
-    let bin = data_dir.join(name);
-    let fresh = std::fs::metadata(&bin)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < max_age);
-    if fresh {
-        return Ok(bin);
+/// How long is left of a stream's `available_at`.
+fn held_back(available_at: Option<f64>) -> anyhow::Result<Duration> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    let wait = wait_for(available_at, now)?;
+    if !wait.is_zero() {
+        log::info!("waiting up to {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
     }
-    match fetch(http, &bin, repo, asset).await {
-        Err(e) if bin.is_file() => {
-            let days = std::fs::metadata(&bin).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| d.as_secs() / 86400);
-            let age = days.map_or_else(String::new, |d| format!(", {d} days old"));
-            let version = if name == BIN {
-                let bin = bin.clone();
-                tokio::task::spawn_blocking(move || version_of(&bin)).await.ok().flatten().map(|v| format!(" {v}"))
-            } else {
-                None
-            };
-            log::warn!("couldn't fetch a newer {name}, using the one here ({name}{}{age}): {e:#}", version.unwrap_or_default());
+    Ok(wait)
+}
+
+/// Waits until the file at `url` may be fetched.
+pub async fn wait_for_file(http: &reqwest::Client, url: &str, user_agent: &str, available_at: Option<f64>, cancel: Cancel<'_>) -> anyhow::Result<()> {
+    let wait = held_back(available_at)?;
+    if !wait.is_zero() {
+        let probe = |left| {
+            let get = http.get(url).header("User-Agent", user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left);
+            async move { get.send().await.ok().map(|r| r.status().as_u16()) }
+        };
+        wait_until_open(Instant::now() + wait, cancel, probe).await?;
+    }
+    Ok(())
+}
+
+/// When `bin` was put there.
+fn modified(bin: &Path) -> Option<SystemTime> {
+    std::fs::metadata(bin).and_then(|m| m.modified()).ok()
+}
+
+/// Why a download failed, for each song that waited for it.
+#[derive(Clone, Debug)]
+struct FetchFailed(&'static str, Arc<anyhow::Error>);
+
+impl std::fmt::Display for FetchFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", crate::tr!("backend-tool-failed", name = self.0))
+    }
+}
+
+impl std::error::Error for FetchFailed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&**self.1)
+    }
+}
+
+/// A download under way, shared by the songs that want it. It says, once it's done,
+/// whether it brought another file than was there. It runs on a task of its own: a song
+/// that stops waiting leaves it be.
+#[derive(Clone)]
+struct Fetch(&'static str, watch::Receiver<Option<Result<bool, FetchFailed>>>);
+
+impl Fetch {
+    /// Not once it has ended, a panic included (which drops the sender).
+    fn going(&self) -> bool {
+        self.1.borrow().is_none() && self.1.has_changed().is_ok()
+    }
+
+    /// Its result, waited for until `until` or `cancel`.
+    async fn wait(mut self, until: Instant, cancel: Cancel<'_>) -> anyhow::Result<bool> {
+        loop {
+            if cancel() {
+                return Err(Cancelled.into());
+            }
+            let ended = self.1.borrow_and_update().clone();
+            if let Some(r) = ended {
+                return Ok(r?);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            anyhow::ensure!(!left.is_zero(), "{}", crate::tr!("backend-tool-downloading", name = self.0));
+            tokio::select! {
+                changed = self.1.changed() => anyhow::ensure!(changed.is_ok() || self.1.borrow().is_some(), "{}", crate::tr!("backend-tool-failed", name = self.0)),
+                () = tokio::time::sleep(left.min(LOOK_EVERY)) => {}
+            }
         }
-        r => r?,
     }
-    Ok(bin)
+}
+
+/// Whether `bin` (called `name`) is there, and the download of a newer one when it's
+/// missing or older than `max_age`: the one under way, or else `fetch`, started now. One
+/// at a time for each file, whatever asks. A failed one is gone from here, so the next
+/// song starts another.
+fn look<F: Future<Output = anyhow::Result<bool>> + Send + 'static>(name: &'static str, bin: &Path, max_age: Duration, fetch: impl FnOnce() -> F) -> (bool, Option<Fetch>) {
+    static FETCHES: Mutex<Vec<(PathBuf, Fetch)>> = Mutex::new(Vec::new());
+    let mut fetches = FETCHES.lock().unwrap_or_else(|e| e.into_inner());
+    // Looked at with the list held, so a download that has just ended isn't followed by
+    // another.
+    let at = modified(bin);
+    if at.is_some_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < max_age) {
+        return (true, None);
+    }
+    fetches.retain(|(_, f)| f.going());
+    if let Some((_, f)) = fetches.iter().find(|(b, _)| b == bin) {
+        return (at.is_some(), Some(f.clone()));
+    }
+    let (tx, rx) = watch::channel(None);
+    let going = Fetch(name, rx);
+    fetches.push((bin.to_owned(), going.clone()));
+    let fetch = fetch();
+    tokio::spawn(async move {
+        let r = fetch.await.map_err(|e| FetchFailed(name, Arc::new(e)));
+        tx.send_replace(Some(r));
+    });
+    (at.is_some(), Some(going))
+}
+
+/// Path to `tool` in the data folder. One that's missing is downloaded first, waited for
+/// until `until` or `cancel`. One past its age is used as it is, with the download of a
+/// newer one that's under way; when that fails, the next song tries again.
+async fn ensure(http: &reqwest::Client, data_dir: &Path, tool: Tool, until: Instant, cancel: Cancel<'_>) -> anyhow::Result<(PathBuf, Option<Fetch>)> {
+    let bin = data_dir.join(tool.name);
+    #[cfg(windows)]
+    tidy(&bin);
+    let (here, newer) = look(tool.name, &bin, tool.max_age, || {
+        let (http, bin) = (http.clone(), bin.clone());
+        async move {
+            let r = fetch(&http, &bin, tool.repo, tool.asset).await;
+            if let Err(e) = &r {
+                not_fetched(tool.name, bin, e).await;
+            }
+            r
+        }
+    });
+    match newer {
+        Some(fetch) if !here => {
+            fetch.wait(until, cancel).await?;
+            Ok((bin, None))
+        }
+        newer => Ok((bin, newer)),
+    }
+}
+
+/// Logs that `name` couldn't be downloaded, and what's used instead.
+async fn not_fetched(name: &str, bin: PathBuf, e: &anyhow::Error) {
+    let Some(at) = modified(&bin) else { return log::warn!("couldn't fetch {name}: {e:#}") };
+    let age = SystemTime::now().duration_since(at).map_or_else(|_| String::new(), |d| format!(", {} days old", d.as_secs() / 86400));
+    let version = if name == BIN {
+        let asked = tokio::task::spawn_blocking(move || {
+            let stop = AtomicBool::new(false);
+            let _in_place = in_place(&stop).ok()?;
+            version_of(&bin, &stop)
+        });
+        asked.await.ok().flatten().map(|v| format!(" {v}"))
+    } else {
+        None
+    };
+    log::warn!("couldn't fetch a newer {name}, using the one here ({name}{}{age}): {e:#}", version.unwrap_or_default());
+}
+
+/// Held for reading from when yt-dlp's version is asked until it has started, and for
+/// writing while a newer file takes an older one's place: the version a run goes by is
+/// the version it runs.
+static SWAP: RwLock<()> = RwLock::new(());
+
+/// How many newer files are waiting for `SWAP`.
+static SWAPPING: AtomicUsize = AtomicUsize::new(0);
+
+/// `SWAP` for reading, waited for until `stop` is set.
+fn in_place(stop: &AtomicBool) -> Result<RwLockReadGuard<'static, ()>, Cancelled> {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Cancelled);
+        }
+        if let Some(held) = try_in_place() {
+            return Ok(held);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// `SWAP` for reading, if it's free. Not while a newer file waits for it: songs that keep
+/// asking would hold it off for good.
+fn try_in_place() -> Option<RwLockReadGuard<'static, ()>> {
+    if SWAPPING.load(Ordering::SeqCst) > 0 {
+        return None;
+    }
+    match SWAP.try_read() {
+        Ok(held) => Some(held),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
 }
 
 /// yt-dlp's version, asked of the binary once and remembered until the file changes
-/// (a refresh), so a song doesn't start another process for it.
-fn version_of(bin: &Path) -> Option<String> {
-    static CACHE: std::sync::Mutex<Option<(SystemTime, String)>> = std::sync::Mutex::new(None);
-    let modified = std::fs::metadata(bin).and_then(|m| m.modified()).ok()?;
-    if let Some((at, v)) = CACHE.lock().ok()?.as_ref()
+/// (a refresh), so a song doesn't start another process for it. `None` too when `stop`
+/// is set before it answers.
+fn version_of(bin: &Path, stop: &AtomicBool) -> Option<String> {
+    static CACHE: Mutex<Option<(PathBuf, SystemTime, String)>> = Mutex::new(None);
+    let modified = modified(bin)?;
+    if let Some((of, at, v)) = CACHE.lock().ok()?.as_ref()
+        && of == bin
         && *at == modified
     {
         return Some(v.clone());
     }
     let mut cmd = Command::new(bin);
-    cmd.arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let out = cmd.output().ok().filter(|o| o.status.success())?;
+    cmd.arg("--version");
+    let out = Running::start(&mut cmd).ok()?.finish(VERSION_LIMIT, stop).ok()?.filter(|o| o.status.success())?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if v.is_empty() || v.len() > 40 {
         return None;
     }
-    *CACHE.lock().ok()? = Some((modified, v.clone()));
+    *CACHE.lock().ok()? = Some((bin.to_owned(), modified, v.clone()));
     Some(v)
 }
 
 /// Downloads `asset` from `repo`'s latest release to `bin`, checked against the SHA-256
 /// GitHub's API gives for it: it's a program this app runs, with the session's cookies.
-async fn fetch(http: &reqwest::Client, bin: &Path, repo: &str, asset: &str) -> anyhow::Result<()> {
-    let get = |url: String, secs: u64| async move { http.get(url).timeout(Duration::from_secs(secs)).send().await?.error_for_status() };
-    let release: Value = crate::update::github_api(http, &format!("https://api.github.com/repos/{repo}/releases/latest")).await?.json().await?;
+/// Returns whether it's another file than was there.
+async fn fetch(http: &reqwest::Client, bin: &Path, repo: &str, asset: &str) -> anyhow::Result<bool> {
+    // Errors leave the URL out: the one a download redirects to is signed.
+    let api = crate::update::github_api(http, &format!("https://api.github.com/repos/{repo}/releases/latest")).await;
+    let api = api.map_err(|e| e.downcast::<reqwest::Error>().map_or_else(|e| e, |e| e.without_url().into()))?;
+    let release: Value = api.json().await.map_err(reqwest::Error::without_url)?;
     let (url, want) = download_of(&release, asset).ok_or_else(|| anyhow::anyhow!("{repo}'s latest release has no {asset} with a SHA-256"))?;
     log::info!("downloading {asset}");
-    let bytes = get(url, 120).await?.bytes().await?;
+    let get = async { http.get(url).timeout(FETCH_LIMIT).send().await?.error_for_status()?.bytes().await };
+    let bytes = get.await.map_err(reqwest::Error::without_url)?;
     let got = format!("{:x}", Sha256::digest(&bytes));
     anyhow::ensure!(got == want, "{asset}'s SHA-256 is {got}, not {want}");
+    let bin = bin.to_owned();
+    let changed = tokio::task::spawn_blocking(move || install(&bin, &bytes)).await??;
+    log::info!("{asset} ready");
+    Ok(changed)
+}
+
+/// Writes `bytes` as the program `bin`, in the place of the one there. Returns whether
+/// that was another file.
+fn install(bin: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    let same = std::fs::read(bin).is_ok_and(|old| old == bytes);
     let tmp = bin.with_extension("part");
-    std::fs::write(&tmp, &bytes)?;
+    std::fs::write(&tmp, bytes)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
     }
-    std::fs::rename(&tmp, bin)?;
-    Ok(())
+    swap(&tmp, bin)?;
+    Ok(!same)
+}
+
+/// Moves `tmp` to `bin`. Should that fail, the `bin` there was stays.
+fn swap(tmp: &Path, bin: &Path) -> std::io::Result<()> {
+    SWAPPING.fetch_add(1, Ordering::SeqCst);
+    let _alone = SWAP.write().unwrap_or_else(|e| e.into_inner());
+    SWAPPING.fetch_sub(1, Ordering::SeqCst);
+    #[cfg(windows)]
+    if bin.exists() {
+        let old = replaced(bin);
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(bin, &old)?;
+        std::fs::rename(tmp, bin).inspect_err(|_| {
+            let _ = std::fs::rename(&old, bin);
+        })?;
+        // Still there if a song is running it: `tidy` has it later.
+        let _ = std::fs::remove_file(&old);
+        return Ok(());
+    }
+    std::fs::rename(tmp, bin)
+}
+
+/// Where Windows has the program a newer one replaced: it can't be overwritten while a
+/// song runs it, but it can be moved.
+#[cfg(windows)]
+fn replaced(bin: &Path) -> PathBuf {
+    bin.with_extension("old.exe")
+}
+
+/// Removes the program a newer one replaced, once it's let go; or puts it back, if the app
+/// was closed before the newer one took its place.
+#[cfg(windows)]
+fn tidy(bin: &Path) {
+    let old = replaced(bin);
+    // (While one is being replaced, there's nothing to tidy yet.)
+    if old.exists()
+        && let Ok(_alone) = SWAP.try_write()
+    {
+        let _ = if bin.exists() { std::fs::remove_file(&old) } else { std::fs::rename(&old, bin) };
+    }
 }
 
 /// Where a release has `asset`, and its SHA-256.
@@ -265,6 +561,27 @@ pub fn remove_leftover_cookies(data_dir: &Path) {
     }
 }
 
+/// What each run's own temporary folder (`Unpacked`) is called, before its number.
+const UNPACKED: &str = "ytm-ytdlp-";
+
+/// Temporary folders of runs that were cut short with the app, removed in the background.
+/// Only those a day old: another copy of the app may be running yt-dlp in a newer one.
+pub fn remove_leftover_unpacked() {
+    let _ = std::thread::Builder::new().name("ytdlp-leftovers".into()).spawn(|| remove_unpacked(&std::env::temp_dir(), Duration::from_secs(24 * 3600)));
+}
+
+fn remove_unpacked(temp: &Path, min_age: Duration) {
+    let Ok(files) = std::fs::read_dir(temp) else { return };
+    for f in files.flatten() {
+        // (Neither looks past a symlink, which isn't a folder then.)
+        let (Ok(kind), Ok(meta)) = (f.file_type(), f.metadata()) else { continue };
+        let old = meta.modified().is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() >= min_age);
+        if kind.is_dir() && old && f.file_name().to_string_lossy().starts_with(UNPACKED) {
+            let _ = std::fs::remove_dir_all(f.path());
+        }
+    }
+}
+
 /// Whether yt-dlp will find a JavaScript runtime of its own: Node or Deno on the `PATH`.
 fn has_runtime() -> bool {
     let exe = |name: &str| if cfg!(windows) { format!("{name}.exe") } else { name.to_owned() };
@@ -272,9 +589,55 @@ fn has_runtime() -> bool {
     std::env::split_paths(&path).any(|dir| ["node", "deno"].iter().any(|n| dir.join(exe(n)).is_file()))
 }
 
-/// `cancel`: the stream isn't wanted any more, so a wait for it ends (`Cancelled`).
+/// `work`, on a thread where it may block, with a flag that's set once `cancel` says what
+/// it's for is moot, or once this is dropped: it's to end soon after.
+async fn while_wanted<T: Send + 'static>(cancel: Cancel<'_>, work: impl FnOnce(&AtomicBool) -> T + Send + 'static) -> Result<T, tokio::task::JoinError> {
+    struct StopOnDrop(Arc<AtomicBool>);
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let stop = StopOnDrop(Arc::default());
+    let flag = stop.0.clone();
+    let task = tokio::task::spawn_blocking(move || work(&flag));
+    tokio::pin!(task);
+    loop {
+        if cancel() {
+            stop.0.store(true, Ordering::Relaxed);
+        }
+        tokio::select! {
+            r = &mut task => return r,
+            () = tokio::time::sleep(LOOK_EVERY) => {}
+        }
+    }
+}
+
+/// `attempt`'s answer. Should it fail with a copy of yt-dlp past its age, being outdated
+/// may be why: the `newer` one on its way is waited for, until `until` or `cancel`, and
+/// it's tried once more if that's another file. `attempt` also says when the `bin` it ran
+/// was put there: one that ran the newer one already isn't repeated.
+async fn with_newer<T, F: Future<Output = (Option<SystemTime>, anyhow::Result<T>)>>(bin: &Path, newer: Option<Fetch>, until: Instant, cancel: Cancel<'_>, mut attempt: impl FnMut() -> F) -> anyhow::Result<T> {
+    let (ran, result) = attempt().await;
+    let Some(newer) = newer.filter(|_| result.as_ref().is_err_and(|e| !e.is::<Cancelled>())) else { return result };
+    if newer.going() {
+        log::info!("an outdated yt-dlp failed; waiting for the newer one");
+    }
+    match newer.wait(until, cancel).await {
+        Ok(true) if modified(bin) != ran => {
+            log::info!("trying once more with the newer yt-dlp");
+            attempt().await.1
+        }
+        Err(e) if e.is::<Cancelled>() => Err(e),
+        _ => result,
+    }
+}
+
+/// `cancel`: the stream isn't wanted any more, so a wait for it, or for yt-dlp, ends
+/// (`Cancelled`).
 pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format, cancel: Cancel<'_>) -> anyhow::Result<Stream> {
-    let bin = ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await?;
+    let until = Instant::now() + FETCH_WAIT;
+    let (bin, newer) = ensure(http, data_dir, YTDLP, until, cancel).await?;
     // Signed in, yt-dlp can't get at the audio without solving YouTube's challenges: with
     // Node or Deno installed, or the Node fetched for it. Until that's here, QuickJS, at
     // about twice the time a song.
@@ -284,42 +647,47 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
         Some(format!("node:{}", node.display()))
     } else {
         crate::node::fetch_later(http, data_dir);
-        match ensure(http, data_dir, QJS, QJS_REPO, QJS_ASSET, QJS_MAX_AGE).await {
-            Ok(p) => Some(format!("quickjs:{}", p.display())),
+        match ensure(http, data_dir, QUICKJS, until, cancel).await {
+            Ok((p, _)) => Some(format!("quickjs:{}", p.display())),
+            Err(e) if e.is::<Cancelled>() => return Err(e),
             Err(e) => {
                 log::warn!("no Node or Deno, and QuickJS couldn't be fetched: {e:#}");
                 None
             }
         }
     };
-    let data_dir = data_dir.to_owned();
-    let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
-    let mut s = tokio::task::spawn_blocking(move || {
-        let version = version_of(&bin);
-        let with = match runtime.as_deref() {
-            None if has_runtime() => "node or deno (PATH)",
-            None => "no runtime",
-            Some(r) if r.starts_with("node:") => "node (app)",
-            Some(_) => "quickjs",
-        };
-        log::info!("yt-dlp: {} with {with}", version.as_deref().unwrap_or("unknown version"));
-        run(&bin, version.as_deref(), runtime.as_deref(), &data_dir, &video_id, &cookie, format)
-    })
-    .await??;
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-    let wait = wait_for(s.available_at, now)?;
-    if !wait.is_zero() {
-        log::info!("waiting up to {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
-        match format {
-            Format::SafariHls => pause(wait, cancel).await?,
-            Format::File | Format::Opus => {
-                let probe = |left| {
-                    let get = http.get(&s.url).header("User-Agent", &s.user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left);
-                    async move { get.send().await.ok().map(|r| r.status().as_u16()) }
-                };
-                wait_until_open(tokio::time::Instant::now() + wait, cancel, probe).await?;
+    let ask = Arc::new(Ask { runtime, data_dir: data_dir.to_owned(), video_id: video_id.to_owned(), cookie: cookie.to_owned(), format });
+    let attempt = || {
+        let (bin, ask) = (bin.clone(), ask.clone());
+        let ran = while_wanted(cancel, move |stop| {
+            let in_place = match in_place(stop) {
+                Ok(held) => held,
+                Err(e) => return (None, Err(e.into())),
+            };
+            let at = modified(&bin);
+            let version = version_of(&bin, stop);
+            let with = match ask.runtime.as_deref() {
+                None if has_runtime() => "node or deno (PATH)",
+                None => "no runtime",
+                Some(r) if r.starts_with("node:") => "node (app)",
+                Some(_) => "quickjs",
+            };
+            if !stop.load(Ordering::Relaxed) {
+                log::info!("yt-dlp: {} with {with}", version.as_deref().unwrap_or("unknown version"));
+            }
+            (at, run(&bin, version.as_deref(), &ask, in_place, stop))
+        });
+        async move { ran.await.unwrap_or_else(|e| (None, Err(e.into()))) }
+    };
+    let mut s = with_newer(&bin, newer, until, cancel, attempt).await?;
+    match format {
+        Format::SafariHls => {
+            let wait = held_back(s.available_at)?;
+            if !wait.is_zero() {
+                pause(wait, cancel).await?;
             }
         }
+        Format::File | Format::Opus => wait_for_file(http, &s.url, &s.user_agent, s.available_at, cancel).await?,
     }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
     if format != Format::SafariHls && s.size == 0 {
@@ -367,16 +735,181 @@ fn extractor_args(format: Format, version: Option<&str>) -> String {
     }
 }
 
-/// `version`: the binary's own (`version_of`). `runtime`: a JavaScript runtime yt-dlp is
-/// told about (`node:<path>`, `quickjs:<path>`) when there's no Node or Deno on the `PATH`
-/// for it to find.
-fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
+/// What a run of yt-dlp is for.
+struct Ask {
+    /// A JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`) when
+    /// there's no Node or Deno on the `PATH` for it to find.
+    runtime: Option<String>,
+    data_dir: PathBuf,
+    video_id: String,
+    cookie: String,
+    format: Format,
+}
+
+/// A folder for one run's temporary files, which go with it: the onefile binary unpacks
+/// itself (tens of MB) into one, and leaves that behind when it's ended halfway. None if
+/// it can't be made: then they go where the system has them.
+struct Unpacked(Option<PathBuf>);
+
+impl Unpacked {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("{UNPACKED}{nonce}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        #[cfg(unix)]
+        let made = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&dir)
+        };
+        #[cfg(not(unix))]
+        let made = std::fs::create_dir(&dir);
+        Self(made.is_ok().then_some(dir))
+    }
+}
+
+impl Drop for Unpacked {
+    fn drop(&mut self) {
+        let Some(dir) = self.0.take() else { return };
+        let gone = move || std::fs::remove_dir_all(&dir).is_ok() || !dir.exists();
+        if !gone() {
+            // What was just ended may hold on to its files for a moment.
+            std::thread::spawn(move || {
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if gone() {
+                        return;
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// A yt-dlp that has started, and what it writes: `true` with its stdout, `false` with its
+/// stderr, each when it ends.
+struct Running {
+    child: Child,
+    written: mpsc::Receiver<(bool, Vec<u8>)>,
+    _unpacked: Unpacked,
+}
+
+impl Running {
+    fn start(cmd: &mut Command) -> std::io::Result<Self> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        // Its own process group, so the whole tree (the onefile binary unpacks into a child,
+        // plus Node) can be ended together.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let unpacked = Unpacked::new();
+        if let Some(dir) = &unpacked.0 {
+            cmd.envs(["TMPDIR", "TEMP", "TMP"].map(|name| (name, dir)));
+        }
+        let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let (tx, written) = mpsc::channel();
+        let read = |mut from: Box<dyn std::io::Read + Send>, stdout: bool| {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut all = Vec::new();
+                let _ = from.read_to_end(&mut all);
+                let _ = tx.send((stdout, all));
+            });
+        };
+        if let Some(out) = child.stdout.take() {
+            read(Box::new(out), true);
+        }
+        if let Some(err) = child.stderr.take() {
+            read(Box::new(err), false);
+        }
+        Ok(Self { child, written, _unpacked: unpacked })
+    }
+
+    /// What it wrote and how it ended, its process tree ended for it at `limit`. `None` when
+    /// `stop` was set before it was done: the tree is ended then too.
+    fn finish(&mut self, limit: Duration, stop: &AtomicBool) -> std::io::Result<Option<Output>> {
+        const POLL: Duration = Duration::from_millis(50);
+        let until = std::time::Instant::now() + limit;
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut keep = |(is_stdout, all)| if is_stdout { stdout = all } else { stderr = all };
+        let mut open = 2;
+        let status = loop {
+            // Nothing has waited for the child before this, or found it ended: until then
+            // its process ID (and group) can't be another's, and may be ended below.
+            if open == 0
+                && let Some(status) = self.child.try_wait()?
+            {
+                break status;
+            }
+            if stop.load(Ordering::Relaxed) {
+                self.end()?;
+                return Ok(None);
+            }
+            if std::time::Instant::now() >= until {
+                log::warn!("yt-dlp took too long; stopping it");
+                let status = self.end()?;
+                // What it wrote until then, for the log.
+                while open > 0
+                    && let Ok(w) = self.written.recv_timeout(Duration::from_secs(1))
+                {
+                    keep(w);
+                    open -= 1;
+                }
+                break status;
+            }
+            if open == 0 {
+                std::thread::sleep(Duration::from_millis(10));
+            } else if let Ok(w) = self.written.recv_timeout(POLL) {
+                keep(w);
+                open -= 1;
+            }
+        };
+        Ok(Some(Output { status, stdout, stderr }))
+    }
+
+    /// Ends its process tree. Only for a child that hasn't been waited for.
+    fn end(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        let pid = self.child.id();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut kill = Command::new("taskkill");
+            kill.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
+            kill.creation_flags(0x0800_0000);
+            let _ = kill.status();
+        }
+        // The process group it leads (see `process_group` above).
+        #[cfg(unix)]
+        unsafe {
+            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+        }
+        // Itself at least, should that have failed.
+        let _ = self.child.kill();
+        self.child.wait()
+    }
+}
+
+/// `version`: the binary's own (`version_of`). `in_place` keeps it that until it has
+/// started. `stop`: set when the stream isn't wanted any more, which ends the run
+/// (`Cancelled`).
+fn run(bin: &Path, version: Option<&str>, ask: &Ask, in_place: RwLockReadGuard<'_, ()>, stop: &AtomicBool) -> anyhow::Result<Stream> {
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(self.0);
         }
     }
+    if stop.load(Ordering::Relaxed) {
+        return Err(Cancelled.into());
+    }
+    let Ask { runtime, data_dir, video_id, cookie, format } = ask;
+    let (runtime, format) = (runtime.as_deref(), *format);
     let mut txt = String::from("# Netscape HTTP Cookie File\n");
     for kv in cookie.split(';') {
         if let Some((k, v)) = kv.trim().split_once('=') {
@@ -411,49 +944,10 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
         .args(crate::proxy::ytdlp_args())
         .arg(format!("https://music.youtube.com/watch?v={video_id}"));
     crate::proxy::ytdlp_env(&mut cmd);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    // Its own process group, so the whole tree (the onefile binary unpacks into a child,
-    // plus Node) can be ended together.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    // A stuck run (yt-dlp or its Node child hung on the network) would leave the song
-    // buffering for good: give it a minute and a half, then end its process tree.
-    let child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
-    let (pid, done) = (child.id(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
-    let watch = done.clone();
-    std::thread::spawn(move || {
-        for _ in 0..90 {
-            std::thread::sleep(Duration::from_secs(1));
-            if watch.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
-        }
-        log::warn!("yt-dlp took too long; stopping it");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let mut kill = Command::new("taskkill");
-            kill.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            kill.creation_flags(0x0800_0000);
-            let _ = kill.status();
-        }
-        // The process group it leads (see `process_group` above).
-        #[cfg(unix)]
-        unsafe {
-            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-        }
-    });
-    let out = child.wait_with_output();
-    done.store(true, std::sync::atomic::Ordering::Relaxed);
-    let out = out?;
+    let mut running = Running::start(&mut cmd)?;
+    drop(in_place);
+    // Ended halfway, it hasn't written its cookies back: the session keeps the ones it has.
+    let Some(out) = running.finish(RUN_LIMIT, stop)? else { return Err(Cancelled.into()) };
     let err = String::from_utf8_lossy(&out.stderr);
     // What yt-dlp warns about goes in the log: a sign-in it doesn't accept is only a
     // warning, and then it carries on signed out, so a song of the account's own then
@@ -495,6 +989,7 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
         opus: is_opus(&v),
         itag: v["format_id"].as_str().and_then(|f| f.split('-').next()?.parse().ok()),
         bitrate: v["abr"].as_f64().or(v["tbr"].as_f64()).filter(|&k| k > 0.0).map(|k| (k * 1000.0) as u64),
+        videos: videos(&v),
     })
 }
 
@@ -585,8 +1080,366 @@ fn solver_errors(stderr: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A video at `url`, for what keeps them.
+    pub(crate) fn video_at(url: &str) -> Vec<Video> {
+        vec![Video { url: url.to_owned(), itag: 136, size: None, width: 1280, height: 720, fps: Some(30), user_agent: String::new(), available_at: None }]
+    }
+
+    pub(super) fn ask(dir: &Path, video_id: &str, cookie: &str) -> Ask {
+        Ask { runtime: None, data_dir: dir.to_owned(), video_id: video_id.to_owned(), cookie: cookie.to_owned(), format: Format::File }
+    }
+
+    /// A new folder of a test's own, gone with it.
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("ytm-ytdlp-{name}-{}-{nonce}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        /// A program's path here, and what's in it: `sh`, or `cmd` on Windows.
+        fn program(&self, sh: &str, cmd: &str) -> (PathBuf, Vec<u8>) {
+            if cfg!(windows) { (self.0.join("fake.cmd"), format!("@echo off\r\n{cmd}\r\n").into_bytes()) } else { (self.0.join("fake"), format!("#!/bin/sh\n{sh}\n").into_bytes()) }
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn set_age(bin: &Path, age: Duration) {
+        std::fs::File::options().write(true).open(bin).unwrap().set_modified(SystemTime::now() - age).unwrap();
+    }
+
+    const OLD: Duration = Duration::from_secs(8 * 24 * 3600);
+
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn songs_share_one_download_and_one_skipped_leaves_it_going() {
+        let dir = Dir::new("shared");
+        let bin = dir.0.join("tool");
+        let started = Arc::new(AtomicUsize::new(0));
+        let song = || {
+            look("tool", &bin, MAX_AGE, || {
+                let (started, bin) = (started.clone(), bin.clone());
+                async move {
+                    started.fetch_add(1, Ordering::Relaxed);
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                    std::fs::write(&bin, "tool")?;
+                    Ok(true)
+                }
+            })
+        };
+        let ((here, a), (_, b), (_, c), (_, d)) = (song(), song(), song(), song());
+        assert!(!here);
+        let t = Instant::now();
+        // Skipped at once, and one that has waited long enough: both end, the download doesn't.
+        assert!(a.unwrap().wait(soon(), &|| true).await.unwrap_err().is::<Cancelled>());
+        assert!(!b.unwrap().wait(t + Duration::from_secs(5), &|| false).await.unwrap_err().is::<Cancelled>());
+        assert_eq!(t.elapsed(), Duration::from_secs(5));
+        // Skipped while it waits: within a look.
+        let skip = || t.elapsed() >= Duration::from_secs(6);
+        assert!(song().1.unwrap().wait(soon(), &skip).await.unwrap_err().is::<Cancelled>());
+        assert!(t.elapsed() <= Duration::from_secs(6) + LOOK_EVERY);
+        // The others get its result.
+        assert!(c.unwrap().wait(soon(), &|| false).await.unwrap());
+        assert!(d.unwrap().wait(soon(), &|| false).await.unwrap());
+        assert_eq!(started.load(Ordering::Relaxed), 1);
+        // Here and new: nothing more to download.
+        let (here, newer) = song();
+        assert!(here && newer.is_none());
+    }
+
+    /// A first song may need yt-dlp, then QuickJS.
+    #[tokio::test(start_paused = true)]
+    async fn two_downloads_share_one_wait() {
+        let dir = Dir::new("both");
+        let t = Instant::now();
+        let until = t + FETCH_WAIT;
+        let (_, first) = look("first", &dir.0.join("first"), MAX_AGE, || async {
+            tokio::time::sleep(Duration::from_secs(100)).await;
+            Ok(true)
+        });
+        assert!(first.clone().unwrap().wait(until, &|| false).await.unwrap());
+        let (_, second) = look("second", &dir.0.join("second"), MAX_AGE, std::future::pending);
+        // Given up on, not skipped: the song goes on without it.
+        assert!(!second.unwrap().wait(until, &|| false).await.unwrap_err().is::<Cancelled>());
+        assert_eq!(t.elapsed(), FETCH_WAIT);
+        // One that's done is taken even then.
+        assert!(first.unwrap().wait(until, &|| false).await.unwrap());
+    }
+
+    #[test]
+    fn a_skipped_song_stops_waiting_for_a_newer_file_which_goes_first() {
+        let dir = Dir::new("lock");
+        let stop = AtomicBool::new(false);
+        let held = in_place(&stop).unwrap();
+        std::thread::scope(|s| {
+            // A newer file waits for the run that's starting.
+            let newer = s.spawn(|| swap(&dir.0.join("missing.part"), &dir.0.join("tool")));
+            while SWAPPING.load(Ordering::SeqCst) == 0 {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // No other run starts before it.
+            assert!(try_in_place().is_none());
+            let song = s.spawn(|| in_place(&stop).is_err());
+            stop.store(true, Ordering::Relaxed);
+            assert!(song.join().unwrap());
+            drop(held);
+            assert!(newer.join().unwrap().is_err());
+        });
+        assert!(in_place(&AtomicBool::new(false)).is_ok());
+    }
+
+    #[test]
+    fn only_old_folders_of_runs_are_removed() {
+        let dir = Dir::new("leftovers");
+        let (run, other, file) = (dir.0.join("ytm-ytdlp-1-2-3"), dir.0.join("ytm-other"), dir.0.join("ytm-ytdlp-file"));
+        std::fs::create_dir_all(run.join("_MEI1")).unwrap();
+        std::fs::write(run.join("_MEI1").join("x"), "x").unwrap();
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, dir.0.join("ytm-ytdlp-link")).unwrap();
+        remove_unpacked(&dir.0, Duration::from_secs(24 * 3600));
+        assert!(run.exists());
+        remove_unpacked(&dir.0, Duration::ZERO);
+        assert!(!run.exists() && other.exists() && file.exists());
+        #[cfg(unix)]
+        assert!(dir.0.join("ytm-ytdlp-link").is_symlink());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_old_copy_is_used_at_once() {
+        let dir = Dir::new("old");
+        let bin = dir.0.join("tool");
+        std::fs::write(&bin, "tool").unwrap();
+        set_age(&bin, OLD);
+        let (here, newer) = look("tool", &bin, MAX_AGE, std::future::pending);
+        assert!(here && newer.as_ref().is_some_and(Fetch::going));
+        // And by the next song, which starts no other download.
+        let other = AtomicBool::new(false);
+        let (here, newer) = look("tool", &bin, MAX_AGE, || {
+            other.store(true, Ordering::Relaxed);
+            std::future::pending()
+        });
+        assert!(here && newer.is_some() && !other.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_download_is_tried_again_by_a_later_song() {
+        let dir = Dir::new("failed");
+        let bin = dir.0.join("tool");
+        let (_, failed) = look("tool", &bin, MAX_AGE, || async { anyhow::bail!("no network") });
+        let e = failed.unwrap().wait(soon(), &|| false).await.unwrap_err();
+        assert!(e.chain().any(|c| c.to_string() == "no network"));
+        // One that panics leaves nothing stuck either.
+        let (_, panicked) = look("tool", &bin, MAX_AGE, || async { panic!("a panic this test is about") });
+        assert!(panicked.unwrap().wait(soon(), &|| false).await.is_err());
+        let (_, works) = look("tool", &bin, MAX_AGE, || async { Ok(true) });
+        assert!(works.unwrap().wait(soon(), &|| false).await.unwrap());
+    }
+
+    /// How many times a song runs yt-dlp when each run fails, with `newer` on its way, and
+    /// whether it ended as skipped. The file is replaced between the runs if `replaced`.
+    async fn runs(newer: Option<Result<bool, ()>>, replaced: bool, skipped: bool) -> (usize, bool) {
+        let dir = Dir::new("runs");
+        let bin = dir.0.join("tool");
+        std::fs::write(&bin, "tool").unwrap();
+        set_age(&bin, OLD);
+        let newer = newer.map(|r| {
+            let (tx, rx) = watch::channel(None);
+            let bin = bin.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                if replaced {
+                    set_age(&bin, Duration::ZERO);
+                }
+                tx.send_replace(Some(r.map_err(|()| FetchFailed("tool", Arc::new(anyhow::anyhow!("no network"))))));
+            });
+            Fetch("tool", rx)
+        });
+        let count = AtomicUsize::new(0);
+        let attempt = || {
+            count.fetch_add(1, Ordering::Relaxed);
+            let at = modified(&bin);
+            async move { (at, Err::<(), _>(if skipped { Cancelled.into() } else { anyhow::anyhow!("yt-dlp failed") })) }
+        };
+        let e = with_newer(&bin, newer, soon(), &|| false, attempt).await.unwrap_err();
+        (count.load(Ordering::Relaxed), e.is::<Cancelled>())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_with_an_old_copy_is_tried_once_more_with_the_newer_one() {
+        assert_eq!(runs(Some(Ok(true)), true, false).await, (2, false));
+        // Not when it was fresh, nothing newer came, or that run was the newer one's already.
+        assert_eq!(runs(None, false, false).await, (1, false));
+        assert_eq!(runs(Some(Err(())), false, false).await, (1, false));
+        assert_eq!(runs(Some(Ok(false)), true, false).await, (1, false));
+        assert_eq!(runs(Some(Ok(true)), false, false).await, (1, false));
+        // Nor for a song that was skipped.
+        let t = Instant::now();
+        assert_eq!(runs(Some(Ok(true)), true, true).await, (1, true));
+        assert_eq!(t.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_skip_ends_the_wait_for_a_newer_copy() {
+        let (_tx, rx) = watch::channel(None);
+        let t = Instant::now();
+        let skip = || t.elapsed() >= Duration::from_secs(2);
+        let attempt = || async { (None, Err::<(), _>(anyhow::anyhow!("yt-dlp failed"))) };
+        let e = with_newer(Path::new("tool"), Some(Fetch("tool", rx)), soon(), &skip, attempt).await.unwrap_err();
+        assert!(e.is::<Cancelled>());
+        assert!(t.elapsed() <= Duration::from_secs(2) + LOOK_EVERY);
+    }
+
+    /// Installs a program that says it has started (by making the file returned with it),
+    /// then has a child of its own run for a minute.
+    fn long(dir: &Dir) -> (PathBuf, PathBuf) {
+        let started = dir.0.join("started");
+        let says = format!("echo x > \"{}\"", started.display());
+        let (bin, script) = dir.program(&format!("{says}\nsleep 60 &\nwait"), &format!("{says}\r\nping -n 60 127.0.0.1"));
+        install(&bin, &script).unwrap();
+        (bin, started)
+    }
+
+    fn start_long(dir: &Dir) -> Running {
+        let (bin, started) = long(dir);
+        let running = Running::start(&mut Command::new(&bin)).unwrap();
+        let t = std::time::Instant::now();
+        while !started.exists() {
+            assert!(t.elapsed() < Duration::from_secs(30), "the program didn't start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        running
+    }
+
+    #[test]
+    fn a_stopped_run_ends_with_its_whole_tree() {
+        let dir = Dir::new("stopped");
+        let mut running = start_long(&dir);
+        let unpacked = running._unpacked.0.clone().unwrap();
+        std::fs::write(unpacked.join("unpacked"), "x").unwrap();
+        let t = std::time::Instant::now();
+        assert!(running.finish(RUN_LIMIT, &AtomicBool::new(true)).unwrap().is_none());
+        assert!(running.child.try_wait().unwrap().is_some());
+        // Its child had the same stdout and stderr: they only end once that's gone too.
+        for _ in 0..2 {
+            running.written.recv_timeout(Duration::from_secs(20)).expect("its child goes on");
+        }
+        assert!(t.elapsed() < Duration::from_secs(40));
+        println!("ended in {:?}", t.elapsed());
+        drop(running);
+        let t = std::time::Instant::now();
+        while unpacked.exists() {
+            assert!(t.elapsed() < Duration::from_secs(10), "what it unpacked stays");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_run_past_its_limit_is_ended_as_a_failure() {
+        let dir = Dir::new("limit");
+        let mut running = start_long(&dir);
+        let out = running.finish(Duration::from_millis(100), &AtomicBool::new(false)).unwrap().expect("not a skip");
+        assert!(!out.status.success());
+        assert!(running.child.try_wait().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_skipped_song_ends_its_run_and_removes_its_cookies() {
+        let dir = Dir::new("skipped");
+        let (bin, started) = long(&dir);
+        let cookies = || std::fs::read_dir(&dir.0).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("cookies-")).count();
+        let (a, b) = (bin.clone(), ask(&dir.0, "video", "SID=synthetic-only"));
+        let skip = || started.exists();
+        let t = std::time::Instant::now();
+        let song = while_wanted(&skip, move |stop| run(&a, None, &b, in_place(stop)?, stop)).await.unwrap();
+        assert!(song.err().unwrap().is::<Cancelled>());
+        assert!(t.elapsed() < Duration::from_secs(40));
+        assert_eq!(cookies(), 0);
+
+        // Given up on altogether, as a stopped stream's URL refresh is.
+        std::fs::remove_file(&started).unwrap();
+        let b = ask(&dir.0, "video", "SID=synthetic-only");
+        let running = async {
+            while !started.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::select! {
+            _ = while_wanted(&|| false, move |stop| run(&bin, None, &b, in_place(stop)?, stop)) => panic!("it ended by itself"),
+            () = running => {}
+        }
+        let t = std::time::Instant::now();
+        while cookies() > 0 {
+            assert!(t.elapsed() < Duration::from_secs(40), "the run goes on");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[test]
+    fn a_replaced_binary_is_asked_its_version_again() {
+        let dir = Dir::new("version");
+        let of = |v: &str| dir.program(&format!("echo {v}"), &format!("echo {v}"));
+        let (bin, first) = of("2026.11.22");
+        assert!(install(&bin, &first).unwrap());
+        set_age(&bin, OLD);
+        let version = || version_of(&bin, &AtomicBool::new(false));
+        assert_eq!(version().as_deref(), Some("2026.11.22"));
+        // The same file again is no newer one.
+        assert!(!install(&bin, &first).unwrap());
+        assert!(install(&bin, &of("2026.12.12").1).unwrap());
+        assert_eq!(version().as_deref(), Some("2026.12.12"));
+    }
+
+    #[test]
+    fn a_copy_that_cant_be_replaced_stays() {
+        let dir = Dir::new("stays");
+        let bin = dir.0.join("tool.exe");
+        std::fs::write(&bin, "old").unwrap();
+        assert!(swap(&dir.0.join("missing.part"), &bin).is_err());
+        assert_eq!(std::fs::read(&bin).unwrap(), b"old");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_running_copy_is_replaced_and_removed_later() {
+        let dir = Dir::new("running");
+        let bin = dir.0.join("yt-dlp.exe");
+        std::fs::copy(Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/cmd.exe"), &bin).unwrap();
+        let mut running = Running::start(Command::new(&bin).args(["/C", "ping -n 60 127.0.0.1"])).unwrap();
+        assert!(install(&bin, b"newer").unwrap());
+        assert_eq!(std::fs::read(&bin).unwrap(), b"newer");
+        assert!(replaced(&bin).exists());
+        running.end().unwrap();
+        // It's let go a moment after it ends, and isn't tidied while another test starts a run.
+        let tidied = |done: &dyn Fn() -> bool| {
+            let t = std::time::Instant::now();
+            while !done() {
+                assert!(t.elapsed() < Duration::from_secs(20), "not tidied");
+                tidy(&bin);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        tidied(&|| !replaced(&bin).exists());
+        // Closed between the two moves: the old one is put back.
+        std::fs::rename(&bin, replaced(&bin)).unwrap();
+        tidied(&|| bin.exists());
+        assert_eq!(std::fs::read(&bin).unwrap(), b"newer");
+    }
 
     #[test]
     fn each_build_is_asked_for_a_player_script_in_its_own_words() {
@@ -622,6 +1475,45 @@ mod tests {
     }
 
     #[test]
+    fn the_video_is_the_tallest_h264_file_within_the_limit() {
+        let format = |id: &str, vcodec: &str, height: u64, fps: f64| {
+            serde_json::json!({ "format_id": id, "ext": "mp4", "vcodec": vcodec, "acodec": "none", "protocol": "https", "width": height * 16 / 9, "height": height, "fps": fps,
+                "url": format!("https://example.invalid/videoplayback?expire=1797728251&itag={id}"), "available_at": 1796321737.5, "http_headers": { "User-Agent": "its own" } })
+        };
+        let but = |mut f: Value, key: &str, value: Value| {
+            f[key] = value;
+            f
+        };
+        let of = |formats: &[Value]| videos(&serde_json::json!({ "url": "https://example.invalid/audio", "formats": formats }));
+        let listed = of(&[format("135", "avc1.4D401E", 480, 30.0), format("136-1", "avc1.4D401F", 720, 30.0), format("298", "avc1.4D4020", 720, 60.0), format("137", "avc1.640028", 1080, 30.0)]);
+        let best = |max| pick_video(&listed, max).map(|v| v.itag);
+        assert_eq!((best(1080), best(720), best(719), best(144)), (Some(137), Some(136), Some(135), None));
+        let v = pick_video(&listed, 720).unwrap();
+        assert_eq!((v.width, v.height, v.user_agent.as_str(), v.available_at, v.expires()), (1280, 720, "its own", Some(1796321737.5), Some(1797728251)));
+        // The exact size only.
+        let size = |key: &str| of(&[but(format("136", "avc1.4D401F", 720, 30.0), key, 90000.into())])[0].size;
+        assert_eq!((size("filesize"), size("filesize_approx")), (Some(90000), None));
+        // Codecs the decoder doesn't do, fragments, sound in it, and what can't be fetched.
+        let h264 = || format("136", "avc1.4D401F", 720, 30.0);
+        for other in [
+            format("398", "av01.0.05M.08", 720, 30.0),
+            format("247", "vp9", 720, 30.0),
+            format("x", "hev1.1.6.L93", 720, 30.0),
+            but(h264(), "protocol", "m3u8_native".into()),
+            but(h264(), "protocol", "http_dash_segments".into()),
+            but(h264(), "acodec", "mp4a.40.2".into()),
+            but(h264(), "has_drm", true.into()),
+            but(h264(), "url", "http://example.invalid/v?a=1".into()),
+            but(h264(), "url", Value::Null),
+            but(h264(), "height", Value::Null),
+            but(h264(), "width", u64::MAX.into()),
+        ] {
+            assert_eq!(of(std::slice::from_ref(&other)), [], "{other}");
+        }
+        assert_eq!(videos(&serde_json::json!({ "url": "https://example.invalid/audio" })), []);
+    }
+
+    #[test]
     fn a_solver_error_is_logged_by_its_first_line_only() {
         let stderr = "WARNING: [youtube] [jsc:node] Error solving challenge: TypeError: a.addOnDisposeCallback is not a function
     at foo (player.js:1:2)
@@ -641,7 +1533,7 @@ WARNING: [youtube] n challenge solving failed
         let bin = dir.join("fake-ytdlp");
         std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1,\"available_at\":1796321737.5}'\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let stream = run(&bin, None, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
+        let stream = run(&bin, None, &ask(&dir, "video", "test_cookie=value"), in_place(&AtomicBool::new(false)).unwrap(), &AtomicBool::new(false)).unwrap();
         assert_eq!(stream.size, 123);
         assert_eq!(stream.available_at, Some(1796321737.5));
         std::fs::remove_dir_all(dir).unwrap();
@@ -786,8 +1678,9 @@ WARNING: [youtube] n challenge solving failed
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let http = reqwest::Client::builder().user_agent("ytm-rs").build().unwrap();
-            for (name, repo, asset, flag) in [(BIN, REPO, ASSET, "--version"), (QJS, QJS_REPO, QJS_ASSET, "--help")] {
-                let bin = ensure(&http, &dir, name, repo, asset, MAX_AGE).await.unwrap();
+            for (tool, flag) in [(YTDLP, "--version"), (QUICKJS, "--help")] {
+                let name = tool.name;
+                let (bin, _) = ensure(&http, &dir, tool, Instant::now() + FETCH_WAIT, &|| false).await.unwrap();
                 let out = std::process::Command::new(&bin).arg(flag).output().unwrap();
                 println!("{name}: {}", String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default());
                 assert!(!out.stdout.is_empty(), "{name} didn't run");
@@ -858,7 +1751,7 @@ mod cookie_file_tests {
             };
             std::fs::write(&bin, script).unwrap();
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let result = run(&bin, None, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
+            let result = run(&bin, None, &tests::ask(&dir, "dQw4w9WgXcQ", "SID=synthetic-only"), in_place(&AtomicBool::new(false)).unwrap(), &AtomicBool::new(false));
             assert_eq!(result.is_ok(), success);
             assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("cookies-")));
         }

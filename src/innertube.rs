@@ -206,13 +206,30 @@ fn hls_segments(media: &str) -> (Vec<(f64, String)>, f64) {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VideoStream {
     pub url: String,
+    pub itag: u32,
+    /// Bytes in the whole file, when the player says.
+    pub size: Option<u64>,
     pub width: u32,
     pub height: u32,
     /// Last byte of the header.
     pub init_end: u64,
     /// First and last byte of the fragment index.
     pub index: (u64, u64),
+    /// The one its URL was made for.
+    pub user_agent: String,
 }
+
+/// The player plays the video, but has no H.264 of it.
+#[derive(Debug)]
+pub struct NoH264;
+
+impl std::fmt::Display for NoH264 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no H.264 video in visionOS player response")
+    }
+}
+
+impl std::error::Error for NoH264 {}
 
 /// The best of `formats` at most `max_height` tall. Of two as tall, the lower frame rate:
 /// a 60 fps video takes twice the decoding, which 720p already can't keep up with.
@@ -225,14 +242,18 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
         .max_by_key(|f| (f["height"].as_u64(), std::cmp::Reverse(f["fps"].as_u64())))
         .and_then(|f| {
             let (_, init_end) = range(&f["initRange"])?;
-            Some(VideoStream { url: f["url"].as_str()?.to_owned(), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])? })
+            Some(VideoStream { url: f["url"].as_str()?.to_owned(), itag: f["itag"].as_u64()? as u32, size: f["contentLength"].as_str().and_then(|n| n.parse().ok()), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])?, user_agent: UA.to_owned() })
         })
 }
 
 pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, max_height: u64) -> anyhow::Result<VideoStream> {
-    let resp = player(http, video_id, visitor_data).await?;
+    // Its errors go to the log, which no URL of a video's does.
+    let resp = player(http, video_id, visitor_data).await.map_err(|e| match e.downcast::<reqwest::Error>() {
+        Ok(e) => e.without_url().into(),
+        Err(e) => e,
+    })?;
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    pick_video(formats, max_height).ok_or_else(|| anyhow::anyhow!("no H.264 video in visionOS player response"))
+    pick_video(formats, max_height).ok_or_else(|| NoH264.into())
 }
 
 /// A client the player is asked as, with the profile yt-dlp uses for it
@@ -343,10 +364,11 @@ mod tests {
 
     #[test]
     fn video_is_the_tallest_h264_within_the_limit() {
-        let format = |itag: u64, mime: &str, height: u64| json!({"itag": itag, "mimeType": mime, "height": height, "width": height * 16 / 9, "url": format!("u{itag}"), "initRange": {"start": "0", "end": "740"}, "indexRange": {"start": "741", "end": "2000"}});
+        let format = |itag: u64, mime: &str, height: u64| json!({"itag": itag, "mimeType": mime, "height": height, "width": height * 16 / 9, "url": format!("u{itag}"), "contentLength": "90000", "initRange": {"start": "0", "end": "740"}, "indexRange": {"start": "741", "end": "2000"}});
         let formats = [format(137, "video/mp4; codecs=\"avc1.640028\"", 1080), format(136, "video/mp4; codecs=\"avc1.4D401F\"", 720), format(135, "video/mp4; codecs=\"avc1.4D401E\"", 480), format(247, "video/webm; codecs=\"vp9\"", 720), format(398, "video/mp4; codecs=\"av01.0.05M.08\"", 720)];
         let v = pick_video(&formats, 720).unwrap();
         assert_eq!((v.url.as_str(), v.height, v.init_end, v.index), ("u136", 720, 740, (741, 2000)));
+        assert_eq!((v.itag, v.size), (136, Some(90000)));
         assert_eq!(pick_video(&formats, 480).unwrap().url, "u135");
         assert_eq!(pick_video(&formats, 100), None);
         assert_eq!(pick_video(&formats[3..], 1080), None);

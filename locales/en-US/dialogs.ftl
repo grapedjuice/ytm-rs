@@ -2,6 +2,8 @@
 
 dialog-clear-cache-title = Clear cache?
 dialog-cache-freed-size = This frees up { $size }.
+dialog-clear-history-title = Clear listening history?
+dialog-clear-history-body = Every play noted on this computer is deleted, for every account. This can't be undone.
 dialog-cache-frees-space = This frees up space.
 dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist
@@ -10,8 +12,18 @@ dialog-delete-upload = Delete upload
 # Before each of the listener's own audio sources is added.
 dialog-add-source-title = Add this source?
 dialog-add-source = Add source
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = Install this theme?
+dialog-theme-link-body = Aeri will download the theme { $id } from the theme gallery and switch to it.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = It replaces your installed theme { $name }, which has the same ID.
+dialog-theme-link-install = Install theme
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = Switch theme?
+dialog-theme-switch-body = Switch to the built-in theme { $name }?
+dialog-theme-switch = Switch
 # { $name }: what the source calls itself. { $host }: the host name in its address.
-dialog-add-source-body = { $name } ({ $host }) will be sent the title and artist of the songs you play and the ones up next, and of the ones you download if you switch on Download from sources, and can see your IP address, or your proxy's if you use one. ytm-rs doesn't provide or check sources. Only add ones you trust and have the right to use.
+dialog-add-source-body = { $name } ({ $host }) will be sent the title and artist of the songs you play and the ones up next, and of the ones you download if you switch on Download from sources, and can see your IP address, or your proxy's if you use one. Aeri doesn't provide or check sources. Only add ones you trust and have the right to use.
 dialog-name = Name
 dialog-my-playlist = My playlist
 dialog-search-playlists = Search your playlists
@@ -90,3 +102,12 @@ dialog-export-playlist = Export playlist
 dialog-export-csv = Save as CSV…
 dialog-export-json = Save as JSON…
 dialog-export-extension = Use the .{ $extension } file extension for this format.
+# Asked once, on the first start since the app was renamed. ytm-rs is its old name, Aeri its new one.
+dialog-move-downloads-title = ytm-rs is now Aeri
+dialog-move-downloads-body = Your downloaded music is in the old folder. Move it to the new one?
+# Each before the folder's path, on a line of its own.
+dialog-move-downloads-from = Old folder
+dialog-move-downloads-to = New folder
+dialog-move-downloads = Move to Aeri
+dialog-move-downloads-keep = Keep the old folder
+dialog-move-downloads-moving = Moving your music…

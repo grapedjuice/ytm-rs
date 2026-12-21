@@ -3,8 +3,16 @@
 	"main": "build/worker/shim.mjs",
 	"compatibility_date": "2026-09-01",
 	"workers_dev": true,
+	// The production deploy also answers at this custom domain. Older app versions and the upstream's
+	// /invalidate callback still use the workers.dev URL, so that stays on. A fork removes or changes this.
+	"routes": [
+		{
+			"pattern": "lyrics.aerimusic.app",
+			"custom_domain": true
+		}
+	],
 	// No per-version preview URLs: they would keep older or undeployed versions publicly callable
-	// with the same secrets and storage. Only the main workers.dev URL answers.
+	// with the same secrets and storage. Only the workers.dev URL and the custom domain answer.
 	"preview_urls": false,
 	"build": {
 		"command": "cargo install -q worker-build --version ~0.8 --locked && worker-build --release"

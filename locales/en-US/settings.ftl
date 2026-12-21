@@ -227,6 +227,8 @@ settings-source-no-search = That source can't look up songs, so it can't be used
 settings-source-declined = This source doesn't accept requests from Aeri.
 settings-source-already-added = That source is already in your list.
 settings-source-save-failed = Couldn't save your sources: { $error }
+# Under a source in the list, when its Test found that it works.
+settings-source-answered = This source answered.
 
 ## Music videos
 

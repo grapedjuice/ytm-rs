@@ -65,3 +65,4 @@ palette-actions = 操作
 palette-title = コマンドパレット
 palette-search = ページ、設定、プレイリスト、操作を検索
 palette-search-for = 「{ $query }」を検索
+ui-loud = 大きめ

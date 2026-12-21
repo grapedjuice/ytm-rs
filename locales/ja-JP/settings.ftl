@@ -56,6 +56,8 @@ settings-no-channel = { $name }（チャンネルなし）
 settings-another-channel = 別のチャンネル
 settings-channel-not-during-transfer = 移行中は利用できません
 settings-switching = 切り替え中…
+settings-music-premium = 自分のアカウントは YouTube Music Premium です
+settings-music-premium-desc = Music Premium でログインしていると曲の開始が遅い場合にオンにしてください。高速な内蔵プレイヤーで開始し、YouTube に拒否された場合は通常の方法で再生します。
 
 ## Playback
 

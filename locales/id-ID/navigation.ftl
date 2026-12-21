@@ -1,6 +1,6 @@
 ### Navigation, browsing and the library.
 
-nav-explore = Jelajahi
+nav-explore = Eksplorasi
 nav-library = Koleksi
 nav-library-section = Koleksi › { $tab }
 nav-playlists = Playlist
@@ -15,13 +15,13 @@ nav-listen-together = Mendengarkan bersama
 nav-expand-sidebar = Lebarkan bilah samping
 nav-resize-sidebar = Ubah ukuran bilah sisi
 nav-sign-in = Masuk
-nav-sign-in-playlists = Masuk untuk melihat playlist Anda
-nav-playlists-failed = Gagal memuat playlist Anda
+nav-sign-in-playlists = Masuk untuk lihat playlist kamu
+nav-playlists-failed = Gagal memuat playlist kamu
 nav-load-failed = Gagal memuat halaman ini
 # Heading over the page while YouTube Music can't be reached.
-nav-offline = Anda sedang offline
+nav-offline = Kamu sedang offline
 # The same, when a proxy is set: the proxy may be what's down.
-nav-offline-proxy = Tidak dapat terhubung
+nav-offline-proxy = Nggak bisa terhubung
 nav-empty = Belum ada apa-apa
 nav-back = Kembali
 nav-forward = Maju
@@ -33,39 +33,49 @@ nav-clear-search = Hapus pencarian
 
 # A YouTube Music or YouTube link pasted into the search box.
 link-open = Buka tautan
-link-not-found = Tidak ada konten yang ditemukan pada tautan tersebut
+link-not-found = Nggak ada konten yang ditemukan di tautan itu
+link-artist-not-found = Profil artis { $artist } tidak ditemukan
 link-play-song = Putar lagu ini
 link-open-album = Buka album ini
 link-open-playlist = Buka playlist ini
 link-open-artist = Buka artis ini
 link-queue-hint = Shift+Enter menambahkannya ke antrean
+link-find-song = Cari lagu ini
+link-find-album = Cari album ini
+link-transfer-playlist = Transfer playlist ini
+link-finding-song = Mencari lagu…
+link-finding-album = Mencari album…
+link-search-instead = Tidak ada yang persis cocok, ini hasil pencariannya
 
 nav-remove-recent-search = Hapus dari pencarian terakhir
-nav-new-releases-for-you = Rilis baru untuk Anda
+nav-new-releases-for-you = Rilis baru buat kamu
 nav-new-releases = Rilis baru yang populer
+nav-new-albums-singles = Album & single baru
 nav-top-songs = Lagu teratas
 nav-charts = Tangga lagu
 nav-no-results = Tidak ada hasil
-nav-no-library-results = Tidak ada hasil di koleksi Anda
-nav-no-upload-results = Tidak ada hasil di unggahan Anda
+nav-no-library-results = Nggak ada hasil di koleksi kamu
+nav-no-upload-results = Nggak ada hasil di unggahanmu
 nav-songs = Lagu
 nav-videos = Video
 nav-more-songs = Lagu lainnya
 nav-more-releases = Rilis lainnya
 nav-episodes = Episode
 nav-top-result = Hasil teratas
+nav-showing-results-for = Hasil untuk { $query }
+nav-did-you-mean = Maksud kamu { $query }?
 nav-show-all = Tampilkan semua
 nav-albums-singles = Album & single
-nav-from-library = Dari koleksi Anda
+nav-from-library = Dari koleksimu
 nav-featured-on = Muncul di
 nav-similar-artists = Penggemar mungkin juga menyukai
-nav-library-sign-in = Masuk untuk melihat playlist, lagu yang disukai, dan riwayat Anda.
+nav-library-sign-in = Masuk untuk lihat playlist, lagu yang disukai, dan riwayatmu.
 nav-upload-music = Unggah musik
 nav-upload-drop = Atau seret file audio ke mana saja di jendela. MP3, M4A, FLAC, OGG, dan WMA.
 nav-no-uploads = Belum ada unggahan
 nav-open-folder = Buka folder
 nav-kept-playlists = Playlist tersimpan
 nav-all-downloads = Semua unduhan
-nav-offline-track-missing = Berkas tidak tersedia
-nav-offline-downloads = Lagu disimpan di komputer ini dan diputar dari file lokal, sehingga dapat dinikmati tanpa internet dan tanpa masuk akun.
+nav-offline-track-missing = File tidak tersedia
+nav-offline-downloads = Lagu disimpan di komputer ini dan diputar dari file lokal, jadi bisa didengarkan tanpa internet dan tanpa masuk akun.
 nav-no-downloads = Belum ada unduhan. Unduh lagu dari menu ⋮, atau seluruh album maupun playlist dari halamannya.

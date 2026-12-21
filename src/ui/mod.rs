@@ -1001,6 +1001,9 @@ pub struct App {
     /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
     /// way, or when the video has none.
     heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
+    /// The same videos' public like counts, from the same answers: `None` while on their
+    /// way, or when they're hidden.
+    likes: HashMap<String, Option<u64>>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
@@ -1721,6 +1724,7 @@ impl App {
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
+            likes: HashMap::new(),
             segment_skipped: None,
             ab_loop: None,
             loop_sought: None,

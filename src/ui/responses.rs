@@ -569,19 +569,21 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::Heatmap { video_id, heatmap } => {
-                match heatmap {
-                    Ok(heatmap) => {
+            Resp::Heatmap { video_id, info } => {
+                match info {
+                    Ok(crate::heatmap::WatchInfo { heatmap, likes }) => {
                         match &heatmap {
                             Some(h) => log::info!("most replayed {video_id}: {:.0} s, peak {:?}", h.secs, h.peak.map(|p| (p * h.secs).round())),
                             None => log::info!("most replayed {video_id}: none"),
                         }
+                        self.likes.insert(video_id.clone(), likes);
                         self.heatmaps.insert(video_id, heatmap);
                     }
                     // Asked again the next time it plays.
                     Err(e) => {
                         log::warn!("most replayed {video_id}: {e}");
                         self.heatmaps.remove(&video_id);
+                        self.likes.remove(&video_id);
                     }
                 }
             }

@@ -962,8 +962,6 @@ impl App {
     }
 
     /// How many people like what plays on YouTube, once known and when not hidden.
-    // Shown in a follow-up change.
-    #[allow(dead_code)]
     pub(crate) fn playing_likes(&self) -> Option<u64> {
         *self.likes.get(self.playing_id()?)?
     }

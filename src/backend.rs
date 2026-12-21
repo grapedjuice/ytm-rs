@@ -6818,8 +6818,11 @@ mod resolve_tests {
         assert!(runs.reused(&run_key("b"), 1000).is_some());
     }
 
+    /// What `fake_run`'s run gives back.
+    type FakeAnswer = std::pin::Pin<Box<dyn Future<Output = anyhow::Result<(&'static str, Option<u64>)>> + Send>>;
+
     /// A run that hands its `Cancel` over, and answers once told to.
-    fn fake_run(started: &std::sync::Arc<std::sync::atomic::AtomicUsize>, handed: tokio::sync::mpsc::UnboundedSender<Unwanted>, answer: tokio::sync::oneshot::Receiver<&'static str>) -> impl FnOnce(Unwanted) -> std::pin::Pin<Box<dyn Future<Output = anyhow::Result<(&'static str, Option<u64>)>> + Send>> + use<> {
+    fn fake_run(started: &std::sync::Arc<std::sync::atomic::AtomicUsize>, handed: tokio::sync::mpsc::UnboundedSender<Unwanted>, answer: tokio::sync::oneshot::Receiver<&'static str>) -> impl FnOnce(Unwanted) -> FakeAnswer + use<> {
         let started = started.clone();
         move |unwanted| {
             started.fetch_add(1, Ordering::Relaxed);

@@ -430,7 +430,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
         options_menu(app, ui, heard, lyrics_menu, false);
-        if app.phone_layout() { return; }
+        if app.phone_layout() { return Rect::NOTHING; }
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.

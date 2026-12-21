@@ -243,7 +243,9 @@ pub fn packaged() -> bool {
 /// What to do with the new version, for a copy a package manager owns. A Flatpak
 /// comes first: one made from the .deb or the Arch package keeps its marker.
 pub fn package_step() -> &'static str {
-    if flatpak() {
+    if cfg!(target_os = "android") {
+        crate::tr!("window-package-android")
+    } else if flatpak() {
         crate::tr!("window-package-flatpak")
     } else if pacman() {
         crate::tr!("window-package-instructions")
@@ -749,6 +751,12 @@ impl Updater {
             return Ok(State::UpToDate);
         }
         let version = tag.trim_start_matches('v').to_owned();
+        // Android has no self-installer: a newer release only tells the player to
+        // rebuild the APK on their computer and install it over this copy.
+        if cfg!(target_os = "android") {
+            log::info!("update: {version} is out (manual APK update from the computer)");
+            return Ok(State::Available { url: format!("{RELEASES}/tag/{tag}"), version });
+        }
         // A Flatpak downloads nothing, so it doesn't wait for an asset (and there's none
         // for every architecture it may run on): the link is to the release's page.
         if flatpak() {

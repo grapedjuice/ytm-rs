@@ -29,8 +29,10 @@ for arch in "${@:-aarch64}"; do
     zip -q base.apk lib/"$abi"/*.so
 done
 "$BT/zipalign" -f -P 16 4 base.apk aligned.apk
-if [[ ! -f ../debug.jks ]]; then
-    keytool -genkeypair -keystore ../debug.jks -storepass android -alias debug -keypass android -keyalg RSA -validity 10000 -dname CN=AndroidDebug
+KEYSTORE=${AERI_KEYSTORE:-../debug.jks}
+if [[ ! -f "$KEYSTORE" ]]; then
+    mkdir -p "$(dirname "$KEYSTORE")"
+    keytool -genkeypair -keystore "$KEYSTORE" -storepass android -alias debug -keypass android -keyalg RSA -validity 10000 -dname CN=AndroidDebug
 fi
-"$BT/apksigner" sign --ks ../debug.jks --ks-pass pass:android --out Aeri-Native.apk aligned.apk
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --out Aeri-Native.apk aligned.apk
 "$BT/apksigner" verify --verbose Aeri-Native.apk

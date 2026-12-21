@@ -47,6 +47,7 @@ window-package-download = Descarga y abre el nuevo .deb para instalarlo.
 window-package-rpm = Descarga el nuevo .rpm e instálalo sobre este, con sudo dnf install en Fedora o sudo zypper install --oldpackage --allow-unsigned-rpm en openSUSE.
 window-package-appimage = Descarga el nuevo AppImage y úsalo en lugar de este.
 window-package-flatpak = Esta copia se actualiza con Flatpak: ejecuta flatpak update o míralo en tu tienda de software.
+window-package-android = Esta copia se actualiza a mano: compila el nuevo APK en tu computadora e instálalo encima de este.
 window-keyboard-volume-up = Subir volumen
 window-keyboard-volume-down = Bajar volumen
 widget-pin-playlist = Fijar lista

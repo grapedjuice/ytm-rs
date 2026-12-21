@@ -12,3 +12,5 @@ server/node_modules/
 target-bisect/
 result
 /.wrangler/
+/dist/
+/android/keys/

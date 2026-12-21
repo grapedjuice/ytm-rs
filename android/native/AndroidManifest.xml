@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.aerimusic.android" android:versionCode="407" android:versionName="0.4.2-android.6">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.aerimusic.android" android:versionCode="500" android:versionName="0.5.0-android.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>

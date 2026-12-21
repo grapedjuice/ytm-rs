@@ -3056,6 +3056,7 @@ impl eframe::App for App {
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
             let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+            let mut side_rect: Option<egui::Rect> = None;
             if !self.phone_layout() {
                 let side = egui::Panel::left("nav").resizable(false)
                     .exact_size(side_w)
@@ -3072,6 +3073,7 @@ impl eframe::App for App {
                         }
                         shell::sidebar(self, ui)
                     });
+                side_rect = Some(side.response.rect);
                 // Once it's all the way open, and Now Playing isn't over it: its edge drags.
                 if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                     shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
@@ -3088,9 +3090,11 @@ impl eframe::App for App {
                     .show(ui, |ui| ui.max_rect())
                     .inner;
                 // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
-                let slot = r.with_min_x(r.left() - side.response.rect.width());
+                let slot = r.with_min_x(r.left() - side_rect.map_or(0.0, |sr| sr.width()));
                 floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
-                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
+                if let Some(sr) = side_rect {
+                    side_foot = Some(sr.with_min_y(screen.bottom() - self.bar_height()));
+                }
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
@@ -3946,7 +3950,9 @@ mod art_handover_tests {
 /// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
+    *UPDATABLE.get_or_init(|| {
+        cfg!(target_os = "android") || crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged()
+    })
 }
 
 pub fn fmt_time(secs: u32) -> String {

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use souvlaki::{MediaControlEvent, TrackListId};
+use souvlaki::{MediaControlEvent, PlaylistId, TrackListId};
 
 use crate::audio::{AudioCmd, AudioEvent};
 use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
@@ -98,6 +98,9 @@ impl App {
                     if let Some(i) = self.queue.entries.iter().position(|entry| TrackListId(entry.id.get()) == id) {
                         self.apply(Action::QueueJump(i));
                     }
+                }
+                MediaControlEvent::ActivatePlaylist(PlaylistId(id)) => {
+                    self.apply(Action::PlayCollection(Target::Playlist(id), false));
                 }
                 // The window from the OS's media controls (KDE's, say; GNOME's use the .desktop file).
                 MediaControlEvent::Raise => self.show_window(ctx),

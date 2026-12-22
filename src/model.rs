@@ -270,6 +270,13 @@ pub struct Card {
     pub album: Option<String>,
 }
 
+impl Card {
+    /// The card's icon thumbnail, at least 120 pixels wide.
+    pub fn icon_url(&self) -> Option<&str> {
+        pick(&self.thumbs, 120)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ShelfKind {
     /// Square/round cards in one horizontal row.

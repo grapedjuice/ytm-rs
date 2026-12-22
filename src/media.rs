@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection, TrackListEntry, TrackListId};
+use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, Playlist, SeekDirection, TrackListEntry, TrackListId};
 
+use crate::model::{Card, Target};
 use crate::ui::Repeat;
 use crate::ui::{Entry, EntryId};
 
@@ -95,6 +96,10 @@ pub struct Media {
     track_list: Option<Vec<PublishedEntry>>,
     /// The current row last told to the OS's track list.
     track_list_current: Option<EntryId>,
+    /// The playlists last published to the OS, while MPRIS is attached.
+    playlists: Option<Vec<PublishedPlaylist>>,
+    /// The active playlist last told to the OS.
+    active_playlist: Option<PublishedPlaylist>,
     #[cfg(windows)]
     thumbbar: Option<Box<std::cell::RefCell<Option<thumbbar::ThumbBar>>>>,
 }
@@ -126,6 +131,8 @@ impl Media {
             repeat: None,
             track_list: None,
             track_list_current: None,
+            playlists: None,
+            active_playlist: None,
             #[cfg(windows)]
             thumbbar,
         }
@@ -154,6 +161,8 @@ impl Media {
         self.repeat = None;
         self.track_list = None;
         self.track_list_current = None;
+        self.playlists = None;
+        self.active_playlist = None;
         self.show();
     }
 
@@ -375,6 +384,51 @@ impl Media {
         self.track_list = Some(entries.iter().map(|entry| PublishedEntry { id: entry.id, track: entry.track.clone() }).collect());
     }
 
+    /// The playlists and active playlist, where MPRIS publishes them. A frame without
+    /// a change sends nothing.
+    pub fn sync_playlists(&mut self, cards: &[Card], active: Option<Playlist<'_>>) {
+        if !MPRIS {
+            return;
+        }
+        if self.controls.is_none() {
+            self.playlists = None;
+            self.active_playlist = None;
+            return;
+        }
+        let list_changed = self.playlists.as_ref().is_none_or(|published| {
+            listed_playlists(cards).count() != published.len()
+                || published.iter().zip(listed_playlists(cards)).any(|(published, listed)| {
+                    published.id != listed.id || published.name != listed.name || published.icon.as_deref() != listed.icon
+                })
+        });
+        let active_changed = match (&self.active_playlist, &active) {
+            (None, None) => false,
+            (Some(published), Some(active)) => {
+                published.id != active.id || published.name != active.name || published.icon.as_deref() != active.icon
+            }
+            _ => true,
+        };
+        if !list_changed && !active_changed {
+            return;
+        }
+
+        if list_changed {
+            let listed: Vec<Playlist> = listed_playlists(cards).collect();
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_playlists(&listed);
+            }
+            self.playlists = Some(listed.iter().map(PublishedPlaylist::from).collect());
+        }
+        if active_changed {
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_active_playlist(active.as_ref());
+            }
+            self.active_playlist = active.as_ref().map(PublishedPlaylist::from);
+        }
+    }
+
     /// The OS asked for shuffle: it goes out again on the next sync, changed or not, so a
     /// widget that showed it before the app said no (a jam guest) goes back to what the
     /// app has.
@@ -423,6 +477,27 @@ struct Track {
 struct PublishedEntry {
     id: EntryId,
     track: crate::model::Track,
+}
+
+/// One published playlist, as its later snapshot is compared.
+struct PublishedPlaylist {
+    id: String,
+    name: String,
+    icon: Option<String>,
+}
+
+impl From<&Playlist<'_>> for PublishedPlaylist {
+    fn from(playlist: &Playlist<'_>) -> Self {
+        Self { id: playlist.id.to_owned(), name: playlist.name.to_owned(), icon: playlist.icon.map(str::to_owned) }
+    }
+}
+
+/// The playlists among `cards`, as the Playlists interface lists them.
+fn listed_playlists(cards: &[Card]) -> impl Iterator<Item = Playlist<'_>> + '_ {
+    cards.iter().filter_map(|card| match &card.target {
+        Target::Playlist(id) => Some(Playlist { id: id.as_str(), name: card.title.as_str(), icon: card.icon_url() }),
+        Target::Album(_) | Target::Artist(_) | Target::Song(_) => None,
+    })
 }
 
 /// Whether the OS is to take the stream's `len` for a song: only one not `listed` with a

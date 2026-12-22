@@ -3092,7 +3092,9 @@ impl eframe::App for App {
                     inner.set_clip_rect(r);
                     shell::queue_drawer(self, &mut inner);
                 });
-                if ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !r.contains(p))) {
+                // Wait until the opening animation has finished, so the click on the
+                // player-bar button which opened the queue cannot close it again.
+                if q >= 1.0 && ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !r.contains(p))) {
                     self.queue_open = false;
                 }
             } else if q > 0.01 {

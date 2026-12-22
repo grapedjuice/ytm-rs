@@ -1082,11 +1082,35 @@ impl App {
             self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, over);
         }
         self.audio.set_reverb(tempo.reverb, tempo.room, over, anew);
+        self.audio.set_bass(tempo.bass);
     }
 
-    /// Speed, transpose or reverb moved off normal.
+    /// Speed, transpose, reverb or bass moved off normal.
     pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
+        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0 || self.bass > 0
+    }
+
+    /// What the speed card sets now, as a one-click sound.
+    pub(super) fn vibe(&self) -> Vibe {
+        Vibe { speed: self.speed, keep_pitch: self.keep_pitch, reverb: self.reverb, room: self.reverb_room, bass: self.bass }
+    }
+
+    /// Puts a one-click sound in, the transpose back at 0. "Keep the pitch" as it was is
+    /// kept aside for "Back to normal".
+    pub(super) fn set_vibe(&mut self, v: Vibe) {
+        if v.keep_pitch != self.keep_pitch {
+            self.pitch_before_vibe.get_or_insert(self.keep_pitch);
+        }
+        (self.speed, self.keep_pitch, self.transpose) = (v.speed, v.keep_pitch, 0);
+        (self.reverb, self.reverb_room, self.bass) = (v.reverb, v.room, v.bass);
+    }
+
+    /// Everything in the speed card back to normal, "Keep the pitch" as the listener had it.
+    pub(super) fn tempo_normal(&mut self) {
+        (self.speed, self.transpose, self.reverb, self.bass) = (1.0, 0, 0, 0);
+        if let Some(keep) = self.pitch_before_vibe.take() {
+            self.keep_pitch = keep;
+        }
     }
 
     pub(crate) fn set_crossfade(&mut self) {
@@ -1626,8 +1650,75 @@ fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 
+/// A sound the speed card puts in with one click: the speed, whether the pitch stays with
+/// it, the reverb and its room, and the bass boost.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Vibe {
+    pub speed: f32,
+    pub keep_pitch: bool,
+    pub reverb: u8,
+    pub room: crate::audio::reverb::RoomSize,
+    pub bass: u8,
+}
+
+impl Vibe {
+    /// Slower and lower, in a hall, with some weight under it.
+    pub const SLOWED: Self = Self { speed: 0.85, keep_pitch: false, reverb: 55, room: crate::audio::reverb::RoomSize::Hall, bass: 30 };
+    /// Slower still, in the big hall.
+    pub const DAYCORE: Self = Self { speed: 0.75, keep_pitch: false, reverb: 65, room: crate::audio::reverb::RoomSize::BigHall, bass: 20 };
+    /// Faster and higher, dry.
+    pub const NIGHTCORE: Self = Self { speed: 1.25, keep_pitch: false, reverb: 0, room: crate::audio::reverb::RoomSize::Room, bass: 10 };
+    /// Faster, the voice as it was.
+    pub const SPED_UP: Self = Self { speed: 1.15, keep_pitch: true, reverb: 10, room: crate::audio::reverb::RoomSize::Room, bass: 15 };
+
+    /// The built-in ones, by name.
+    pub fn built_in() -> [(&'static str, Self); 4] {
+        [
+            (crate::tr!("vibe-slowed"), Self::SLOWED),
+            (crate::tr!("vibe-daycore"), Self::DAYCORE),
+            (crate::tr!("vibe-nightcore"), Self::NIGHTCORE),
+            (crate::tr!("vibe-sped-up"), Self::SPED_UP),
+        ]
+    }
+
+    /// Whether the card sets this, within a slider's step.
+    pub fn same(&self, other: &Self) -> bool {
+        (self.speed - other.speed).abs() < 0.005 && self.keep_pitch == other.keep_pitch && self.reverb == other.reverb && (self.reverb == 0 || self.room == other.room) && self.bass == other.bass
+    }
+
+    /// As saved: "0.850,0,55,hall,30".
+    pub fn key(&self) -> String {
+        format!("{:.3},{},{},{},{}", self.speed, u8::from(self.keep_pitch), self.reverb, self.room.key(), self.bass)
+    }
+
+    /// Back from `key`, within what the sliders allow; None for anything else.
+    pub fn from_key(key: &str) -> Option<Self> {
+        use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
+        let mut parts = key.split(',');
+        let speed: f32 = parts.next()?.parse().ok().filter(|s: &f32| s.is_finite())?;
+        let keep_pitch = parts.next()? == "1";
+        let reverb: u8 = parts.next()?.parse().ok()?;
+        let room = crate::audio::reverb::RoomSize::from_key(parts.next()?);
+        let bass: u8 = parts.next()?.parse().ok()?;
+        Some(Self { speed: speed.clamp(MIN_SPEED, MAX_SPEED), keep_pitch, reverb: reverb.min(100), room, bass: bass.min(100) })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// My mix is saved and read back as it was; a saved one that's out of range is held
+    /// within the sliders, and anything else isn't one.
+    #[test]
+    fn a_vibe_is_saved_and_read_back() {
+        use super::Vibe;
+        for (_, v) in Vibe::built_in() {
+            assert!(Vibe::from_key(&v.key()).unwrap().same(&v));
+        }
+        let wild = Vibe::from_key("9,0,200,hall,250").unwrap();
+        assert_eq!((wild.speed, wild.reverb, wild.bass), (crate::audio::tempo::MAX_SPEED, 100, 100));
+        assert!(Vibe::from_key("").is_none() && Vibe::from_key("1,1,x,hall,0").is_none());
+    }
+
     use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 

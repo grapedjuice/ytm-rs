@@ -33,11 +33,14 @@ pub struct Tempo {
     pub reverb: u8,
     #[serde(with = "room")]
     pub room: RoomSize,
+    /// The bass boost, 0 to 100.
+    #[serde(default)]
+    pub bass: u8,
 }
 
 impl Default for Tempo {
     fn default() -> Self {
-        Self { speed: 1.0, keep_pitch: true, transpose: 0, reverb: 0, room: RoomSize::default() }
+        Self { speed: 1.0, keep_pitch: true, transpose: 0, reverb: 0, room: RoomSize::default(), bass: 0 }
     }
 }
 
@@ -49,7 +52,7 @@ impl Tempo {
         if in_use {
             Self { transpose: self.transpose.max(lowest_semitones(self.speed, self.keep_pitch)), ..self }
         } else {
-            Self { speed: 1.0, transpose: 0, reverb: 0, ..self }
+            Self { speed: 1.0, transpose: 0, reverb: 0, bass: 0, ..self }
         }
     }
 
@@ -103,6 +106,7 @@ impl Saved {
             t.speed = within(t.speed, MIN_SPEED, MAX_SPEED, 1.0);
             t.transpose = t.transpose.clamp(-MAX_SEMITONES, MAX_SEMITONES);
             t.reverb = t.reverb.min(100);
+            t.bass = t.bass.min(100);
         }
         self
     }
@@ -327,7 +331,7 @@ impl App {
     pub(super) fn sound(&self) -> Sound {
         Sound {
             eq: Eq { on: self.eq_on, gains: self.eq_gains },
-            tempo: Tempo { speed: self.speed, keep_pitch: self.keep_pitch, transpose: self.transpose, reverb: self.reverb, room: self.reverb_room },
+            tempo: Tempo { speed: self.speed, keep_pitch: self.keep_pitch, transpose: self.transpose, reverb: self.reverb, room: self.reverb_room, bass: self.bass },
         }
     }
 
@@ -350,7 +354,7 @@ impl App {
         self.song_sound = songs;
         let Some(Sound { eq, tempo }) = sound else { return };
         (self.speed, self.keep_pitch, self.transpose) = (tempo.speed, tempo.keep_pitch, tempo.transpose);
-        (self.reverb, self.reverb_room) = (tempo.reverb, tempo.room);
+        (self.reverb, self.reverb_room, self.bass) = (tempo.reverb, tempo.room, tempo.bass);
         if eq != live.eq {
             (self.eq_on, self.eq_gains) = (eq.on, eq.gains);
             self.song_sound.eq_due = true;

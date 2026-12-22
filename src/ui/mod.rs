@@ -993,6 +993,13 @@ pub struct App {
     /// for every song. Its room is saved, as a taste.
     reverb: u8,
     reverb_room: crate::audio::reverb::RoomSize,
+    /// The bass boost, 0 (off) to 100: not saved, like the reverb.
+    bass: u8,
+    /// The listener's own one-click sound in the speed card, saved.
+    my_mix: Option<playback::Vibe>,
+    /// "Keep the pitch" as it was before a one-click sound turned it off, for "Back to
+    /// normal" to put back.
+    pitch_before_vibe: Option<bool>,
     /// Songs with a sound of their own. While one plays, the equalizer and the speed's
     /// fields above are that song's, and the usual ones wait in here.
     song_sound: song_sound::SongSound,
@@ -1732,6 +1739,9 @@ impl App {
             transpose: 0,
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
+            bass: 0,
+            my_mix: get("my_mix").and_then(|v| playback::Vibe::from_key(&v)),
+            pitch_before_vibe: None,
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
@@ -3525,7 +3535,9 @@ impl App {
         storage.set_string("mono", b(self.stereo.mono));
         storage.set_string("balance", self.stereo.balance.to_string());
         storage.set_string("tempo", b(self.tempo_on));
-        storage.set_string("keep_pitch", b(usual.tempo.keep_pitch));
+        // As the listener set it, not as a one-click sound left it.
+        storage.set_string("keep_pitch", b(self.pitch_before_vibe.unwrap_or(usual.tempo.keep_pitch)));
+        storage.set_string("my_mix", self.my_mix.map(|v| v.key()).unwrap_or_default());
         storage.set_string("reverb_room", usual.tempo.room.key().to_owned());
         storage.set_string("sing_level", self.sing_level.to_string());
         storage.set_string("sing_on", b(crate::sing::on()));

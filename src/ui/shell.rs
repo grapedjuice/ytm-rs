@@ -1867,18 +1867,70 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
 }
 
 /// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones", "Reverb 40%".
-pub(super) fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = String> {
+pub(super) fn tempo_parts(speed: f32, transpose: i32, reverb: u8, bass: u8) -> impl Iterator<Item = String> {
     use super::pages as p;
     [
         ((speed - 1.0).abs() > 0.001).then(|| p::times(speed)),
         (transpose != 0).then(|| crate::tr!("player-pitch-semitones", pitch = p::semitones(transpose), count = transpose.abs())),
         (reverb > 0).then(|| crate::tr!("player-reverb-amount", percent = reverb)),
+        (bass > 0).then(|| crate::tr!("player-bass-amount", percent = bass)),
     ].into_iter().flatten()
 }
 
+/// The vibe's name: a built-in one, the listener's mix, or none of them.
+fn vibe_name(app: &App) -> String {
+    if !app.tempo_changed() {
+        return crate::tr!("vibe-normal").to_owned();
+    }
+    let now = app.vibe();
+    if app.transpose == 0 {
+        if let Some((name, _)) = super::playback::Vibe::built_in().into_iter().find(|(_, v)| v.same(&now)) {
+            return name.to_owned();
+        }
+        if app.my_mix.is_some_and(|v| v.same(&now)) {
+            return crate::tr!("vibe-mine").to_owned();
+        }
+    }
+    crate::tr!("vibe-custom").to_owned()
+}
+
+/// A record, spinning at the speed while the music plays: 33⅓ turns a minute at 1×.
+fn vinyl(app: &App, ui: &mut Ui, center: egui::Pos2, radius: f32, accent: Color32) {
+    use std::f32::consts::TAU;
+    let spinning = app.playing() && !app.jam.active();
+    let id = ui.scope_id().with("vinyl-angle");
+    let now = ui.ctx().input(|i| i.time);
+    let (mut angle, last): (f32, f64) = ui.ctx().data(|d| d.get_temp(id)).unwrap_or((0.0, now));
+    if spinning {
+        let dt = (now - last).clamp(0.0, 0.1) as f32;
+        angle = (angle + dt * app.speed * (100.0 / 3.0 / 60.0) * TAU) % TAU;
+        ui.ctx().request_repaint();
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, (angle, now)));
+    let p = ui.painter();
+    p.circle_filled(center + egui::vec2(0.0, 2.0), radius + 1.0, Color32::from_black_alpha(90));
+    p.circle_filled(center, radius, Color32::from_rgb(14, 14, 16));
+    // The grooves, catching the light a little.
+    for i in 0..6 {
+        let r = radius * (0.5 + i as f32 * 0.085);
+        p.circle_stroke(center, r, egui::Stroke::new(0.8, Color32::from_white_alpha(if i % 2 == 0 { 14 } else { 8 })));
+    }
+    // A sheen across, which turns with it.
+    for k in [0.0, std::f32::consts::PI] {
+        let a = angle + k;
+        let from = center + egui::vec2(a.cos(), a.sin()) * radius * 0.48;
+        let to = center + egui::vec2(a.cos(), a.sin()) * radius * 0.93;
+        p.line_segment([from, to], egui::Stroke::new(2.5, Color32::from_white_alpha(18)));
+    }
+    p.circle_filled(center, radius * 0.38, accent);
+    p.circle_filled(center, radius * 0.38 * 0.72, theme::lerp_color(accent, Color32::BLACK, 0.18));
+    let dot = center + egui::vec2(angle.cos(), angle.sin()) * radius * 0.24;
+    p.circle_filled(dot, radius * 0.045, theme::with_alpha(theme::on_fill(accent), 0.8));
+    p.circle_filled(center, radius * 0.06, Color32::from_rgb(14, 14, 16));
+}
+
 /// The player bar's speed button: an icon, lit (with the dot under it) when the speed,
-/// pitch or reverb isn't normal, and its tooltip says what's set. The dot is a short bar
-/// while the song plays with a sound of its own. Opens sliders for them.
+/// pitch or reverb isn't normal, and its tooltip says what's set. Opens sliders for them.
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
     let changed = !jam && app.tempo_changed();
@@ -1887,7 +1939,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
             if changed {
-                let details = tempo_parts(app.speed, app.transpose, app.reverb).collect::<Vec<_>>().join(" · ");
+                let details = std::iter::once(vibe_name(app)).chain(tempo_parts(app.speed, app.transpose, app.reverb, app.bass)).collect::<Vec<_>>().join(" · ");
                 ui.label(crate::tr!("player-speed-pitch-details", name = name, details = details));
             } else {
                 ui.label(name);
@@ -1909,29 +1961,63 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         let dot = Rect::from_center_size(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), vec2(4.0 + 8.0 * wide, 4.0));
         ui.painter().rect_filled(dot, 2.0, accent);
     }
-    // A small card over the button: the speed, the transpose and the reverb, each a slider.
+    // A card over the button: a record spinning at the speed, one-click vibes, then the
+    // speed, reverb and bass, each a slider. The transpose is in Settings.
     let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         use super::pages as p;
-        use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
-        widgets::menu_body(ui, 248.0);
-        let pad = 10.0;
+        use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
+        widgets::menu_body(ui, 312.0);
+        let pad = 12.0;
+        ui.add_space(8.0);
+        // The head: the record, the vibe's name and what it is.
+        let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), Sense::hover());
+        let accent = app.accent_color();
+        let r = 27.0;
+        vinyl(app, ui, pos2(head.left() + pad + r, head.center().y), r, accent);
+        let x = head.left() + pad + r * 2.0 + 14.0;
+        let painter = ui.painter();
+        painter.text(pos2(x, head.center().y - 10.0), egui::Align2::LEFT_CENTER, vibe_name(app), theme::bold(17.0), theme::text());
+        let what = if jam { p::tempo_in_jam().to_owned() } else if app.tempo_changed() { tempo_parts(app.speed, app.transpose, app.reverb, app.bass).collect::<Vec<_>>().join(" · ") } else { crate::tr!("vibe-pick").to_owned() };
+        let galley = painter.layout(what, theme::regular(12.5), theme::text_dim(), head.right() - x - pad);
+        painter.galley(pos2(x, head.center().y + 2.0), galley, theme::text_dim());
         ui.add_space(6.0);
-        if jam {
+        ui.add_enabled_ui(!jam, |ui| {
+            // The vibes, a click each: the one playing is lit.
+            let now = app.vibe();
+            let plain = app.transpose == 0;
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(pad);
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                ui.set_max_width(312.0 - pad);
+                for (name, v) in super::playback::Vibe::built_in() {
+                    if widgets::chip(ui, name, plain && app.tempo_changed() && v.same(&now)).clicked() {
+                        app.set_vibe(v);
+                    }
+                }
+                if let Some(mine) = app.my_mix
+                    && widgets::chip(ui, crate::tr!("vibe-mine"), plain && app.tempo_changed() && mine.same(&now)).clicked()
+                {
+                    app.set_vibe(mine);
+                }
+                if widgets::chip(ui, crate::tr!("vibe-off"), !app.tempo_changed()).clicked() {
+                    app.tempo_normal();
+                }
+            });
+            ui.add_space(10.0);
+            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.01), 1.0);
+            // Slower and deeper, like a record, or the voice as it is.
             ui.horizontal(|ui| {
                 ui.add_space(pad);
-                ui.add(egui::Label::new(egui::RichText::new(p::tempo_in_jam()).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
+                ui.label(egui::RichText::new(crate::tr!("vibe-keep-voice")).font(theme::regular(13.0)).color(theme::text_dim()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(pad);
+                    super::pages::toggle(ui, &mut app.keep_pitch, crate::tr!("vibe-keep-voice"));
+                });
             });
-            ui.add_space(6.0);
-        }
-        ui.add_enabled_ui(!jam, |ui| {
-            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
-            let mut transpose = app.transpose as f32;
-            let max = MAX_SEMITONES as f32;
-            tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
-            app.transpose = transpose.round() as i32;
+            ui.add_space(4.0);
             let mut reverb = app.reverb as f32;
-            tempo_slider(ui, crate::tr!("settings-reverb"), &p::reverb_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
+            tempo_slider(ui, crate::tr!("settings-reverb"), &p::reverb_amount(app.reverb), &mut reverb, (0.0, 100.0, 1.0), 0.0);
             app.reverb = reverb.round() as u8;
             // The room sizes share the sliders' width.
             ui.horizontal(|ui| {
@@ -1946,22 +2032,30 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
                     }
                 }
             });
+            ui.add_space(6.0);
+            let mut bass = app.bass as f32;
+            let bass_text = if app.bass == 0 { crate::tr!("ui-off").to_owned() } else { format!("+{}%", app.bass) };
+            tempo_slider(ui, crate::tr!("vibe-bass"), &bass_text, &mut bass, (0.0, 100.0, 1.0), 0.0);
+            app.bass = bass.round() as u8;
             ui.add_space(4.0);
+            // Always there, so the card keeps its size while the sliders move.
             widgets::menu_divider(ui);
-            ui.add_enabled_ui(app.current().is_some(), |ui| {
-                let mut on = own;
-                if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), None).changed() {
-                    app.set_song_remembered(on);
+            let normal = !app.tempo_changed();
+            let saved = app.my_mix.is_some_and(|v| v.same(&app.vibe())) && app.transpose == 0;
+            ui.add_enabled_ui(!normal && !saved, |ui| {
+                if normal || saved {
+                    ui.multiply_opacity(0.4);
+                }
+                if widgets::menu_action(ui, Some(icon::HEART), if saved { crate::tr!("vibe-saved") } else { crate::tr!("vibe-save") }) {
+                    app.my_mix = Some(app.vibe());
                 }
             });
-            // Always there, so the card keeps its size while the sliders move.
-            let normal = !app.tempo_changed();
             ui.add_enabled_ui(!normal, |ui| {
                 if normal {
                     ui.multiply_opacity(0.4);
                 }
                 if widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-back-normal")) {
-                    (app.speed, app.transpose, app.reverb) = (1.0, 0, 0);
+                    app.tempo_normal();
                 }
             });
         });
@@ -3535,10 +3629,10 @@ mod tests {
 
     #[test]
     fn tempo_tooltip_only_lists_changes_from_normal() {
-        assert!(tempo_parts(1.0, 0, 0).next().is_none());
-        assert_eq!(tempo_parts(1.25, 0, 0).collect::<Vec<_>>(), ["1.25×"]);
-        assert_eq!(tempo_parts(1.0, -1, 0).collect::<Vec<_>>(), ["−1 semitone"]);
-        assert_eq!(tempo_parts(1.25, 2, 40).collect::<Vec<_>>(), ["1.25×", "+2 semitones", "Reverb 40%"]);
+        assert!(tempo_parts(1.0, 0, 0, 0).next().is_none());
+        assert_eq!(tempo_parts(1.25, 0, 0, 0).collect::<Vec<_>>(), ["1.25×"]);
+        assert_eq!(tempo_parts(1.0, -1, 0, 0).collect::<Vec<_>>(), ["−1 semitone"]);
+        assert_eq!(tempo_parts(1.25, 2, 40, 30).collect::<Vec<_>>(), ["1.25×", "+2 semitones", "Reverb 40%", "Bass +30%"]);
     }
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the

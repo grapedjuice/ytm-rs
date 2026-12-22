@@ -832,6 +832,11 @@ impl AudioHandle {
         self.status.reverb.set_over(amount, room, over, anew);
     }
 
+    /// The bass boost, 0 (off) to 100.
+    pub fn set_bass(&self, amount: u8) {
+        self.status.reverb.set_bass(amount);
+    }
+
     /// The app went on to another song, with `speed` for its own.
     pub fn use_speed(&self, speed: Arc<tempo::Speed>) {
         *self.status.speed.lock().unwrap() = speed;

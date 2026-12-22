@@ -5,7 +5,11 @@
 //! damping low-pass and a decay. The two sides are read from different places in the
 //! loop, so the room is wide. What it adds loses its lows: a reverb's lows are mud.
 //!
-//! The UI sets `ReverbParams` (one atomic); `Reverb` runs on the device's thread over each
+//! The bass boost is here too, before the room: a low shelf under 100 Hz, up to +10 dB,
+//! on every channel of the song itself. It glides to what's asked, so moving it never
+//! clicks, and costs nothing once it's back at 0.
+//!
+//! The UI sets `ReverbParams` (an atomic each); `Reverb` runs on the device's thread over each
 //! frame. After the mixer, both songs of a crossfade are in the same room, and a seek or
 //! a new song lets the last one ring out, as a room would. Turning it up or down glides
 //! over `RAMP_MS`. At 0% it costs nothing: once its mix is down, frames pass as they are
@@ -60,9 +64,12 @@ impl RoomSize {
 
 /// What the UI wants, read by the device's thread: the amount, 0 to 100, the room, and how
 /// long to take getting there (ms; 0 is `RAMP_MS`, for all the way). `ANEW` flips to have the
-/// same amount taken again. The default is off.
+/// same amount taken again. And the bass boost, 0 to 100. The default is off.
 #[derive(Default)]
-pub struct ReverbParams(AtomicU32);
+pub struct ReverbParams {
+    bits: AtomicU32,
+    bass: AtomicU32,
+}
 
 /// Over the amount's bits.
 const ANEW: u32 = 0x80;
@@ -77,10 +84,18 @@ impl ReverbParams {
     /// for another song.
     pub fn set_over(&self, amount: u8, room: RoomSize, over: u32, anew: bool) {
         let bits = amount.min(100) as u32 | (room as u32) << 8;
-        let now = self.0.load(Ordering::Relaxed);
+        let now = self.bits.load(Ordering::Relaxed);
         if anew || now & 0xffff & !ANEW != bits {
-            self.0.store(bits | !now & ANEW | over.min(0xffff) << 16, Ordering::Relaxed);
+            self.bits.store(bits | !now & ANEW | over.min(0xffff) << 16, Ordering::Relaxed);
         }
+    }
+
+    pub fn set_bass(&self, amount: u8) {
+        self.bass.store(amount.min(100) as u32, Ordering::Relaxed);
+    }
+
+    fn bass_db(&self) -> f32 {
+        self.bass.load(Ordering::Relaxed).min(100) as f32 / 100.0 * MAX_BASS_DB
     }
 }
 
@@ -113,6 +128,13 @@ const MAX_WET: f32 = 0.6;
 const DRY_DIP: f32 = 0.3;
 /// How long turning it up or down takes: long enough to let a tail go without a click.
 const RAMP_MS: f32 = 50.0;
+/// The bass boost at 100%, in dB, and where its shelf is.
+const MAX_BASS_DB: f32 = 10.0;
+const BASS_HZ: f32 = 100.0;
+/// How often (frames) the shelf follows a change, and how far each time (dB): from 0 to
+/// full in about 45 ms.
+const BASS_EVERY: u32 = 32;
+const BASS_STEP_DB: f32 = 0.15;
 
 /// A delay line: what went in `n` samples ago comes out.
 struct Line {
@@ -264,6 +286,63 @@ impl Plate {
     }
 }
 
+/// The bass boost: a low shelf (from R. Bristow-Johnson's cookbook), one per channel,
+/// gliding to what's asked.
+struct Bass {
+    rate: f32,
+    want_db: f32,
+    db: f32,
+    count: u32,
+    coef: [f32; 5],
+    /// Each channel's last two inputs and outputs.
+    state: Vec<[f32; 4]>,
+}
+
+impl Bass {
+    fn new(rate: f32) -> Self {
+        Self { rate, want_db: 0.0, db: 0.0, count: 0, coef: [1.0, 0.0, 0.0, 0.0, 0.0], state: Vec::new() }
+    }
+
+    fn shelf(&mut self) {
+        let a = 10f32.powf(self.db / 40.0);
+        let w = std::f32::consts::TAU * BASS_HZ / self.rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / 2.0 * std::f32::consts::SQRT_2;
+        let sq = 2.0 * a.sqrt() * alpha;
+        let b0 = a * ((a + 1.0) - (a - 1.0) * cos + sq);
+        let b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cos);
+        let b2 = a * ((a + 1.0) - (a - 1.0) * cos - sq);
+        let a0 = (a + 1.0) + (a - 1.0) * cos + sq;
+        let a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cos);
+        let a2 = (a + 1.0) + (a - 1.0) * cos - sq;
+        self.coef = [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+    }
+
+    /// False while it's off: the frame is as it came.
+    fn process(&mut self, frame: &mut [f32]) -> bool {
+        if self.db == 0.0 && self.want_db == 0.0 {
+            self.state.clear();
+            return false;
+        }
+        if self.count == 0 && self.db != self.want_db {
+            self.db = if self.db < self.want_db { (self.db + BASS_STEP_DB).min(self.want_db) } else { (self.db - BASS_STEP_DB).max(self.want_db) };
+            self.shelf();
+        }
+        self.count = (self.count + 1) % BASS_EVERY;
+        if self.state.len() != frame.len() {
+            self.state = vec![[0.0; 4]; frame.len()];
+        }
+        let [b0, b1, b2, a1, a2] = self.coef;
+        for (s, st) in frame.iter_mut().zip(self.state.iter_mut()) {
+            let [x1, x2, y1, y2] = *st;
+            let y = b0 * *s + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2 + NOT_DENORMAL;
+            *st = [*s, x1, y, y1];
+            *s = y;
+        }
+        true
+    }
+}
+
 pub struct Reverb {
     params: Arc<ReverbParams>,
     bits: u32,
@@ -280,6 +359,7 @@ pub struct Reverb {
     pre_ms: f32,
     /// The plate's delay lines, only while it's on.
     plate: Option<Box<Plate>>,
+    bass: Bass,
 }
 
 impl Reverb {
@@ -297,10 +377,16 @@ impl Reverb {
             damping: 0.0,
             pre_ms: 0.0,
             plate: None,
+            bass: Bass::new(rate as f32),
         };
-        r.read(r.params.0.load(Ordering::Relaxed));
+        r.read(r.params.bits.load(Ordering::Relaxed));
         // A device opened mid-song starts at the setting, not gliding to it.
         r.mix = r.want;
+        r.bass.want_db = r.params.bass_db();
+        r.bass.db = r.bass.want_db;
+        if r.bass.db != 0.0 {
+            r.bass.shelf();
+        }
         r
     }
 
@@ -324,23 +410,26 @@ impl Reverb {
         };
     }
 
-    /// Adds the room to a frame. False when it's off and done: the frame is as it came.
+    /// Adds the bass and the room to a frame. False when both are off and done: the frame
+    /// is as it came.
     pub fn process(&mut self, frame: &mut [f32]) -> bool {
-        let bits = self.params.0.load(Ordering::Relaxed);
+        let bits = self.params.bits.load(Ordering::Relaxed);
         if bits != self.bits {
             self.read(bits);
         }
+        self.bass.want_db = self.params.bass_db();
+        let bassed = self.bass.process(frame);
         if self.mix != self.want {
             self.mix = if self.mix < self.want { (self.mix + self.step).min(self.want) } else { (self.mix - self.step).max(self.want) };
         }
         if self.mix == 0.0 {
             self.plate = None;
-            return false;
+            return bassed;
         }
         let (l, r) = match *frame {
             [m] => (m, m),
             [l, r, ..] => (l, r),
-            [] => return false,
+            [] => return bassed,
         };
         let input = (l + r) * 0.5 + NOT_DENORMAL;
         let (scale, rate, pre_ms) = (self.scale, self.rate, self.pre_ms);
@@ -523,6 +612,51 @@ mod tests {
         };
         let (low, mid) = (wet(40.0), wet(800.0));
         assert!(low < mid * 0.25, "{low} {mid}");
+    }
+
+    /// The bass boost raises a low tone and leaves a high one nearly alone; off, the
+    /// frames pass as they are.
+    #[test]
+    fn bass_boost_lifts_the_lows_only() {
+        let level = |bass: u8, hz: f32| {
+            let params = Arc::new(ReverbParams::default());
+            params.set_bass(bass);
+            let mut r = Reverb::new(params, 48_000);
+            let mut peak = 0.0f32;
+            for n in 0..48_000 {
+                let s = (n as f32 * std::f32::consts::TAU * hz / 48_000.0).sin() * 0.25;
+                let mut frame = [s, s];
+                r.process(&mut frame);
+                if n > 24_000 {
+                    peak = peak.max(frame[0].abs());
+                }
+            }
+            peak
+        };
+        let (low, low_boosted) = (level(0, 50.0), level(100, 50.0));
+        let (high, high_boosted) = (level(0, 5_000.0), level(100, 5_000.0));
+        assert!(low_boosted > low * 2.5, "{low} {low_boosted}");
+        assert!((high_boosted / high - 1.0).abs() < 0.05, "{high} {high_boosted}");
+        let mut r = Reverb::new(Arc::new(ReverbParams::default()), 48_000);
+        let mut frame = [0.3, -0.2];
+        assert!(!r.process(&mut frame));
+        assert_eq!(frame, [0.3, -0.2]);
+    }
+
+    /// Turned up, the bass comes in over a few ms rather than at once: no click.
+    #[test]
+    fn bass_boost_glides_in() {
+        let params = Arc::new(ReverbParams::default());
+        let mut r = Reverb::new(params.clone(), 48_000);
+        params.set_bass(100);
+        let mut frame = [0.1, 0.1];
+        r.process(&mut frame);
+        assert!(r.bass.db > 0.0 && r.bass.db < 1.0, "{}", r.bass.db);
+        for _ in 0..48_000 {
+            let mut frame = [0.1, 0.1];
+            r.process(&mut frame);
+        }
+        assert_eq!(r.bass.db, MAX_BASS_DB);
     }
 
     #[test]

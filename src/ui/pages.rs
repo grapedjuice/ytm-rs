@@ -5803,7 +5803,7 @@ fn settings_remembered(app: &mut App, ui: &mut Ui) {
 fn remembered_parts(song: &super::song_sound::Saved) -> Vec<String> {
     use crate::audio::eq;
     let tempo = song.tempo.unwrap_or_default();
-    let mut parts: Vec<_> = super::shell::tempo_parts(tempo.speed, tempo.transpose, tempo.reverb).collect();
+    let mut parts: Vec<_> = super::shell::tempo_parts(tempo.speed, tempo.transpose, tempo.reverb, tempo.bass).collect();
     let preset = if song.eq.on {
         eq::preset_name(&song.eq.gains).map_or(tr!("settings-custom"), eq_preset_label)
     } else {

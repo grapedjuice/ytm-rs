@@ -828,8 +828,8 @@ impl AudioHandle {
 
     /// The reverb's amount, 0 (off) to 100, and its room. Takes effect at once, gliding
     /// there over `over` ms (see `set_eq`).
-    pub fn set_reverb(&self, amount: u8, room: reverb::RoomSize, over: u32) {
-        self.status.reverb.set_over(amount, room, over);
+    pub fn set_reverb(&self, amount: u8, room: reverb::RoomSize, over: u32, anew: bool) {
+        self.status.reverb.set_over(amount, room, over, anew);
     }
 
     /// The app went on to another song, with `speed` for its own.

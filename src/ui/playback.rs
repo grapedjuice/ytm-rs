@@ -1052,6 +1052,7 @@ impl App {
     /// next frame, and out of the way of the one before, which may still be fading out.
     fn start_sound(&mut self, speed: Arc<crate::audio::tempo::Speed>) {
         self.audio.use_speed(speed);
+        self.song_sound.starting = true;
         self.sync_song_sound();
         self.sync_tempo();
     }
@@ -1074,10 +1075,13 @@ impl App {
         }
         // Crossfaded into, they come in along with the song.
         let over = self.song_sound.crossfading_into.take().map_or(0, |generation| self.audio.status.fades_in(generation));
-        if std::mem::take(&mut self.song_sound.eq_due) {
+        // Told again even when they're the same: skipped to in the middle of a crossfade, its
+        // glide would go on without the song it was for.
+        let anew = std::mem::take(&mut self.song_sound.starting);
+        if std::mem::take(&mut self.song_sound.eq_due) || anew {
             self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, over);
         }
-        self.audio.set_reverb(tempo.reverb, tempo.room, over);
+        self.audio.set_reverb(tempo.reverb, tempo.room, over, anew);
     }
 
     /// Speed, transpose or reverb moved off normal.

@@ -39,17 +39,17 @@ impl App {
     }
 
     pub(super) fn playing_playlist(&self) -> Option<PlayingPlaylist> {
-        let (_, name, Target::Playlist(id)) = self.playing_from()? else { return None };
-        let icon = self
+        let (_, playing_name, Target::Playlist(id)) = self.playing_from()? else { return None };
+        let card = self
             .library
             .as_ref()
             .map(|library| library.playlists.as_slice())
             .or(self.sidebar_cache.as_deref())
             .and_then(|playlists| {
-                playlists
-                    .iter()
-                    .find(|card| matches!(&card.target, Target::Playlist(playlist) if playlist == &id))
-            })
+                playlists.iter().find(|card| matches!(&card.target, Target::Playlist(playlist) if playlist == &id))
+            });
+        let name = card.map_or(playing_name, |card| card.title.clone());
+        let icon = card
             .and_then(|card| card.icon_url().map(str::to_owned))
             .or_else(|| self.lists.get(&id).and_then(|opened| crate::model::pick(&opened.c.thumbs, 120).map(str::to_owned)));
         Some(PlayingPlaylist { id, name, icon })

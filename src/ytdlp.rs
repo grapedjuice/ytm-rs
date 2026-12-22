@@ -207,9 +207,10 @@ const PROBE_EVERY: Duration = Duration::from_millis(250);
 fn after_probe(status: Option<u16>, left: Duration) -> Option<Duration> {
     match status {
         Some(200 | 206) => None,
-        Some(403) => Some(left.min(PROBE_EVERY)),
+        // Held back, or the request got no answer (a dropped connection): asked again.
+        Some(403) | None => Some(left.min(PROBE_EVERY)),
         // Not the hold: the rest of the wait, as before.
-        _ => Some(left),
+        Some(_) => Some(left),
     }
 }
 
@@ -1635,9 +1636,10 @@ WARNING: [youtube] n challenge solving failed
         // Still held back: asked again soon, but not past `available_at`.
         assert_eq!(after_probe(Some(403), left), Some(PROBE_EVERY));
         assert_eq!(after_probe(Some(403), Duration::from_millis(100)), Some(Duration::from_millis(100)));
-        // Some other answer, or none: the rest of the wait, as before probing.
+        // A connection dropped says nothing: asked again as well.
+        assert_eq!(after_probe(None, left), Some(PROBE_EVERY));
+        // Some other answer: the rest of the wait, as before probing.
         assert_eq!(after_probe(Some(500), left), Some(left));
-        assert_eq!(after_probe(None, left), Some(left));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1677,7 +1679,7 @@ WARNING: [youtube] n challenge solving failed
         assert_eq!(probes.load(Ordering::Relaxed), 1);
         assert_eq!(tokio::time::Instant::now(), start);
 
-        // Skipped during the rest of a wait (a probe that failed): it ends within a step.
+        // Skipped during the rest of a wait (a server error): it ends within a step.
         let start = tokio::time::Instant::now();
         let skipped = Arc::new(AtomicBool::new(false));
         let later = skipped.clone();
@@ -1688,7 +1690,7 @@ WARNING: [youtube] n challenge solving failed
         let probes = AtomicUsize::new(0);
         let probe = |_| {
             probes.fetch_add(1, Ordering::Relaxed);
-            async { None }
+            async { Some(500) }
         };
         let cancel = || skipped.load(Ordering::Relaxed);
         assert!(wait_until_open(start + Duration::from_secs(30), &cancel, probe).await.is_err());

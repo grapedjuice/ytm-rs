@@ -206,15 +206,10 @@ settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
-# Under "Remember for this song". { $title } is the song playing.
-settings-remember-song-off = Play “{ $title }” with this equalizer, speed and effects each time. Other songs keep your usual sound.
-settings-remember-song-on = “{ $title }” has its own sound: what you change now is kept for this song only.
-settings-remember-song-none = Play a song to give it an equalizer, speed and effects of its own.
 
 ## Remembered songs: those with an equalizer, speed and effects of their own.
 
 settings-remembered-songs = Remembered songs
-settings-remembered-songs-desc = These play with their own equalizer, speed and effects. All others use your usual sound.
 # In a song's list of settings, after its speed: { $preset } is an equalizer preset, "Custom" or "Off".
 settings-remembered-eq = Equalizer: { $preset }
 settings-remembered-forget = Forget

@@ -3714,6 +3714,8 @@ struct StagedNext {
     want_song: bool,
     track: Track,
     song: Option<Track>,
+    /// Its own, kept up to date until it plays (`sync_staged`).
+    speed: Arc<crate::audio::tempo::Speed>,
 }
 
 /// A restored window size can exceed the monitor (e.g. saved after maximizing),

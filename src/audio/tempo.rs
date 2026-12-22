@@ -27,7 +27,8 @@ pub const MAX_SEMITONES: i32 = 12;
 /// transposed an octave up.
 const MAX_RATIO: f32 = MAX_SPEED * 2.0;
 
-/// The listener's speed and pitch, read by every song's `Tempo`.
+/// A song's speed and pitch, read by its `Tempo` as it plays. Each play has one of its own,
+/// so what's set for a song never reaches the one before it or the one after.
 pub struct Speed {
     /// f32 bits.
     bits: AtomicU32,
@@ -214,8 +215,6 @@ const BLOCK: usize = 1024;
 pub struct Tempo<S> {
     inner: S,
     speed: Arc<Speed>,
-    /// What it's going through (`Speed::stages`).
-    stages: (f32, f32),
     /// The song's format when it started: one for its whole length.
     channels: rodio::ChannelCount,
     rate: rodio::SampleRate,
@@ -256,7 +255,6 @@ impl<S: rodio::Source> Tempo<S> {
         let reach = 4 * (stretch.n + stretch.s) + stretch.pad();
         let mut t = Self {
             inner,
-            stages: speed.stages(),
             speed,
             channels,
             rate,
@@ -282,18 +280,12 @@ impl<S: rodio::Source> Tempo<S> {
         t
     }
 
-    fn ch(&self) -> usize {
-        self.channels.get() as usize
+    pub fn speed(&self) -> &Arc<Speed> {
+        &self.speed
     }
 
-    /// As the listener has it, while the song is the one playing. One fading out under the
-    /// next, whose place nobody follows any more, keeps what it had: the next song may have
-    /// a speed of its own.
-    fn stages(&mut self) -> (f32, f32) {
-        if Arc::strong_count(&self.pos) > 1 {
-            self.stages = self.speed.stages();
-        }
-        self.stages
+    fn ch(&self) -> usize {
+        self.channels.get() as usize
     }
 
     fn reset(&mut self, at: Duration) {
@@ -343,7 +335,7 @@ impl<S: rodio::Source> Tempo<S> {
     /// The song's next frames, stretched as far as the resampler needs, onto `mid`.
     /// False once the song's over.
     fn stretched(&mut self) -> bool {
-        let (stretch, _) = self.stages();
+        let (stretch, _) = self.speed.stages();
         if stretch != 1.0 {
             return self.stretch_hop(stretch);
         }
@@ -487,7 +479,7 @@ impl<S: rodio::Source> Tempo<S> {
     /// The next frame, resampled to the pitch (and, not keeping it, the speed), onto
     /// `out`. False once the song's over.
     fn next_frame(&mut self) -> bool {
-        let (_, ratio) = self.stages();
+        let (_, ratio) = self.speed.stages();
         if ratio == 1.0 {
             self.mid_t = self.mid_t.round();
         } else if self.kernel.ratio != ratio {
@@ -744,17 +736,29 @@ mod tests {
     }
 
     #[test]
-    fn a_song_fading_out_under_the_next_keeps_its_own_speed() {
-        let (mut t, speed, pos) = tempo(sine(440.0, 3.0), 1.5);
-        let count = |t: &mut Tempo<rodio::buffer::SamplesBuffer>, secs: f32| {
-            let out: Vec<f32> = t.take((secs * 2.0 * RATE as f32) as usize).collect();
+    fn songs_fading_into_each_other_each_keep_their_own_speed_and_pitch() {
+        let (mut old, old_speed, old_pos) = tempo(sine(440.0, 4.0), 1.5);
+        let (mut new, new_speed, new_pos) = tempo(sine(440.0, 4.0), 1.0);
+        new_speed.set_pitch(12);
+        let half = |t: &mut Tempo<rodio::buffer::SamplesBuffer>| {
+            let out: Vec<f32> = t.take(RATE as usize).collect();
             hz(&left(&out))
         };
-        assert!((count(&mut t, 0.5) - 660.0).abs() < 10.0);
-        // The next song's place is the one followed now, and it plays at its own speed.
-        drop(pos);
-        speed.set(1.0);
-        assert!((count(&mut t, 0.5) - 660.0).abs() < 10.0);
+        half(&mut new);
+        assert!((half(&mut old) - 660.0).abs() < 10.0);
+        assert!((half(&mut new) - 880.0).abs() < 10.0);
+        // Changed for the new song: the one fading out goes on as it was.
+        new_speed.set(0.5);
+        new_speed.set_keep_pitch(false);
+        new_speed.set_pitch(0);
+        half(&mut new);
+        assert!((half(&mut old) - 660.0).abs() < 10.0);
+        assert!((half(&mut new) - 220.0).abs() < 10.0);
+        assert_eq!(old_speed.get(), 1.5);
+        // Two half seconds each, at their own speeds since.
+        let ms = |pos: &AtomicU64| pos.load(Ordering::Relaxed) as f32;
+        assert!((ms(&old_pos) - 1500.0).abs() < 60.0, "{}", ms(&old_pos));
+        assert!((ms(&new_pos) - 1500.0).abs() < 60.0, "{}", ms(&new_pos));
     }
 
     /// A song at `at` speed, `semitones` up (or down).

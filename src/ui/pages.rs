@@ -5745,14 +5745,10 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
 /// both are remembered together.
 fn remember_song_row(app: &mut App, ui: &mut Ui) {
     let own = app.song_sound.is_own();
-    let title = app.current().map(|t| t.title.as_str());
-    let desc = match title {
-        None => tr!("settings-remember-song-none").to_owned(),
-        Some(title) if own => tr!("settings-remember-song-on", title = title),
-        Some(title) => tr!("settings-remember-song-off", title = title),
-    };
+    // Which song that is: Settings can cover the player.
+    let title = app.current().map(|t| t.title.clone());
     ui.add_enabled_ui(title.is_some(), |ui| {
-        setting_row(ui, tr!("player-remember-song"), Some(&desc), |ui| {
+        setting_row(ui, tr!("player-remember-song"), title.as_deref(), |ui| {
             let mut on = own;
             if toggle(ui, &mut on, tr!("player-remember-song")).changed() {
                 app.set_song_remembered(on);
@@ -5773,7 +5769,7 @@ fn settings_remembered(app: &mut App, ui: &mut Ui) {
     let all_id = egui::Id::unique("remembered-songs-all");
     // A search looks through all of them.
     let all = filtering() || ui.data(|d| d.get_temp(all_id).unwrap_or(false));
-    settings_section(ui, tr!("settings-remembered-songs"), None, Some(tr!("settings-remembered-songs-desc")), |ui| {
+    settings_section(ui, tr!("settings-remembered-songs"), None, None, |ui| {
         let mut forget = None;
         for (i, song) in app.song_sound.songs().take(if all { count } else { SHOWN }).enumerate() {
             if i > 0 {

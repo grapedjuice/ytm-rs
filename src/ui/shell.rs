@@ -1950,8 +1950,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             widgets::menu_divider(ui);
             ui.add_enabled_ui(app.current().is_some(), |ui| {
                 let mut on = own;
-                let hint = if own { crate::tr!("player-remember-song-on") } else { crate::tr!("player-remember-song-off") };
-                if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), Some(hint)).changed() {
+                if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), None).changed() {
                     app.set_song_remembered(on);
                 }
             });

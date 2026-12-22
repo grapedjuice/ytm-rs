@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::audio::eq::{Gains, MAX_DB};
 use crate::audio::reverb::RoomSize;
-use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
+use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED, Speed, lowest_semitones};
 
 use super::App;
 use super::undo::Undo;
@@ -43,16 +43,21 @@ impl Default for Tempo {
 
 impl Tempo {
     /// What's heard of it: nothing when it isn't `in_use` (switched off, or in a jam, where everyone
-    /// hears the same song). It's kept all the same.
+    /// hears the same song). It's kept all the same. Fast with the pitch kept, the transpose
+    /// can only go so low.
     pub fn heard(self, in_use: bool) -> Self {
-        if in_use { self } else { Self { speed: 1.0, transpose: 0, reverb: 0, ..self } }
+        if in_use {
+            Self { transpose: self.transpose.max(lowest_semitones(self.speed, self.keep_pitch)), ..self }
+        } else {
+            Self { speed: 1.0, transpose: 0, reverb: 0, ..self }
+        }
     }
 
-    /// Whether a song playing at `other` sounds the same but for the reverb, which glides.
-    fn same_pace(&self, other: &Self) -> bool {
-        let same = |a: f32, b: f32| (a - b).abs() < 0.001;
-        // Kept or not, the pitch is the same at 1x.
-        same(self.speed, other.speed) && self.transpose == other.transpose && (self.keep_pitch == other.keep_pitch || same(self.speed, 1.0))
+    /// Puts its speed and pitch in for the song that plays at `speed`.
+    pub fn put_in(&self, speed: &Speed) {
+        speed.set(self.speed);
+        speed.set_keep_pitch(self.keep_pitch);
+        speed.set_pitch(self.transpose);
     }
 }
 
@@ -280,10 +285,10 @@ impl SongSound {
         self.store.add(song);
     }
 
-    /// Whether a song (its `ids`, as for `sync`) would play at the speed and pitch in now.
-    fn same_pace(&self, ids: &[&str], live: Sound) -> bool {
+    /// The sound another song (its `ids`, as for `sync`) will play with.
+    fn sound_for(&self, ids: &[&str], live: Sound) -> Sound {
         let usual = self.usual(live);
-        self.store.find(ids).map_or(usual, |s| s.sound(usual)).tempo.same_pace(&live.tempo)
+        self.store.find(ids).map_or(usual, |s| s.sound(usual))
     }
 }
 
@@ -322,20 +327,21 @@ impl App {
         }
     }
 
-    /// Whether the sound of the song before is still wanted: it plays on until the one it
-    /// crossfades into has started.
+    /// Whether the equalizer and reverb of the song before are still wanted: it plays on until
+    /// the one it crossfades into has started. (They're for all that plays; the speed and pitch
+    /// are each song's own.)
     pub(super) fn sound_waits(&self) -> bool {
         self.song_sound.crossfading_into == Some(self.generation) && self.buffering && !self.audio.status.started(self.generation)
     }
 
-    /// Whether the staged `song` can follow on without a gap: one at another speed or pitch
-    /// can't, as its start would be worked out at this one's.
-    pub(super) fn follows_at_pace(&self, song: &str, stand_in: Option<&str>) -> bool {
-        // Neither is in use then.
-        if !self.tempo_on || self.jam.active() {
-            return true;
-        }
-        self.song_sound.same_pace(&[song, stand_in.unwrap_or(song)], self.sound())
+    /// Speed and effects are switched on, and not left out as in a jam.
+    pub(super) fn tempo_in_use(&self) -> bool {
+        self.tempo_on && !self.jam.active()
+    }
+
+    /// What the staged `song` will be heard at.
+    pub(super) fn staged_tempo(&self, song: &str, stand_in: Option<&str>) -> Tempo {
+        self.song_sound.sound_for(&[song, stand_in.unwrap_or(song)], self.sound()).tempo.heard(self.tempo_in_use())
     }
 
     /// "Remember for this song" switched on or off, for the song playing.
@@ -349,7 +355,7 @@ impl App {
         }
         let Some(track) = self.current() else { return };
         let Sound { eq, tempo } = self.sound();
-        let tempo = (self.tempo_on && !self.jam.active()).then_some(tempo);
+        let tempo = self.tempo_in_use().then_some(tempo);
         let song = Saved { id: track.id.clone(), title: track.title.clone(), artist: track.artist_line(), eq, tempo };
         self.song_sound.remember(song);
     }
@@ -552,19 +558,37 @@ mod tests {
     }
 
     #[test]
-    fn only_songs_at_the_same_speed_and_pitch_follow_on_without_a_gap() {
+    fn a_song_staged_behind_another_gets_its_own_sound() {
         let mut p = Player::default();
         p.songs.store.add(saved("fast", at_speed(1.25)));
         let reverb = Sound { tempo: Tempo { reverb: 40, ..Tempo::default() }, eq: Eq { on: true, ..Eq::default() } };
         p.songs.store.add(saved("reverb", reverb));
         p.play(&["plain"]);
-        assert!(p.songs.same_pace(&["other"], p.live));
-        assert!(p.songs.same_pace(&["reverb"], p.live));
-        assert!(!p.songs.same_pace(&["fast"], p.live));
-        assert!(!p.songs.same_pace(&["video", "fast"], p.live));
+        p.live = at_speed(0.9);
+        p.frame();
+        assert_eq!(p.songs.sound_for(&["other"], p.live), at_speed(0.9));
+        assert_eq!(p.songs.sound_for(&["reverb"], p.live), reverb);
+        assert_eq!(p.songs.sound_for(&["video", "fast"], p.live), at_speed(1.25));
         p.play(&["fast"]);
-        assert!(!p.songs.same_pace(&["other"], p.live), "back to the usual speed");
-        assert!(p.songs.same_pace(&["fast"], p.live), "on repeat");
+        assert_eq!(p.songs.sound_for(&["other"], p.live), at_speed(0.9), "back to the usual speed");
+        p.live.tempo.speed = 1.5;
+        p.frame();
+        assert_eq!(p.songs.sound_for(&["fast"], p.live), at_speed(1.5), "on repeat, as it is now");
+        assert_eq!(p.songs.sound_for(&["other"], p.live), at_speed(0.9));
+    }
+
+    #[test]
+    fn whats_heard_is_what_the_engine_can_do() {
+        let low = Tempo { speed: 1.5, transpose: -12, reverb: 40, ..Tempo::default() };
+        assert_eq!(low.heard(true), Tempo { transpose: -5, ..low });
+        assert_eq!(Tempo { keep_pitch: false, ..low }.heard(true).transpose, -12);
+        let (speed, normal) = (Speed::default(), Speed::default());
+        low.heard(true).put_in(&speed);
+        assert_eq!((speed.get(), speed.keeps_pitch(), speed.pitch()), (1.5, true, crate::audio::tempo::pitch_ratio(-5)));
+        // Switched off, or in a jam.
+        low.heard(false).put_in(&speed);
+        assert_eq!((speed.get(), speed.pitch()), (normal.get(), normal.pitch()));
+        assert_eq!(low.heard(false).reverb, 0);
     }
 
     #[test]

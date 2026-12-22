@@ -55,14 +55,24 @@ impl RoomSize {
     }
 }
 
-/// What the UI wants, read by the device's thread: the amount, 0 to 100, and the room.
+/// What the UI wants, read by the device's thread: the amount, 0 to 100, the room, and how
+/// long to take getting there (ms; 0 is `RAMP_MS`, for all the way).
 /// The default is off.
 #[derive(Default)]
 pub struct ReverbParams(AtomicU32);
 
 impl ReverbParams {
+    #[cfg(test)]
     pub fn set(&self, amount: u8, room: RoomSize) {
-        self.0.store(amount.min(100) as u32 | (room as u32) << 8, Ordering::Relaxed);
+        self.set_over(amount, room, 0);
+    }
+
+    /// Set every frame: the same again leaves a glide under way alone.
+    pub fn set_over(&self, amount: u8, room: RoomSize, over: u32) {
+        let bits = amount.min(100) as u32 | (room as u32) << 8;
+        if self.0.load(Ordering::Relaxed) & 0xffff != bits {
+            self.0.store(bits | over.min(0xffff) << 16, Ordering::Relaxed);
+        }
     }
 }
 
@@ -146,6 +156,7 @@ pub struct Reverb {
     params: Arc<ReverbParams>,
     bits: u32,
     scale: f64,
+    rate: f32,
     /// How far the mix glides per frame.
     step: f32,
     /// The mix it's gliding to, 0 to `MAX_WET`, and where it is.
@@ -164,7 +175,8 @@ impl Reverb {
             params,
             bits: u32::MAX,
             scale: rate as f64 / 44_100.0,
-            step: MAX_WET / (rate as f32 * RAMP_MS / 1000.0).max(1.0),
+            rate: rate as f32,
+            step: 0.0,
             want: 0.0,
             mix: 0.0,
             feedback: 0.0,
@@ -181,7 +193,15 @@ impl Reverb {
         self.bits = bits;
         self.want = (bits & 0xff).min(100) as f32 / 100.0 * MAX_WET;
         let room = RoomSize::ALL.get((bits >> 8 & 0xff) as usize).copied().unwrap_or_default();
-        (self.feedback, self.damp) = room.feedback_damp();
+        // Going off, what still rings does so in the room it was in.
+        if self.want > 0.0 {
+            (self.feedback, self.damp) = room.feedback_damp();
+        }
+        let frames = |ms: f32| (self.rate * ms / 1000.0).max(1.0);
+        self.step = match bits >> 16 {
+            0 => MAX_WET / frames(RAMP_MS),
+            over => (self.want - self.mix).abs() / frames(over as f32),
+        };
     }
 
     /// Adds the room to a frame. False when it's off and done: the frame is as it came.
@@ -278,6 +298,23 @@ mod tests {
         let mut frame = [0.25, 0.5];
         assert!(!r.process(&mut frame));
         assert_eq!(frame, [0.25, 0.5]);
+    }
+
+    /// Into a song with another reverb, it takes the crossfade's length.
+    #[test]
+    fn over_a_crossfade_it_glides_the_whole_way() {
+        let (params, mut r) = reverb(50, RoomSize::Hall);
+        params.set_over(0, RoomSize::Room, 2000);
+        for _ in 0..48_000 {
+            r.process(&mut [0.1, 0.1]);
+            // As the UI does, every frame.
+            params.set_over(0, RoomSize::Room, 0);
+        }
+        assert!((r.mix - 0.25 * MAX_WET).abs() < 0.01, "{}", r.mix);
+        for _ in 0..48_100 {
+            r.process(&mut [0.1, 0.1]);
+        }
+        assert_eq!(r.mix, 0.0);
     }
 
     /// Turned on, it starts at nothing: the first frame is the song as it was.

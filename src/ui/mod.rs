@@ -82,6 +82,7 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
+use souvlaki::Playlist;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
@@ -3089,6 +3090,7 @@ impl eframe::App for App {
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         let live = self.is_live();
+        let playing_playlist = if self.media.is_some() { self.playing_playlist() } else { None };
         if let Some(m) = &mut self.media {
             // Play and pause from the OS skip the frame while they'd do what `toggle` does.
             m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
@@ -3105,6 +3107,18 @@ impl eframe::App for App {
             }
             m.sync_modes(self.queue.shuffled(), self.queue.repeat);
             m.sync_queue(&self.queue.entries, self.queue.current_entry().map(|entry| entry.id));
+            let cards = self
+                .library
+                .as_ref()
+                .map(|library| library.playlists.as_slice())
+                .or(self.sidebar_cache.as_deref())
+                .unwrap_or_default();
+            let active = playing_playlist.as_ref().map(|playlist| Playlist {
+                id: playlist.id.as_str(),
+                name: playlist.name.as_str(),
+                icon: playlist.icon.as_deref(),
+            });
+            m.sync_playlists(cards, active);
         }
         // No sleep while playing, and the screen stays on for a video on show: this song's
         // (picture in picture keeps the last one's player for a song after it), or for

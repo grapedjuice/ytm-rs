@@ -3092,6 +3092,9 @@ impl eframe::App for App {
                     inner.set_clip_rect(r);
                     shell::queue_drawer(self, &mut inner);
                 });
+                if ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !r.contains(p))) {
+                    self.queue_open = false;
+                }
             } else if q > 0.01 {
                 // As wide as it was dragged, leaving the page room beside it.
                 let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;

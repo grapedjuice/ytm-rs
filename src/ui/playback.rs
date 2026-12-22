@@ -855,7 +855,9 @@ impl App {
         // A song running into the next crossfades (so does Next, when that's switched
         // on); going back or picking a song cuts over. A jam's guest starts the next
         // song where the host is in it, a little past its start.
-        self.audio.send(if self.handoff && (from.is_zero() || self.jam.guest()) { AudioCmd::Handoff } else { AudioCmd::Stop });
+        let handoff = self.handoff && (from.is_zero() || self.jam.guest());
+        self.audio.send(if handoff { AudioCmd::Handoff } else { AudioCmd::Stop });
+        self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
         self.seek_drag = None;
@@ -1049,16 +1051,23 @@ impl App {
     /// for here: downloads don't get it either). Fast with the pitch kept, the
     /// transpose can only go so low; it's held there, so what's shown is what's heard.
     pub(super) fn sync_tempo(&mut self) {
+        // Sing stays on in a jam: it's only what this computer hears.
+        crate::sing::set_level(self.sing_level as f32 / 100.0);
+        if self.sound_waits() {
+            return;
+        }
+        if std::mem::take(&mut self.song_sound.eq_due) {
+            self.set_eq();
+        }
         let normal = self.jam.active() || !self.tempo_on;
         if !normal {
             self.transpose = self.transpose.max(crate::audio::tempo::lowest_semitones(self.speed, self.keep_pitch));
         }
-        self.audio.set_speed(if normal { 1.0 } else { self.speed });
-        self.audio.set_keep_pitch(self.keep_pitch);
-        self.audio.set_pitch(if normal { 0 } else { self.transpose });
-        self.audio.set_reverb(if normal { 0 } else { self.reverb }, self.reverb_room);
-        // Sing stays on in a jam: it's only what this computer hears.
-        crate::sing::set_level(self.sing_level as f32 / 100.0);
+        let tempo = self.sound().tempo.heard(!normal);
+        self.audio.set_speed(tempo.speed);
+        self.audio.set_keep_pitch(tempo.keep_pitch);
+        self.audio.set_pitch(tempo.transpose);
+        self.audio.set_reverb(tempo.reverb, tempo.room);
     }
 
     /// Speed, transpose or reverb moved off normal.
@@ -1101,6 +1110,11 @@ impl App {
         }
         let repeat_one = self.repeats_one();
         let Some(track) = self.gapless_next(repeat_one).cloned() else { return };
+        // The song playing may have changed since the last frame.
+        self.sync_song_sound();
+        if !self.follows_at_pace(&track.id, None) {
+            return;
+        }
         let song_of = self.song_of(&track);
         let generation = self.alloc_generation();
         let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
@@ -1129,7 +1143,8 @@ impl App {
             && !self.jam.guest()
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
-            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song);
+            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song)
+            && self.follows_at_pace(&staged.track.id, staged.song.as_ref().map(|s| s.id.as_str()));
         if !matches {
             self.clear_staged();
         }

@@ -66,6 +66,12 @@ player-pitch-semitones =
        *[other] { $pitch } semitones
     }
 player-reverb-amount = Reverb { $percent }%
+# In the speed button's tooltip, under what's set, while the song playing has a sound of its own.
+player-sound-saved = Saved for this song
+# A switch: the song playing always plays with the speed, effects and equalizer it has now.
+player-remember-song = Remember for this song
+player-remember-song-off = Use this speed, effects and equalizer each time it plays
+player-remember-song-on = Changes, the equalizer's too, are kept for this song only
 player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist

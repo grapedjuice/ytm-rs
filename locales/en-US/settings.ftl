@@ -193,7 +193,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts.
+settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
@@ -206,6 +206,24 @@ settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+# Under "Remember for this song". { $title } is the song playing.
+settings-remember-song-off = Play “{ $title }” with this equalizer, speed and effects each time. Other songs keep your usual sound.
+settings-remember-song-on = “{ $title }” has its own sound: what you change now is kept for this song only.
+settings-remember-song-none = Play a song to give it an equalizer, speed and effects of its own.
+
+## Remembered songs: those with an equalizer, speed and effects of their own.
+
+settings-remembered-songs = Remembered songs
+settings-remembered-songs-desc = These play with their own equalizer, speed and effects. All others use your usual sound.
+# In a song's list of settings, after its speed: { $preset } is an equalizer preset, "Custom" or "Off".
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Forget
+settings-remembered-forget-all = Forget all
+settings-remembered-count =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 
 ## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
 

@@ -214,6 +214,8 @@ const BLOCK: usize = 1024;
 pub struct Tempo<S> {
     inner: S,
     speed: Arc<Speed>,
+    /// What it's going through (`Speed::stages`).
+    stages: (f32, f32),
     /// The song's format when it started: one for its whole length.
     channels: rodio::ChannelCount,
     rate: rodio::SampleRate,
@@ -254,6 +256,7 @@ impl<S: rodio::Source> Tempo<S> {
         let reach = 4 * (stretch.n + stretch.s) + stretch.pad();
         let mut t = Self {
             inner,
+            stages: speed.stages(),
             speed,
             channels,
             rate,
@@ -281,6 +284,16 @@ impl<S: rodio::Source> Tempo<S> {
 
     fn ch(&self) -> usize {
         self.channels.get() as usize
+    }
+
+    /// As the listener has it, while the song is the one playing. One fading out under the
+    /// next, whose place nobody follows any more, keeps what it had: the next song may have
+    /// a speed of its own.
+    fn stages(&mut self) -> (f32, f32) {
+        if Arc::strong_count(&self.pos) > 1 {
+            self.stages = self.speed.stages();
+        }
+        self.stages
     }
 
     fn reset(&mut self, at: Duration) {
@@ -330,7 +343,7 @@ impl<S: rodio::Source> Tempo<S> {
     /// The song's next frames, stretched as far as the resampler needs, onto `mid`.
     /// False once the song's over.
     fn stretched(&mut self) -> bool {
-        let (stretch, _) = self.speed.stages();
+        let (stretch, _) = self.stages();
         if stretch != 1.0 {
             return self.stretch_hop(stretch);
         }
@@ -474,7 +487,7 @@ impl<S: rodio::Source> Tempo<S> {
     /// The next frame, resampled to the pitch (and, not keeping it, the speed), onto
     /// `out`. False once the song's over.
     fn next_frame(&mut self) -> bool {
-        let (_, ratio) = self.speed.stages();
+        let (_, ratio) = self.stages();
         if ratio == 1.0 {
             self.mid_t = self.mid_t.round();
         } else if self.kernel.ratio != ratio {
@@ -728,6 +741,20 @@ mod tests {
         let step = std::f32::consts::TAU * 440.0 * 1.25 / RATE as f32 * 0.5;
         let worst = left(&out).windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         assert!(worst < step * 1.5, "{worst} vs {step}");
+    }
+
+    #[test]
+    fn a_song_fading_out_under_the_next_keeps_its_own_speed() {
+        let (mut t, speed, pos) = tempo(sine(440.0, 3.0), 1.5);
+        let count = |t: &mut Tempo<rodio::buffer::SamplesBuffer>, secs: f32| {
+            let out: Vec<f32> = t.take((secs * 2.0 * RATE as f32) as usize).collect();
+            hz(&left(&out))
+        };
+        assert!((count(&mut t, 0.5) - 660.0).abs() < 10.0);
+        // The next song's place is the one followed now, and it plays at its own speed.
+        drop(pos);
+        speed.set(1.0);
+        assert!((count(&mut t, 0.5) - 660.0).abs() < 10.0);
     }
 
     /// A song at `at` speed, `semitones` up (or down).

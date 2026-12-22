@@ -1,0 +1,639 @@
+//! Songs remembered with a sound of their own: the speed, the transpose, the reverb and the
+//! equalizer they were saved with, put in when one plays and taken out again after it.
+//!
+//! What the sliders show is always what's heard. While a remembered song plays that's its
+//! own sound, and changing it changes the song's; the usual sound waits aside meanwhile
+//! (and is what the settings save), and comes back with the next song that has none.
+
+use std::path::{Path, PathBuf};
+
+use crate::audio::eq::{Gains, MAX_DB};
+use crate::audio::reverb::RoomSize;
+use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
+
+use super::App;
+use super::undo::Undo;
+
+/// How many songs are remembered; the one saved longest ago goes first.
+const KEPT: usize = 2000;
+
+/// The equalizer: whether it's on, and its bands (dB).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Eq {
+    pub on: bool,
+    pub gains: Gains,
+}
+
+/// What the speed button's card sets.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Tempo {
+    pub speed: f32,
+    pub keep_pitch: bool,
+    pub transpose: i32,
+    pub reverb: u8,
+    #[serde(with = "room")]
+    pub room: RoomSize,
+}
+
+impl Default for Tempo {
+    fn default() -> Self {
+        Self { speed: 1.0, keep_pitch: true, transpose: 0, reverb: 0, room: RoomSize::default() }
+    }
+}
+
+impl Tempo {
+    /// What's heard of it: nothing when it isn't `in_use` (switched off, or in a jam, where everyone
+    /// hears the same song). It's kept all the same.
+    pub fn heard(self, in_use: bool) -> Self {
+        if in_use { self } else { Self { speed: 1.0, transpose: 0, reverb: 0, ..self } }
+    }
+
+    /// Whether a song playing at `other` sounds the same but for the reverb, which glides.
+    fn same_pace(&self, other: &Self) -> bool {
+        let same = |a: f32, b: f32| (a - b).abs() < 0.001;
+        // Kept or not, the pitch is the same at 1x.
+        same(self.speed, other.speed) && self.transpose == other.transpose && (self.keep_pitch == other.keep_pitch || same(self.speed, 1.0))
+    }
+}
+
+/// The room by its key, as the settings save it.
+mod room {
+    use super::RoomSize;
+
+    pub fn serialize<S: serde::Serializer>(room: &RoomSize, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(room.key())
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RoomSize, D::Error> {
+        <String as serde::Deserialize>::deserialize(d).map(|key| RoomSize::from_key(&key))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sound {
+    pub eq: Eq,
+    pub tempo: Tempo,
+}
+
+/// A remembered song.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Saved {
+    id: String,
+    /// For the list in Settings.
+    pub title: String,
+    pub artist: String,
+    pub eq: Eq,
+    /// None when it was saved with the speed and effects out of use (switched off, or in a
+    /// jam): it plays with the usual ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<Tempo>,
+}
+
+impl Saved {
+    /// As read from the file, which may have been edited: within what the sliders allow.
+    fn within_limits(mut self) -> Self {
+        let within = |v: f32, lo: f32, hi: f32, or: f32| if v.is_finite() { v.clamp(lo, hi) } else { or };
+        self.eq.gains = self.eq.gains.map(|g| within(g, -MAX_DB, MAX_DB, 0.0));
+        if let Some(t) = &mut self.tempo {
+            t.speed = within(t.speed, MIN_SPEED, MAX_SPEED, 1.0);
+            t.transpose = t.transpose.clamp(-MAX_SEMITONES, MAX_SEMITONES);
+            t.reverb = t.reverb.min(100);
+        }
+        self
+    }
+
+    fn sound(&self, usual: Sound) -> Sound {
+        Sound { eq: self.eq, tempo: self.tempo.unwrap_or(usual.tempo) }
+    }
+}
+
+/// The remembered songs, the one saved longest ago first, and the file they're kept in.
+#[derive(Default)]
+struct Store {
+    file: PathBuf,
+    songs: Vec<Saved>,
+    changed: bool,
+}
+
+impl Store {
+    fn load(data_dir: &Path) -> Self {
+        let file = data_dir.join("song_sounds.json");
+        let songs = match std::fs::read(&file) {
+            Ok(bytes) => serde_json::from_slice::<Vec<serde_json::Value>>(&bytes).unwrap_or_else(|e| {
+                // Kept aside: the next save would overwrite it.
+                log::warn!("remembered songs unreadable, starting with none: {e}");
+                let _ = std::fs::rename(&file, file.with_extension("json.bad"));
+                Vec::new()
+            }),
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("remembered songs: {e}");
+                }
+                Vec::new()
+            }
+        };
+        // One that doesn't read costs only itself.
+        let songs = songs.into_iter().filter_map(|s| serde_json::from_value::<Saved>(s).ok()).map(Saved::within_limits).collect();
+        Self { file, songs, changed: false }
+    }
+
+    /// Writes the file if anything changed since; none is left once no song is remembered.
+    fn save(&mut self) {
+        if !self.changed {
+            return;
+        }
+        let written = if self.songs.is_empty() {
+            std::fs::remove_file(&self.file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+        } else {
+            serde_json::to_vec(&self.songs).map_err(std::io::Error::from).and_then(|json| crate::cache::write_atomic(&self.file, &json))
+        };
+        match written {
+            Ok(()) => self.changed = false,
+            // Tried again with the next save.
+            Err(e) => log::warn!("remembered songs not saved: {e}"),
+        }
+    }
+
+    /// The first of `ids` that's remembered.
+    fn find(&self, ids: &[&str]) -> Option<&Saved> {
+        ids.iter().find_map(|id| self.songs.iter().find(|s| s.id == *id))
+    }
+
+    fn add(&mut self, song: Saved) {
+        self.songs.retain(|s| s.id != song.id);
+        self.songs.push(song);
+        if self.songs.len() > KEPT {
+            self.songs.remove(0);
+        }
+        self.changed = true;
+    }
+
+    /// Forgets song `id`: what it was, and its place, to put back.
+    fn remove(&mut self, id: &str) -> Option<(usize, Saved)> {
+        let at = self.songs.iter().position(|s| s.id == id)?;
+        self.changed = true;
+        Some((at, self.songs.remove(at)))
+    }
+
+    /// Songs forgotten come back where they were, but for one remembered anew since.
+    fn put_back(&mut self, songs: Vec<(usize, Saved)>) {
+        for (at, song) in songs {
+            if self.songs.iter().all(|s| s.id != song.id) {
+                self.songs.insert(at.min(self.songs.len()), song);
+                self.changed = true;
+            }
+        }
+    }
+}
+
+/// The remembered songs, and which one's sound is in now.
+#[derive(Default)]
+pub struct SongSound {
+    store: Store,
+    /// The song playing, as listed.
+    song: Option<String>,
+    /// The sound the song playing came in to.
+    came_in: Sound,
+    /// The remembered song whose sound is in, and the usual sound, waiting aside.
+    own: Option<(String, Sound)>,
+    /// The play (its generation) crossfaded into: until it starts, the one before it still
+    /// plays, with its own sound.
+    pub(super) crossfading_into: Option<u64>,
+    /// The equalizer was swapped, and the engine hasn't been told yet.
+    pub(super) eq_due: bool,
+}
+
+impl SongSound {
+    pub fn load(data_dir: &Path) -> Self {
+        Self { store: Store::load(data_dir), ..Self::default() }
+    }
+
+    /// The song playing has a sound of its own.
+    pub fn is_own(&self) -> bool {
+        self.own.is_some()
+    }
+
+    /// The usual sound, with `live` the one in now: what the settings save.
+    pub fn usual(&self, live: Sound) -> Sound {
+        self.own.as_ref().map_or(live, |(_, usual)| *usual)
+    }
+
+    /// The remembered songs, the last one saved first.
+    pub fn songs(&self) -> impl ExactSizeIterator<Item = &Saved> {
+        self.store.songs.iter().rev()
+    }
+
+    pub fn save(&mut self) {
+        self.store.save();
+    }
+
+    /// Every frame: `live` is the sound in now, `ids` the song playing, as listed and as the
+    /// version standing in for it. Notes a change to a remembered song's sound, and swaps
+    /// sounds when the song changed (or was remembered or forgotten): the one to put in, if any.
+    fn sync(&mut self, ids: &[&str], live: Sound) -> Option<Sound> {
+        // First, as the last change may have come just before the song did.
+        self.note(live);
+        let mut now = live;
+        let next = self.store.find(ids);
+        if self.own.as_ref().map(|(id, _)| id) != next.map(|s| &s.id) {
+            let next = next.cloned();
+            if let Some((_, usual)) = self.own.take() {
+                now = usual;
+            }
+            // The song's usual sound, not the one put in for it.
+            self.come_in(ids, now);
+            if let Some(song) = next {
+                let usual = now;
+                now = song.sound(usual);
+                self.own = Some((song.id, usual));
+            }
+        } else {
+            self.come_in(ids, self.usual(live));
+        }
+        (now != live).then_some(now)
+    }
+
+    /// The sound a new song came in to.
+    fn come_in(&mut self, ids: &[&str], usual: Sound) {
+        let song = ids.first().copied();
+        if self.song.as_deref() != song {
+            self.song = song.map(str::to_owned);
+            self.came_in = usual;
+        }
+    }
+
+    /// The remembered song playing keeps what's changed while it plays.
+    fn note(&mut self, live: Sound) {
+        let Some((id, usual)) = &self.own else { return };
+        let Some(song) = self.store.songs.iter_mut().find(|s| s.id == *id) else { return };
+        let tempo = if song.tempo.is_some() || live.tempo != usual.tempo { Some(live.tempo) } else { None };
+        if (song.eq, song.tempo) != (live.eq, tempo) {
+            (song.eq, song.tempo) = (live.eq, tempo);
+            self.store.changed = true;
+        }
+    }
+
+    /// Remembers the song playing with the sound in now. What it was changed to while this
+    /// song played was for this song: the next ones go on as before it.
+    fn remember(&mut self, song: Saved) {
+        self.own = Some((song.id.clone(), self.came_in));
+        self.store.add(song);
+    }
+
+    /// Whether a song (its `ids`, as for `sync`) would play at the speed and pitch in now.
+    fn same_pace(&self, ids: &[&str], live: Sound) -> bool {
+        let usual = self.usual(live);
+        self.store.find(ids).map_or(usual, |s| s.sound(usual)).tempo.same_pace(&live.tempo)
+    }
+}
+
+impl App {
+    /// The sound the listener has set, as it's shown.
+    pub(super) fn sound(&self) -> Sound {
+        Sound {
+            eq: Eq { on: self.eq_on, gains: self.eq_gains },
+            tempo: Tempo { speed: self.speed, keep_pitch: self.keep_pitch, transpose: self.transpose, reverb: self.reverb, room: self.reverb_room },
+        }
+    }
+
+    /// The sound of songs without one of their own.
+    pub(super) fn usual_sound(&self) -> Sound {
+        self.song_sound.usual(self.sound())
+    }
+
+    /// Every frame, before the sound goes to the engine: the song playing's own sound goes
+    /// in, or the usual one comes back.
+    pub(super) fn sync_song_sound(&mut self) {
+        let live = self.sound();
+        // Out of the way of the ids, which borrow from the rest.
+        let mut songs = std::mem::take(&mut self.song_sound);
+        let sound = match (self.current_id(), self.playing_as()) {
+            (Some(id), Some(stand_in)) => songs.sync(&[id, &stand_in.id], live),
+            (Some(id), None) => songs.sync(&[id], live),
+            (None, _) => songs.sync(&[], live),
+        };
+        self.song_sound = songs;
+        let Some(Sound { eq, tempo }) = sound else { return };
+        (self.speed, self.keep_pitch, self.transpose) = (tempo.speed, tempo.keep_pitch, tempo.transpose);
+        (self.reverb, self.reverb_room) = (tempo.reverb, tempo.room);
+        if eq != live.eq {
+            (self.eq_on, self.eq_gains) = (eq.on, eq.gains);
+            self.song_sound.eq_due = true;
+        }
+    }
+
+    /// Whether the sound of the song before is still wanted: it plays on until the one it
+    /// crossfades into has started.
+    pub(super) fn sound_waits(&self) -> bool {
+        self.song_sound.crossfading_into == Some(self.generation) && self.buffering && !self.audio.status.started(self.generation)
+    }
+
+    /// Whether the staged `song` can follow on without a gap: one at another speed or pitch
+    /// can't, as its start would be worked out at this one's.
+    pub(super) fn follows_at_pace(&self, song: &str, stand_in: Option<&str>) -> bool {
+        // Neither is in use then.
+        if !self.tempo_on || self.jam.active() {
+            return true;
+        }
+        self.song_sound.same_pace(&[song, stand_in.unwrap_or(song)], self.sound())
+    }
+
+    /// "Remember for this song" switched on or off, for the song playing.
+    pub(super) fn set_song_remembered(&mut self, on: bool) {
+        if !on {
+            if let Some((id, _)) = &self.song_sound.own {
+                let id = id.clone();
+                self.forget_songs(&[id]);
+            }
+            return;
+        }
+        let Some(track) = self.current() else { return };
+        let Sound { eq, tempo } = self.sound();
+        let tempo = (self.tempo_on && !self.jam.active()).then_some(tempo);
+        let song = Saved { id: track.id.clone(), title: track.title.clone(), artist: track.artist_line(), eq, tempo };
+        self.song_sound.remember(song);
+    }
+
+    /// Forgets songs `ids`, with an Undo. One playing goes back to the usual sound.
+    fn forget_songs(&mut self, ids: &[String]) {
+        // From the last, so each one's place is right once those before it are back.
+        let mut gone: Vec<_> = ids.iter().rev().filter_map(|id| self.song_sound.store.remove(id)).collect();
+        gone.reverse();
+        if !gone.is_empty() {
+            let count = gone.len();
+            self.toast_undo(crate::tr!("status-song-sound-forgotten", count = count), Undo::SongSound(gone));
+        }
+    }
+
+    pub(super) fn forget_song(&mut self, song: &Saved) {
+        self.forget_songs(std::slice::from_ref(&song.id));
+    }
+
+    pub(super) fn forget_all_songs(&mut self) {
+        let ids: Vec<_> = self.song_sound.store.songs.iter().map(|s| s.id.clone()).collect();
+        self.forget_songs(&ids);
+    }
+
+    pub(super) fn songs_put_back(&mut self, songs: Vec<(usize, Saved)>) {
+        self.song_sound.store.put_back(songs);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at_speed(speed: f32) -> Sound {
+        Sound { tempo: Tempo { speed, ..Tempo::default() }, ..Sound::default() }
+    }
+
+    fn saved(id: &str, sound: Sound) -> Saved {
+        Saved { id: id.to_owned(), title: format!("Song {id}"), artist: "Someone".to_owned(), eq: sound.eq, tempo: Some(sound.tempo) }
+    }
+
+    /// A player with songs, as `App` drives it: the sound in, and the song playing.
+    #[derive(Default)]
+    struct Player {
+        songs: SongSound,
+        live: Sound,
+        playing: Vec<&'static str>,
+    }
+
+    impl Player {
+        fn play(&mut self, ids: &[&'static str]) {
+            self.playing = ids.to_vec();
+            self.frame();
+        }
+
+        fn frame(&mut self) {
+            if let Some(s) = self.songs.sync(&self.playing, self.live) {
+                self.live = s;
+            }
+        }
+
+        fn remember(&mut self) {
+            self.songs.remember(saved(self.playing[0], self.live));
+            self.frame();
+        }
+
+        fn usual(&self) -> Sound {
+            self.songs.usual(self.live)
+        }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ytm-song-sound-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn each_song_plays_with_its_own_sound_and_the_rest_with_the_usual_one() {
+        let mut p = Player::default();
+        let bass = Eq { on: true, gains: [6.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
+        p.songs.store.add(saved("a", at_speed(1.25)));
+        p.songs.store.add(saved("b", Sound { eq: bass, ..Sound::default() }));
+        p.play(&["plain"]);
+        assert_eq!(p.live, Sound::default());
+        p.play(&["a"]);
+        assert_eq!(p.live, at_speed(1.25));
+        assert_eq!(p.usual(), Sound::default(), "the settings save the usual one meanwhile");
+        p.play(&["b"]);
+        assert_eq!(p.live, Sound { eq: bass, ..Sound::default() }, "none of the last song's is left");
+        p.play(&["plain"]);
+        assert_eq!(p.live, Sound::default());
+        assert!(!p.songs.is_own());
+    }
+
+    #[test]
+    fn a_remembered_song_comes_back_with_its_sound_at_launch() {
+        let mut p = Player::default();
+        p.songs.store.add(saved("a", at_speed(0.8)));
+        p.live = Sound { eq: Eq { on: true, ..Eq::default() }, ..Sound::default() };
+        let usual = p.live;
+        p.play(&["a"]);
+        assert_eq!((p.live, p.usual()), (at_speed(0.8), usual));
+        p.play(&[]);
+        assert_eq!(p.live, usual, "nothing playing: the usual one");
+    }
+
+    #[test]
+    fn changes_while_a_remembered_song_plays_are_its_own() {
+        let mut p = Player::default();
+        p.play(&["a"]);
+        p.remember();
+        p.live = at_speed(1.5);
+        // The song changes before another frame has seen it.
+        p.play(&["plain"]);
+        assert_eq!(p.live, Sound::default());
+        p.play(&["a"]);
+        assert_eq!(p.live, at_speed(1.5));
+    }
+
+    #[test]
+    fn changes_while_another_song_plays_are_the_usual_sound() {
+        let mut p = Player::default();
+        p.songs.store.add(saved("a", at_speed(1.25)));
+        p.play(&["plain"]);
+        p.live = at_speed(0.9);
+        p.play(&["a"]);
+        assert_eq!((p.live, p.usual()), (at_speed(1.25), at_speed(0.9)));
+        p.play(&["other"]);
+        assert_eq!(p.live, at_speed(0.9));
+    }
+
+    #[test]
+    fn what_a_song_was_set_to_before_it_was_remembered_stays_with_it() {
+        let mut p = Player { live: at_speed(1.1), ..Player::default() };
+        p.play(&["a"]);
+        p.live = at_speed(1.5);
+        p.frame();
+        p.remember();
+        assert_eq!((p.live, p.usual()), (at_speed(1.5), at_speed(1.1)));
+        p.play(&["plain"]);
+        assert_eq!(p.live, at_speed(1.1));
+    }
+
+    #[test]
+    fn forgetting_a_song_brings_the_usual_sound_back_and_undo_its_own() {
+        let mut p = Player::default();
+        p.play(&["a"]);
+        p.live = at_speed(1.5);
+        p.remember();
+        let gone = p.songs.store.remove("a").unwrap();
+        p.frame();
+        assert_eq!(p.live, Sound::default());
+        assert!(!p.songs.is_own());
+        p.songs.store.put_back(vec![gone]);
+        p.frame();
+        assert_eq!((p.live, p.usual()), (at_speed(1.5), Sound::default()));
+    }
+
+    #[test]
+    fn a_jam_plays_a_remembered_song_at_the_normal_speed_and_leaves_it_as_saved() {
+        let mut p = Player::default();
+        let own = Sound { eq: Eq { on: true, ..Eq::default() }, tempo: Tempo { transpose: 2, reverb: 40, ..at_speed(1.25).tempo } };
+        p.songs.store.add(saved("a", own));
+        p.play(&["a"]);
+        assert_eq!(p.live.tempo.heard(false), Tempo::default());
+        assert!(p.live.eq.on, "only this listener hears the equalizer");
+        p.frame();
+        assert_eq!(p.songs.store.songs[0].tempo, Some(own.tempo));
+        assert_eq!(p.live.tempo.heard(true), own.tempo, "and back after it");
+    }
+
+    #[test]
+    fn a_song_is_known_by_the_version_standing_in_for_it_too() {
+        let mut p = Player::default();
+        p.songs.store.add(saved("song", at_speed(1.25)));
+        p.play(&["video"]);
+        assert_eq!(p.live, Sound::default());
+        p.play(&["video", "song"]);
+        assert_eq!(p.live, at_speed(1.25));
+        // Its own goes first.
+        p.songs.store.add(saved("video", at_speed(0.75)));
+        p.frame();
+        assert_eq!((p.live, p.usual()), (at_speed(0.75), Sound::default()));
+    }
+
+    #[test]
+    fn a_song_saved_without_the_speed_plays_at_the_usual_one_until_its_changed() {
+        let mut p = Player { live: at_speed(1.2), ..Player::default() };
+        p.songs.store.add(Saved { tempo: None, ..saved("a", Sound { eq: Eq { on: true, ..Eq::default() }, ..Sound::default() }) });
+        p.play(&["a"]);
+        assert_eq!((p.live.tempo, p.live.eq.on), (at_speed(1.2).tempo, true));
+        p.frame();
+        assert_eq!(p.songs.store.songs[0].tempo, None);
+        p.live.tempo.speed = 1.4;
+        p.frame();
+        assert_eq!(p.songs.store.songs[0].tempo, Some(at_speed(1.4).tempo));
+        assert_eq!(p.usual().tempo, at_speed(1.2).tempo);
+    }
+
+    #[test]
+    fn only_songs_at_the_same_speed_and_pitch_follow_on_without_a_gap() {
+        let mut p = Player::default();
+        p.songs.store.add(saved("fast", at_speed(1.25)));
+        let reverb = Sound { tempo: Tempo { reverb: 40, ..Tempo::default() }, eq: Eq { on: true, ..Eq::default() } };
+        p.songs.store.add(saved("reverb", reverb));
+        p.play(&["plain"]);
+        assert!(p.songs.same_pace(&["other"], p.live));
+        assert!(p.songs.same_pace(&["reverb"], p.live));
+        assert!(!p.songs.same_pace(&["fast"], p.live));
+        assert!(!p.songs.same_pace(&["video", "fast"], p.live));
+        p.play(&["fast"]);
+        assert!(!p.songs.same_pace(&["other"], p.live), "back to the usual speed");
+        assert!(p.songs.same_pace(&["fast"], p.live), "on repeat");
+    }
+
+    #[test]
+    fn the_file_keeps_them_and_goes_with_the_last_one() {
+        let dir = temp_dir("file");
+        let mut store = Store::load(&dir);
+        assert!(store.songs.is_empty());
+        store.save();
+        assert!(!store.file.exists(), "nothing to keep, no file");
+        let hall = Sound { tempo: Tempo { reverb: 40, room: RoomSize::BigHall, transpose: -2, ..Tempo::default() }, ..at_speed(1.0) };
+        store.add(saved("a", hall));
+        store.add(Saved { tempo: None, ..saved("b", Sound::default()) });
+        store.save();
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["song_sounds.json"], "no spare left beside it");
+        let mut back = Store::load(&dir);
+        assert_eq!(back.songs, store.songs);
+        back.remove("a");
+        back.remove("b");
+        back.save();
+        assert!(!back.file.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_aside_and_a_broken_song_costs_only_itself() {
+        let dir = temp_dir("broken");
+        let file = dir.join("song_sounds.json");
+        std::fs::write(&file, b"[{\"id\":").unwrap();
+        assert!(Store::load(&dir).songs.is_empty());
+        assert!(!file.exists() && dir.join("song_sounds.json.bad").exists());
+        let mut wild = serde_json::to_value(saved("a", at_speed(9.0))).unwrap();
+        wild["eq"]["gains"][0] = 99.into();
+        wild["tempo"]["room"] = "cave".into();
+        std::fs::write(&file, serde_json::to_vec(&serde_json::json!([{ "id": "b" }, 7, wild])).unwrap()).unwrap();
+        let songs = Store::load(&dir).songs;
+        assert_eq!(songs.len(), 1);
+        assert_eq!((songs[0].tempo.unwrap().speed, songs[0].tempo.unwrap().room, songs[0].eq.gains[0]), (MAX_SPEED, RoomSize::Room, MAX_DB));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_save_that_fails_is_tried_again() {
+        let dir = temp_dir("fails");
+        // A folder where the file goes: the write can't replace it.
+        std::fs::create_dir_all(dir.join("song_sounds.json").join("in the way")).unwrap();
+        let mut store = Store { file: dir.join("song_sounds.json"), ..Store::default() };
+        store.add(saved("a", at_speed(1.25)));
+        store.save();
+        assert!(store.changed);
+        std::fs::remove_dir_all(dir.join("song_sounds.json")).unwrap();
+        store.save();
+        assert!(!store.changed);
+        assert_eq!(Store::load(&dir).songs, store.songs);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_songs_saved_longest_ago_go_first_and_undo_keeps_the_order() {
+        let mut store = Store::default();
+        for i in 0..KEPT + 2 {
+            store.add(saved(&i.to_string(), Sound::default()));
+        }
+        assert_eq!((store.songs.len(), store.songs[0].id.as_str()), (KEPT, "2"));
+        store.songs.truncate(3);
+        let before = store.songs.clone();
+        let mut gone: Vec<_> = ["4", "2"].iter().filter_map(|id| store.remove(id)).collect();
+        gone.reverse();
+        store.put_back(gone);
+        assert_eq!(store.songs, before);
+    }
+}

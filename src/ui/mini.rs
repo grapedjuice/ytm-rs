@@ -487,6 +487,11 @@ fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
     if mini { clamp_size(target).size() } else { target.size_at(zoom) }
 }
 
+/// Where `go` moves the window: the place's corner in points on its own monitor.
+fn place_pos(target: Place, zoom: f32) -> Pos2 {
+    pos2(target.x, target.y) / (target.scale * zoom)
+}
+
 /// How far up (points) a window at `outer` moves to stay above `area`'s bottom once it's
 /// `grow` taller: no further than the area's top.
 fn lift_for(outer: Rect, grow: f32, area: Rect) -> f32 {
@@ -1469,19 +1474,36 @@ impl Mini {
         }
     }
 
-    /// Move first, then the limits (changing them can resize the window at once, which
-    /// could carry it onto another monitor before the move), then the size.
+    /// Move and size the window for `target`. On Windows, move first, then the limits
+    /// (changing them can resize the window at once, which could carry it onto another
+    /// monitor before the move), then the size. On macOS size first: a full window's old
+    /// size at the target's corner can span two displays, and the system then keeps the
+    /// small one on the wrong display.
     fn go(&mut self, ctx: &egui::Context, target: Place, maximize: bool, mini: bool) -> Step {
-        let ppp = ctx.pixels_per_point();
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(target.x, target.y) / ppp));
-        self.limits(ctx, mini);
+        let zoom = ctx.zoom_factor();
+        let pos = place_pos(target, zoom);
+        let size = go_size(target, zoom, mini);
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
-        if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
-            // Points mean another size there: wait for the move to land.
-            return Step::Rescale(target);
+        #[cfg(target_os = "macos")]
+        {
+            self.limits(ctx, mini);
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
         }
-        let size = go_size(target, ctx.zoom_factor(), mini);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        #[cfg(not(target_os = "macos"))]
+        {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            self.limits(ctx, mini);
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        }
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
             return Step::Settle(None);
@@ -3463,6 +3485,18 @@ mod tests {
         // Songs already played don't count.
         assert_eq!(key(Some(2), &[1, 2, 3, 4, 5]), key(Some(2), &[2, 1, 3, 4, 5]));
         assert_ne!(key(None, &[]), key(None, &[1]));
+    }
+
+    /// A saved place carries the scale of the monitor it was on: moving it there uses
+    /// that scale, not the scale of the window it is leaving.
+    #[test]
+    fn a_place_moves_to_its_own_monitors_points() {
+        let on_2x = Place { x: 2000.0, y: 700.0, w: 292.0, h: 58.0, scale: 2.0, zoom: 1.0 };
+        assert_eq!(place_pos(on_2x, 1.0), pos2(1000.0, 350.0));
+        let on_1x = Place { x: 992.0, y: -244.0, w: 292.0, h: 58.0, scale: 1.0, zoom: 1.0 };
+        assert_eq!(place_pos(on_1x, 1.0), pos2(992.0, -244.0));
+        // At another zoom, the same point as before.
+        assert_eq!(place_pos(on_2x, 2.0), pos2(500.0, 175.0));
     }
 
     #[test]

@@ -273,15 +273,15 @@ fn state_badge(mut image: image::RgbaImage, playing: bool) -> image::RgbaImage {
         }
     }
     if playing {
-        let half_w = (side as f32 * 0.075).max(1.0);
+        let half_w = side as f32 * 0.06;
         let half_h = side as f32 * 0.22;
-        for bar_x in [cx - side as f32 * 0.085, cx + side as f32 * 0.085] {
-            let left = (bar_x - half_w).max(0.0) as u32;
-            let right = (bar_x + half_w).min(image.width() as f32 - 1.0) as u32;
-            let top = (cy - half_h).max(0.0) as u32;
-            let bottom = (cy + half_h).min(image.height() as f32 - 1.0) as u32;
-            for y in top..=bottom {
-                for x in left..=right {
+        let top = (cy - half_h).round().max(0.0) as u32;
+        let bottom = (cy + half_h).round().min(image.height() as f32) as u32;
+        for bar_x in [cx - side as f32 * 0.11, cx + side as f32 * 0.11] {
+            let left = (bar_x - half_w).round().max(0.0) as u32;
+            let right = (bar_x + half_w).round().min(image.width() as f32) as u32;
+            for y in top..bottom {
+                for x in left..right {
                     blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
                 }
             }
@@ -290,20 +290,27 @@ fn state_badge(mut image: image::RgbaImage, playing: bool) -> image::RgbaImage {
         let half_h = side as f32 * 0.22;
         let left = cx - side as f32 * 0.13;
         let right = cx + side as f32 * 0.18;
-        for y in 0..image.height() {
+        let top = (cy - half_h).round().max(0.0) as u32;
+        let bottom = (cy + half_h).round().min(image.height() as f32) as u32;
+        for y in top..bottom {
             let fy = y as f32 + 0.5 - cy;
-            if fy.abs() > half_h {
-                continue;
-            }
             let inset = fy.abs() / half_h * (right - left) * 0.5;
-            let from = (left + inset).max(0.0) as u32;
-            let to = (right - inset).min(image.width() as f32 - 1.0) as u32;
-            for x in from..=to {
+            let from = left.round().max(0.0) as u32;
+            let to = (right - inset * 2.0).round().min(image.width() as f32) as u32;
+            for x in from..to {
                 blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
             }
         }
     }
     image
+}
+
+fn tray_image(image: image::RgbaImage, now: &Now) -> image::RgbaImage {
+    if now.song.is_some() {
+        state_badge(image, now.playing)
+    } else {
+        image
+    }
 }
 
 fn push(cmd: Cmd, wake: &impl Fn()) {
@@ -360,7 +367,7 @@ mod desktop {
 
         pub fn set_now(&self, now: &Now) {
             let (w, h) = self.png.dimensions();
-            match tray_icon::Icon::from_rgba(state_badge(self.png.clone(), now.playing).into_raw(), w, h) {
+            match tray_icon::Icon::from_rgba(tray_image(self.png.clone(), now).into_raw(), w, h) {
                 Ok(icon) => {
                     if let Err(e) = self.icon.set_icon(Some(icon)) {
                         log::warn!("tray: couldn't update play/pause badge: {e}");
@@ -419,9 +426,8 @@ mod desktop {
             &MenuItem::with_id("quit", crate::tr!("window-quit"), true, None),
         ])?;
         let (w, h) = png.dimensions();
-        let initial = state_badge(png.clone(), false);
         let icon = TrayIconBuilder::new()
-            .with_icon(tray_icon::Icon::from_rgba(initial.into_raw(), w, h)?)
+            .with_icon(tray_icon::Icon::from_rgba(png.clone().into_raw(), w, h)?)
             .with_tooltip("Aeri")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
@@ -447,10 +453,9 @@ struct LinuxTray {
 impl LinuxTray {
     fn new(png: image::RgbaImage, online: std::sync::Arc<AtomicBool>, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let (width, height) = png.dimensions();
-        let initial = state_badge(png.clone(), false);
         // ksni expects ARGB32 in network byte order.
         let mut argb = Vec::with_capacity((width * height * 4) as usize);
-        for p in initial.pixels() {
+        for p in png.pixels() {
             let [r, g, b, a] = p.0;
             argb.extend_from_slice(&[a, r, g, b]);
         }
@@ -470,7 +475,7 @@ impl LinuxTray {
 
     fn set_now(&mut self, now: Now) {
         self.now = now.clone();
-        let image = state_badge(self.png.clone(), now.playing);
+        let image = tray_image(self.png.clone(), &now);
         self.icon.data.clear();
         for p in image.pixels() {
             let [r, g, b, a] = p.0;
@@ -643,11 +648,29 @@ mod tests {
     }
 
     #[test]
-    fn state_badge_changes_with_playback_state() {
+    fn state_badge_has_separate_pause_bars_and_a_pointed_play_triangle() {
         let base = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 80, 255]));
-        let paused = state_badge(base.clone(), false);
-        let playing = state_badge(base, true);
-        assert_ne!(paused, playing);
-        assert_eq!(paused.dimensions(), playing.dimensions());
+        let paused = state_badge(base.clone(), true);
+        let play = state_badge(base, false);
+        let white = |image: &image::RgbaImage, x, y| image.get_pixel(x, y).0 == [255, 255, 255, 255];
+
+        // The gap between the bars remains the dark badge at the glyph's centre.
+        assert!(!white(&paused, 24, 24));
+        assert!(white(&paused, 20, 24));
+        assert!(white(&paused, 27, 24));
+
+        // The play glyph keeps a straight left edge and narrows only on the right.
+        assert!(white(&play, 20, 18));
+        assert!(white(&play, 20, 24));
+        assert!(!white(&play, 19, 24));
+        assert!(!white(&play, 26, 17));
+        assert_eq!(paused.dimensions(), play.dimensions());
+    }
+
+    #[test]
+    fn tray_badge_is_hidden_without_a_loaded_song() {
+        let base = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 80, 255]));
+        assert_eq!(tray_image(base.clone(), &Now::default()), base);
+        assert_ne!(tray_image(base, &Now { song: Some("Song".to_owned()), playing: false }), image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 80, 255])));
     }
 }

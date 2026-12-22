@@ -76,6 +76,7 @@ mod translate;
 mod tray;
 mod trim;
 mod turnstile;
+mod tv;
 mod ui;
 mod update;
 mod video;

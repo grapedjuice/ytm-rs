@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection, TrackListEntry, TrackListId};
 
 use crate::ui::Repeat;
+use crate::ui::{Entry, EntryId};
 
 /// How far a seek from the OS without an amount of its own goes (fast forward and rewind).
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -112,6 +113,10 @@ pub struct Media {
     /// Shuffle and repeat as the OS was last told them (MPRIS and Windows' media controls show them).
     shuffle: Option<bool>,
     repeat: Option<LoopStatus>,
+    /// The queue rows last published as the OS's track list, while MPRIS is attached.
+    track_list: Option<Vec<PublishedEntry>>,
+    /// The current row last told to the OS's track list.
+    track_list_current: Option<EntryId>,
     #[cfg(windows)]
     thumbbar: Option<Box<std::cell::RefCell<Option<thumbbar::ThumbBar>>>>,
 }
@@ -142,6 +147,8 @@ impl Media {
             track: None,
             shuffle: None,
             repeat: None,
+            track_list: None,
+            track_list_current: None,
             #[cfg(windows)]
             thumbbar,
         }
@@ -168,6 +175,8 @@ impl Media {
         self.reported = None;
         self.shuffle = None;
         self.repeat = None;
+        self.track_list = None;
+        self.track_list_current = None;
         self.show();
     }
 
@@ -193,9 +202,10 @@ impl Media {
         self.direct.set_open(open);
     }
 
-    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
+    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>, id: Option<EntryId>) {
         let len = secs.filter(|&s| s > 0).map(|s| Duration::from_secs(s as u64));
         self.track = Some(Track {
+            track_id: id.map(|id| TrackListId(id.get())),
             title: title.into(),
             artist: artist.into(),
             album: album.map(Into::into),
@@ -234,7 +244,7 @@ impl Media {
             && let Some(controls) = &mut self.controls
         {
             let _ = controls.set_metadata(MediaMetadata {
-                track_id: None,
+                track_id: t.track_id,
                 title: Some(&t.title),
                 artist: Some(&t.artist),
                 album: t.album.as_deref(),
@@ -348,6 +358,67 @@ impl Media {
         self.resend = true;
     }
 
+    /// The play queue, where MPRIS shows it as the track list. The queue is compared
+    /// with what was last sent, so a frame without a change sends nothing.
+    pub fn sync_queue(&mut self, entries: &[Entry], current: Option<EntryId>) {
+        if !MPRIS {
+            return;
+        }
+        if self.controls.is_none() {
+            self.track_list = None;
+            self.track_list_current = None;
+            return;
+        }
+        let list_changed = !self.track_list.as_ref().is_some_and(|published| {
+            published.len() == entries.len()
+                && published.iter().zip(entries).all(|(published, entry)| published.id == entry.id && published.track == entry.track)
+        });
+        let current_changed = self.track_list_current != current;
+        if !list_changed && !current_changed {
+            return;
+        }
+
+        if list_changed {
+            self.publish_track_list(entries, current);
+        } else {
+            let current = current.map(|id| TrackListId(id.get()));
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_track_list_current(current);
+            }
+        }
+        self.track_list_current = current;
+    }
+
+    fn publish_track_list(&mut self, entries: &[Entry], current: Option<EntryId>) {
+        let artists: Vec<String> = entries.iter().map(|entry| entry.track.artist_line()).collect();
+        let covers: Vec<Option<String>> = entries.iter().map(|entry| crate::backend::art_url(&entry.track)).collect();
+        let listed: Vec<TrackListEntry> = entries
+            .iter()
+            .zip(artists.iter().zip(covers.iter()))
+            .map(|(entry, (artist, cover))| {
+                TrackListEntry::new(
+                    TrackListId(entry.id.get()),
+                    MediaMetadata {
+                        track_id: None,
+                        title: Some(entry.track.title.as_str()),
+                        artist: Some(artist.as_str()),
+                        album: entry.track.album.as_ref().map(|album| album.name.as_str()),
+                        cover_url: cover.as_deref(),
+                        duration: entry.track.duration.map(|secs| Duration::from_secs(secs as u64)),
+                    },
+                )
+            })
+            .collect();
+
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        if let Some(controls) = &mut self.controls {
+            let _ = controls.set_track_list(&listed, current.map(|id| TrackListId(id.get())));
+        }
+
+        self.track_list = Some(entries.iter().map(|entry| PublishedEntry { id: entry.id, track: entry.track.clone() }).collect());
+    }
+
     /// The OS asked for shuffle: it goes out again on the next sync, changed or not, so a
     /// widget that showed it before the app said no (a jam guest) goes back to what the
     /// app has.
@@ -381,6 +452,7 @@ pub fn repeat_from_os(status: LoopStatus) -> Repeat {
 
 /// The song as the OS was told it.
 struct Track {
+    track_id: Option<TrackListId>,
     title: String,
     artist: String,
     album: Option<String>,
@@ -400,6 +472,12 @@ fn next_length(listed: bool, shown: Option<Duration>, len: Option<Duration>, liv
     }
     let len = len.filter(|l| !l.is_zero());
     (!listed && len.is_some_and(|l| shown.is_none_or(|s| s.as_secs() != l.as_secs()))).then_some(len)
+}
+
+/// One published queue row, as its later snapshot is compared.
+struct PublishedEntry {
+    id: EntryId,
+    track: crate::model::Track,
 }
 
 /// What the OS was told: playing or paused, at `pos` (`None` for a live stream), at `at`.

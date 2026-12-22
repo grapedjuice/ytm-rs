@@ -39,6 +39,7 @@ enum InternalEvent {
     ChangeShuffle(bool),
     ChangeLoopStatus(LoopStatus),
     ChangeTrackList(Vec<OwnedTrack>, Option<TrackListId>),
+    ChangeCurrentTrack(Option<TrackListId>),
     Seeked(Duration),
     Kill,
 }
@@ -135,9 +136,14 @@ impl ServiceState {
         let list_changed = old_ids != new_ids;
 
         self.tracks = tracks;
-        self.current_track = current;
+        self.set_current_track(current);
 
         TrackListDiff { list_changed, metadata_changed }
+    }
+
+    /// The current track-list entry, without changing the list.
+    pub fn set_current_track(&mut self, current: Option<TrackListId>) {
+        self.current_track = current;
     }
 
     /// Every track-list identity, in the list's order.
@@ -330,6 +336,11 @@ impl MediaControls {
         self.send_internal_event(InternalEvent::ChangeTrackList(tracks, current))
     }
 
+    /// Set which track-list entry is current, without replacing the list.
+    pub fn set_track_list_current(&mut self, current: Option<TrackListId>) -> Result<(), Error> {
+        self.send_internal_event(InternalEvent::ChangeCurrentTrack(current))
+    }
+
     /// Set the volume level (0.0-1.0) (Only available on MPRIS)
     pub fn set_volume(&mut self, volume: f64) -> Result<(), Error> {
         self.send_internal_event(InternalEvent::ChangeVolume(volume))
@@ -464,6 +475,7 @@ where
                         });
                     }
                 }
+                InternalEvent::ChangeCurrentTrack(current) => state.set_current_track(current),
                 InternalEvent::Seeked(position) => seeked = Some(position),
             }
         }

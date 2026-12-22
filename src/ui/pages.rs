@@ -904,13 +904,13 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     let mut picked = None;
     if let Some((shown, _)) = e.countries.iter().find(|c| c.1) {
         ui.add_space(10.0);
-        let btn = dropdown_button(ui, &charts_country_name(shown), 210.0, tr!("nav-charts-country"));
+        let btn = dropdown_button(ui, &charts_country_name(shown), 210.0, tr!("nav-charts-country")).on_hover_text(tr!("nav-charts-country"));
         widgets::menu_popup(&btn).show(|ui| {
             widgets::menu_body(ui, 260.0);
             dropdown_list(ui, 320.0, |ui| {
                 for (code, on) in &e.countries {
                     if option_row(ui, &charts_country_name(code), *on).clicked() {
-                        picked = Some(code.clone());
+                        picked = (!on).then(|| code.clone());
                         ui.close();
                     }
                 }
@@ -935,6 +935,8 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     }
     if picked.is_some() {
         app.charts_country = picked;
+        // Another country's: gone while the picked one's load, or if they can't.
+        app.explore = None;
         app.page_loaded();
     }
 }

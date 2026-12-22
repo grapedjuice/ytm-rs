@@ -272,32 +272,32 @@ fn state_badge(mut image: image::RgbaImage, playing: bool) -> image::RgbaImage {
             }
         }
     }
+    // Kept well inside the disc, so a dark ring shows around the glyph.
+    let half_h = side as f32 * 0.14;
+    let top = (cy - half_h).round().max(0.0) as u32;
+    let bottom = (cy + half_h).round().min(image.height() as f32) as u32;
     if playing {
-        let half_w = side as f32 * 0.06;
-        let half_h = side as f32 * 0.22;
-        let top = (cy - half_h).round().max(0.0) as u32;
-        let bottom = (cy + half_h).round().min(image.height() as f32) as u32;
-        for bar_x in [cx - side as f32 * 0.11, cx + side as f32 * 0.11] {
-            let left = (bar_x - half_w).round().max(0.0) as u32;
-            let right = (bar_x + half_w).round().min(image.width() as f32) as u32;
+        // Whole pixels, so both bars come out the same width at every size.
+        let bar = (side as f32 * 0.09).round().max(1.0) as u32;
+        let gap = (side as f32 * 0.105).round().max(1.0) as u32;
+        let left = (cx - (2 * bar + gap) as f32 / 2.0).round().max(0.0) as u32;
+        for bar_left in [left, left + bar + gap] {
             for y in top..bottom {
-                for x in left..right {
+                for x in bar_left..(bar_left + bar).min(image.width()) {
                     blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
                 }
             }
         }
     } else {
-        let half_h = side as f32 * 0.22;
-        let left = cx - side as f32 * 0.13;
-        let right = cx + side as f32 * 0.18;
-        let top = (cy - half_h).round().max(0.0) as u32;
-        let bottom = (cy + half_h).round().min(image.height() as f32) as u32;
+        // Sits a little right of centre, where a play triangle looks centred.
+        let left = (cx - side as f32 * 0.09).round().max(0.0) as u32;
+        let length = side as f32 * 0.27;
+        let mid = (top + bottom) as f32 / 2.0;
+        let half = (bottom - top) as f32 / 2.0;
         for y in top..bottom {
-            let fy = y as f32 + 0.5 - cy;
-            let inset = fy.abs() / half_h * (right - left) * 0.5;
-            let from = left.round().max(0.0) as u32;
-            let to = (right - inset * 2.0).round().min(image.width() as f32) as u32;
-            for x in from..to {
+            let fy = (y as f32 + 0.5 - mid).abs();
+            let to = left + (length * (1.0 - fy / half)).round() as u32;
+            for x in left..to.min(image.width()) {
                 blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
             }
         }
@@ -656,15 +656,31 @@ mod tests {
 
         // The gap between the bars remains the dark badge at the glyph's centre.
         assert!(!white(&paused, 24, 24));
-        assert!(white(&paused, 20, 24));
+        assert!(white(&paused, 21, 24));
         assert!(white(&paused, 27, 24));
 
         // The play glyph keeps a straight left edge and narrows only on the right.
-        assert!(white(&play, 20, 18));
-        assert!(white(&play, 20, 24));
-        assert!(!white(&play, 19, 24));
-        assert!(!white(&play, 26, 17));
+        assert!(white(&play, 21, 20));
+        assert!(white(&play, 21, 24));
+        assert!(!white(&play, 20, 24));
+        assert!(!white(&play, 26, 22));
         assert_eq!(paused.dimensions(), play.dimensions());
+
+        // Both glyphs stay inside the dark disc at the tray's sizes.
+        for side in [16, 24, 32] {
+            let base = image::RgbaImage::from_pixel(side, side, image::Rgba([0, 120, 80, 255]));
+            let (centre, radius) = (side as f32 * 0.76, side as f32 * 0.235);
+            for playing in [true, false] {
+                let badge = state_badge(base.clone(), playing);
+                let mut drawn = 0;
+                for (x, y, _) in badge.enumerate_pixels().filter(|(x, y, _)| white(&badge, *x, *y)) {
+                    let (dx, dy) = (x as f32 + 0.5 - centre, y as f32 + 0.5 - centre);
+                    assert!(dx * dx + dy * dy <= radius * radius, "{side} px, playing {playing}: ({x}, {y}) is outside the disc");
+                    drawn += 1;
+                }
+                assert!(drawn > 0);
+            }
+        }
     }
 
     #[test]

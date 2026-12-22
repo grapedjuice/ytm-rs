@@ -2836,6 +2836,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Playback => {
             settings_playback(app, ui);
             settings_tempo(app, ui);
+            settings_remembered(app, ui);
             settings_sources(app, ui);
         }
         SettingsTab::Sound => settings_sound(app, ui),
@@ -5583,7 +5584,7 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
 
 /// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it
 /// turns `on` over. One control; the switch is only drawn, as in the lyrics menu's.
-fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
+pub(super) fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
     // The label and hint wrap: in some languages they don't fit on one line beside the switch.
     let w = ui.available_width();
     let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 89.0);
@@ -5605,7 +5606,7 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
+    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, if t < 0.5 { Color32::WHITE } else { knob_on(accent) });
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
     let label_h = label_g.size().y;
@@ -5614,6 +5615,12 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
         ui.painter().galley(pos2(x, rect.top() + 9.0 + label_h), g, theme::text_faint());
     }
     resp
+}
+
+/// A switched-on switch's knob: on a pale accent a white one would vanish into its track.
+fn knob_on(accent: Color32) -> Color32 {
+    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
+    if pale { Color32::from_gray(24) } else { Color32::WHITE }
 }
 
 /// An equalizer preset's name (`eq::PRESETS`'), in the app's language.
@@ -5646,6 +5653,9 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
                 app.set_eq();
             }
         });
+        // Whether the equalizer is on or off: off can be what the song is to have.
+        divider(ui);
+        remember_song_row(app, ui);
         ui.add_enabled_ui(app.eq_on, |ui| {
             divider(ui);
             setting_row(ui, tr!("settings-preset"), None, |ui| {
@@ -5725,8 +5735,82 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
+            divider(ui);
+            remember_song_row(app, ui);
         });
     });
+}
+
+/// "Remember for this song", in the equalizer's and the speed's settings: one switch, as
+/// both are remembered together.
+fn remember_song_row(app: &mut App, ui: &mut Ui) {
+    let own = app.song_sound.is_own();
+    // Which song that is: Settings can cover the player.
+    let title = app.current().map(|t| t.title.clone());
+    ui.add_enabled_ui(title.is_some(), |ui| {
+        setting_row(ui, tr!("player-remember-song"), title.as_deref(), |ui| {
+            let mut on = own;
+            if toggle(ui, &mut on, tr!("player-remember-song")).changed() {
+                app.set_song_remembered(on);
+            }
+        });
+    });
+}
+
+/// Settings › Playback › Remembered songs: those with a sound of their own, and what it
+/// is, each with a button that forgets it. Only once there are any.
+fn settings_remembered(app: &mut App, ui: &mut Ui) {
+    // Before "Show all".
+    const SHOWN: usize = 8;
+    let count = app.song_sound.songs().len();
+    if count == 0 {
+        return;
+    }
+    let all_id = egui::Id::unique("remembered-songs-all");
+    // A search looks through all of them.
+    let all = filtering() || ui.data(|d| d.get_temp(all_id).unwrap_or(false));
+    settings_section(ui, tr!("settings-remembered-songs"), None, None, |ui| {
+        let mut forget = None;
+        for (i, song) in app.song_sound.songs().take(if all { count } else { SHOWN }).enumerate() {
+            if i > 0 {
+                divider(ui);
+            }
+            let desc = std::iter::once(song.artist.clone()).filter(|a| !a.is_empty()).chain(remembered_parts(song)).collect::<Vec<_>>().join(" · ");
+            setting_row(ui, &song.title, Some(&desc), |ui| {
+                if widgets::pill(ui, tr!("settings-remembered-forget"), None, false).clicked() {
+                    forget = Some(song.clone());
+                }
+            });
+        }
+        if let Some(song) = forget {
+            app.forget_song(&song);
+        }
+        if count > 1 {
+            divider(ui);
+            setting_row(ui, &tr!("settings-remembered-count", count = count), None, |ui| {
+                if widgets::pill(ui, tr!("settings-remembered-forget-all"), None, false).clicked() {
+                    app.forget_all_songs();
+                }
+                if !all && count > SHOWN && widgets::pill(ui, tr!("nav-show-all"), None, false).clicked() {
+                    ui.data_mut(|d| d.insert_temp(all_id, true));
+                }
+            });
+        }
+    });
+}
+
+/// What a remembered song is set to: "1.25×", "Reverb 40%", "Equalizer: Rock".
+fn remembered_parts(song: &super::song_sound::Saved) -> Vec<String> {
+    use crate::audio::eq;
+    let tempo = song.tempo.unwrap_or_default();
+    let mut parts: Vec<_> = super::shell::tempo_parts(tempo.speed, tempo.transpose, tempo.reverb).collect();
+    let preset = if song.eq.on {
+        eq::preset_name(&song.eq.gains).map_or(tr!("settings-custom"), eq_preset_label)
+    } else {
+        tr!("ui-off")
+    };
+    parts.push(tr!("settings-remembered-eq", preset = preset));
+    parts
 }
 
 pub(super) fn tempo_in_jam() -> &'static str {
@@ -6122,9 +6206,7 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let knob_r = tl.knob.unwrap_or(20.0) / 2.0;
     let knob = pos2(egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t), rect.center().y);
     ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
-    // On a pale accent a white knob would vanish into its track.
-    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620 && !tl.on_outline;
-    let on_knob = if pale { Color32::from_gray(24) } else { Color32::WHITE };
+    let on_knob = if tl.on_outline { Color32::WHITE } else { knob_on(accent) };
     ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { Color32::WHITE } else { on_knob }, fade));
     resp
 }

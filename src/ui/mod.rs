@@ -250,13 +250,6 @@ pub(super) fn queue_float_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("queue-float"))
 }
 
-/// The floating Up next drawer's rect on a narrow window: full height beside a full-height
-/// sidebar and floating player bar, otherwise it stops above the bar.
-fn floating_queue_rect(screen: egui::Rect, width: f32, beside_bar: bool, bar_height: f32) -> egui::Rect {
-    let bottom = if beside_bar { screen.bottom() } else { screen.bottom() - bar_height };
-    egui::Rect::from_min_max(egui::pos2(screen.right() - width, screen.top()), egui::pos2(screen.right(), bottom))
-}
-
 /// User intents collected while drawing; applied after the frame's UI pass.
 pub enum Action {
     Play(Vec<Track>, usize),
@@ -2963,6 +2956,8 @@ impl eframe::App for App {
             titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
+        // What of the queue drawer is below the Settings sheet's region.
+        let mut queue_foot = None;
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
@@ -3075,7 +3070,7 @@ impl eframe::App for App {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let r = floating_queue_rect(screen, w * q, beside_bar, self.bar_height());
+                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
                 self.queue_float = Some(r);
                 egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
@@ -3098,6 +3093,9 @@ impl eframe::App for App {
                 // Once it's all the way out: the left edge drags.
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
+                }
+                if beside_bar {
+                    queue_foot = Some(panel.response.rect.with_min_y(screen.bottom() - self.bar_height()));
                 }
             }
             // After Up next, so a full-height drawer reaches the window's bottom beside the
@@ -3184,6 +3182,14 @@ impl eframe::App for App {
         // A click on the sidebar closes it all the way down, beside the bar too.
         if let Some(r) = side_foot.filter(|_| self.settings_open) {
             let area = egui::Area::new(egui::Id::unique("settings-side-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
+            ctx.move_to_top(area.layer());
+            if area.show(&ctx, |ui| ui.allocate_rect(r, egui::Sense::click()).clicked()).inner {
+                self.settings_open = false;
+            }
+        }
+        // And a click on the drawer beside the bar closes Settings too.
+        if let Some(r) = queue_foot.filter(|_| self.settings_open) {
+            let area = egui::Area::new(egui::Id::unique("settings-queue-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
             ctx.move_to_top(area.layer());
             if area.show(&ctx, |ui| ui.allocate_rect(r, egui::Sense::click()).clicked()).inner {
                 self.settings_open = false;
@@ -4422,25 +4428,6 @@ mod focus_mini_tests {
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
-}
-
-#[cfg(test)]
-mod floating_queue_tests {
-    use super::floating_queue_rect;
-
-    /// Up next reaches the window's bottom beside a full-height sidebar and floating bar,
-    /// and stops above the bar otherwise (#1217).
-    #[test]
-    fn a_full_height_queue_reaches_the_windows_bottom() {
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
-        let full = floating_queue_rect(screen, 300.0, true, 72.0);
-        assert_eq!(full, egui::Rect::from_min_max(egui::pos2(600.0, 0.0), egui::pos2(900.0, 600.0)));
-        let above_bar = floating_queue_rect(screen, 300.0, false, 72.0);
-        assert_eq!(above_bar, egui::Rect::from_min_max(egui::pos2(600.0, 0.0), egui::pos2(900.0, 528.0)));
-        // As the drawer slides out, its right edge stays at the window's.
-        let partway = floating_queue_rect(screen, 150.0, true, 72.0);
-        assert_eq!((partway.left(), partway.right()), (750.0, 900.0));
-    }
 }
 
 #[cfg(test)]

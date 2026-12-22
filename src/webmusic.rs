@@ -440,6 +440,7 @@ impl Session {
             return Err(crate::innertube::Refused {
                 status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
                 reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
+                over: crate::proxy::Over::Unknown,
             }
             .into());
         }

@@ -18,6 +18,7 @@ use crate::link::Link;
 use crate::lookups::{Lookups, Slot, Waiting};
 use crate::lyrics::{self, LyricsSet};
 use crate::model::{self, Card, Target, Thumb, Track, sized};
+use crate::proxy::{ConnectionRefused, Over};
 use crate::stream::{self, Shared};
 use crate::innertube::Want;
 use crate::jsc::Script;
@@ -3631,11 +3632,14 @@ impl Backend {
     /// Should `source`'s stream be refused for good (HTTP 403s past its URL refreshes), the
     /// song is opened from the next source in line for a while, not this one again. So it is
     /// however the TV player's stream fails: yt-dlp may well have better luck.
+    /// Refused after the app changed its way out (`proxy::exit`), the TV player doesn't rest
+    /// for it: the URL was the other address's.
     fn note_refusal(&self, shared: &Shared, source: Source, video_id: &str) {
         let (refusals, hls, id, runs, tv) = (self.refusals.clone(), self.visionos_hls.clone(), video_id.to_owned(), self.ytdlp_runs.clone(), self.tv.clone());
         if source == Source::Tv {
             shared.gives_way();
         }
+        let exit = crate::proxy::exit();
         shared.on_refused(move |for_good| {
             log::warn!("{id}: {source:?} {} its stream; trying the next source from now on", if for_good { "refused" } else { "broke off" });
             // Nor is a yt-dlp answer for it reused.
@@ -3645,7 +3649,7 @@ impl Backend {
                 log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
             }
             let now = std::time::Instant::now();
-            if source == Source::Tv && for_good {
+            if source == Source::Tv && for_good && crate::proxy::exit() == exit {
                 tv.lock().unwrap().refused(true, now);
             }
             refusals.add(&id, source, now);
@@ -4032,8 +4036,8 @@ impl Backend {
             self.warm_signed_in();
         }
         let visionos_out = || visionos_file_out(best, self.visionos_hls.load(Ordering::Relaxed), || self.refused(video_id, Source::VisionOs));
-        // The signed-in web player refused already: it isn't asked again below.
-        let mut web_refused = false;
+        // The signed-in web player's refusal, if it gave one: it isn't asked again below.
+        let mut web_refused = None;
         if hq
             && solver_ready
             && let Some(session) = self.api.account()
@@ -4051,8 +4055,8 @@ impl Backend {
                 Ok(s) => return Ok((Source::WebMusic, s)),
                 // Not fatal: the usual 128 kbps stream still plays.
                 Err(e) => {
-                    web_refused = e.downcast_ref::<innertube::Refused>().is_some();
                     log::warn!("high quality stream failed for {video_id} ({e:#}); using standard quality");
+                    web_refused = e.is::<innertube::Refused>().then_some(e);
                 }
             }
         }
@@ -4083,28 +4087,35 @@ impl Backend {
             // Age-restricted or Premium-only: only signed-in web players get it.
             Err(e) if needs_account(&e) => {
                 log::info!("{video_id} needs a signed-in player ({e:#})");
-                let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                self.signed_in(&session, video_id, want, bot_check(&e), cancel).await
+                let blocked = bot_check(&e);
+                let Some(session) = self.api.account() else {
+                    return Err(if blocked { why_not(e, None) } else { anyhow::anyhow!("sign in to play this song") });
+                };
+                self.signed_in(&session, video_id, want, blocked, cancel).await.map_err(|web| if blocked { why_not(e, Some(web)) } else { web })
             }
             // visionOS answers the same for a video that's gone, one blocked where the
             // user is (#373), a Made for Kids song (#497), and an episode of a podcast added
             // by RSS. The signed-in web player gets one try: it may play the first two, and
             // has the episode's feed. Then iOS Producer, which plays Made for Kids songs: last,
             // so the others don't wait for it.
-            Err(e) if not_available(&e) => {
-                if let Some(session) = self.api.account().filter(|_| !web_refused) {
-                    match self.signed_in_retry(&session, video_id, want, cancel).await {
-                        Ok(found) => {
-                            log::info!("{video_id}: visionOS said {e}; {:?} plays it", found.0);
-                            return Ok(found);
-                        }
-                        Err(web) if web.is::<ytdlp::Cancelled>() => return Err(web),
-                        Err(web) if web.downcast_ref::<innertube::Refused>().is_some() => {
-                            log::info!("{video_id}: the signed-in web player says {web} too");
-                        }
-                        Err(web) => log::warn!("{video_id}: signed-in retry failed: {web:#}"),
+            // Where the player turned the connection down (HTTP 403), the signed-in one gets
+            // its try too, and that's all.
+            Err(e) if not_available(&e) || connection_refused(&e) => {
+                let (gone, said) = (not_available(&e), e.to_string());
+                let signed_in = self.api.account().map(|session| async move {
+                    match web_refused {
+                        Some(web) => Err(web),
+                        None => self.signed_in_retry(&session, video_id, want, cancel).await,
                     }
-                }
+                });
+                let e = match signed_in_instead(e, signed_in, video_id, cancel).await {
+                    Ok(found) => {
+                        log::info!("{video_id}: visionOS said {said}; {:?} plays it", found.0);
+                        return Ok(found);
+                    }
+                    Err(e) if !gone || e.is::<ytdlp::Cancelled>() => return Err(e),
+                    Err(e) => e,
+                };
                 if self.refused(video_id, Source::IosProducer) {
                     return Err(anyhow::anyhow!("{}", crate::tr!("backend-stream-refused")));
                 }
@@ -4127,7 +4138,8 @@ impl Backend {
     /// where the audio would go past visionOS too (so only signed in).
     async fn video_stream(&self, video_id: &str, max_height: u32, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<innertube::VideoStream> {
         let vd = self.api.visitor_data(false).await?;
-        let e = match innertube::video_stream(&self.http(), video_id, &vd, max_height.into()).await {
+        let vd = vd.as_str();
+        let e = match ask_visionos(crate::proxy::ways(), false, |http, _| async move { innertube::video_stream(&http, video_id, vd, max_height.into()).await }).await {
             Err(e) if self.api.account().is_some() && video_elsewhere(&e) => e,
             found => return found,
         };
@@ -4178,9 +4190,9 @@ impl Backend {
         listed_or_run(listed().map(pick).transpose()?, run, open, cancel).await
     }
 
-    /// Who and where a URL is made for: the account and channel, and the proxy's exit.
+    /// Who and where a URL is made for: the account and channel, and the way out in use.
     fn asking_as(&self) -> (u64, u32) {
-        (self.api.epoch(), crate::proxy::circuit())
+        (self.api.epoch(), crate::proxy::exit())
     }
 
     /// For a song visionOS says isn't available, ask the signed-in web player: an RSS
@@ -4204,7 +4216,7 @@ impl Backend {
             }
         }
         // iOS Producer, after this, may still have it.
-        anyhow::bail!("{:?} refused this song lately", Source::YtDlp)
+        anyhow::bail!("{}", crate::tr!("backend-stream-refused"))
     }
 
     /// A song visionOS can't play, from the signed-in players in turn (`signed_in_order`).
@@ -4364,11 +4376,12 @@ impl Backend {
             self.warm_signed_in();
         }
         let (player, _) = prepared.ok_or_else(|| anyhow::anyhow!("its player script isn't prepared yet"))?;
-        let asked = std::time::Instant::now();
+        let (asked, exit) = (std::time::Instant::now(), crate::proxy::exit());
         let found = self.tv_stream(&player, video_id, want, cancel).await;
         match &found {
             Ok(_) => self.tv.lock().unwrap().worked(asked),
-            Err(e) if e.is::<ytdlp::Cancelled>() => {}
+            // Nor held against it once the way out changed: its URL was the other address's.
+            Err(e) if e.is::<ytdlp::Cancelled>() || crate::proxy::exit() != exit => {}
             Err(e) => {
                 let now = std::time::Instant::now();
                 self.refusals.add(video_id, Source::Tv, now);
@@ -4378,7 +4391,7 @@ impl Backend {
                     // Found out behind the song, which goes on to yt-dlp meanwhile.
                     let (tv, http) = (self.tv.clone(), self.http());
                     self.rt.spawn(async move {
-                        if tv::online(&http).await {
+                        if tv::online(&http).await && crate::proxy::exit() == exit {
                             tv.lock().unwrap().refused(false, now);
                         }
                     });
@@ -4498,30 +4511,19 @@ impl Backend {
     }
 
     async fn visionos_hls(&self, video_id: &str) -> anyhow::Result<innertube::HlsStream> {
-        let vd = self.api.visitor_data(false).await?;
-        match innertube::hls_audio(&self.http(), video_id, &vd).await {
-            Ok(s) => Ok(s),
-            Err(e) if needs_account(&e) => Err(e),
-            Err(e) => {
-                log::info!("visionOS player (HLS): {e:#}; retrying with new visitor data");
-                let vd = self.api.visitor_data(true).await?;
-                innertube::hls_audio(&self.http(), video_id, &vd).await
-            }
-        }
+        ask_visionos(crate::proxy::ways(), true, |http, fresh| async move {
+            let vd = self.api.visitor_data(fresh).await?;
+            innertube::hls_audio(&http, video_id, &vd).await
+        })
+        .await
     }
 
     async fn visionos_stream(&self, video_id: &str, want: Want) -> anyhow::Result<innertube::Stream> {
-        let vd = self.api.visitor_data(false).await?;
-        match innertube::audio_stream(&self.http(), video_id, &vd, want).await {
-            Ok(s) => Ok(s),
-            Err(e) if needs_account(&e) => Err(e),
-            Err(e) => {
-                // A stale/flagged visitor ID is the usual cause; retry once with a fresh one.
-                log::info!("visionOS player: {e:#}; retrying with new visitor data");
-                let vd = self.api.visitor_data(true).await?;
-                innertube::audio_stream(&self.http(), video_id, &vd, want).await
-            }
-        }
+        ask_visionos(crate::proxy::ways(), true, |http, fresh| async move {
+            let vd = self.api.visitor_data(fresh).await?;
+            innertube::audio_stream(&http, video_id, &vd, want).await
+        })
+        .await
     }
 
     /// Webview profile used by the sign-in window.
@@ -5554,6 +5556,111 @@ fn signed_in_retry_sources(premium: Option<bool>, refused: impl Fn(Source) -> bo
     [for_account(premium), Some(Source::YtDlp)].into_iter().flatten().filter(|&s| !refused(s)).take(most).collect()
 }
 
+/// What the visionOS player gives `ask`, which gets the client to use and whether to take a
+/// new visitor ID. `again`: should it fail, ask once more with a new one. Where YouTube turns
+/// this connection down over IPv4, it's asked over IPv6 first; where it only didn't answer in
+/// time, not before the second time, as that's as likely a slow line. And where it turns the
+/// connection down over IPv6 since the switch to it, twice, it's asked the usual way.
+async fn ask_visionos<T, F: Future<Output = anyhow::Result<T>>>(ways: &'static crate::proxy::Ways, again: bool, ask: impl Fn(reqwest::Client, bool) -> F) -> anyhow::Result<T> {
+    let mut switched = ways.over_ipv6();
+    let mut e = match ask(ways.http(), false).await {
+        Ok(found) => return Ok(found),
+        Err(e) => e,
+    };
+    if no_answer(&e) && ways.left_ipv6().await {
+        switched = false;
+        e = match ask(ways.http(), false).await {
+            Ok(found) => return Ok(found),
+            Err(e) => e,
+        };
+    }
+    // Though another song may have left IPv6 since.
+    let refused_over_ipv6 = |e: &anyhow::Error| switched && connection_refused(e) && matches!(came_over(e), Some(Over::V6 | Over::Unknown));
+    let tried = ipv6_may_help(&e) && !refused_over_ipv6(&e);
+    if tried {
+        e = match ask_by(ways.try_ipv6().await, e, &ask).await {
+            Ok(found) => return Ok(found),
+            Err(e) => e,
+        };
+    }
+    let (slow, refused) = (timed_out(&e), refused_over_ipv6(&e));
+    if !again || needs_account(&e) && !refused {
+        return Err(e);
+    }
+    // A stale/flagged visitor ID is the usual cause; retry once with a fresh one.
+    log::info!("visionOS player: {e:#}; retrying with new visitor data");
+    let e = match ask(ways.http(), true).await {
+        Ok(found) => return Ok(found),
+        Err(e) => e,
+    };
+    if refused_over_ipv6(&e) {
+        return if refused { ask_by(Some(ways.try_usual()), e, &ask).await } else { Err(e) };
+    }
+    if !tried && (ipv6_may_help(&e) || slow && timed_out(&e) && !ways.over_ipv6()) {
+        return ask_by(ways.try_ipv6().await, e, &ask).await;
+    }
+    Err(e)
+}
+
+/// Asks the visionOS player, which failed with `e`, once more by another `way`, if there is
+/// one. If that gets a better answer, the app goes that way from here on (`Way::keep`), and
+/// the streams just handed out with it; else it's still `e`.
+async fn ask_by<T, F: Future<Output = anyhow::Result<T>>>(way: Option<crate::proxy::Way>, e: anyhow::Error, ask: impl Fn(reqwest::Client, bool) -> F) -> anyhow::Result<T> {
+    // For all of it, an HLS stream's playlists too.
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+    let Some(way) = way else { return Err(e) };
+    let Ok(found) = tokio::time::timeout(WAIT, ask(way.client(), false)).await else {
+        way.no_use();
+        return Err(e);
+    };
+    match &found {
+        // What's true of the song itself counts too: `e` came before it got to that.
+        Ok(_) => way.keep(),
+        Err(other) if says_more(other, &e) => way.keep(),
+        Err(other) => {
+            log::info!("visionOS player: no better another way ({other:#})");
+            if connection_refused(other) || no_answer(other) {
+                way.no_use();
+            }
+            return Err(e);
+        }
+    }
+    found
+}
+
+/// The signed-in player's stream (`signed_in`, `None` signed out) for a song whose visionOS
+/// player failed with `e`, or why there's none (`why_not`).
+async fn signed_in_instead<S>(e: anyhow::Error, signed_in: Option<impl Future<Output = anyhow::Result<S>>>, video_id: &str, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<S> {
+    if cancel() {
+        return Err(ytdlp::Cancelled.into());
+    }
+    let Some(signed_in) = signed_in else { return Err(why_not(e, None)) };
+    let web = match signed_in.await {
+        Ok(found) => return Ok(found),
+        Err(web) => web,
+    };
+    if web.is::<innertube::Refused>() {
+        log::info!("{video_id}: the signed-in web player says {web}");
+    } else if !web.is::<ytdlp::Cancelled>() {
+        log::warn!("{video_id}: signed-in retry failed: {web:#}");
+    }
+    Err(why_not(e, Some(web)))
+}
+
+/// Why a song doesn't play: visionOS's player failed with `e`, and the signed-in one with
+/// `web` (`None`: signed out). It's the connection only if YouTube turned that down for the
+/// signed-in one too; anything else that one says is about the song.
+fn why_not(e: anyhow::Error, web: Option<anyhow::Error>) -> anyhow::Error {
+    let refused = connection_refused(&e);
+    match web {
+        Some(web) if web.is::<ytdlp::Cancelled>() => web,
+        Some(web) if refused && connection_refused(&web) => ConnectionRefused { signed_out: false }.into(),
+        Some(web) if refused => web,
+        None if refused => ConnectionRefused { signed_out: true }.into(),
+        _ => e,
+    }
+}
+
 /// Whether visionOS's file is out for a song: it refused the song's stream lately
 /// (`refused`), or, for a download (`best`), its files are refused past 1 MiB here
 /// (`hls_only`). A download takes the whole file, so it would stop there too.
@@ -6108,6 +6215,54 @@ fn bot_check(e: &anyhow::Error) -> bool {
     e.downcast_ref::<innertube::Refused>().is_some_and(|r| {
         r.status == "LOGIN_REQUIRED" && r.reason.to_ascii_lowercase().contains("not a bot")
     })
+}
+
+/// YouTube turned the connection down, not the song: HTTP 403, or its bot check, in the
+/// player's answer or in place of it (or as yt-dlp tells of either).
+fn connection_refused(e: &anyhow::Error) -> bool {
+    let said = |c: &(dyn std::error::Error + 'static)| {
+        let m = c.to_string().to_ascii_lowercase();
+        m.contains("not a bot") || m.contains("http error 403")
+    };
+    bot_check(e)
+        || crate::proxy::hit_bot_check(e.as_ref())
+        || e.chain().any(|c| c.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status) == Some(reqwest::StatusCode::FORBIDDEN) || said(c))
+}
+
+/// The visionOS player's request got no answer at all.
+fn no_answer(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<innertube::Failed>().is_some_and(|f| f.error.status().is_none())
+}
+
+/// It got none in time.
+fn timed_out(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<innertube::Failed>().is_some_and(|f| f.error.is_timeout())
+}
+
+/// What the player's answer, or its failure, came over.
+fn came_over(e: &anyhow::Error) -> Option<Over> {
+    e.downcast_ref::<innertube::Refused>().map(|r| r.over).or_else(|| e.downcast_ref::<innertube::Failed>().map(|f| f.over))
+}
+
+/// Whether the visionOS player may do better asked over IPv6: it turned this connection
+/// down over IPv4 (or, as its bot check is told before that's known, `Unknown`). On an
+/// address YouTube distrusts, "not available" is as common an answer
+/// as the bot check, so that counts too: a song that's really gone costs one short request
+/// more.
+fn ipv6_may_help(e: &anyhow::Error) -> bool {
+    match came_over(e) {
+        Some(Over::V4) => connection_refused(e) || not_available(e),
+        Some(Over::Unknown) => connection_refused(e),
+        _ => false,
+    }
+}
+
+/// Whether `other`, the player's answer another way, is one about the song where `e` wasn't:
+/// it needs an account, say, or it's gone after all. Not that it's gone over IPv4, where that
+/// may be said of the connection (`ipv6_may_help`).
+fn says_more(other: &anyhow::Error, e: &anyhow::Error) -> bool {
+    let gone = not_available(other) && (not_available(e) || came_over(other) == Some(Over::V4));
+    other.is::<innertube::Refused>() && !connection_refused(other) && !gone
 }
 
 /// Whether a refreshed stream's segments fit the buffer. The download checks their
@@ -6691,7 +6846,7 @@ mod resolve_tests {
     use super::*;
 
     fn refused(status: &str, reason: &str) -> anyhow::Error {
-        innertube::Refused { status: status.into(), reason: reason.into() }.into()
+        innertube::Refused { status: status.into(), reason: reason.into(), over: crate::proxy::Over::V4 }.into()
     }
 
     #[test]
@@ -6713,6 +6868,355 @@ mod resolve_tests {
         assert!(needs_account(&premium));
         // Only the player's own answer, not an error that reads like one.
         assert!(!not_available(&anyhow::anyhow!("ERROR: This video is not available")));
+    }
+
+    /// How the player's request fails where a server (here, one on this machine) answers
+    /// `answer`, or never does (`None`).
+    async fn failed(answer: Option<&'static str>, over: crate::proxy::Over) -> anyhow::Error {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let _ = s.read(&mut [0; 4096]).await;
+            match answer {
+                Some(a) => drop(s.write_all(a.as_bytes()).await),
+                None => std::future::pending().await,
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_millis(if answer.is_some() { 5000 } else { 200 })).build().unwrap();
+        let error = http.get(url).send().await.and_then(reqwest::Response::error_for_status).unwrap_err();
+        innertube::Failed { over, error }.into()
+    }
+
+    const FORBIDDEN: &str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const BROKEN: &str = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+    /// Offline, or nothing listening: the connection itself failed.
+    async fn unconnected() -> anyhow::Error {
+        let port = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let error = reqwest::Client::builder().no_proxy().build().unwrap().get(format!("http://127.0.0.1:{port}/")).send().await.unwrap_err();
+        innertube::Failed { over: Over::Unknown, error }.into()
+    }
+
+    #[tokio::test]
+    async fn ipv6_is_tried_where_ipv4_is_turned_down() {
+        use crate::proxy::Over::*;
+        let answered = |status: &str, reason: &str, over| anyhow::Error::from(innertube::Refused { status: status.into(), reason: reason.into(), over });
+        let not_a_bot = |over| answered("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot", over);
+        assert!(ipv6_may_help(&not_a_bot(V4)));
+        assert!(ipv6_may_help(&answered("UNPLAYABLE", "This video is not available", V4)));
+        assert!(ipv6_may_help(&failed(Some(FORBIDDEN), V4).await));
+        assert!(ipv6_may_help(&failed(Some(FORBIDDEN), Unknown).await));
+        // It was IPv6 already, or a proxy's address.
+        for over in [V6, Proxy] {
+            assert!(!ipv6_may_help(&not_a_bot(over)) && !ipv6_may_help(&answered("ERROR", "This video is not available", over)));
+            assert!(!ipv6_may_help(&failed(Some(FORBIDDEN), over).await));
+        }
+        // What the song needs, a slow answer, a broken server, no connection at all.
+        assert!(!ipv6_may_help(&failed(None, V4).await) && !ipv6_may_help(&failed(None, Unknown).await));
+        assert!(!ipv6_may_help(&answered("LOGIN_REQUIRED", "Sign in to confirm your age", V4)));
+        assert!(!ipv6_may_help(&answered("LOGIN_REQUIRED", "This video is only available to Music Premium members", V4)));
+        assert!(!ipv6_may_help(&failed(Some(BROKEN), V4).await));
+        assert!(!ipv6_may_help(&unconnected().await));
+    }
+
+    /// YouTube's player on this machine, over IPv4 and IPv6, for `ask_visionos` to choose
+    /// between: each gives the answers it's set to in turn, the last one from then on, and
+    /// counts the times it was asked.
+    struct Youtube {
+        ways: &'static crate::proxy::Ways,
+        v4: Arc<Server>,
+        v6: Arc<Server>,
+        /// IPv6's connections; aborted, they fail.
+        v6_up: tokio::task::JoinHandle<()>,
+    }
+
+    struct Server {
+        says: std::sync::Mutex<Vec<&'static str>>,
+        asked: std::sync::atomic::AtomicU32,
+    }
+
+    impl Server {
+        fn say(&self, says: &[&'static str]) {
+            *self.says.lock().unwrap() = says.to_vec();
+        }
+
+        fn next(&self) -> &'static str {
+            let mut says = self.says.lock().unwrap();
+            if says.len() > 1 { says.remove(0) } else { says[0] }
+        }
+
+        fn asked(&self) -> u32 {
+            self.asked.swap(0, Ordering::Relaxed)
+        }
+
+        async fn at(addr: &str, says: &[&'static str]) -> std::io::Result<(std::net::SocketAddr, Arc<Self>, tokio::task::JoinHandle<()>)> {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            let at = listener.local_addr()?;
+            let server = Arc::new(Self { says: std::sync::Mutex::new(says.to_vec()), asked: Default::default() });
+            let this = server.clone();
+            let up = tokio::spawn(async move {
+                while let Ok((mut s, _)) = listener.accept().await {
+                    let this = this.clone();
+                    tokio::spawn(async move {
+                        // Nothing sent: only whether it's reached was asked.
+                        if s.read(&mut [0; 4096]).await.is_ok_and(|n| n > 0) {
+                            this.asked.fetch_add(1, Ordering::Relaxed);
+                            let says = this.next();
+                            if says == NOTHING {
+                                std::future::pending::<()>().await;
+                            }
+                            let (code, body) = if says == REFUSED { ("403 Forbidden", "") } else { ("200 OK", says) };
+                            let _ = s.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                        }
+                    });
+                }
+            });
+            Ok((at, server, up))
+        }
+    }
+
+    const PLAYS: &str = "OK";
+    const REFUSED: &str = "403";
+    const BOT_CHECK: &str = "LOGIN_REQUIRED: Sign in to confirm you're not a bot";
+    const GONE: &str = "ERROR: This video is not available";
+    /// No answer at all, though it's connected to.
+    const NOTHING: &str = "";
+
+    impl Youtube {
+        /// `None` where this machine has no IPv6 at all.
+        async fn new(v4: &[&'static str], v6: &[&'static str]) -> Option<Self> {
+            let (at4, v4, _) = Server::at("127.0.0.1:0", v4).await.unwrap();
+            let (at6, v6, v6_up) = Server::at("[::1]:0", v6).await.ok()?;
+            Some(Self { ways: crate::proxy::Ways::to(vec![at4, at6]), v4, v6, v6_up })
+        }
+
+        /// What the player's answer for a song came over.
+        async fn play(&self) -> anyhow::Result<Over> {
+            ask_visionos(self.ways, true, |http, _| player(http)).await
+        }
+
+        /// How often each was asked since the last time: IPv4, IPv6.
+        fn asked(&self) -> (u32, u32) {
+            (self.v4.asked(), self.v6.asked())
+        }
+    }
+
+    /// Asks as `innertube::player_with` does, one of those servers.
+    async fn player(http: reqwest::Client) -> anyhow::Result<Over> {
+        let sent = http.get("http://www.youtube.com/").timeout(std::time::Duration::from_millis(1500)).send().await;
+        let over = Over::of(sent.as_ref().ok().and_then(reqwest::Response::remote_addr));
+        let body = match sent.and_then(reqwest::Response::error_for_status) {
+            Ok(answer) => answer.text().await?,
+            Err(error) => return Err(innertube::Failed { over, error }.into()),
+        };
+        match body.split_once(": ") {
+            Some((status, reason)) => Err(innertube::Refused { status: status.into(), reason: reason.into(), over }.into()),
+            None => Ok(over),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_app_switches_to_ipv6_where_only_that_is_answered() {
+        for refusal in [BOT_CHECK, REFUSED, GONE] {
+            let Some(yt) = Youtube::new(&[refusal], &[PLAYS]).await else { return };
+            assert_eq!(yt.play().await.unwrap(), Over::V6, "{refusal}");
+            assert_eq!(yt.asked(), (1, 1));
+            // From then on straight away.
+            assert_eq!(yt.play().await.unwrap(), Over::V6);
+            assert_eq!(yt.asked(), (0, 1));
+        }
+        // An answer about the song counts as one; and what plays over IPv4 stays there.
+        let Some(yt) = Youtube::new(&[BOT_CHECK], &["LOGIN_REQUIRED: Sign in to confirm your age", PLAYS]).await else { return };
+        assert!(needs_account(&yt.play().await.unwrap_err()));
+        assert_eq!(yt.play().await.unwrap(), Over::V6);
+        let Some(yt) = Youtube::new(&[PLAYS], &[PLAYS]).await else { return };
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V4, (1, 0)));
+    }
+
+    #[tokio::test]
+    async fn one_slow_answer_is_no_reason_to_switch_but_two_are() {
+        let Some(yt) = Youtube::new(&[NOTHING, PLAYS], &[PLAYS]).await else { return };
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V4, (2, 0)));
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V4, (1, 0)));
+        yt.v4.say(&[NOTHING]);
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (2, 1)));
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (0, 1)));
+        // Slow over both: IPv6 is let be, and it's still a slow answer.
+        let Some(yt) = Youtube::new(&[NOTHING], &[NOTHING]).await else { return };
+        for asked in [(2, 1), (2, 0)] {
+            assert!(timed_out(&yt.play().await.unwrap_err()));
+            assert_eq!(yt.asked(), asked);
+        }
+    }
+
+    #[tokio::test]
+    async fn refused_over_both_ipv6_is_let_be_for_a_while() {
+        let Some(yt) = Youtube::new(&[BOT_CHECK], &[REFUSED, PLAYS]).await else { return };
+        // The first answer is the one told.
+        assert!(bot_check(&yt.play().await.unwrap_err()));
+        assert_eq!(yt.asked(), (1, 1));
+        assert!(yt.play().await.is_err());
+        assert_eq!(yt.asked(), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn a_bot_check_over_both_goes_on_to_the_tv_player() {
+        let Some(yt) = Youtube::new(&[BOT_CHECK], &[BOT_CHECK]).await else { return };
+        let e = yt.play().await.unwrap_err();
+        assert_eq!(yt.asked(), (1, 1));
+        assert!(needs_account(&e));
+        assert_eq!(signed_in_order(Some(false), true, bot_check(&e), |_| false), [Source::Tv, Source::SafariHls, Source::YtDlpAfterBotCheck]);
+    }
+
+    #[tokio::test]
+    async fn refused_over_ipv6_the_app_leaves_it_only_for_a_better_answer() {
+        let Some(yt) = Youtube::new(&[BOT_CHECK], &[PLAYS]).await else { return };
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (1, 1)));
+        // Refused once: a new visitor ID does it, and IPv4 isn't asked.
+        yt.v6.say(&[BOT_CHECK, PLAYS]);
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (0, 2)));
+        // Refused again: IPv4 is asked, and is no better. The next songs play over IPv6.
+        yt.v6.say(&[BOT_CHECK, REFUSED, PLAYS]);
+        assert!(connection_refused(&yt.play().await.unwrap_err()));
+        assert_eq!(yt.asked(), (1, 2));
+        for _ in 0..2 {
+            assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (0, 1)));
+        }
+        // It is better: the app stays there, until IPv4 is refused in its turn.
+        yt.v6.say(&[BOT_CHECK]);
+        yt.v4.say(&[PLAYS]);
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V4, (1, 2)));
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V4, (1, 0)));
+        yt.v4.say(&[REFUSED]);
+        yt.v6.say(&[PLAYS]);
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (1, 1)));
+    }
+
+    #[tokio::test]
+    async fn not_available_over_ipv4_is_no_reason_to_leave_ipv6() {
+        let Some(yt) = Youtube::new(&[BOT_CHECK, GONE], &[PLAYS, BOT_CHECK, BOT_CHECK, PLAYS]).await else { return };
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (1, 1)));
+        let e = yt.play().await.unwrap_err();
+        assert!(bot_check(&e) && !not_available(&e), "{e:#}");
+        assert_eq!(yt.asked(), (1, 2));
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (0, 1)));
+    }
+
+    #[tokio::test]
+    async fn two_songs_refused_over_ipv6_at_once_both_play_the_usual_way() {
+        let Some(yt) = Youtube::new(&[BOT_CHECK, PLAYS], &[PLAYS, BOT_CHECK]).await else { return };
+        assert_eq!((yt.play().await.unwrap(), yt.asked()), (Over::V6, (1, 1)));
+        // One's second refusal is told only once the other has left IPv6.
+        let (refused, left) = (tokio::sync::Notify::new(), tokio::sync::Notify::new());
+        let (refused, left) = (&refused, &left);
+        let one = ask_visionos(yt.ways, true, |http, fresh| async move {
+            let answer = player(http).await;
+            if fresh {
+                refused.notify_one();
+                left.notified().await;
+            }
+            answer
+        });
+        let other = async {
+            refused.notified().await;
+            let answer = yt.play().await;
+            left.notify_one();
+            answer
+        };
+        let (one, other) = tokio::join!(one, other);
+        assert_eq!((one.unwrap(), other.unwrap()), (Over::V4, Over::V4));
+        assert_eq!(yt.asked(), (2, 4));
+        assert!(!yt.ways.over_ipv6());
+    }
+
+    #[tokio::test]
+    async fn a_way_kept_too_late_changes_nothing() {
+        let Some(yt) = Youtube::new(&[REFUSED], &[PLAYS]).await else { return };
+        let late = yt.ways.try_ipv6().await.unwrap();
+        // Meanwhile another song switches, and a third goes back.
+        assert_eq!(yt.play().await.unwrap(), Over::V6);
+        yt.v6.say(&[REFUSED]);
+        yt.v4.say(&[PLAYS]);
+        assert_eq!(yt.play().await.unwrap(), Over::V4);
+        late.keep();
+        assert!(!yt.ways.over_ipv6());
+    }
+
+    #[tokio::test]
+    async fn once_ipv6_stops_working_songs_play_the_usual_way() {
+        let Some(yt) = Youtube::new(&[REFUSED], &[PLAYS]).await else { return };
+        assert_eq!(yt.play().await.unwrap(), Over::V6);
+        let playing = yt.ways.http();
+        yt.v4.say(&[PLAYS]);
+        yt.v6_up.abort();
+        // So do the clients of what's playing.
+        assert_eq!(yt.play().await.unwrap_or(Over::Unknown), Over::V4);
+        assert_eq!(player(playing).await.unwrap(), Over::V4);
+    }
+
+    /// The signed-in player's turn, with what it comes to: `None` signed out.
+    async fn then(e: anyhow::Error, web: Option<anyhow::Result<&'static str>>) -> anyhow::Result<&'static str> {
+        signed_in_instead(e, web.map(std::future::ready), "id", &|| false).await
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_is_blamed_only_if_the_signed_in_player_is_refused_too() {
+        let blamed = |r: anyhow::Result<&str>| r.unwrap_err().downcast_ref::<ConnectionRefused>().map(|c| c.signed_out);
+        let forbidden = || failed(Some(FORBIDDEN), Over::V4);
+        assert_eq!(then(forbidden().await, Some(Ok("plays"))).await.unwrap(), "plays");
+        assert_eq!(blamed(then(forbidden().await, None).await), Some(true));
+        assert_eq!(blamed(then(forbidden().await, Some(Err(forbidden().await))).await), Some(false));
+        assert_eq!(blamed(then(forbidden().await, Some(Err(refused("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot")))).await), Some(false));
+        // Its own reason is the one told, and the queue goes on past the song.
+        let gone = then(forbidden().await, Some(Err(refused("ERROR", "This video is not available")))).await.unwrap_err();
+        assert!(not_available(&gone) && !connection_refused(&gone));
+        let node = "this song needs Node.js (nodejs.org) installed to play";
+        assert_eq!(then(forbidden().await, Some(Err(anyhow::anyhow!(node)))).await.unwrap_err().to_string(), node);
+        // The bot check, which goes to the signed-in players by another way, just so.
+        let bot = || refused("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot");
+        assert!(why_not(bot(), None).is::<ConnectionRefused>() && why_not(bot(), Some(bot())).is::<ConnectionRefused>());
+        assert_eq!(why_not(bot(), Some(anyhow::anyhow!(node))).to_string(), node);
+    }
+
+    #[tokio::test]
+    async fn a_song_thats_gone_stays_gone_and_a_skip_asks_no_more() {
+        // Whatever the signed-in player ran into.
+        let gone = || refused("ERROR", "This video is not available");
+        assert!(not_available(&then(gone(), Some(Err(failed(Some(FORBIDDEN), Over::V4).await))).await.unwrap_err()));
+        // Skipped: the signed-in player isn't asked, and its own giving up is passed on.
+        let never = Some(async { panic!("asked") as anyhow::Result<()> });
+        assert!(signed_in_instead(gone(), never, "id", &|| true).await.unwrap_err().is::<ytdlp::Cancelled>());
+        assert!(then(gone(), Some(Err(ytdlp::Cancelled.into()))).await.unwrap_err().is::<ytdlp::Cancelled>());
+    }
+
+    #[test]
+    fn an_answer_over_ipv6_counts_when_its_about_the_song() {
+        let (bot, gone_v4) = (refused("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"), refused("UNPLAYABLE", "This video is not available"));
+        let gone: anyhow::Error = innertube::Refused { status: "UNPLAYABLE".into(), reason: "This video is not available".into(), over: Over::V6 }.into();
+        let age = refused("LOGIN_REQUIRED", "Sign in to confirm your age");
+        assert!(says_more(&gone, &bot) && says_more(&age, &bot) && says_more(&age, &gone));
+        // Over IPv4, "not available" may be the connection's.
+        assert!(!says_more(&gone_v4, &bot) && !says_more(&gone_v4, &gone));
+        // Gone over both, or refused over both: IPv6 is no better.
+        assert!(!says_more(&gone, &gone) && !says_more(&bot, &gone) && !says_more(&bot, &bot));
+        assert!(!says_more(&anyhow::anyhow!("no audio stream in visionOS player response"), &bot));
+    }
+
+    #[tokio::test]
+    async fn a_refused_connection_is_told_from_a_refused_song() {
+        assert!(connection_refused(&failed(Some(FORBIDDEN), crate::proxy::Over::V4).await));
+        assert!(connection_refused(&refused("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot")));
+        // As yt-dlp says it.
+        assert!(connection_refused(&anyhow::anyhow!("ERROR: [youtube] x: Sign in to confirm you’re not a bot. Use --cookies")));
+        assert!(connection_refused(&anyhow::anyhow!("ERROR: [youtube] x: Unable to download API page: HTTP Error 403: Forbidden")));
+        // Nor is a slow answer, a broken server, or being offline.
+        assert!(unreachable(&unconnected().await));
+        for e in [refused("LOGIN_REQUIRED", "Sign in to confirm your age"), refused("ERROR", "This video is not available"), anyhow::anyhow!("this song needs Node.js (nodejs.org) installed to play"), failed(None, Over::V4).await, failed(Some(BROKEN), Over::V4).await, unconnected().await] {
+            assert!(!connection_refused(&e), "{e:#}");
+        }
     }
 
     #[test]

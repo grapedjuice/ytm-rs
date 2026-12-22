@@ -108,6 +108,7 @@ fn playable(resp: &Value, want: Want) -> anyhow::Result<Value> {
         return Err(Refused {
             status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
             reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
+            over: crate::proxy::Over::Unknown,
         }
         .into());
     }
@@ -344,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_songs_own_failure_or_the_networks_isnt_the_players() {
-        let said = |status: &str, reason: &str| anyhow::Error::from(Refused { status: status.into(), reason: reason.into() });
+        let said = |status: &str, reason: &str| anyhow::Error::from(Refused { status: status.into(), reason: reason.into(), over: crate::proxy::Over::Unknown });
         for its in [said("LOGIN_REQUIRED", "Sign in to confirm you’re not a bot"), said("LOGIN_REQUIRED", "Please sign in"), FileRefused(403).into(), FileRefused(404).into(), FileRefused(503).into()] {
             assert!(turned_away(&its), "{its}");
         }

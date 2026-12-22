@@ -347,7 +347,7 @@ mod desktop {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-    use super::{Cmd, Now, interact, menu_song, push, state_badge, tooltip};
+    use super::{Cmd, Now, interact, menu_song, push, tooltip, tray_image};
 
     /// The icon and the menu items that change.
     pub struct Icon {

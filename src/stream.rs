@@ -106,6 +106,9 @@ pub enum Media {
 /// Resolves fresh URLs for the same video and format.
 pub type Refresh = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<Media>> + Send>> + Send + Sync>;
 
+/// Hears that a download was refused, and whether on every fresh URL too.
+type OnRefused = Box<dyn FnOnce(bool) + Send>;
+
 pub struct DownloadFailure {
     pub reason: String,
     pub offer_backup: bool,
@@ -219,7 +222,7 @@ pub struct Shared {
     failed: Arc<std::sync::atomic::AtomicBool>,
     /// Told once when the download fails on HTTP 403s that fresh URLs didn't get past. Held
     /// while it runs: no other worker's failure is heard before it's done.
-    on_refused: Mutex<Option<Box<dyn FnOnce(bool) + Send>>>,
+    on_refused: Mutex<Option<OnRefused>>,
     /// Told once when the download fails, whatever the cause, before a reader hears of it.
     /// Held while it runs, as `on_refused` is.
     on_failed: Mutex<Option<Box<dyn FnOnce() + Send>>>,

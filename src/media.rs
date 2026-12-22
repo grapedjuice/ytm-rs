@@ -206,6 +206,7 @@ impl Media {
             && let Some(controls) = &mut self.controls
         {
             let _ = controls.set_metadata(MediaMetadata {
+                track_id: None,
                 title: Some(&t.title),
                 artist: Some(&t.artist),
                 album: t.album.as_deref(),

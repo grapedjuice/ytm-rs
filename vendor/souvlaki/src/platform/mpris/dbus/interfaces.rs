@@ -4,31 +4,36 @@ use std::{
     time::{Duration, Instant},
 };
 
+use dbus::arg::Variant;
 use dbus::{MethodErr, Path};
 use dbus_crossroads::{Crossroads, IfaceBuilder};
 
 use crate::{LoopStatus, MediaControlEvent, MediaPosition, SeekDirection};
 
-use super::controls::{create_metadata_dict, ServiceState};
+use super::controls::{create_metadata_dict, MetadataDict, ServiceState};
 
-// TODO: This type is super messed up, but it's the only way to get seeking working properly
-// on graphical media controls using dbus-crossroads.
-// ytm-rs: `Seeked` carries the new position (an i64 of microseconds, MPRIS's `x`), and the
-// service loop sends it when the app says the position jumped (`MediaControls::seeked`).
-pub type SeekedSignal =
-    Arc<Mutex<Option<Box<dyn Fn(&Path<'_>, &(i64,)) -> dbus::Message + Send + Sync>>>>;
+pub type Signal<A> = Box<dyn Fn(&Path, &A) -> dbus::Message + Send + Sync + 'static>;
+
+/// The signal messages the service loop emits.
+pub struct Signals {
+    pub seeked: Signal<(i64,)>,
+    pub track_list_replaced: Signal<(Vec<Path<'static>>, Path<'static>)>,
+    pub track_metadata_changed: Signal<(Path<'static>, MetadataDict)>,
+}
 
 pub fn register_methods<F>(
     state: &Arc<Mutex<ServiceState>>,
     event_handler: &Arc<Mutex<F>>,
     friendly_name: String,
     desktop_entry: Option<String>,
-    seeked_signal: SeekedSignal,
-) -> Crossroads
+) -> (Crossroads, Signals)
 where
     F: Fn(MediaControlEvent) + Send + 'static,
 {
     let mut cr = Crossroads::new();
+    let mut seeked = None;
+    let mut track_list_replaced = None;
+    let mut track_metadata_changed = None;
     let app_interface = cr.register("org.mpris.MediaPlayer2", {
         let event_handler = event_handler.clone();
 
@@ -52,8 +57,8 @@ where
             b.property("CanRaise")
                 .get(|_, _| Ok(true))
                 .emits_changed_true();
-            b.property("HasTracklist")
-                .get(|_, _| Ok(false))
+            b.property("HasTrackList")
+                .get(|_, _| Ok(true))
                 .emits_changed_true();
             b.property("SupportedUriSchemes")
                 .get(move |_, _| Ok(&[] as &[String]))
@@ -134,7 +139,7 @@ where
             }
         });
 
-        *seeked_signal.lock().unwrap() = Some(b.signal::<(i64,), _>("Seeked", ("Position",)).msg_fn());
+        seeked = Some(b.signal::<(i64,), _>("Seeked", ("Position",)).msg_fn());
 
         b.property("PlaybackStatus")
             .get({
@@ -151,7 +156,10 @@ where
         b.property("Metadata")
             .get({
                 let state = state.clone();
-                move |_, _| Ok(create_metadata_dict(&state.lock().unwrap().metadata))
+                move |_, _| {
+                    let state = state.lock().unwrap();
+                    Ok(create_metadata_dict(&state.metadata, state.metadata_track))
+                }
             })
             .emits_changed_true();
 
@@ -241,15 +249,87 @@ where
             .emits_changed_true();
     });
 
+    let track_list_interface = cr.register("org.mpris.MediaPlayer2.TrackList", |b| {
+        b.method("GetTracksMetadata", ("TrackIds",), ("Metadata",), {
+            let state = state.clone();
+            move |_, _, (track_ids,): (Vec<Path<'static>>,)| {
+                let state = state.lock().unwrap();
+                let metadata: Vec<MetadataDict> = track_ids
+                    .iter()
+                    .map(|path| match state.track_id_for_path(path).and_then(|id| state.track(id)) {
+                        Some(track) => ServiceState::track_metadata(track),
+                        None => {
+                            let mut dict = MetadataDict::new();
+                            dict.insert("mpris:trackid".to_owned(), Variant(Box::new(path.clone())));
+                            dict
+                        }
+                    })
+                    .collect();
+                Ok((metadata,))
+            }
+        });
+
+        b.method("AddTrack", ("Uri", "AfterTrack", "SetAsCurrent"), (), {
+            move |_, _, _: (String, Path<'static>, bool)| Ok(())
+        });
+
+        b.method("RemoveTrack", ("TrackId",), (), move |_, _, _: (Path<'static>,)| Ok(()));
+
+        b.method("GoTo", ("TrackId",), (), {
+            let state = state.clone();
+            let event_handler = event_handler.clone();
+            move |_, _, (track_id,): (Path<'static>,)| {
+                let id = state.lock().unwrap().track_id_for_path(&track_id);
+                if let Some(id) = id {
+                    (event_handler.lock().unwrap())(MediaControlEvent::GoTo(id));
+                }
+                Ok(())
+            }
+        });
+
+        b.property("Tracks")
+            .get({
+                let state = state.clone();
+                move |_, _| {
+                    let state = state.lock().unwrap();
+                    Ok(state
+                        .track_ids()
+                        .into_iter()
+                        .map(ServiceState::track_path)
+                        .collect::<Vec<Path<'static>>>())
+                }
+            })
+            .emits_changed_invalidates();
+
+        b.property("CanEditTracks")
+            .get(|_, _| Ok(false))
+            .emits_changed_const();
+
+        track_list_replaced = Some(
+            b.signal::<(Vec<Path<'static>>, Path<'static>), _>("TrackListReplaced", ("Tracks", "CurrentTrack"))
+                .msg_fn(),
+        );
+        let _ = b.signal::<(MetadataDict, Path<'static>), _>("TrackAdded", ("Metadata", "AfterTrack"));
+        let _ = b.signal::<(Path<'static>,), _>("TrackRemoved", ("TrackId",));
+        track_metadata_changed = Some(
+            b.signal::<(Path<'static>, MetadataDict), _>("TrackMetadataChanged", ("TrackId", "Metadata"))
+                .msg_fn(),
+        );
+    });
+
     cr.insert(
         "/org/mpris/MediaPlayer2",
-        &[app_interface, player_interface],
+        &[app_interface, player_interface, track_list_interface],
         (),
     );
 
-    seeked_signal.lock().ok();
+    let signals = Signals {
+        seeked: seeked.expect("the Player interface registers Seeked"),
+        track_list_replaced: track_list_replaced.expect("the TrackList interface registers TrackListReplaced"),
+        track_metadata_changed: track_metadata_changed.expect("the TrackList interface registers TrackMetadataChanged"),
+    };
 
-    cr
+    (cr, signals)
 }
 
 fn register_method<F>(

@@ -11,7 +11,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::super::Error;
-use crate::{LoopStatus, MediaControlEvent, MediaMetadata, MediaPlayback, PlatformConfig};
+use crate::{
+    LoopStatus, MediaControlEvent, MediaMetadata, MediaPlayback, PlatformConfig, TrackListEntry, TrackListId,
+};
+
+/// The metadata map MPRIS carries: a mapping from metadata attribute names to values.
+pub type MetadataDict = HashMap<String, Variant<Box<dyn RefArg>>>;
 
 /// A handle to OS media controls.
 pub struct MediaControls {
@@ -28,11 +33,12 @@ struct ServiceThreadHandle {
 
 #[derive(Clone, PartialEq, Debug)]
 enum InternalEvent {
-    ChangeMetadata(OwnedMetadata),
+    ChangeMetadata(OwnedMetadata, Option<TrackListId>),
     ChangePlayback(MediaPlayback, Instant),
     ChangeVolume(f64),
     ChangeShuffle(bool),
     ChangeLoopStatus(LoopStatus),
+    ChangeTrackList(Vec<OwnedTrack>, Option<TrackListId>),
     Seeked(Duration),
     Kill,
 }
@@ -40,7 +46,9 @@ enum InternalEvent {
 #[derive(Debug)]
 pub struct ServiceState {
     pub metadata: OwnedMetadata,
-    pub metadata_dict: HashMap<String, Variant<Box<dyn RefArg>>>,
+    pub metadata_dict: MetadataDict,
+    /// The current item's identity in the track list, where it has one.
+    pub metadata_track: Option<TrackListId>,
     pub playback_status: MediaPlayback,
     // ytm-rs: when `playback_status` was recorded, so MPRIS `Position` advances while
     // playing instead of staying frozen at the last `set_playback` (#735).
@@ -48,12 +56,31 @@ pub struct ServiceState {
     pub volume: f64,
     pub shuffle: bool,
     pub loop_status: LoopStatus,
+    pub tracks: Vec<OwnedTrack>,
+    pub current_track: Option<TrackListId>,
+}
+
+/// One entry of the service's track list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnedTrack {
+    pub id: TrackListId,
+    pub metadata: OwnedMetadata,
+}
+
+/// What a track-list snapshot changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrackListDiff {
+    /// The ordered list of identities changed: a row joined, left or moved.
+    pub list_changed: bool,
+    /// The rows still in the list whose metadata changed.
+    pub metadata_changed: Vec<TrackListId>,
 }
 
 impl ServiceState {
-    pub fn set_metadata(&mut self, metadata: OwnedMetadata) {
-        self.metadata_dict = create_metadata_dict(&metadata);
+    pub fn set_metadata(&mut self, metadata: OwnedMetadata, track_id: Option<TrackListId>) {
+        self.metadata_dict = create_metadata_dict(&metadata, track_id);
         self.metadata = metadata;
+        self.metadata_track = track_id;
     }
 
     pub fn get_playback_status(&self) -> &'static str {
@@ -94,9 +121,69 @@ impl ServiceState {
             .try_into()
             .unwrap_or(i64::MAX)
     }
+
+    /// The service's copy of a track-list snapshot, and the change it made.
+    pub fn replace_track_list(&mut self, tracks: Vec<OwnedTrack>, current: Option<TrackListId>) -> TrackListDiff {
+        let old_ids: Vec<TrackListId> = self.tracks.iter().map(|track| track.id).collect();
+        let new_ids: Vec<TrackListId> = tracks.iter().map(|track| track.id).collect();
+        let old: HashMap<TrackListId, &OwnedMetadata> = self.tracks.iter().map(|track| (track.id, &track.metadata)).collect();
+        let metadata_changed = tracks
+            .iter()
+            .filter(|track| matches!(old.get(&track.id), Some(metadata) if **metadata != track.metadata))
+            .map(|track| track.id)
+            .collect();
+        let list_changed = old_ids != new_ids;
+
+        self.tracks = tracks;
+        self.current_track = current;
+
+        TrackListDiff { list_changed, metadata_changed }
+    }
+
+    /// Every track-list identity, in the list's order.
+    pub fn track_ids(&self) -> Vec<TrackListId> {
+        self.tracks.iter().map(|track| track.id).collect()
+    }
+
+    /// The service's entry for `id`.
+    pub fn track(&self, id: TrackListId) -> Option<&OwnedTrack> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
+    /// The identity whose object path is `path`, when that path is one of the list's.
+    pub fn track_id_for_path(&self, path: &Path) -> Option<TrackListId> {
+        let target: &str = path;
+        self.tracks
+            .iter()
+            .find(|track| {
+                let candidate = Self::track_path(track.id);
+                &*candidate == target
+            })
+            .map(|track| track.id)
+    }
+
+    /// The object path of `id` in the track list.
+    pub fn track_path(id: TrackListId) -> Path<'static> {
+        Path::from(format!("/org/mpris/MediaPlayer2/TrackList/t{}", id.0))
+    }
+
+    /// The current entry's path, or `/` when no listed entry is current.
+    pub fn current_track_path(&self) -> Path<'static> {
+        self.current_track.filter(|id| self.track(*id).is_some()).map_or_else(Path::default, Self::track_path)
+    }
+
+    /// The metadata of `track` as the track list publishes it.
+    pub fn track_metadata(track: &OwnedTrack) -> MetadataDict {
+        create_metadata_dict(&track.metadata, Some(track.id))
+    }
 }
 
-pub fn create_metadata_dict(metadata: &OwnedMetadata) -> HashMap<String, Variant<Box<dyn RefArg>>> {
+enum TrackListOutput {
+    Replaced { tracks: Vec<Path<'static>>, current: Path<'static> },
+    MetadataChanged(Path<'static>, MetadataDict),
+}
+
+pub fn create_metadata_dict(metadata: &OwnedMetadata, track_id: Option<TrackListId>) -> MetadataDict {
     let mut dict = HashMap::<String, Variant<Box<dyn RefArg>>>::new();
 
     let mut insert = |k: &str, v| dict.insert(k.to_string(), Variant(v));
@@ -109,8 +196,7 @@ pub fn create_metadata_dict(metadata: &OwnedMetadata) -> HashMap<String, Variant
         ref duration,
     } = metadata;
 
-    // TODO: this is just a workaround to enable SetPosition.
-    let path = Path::new("/").unwrap();
+    let path = track_id.map_or_else(Path::default, ServiceState::track_path);
 
     // MPRIS
     insert("mpris:trackid", Box::new(path));
@@ -145,8 +231,8 @@ pub struct OwnedMetadata {
     pub duration: Option<i64>,
 }
 
-impl From<MediaMetadata<'_>> for OwnedMetadata {
-    fn from(other: MediaMetadata) -> Self {
+impl From<&MediaMetadata<'_>> for OwnedMetadata {
+    fn from(other: &MediaMetadata) -> Self {
         OwnedMetadata {
             title: other.title.map(|s| s.to_string()),
             artist: other.artist.map(|s| s.to_string()),
@@ -155,6 +241,12 @@ impl From<MediaMetadata<'_>> for OwnedMetadata {
             // TODO: This should probably not have an unwrap
             duration: other.duration.map(|d| d.as_micros().try_into().unwrap()),
         }
+    }
+}
+
+impl From<MediaMetadata<'_>> for OwnedMetadata {
+    fn from(other: MediaMetadata) -> Self {
+        Self::from(&other)
     }
 }
 
@@ -224,7 +316,18 @@ impl MediaControls {
 
     /// Set the metadata of the currently playing media item.
     pub fn set_metadata(&mut self, metadata: MediaMetadata) -> Result<(), Error> {
-        self.send_internal_event(InternalEvent::ChangeMetadata(metadata.into()))
+        let track_id = metadata.track_id;
+        self.send_internal_event(InternalEvent::ChangeMetadata(metadata.into(), track_id))
+    }
+
+    /// Set the track list and which of its entries is current.
+    pub fn set_track_list(&mut self, entries: &[TrackListEntry<'_>], current: Option<TrackListId>) -> Result<(), Error> {
+        let tracks = entries
+            .iter()
+            .map(|entry| OwnedTrack { id: entry.id(), metadata: entry.metadata().into() })
+            .collect();
+
+        self.send_internal_event(InternalEvent::ChangeTrackList(tracks, current))
     }
 
     /// Set the volume level (0.0-1.0) (Only available on MPRIS)
@@ -270,18 +373,19 @@ where
 {
     let state = Arc::new(Mutex::new(ServiceState {
         metadata: Default::default(),
-        metadata_dict: create_metadata_dict(&Default::default()),
+        metadata_dict: create_metadata_dict(&Default::default(), None),
+        metadata_track: None,
         playback_status: MediaPlayback::Stopped,
         playback_at: Instant::now(),
         volume: 1.0,
         shuffle: false,
         loop_status: LoopStatus::None,
+        tracks: Vec::new(),
+        current_track: None,
     }));
     let event_handler = Arc::new(Mutex::new(event_handler));
-    let seeked_signal = Arc::new(Mutex::new(None));
 
-    let mut cr =
-        super::interfaces::register_methods(&state, &event_handler, friendly_name, desktop_entry, seeked_signal.clone());
+    let (mut cr, signals) = super::interfaces::register_methods(&state, &event_handler, friendly_name, desktop_entry);
 
     conn.start_receive(
         dbus::message::MatchRule::new_method_call(),
@@ -305,13 +409,14 @@ where
 
         let mut changed_properties = HashMap::new();
         let mut seeked = None;
+        let mut track_list_updates = Vec::new();
 
         for event in std::iter::once(first).chain(event_channel.try_iter()) {
             let mut state = state.lock().unwrap();
             match event {
                 InternalEvent::Kill => return Ok(()),
-                InternalEvent::ChangeMetadata(metadata) => {
-                    state.set_metadata(metadata);
+                InternalEvent::ChangeMetadata(metadata, track_id) => {
+                    state.set_metadata(metadata, track_id);
                     changed_properties.insert(
                         "Metadata".to_owned(),
                         Variant(state.metadata_dict.box_clone()),
@@ -342,6 +447,23 @@ where
                         Variant(Box::new(loop_status.as_str().to_string())),
                     );
                 }
+                InternalEvent::ChangeTrackList(tracks, current) => {
+                    let diff = state.replace_track_list(tracks, current);
+                    for id in diff.metadata_changed {
+                        if let Some(track) = state.track(id) {
+                            track_list_updates.push(TrackListOutput::MetadataChanged(
+                                ServiceState::track_path(id),
+                                ServiceState::track_metadata(track),
+                            ));
+                        }
+                    }
+                    if diff.list_changed {
+                        track_list_updates.push(TrackListOutput::Replaced {
+                            tracks: state.track_ids().into_iter().map(ServiceState::track_path).collect(),
+                            current: state.current_track_path(),
+                        });
+                    }
+                }
                 InternalEvent::Seeked(position) => seeked = Some(position),
             }
         }
@@ -356,13 +478,27 @@ where
             };
             conn.send(properties_changed.to_emit_message(&path)).ok();
         }
+        for update in track_list_updates {
+            match update {
+                TrackListOutput::Replaced { tracks, current } => {
+                    let properties_changed = PropertiesPropertiesChanged {
+                        interface_name: "org.mpris.MediaPlayer2.TrackList".to_owned(),
+                        changed_properties: HashMap::new(),
+                        invalidated_properties: vec!["Tracks".to_owned()],
+                    };
+                    conn.send(properties_changed.to_emit_message(&path)).ok();
+                    conn.send((signals.track_list_replaced)(&path, &(tracks, current))).ok();
+                }
+                TrackListOutput::MetadataChanged(id, metadata) => {
+                    conn.send((signals.track_metadata_changed)(&path, &(id, metadata))).ok();
+                }
+            }
+        }
         // ytm-rs: after the new position, so a widget that reads Position on `Seeked` gets
         // it. In microseconds, as MPRIS has it.
         if let Some(position) = seeked {
-            if let Some(make) = seeked_signal.lock().unwrap().as_ref() {
-                let micros: i64 = position.as_micros().try_into().unwrap_or(i64::MAX);
-                conn.send(make(&path, &(micros,))).ok();
-            }
+            let micros: i64 = position.as_micros().try_into().unwrap_or(i64::MAX);
+            conn.send((signals.seeked)(&path, &(micros,))).ok();
         }
     }
 
@@ -384,13 +520,23 @@ mod tests {
             ..Default::default()
         };
         ServiceState {
-            metadata_dict: create_metadata_dict(&metadata),
+            metadata_dict: create_metadata_dict(&metadata, None),
             metadata,
+            metadata_track: None,
             playback_status,
             playback_at,
             volume: 1.0,
             shuffle: false,
             loop_status: LoopStatus::None,
+            tracks: Vec::new(),
+            current_track: None,
+        }
+    }
+
+    fn track(id: u64, title: &str) -> OwnedTrack {
+        OwnedTrack {
+            id: TrackListId(id),
+            metadata: OwnedMetadata { title: Some(title.to_owned()), ..Default::default() },
         }
     }
 
@@ -484,5 +630,87 @@ mod tests {
             Some(Duration::from_secs(180)),
         );
         assert_eq!(state.position_at(t), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn track_paths_carry_their_identity() {
+        assert_eq!(
+            &*ServiceState::track_path(TrackListId(42)),
+            "/org/mpris/MediaPlayer2/TrackList/t42"
+        );
+    }
+
+    #[test]
+    fn a_track_lists_its_own_id_in_metadata() {
+        let track = track(7, "A song");
+        let dict = ServiceState::track_metadata(&track);
+        assert_eq!(
+            dict.get("mpris:trackid").and_then(|value| value.0.as_str()),
+            Some("/org/mpris/MediaPlayer2/TrackList/t7")
+        );
+    }
+
+    #[test]
+    fn a_track_is_looked_up_by_its_path() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        state.replace_track_list(vec![track(1, "A"), track(2, "B")], None);
+
+        assert_eq!(state.track_id_for_path(&ServiceState::track_path(TrackListId(2))), Some(TrackListId(2)));
+        assert_eq!(state.track_id_for_path(&ServiceState::track_path(TrackListId(3))), None);
+        assert_eq!(
+            state.track_id_for_path(&Path::from("/org/mpris/MediaPlayer2/TrackList/t1x")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_list_change_is_reported_as_a_replacement() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        state.replace_track_list(vec![track(1, "A"), track(2, "B")], Some(TrackListId(1)));
+
+        let diff = state.replace_track_list(vec![track(2, "B"), track(1, "A")], Some(TrackListId(1)));
+        assert!(diff.list_changed);
+        assert!(diff.metadata_changed.is_empty());
+        assert_eq!(state.track_ids(), vec![TrackListId(2), TrackListId(1)]);
+    }
+
+    #[test]
+    fn a_metadata_change_is_reported_for_its_row_only() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        state.replace_track_list(vec![track(1, "A"), track(2, "B")], Some(TrackListId(1)));
+
+        let diff = state.replace_track_list(vec![track(1, "A"), track(2, "B renamed")], Some(TrackListId(1)));
+        assert!(!diff.list_changed);
+        assert_eq!(diff.metadata_changed, vec![TrackListId(2)]);
+    }
+
+    #[test]
+    fn a_removed_row_is_not_a_metadata_change() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        state.replace_track_list(vec![track(1, "A"), track(2, "B")], Some(TrackListId(1)));
+
+        let diff = state.replace_track_list(vec![track(1, "A")], Some(TrackListId(1)));
+        assert!(diff.list_changed);
+        assert!(diff.metadata_changed.is_empty());
+    }
+
+    #[test]
+    fn a_current_row_change_is_not_a_track_list_change() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        let tracks = vec![track(1, "A"), track(2, "B")];
+        state.replace_track_list(tracks.clone(), Some(TrackListId(1)));
+
+        let diff = state.replace_track_list(tracks, Some(TrackListId(2)));
+        assert!(!diff.list_changed);
+        assert!(diff.metadata_changed.is_empty());
+        assert_eq!(state.current_track_path(), ServiceState::track_path(TrackListId(2)));
+    }
+
+    #[test]
+    fn the_current_path_is_the_root_when_the_current_row_is_not_listed() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        state.replace_track_list(vec![track(1, "A")], Some(TrackListId(2)));
+
+        assert_eq!(&*state.current_track_path(), "/");
     }
 }

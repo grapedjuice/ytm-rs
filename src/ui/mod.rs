@@ -2972,6 +2972,8 @@ impl eframe::App for App {
             titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
+        // What of the queue drawer is below the Settings sheet's region.
+        let mut queue_foot = None;
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
@@ -3079,19 +3081,6 @@ impl eframe::App for App {
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
             }
-            if beside_bar {
-                let [x, y] = look.chrome.bar_margin;
-                let r = egui::Panel::bottom("player").resizable(false)
-                    .exact_size(self.bar_height())
-                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 }))
-                    .show_separator_line(false)
-                    .show(ui, |ui| ui.max_rect())
-                    .inner;
-                // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
-                let slot = r.with_min_x(r.left() - side.response.rect.width());
-                floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
-                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
-            }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
@@ -3121,6 +3110,24 @@ impl eframe::App for App {
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
+                if beside_bar {
+                    queue_foot = Some(panel.response.rect.with_min_y(screen.bottom() - self.bar_height()));
+                }
+            }
+            // After Up next, so a full-height drawer reaches the window's bottom beside the
+            // floating player bar instead of stopping above it (#1217).
+            if beside_bar {
+                let [x, y] = look.chrome.bar_margin;
+                let r = egui::Panel::bottom("player").resizable(false)
+                    .exact_size(self.bar_height())
+                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 }))
+                    .show_separator_line(false)
+                    .show(ui, |ui| ui.max_rect())
+                    .inner;
+                // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
+                let slot = r.with_min_x(r.left() - side.response.rect.width());
+                floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
+                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
@@ -3191,6 +3198,14 @@ impl eframe::App for App {
         // A click on the sidebar closes it all the way down, beside the bar too.
         if let Some(r) = side_foot.filter(|_| self.settings_open) {
             let area = egui::Area::new(egui::Id::unique("settings-side-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
+            ctx.move_to_top(area.layer());
+            if area.show(&ctx, |ui| ui.allocate_rect(r, egui::Sense::click()).clicked()).inner {
+                self.settings_open = false;
+            }
+        }
+        // And a click on the drawer beside the bar closes Settings too.
+        if let Some(r) = queue_foot.filter(|_| self.settings_open) {
+            let area = egui::Area::new(egui::Id::unique("settings-queue-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
             ctx.move_to_top(area.layer());
             if area.show(&ctx, |ui| ui.allocate_rect(r, egui::Sense::click()).clicked()).inner {
                 self.settings_open = false;

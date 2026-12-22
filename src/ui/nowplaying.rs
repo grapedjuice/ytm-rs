@@ -344,6 +344,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(ui.ctx(), content);
+    // Whether the title under the cover (or video) can show the quality pill beside the name.
+    let title_badge = title_shows_badge(app, wide, video_mode);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
     // In some themes full screen's header leaves until the pointer moves. It comes back at once, and for the keyboard too.
@@ -393,12 +395,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // meanwhile.
     let extras = if super::titlebar::notch_shown(ui.ctx()) {
         if app.np_open {
-            notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode, switch_at)
+            notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode, title_badge, switch_at)
         } else {
             Rect::NOTHING
         }
     } else {
-        classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, switch_at)
+        classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, title_badge, switch_at)
     };
     if switch && clears_switch(extras, switch_at) {
         song_video_switch(app, ui, header);
@@ -412,7 +414,7 @@ fn extras_hovered(pointer: Option<egui::Pos2>, near: Rect, switch_at: Option<Rec
 }
 
 #[allow(clippy::too_many_arguments)]
-fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, switch_at: Option<Rect>) -> Rect {
+fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> Rect {
     // Its own id: the covers and cards drawn before it come and go, which would shift its buttons' ids (and lose focus).
     let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
     // macOS: past the traffic lights, which stay over now playing.
@@ -445,7 +447,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
         }
         ui.add_space(8.0);
         let right = ui.cursor().right();
-        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, switch_at);
+        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, title_badge, switch_at);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused, true)));
         Rect::from_x_y_ranges(right - full_w * t..=right, header.y_range())
     }).inner
@@ -455,7 +457,7 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
 /// ⋯ menu in the window buttons', and Lyrics, Up next and full screen sliding out beside
 /// it when the pointer comes near.
 #[allow(clippy::too_many_arguments)]
-fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, switch_at: Option<Rect>) -> Rect {
+fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> Rect {
     use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
     // Now playing's first pass only measures it and draws nothing: the notch would show
     // room for buttons that aren't there.
@@ -489,7 +491,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
         n.add_space(GAP);
-        header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode, switch_at)
+        header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode, title_badge, switch_at)
     } else {
         (full_w, false)
     };
@@ -502,7 +504,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
 /// The quality pill is left out where it would touch the Song/Video switch at `switch_at`.
 /// Their full width now, and whether one has keyboard focus.
 #[allow(clippy::too_many_arguments)]
-fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool, switch_at: Option<Rect>) -> (f32, bool) {
+fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool, title_badge: bool, switch_at: Option<Rect>) -> (f32, bool) {
     let h = if compact { super::titlebar::NOTCH_BUTTON.y } else { ui.max_rect().height() };
     let (slot, _) = ui.allocate_exact_size(vec2(full_w * t, h), Sense::hover());
     let mut eui = ui.new_child(
@@ -565,8 +567,9 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     // so this doesn't change as they slide.
     let heard = app.playing_track().cloned();
     let space = if compact { 2.0 } else { 6.0 };
-    // Beside the song's name instead (Settings › Appearance), not here as well.
-    if !app.quality_badge
+    // Beside the song's name instead (Settings › Appearance), not here as well, unless the
+    // title can't show it (the corner layout, the info card, a hidden title).
+    if (!app.quality_badge || !title_badge)
         && let Some(t) = heard
         && let Some(info) = app.stream_info_for(&t.id)
         && let Some(label) = info.short()
@@ -626,6 +629,23 @@ fn paint_pill(ui: &mut Ui, rect: Rect, resp: &egui::Response, label: &str, font:
     ui.painter().galley(rect.center() - text.size() / 2.0, text, fg);
 }
 
+/// Whether Now playing's title block is drawn, and can show the quality pill beside the song's
+/// name. Not with the corner layout (wide), the theme's info card, or a theme that hides the
+/// title. A video has its own title, which only `shows_title` governs.
+fn title_shows_badge(app: &App, wide: bool, video: bool) -> bool {
+    let look = app.look();
+    let np = &look.now_playing;
+    if !np.shows_title(app.fullscreen) {
+        return false;
+    }
+    if video {
+        return true;
+    }
+    let cs = &look.cover;
+    let corner = wide && (cs.layout_in(app.fullscreen) == crate::preset::Layout::Corner || (app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout)));
+    !np.shows_info_card(app.fullscreen) && !corner
+}
+
 /// Settings › Appearance › Quality beside the song name: the pill moves from Now playing's
 /// header to the song's name. The playing song's stream info, when the setting is on and
 /// something of it is known.
@@ -642,7 +662,8 @@ pub(super) fn quality_badge_width(app: &App, ui: &Ui, track: &crate::model::Trac
 
 /// The pill beside a song's name, its top left at `at`: the compact size, drawn for Now
 /// playing's dark backdrop (`dark`) or the glass of the player bar and the mini player.
-/// A click opens Song info, as the header's does.
+/// A click opens the playing song's Song info, as the header's does: the listed track can be
+/// a different upload.
 pub(super) fn quality_badge_at(app: &mut App, ui: &mut Ui, at: egui::Pos2, track: &crate::model::Track, dark: bool) {
     let Some(info) = badge_info(app.quality_badge, app.stream_info_for(&track.id)) else { return };
     let Some(label) = info.short() else { return };
@@ -651,8 +672,10 @@ pub(super) fn quality_badge_at(app: &mut App, ui: &mut Ui, at: egui::Pos2, track
     paint_pill(ui, rect, &resp, &label, quality_pill_font(true).0, dark);
     let details = [info.full(), Some(info.origin_label())].into_iter().flatten().collect::<Vec<_>>().join("\n");
     let resp = resp.on_hover_text(format!("{details}\n{}", crate::tr!("ui-audio-more")));
-    if resp.clicked() {
-        app.actions.push(Action::SongInfo(track.clone()));
+    if resp.clicked()
+        && let Some(t) = app.playing_track().cloned()
+    {
+        app.actions.push(Action::SongInfo(t));
     }
 }
 
@@ -1618,7 +1641,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         } else {
             widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w)
         };
-        quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
+        if pw > 0.0 {
+            quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
+        }
         // Each artist opens their own page (features included).
         widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
     }
@@ -1780,7 +1805,9 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         let pw = quality_badge_width(app, ui, track).map_or(0.0, |pw| pw + 6.0);
         let pw = if fit.x > pw + 80.0 { pw } else { 0.0 };
         let title = widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x - pw);
-        quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
+        if pw > 0.0 {
+            quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
+        }
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
     }
     if look.now_playing.video_pill {

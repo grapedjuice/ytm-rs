@@ -353,6 +353,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     });
     if close || modal.should_close() {
         app.notes_dialog = None;
+        // A question may have waited for it.
+        ctx.request_repaint();
     }
     if restart {
         app.notes_dialog = None;

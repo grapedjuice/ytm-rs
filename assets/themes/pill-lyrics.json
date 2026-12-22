@@ -1,0 +1,89 @@
+{
+  "font": "SF Pro Display",
+  "font_rem": [
+    [
+      0,
+      3
+    ],
+    [
+      1279,
+      5
+    ]
+  ],
+  "dim_alpha": 0.2,
+  "past": [
+    [
+      0,
+      5
+    ]
+  ],
+  "upcoming": [
+    [
+      1,
+      2
+    ],
+    [
+      1,
+      3.5
+    ],
+    [
+      1,
+      5
+    ],
+    [
+      1,
+      6.5
+    ],
+    [
+      1,
+      8
+    ],
+    [
+      1,
+      9.5
+    ]
+  ],
+  "opacity_transition": {
+    "frac": 0,
+    "secs": 0.4,
+    "delay": 0
+  },
+  "blur_transition": {
+    "frac": 0,
+    "secs": 0.4,
+    "delay": 0
+  },
+  "scroll_scale": 0.95,
+  "credits_alpha": [
+    0.35,
+    1.0
+  ],
+  "credits_center": true,
+  "credits_weight": "semibold",
+  "credits_margin_rem": 4,
+  "hide_instrumental_only": true,
+  "line_stagger": 0.0,
+  "rest_scale": 0.95,
+  "active_scale": 1.0,
+  "scale_secs": 0.6,
+  "wobble": false,
+  "glow_alpha": 0.0,
+  "long_glow_alpha": 1.0,
+  "glow_rem": 1.0,
+  "background_em": 0.65,
+  "scroll_secs": 0.8,
+  "scroll_ease": [
+    0.45,
+    0.0,
+    0.15,
+    1.0
+  ],
+  "scroll_offset": 0.6,
+  "early_scroll": 0.67,
+  "line_ease": [
+    0.0,
+    0.0,
+    0.58,
+    1.0
+  ]
+}

@@ -4184,6 +4184,19 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
+        setting_row(ui, tr!("settings-sidebar-logo"), Some(tr!("settings-sidebar-logo-desc")), |ui| {
+            let btn = dropdown_button(ui, app.sidebar_logo.label(), 140.0, tr!("settings-sidebar-logo"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 140.0);
+                for choice in super::SidebarLogo::ALL {
+                    if option_row(ui, choice.label(), choice == app.sidebar_logo).clicked() {
+                        app.sidebar_logo = choice;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));
         });

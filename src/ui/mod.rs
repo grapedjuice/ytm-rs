@@ -107,6 +107,38 @@ pub enum Page {
     Jam,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(super) enum SidebarLogo {
+    #[default]
+    Aeri,
+    YtMusic,
+}
+
+impl SidebarLogo {
+    pub(super) const ALL: [Self; 2] = [Self::Aeri, Self::YtMusic];
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::Aeri => "aeri",
+            Self::YtMusic => "yt_music",
+        }
+    }
+
+    pub(super) fn from_key(key: &str) -> Self {
+        match key {
+            "yt_music" => Self::YtMusic,
+            _ => Self::Aeri,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Aeri => "Aeri",
+            Self::YtMusic => "YT Music",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
 pub enum LibTab {
     Playlists,
@@ -1188,6 +1220,8 @@ pub struct App {
     pub(super) disable_rtss: bool,
     /// Settings › App icon (`appicon::ALL` id).
     app_icon: &'static str,
+    /// Settings › Appearance › Sidebar logo.
+    sidebar_logo: SidebarLogo,
     /// The tray icon, while "Close to tray" is on.
     tray: Option<crate::tray::Tray>,
     /// The window's title as last set (`sync_title`).
@@ -1620,6 +1654,7 @@ impl App {
             wgpu_renderer,
             disable_rtss,
             app_icon,
+            sidebar_logo: SidebarLogo::from_key(&get("sidebar_logo").unwrap_or_default()),
             tray: None,
             window_title: "Aeri".to_owned(),
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
@@ -3512,6 +3547,7 @@ impl App {
         }
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
+        storage.set_string("sidebar_logo", self.sidebar_logo.key().to_owned());
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));

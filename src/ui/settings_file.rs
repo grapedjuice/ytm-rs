@@ -36,7 +36,7 @@ pub const KEYS: &[&str] = &[
     "audio_cache", "audio_cache_gb", "listening_history",
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
-    "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
+    "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "sidebar_logo", "reactive_bg", "visualizer", "dim_bright",
     "smooth_scroll", "rubber_band", "seek_knob_always", "centered_search_bar", "artist_column", "time_left", "sidebar_collapsed", "np_art",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_offset",
@@ -59,7 +59,7 @@ const NUMBERS: &[&str] = &[
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
     "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
-    "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_weight",
+    "download_format", "language", "appearance", "custom_accent", "theme", "font", "sidebar_logo", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_weight",
     "lyric_look", "lyric_font", "update_channel", "sing_model",
 ];
 /// No text preference comes close to this long.

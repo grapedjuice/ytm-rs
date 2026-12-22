@@ -64,6 +64,8 @@ mod vector;
 mod wheel;
 mod widgets;
 
+pub(crate) use queue::{Entry, EntryId};
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2688,6 +2690,7 @@ impl eframe::App for App {
                 ctx.request_repaint_after(wait);
             }
             m.sync_modes(self.queue.shuffled(), self.queue.repeat);
+            m.sync_queue(&self.queue.entries, self.queue.current_entry().map(|entry| entry.id));
         }
         // No sleep while playing, and the screen stays on for a video on show: this song's
         // (picture in picture keeps the last one's player for a song after it), or for

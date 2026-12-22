@@ -8,9 +8,9 @@ use dbus::arg::Variant;
 use dbus::{MethodErr, Path};
 use dbus_crossroads::{Crossroads, IfaceBuilder};
 
-use crate::{LoopStatus, MediaControlEvent, MediaPosition, SeekDirection};
+use crate::{LoopStatus, MediaControlEvent, MediaPosition, PlaylistId, SeekDirection};
 
-use super::controls::{create_metadata_dict, MetadataDict, ServiceState};
+use super::controls::{create_metadata_dict, playlist_path, MetadataDict, ServiceState, PLAYLIST_ORDERINGS};
 
 pub type Signal<A> = Box<dyn Fn(&Path, &A) -> dbus::Message + Send + Sync + 'static>;
 
@@ -19,6 +19,7 @@ pub struct Signals {
     pub seeked: Signal<(i64,)>,
     pub track_list_replaced: Signal<(Vec<Path<'static>>, Path<'static>)>,
     pub track_metadata_changed: Signal<(Path<'static>, MetadataDict)>,
+    pub playlist_changed: Signal<((Path<'static>, String, String),)>,
 }
 
 pub fn register_methods<F>(
@@ -34,6 +35,7 @@ where
     let mut seeked = None;
     let mut track_list_replaced = None;
     let mut track_metadata_changed = None;
+    let mut playlist_changed = None;
     let app_interface = cr.register("org.mpris.MediaPlayer2", {
         let event_handler = event_handler.clone();
 
@@ -317,9 +319,63 @@ where
         );
     });
 
+    let playlists_interface = cr.register("org.mpris.MediaPlayer2.Playlists", |b| {
+        b.method("GetPlaylists", ("Index", "MaxCount", "Order", "ReverseOrder"), ("Playlists",), {
+            let state = state.clone();
+            move |_, _, (index, max_count, order, reverse): (u32, u32, String, bool)| {
+                let state = state.lock().unwrap();
+                Ok((state.playlists_page(index, max_count, &order, reverse),))
+            }
+        });
+
+        b.method("ActivatePlaylist", ("PlaylistId",), (), {
+            let state = state.clone();
+            let event_handler = event_handler.clone();
+            move |_, _, (playlist_id,): (Path<'static>,)| {
+                let id = state
+                    .lock()
+                    .unwrap()
+                    .playlists
+                    .iter()
+                    .find(|playlist| playlist_path(&playlist.id) == playlist_id)
+                    .map(|playlist| playlist.id.clone());
+                if let Some(id) = id {
+                    (event_handler.lock().unwrap())(MediaControlEvent::ActivatePlaylist(PlaylistId(id)));
+                }
+                Ok(())
+            }
+        });
+
+        b.property("PlaylistCount")
+            .get({
+                let state = state.clone();
+                move |_, _| Ok(state.lock().unwrap().playlist_count())
+            })
+            .emits_changed_true();
+
+        b.property("Orderings")
+            .get(|_, _| {
+                let orderings: Vec<String> = PLAYLIST_ORDERINGS.iter().map(|ordering| (*ordering).to_owned()).collect();
+                Ok(orderings)
+            })
+            .emits_changed_const();
+
+        b.property("ActivePlaylist")
+            .get({
+                let state = state.clone();
+                move |_, _| Ok(state.lock().unwrap().active_playlist_value())
+            })
+            .emits_changed_true();
+
+        playlist_changed = Some(
+            b.signal::<((Path<'static>, String, String),), _>("PlaylistChanged", ("Playlist",))
+                .msg_fn(),
+        );
+    });
+
     cr.insert(
         "/org/mpris/MediaPlayer2",
-        &[app_interface, player_interface, track_list_interface],
+        &[app_interface, player_interface, track_list_interface, playlists_interface],
         (),
     );
 
@@ -327,6 +383,7 @@ where
         seeked: seeked.expect("the Player interface registers Seeked"),
         track_list_replaced: track_list_replaced.expect("the TrackList interface registers TrackListReplaced"),
         track_metadata_changed: track_metadata_changed.expect("the TrackList interface registers TrackMetadataChanged"),
+        playlist_changed: playlist_changed.expect("the Playlists interface registers PlaylistChanged"),
     };
 
     (cr, signals)

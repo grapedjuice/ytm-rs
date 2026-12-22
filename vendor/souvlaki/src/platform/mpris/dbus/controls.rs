@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::super::Error;
 use crate::{
-    LoopStatus, MediaControlEvent, MediaMetadata, MediaPlayback, PlatformConfig, TrackListEntry, TrackListId,
+    LoopStatus, MediaControlEvent, MediaMetadata, MediaPlayback, Playlist, PlatformConfig, TrackListEntry, TrackListId,
 };
 
 /// The metadata map MPRIS carries: a mapping from metadata attribute names to values.
@@ -40,6 +40,8 @@ enum InternalEvent {
     ChangeLoopStatus(LoopStatus),
     ChangeTrackList(Vec<OwnedTrack>, Option<TrackListId>),
     ChangeCurrentTrack(Option<TrackListId>),
+    ChangePlaylists(Vec<OwnedPlaylist>),
+    ChangeActivePlaylist(Option<OwnedPlaylist>),
     Seeked(Duration),
     Kill,
 }
@@ -59,6 +61,8 @@ pub struct ServiceState {
     pub loop_status: LoopStatus,
     pub tracks: Vec<OwnedTrack>,
     pub current_track: Option<TrackListId>,
+    pub playlists: Vec<OwnedPlaylist>,
+    pub active_playlist: Option<OwnedPlaylist>,
 }
 
 /// One entry of the service's track list.
@@ -75,6 +79,49 @@ pub struct TrackListDiff {
     pub list_changed: bool,
     /// The rows still in the list whose metadata changed.
     pub metadata_changed: Vec<TrackListId>,
+}
+
+/// The playlist orderings the service offers.
+pub const PLAYLIST_ORDERINGS: [&str; 2] = ["Alphabetical", "UserDefined"];
+
+/// One playlist as the service holds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedPlaylist {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+}
+
+impl OwnedPlaylist {
+    /// The `(Id, Name, Icon)` tuple MPRIS publishes.
+    pub fn tuple(&self) -> (Path<'static>, String, String) {
+        (playlist_path(&self.id), self.name.clone(), self.icon.clone().unwrap_or_default())
+    }
+}
+
+/// What a playlist snapshot changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaylistDiff {
+    pub count_changed: bool,
+    /// The playlists still present whose name or icon changed.
+    pub changed: Vec<OwnedPlaylist>,
+}
+
+/// The object path of the playlist with `id`.
+pub fn playlist_path(id: &str) -> Path<'static> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(id.len() * 2);
+    for byte in id.bytes() {
+        hex.push(HEX[(byte >> 4) as usize] as char);
+        hex.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Path::from(format!("/org/mpris/MediaPlayer2/Playlists/p{hex}"))
+}
+
+impl From<&Playlist<'_>> for OwnedPlaylist {
+    fn from(playlist: &Playlist<'_>) -> Self {
+        Self { id: playlist.id.to_owned(), name: playlist.name.to_owned(), icon: playlist.icon.map(str::to_owned) }
+    }
 }
 
 impl ServiceState {
@@ -181,6 +228,58 @@ impl ServiceState {
     /// The metadata of `track` as the track list publishes it.
     pub fn track_metadata(track: &OwnedTrack) -> MetadataDict {
         create_metadata_dict(&track.metadata, Some(track.id))
+    }
+
+    /// The service's copy of a playlist snapshot, and the change it made.
+    pub fn replace_playlists(&mut self, playlists: Vec<OwnedPlaylist>) -> PlaylistDiff {
+        let count_changed = self.playlists.len() != playlists.len();
+        let old: HashMap<&str, &OwnedPlaylist> = self.playlists.iter().map(|playlist| (playlist.id.as_str(), playlist)).collect();
+        let changed = playlists
+            .iter()
+            .filter(|playlist| {
+                matches!(old.get(playlist.id.as_str()), Some(old) if old.name != playlist.name || old.icon != playlist.icon)
+            })
+            .cloned()
+            .collect();
+
+        self.playlists = playlists;
+        PlaylistDiff { count_changed, changed }
+    }
+
+    /// The active playlist, without replacing the list.
+    pub fn set_active_playlist(&mut self, active: Option<OwnedPlaylist>) {
+        self.active_playlist = active;
+    }
+
+    /// How many playlists are published.
+    pub fn playlist_count(&self) -> u32 {
+        u32::try_from(self.playlists.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The playlists in `order`, reversed when asked, from `index` for at most
+    /// `max_count` entries.
+    pub fn playlists_page(&self, index: u32, max_count: u32, order: &str, reverse: bool) -> Vec<(Path<'static>, String, String)> {
+        let mut ordered: Vec<&OwnedPlaylist> = self.playlists.iter().collect();
+        if order == "Alphabetical" {
+            ordered.sort_by_key(|playlist| playlist.name.to_lowercase());
+        }
+        if reverse {
+            ordered.reverse();
+        }
+        ordered
+            .into_iter()
+            .skip(index as usize)
+            .take(max_count as usize)
+            .map(OwnedPlaylist::tuple)
+            .collect()
+    }
+
+    /// The `ActivePlaylist` value: validity and the `(Id, Name, Icon)` tuple.
+    pub fn active_playlist_value(&self) -> (bool, (Path<'static>, String, String)) {
+        match &self.active_playlist {
+            Some(playlist) => (true, playlist.tuple()),
+            None => (false, (Path::default(), String::new(), String::new())),
+        }
     }
 }
 
@@ -341,6 +440,17 @@ impl MediaControls {
         self.send_internal_event(InternalEvent::ChangeCurrentTrack(current))
     }
 
+    /// Set the playlists the Playlists interface publishes.
+    pub fn set_playlists(&mut self, playlists: &[Playlist<'_>]) -> Result<(), Error> {
+        let playlists = playlists.iter().map(OwnedPlaylist::from).collect();
+        self.send_internal_event(InternalEvent::ChangePlaylists(playlists))
+    }
+
+    /// Set the playlist the Playlists interface reports as active.
+    pub fn set_active_playlist(&mut self, active: Option<&Playlist<'_>>) -> Result<(), Error> {
+        self.send_internal_event(InternalEvent::ChangeActivePlaylist(active.map(OwnedPlaylist::from)))
+    }
+
     /// Set the volume level (0.0-1.0) (Only available on MPRIS)
     pub fn set_volume(&mut self, volume: f64) -> Result<(), Error> {
         self.send_internal_event(InternalEvent::ChangeVolume(volume))
@@ -393,6 +503,8 @@ where
         loop_status: LoopStatus::None,
         tracks: Vec::new(),
         current_track: None,
+        playlists: Vec::new(),
+        active_playlist: None,
     }));
     let event_handler = Arc::new(Mutex::new(event_handler));
 
@@ -421,6 +533,8 @@ where
         let mut changed_properties = HashMap::new();
         let mut seeked = None;
         let mut track_list_updates = Vec::new();
+        let mut playlist_properties: HashMap<String, Variant<Box<dyn RefArg>>> = HashMap::new();
+        let mut playlist_changed = Vec::new();
 
         for event in std::iter::once(first).chain(event_channel.try_iter()) {
             let mut state = state.lock().unwrap();
@@ -476,6 +590,25 @@ where
                     }
                 }
                 InternalEvent::ChangeCurrentTrack(current) => state.set_current_track(current),
+                InternalEvent::ChangePlaylists(playlists) => {
+                    let diff = state.replace_playlists(playlists);
+                    if diff.count_changed {
+                        playlist_properties.insert(
+                            "PlaylistCount".to_owned(),
+                            Variant(Box::new(state.playlist_count())),
+                        );
+                    }
+                    playlist_changed.extend(diff.changed.into_iter().map(|playlist| playlist.tuple()));
+                }
+                InternalEvent::ChangeActivePlaylist(active) => {
+                    if state.active_playlist != active {
+                        state.set_active_playlist(active);
+                        playlist_properties.insert(
+                            "ActivePlaylist".to_owned(),
+                            Variant(Box::new(state.active_playlist_value())),
+                        );
+                    }
+                }
                 InternalEvent::Seeked(position) => seeked = Some(position),
             }
         }
@@ -505,6 +638,17 @@ where
                     conn.send((signals.track_metadata_changed)(&path, &(id, metadata))).ok();
                 }
             }
+        }
+        if !playlist_properties.is_empty() {
+            let properties_changed = PropertiesPropertiesChanged {
+                interface_name: "org.mpris.MediaPlayer2.Playlists".to_owned(),
+                changed_properties: playlist_properties,
+                invalidated_properties: Vec::new(),
+            };
+            conn.send(properties_changed.to_emit_message(&path)).ok();
+        }
+        for playlist in playlist_changed {
+            conn.send((signals.playlist_changed)(&path, &(playlist,))).ok();
         }
         // ytm-rs: after the new position, so a widget that reads Position on `Seeked` gets
         // it. In microseconds, as MPRIS has it.
@@ -542,6 +686,8 @@ mod tests {
             loop_status: LoopStatus::None,
             tracks: Vec::new(),
             current_track: None,
+            playlists: Vec::new(),
+            active_playlist: None,
         }
     }
 
@@ -550,6 +696,10 @@ mod tests {
             id: TrackListId(id),
             metadata: OwnedMetadata { title: Some(title.to_owned()), ..Default::default() },
         }
+    }
+
+    fn playlist(id: &str, name: &str, icon: Option<&str>) -> OwnedPlaylist {
+        OwnedPlaylist { id: id.to_owned(), name: name.to_owned(), icon: icon.map(str::to_owned) }
     }
 
     #[test]
@@ -724,5 +874,59 @@ mod tests {
         state.replace_track_list(vec![track(1, "A")], Some(TrackListId(2)));
 
         assert_eq!(&*state.current_track_path(), "/");
+    }
+
+    #[test]
+    fn playlist_paths_encode_their_identity() {
+        assert_eq!(
+            &*playlist_path("PL-1"),
+            "/org/mpris/MediaPlayer2/Playlists/p504c2d31"
+        );
+        assert_ne!(playlist_path("PL-1"), playlist_path("PL-2"));
+    }
+
+    #[test]
+    fn playlists_keep_the_requested_order_and_page() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        state.replace_playlists(vec![playlist("PLb", "Beta", None), playlist("PLa", "Alpha", None), playlist("PLc", "Charlie", None)]);
+        let names = |page: Vec<(Path<'static>, String, String)>| page.into_iter().map(|(_, name, _)| name).collect::<Vec<_>>();
+
+        assert_eq!(names(state.playlists_page(0, 10, "UserDefined", false)), ["Beta", "Alpha", "Charlie"]);
+        assert_eq!(names(state.playlists_page(0, 10, "Alphabetical", false)), ["Alpha", "Beta", "Charlie"]);
+        assert_eq!(names(state.playlists_page(0, 10, "Alphabetical", true)), ["Charlie", "Beta", "Alpha"]);
+        assert_eq!(names(state.playlists_page(1, 1, "Alphabetical", false)), ["Beta"]);
+        assert!(state.playlists_page(0, 10, "Unknown", false).len() == 3);
+    }
+
+    #[test]
+    fn a_playlist_change_reports_count_and_changed_metadata() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        let first = state.replace_playlists(vec![playlist("PLa", "Alpha", None), playlist("PLb", "Beta", None)]);
+        assert!(first.count_changed);
+        assert!(first.changed.is_empty());
+
+        let same = state.replace_playlists(vec![playlist("PLa", "Alpha", None), playlist("PLb", "Beta", None)]);
+        assert!(!same.count_changed);
+        assert!(same.changed.is_empty());
+
+        let renamed = state.replace_playlists(vec![playlist("PLa", "Alpha", None), playlist("PLb", "Beta renamed", Some("icon"))]);
+        assert!(!renamed.count_changed);
+        assert_eq!(renamed.changed, vec![playlist("PLb", "Beta renamed", Some("icon"))]);
+
+        let removed = state.replace_playlists(vec![playlist("PLa", "Alpha", None)]);
+        assert!(removed.count_changed);
+        assert!(removed.changed.is_empty());
+    }
+
+    #[test]
+    fn an_active_playlist_is_valid_only_while_one_is_set() {
+        let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        assert!(!state.active_playlist_value().0);
+
+        state.set_active_playlist(Some(playlist("PLa", "Alpha", Some("icon"))));
+        assert_eq!(state.active_playlist_value(), (true, (playlist_path("PLa"), "Alpha".to_owned(), "icon".to_owned())));
+
+        state.set_active_playlist(None);
+        assert!(!state.active_playlist_value().0);
     }
 }

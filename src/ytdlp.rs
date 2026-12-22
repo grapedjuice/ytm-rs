@@ -472,7 +472,8 @@ fn version_of(bin: &Path, stop: &AtomicBool) -> Option<String> {
         return Some(v.clone());
     }
     let mut cmd = Command::new(bin);
-    cmd.arg("--version");
+    // As in `run`: `bin` is in the data folder.
+    cmd.arg("--version").current_dir(bin.parent()?);
     let out = Running::start(&mut cmd).ok()?.finish(VERSION_LIMIT, stop).ok()?.filter(|o| o.status.success())?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if v.is_empty() || v.len() > 40 {
@@ -653,6 +654,8 @@ async fn with_newer<T, F: Future<Output = (Option<SystemTime>, anyhow::Result<T>
 /// `cancel`: the stream isn't wanted any more, so a wait for it, or for yt-dlp, ends
 /// (`Cancelled`).
 pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format, cancel: Cancel<'_>) -> anyhow::Result<Stream> {
+    // `YTM_DATA_DIR` may be relative, and yt-dlp runs in another folder than this app.
+    let data_dir = &std::path::absolute(data_dir)?;
     let until = Instant::now() + FETCH_WAIT;
     let (bin, newer) = ensure(http, data_dir, YTDLP, until, cancel).await?;
     // Signed in, yt-dlp can't get at the audio without solving YouTube's challenges: with
@@ -772,7 +775,10 @@ impl Unpacked {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("{UNPACKED}{nonce}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let temp = std::env::temp_dir();
+        // Not relative: yt-dlp runs in another folder than this app.
+        let temp = std::path::absolute(&temp).unwrap_or(temp);
+        let dir = temp.join(format!("{UNPACKED}{nonce}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         #[cfg(unix)]
         let made = {
             use std::os::unix::fs::DirBuilderExt;
@@ -952,6 +958,9 @@ fn run(bin: &Path, version: Option<&str>, ask: &Ask, in_place: RwLockReadGuard<'
     written?;
 
     let mut cmd = Command::new(bin);
+    // yt-dlp takes a config file, whose options can run commands, and on Windows Node or
+    // Deno too, from the folder it's started in: not the one this app was started from.
+    cmd.current_dir(data_dir);
     let selector = selector(format);
     cmd.args(["--extractor-args", &extractor_args(format, version)]);
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
@@ -1420,6 +1429,51 @@ pub(crate) mod tests {
         assert!(!install(&bin, &first).unwrap());
         assert!(install(&bin, &of("2026.12.12").1).unwrap());
         assert_eq!(version().as_deref(), Some("2026.12.12"));
+    }
+
+    /// Each prints a file it finds only in the folder it's started in.
+    #[test]
+    fn ytdlp_is_started_in_the_data_folder() {
+        let dir = Dir::new("folder");
+        let (bin, script) = dir.program("cat answer", "type answer");
+        install(&bin, &script).unwrap();
+        let stop = AtomicBool::new(false);
+        std::fs::write(dir.0.join("answer"), "2026.12.20").unwrap();
+        assert_eq!(version_of(&bin, &stop).as_deref(), Some("2026.12.20"));
+        std::fs::write(dir.0.join("answer"), r#"{"url":"https://example.invalid/audio","filesize":123}"#).unwrap();
+        let stream = run(&bin, None, &ask(&dir.0, "video", ""), in_place(&stop).unwrap(), &stop).unwrap();
+        assert_eq!(stream.size, 123);
+    }
+
+    /// Unix only: there a script can pass for yt-dlp under its own name.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_relative_data_folder_is_made_absolute_for_ytdlp() {
+        let dir = Dir::new("relative");
+        // It answers only if it's told of a cookie file, and of the Node here if there's no
+        // other, by their whole paths.
+        let script = r#"#!/bin/sh
+[ "$1" = --version ] && echo 2026.12.20 && exit
+while [ $# -gt 0 ]; do
+    case "$1 $2" in
+        "--cookies /"*) [ -f "$2" ] && cat answer;;
+        "--js-runtimes node:/"*) ;;
+        "--js-runtimes node:"*) exit 1;;
+    esac
+    shift
+done
+"#;
+        install(&dir.0.join(BIN), script.as_bytes()).unwrap();
+        std::fs::write(dir.0.join("answer"), r#"{"url":"https://example.invalid/audio","filesize":123}"#).unwrap();
+        // A fresh Node, so none is downloaded.
+        std::fs::create_dir(dir.0.join("node")).unwrap();
+        std::fs::write(dir.0.join("node/node"), "").unwrap();
+        std::fs::write(dir.0.join("node/version"), "").unwrap();
+        let up: PathBuf = std::env::current_dir().unwrap().components().skip(1).map(|_| "..").collect();
+        let relative = up.join(dir.0.strip_prefix("/").unwrap());
+        assert!(relative.is_relative());
+        let stream = resolve(&reqwest::Client::new(), &relative, "", "video", Format::File, &|| false).await.unwrap();
+        assert_eq!(stream.size, 123);
     }
 
     #[test]

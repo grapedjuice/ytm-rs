@@ -1,12 +1,14 @@
 #![doc = include_str!("../README.md")]
 
 mod config;
+mod playlists;
 mod platform;
 mod track_list;
 
 use std::{fmt::Debug, time::Duration};
 
 pub use config::*;
+pub use playlists::{Playlist, PlaylistId};
 pub use platform::{Error, MediaControls};
 pub use track_list::{TrackListEntry, TrackListId};
 
@@ -70,6 +72,8 @@ pub enum MediaControlEvent {
     SetLoopStatus(LoopStatus),
     /// ytm-rs: select a track-list entry by its identity. (*MPRIS only*)
     GoTo(TrackListId),
+    /// ytm-rs: start playing the playlist with this identity. (*MPRIS only*)
+    ActivatePlaylist(PlaylistId),
 
     /// Bring the media player's user interface to the front using any appropriate mechanism available.
     Raise,

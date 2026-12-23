@@ -21,7 +21,7 @@ pub const MAX_BYTES: u64 = 1 << 20;
 pub const KEYS: &[&str] = &[
     // Playback
     "autoplay", "double_click_to_play", "smart_shuffle", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
-    "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "play_songs", "show_video", "video_quality",
+    "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "music_premium", "play_songs", "show_video", "video_quality",
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "keep_pitch", "reverb_room", "sing_on", "sing_level", "sing_model",
     // Content
@@ -37,7 +37,7 @@ pub const KEYS: &[&str] = &[
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
-    "smooth_scroll", "rubber_band", "seek_knob_always", "centered_search_bar", "artist_column", "time_left", "sidebar_collapsed", "np_art",
+    "smooth_scroll", "rubber_band", "seek_knob_always", "quality_badge", "centered_search_bar", "artist_column", "time_left", "sidebar_collapsed", "np_art",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_skip_languages", "lyric_offset",
     "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",

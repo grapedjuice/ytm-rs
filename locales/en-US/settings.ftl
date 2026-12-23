@@ -56,6 +56,8 @@ settings-no-channel = { $name } (No channel)
 settings-another-channel = Another channel
 settings-channel-not-during-transfer = Not while a transfer runs
 settings-switching = Switching…
+settings-music-premium = My account has YouTube Music Premium
+settings-music-premium-desc = Turn on if songs are slow to start while signed in with Music Premium. They start through the faster built-in player, and if YouTube refuses one, it plays the usual way.
 
 ## Playback
 
@@ -191,7 +193,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts.
+settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
@@ -204,6 +206,19 @@ settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+
+## Remembered songs: those with an equalizer, speed and effects of their own.
+
+settings-remembered-songs = Remembered songs
+# In a song's list of settings, after its speed: { $preset } is an equalizer preset, "Custom" or "Off".
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Forget
+settings-remembered-forget-all = Forget all
+settings-remembered-count =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 
 ## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
 
@@ -227,6 +242,8 @@ settings-source-no-search = That source can't look up songs, so it can't be used
 settings-source-declined = This source doesn't accept requests from Aeri.
 settings-source-already-added = That source is already in your list.
 settings-source-save-failed = Couldn't save your sources: { $error }
+# Under a source in the list, when its Test found that it works.
+settings-source-answered = This source answered.
 
 ## Music videos
 
@@ -321,6 +338,8 @@ settings-accent-coloured-controls = Accent-colored controls
 settings-accent-coloured-controls-desc = The play button and volume slider in the accent color, like the progress line.
 settings-always-show-seek-knob = Always show the seek knob
 settings-always-show-seek-knob-desc = The knob on the progress line stays up, not only when you point at it, in themes that have one.
+settings-quality-badge = Quality beside the song name
+settings-quality-badge-desc = Show the audio quality pill next to the song title instead of Now playing's header.
 settings-centered-search-bar = Centered search bar
 settings-centered-search-bar-desc = Put the search box in the middle of the top bar, instead of beside the navigation buttons.
 settings-artist-column = Artist column in song lists

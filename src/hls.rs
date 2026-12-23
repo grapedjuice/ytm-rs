@@ -8,7 +8,7 @@
 
 mod transport;
 
-pub(crate) use transport::unpack_audio;
+pub(crate) use transport::{AccessUnit, unpack_audio, unpack_video};
 
 use std::num::NonZero;
 use std::ops::Range;
@@ -47,7 +47,7 @@ pub(crate) fn media_playlist(base: &reqwest::Url, text: &str) -> anyhow::Result<
         }
     }
     anyhow::ensure!(pending.is_none(), "HLS duration has no segment");
-    anyhow::ensure!(duration.is_finite() && duration > 0.0, "empty HLS audio playlist");
+    anyhow::ensure!(duration.is_finite() && duration > 0.0, "empty HLS playlist");
     Ok(MediaPlaylist { segments, duration })
 }
 

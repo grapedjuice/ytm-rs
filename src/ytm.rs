@@ -3518,7 +3518,7 @@ fn parse_duration(s: &str) -> Option<u32> {
 /// 966万 回", "1,2 Mio. Aufrufe") → the number. A comma or dot before three digits groups
 /// thousands, before fewer it's the decimal point. A fraction without a unit after it isn't
 /// a count: `None`, rather than one off by the unit.
-fn count(s: &str) -> Option<u64> {
+pub(crate) fn count(s: &str) -> Option<u64> {
     count_and_rest(s).map(|(n, _)| n)
 }
 

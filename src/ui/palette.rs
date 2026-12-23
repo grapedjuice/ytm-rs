@@ -754,7 +754,7 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
             Act::Queue => app.toggle_queue(),
             Act::Mini => app.actions.push(Action::Mini(!app.mini.target())),
             Act::FullScreen => {
-                app.np_open = true;
+                app.set_np_open(true);
                 app.toggle_fullscreen(ctx);
             }
             Act::Jam if app.jam.active() => jam::leave(app),

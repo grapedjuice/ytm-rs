@@ -2,6 +2,7 @@
 //! after a dropped download, SponsorBlock, the art and lyrics that follow a song, and
 //! the session kept across launches and devices.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -855,7 +856,9 @@ impl App {
         // A song running into the next crossfades (so does Next, when that's switched
         // on); going back or picking a song cuts over. A jam's guest starts the next
         // song where the host is in it, a little past its start.
-        self.audio.send(if self.handoff && (from.is_zero() || self.jam.guest()) { AudioCmd::Handoff } else { AudioCmd::Stop });
+        let handoff = self.handoff && (from.is_zero() || self.jam.guest());
+        self.audio.send(if handoff { AudioCmd::Handoff } else { AudioCmd::Stop });
+        self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
         self.seek_drag = None;
@@ -864,6 +867,7 @@ impl App {
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of_current(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.song_lookup = song_of.is_some().then_some(self.generation);
+        self.start_sound(Arc::default());
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
         self.note_play(report);
         self.show_in_media(&shown);
@@ -949,14 +953,21 @@ impl App {
         // A few hundred bytes each: a long run's worth is let go at once.
         if self.heatmaps.len() >= 500 {
             self.heatmaps.clear();
+            self.likes.clear();
         }
         self.heatmaps.insert(id.clone(), None);
+        self.likes.insert(id.clone(), None);
         self.backend.request(Req::Heatmap { video_id: id });
     }
 
     /// What plays' "Most replayed" graph, when YouTube has one made for `secs` of it.
     pub(super) fn heatmap(&self, secs: f32) -> Option<&crate::heatmap::Heatmap> {
         self.heatmaps.get(self.playing_id()?)?.as_ref().filter(|h| h.fits(secs))
+    }
+
+    /// How many people like what plays on YouTube, once known and when not hidden.
+    pub(crate) fn playing_likes(&self) -> Option<u64> {
+        *self.likes.get(self.playing_id()?)?
     }
 
     /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
@@ -1034,24 +1045,43 @@ impl App {
     }
 
     pub(crate) fn set_eq(&self) {
-        self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip);
+        self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, 0);
+    }
+
+    /// The song now current plays at `speed`, its own: set before it can start, not with the
+    /// next frame, and out of the way of the one before, which may still be fading out.
+    fn start_sound(&mut self, speed: Arc<crate::audio::tempo::Speed>) {
+        self.audio.use_speed(speed);
+        self.song_sound.starting = true;
+        self.sync_song_sound();
+        self.sync_tempo();
     }
 
     /// Every frame: a jam starting or ending changes it too. Normal in a jam, where
     /// everyone hears the same song at the same moment (and no reverb, which is only
-    /// for here: downloads don't get it either). Fast with the pitch kept, the
-    /// transpose can only go so low; it's held there, so what's shown is what's heard.
+    /// for here: downloads don't get it either). What's shown is what's heard, so a
+    /// transpose that can't go as low is held where it can (`Tempo::heard`).
     pub(super) fn sync_tempo(&mut self) {
-        let normal = self.jam.active() || !self.tempo_on;
-        if !normal {
-            self.transpose = self.transpose.max(crate::audio::tempo::lowest_semitones(self.speed, self.keep_pitch));
-        }
-        self.audio.set_speed(if normal { 1.0 } else { self.speed });
-        self.audio.set_keep_pitch(self.keep_pitch);
-        self.audio.set_pitch(if normal { 0 } else { self.transpose });
-        self.audio.set_reverb(if normal { 0 } else { self.reverb }, self.reverb_room);
         // Sing stays on in a jam: it's only what this computer hears.
         crate::sing::set_level(self.sing_level as f32 / 100.0);
+        let in_use = self.tempo_in_use();
+        let tempo = self.sound().tempo.heard(in_use);
+        if in_use {
+            self.transpose = tempo.transpose;
+        }
+        tempo.put_in(&self.audio.status.speed_arc());
+        if self.sound_waits() {
+            return;
+        }
+        // Crossfaded into, they come in along with the song.
+        let over = self.song_sound.crossfading_into.take().map_or(0, |generation| self.audio.status.fades_in(generation));
+        // Told again even when they're the same: skipped to in the middle of a crossfade, its
+        // glide would go on without the song it was for.
+        let anew = std::mem::take(&mut self.song_sound.starting);
+        if std::mem::take(&mut self.song_sound.eq_due) || anew {
+            self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, over);
+        }
+        self.audio.set_reverb(tempo.reverb, tempo.room, over, anew);
     }
 
     /// Speed, transpose or reverb moved off normal.
@@ -1094,13 +1124,17 @@ impl App {
         }
         let repeat_one = self.repeats_one();
         let Some(track) = self.gapless_next(repeat_one).cloned() else { return };
+        // The song playing may have changed since the last frame.
+        self.sync_song_sound();
+        let speed = Arc::<crate::audio::tempo::Speed>::default();
+        self.staged_tempo(&track.id, None).put_in(&speed);
         let song_of = self.song_of(&track);
         let generation = self.alloc_generation();
         let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
         self.audio.status.staged_gen.store(generation, Ordering::Release);
-        self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None });
+        self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None, speed: speed.clone() });
         let ask = asked_of_sources(&track, self.jam.active());
-        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms, ask });
+        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms, ask, speed });
     }
 
     /// Drop any staged gapless next track (when the queue, repeat/shuffle, or settings change).
@@ -1112,7 +1146,8 @@ impl App {
     }
 
     /// Every frame: if what plays next no longer matches the staged gapless track, drop it so
-    /// the audio engine won't play the wrong one.
+    /// the audio engine won't play the wrong one. One that does is kept at its speed, which
+    /// may change until then.
     pub(super) fn sync_staged(&mut self) {
         let Some(staged) = &self.staged else { return };
         let repeat_one = self.repeats_one();
@@ -1123,7 +1158,9 @@ impl App {
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
             && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song);
-        if !matches {
+        if matches {
+            self.staged_tempo(&staged.track.id, staged.song.as_ref().map(|s| s.id.as_str())).put_in(&staged.speed);
+        } else {
             self.clear_staged();
         }
     }
@@ -1201,6 +1238,7 @@ impl App {
                 track
             }
         };
+        self.start_sound(staged.speed);
         self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation });
         self.note_play(true);
         self.show_in_media(&shown);

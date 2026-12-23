@@ -14,7 +14,7 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -58,7 +58,7 @@ impl App {
                             self.park_at_start();
                         }
                         // The last song ran out: radio's next songs carry on when they come.
-                        self.ended = self.queue.at_end() && !self.buffering;
+                        self.ended = self.queue.at_end_past(&self.hiding) && !self.buffering;
                         if self.ended {
                             self.top_up();
                         }
@@ -274,6 +274,8 @@ impl App {
                     h.loading_more = None;
                 }
             }
+            // Not one asked for before another country was picked.
+            Resp::Explore(e) if e.asked != self.charts_country => {}
             Resp::Explore(e) => {
                 self.explore = Some(e);
                 self.loading = false;
@@ -360,7 +362,7 @@ impl App {
                 if round == self.suggest_round && self.search_text.trim() == query {
                     // Explicit songs stay out while those are hidden. (Episodes come only
                     // with podcasts shown: see `ytm::suggestions`.)
-                    hits.retain(|c| !matches!(&c.target, Target::Song(t) if self.hide_explicit && t.explicit));
+                    hits.retain(|c| !matches!(&c.target, Target::Song(t) if (self.hide_explicit && t.explicit) || self.hiding.by_artist(t)));
                     self.suggestions = (query, terms, hits);
                     self.suggest_sel = None;
                 }
@@ -439,6 +441,23 @@ impl App {
             Resp::History(h) => {
                 self.history = Some(h);
                 self.loading = false;
+            }
+            Resp::ListenAgain { asked, .. } if asked != self.listen_again_asked => {}
+            Resp::ListenAgain { params, page, .. } => {
+                if self.page == Page::ListenAgain(params.clone()) {
+                    self.loading = false;
+                }
+                self.listen_again = Some(ListenAgainState { params, cards: page.cards, continuation: page.continuation, used: Default::default(), loading_more: false });
+            }
+            Resp::ListenAgainMore { token, cards, continuation } => {
+                let Some(l) = self.listen_again.as_mut() else { return };
+                // An answer for a page since refreshed or left isn't this list's.
+                if l.continuation.as_deref() != Some(token.as_str()) {
+                    return;
+                }
+                l.loading_more = false;
+                l.continuation = continuation.filter(|next| !l.used.contains(next));
+                l.cards.extend(cards);
             }
             Resp::UploadDeleted(t) => {
                 self.set_uploads(t);
@@ -614,15 +633,16 @@ impl App {
             }
             // Smart shuffle's: only the latest one asked for, while the queue is still
             // shuffled with that song playing. Never autoplay's, which adds to the end.
-            Resp::Radio { seed, tracks, smart: true, .. } => {
+            Resp::Radio { seed, mut tracks, smart: true, .. } => {
                 if self.smart_seed.as_ref() == Some(&seed) {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
+                        tracks.retain(|t| !self.hiding.hides(t));
                         self.queue.mix_in(tracks);
                     }
                 }
             }
-            Resp::Radio { seed, tracks, smart: false, ask } => {
+            Resp::Radio { seed, mut tracks, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
                 if self.radio_pending != Some(ask) {
                     return;
@@ -638,6 +658,7 @@ impl App {
                     return;
                 }
                 let had = self.queue.entries.len();
+                tracks.retain(|t| !self.hiding.hides(t));
                 self.queue.add_radio(&seed, tracks);
                 let grew = self.queue.entries.len() > had;
                 if std::mem::take(&mut self.ended) && grew {
@@ -1364,6 +1385,7 @@ impl App {
         self.sidebar_cache = None;
         self.library = None;
         self.history = None;
+        self.listen_again = None;
         self.uploads = None;
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
@@ -1394,7 +1416,7 @@ impl App {
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.
         let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
-        if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads)) {
+        if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads) | Page::ListenAgain(_)) {
             self.refresh();
         }
         self.home = None;

@@ -1,12 +1,15 @@
 //! Find in a song list: the box above a list, narrowing it to the songs that match, and
 //! the order it's sorted in. Rows keep their numbers in the whole list, for selecting and
-//! removing. Explicit songs, when hidden, are left out here too.
+//! removing. Explicit songs, when hidden, and songs by hidden artists are left
+//! out here too.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 
+use super::hidden::Hidden;
 use super::widgets::{icon_at, named};
 use super::{LibTab, Page};
 use crate::model::{Card, Track};
@@ -44,10 +47,14 @@ pub struct ListFind {
     page: Option<Page>,
     query: String,
     pub hide_explicit: bool,
+    /// Songs by hidden artists are left out too.
+    pub hiding: Arc<Hidden>,
     /// Each list's sort but the default, by [`list_id`]; the most recently sorted first.
     pub sorts: Vec<(String, Sort)>,
     /// A list whose sort waits until all of it is in.
     held: Option<Page>,
+    /// A hidden artist's own list (their album, say), which still lists their songs.
+    own: Option<Page>,
     /// The last answer: looking through thousands of songs every frame shows.
     memo: RefCell<Option<Memo>>,
     /// The searchable text of each song, folded once per list: a query changes on every
@@ -60,6 +67,8 @@ pub struct ListFind {
 struct Memo {
     query: String,
     hide_explicit: bool,
+    hiding: Arc<Hidden>,
+    own: bool,
     sort: Sort,
     list: ListKey,
     rows: Rc<[usize]>,
@@ -99,35 +108,48 @@ fn list_key(tracks: &[Track]) -> ListKey {
 }
 
 impl ListFind {
+    /// `t` isn't listed on `page`: explicit while those are hidden, or by a hidden artist
+    /// whose own list it isn't.
+    pub fn leaves_out(&self, page: &Page, t: &Track) -> bool {
+        (self.hide_explicit && t.explicit) || (self.own.as_ref() != Some(page) && self.hiding.by_artist(t))
+    }
+
+    /// `own`: `page` is a hidden artist's own list, so their songs are listed there.
+    pub fn list_own(&mut self, page: &Page, own: bool) {
+        if own != (self.own.as_ref() == Some(page)) {
+            self.own = own.then(|| page.clone());
+        }
+    }
+
     /// The rows of `tracks` to show on `page`, in the order shown; `None` when it's
     /// neither narrowed nor sorted.
     pub fn rows(&self, page: &Page, tracks: &[Track]) -> Option<Rc<[usize]>> {
         let asked = if self.page.as_ref() == Some(page) { self.query.as_str() } else { "" };
         let sort = self.sort(page);
-        if asked.trim().is_empty() && sort == Sort::Default && !(self.hide_explicit && tracks.iter().any(|t| t.explicit)) {
+        if asked.trim().is_empty() && sort == Sort::Default && !tracks.iter().any(|t| self.leaves_out(page, t)) {
             return None;
         }
+        let own = self.own.as_ref() == Some(page);
         let list = list_key(tracks);
         let mut memo = self.memo.borrow_mut();
-        if let Some(m) = memo.as_ref().filter(|m| m.query == asked && m.hide_explicit == self.hide_explicit && m.sort == sort && m.list == list) {
+        if let Some(m) = memo.as_ref().filter(|m| m.query == asked && m.hide_explicit == self.hide_explicit && Arc::ptr_eq(&m.hiding, &self.hiding) && m.own == own && m.sort == sort && m.list == list) {
             return Some(Rc::clone(&m.rows));
         }
         let query = fold(asked);
         let words: Vec<&str> = query.split_whitespace().collect();
-        let hide_explicit = self.hide_explicit;
         let mut rows: Vec<usize> = if words.is_empty() {
-            tracks.iter().enumerate().filter(|(_, t)| !(hide_explicit && t.explicit)).map(|(i, _)| i).collect()
+            tracks.iter().enumerate().filter(|(_, t)| !self.leaves_out(page, t)).map(|(i, _)| i).collect()
         } else {
             let mut texts = self.text_memo.borrow_mut();
             if texts.as_ref().is_none_or(|m| m.list != list) {
                 *texts = Some(TextMemo { list, texts: tracks.iter().map(search_text).collect() });
             }
             let texts = &texts.as_ref().expect("just filled").texts;
-            tracks.iter().enumerate().filter(|(i, t)| !(hide_explicit && t.explicit) && matches_text(&texts[*i], &words)).map(|(i, _)| i).collect()
+            tracks.iter().enumerate().filter(|(i, t)| !self.leaves_out(page, t) && matches_text(&texts[*i], &words)).map(|(i, _)| i).collect()
         };
         sort_rows(&mut rows, tracks, sort);
         let rows: Rc<[usize]> = rows.into();
-        *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, sort, list, rows: Rc::clone(&rows) });
+        *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, hiding: Arc::clone(&self.hiding), own, sort, list, rows: Rc::clone(&rows) });
         Some(rows)
     }
 
@@ -209,7 +231,7 @@ impl ListFind {
     /// The box, for a list of `tracks`, with how many match inside it: true when what's
     /// looked for changed.
     pub fn show(&mut self, ui: &mut Ui, page: &Page, tracks: &[Track]) -> bool {
-        let total = if self.hide_explicit { tracks.iter().filter(|t| !t.explicit).count() } else { tracks.len() };
+        let total = if self.hide_explicit || !self.hiding.artists.is_empty() { tracks.iter().filter(|t| !self.leaves_out(page, t)).count() } else { tracks.len() };
         if self.page.as_ref() != Some(page) {
             self.page = Some(page.clone());
             self.query.clear();
@@ -347,6 +369,8 @@ fn matches_text(text: &str, words: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::{KEEP_SORTS, LibTab, ListFind, Page, Sort, Track, has_words, run};
     use crate::model::{Card, Link, Target};
 
@@ -429,6 +453,29 @@ mod tests {
         // Another list's search doesn't apply, but hiding still does.
         assert_eq!(f.rows(&Page::Playlist("b".into()), &tracks).as_deref(), Some(&[0, 1, 3][..]));
         assert_eq!(f.rows(&page, &songs()[..2]).as_deref(), Some(&[0][..]));
+    }
+
+    #[test]
+    fn songs_by_hidden_artists_are_left_out() {
+        let mut tracks = songs();
+        tracks[1].artists = vec![crate::model::Link { name: "X".into(), id: Some("UC1".into()) }];
+        let page = Page::Playlist("a".into());
+        let mut f = ListFind::default();
+        assert_eq!(f.rows(&page, &tracks), None);
+        f.set_sort(&page, Sort::Title);
+        assert_eq!(f.rows(&page, &tracks).map(|r| r.len()), Some(4));
+        // Hidden and unhidden again, the answer kept from before isn't used.
+        Arc::make_mut(&mut f.hiding).set_artist(&["UC1".into()], "X", true);
+        let rows = f.rows(&page, &tracks).unwrap();
+        assert!(rows.len() == 3 && !rows.contains(&1));
+        // Their own list has them, and another page's still doesn't.
+        f.list_own(&page, true);
+        assert_eq!(f.rows(&page, &tracks).map(|r| r.len()), Some(4));
+        assert_eq!(f.rows(&Page::Playlist("b".into()), &tracks).map(|r| r.len()), Some(3));
+        f.list_own(&page, false);
+        assert_eq!(f.rows(&page, &tracks).map(|r| r.len()), Some(3));
+        Arc::make_mut(&mut f.hiding).set_artist(&["UC1".into()], "X", false);
+        assert_eq!(f.rows(&page, &tracks).map(|r| r.len()), Some(4));
     }
 
     fn sorted(sort: Sort, query: &str, tracks: &[Track]) -> Option<Vec<usize>> {

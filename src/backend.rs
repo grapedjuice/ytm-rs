@@ -42,7 +42,8 @@ pub enum Req {
     /// Home's next page, with the same switch.
     HomeMore(String, bool),
     MoreQuickPicks(String),
-    Explore(Vec<String>),
+    /// Explore, for the listener's own artists, with the charts of a country picked there.
+    Explore(Vec<String>, Option<String>),
     /// A Moods & genres category, by its browse params.
     Mood(String),
     Search(String),
@@ -67,6 +68,10 @@ pub enum Req {
     Playlist { id: String, load: u64, stream: bool },
     Library,
     History,
+    /// Listen again's own page (the More button on its Home shelf), by its browse params.
+    ListenAgain(Option<String>, u64),
+    /// The next page of Listen again's own page, by its token.
+    ListenAgainMore(String),
     /// Songs the account uploaded to YouTube Music.
     Uploads,
     /// The signed-in account's name and photo.
@@ -210,7 +215,7 @@ impl Req {
         match self {
             Req::Home(..) | Req::HomeMore(..) => crate::tr!("settings-home"),
             Req::MoreQuickPicks(_) => crate::tr!("nav-quick-picks"),
-            Req::Explore(_) => crate::tr!("nav-explore"),
+            Req::Explore(..) => crate::tr!("nav-explore"),
             Req::Mood(_) => crate::tr!("nav-mood-genres"),
             Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
             Req::Suggest { .. } => crate::tr!("settings-search"),
@@ -220,6 +225,7 @@ impl Req {
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History => crate::tr!("nav-history"),
+            Req::ListenAgain(..) | Req::ListenAgainMore(_) => crate::tr!("nav-listen-again"),
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
@@ -335,6 +341,10 @@ pub struct Explore {
     pub new_all: Vec<Card>,
     pub charts: Vec<Card>,
     pub top: Vec<Track>,
+    /// The countries the charts can be for, each with whether these are its.
+    pub countries: Vec<(String, bool)>,
+    /// The country it was asked for with, so an older answer can't replace a newer pick's.
+    pub asked: Option<String>,
     /// Moods & genres: the categories it opens.
     pub moods: Vec<ytm::MoodGroup>,
 }
@@ -643,6 +653,10 @@ pub enum Resp {
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
     Library(Library),
     History(Vec<Track>),
+    /// Listen again's own page; `params` are those it was asked with.
+    ListenAgain { params: Option<String>, asked: u64, page: ytm::ListenAgainPage },
+    /// The next page of Listen again's own page; `token` is the page it was asked by.
+    ListenAgainMore { token: String, cards: Vec<Card>, continuation: Option<String> },
     Uploads(Vec<Track>),
     /// An upload was deleted: the uploads as they are now.
     UploadDeleted(Vec<Track>),
@@ -781,6 +795,8 @@ impl Resp {
                 | Resp::SearchMore { .. }
                 | Resp::Library(_)
                 | Resp::History(_)
+                | Resp::ListenAgain { .. }
+                | Resp::ListenAgainMore { .. }
                 | Resp::Uploads(_)
                 | Resp::Account { .. }
                 | Resp::Channels(_)
@@ -1637,6 +1653,10 @@ impl Backend {
             Req::SearchMore { query, scope, section, token } => Some((query.clone(), *scope, *section, token.clone())),
             _ => None,
         };
+        let listen_again_more = match &req {
+            Req::ListenAgainMore(token) => Some(token.clone()),
+            _ => None,
+        };
         let artist_releases = match &req {
             Req::ArtistReleases { id, asked, shelf, .. } => Some((id.clone(), *asked, *shelf)),
             _ => None,
@@ -1699,6 +1719,12 @@ impl Backend {
                 && !matches!(resp, Some(Resp::SearchMore { .. }))
             {
                 let _ = this.tx.send(Resp::SearchMore { query, scope, section, token, tracks: Vec::new(), continuation: None });
+            }
+            // A failed continuation ends its list where it is, so it stops waiting for one.
+            if let Some(token) = listen_again_more
+                && !matches!(resp, Some(Resp::ListenAgainMore { .. }))
+            {
+                let _ = this.tx.send(Resp::ListenAgainMore { token, cards: Vec::new(), continuation: None });
             }
             // A dropped answer still lets its release shelf stop waiting and retry.
             if let Some((id, asked, shelf)) = artist_releases
@@ -1812,7 +1838,7 @@ impl Backend {
                     let tracks = ytm::radio(api, &seed, None, me, 0).await?;
                     Resp::QuickPicksMore { seed, tracks }
                 }
-                Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
+                Req::Explore(preferred_artists, country) => self.explore(&preferred_artists, country, me).await?,
                 Req::Mood(params) => Resp::Mood(ytm::mood(api, &params, me).await?),
                 Req::Search(query) => self.search(query, me).await?,
                 Req::SearchSignedOut(query) => self.search(query, false).await?,
@@ -1845,6 +1871,14 @@ impl Backend {
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),
+                Req::ListenAgain(params, asked) => {
+                    let page = ytm::listen_again(api, params.as_deref(), me).await?;
+                    Resp::ListenAgain { params, asked, page }
+                }
+                Req::ListenAgainMore(token) => {
+                    let page = ytm::listen_again_more(api, &token, me).await?;
+                    Resp::ListenAgainMore { token, cards: page.cards, continuation: page.continuation }
+                }
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;
@@ -2449,9 +2483,9 @@ impl Backend {
 
     /// Explore: the charts, new albums by charting artists or the listener's own, and
     /// Moods & genres.
-    async fn explore(&self, preferred_artists: &[String], me: bool) -> anyhow::Result<Resp> {
+    async fn explore(&self, preferred_artists: &[String], country: Option<String>, me: bool) -> anyhow::Result<Resp> {
         let api = &*self.api;
-        let (charts, new, moods) = tokio::join!(ytm::charts(api), ytm::new_albums(api, me), ytm::moods(api, me));
+        let (charts, new, moods) = tokio::join!(ytm::charts(api, country.as_deref()), ytm::new_albums(api, me), ytm::moods(api, me));
         let charts = charts?;
         let new = distinct_releases(new.unwrap_or_default());
         Ok(Resp::Explore(Explore {
@@ -2459,6 +2493,8 @@ impl Backend {
             new_all: new,
             charts: charts.playlists,
             top: charts.top,
+            countries: charts.countries,
+            asked: country,
             moods: moods.unwrap_or_default(),
         }))
     }

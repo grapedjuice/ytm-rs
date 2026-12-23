@@ -49,7 +49,7 @@
           - "src/{audio_cache,cache,downloads,history,mp3,playlist_export}.rs"
           - src/downloads/**
           - src/transfer/**
-          - "src/ui/{collections,find,lists,move_downloads,offline_playlists,ratings,related,saved,suggested,transfer,undo}.rs"
+          - "src/ui/{collections,find,hidden,lists,move_downloads,offline_playlists,ratings,related,saved,suggested,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:

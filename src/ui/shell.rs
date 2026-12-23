@@ -3304,7 +3304,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), ..rows.opts(liked, t, None, false) };
+            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
             // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
             // toggles, and with Double-click to play picks it alone: the playing row picks

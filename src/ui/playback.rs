@@ -414,6 +414,13 @@ impl App {
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
         if played {
+            self.note_hidden_asked();
+        }
+        // Play on a list whose first song is by a hidden artist, which the list leaves out.
+        if played && !self.jam.guest() && !self.queue.hidden_asked && self.current().is_some_and(|t| self.hiding.by_artist(t)) {
+            self.advance_skipping_hidden();
+        }
+        if played {
             super::jam::requeue(self, queued);
         }
         if hidden {
@@ -430,6 +437,7 @@ impl App {
         let queued = super::jam::to_come(self);
         let played = self.queue.replace(tracks, start, None);
         if played {
+            self.note_hidden_asked();
             super::jam::requeue(self, queued);
         }
         self.start_queue(played, Start::Kept);
@@ -483,6 +491,12 @@ impl App {
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
         let queued = super::jam::to_come(self);
         let played = self.queue.replace_shuffled(tracks, fill);
+        if played {
+            self.note_hidden_asked();
+        }
+        if played && self.current().is_some_and(|t| self.queue.skips(&self.hiding, t)) {
+            self.advance_skipping_hidden();
+        }
         if played {
             super::jam::requeue(self, queued);
             super::jam::queue_came_back(self);
@@ -540,6 +554,7 @@ impl App {
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
         self.queue.restore_mixed(s.mixed);
+        self.queue.hidden_asked = s.hidden_asked;
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         let dur = shown.duration.map_or(s.duration_ms, |d| d as u64 * 1000);
@@ -694,6 +709,7 @@ impl App {
             index,
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
+            hidden_asked: self.queue.hidden_asked,
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },
@@ -1138,7 +1154,7 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
+        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);
@@ -1212,7 +1228,7 @@ impl App {
 
     /// What track gapless handoff should stage after the current song (`Queue::gapless_next`).
     fn gapless_next(&self, repeat_one: bool) -> Option<&Track> {
-        self.queue.gapless_next(repeat_one, &self.hidden_tracks)
+        self.queue.gapless_next(repeat_one, &self.hiding)
     }
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
@@ -1282,7 +1298,7 @@ impl App {
         self.audio.send(AudioCmd::Stop);
         if !self.jam.guest() {
             self.park_at_start();
-            self.ended = self.queue.at_end();
+            self.ended = self.queue.at_end_past(&self.hiding);
             if self.ended {
                 self.top_up();
             }
@@ -1424,7 +1440,7 @@ impl App {
     /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish
     /// when those were hidden.
     pub(super) fn repeats_one(&self) -> bool {
-        self.queue.repeats_one(&self.hidden_tracks)
+        self.queue.repeats_one(&self.hiding)
     }
 
     /// Speakers are looked for while they may be wanted: the music plays on them (or
@@ -1600,9 +1616,20 @@ impl App {
         self.backend.request(Req::Prefetch { video_id: plays.id, song_of, ask, restored: None });
     }
 
+    /// The queue was just replaced: whether what it plays from is a hidden artist's own page
+    /// or album, whose songs then aren't skipped.
+    fn note_hidden_asked(&mut self) {
+        let by = match &self.queue_source {
+            Some(crate::model::Target::Artist(id)) => vec![crate::model::Link { name: String::new(), id: Some(id.clone()) }],
+            Some(crate::model::Target::Album(id)) => self.opened(id).map(|o| o.c.artists.clone()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        self.queue.hidden_asked = self.hiding.owns(&by, self.queue.entries.iter().map(|e| &e.track));
+    }
+
     /// Advance the queue past hidden songs (`Queue::advance_past`).
     fn advance_skipping_hidden(&mut self) -> bool {
-        self.queue.advance_past(&self.hidden_tracks)
+        self.queue.advance_past(&self.hiding)
     }
 
     pub(super) fn next(&mut self) {
@@ -1653,7 +1680,7 @@ impl App {
             self.seek_to(Duration::ZERO);
             return;
         }
-        if self.queue.back_past(&self.hidden_tracks) {
+        if self.queue.back_past(&self.hiding) {
             self.play_current();
         }
     }

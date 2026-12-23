@@ -1768,7 +1768,16 @@ pub enum PlaylistRemove {
 
 /// Whether the song `id` is hidden from its menu (Hide song): the queue skips it.
 pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
-    ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::unique("hidden-tracks"))).is_some_and(|h| h.contains(id))
+    hidden(ctx).is_some_and(|h| h.song(id))
+}
+
+/// Whether the artist `id` is hidden (Hide artist): the queue skips their songs.
+pub fn artist_hidden(ctx: &egui::Context, id: &str) -> bool {
+    hidden(ctx).is_some_and(|h| h.artist(id))
+}
+
+fn hidden(ctx: &egui::Context) -> Option<std::sync::Arc<super::hidden::Hidden>> {
+    ctx.data(|d| d.get_temp(egui::Id::unique("hidden-tracks")))
 }
 
 /// The name of the playlist Ctrl+click on a song's Add to playlist adds to, for its menus.
@@ -1809,7 +1818,15 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     }
     let hidden = song_hidden(ui.ctx(), &t.id);
     if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
-        acts.push(Action::Hide(t.id.clone(), !hidden));
+        acts.push(Action::Hide(t.clone(), !hidden));
+    }
+    // The artist Go to artist opens, or the one the song is hidden by.
+    let artists = || t.artists.iter().filter_map(|a| Some((a.id.as_deref()?, a.name.as_str())));
+    if let Some((id, name)) = artists().find(|(id, _)| artist_hidden(ui.ctx(), id)).or_else(|| artists().next()) {
+        let hidden = artist_hidden(ui.ctx(), id);
+        if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-artist") } else { crate::tr!("ui-hide-artist") }) {
+            acts.push(Action::HideArtist { ids: vec![id.to_owned()], name: name.to_owned(), hide: !hidden });
+        }
     }
     let (resp, picked) = menu_row_at(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist"), false, None, false);
     add_to_playlist(ui, resp, picked, t, acts);
@@ -4353,10 +4370,10 @@ mod wiki_credit_tests {
 
 #[cfg(test)]
 mod hidden_song_tests {
-    use std::collections::HashSet;
     use std::sync::Arc;
 
-    use super::song_hidden;
+    use super::super::hidden::Hidden;
+    use super::{artist_hidden, song_hidden};
 
     /// Every song menu (cards, lists, now playing) reads the same hidden songs: a hidden song's
     /// menu offers Unhide, not Hide again (which would have unhidden it).
@@ -4364,9 +4381,11 @@ mod hidden_song_tests {
     fn song_menus_know_which_songs_are_hidden() {
         let ctx = egui::Context::default();
         assert!(!song_hidden(&ctx, "a"));
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(HashSet::from(["a".to_owned()]))));
+        let hidden = Hidden { songs: ["a".to_owned()].into(), artists: [("UC1".to_owned(), ("X".to_owned(), "UC1".to_owned()))].into(), ..Default::default() };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(hidden)));
         assert!(song_hidden(&ctx, "a"));
         assert!(!song_hidden(&ctx, "b"));
+        assert!(artist_hidden(&ctx, "UC1") && !artist_hidden(&ctx, "a"));
     }
 }
 

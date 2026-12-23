@@ -58,7 +58,7 @@ impl App {
                             self.park_at_start();
                         }
                         // The last song ran out: radio's next songs carry on when they come.
-                        self.ended = self.queue.at_end() && !self.buffering;
+                        self.ended = self.queue.at_end_past(&self.hiding) && !self.buffering;
                         if self.ended {
                             self.top_up();
                         }
@@ -360,7 +360,7 @@ impl App {
                 if round == self.suggest_round && self.search_text.trim() == query {
                     // Explicit songs stay out while those are hidden. (Episodes come only
                     // with podcasts shown: see `ytm::suggestions`.)
-                    hits.retain(|c| !matches!(&c.target, Target::Song(t) if self.hide_explicit && t.explicit));
+                    hits.retain(|c| !matches!(&c.target, Target::Song(t) if (self.hide_explicit && t.explicit) || self.hiding.by_artist(t)));
                     self.suggestions = (query, terms, hits);
                     self.suggest_sel = None;
                 }
@@ -614,15 +614,16 @@ impl App {
             }
             // Smart shuffle's: only the latest one asked for, while the queue is still
             // shuffled with that song playing. Never autoplay's, which adds to the end.
-            Resp::Radio { seed, tracks, smart: true, .. } => {
+            Resp::Radio { seed, mut tracks, smart: true, .. } => {
                 if self.smart_seed.as_ref() == Some(&seed) {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
+                        tracks.retain(|t| !self.hiding.hides(t));
                         self.queue.mix_in(tracks);
                     }
                 }
             }
-            Resp::Radio { seed, tracks, smart: false, ask } => {
+            Resp::Radio { seed, mut tracks, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
                 if self.radio_pending != Some(ask) {
                     return;
@@ -638,6 +639,7 @@ impl App {
                     return;
                 }
                 let had = self.queue.entries.len();
+                tracks.retain(|t| !self.hiding.hides(t));
                 self.queue.add_radio(&seed, tracks);
                 let grew = self.queue.entries.len() > had;
                 if std::mem::take(&mut self.ended) && grew {

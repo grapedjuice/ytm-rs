@@ -219,6 +219,9 @@ pub struct Queue {
     pub fill: Option<QueueFill>,
     /// Explicit songs are hidden: none join, and a queue started with some leaves them out.
     pub hide_explicit: bool,
+    /// It was started from a hidden artist's own page or album: their songs in it play,
+    /// though not those that join after.
+    pub hidden_asked: bool,
     /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
     mixed: std::collections::HashSet<String>,
     /// The rows picked while selecting songs out of the queue (`Picked`): kept on the songs
@@ -257,7 +260,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, hidden_asked: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
     }
 
     /// The picks from row `from` on move down one: a song joining at or above them.
@@ -343,9 +346,15 @@ impl Queue {
         self.index.is_some_and(|i| i + 1 >= self.entries.len())
     }
 
+    /// Whether playback goes past `t`, one of the queue's songs: it's in `hidden`, and not
+    /// asked for (`hidden_asked`).
+    pub fn skips(&self, hidden: &Hidden, t: &Track) -> bool {
+        hidden.song(&t.id) || (hidden.by_artist(t) && !(self.hidden_asked && !self.elsewhere.contains(&t.id)))
+    }
+
     /// `at_end`, or only songs in `hidden` are still to come.
     pub fn at_end_past(&self, hidden: &Hidden) -> bool {
-        self.index.is_some_and(|i| self.entries.iter().skip(i + 1).all(|e| hidden.hides(&e.track)))
+        self.index.is_some_and(|i| self.entries.iter().skip(i + 1).all(|e| self.skips(hidden, &e.track)))
     }
 
     /// Play `tracks` from `start`; `fill`: a playlist still coming in, whose other songs
@@ -365,6 +374,7 @@ impl Queue {
         self.entries = entries;
         self.reset_play_history();
         self.elsewhere.clear();
+        self.hidden_asked = false;
         self.unshuffled = None;
         self.mixed.clear();
         self.sel.clear();
@@ -418,6 +428,7 @@ impl Queue {
         self.entries = tracks.into_iter().map(Entry::from).collect();
         self.reset_play_history();
         self.elsewhere.clear();
+        self.hidden_asked = false;
         self.index = Some(index);
         self.fill = None;
         self.unshuffled = unshuffled;
@@ -507,7 +518,7 @@ impl Queue {
             if !step(self) {
                 break;
             }
-            if !self.current().is_some_and(|t| hidden.hides(t)) {
+            if !self.current().is_some_and(|t| self.skips(hidden, t)) {
                 return true;
             }
         }
@@ -521,7 +532,7 @@ impl Queue {
     /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish when
     /// those were hidden.
     pub fn repeats_one(&self, hidden: &Hidden) -> bool {
-        self.repeat == Repeat::One && !self.current().is_some_and(|t| (self.hide_explicit && t.explicit) || hidden.hides(t))
+        self.repeat == Repeat::One && !self.current().is_some_and(|t| (self.hide_explicit && t.explicit) || self.skips(hidden, t))
     }
 
     /// What gapless handoff stages after the current song: none at the end of a playlist still
@@ -535,7 +546,7 @@ impl Queue {
         } else {
             self.upcoming()
         }?;
-        (!(self.hide_explicit && track.explicit) && !hidden.hides(track)).then_some(track)
+        (!(self.hide_explicit && track.explicit) && !self.skips(hidden, track)).then_some(track)
     }
 
     /// What plays after the current song, to fetch ahead.
@@ -647,6 +658,11 @@ impl Queue {
         self.index = cur.and_then(|cur| new.iter().position(|&i| i == cur));
         let mut old: Vec<Entry> = self.entries.iter_mut().map(std::mem::take).collect();
         self.entries = new.into_iter().map(|i| std::mem::take(&mut old[i])).collect();
+    }
+
+    /// A song's length in seconds, if one of its entries has it.
+    pub fn duration(&self, id: &str) -> Option<u32> {
+        self.entries.iter().filter(|e| e.track.id == id).find_map(|e| e.track.duration)
     }
 
     /// Play the entry after the current song: true when nothing was playing, so it starts now.
@@ -1239,6 +1255,15 @@ mod tests {
         assert!(!q.name_album("a", &album("Other")));
         assert!(!q.name_album("gone", &album("Found")));
         assert_eq!(q.current().and_then(|t| t.album.as_ref()).map(|a| a.name.as_str()), Some("Found"));
+    }
+
+    #[test]
+    fn a_songs_length_comes_from_whichever_entry_has_it() {
+        let mut q = queue(&["a", "b", "a"], 0, Repeat::Off);
+        q.entries[2].track.duration = Some(245);
+        assert_eq!(q.duration("a"), Some(245));
+        assert_eq!(q.duration("b"), None);
+        assert_eq!(q.duration("gone"), None);
     }
 
     fn queue(songs: &[&str], index: usize, repeat: Repeat) -> Queue {
@@ -1952,6 +1977,31 @@ mod tests {
             assert!(q.advance_past(&hidden(&["c"])));
             assert_eq!((ids(&q), q.current().map(|t| t.id.as_str())), (vec!["a", "c", "d"], Some("d")));
         }
+    }
+
+    #[test]
+    fn a_hidden_artists_songs_play_from_their_own_list_but_not_ones_added_after() {
+        let mut h = crate::ui::hidden::Hidden::default();
+        h.set_artist(&["UC1".into()], "Artist", true);
+        let by = |id: &str| Track { id: id.into(), artists: vec![crate::model::Link { name: "Artist".into(), id: Some("UC1".into()) }], ..Default::default() };
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(vec![by("a"), by("b"), by("c")], 0, None));
+        assert!(q.at_end_past(&h) && !q.advance_past(&h));
+        q.hidden_asked = true;
+        assert!(!q.at_end_past(&h));
+        assert_eq!(q.gapless_next(false, &h).map(|t| t.id.as_str()), Some("b"));
+        assert!(q.advance_past(&h));
+        assert_eq!(q.index, Some(1));
+        // One of them hidden by itself is still skipped.
+        h.set_song(&by("c"), true);
+        assert!(!q.advance_past(&h));
+        h.unhide_song("c");
+        q.enqueue(by("d"));
+        assert!(q.advance_past(&h) && !q.advance_past(&h));
+        assert_eq!(q.index, Some(2));
+        // Another queue starts over.
+        assert!(q.replace(vec![by("a"), by("b")], 0, None));
+        assert!(!q.advance_past(&h));
     }
 
     #[test]

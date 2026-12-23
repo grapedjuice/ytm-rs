@@ -137,7 +137,8 @@ impl App {
             artist: t.artist_line(),
             cover: None,
         };
-        let (art, id, generation) = (backend::art_url(&t), t.id, self.generation);
+        let art = if crate::covers::hidden() { None } else { backend::art_url(&t) };
+        let (id, generation) = (t.id, self.generation);
         n.expect(generation);
         let dir = self.backend.data_dir().join("notification-cover");
         let http = self.backend.http();
@@ -157,6 +158,8 @@ impl App {
                 .ok(),
                 None => None,
             };
+            // Covers may have been hidden while it downloaded.
+            let cover = cover.filter(|_| !crate::covers::hidden());
             n.show(generation, crate::notify::Song { cover, ..song });
         });
     }
@@ -406,18 +409,13 @@ impl App {
             // An idle app doesn't repaint on its own: wake up when the next check is due.
             ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.5) + 0.1));
         }
-        match u.state() {
-            State::Ready { version, .. } if !self.update_announced => {
-                self.update_announced = true;
-                self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
-            }
-            // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
-            State::Available { version, .. } if !self.update_announced && self.update_seen.as_ref() != Some(&version) => {
-                self.update_announced = true;
+        let state = u.state();
+        if let Some(version) = to_announce(&state, self.update_announced, self.update_seen.as_deref(), self.dialog.is_some()) {
+            self.update_announced = true;
+            if matches!(state, State::Available { .. }) {
                 self.update_seen = Some(version.clone());
-                self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
-            _ => {}
+            self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
         }
     }
 
@@ -798,6 +796,19 @@ fn tray_click_toggles(last: &mut Option<std::time::Instant>, now: std::time::Ins
     true
 }
 
+/// The update to open the window about now: not over a dialog (`open`), which one press of
+/// Escape would close along with it, but once that's closed.
+fn to_announce(state: &crate::update::State, announced: bool, seen: Option<&str>, open: bool) -> Option<String> {
+    use crate::update::State;
+    match state {
+        _ if announced || open => None,
+        State::Ready { version, .. } => Some(version.clone()),
+        // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
+        State::Available { version, .. } if seen != Some(version) => Some(version.clone()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -883,5 +894,20 @@ mod tests {
         assert!(back_from_tray(true, &mut left));
         // Once only.
         assert!(!back_from_tray(true, &mut left));
+    }
+
+    #[test]
+    fn an_update_waits_for_the_dialog_on_screen() {
+        use crate::update::State;
+        let ready = State::Ready { version: "9.0.0".into(), installer: Default::default() };
+        let available = State::Available { version: "9.0.0".into(), url: String::new() };
+        for state in [&ready, &available] {
+            assert_eq!(to_announce(state, false, None, true), None);
+            assert_eq!(to_announce(state, false, None, false).as_deref(), Some("9.0.0"));
+            assert_eq!(to_announce(state, true, None, false), None);
+        }
+        assert_eq!(to_announce(&available, false, Some("9.0.0"), false), None);
+        assert_eq!(to_announce(&available, false, Some("8.0.0"), false).as_deref(), Some("9.0.0"));
+        assert_eq!(to_announce(&State::Checking, false, None, false), None);
     }
 }

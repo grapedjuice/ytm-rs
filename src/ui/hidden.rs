@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::model::Track;
+use crate::model::{Link, Track};
 
 /// The channel ids one artist goes by. YouTube has two for most: their music's, which songs
 /// link to, and their official channel's, which their page may be opened by and subscribes to.
@@ -81,12 +81,23 @@ impl Hidden {
         self.titles.remove(id);
     }
 
-    /// Hide an artist by all of `ids`; or unhide them, along with any id hidden with one of those.
+    /// Whether a list is a hidden artist's own, asked for as such: it's `by` one, or every
+    /// song in it is. Their songs are listed and played there.
+    pub fn owns<'a>(&self, by: &[Link], mut tracks: impl Iterator<Item = &'a Track>) -> bool {
+        if self.artists.is_empty() {
+            return false;
+        }
+        by.iter().any(|a| a.id.as_deref().is_some_and(|id| self.artist(id))) || tracks.next().is_some_and(|t| self.by_artist(t) && tracks.all(|t| self.by_artist(t)))
+    }
+
+    /// Hide an artist by all of `ids`; or unhide them. Either way any id hidden with one of
+    /// those goes along, so the artist stays one in the list in Settings.
     pub fn set_artist(&mut self, ids: &[String], name: &str, hide: bool) {
+        let mains: HashSet<String> = ids.iter().filter_map(|id| Some(self.artists.get(id)?.1.clone())).collect();
         if hide {
+            self.artists.values_mut().filter(|(_, main)| mains.contains(main)).for_each(|(_, main)| main.clone_from(&ids[0]));
             self.artists.extend(ids.iter().map(|id| (id.clone(), (name.to_owned(), ids[0].clone()))));
         } else {
-            let mains: HashSet<String> = ids.iter().filter_map(|id| Some(self.artists.get(id)?.1.clone())).collect();
             self.artists.retain(|_, (_, main)| !mains.contains(main));
         }
     }
@@ -138,6 +149,34 @@ mod tests {
         // Unhidden from a song's menu, which knows one of them.
         h.set_artist(&["UCmusic".into()], "Artist", false);
         assert_eq!(h, Hidden::default());
+    }
+
+    /// Hidden from a song's menu first, which knows only the music's id.
+    #[test]
+    fn hiding_an_artists_other_id_keeps_them_one_in_the_list() {
+        let mut h = Hidden::default();
+        h.set_artist(&["UCmusic".into()], "Artist", true);
+        h.set_artist(&["UCofficial".into(), "UCmusic".into()], "Artist", true);
+        assert!(h.artist("UCofficial") && h.artist("UCmusic"));
+        assert_eq!(h.artist_list(), [(&"UCofficial".to_owned(), "Artist")]);
+        // Hidden again by the one that isn't the main, the other still goes with it.
+        h.set_artist(&["UCmusic".into()], "Artist", true);
+        assert_eq!(h.artist_list().len(), 1);
+        h.set_artist(&["UCofficial".into()], "Artist", false);
+        assert_eq!(h, Hidden::default());
+    }
+
+    #[test]
+    fn a_list_is_a_hidden_artists_own_when_its_by_them_or_all_its_songs_are() {
+        let mut h = Hidden::default();
+        let theirs = [track("a", &[("Artist", Some("UC1"))]), track("b", &[("Guest", Some("UC2")), ("Artist", Some("UC1"))])];
+        let mixed = [theirs[0].clone(), track("c", &[("Guest", Some("UC2"))])];
+        let by = [Link { name: "Artist".into(), id: Some("UC1".into()) }];
+        assert!(!h.owns(&by, theirs.iter()));
+        h.set_artist(&["UC1".into()], "Artist", true);
+        assert!(h.owns(&[], theirs.iter()) && !h.owns(&[], mixed.iter()) && !h.owns(&[], [].iter()));
+        // Their album, though one of its songs names only someone else.
+        assert!(h.owns(&by, mixed.iter()));
     }
 
     #[test]

@@ -19,3 +19,31 @@ extra-shortcuts-blocked = Система не разрешила Aeri зарег
 extra-unavailable-here = Здесь недоступно
 extra-shortcut-app-conflict = Возможно, занято другим приложением
 extra-reset = Сбросить
+extra-shortcut-clear = Очистить
+extra-shortcuts-on = Использовать глобальные сочетания клавиш
+extra-shortcuts-focused = Только пока это окно на переднем плане
+extra-shortcuts-focused-desc = Когда на переднем плане другое приложение, эти клавиши получает оно. Показать или скрыть окно по-прежнему работает.
+themes-installed = Установлено
+themes-remove = Удалить
+themes-import = Импортировать файл темы
+themes-top = Лучшие темы сообщества
+themes-browse = Все темы
+themes-downloads = { $count ->
+    [one] 1 скачивание
+    [few] { $count } скачивания
+    [many] { $count } скачиваний
+   *[other] { $count } скачивания
+    }
+themes-by-and-downloads = от { $name } · { $downloads }
+themes-link-install = Установить эту тему
+themes-applied = Тема { $name } применена
+themes-installed-toast = Установлено: { $name }
+themes-removed = Удалено: { $name }
+themes-remove-failed = Не удалось удалить { $name }
+themes-already-included = { $name } уже входит в набор
+themes-failed-unreachable = Не удалось связаться с сайтом тем. Проверьте подключение и повторите попытку.
+themes-failed-no-site = Установка тем с сайта пока недоступна.
+themes-failed-not-found = Эта тема не найдена. Возможно, её удалили.
+themes-failed-newer = Для этой темы нужна более новая версия Aeri.
+themes-failed-invalid = Это не файл темы.
+themes-failed-save = Не удалось сохранить тему.

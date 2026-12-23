@@ -16,6 +16,7 @@ mod cover_fade;
 mod related;
 mod suggested;
 mod theme_store;
+mod theme_updates;
 mod dev;
 mod dialogs;
 mod find;
@@ -57,6 +58,7 @@ pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
 mod recognize;
 mod hook_preview;
+mod song_sound;
 mod undo;
 mod vector;
 mod wheel;
@@ -326,7 +328,10 @@ pub enum Action {
     HideInSidebar(String, bool),
     /// Pin a Listen again card to the Speed dial (true), or unpin it.
     SpeedDial(Target, bool),
+    /// Ask which playlists to add songs to.
     AddToPlaylist(Vec<Track>),
+    /// Add a song to the playlist picked last, without asking.
+    QuickAddToPlaylist(Track),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
     /// The playlist row a queued song was played from, to take out of that playlist.
@@ -415,6 +420,8 @@ enum Dialog {
     /// Installing or switching to the theme of this id, which came by a link, asked about
     /// first. Settings › Themes doesn't ask.
     ConfirmTheme(String),
+    /// Installed themes with a newer version, asked about once after a launch.
+    ThemeUpdates(Vec<theme_updates::Update>),
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -527,6 +534,9 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 /// A check of a source's address: `Some(None)` while it runs, then what it found.
 type SourceCheck = Option<Option<Result<crate::sources::UserSource, crate::sources::AddError>>>;
+/// A test of one of the saved sources: its address, which tells it from the others and is
+/// never shown, and what came of it (`None` while it runs).
+type SourceTest = Option<(String, Option<Result<(), crate::sources::AddError>>)>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
@@ -756,6 +766,10 @@ pub struct App {
     pinned: Vec<String>,
     /// Playlists left out of the sidebar, still in Library › Playlists to show again.
     hidden: Vec<String>,
+    /// The playlist last picked to add songs to: Ctrl+click on Add to playlist adds to it.
+    last_add_playlist: collections::LastPicked,
+    /// Such adds YouTube Music hasn't answered yet.
+    quick_adds: collections::QuickAdds,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -775,6 +789,8 @@ pub struct App {
     /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
     buffering: bool,
+    /// Where the song still loading (`buffering`) is to start: the player has no position for it yet.
+    starting_at: Duration,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
     skip_streak: u32,
@@ -796,6 +812,9 @@ pub struct App {
     keep_screen_on: bool,
     high_quality: bool,
     backup_stream: bool,
+    /// Settings › Account: the account counts as having YouTube Music Premium, for when
+    /// the check misses it (#1220).
+    music_premium: bool,
     /// Settings › Storage › Keep played songs on disk, and the size it's kept to (GB).
     audio_cache: bool,
     audio_cache_gb: u32,
@@ -856,8 +875,11 @@ pub struct App {
     /// whether a song version or the video plays isn't known yet.
     song_lookup: Option<u64>,
     /// The Song/Video switch's choice for the current play, apart from the "Show music
-    /// videos" setting. A new play starts from the setting again.
+    /// videos" setting and the remembered choice for the queue.
     video_choice: Option<VideoChoice>,
+    /// The Song/Video side picked by hand for this queue: songs after it start the same
+    /// way (Video where a music video is available), until a new queue or the setting.
+    video_pref: Option<bool>,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -954,10 +976,15 @@ pub struct App {
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
+    /// The quality pill beside the playing song's name, rather than only in Now playing's
+    /// header.
+    quality_badge: bool,
     /// Center the search box in the top bar when there is room.
     centered_search_bar: bool,
     /// On a wide song list, the artists in a column of their own instead of under the title.
     artist_column: bool,
+    /// Leave every cover as the neutral tile and fetch none (see `crate::covers`).
+    hide_covers: bool,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -989,6 +1016,9 @@ pub struct App {
     /// for every song. Its room is saved, as a taste.
     reverb: u8,
     reverb_room: crate::audio::reverb::RoomSize,
+    /// Songs with a sound of their own. While one plays, the equalizer and the speed's
+    /// fields above are that song's, and the usual ones wait in here.
+    song_sound: song_sound::SongSound,
     /// Sing's vocal level, in percent: how much of the singer is kept while Sing is on.
     sing_level: u8,
     /// The next song starts because this one is ending: crossfade into it.
@@ -1001,6 +1031,9 @@ pub struct App {
     /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
     /// way, or when the video has none.
     heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
+    /// The same videos' public like counts, from the same answers: `None` while on their
+    /// way, or when they're hidden.
+    likes: HashMap<String, Option<u64>>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
@@ -1141,10 +1174,12 @@ pub struct App {
     proxy_error: Option<String>,
     proxy_test: Arc<std::sync::Mutex<ProxyTest>>,
     /// Settings › Playback › Sources: the address being typed, the check of it, and what
-    /// there is to say of the last change (an error when `false`).
+    /// there is to say of the last change (an error when `false`); and the test of one
+    /// that's saved.
     source_url: String,
     source_check: Arc<std::sync::Mutex<SourceCheck>>,
     source_note: Option<(bool, String)>,
+    source_test: Arc<std::sync::Mutex<SourceTest>>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
     /// The media controls' cover as a local file (video id, `file://` path), fetched
@@ -1359,6 +1394,8 @@ impl App {
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
+        let music_premium = get("music_premium").is_some_and(|v| v == "1");
+        backend.set_music_premium(music_premium);
         // On unless turned off: it stays on this computer. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
         let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
@@ -1395,6 +1432,7 @@ impl App {
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
         let mut app = Self {
+            song_sound: song_sound::SongSound::load(backend.data_dir()),
             backend,
             audio,
             ch,
@@ -1495,7 +1533,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
-            themes: Default::default(),
+            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen"))),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -1516,6 +1554,8 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            last_add_playlist: collections::LastPicked::new(get("last_add_playlist")),
+            quick_adds: Default::default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -1529,6 +1569,7 @@ impl App {
             gen_counter: 0,
             staged: None,
             buffering: false,
+            starting_at: Duration::ZERO,
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
@@ -1541,6 +1582,7 @@ impl App {
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
             backup_stream,
+            music_premium,
             audio_cache,
             audio_cache_gb,
             listening_on,
@@ -1574,6 +1616,7 @@ impl App {
             playing_as: None,
             song_lookup: None,
             video_choice: None,
+            video_pref: None,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
@@ -1647,6 +1690,7 @@ impl App {
             source_url: String::new(),
             source_check: Default::default(),
             source_note: None,
+            source_test: Default::default(),
             restart_app: false,
             media_cover: Default::default(),
             radio_pending: None,
@@ -1690,8 +1734,10 @@ impl App {
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
+            quality_badge: get("quality_badge").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             artist_column: artist_column(get("artist_column").as_deref()),
+            hide_covers: get("hide_covers").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -1718,6 +1764,7 @@ impl App {
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
+            likes: HashMap::new(),
             segment_skipped: None,
             ab_loop: None,
             loop_sought: None,
@@ -1920,6 +1967,7 @@ impl App {
             crate::sing::set_on(true);
         }
         app.audio.set_normalize(app.normalize);
+        crate::covers::set_hidden(app.hide_covers);
         app.set_gapless();
         app.audio.set_spectrum(false);
         app.set_crossfade();
@@ -2714,6 +2762,7 @@ impl eframe::App for App {
         }
         self.sync_remote(ctx);
         self.sync_speaker_search(ctx);
+        self.sync_song_sound();
         self.sync_tempo();
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
@@ -2721,6 +2770,7 @@ impl eframe::App for App {
         self.sync_history();
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
+        self.tick_themes(ctx, now);
         let np = widgets::NowPlaying {
             song: self.playing_song(),
             // Autoplay moved on from it, say: its play button starts it again.
@@ -2871,6 +2921,8 @@ impl eframe::App for App {
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
+        // Song menus, the mini player's too, offer Ctrl+click to add to it.
+        widgets::set_quick_add(&ctx, self.quick_add_target().map(|(_, title)| title));
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         let app_style = &look.app;
@@ -2954,6 +3006,8 @@ impl eframe::App for App {
             titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
+        // What of the queue drawer is below the Settings sheet's region.
+        let mut queue_foot = None;
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
@@ -3061,19 +3115,6 @@ impl eframe::App for App {
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
             }
-            if beside_bar {
-                let [x, y] = look.chrome.bar_margin;
-                let r = egui::Panel::bottom("player").resizable(false)
-                    .exact_size(self.bar_height())
-                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 }))
-                    .show_separator_line(false)
-                    .show(ui, |ui| ui.max_rect())
-                    .inner;
-                // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
-                let slot = r.with_min_x(r.left() - side.response.rect.width());
-                floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
-                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
-            }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
@@ -3081,7 +3122,10 @@ impl eframe::App for App {
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
                 self.queue_float = Some(r);
-                egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
+                // Read before the drawer draws: a click closes its menus as they're drawn. The first
+                // sees one the sidebar already closed that way, the second one yet to draw.
+                let covered = ctx.any_popup_open() || egui::Popup::is_any_open(&ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
+                egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).constrain(false).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
@@ -3090,6 +3134,11 @@ impl eframe::App for App {
                     inner.set_clip_rect(r);
                     shell::queue_drawer(self, &mut inner);
                 });
+                // A click on the page closes it; the player bar, menus and dialogs don't.
+                let clicked = ctx.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten());
+                if !covered && clicked.is_some_and(|p| p.y < r.bottom() && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
+                    self.queue_open = false;
+                }
             } else if q > 0.01 {
                 // As wide as it was dragged, leaving the page room beside it.
                 let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;
@@ -3103,6 +3152,24 @@ impl eframe::App for App {
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
+                if beside_bar {
+                    queue_foot = Some(panel.response.rect.with_min_y(screen.bottom() - self.bar_height()));
+                }
+            }
+            // After Up next, so a full-height drawer reaches the window's bottom beside the
+            // floating player bar instead of stopping above it (#1217).
+            if beside_bar {
+                let [x, y] = look.chrome.bar_margin;
+                let r = egui::Panel::bottom("player").resizable(false)
+                    .exact_size(self.bar_height())
+                    .frame(egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 }))
+                    .show_separator_line(false)
+                    .show(ui, |ui| ui.max_rect())
+                    .inner;
+                // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
+                let slot = r.with_min_x(r.left() - side.response.rect.width());
+                floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
+                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
@@ -3173,6 +3240,14 @@ impl eframe::App for App {
         // A click on the sidebar closes it all the way down, beside the bar too.
         if let Some(r) = side_foot.filter(|_| self.settings_open) {
             let area = egui::Area::new(egui::Id::unique("settings-side-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
+            ctx.move_to_top(area.layer());
+            if area.show(&ctx, |ui| ui.allocate_rect(r, egui::Sense::click()).clicked()).inner {
+                self.settings_open = false;
+            }
+        }
+        // And a click on the drawer beside the bar closes Settings too.
+        if let Some(r) = queue_foot.filter(|_| self.settings_open) {
+            let area = egui::Area::new(egui::Id::unique("settings-queue-foot")).order(egui::Order::Middle).fixed_pos(r.min).constrain(false);
             ctx.move_to_top(area.layer());
             if area.show(&ctx, |ui| ui.allocate_rect(r, egui::Sense::click()).clicked()).inner {
                 self.settings_open = false;
@@ -3366,6 +3441,7 @@ impl App {
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
+        storage.set_string("music_premium", b(self.music_premium));
         storage.set_string("audio_cache", b(self.audio_cache));
         storage.set_string("listening_history", b(self.listening_on));
         storage.set_string("audio_cache_gb", self.audio_cache_gb.to_string());
@@ -3385,6 +3461,7 @@ impl App {
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
+        storage.set_string("last_add_playlist", self.last_add_playlist.id().unwrap_or_default().to_owned());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));
@@ -3452,6 +3529,7 @@ impl App {
         if let Some(v) = &self.update_seen {
             storage.set_string("update_seen", v.clone());
         }
+        storage.set_string("theme_updates_seen", self.themes.updates.seen_text());
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
@@ -3487,8 +3565,10 @@ impl App {
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
+        storage.set_string("quality_badge", b(self.quality_badge));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("artist_column", b(self.artist_column));
+        storage.set_string("hide_covers", b(self.hide_covers));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
@@ -3500,15 +3580,17 @@ impl App {
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
         storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
-        storage.set_string("eq", b(self.eq_on));
-        storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
+        // Not a remembered song's, when one is playing.
+        let usual = self.usual_sound();
+        storage.set_string("eq", b(usual.eq.on));
+        storage.set_string("eq_gains", usual.eq.gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));
         storage.set_string("crossfeed", self.stereo.crossfeed.key().to_owned());
         storage.set_string("mono", b(self.stereo.mono));
         storage.set_string("balance", self.stereo.balance.to_string());
         storage.set_string("tempo", b(self.tempo_on));
-        storage.set_string("keep_pitch", b(self.keep_pitch));
-        storage.set_string("reverb_room", self.reverb_room.key().to_owned());
+        storage.set_string("keep_pitch", b(usual.tempo.keep_pitch));
+        storage.set_string("reverb_room", usual.tempo.room.key().to_owned());
         storage.set_string("sing_level", self.sing_level.to_string());
         storage.set_string("sing_on", b(crate::sing::on()));
         storage.set_string("sing_model", crate::sing::current_model().id.to_owned());
@@ -3529,6 +3611,7 @@ impl App {
             storage.set_string(SESSION_KEY, s);
         }
         if !test_run {
+            self.song_sound.save();
             self.note_where_left();
             storage.set_string("resume_points", serde_json::to_string(&self.resume).unwrap_or_default());
             storage.set_string("playlist_left_at", serde_json::to_string(&self.left_lists).unwrap_or_default());
@@ -3655,6 +3738,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// Started from a hidden artist's own page or album (`Queue::hidden_asked`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hidden_asked: bool,
     /// The list the queue was started from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     list: Option<queue::QueueList>,
@@ -3693,8 +3779,12 @@ struct StagedNext {
     generation: u64,
     repeat_one: bool,
     want_song: bool,
+    /// Staged as its music video (`song`), for a remembered Video pick.
+    want_video: bool,
     track: Track,
     song: Option<Track>,
+    /// Its own, kept up to date until it plays (`sync_staged`).
+    speed: Arc<crate::audio::tempo::Speed>,
 }
 
 /// A restored window size can exceed the monitor (e.g. saved after maximizing),
@@ -4028,6 +4118,14 @@ mod time_tests {
         assert_eq!(saved_theme(None, &saved("lucid")), "lucid");
         assert_eq!(saved_theme(Some("ytm-rs".into()), &saved("lucid")), "aeri");
         assert_eq!(saved_theme(None, &|k| (k == "default_theme").then(|| "1".to_owned())), "classic");
+    }
+
+    #[test]
+    fn a_theme_that_no_longer_comes_with_the_app_stays_the_saved_one() {
+        // Drawn as the app's own till it's back, without that being what's saved next.
+        let id = saved_theme(None, &|k| (k == "theme").then(|| "lucid".to_owned()));
+        assert!(crate::preset::is_retired(&id) && crate::preset::find(&id).is_none());
+        assert_eq!((crate::preset::get(&id).id.as_str(), id.as_str()), ("aeri", "lucid"));
     }
 
     #[test]

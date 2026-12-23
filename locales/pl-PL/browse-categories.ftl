@@ -45,3 +45,5 @@ genre-schlager = Szlagiery
 genre-soundtracks = Ścieżki dźwiękowe i musicale
 home-throwback = Powrót do przeszłości
 home-song-mixes = Miksy utworów
+home-section-options = Opcje dla { $title }
+home-hide-section = Ukryj tę sekcję

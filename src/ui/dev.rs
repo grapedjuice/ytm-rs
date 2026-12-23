@@ -28,7 +28,7 @@ impl App {
         }
     }
 
-    /// Dev hook: `YTM_THEME_TOUR=<secs>` steps through every theme preset from
+    /// Dev hook: `YTM_THEME_TOUR=<secs>` steps through every theme here from
     /// `YTM_SCREENSHOT_AT`, saving `<YTM_SCREENSHOT stem>_<id>.png` for each, then exits.
     pub(super) fn theme_tour(&mut self, ctx: &egui::Context, now: f64) {
         let Some(path) = dev_var("YTM_SCREENSHOT").map(std::path::PathBuf::from) else { return };
@@ -36,7 +36,7 @@ impl App {
         let step: f64 = dev_var("YTM_THEME_TOUR").and_then(|v| v.parse().ok()).unwrap_or(3.0);
         // YTM_TOUR_ONLY=id,id limits the tour to those presets.
         let only = dev_var("YTM_TOUR_ONLY").unwrap_or_default();
-        let all: Vec<&crate::preset::Preset> = crate::preset::all().iter().filter(|p| only.is_empty() || only.split(',').any(|o| o == p.id)).collect();
+        let all: Vec<&crate::preset::Preset> = crate::preset::all().iter().chain(crate::preset::installed()).filter(|p| only.is_empty() || only.split(',').any(|o| o == p.id)).collect();
         ctx.request_repaint_after(Duration::from_millis(100));
         if now < at {
             return;

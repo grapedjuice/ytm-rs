@@ -19,3 +19,29 @@ extra-shortcuts-blocked = O sistema não permitiu configurar os atalhos do Aeri.
 extra-unavailable-here = Não disponível aqui
 extra-shortcut-app-conflict = Outro aplicativo pode estar usando
 extra-reset = Redefinir
+extra-shortcut-clear = Limpar
+extra-shortcuts-on = Usar atalhos em todo o sistema
+extra-shortcuts-focused = Só enquanto esta janela estiver à frente
+extra-shortcuts-focused-desc = Quando outro app estiver à frente, ele recebe estas teclas. Mostrar ou ocultar a janela continua funcionando.
+themes-installed = Instalado
+themes-remove = Remover
+themes-import = Importar arquivo de tema
+themes-top = Temas em alta da comunidade
+themes-browse = Ver todos os temas
+themes-downloads = { $count ->
+    [one] 1 download
+   *[other] { $count } downloads
+    }
+themes-by-and-downloads = por { $name } · { $downloads }
+themes-link-install = Instalar este tema
+themes-applied = Tema { $name } aplicado
+themes-installed-toast = { $name } instalado
+themes-removed = { $name } removido
+themes-remove-failed = Não foi possível remover { $name }
+themes-already-included = { $name } já está incluído
+themes-failed-unreachable = Não foi possível acessar o site de temas. Verifique a conexão e tente de novo.
+themes-failed-no-site = Ainda não dá para instalar temas pelo site.
+themes-failed-not-found = Esse tema não foi encontrado. Pode ter sido removido.
+themes-failed-newer = Este tema precisa de uma versão mais nova do Aeri.
+themes-failed-invalid = Esse não é um arquivo de tema válido.
+themes-failed-save = Não foi possível salvar o tema.

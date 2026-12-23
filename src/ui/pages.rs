@@ -911,8 +911,9 @@ fn listen_again(app: &mut App, ui: &mut Ui, params: &Option<String>, now: f64) {
         return;
     }
     ui.add_space(14.0);
+    let rows = Rows::new(app, now);
     let Some(l) = &app.listen_again else { return };
-    let cards: Vec<&Card> = l.cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if app.hide_explicit && t.explicit)).collect();
+    let cards: Vec<&Card> = l.cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if cards.is_empty() && l.continuation.is_none() {
         ui.add_space(20.0);
         ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
@@ -922,7 +923,8 @@ fn listen_again(app: &mut App, ui: &mut Ui, params: &Option<String>, now: f64) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            let is_liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
         }
     });
     // While there's another page, cards still to come end the list; the next page is

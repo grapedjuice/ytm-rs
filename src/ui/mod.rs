@@ -2034,6 +2034,7 @@ impl App {
         let prev = std::mem::replace(&mut self.page, page);
         self.back.push(prev);
         self.forward.clear();
+        self.reload_listen_again();
         self.page_loaded();
     }
 
@@ -2082,9 +2083,25 @@ impl App {
         if self.page == Page::Home {
             self.home_stale = true;
         }
+        self.reload_listen_again();
         let changed = self.page_changed;
         self.page_loaded();
         self.page_changed = changed;
+    }
+
+    fn listen_again_loaded(&self, params: &Option<String>) -> bool {
+        self.listen_again.as_ref().is_some_and(|l| &l.params == params)
+    }
+
+    /// Listen again opened anew or refreshed: asked for again, with the list it had shown
+    /// until it's here. One not loaded yet is asked for by the page's load.
+    fn reload_listen_again(&self) {
+        if let Page::ListenAgain(params) = &self.page
+            && self.logged_in
+            && self.listen_again_loaded(params)
+        {
+            self.backend.request(Req::ListenAgain(params.clone()));
+        }
     }
 
     /// Whether a visit to Home asks for it.
@@ -2139,7 +2156,8 @@ impl App {
             }
             Page::Artist(id) => Some(Req::Artist(id.clone())),
             Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
-            Page::ListenAgain(params) if self.logged_in => Some(Req::ListenAgain(params.clone())),
+            // Going back to it keeps the pages loaded so far (see `reload_listen_again`).
+            Page::ListenAgain(params) if self.logged_in && !self.listen_again_loaded(params) => Some(Req::ListenAgain(params.clone())),
             Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {
@@ -2170,7 +2188,7 @@ impl App {
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
             Page::Library(LibTab::History) => self.history.is_some(),
-            Page::ListenAgain(params) => self.listen_again.as_ref().is_some_and(|l| &l.params == params),
+            Page::ListenAgain(params) => self.listen_again_loaded(params),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),

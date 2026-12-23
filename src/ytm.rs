@@ -109,21 +109,42 @@ pub async fn listen_again(api: &Api, params: Option<&str>, auth: bool) -> anyhow
     if let Some(params) = params {
         body["params"] = json!(params);
     }
-    Ok(parse_listen_again(&api.call("browse", body, auth).await?))
+    parse_listen_again(&api.call("browse", body, auth).await?)
 }
 
 /// The page after `token` of Listen again's own page.
 pub async fn listen_again_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<ListenAgainPage> {
-    let (cards, continuation) = grid_continuation(&api.call("browse", json!({ "continuation": token }), auth).await?);
+    let v = api.call("browse", json!({ "continuation": token }), auth).await?;
+    let (items, continuation) = grid_continuation_items(&v).unwrap_or_default();
     // A page pointing back at itself would be asked for again and again.
-    Ok(ListenAgainPage { cards, continuation: continuation.filter(|next| next != token) })
+    Ok(ListenAgainPage { cards: listen_again_cards(items), continuation: continuation.filter(|next| next != token) })
 }
 
 /// Listen again's list is one grid of cards (songs, albums and playlists) in the page's
-/// section list. Its next page is the grid's continuation.
-fn parse_listen_again(v: &Value) -> ListenAgainPage {
+/// section list. Its next page is the grid's continuation. The grid can come in either form
+/// its Home shelf does (see [`shelf_with`] and [`grid_shelf`]). A page in neither is an
+/// error, not an empty list.
+fn parse_listen_again(v: &Value) -> anyhow::Result<ListenAgainPage> {
     let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
-    ListenAgainPage { cards: grid_cards(sections), continuation: sections.iter().find_map(|s| grid_next(&s["gridRenderer"])) }
+    let mut page = ListenAgainPage { cards: Vec::new(), continuation: None };
+    let mut empty = false;
+    // A section can be wrapped, as the note on an empty page is.
+    for s in sections.iter().flat_map(|s| std::iter::once(s).chain(arr(&s["itemSectionRenderer"]["contents"]))) {
+        empty |= !s["messageRenderer"].is_null();
+        for (grid, items) in [("gridRenderer", "items"), ("musicGridCarouselShelfViewModel", "contents"), ("musicCarouselShelfRenderer", "contents")] {
+            let Some(items) = s[grid][items].as_array() else { continue };
+            empty |= items.is_empty();
+            page.cards.extend(listen_again_cards(items));
+            page.continuation = page.continuation.or_else(|| continuation(&s[grid])).or_else(|| item_token(items));
+        }
+    }
+    anyhow::ensure!(empty || !page.cards.is_empty() || page.continuation.is_some(), "Listen again came in a form that can't be read");
+    Ok(page)
+}
+
+/// Listen again's cards, in either form YouTube Music sends them.
+fn listen_again_cards(items: &[Value]) -> Vec<Card> {
+    items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"]).or_else(|| lockup_card(&i["lockupViewModel"]))).collect()
 }
 
 // --------------------------------------------------------------- moods & genres
@@ -5614,15 +5635,40 @@ mod tests {
         let page = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
             {"gridRenderer": {"items": [playlist, song], "continuations": [{"nextContinuationData": {"continuation": "page-2"}}]}}
         ]}}}}]}}});
-        let parsed = parse_listen_again(&page);
+        let parsed = parse_listen_again(&page).unwrap();
         assert_eq!(parsed.cards.len(), 2);
         assert_eq!(parsed.cards[0].target, Target::Playlist("RDCLAK5uy_x".into()));
         assert!(matches!(&parsed.cards[1].target, Target::Song(t) if t.id == "abc123"));
         assert_eq!(parsed.continuation.as_deref(), Some("page-2"));
         // A page with no more to list has no token.
         let last = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"gridRenderer": {"items": []}}]}}}}]}}});
-        let parsed = parse_listen_again(&last);
+        let parsed = parse_listen_again(&last).unwrap();
         assert!(parsed.cards.is_empty() && parsed.continuation.is_none());
+    }
+
+    #[test]
+    fn listen_again_page_reads_speed_dial_cards_and_isnt_empty_when_unread() {
+        let page = |section: Value| json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [section]}}}}]}}});
+        let mix = json!({"lockupViewModel": {
+            "metadata": {"lockupMetadataViewModel": {"title": {"content": "Mix"}}},
+            "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchPlaylistEndpoint": {"playlistId": "RD1"}}}}}
+        }});
+        let more = json!({"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "page-2"}}}});
+        for section in [
+            json!({"gridRenderer": {"items": [mix, more]}}),
+            json!({"musicGridCarouselShelfViewModel": {"contents": [mix, more]}}),
+            json!({"itemSectionRenderer": {"contents": [{"gridRenderer": {"items": [mix, more]}}]}}),
+        ] {
+            let parsed = parse_listen_again(&page(section)).unwrap();
+            assert_eq!(parsed.cards.len(), 1);
+            assert_eq!(parsed.cards[0].title, "Mix");
+            assert_eq!(parsed.continuation.as_deref(), Some("page-2"));
+        }
+        let note = parse_listen_again(&page(json!({"itemSectionRenderer": {"contents": [{"messageRenderer": {}}]}}))).unwrap();
+        assert!(note.cards.is_empty());
+        assert!(parse_listen_again(&page(json!({"newRenderer": {}}))).is_err());
+        assert!(parse_listen_again(&page(json!({"gridRenderer": {"items": [{"newCard": {}}]}}))).is_err());
+        assert!(parse_listen_again(&json!({})).is_err());
     }
 
     #[test]

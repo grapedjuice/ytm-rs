@@ -793,22 +793,39 @@ fn cards_shelf_buttons(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Acti
     clicked
 }
 
+fn speed_dial_songs(cards: &[&Card]) -> Vec<Track> {
+    cards
+        .iter()
+        .filter_map(|c| match &c.target {
+            Target::Song(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
-/// columns scroll sideways as one shelf; its History opens Library › History and its More
-/// Listen again's own page. Its ⋮ hides the section like any other Home shelf. On a page
-/// too wide for two rows to reach its edge the cards go in one row instead. With widescreen
-/// video cards on, a column holds two videos or two square cards, so both rows share one
-/// scroll position and every page stop is a whole column.
+/// columns scroll sideways as one shelf; its Shuffle plays the shelf's songs in random
+/// order, its History opens Library › History and its More Listen again's own page. Its ⋮
+/// hides the section like any other Home shelf. On a page too wide for two rows to reach
+/// its edge the cards go in one row instead. With widescreen video cards on, a column
+/// holds two videos or two square cards, so both rows share one scroll position and every
+/// page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
 fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], more_params: Option<&str>, widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
-    let buttons = [HeaderButton::new(crate::tr!("nav-history")), HeaderButton::new(crate::tr!("player-more"))];
+    let buttons = [
+        HeaderButton { glyph: Some(icon::SHUFFLE), ..HeaderButton::new(crate::tr!("ui-shuffle")) },
+        HeaderButton::new(crate::tr!("nav-history")),
+        HeaderButton::new(crate::tr!("player-more")),
+    ];
+    let start = usize::from(!cards.iter().any(|c| matches!(c.target, Target::Song(_))));
     let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| {
-        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons, hide)
+        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons[start..], hide)
     });
-    match clicked {
-        Some(0) => acts.push(Action::Go(Page::Library(LibTab::History))),
-        Some(1) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
+    match clicked.map(|i| i + start) {
+        Some(0) => acts.push(Action::Shuffle(speed_dial_songs(cards))),
+        Some(1) => acts.push(Action::Go(Page::Library(LibTab::History))),
+        Some(2) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
         _ => {}
     }
     let nudge = r as i32 - l as i32;
@@ -6862,10 +6879,58 @@ mod eq_preset_tests {
 
 #[cfg(test)]
 mod speed_dial_tests {
-    use super::{CARD, CARD_WIDE, Card, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
+    use std::collections::HashSet;
+
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+    use super::{
+        CARD, CARD_WIDE, Card, LibTab, Page, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_shelf, speed_dial_songs, speed_dial_two_rows, speed_dial_wide,
+    };
+    use crate::ui::Action;
+    use crate::ui::queue::{Queue, Repeat};
 
     fn item(video: bool) -> Card {
         Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None }
+    }
+
+    fn card_of(target: Target) -> Card {
+        Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target, round: false, links: Vec::new(), album: None }
+    }
+
+    fn song_card(id: &str) -> Card {
+        card_of(Target::Song(Track { id: id.into(), title: id.into(), ..Default::default() }))
+    }
+
+    fn header_button_center(ctx: &egui::Context, cards: &[&Card], label: &str) -> Option<Pos2> {
+        let liked = HashSet::new();
+        let mut acts = Vec::new();
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 400.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            speed_dial_shelf(ui, &liked, &mut acts, "test-speed-dial", "Listen again", None, None, cards, Some("params-1"), false, None);
+        });
+        out.textures_delta.clear();
+        out.platform_output.accesskit_update.as_ref().and_then(|u| {
+            u.nodes.iter().find_map(|(_, node)| {
+                (node.label() == Some(label)).then_some(node.bounds()?).map(|b| pos2((b.x0 as f32 + b.x1 as f32) * 0.5, (b.y0 as f32 + b.y1 as f32) * 0.5))
+            })
+        })
+    }
+
+    fn click_header_button(ctx: &egui::Context, cards: &[&Card], center: Pos2) -> Vec<Action> {
+        let liked = HashSet::new();
+        let mut acts = Vec::new();
+        for events in [
+            vec![Event::PointerMoved(center), Event::PointerButton { pos: center, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }],
+            vec![Event::PointerButton { pos: center, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }],
+        ] {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 400.0))), events, ..Default::default() };
+            ctx.run_ui(raw, |ui| {
+                speed_dial_shelf(ui, &liked, &mut acts, "test-speed-dial", "Listen again", None, None, cards, Some("params-1"), false, None);
+            })
+            .textures_delta
+            .clear();
+        }
+        acts
     }
 
     fn shelf_width(columns: usize) -> f32 {
@@ -6942,6 +7007,81 @@ mod speed_dial_tests {
         assert!(speed_dial_two_rows(&widths, row, 18.0));
         assert!(!speed_dial_two_rows(&widths, shelf_width(9), 18.0));
         assert!(!speed_dial_two_rows(&[CARD_WIDE], shelf_width(6), 18.0));
+    }
+
+    /// Listen again's Shuffle only takes song cards and skips artists, albums, and playlists.
+    #[test]
+    fn speed_dial_extracts_only_songs_for_shuffle() {
+        let s1 = song_card("s1");
+        let artist = card_of(Target::Artist("UC1".into()));
+        let album = card_of(Target::Album("MPRE1".into()));
+        let s2 = song_card("s2");
+        let playlist = card_of(Target::Playlist("PL1".into()));
+        let s3 = song_card("s3");
+
+        let songs = speed_dial_songs(&[&s1, &artist, &album, &s2, &playlist, &s3]);
+        let ids: Vec<&str> = songs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["s1", "s2", "s3"]);
+
+        // Shuffling the extracted songs plays one of them and queues every song in the shelf.
+        let mut queue = Queue::new(Repeat::Off);
+        assert!(queue.replace_shuffled(songs, None));
+        assert!(queue.shuffled());
+        assert!(queue.current().is_some());
+        let mut queued_ids: Vec<&str> = queue.entries.iter().map(|e| e.track.id.as_str()).collect();
+        queued_ids.sort_unstable();
+        assert_eq!(queued_ids, ["s1", "s2", "s3"]);
+
+        assert!(speed_dial_songs(&[&artist, &album, &playlist]).is_empty());
+        assert!(speed_dial_songs(&[]).is_empty());
+    }
+
+    #[test]
+    fn speed_dial_header_buttons_dispatch_correctly_with_and_without_shuffle() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+
+        let s1 = song_card("s1");
+        let artist = card_of(Target::Artist("UC1".into()));
+        let s2 = song_card("s2");
+        let album = card_of(Target::Album("MPRE1".into()));
+        let mixed = [&s1, &artist, &s2, &album];
+
+        // 3-button layout (Shuffle, History, More): every button dispatches its own action.
+        let shuffle = header_button_center(&ctx, &mixed, crate::tr!("ui-shuffle")).expect("Shuffle button missing");
+        let acts = click_header_button(&ctx, &mixed, shuffle);
+        assert_eq!(acts.len(), 1);
+        match &acts[0] {
+            Action::Shuffle(tracks) => {
+                let ids: Vec<&str> = tracks.iter().map(|t| t.id.as_str()).collect();
+                assert_eq!(ids, ["s1", "s2"]);
+            }
+            _ => panic!("expected Action::Shuffle"),
+        }
+
+        let history = header_button_center(&ctx, &mixed, crate::tr!("nav-history")).expect("History button missing");
+        let acts = click_header_button(&ctx, &mixed, history);
+        assert_eq!(acts.len(), 1);
+        assert!(matches!(acts[0], Action::Go(Page::Library(LibTab::History))));
+
+        let more = header_button_center(&ctx, &mixed, crate::tr!("player-more")).expect("More button missing");
+        let acts = click_header_button(&ctx, &mixed, more);
+        assert_eq!(acts.len(), 1);
+        assert!(matches!(&acts[0], Action::Go(Page::ListenAgain(Some(p))) if p == "params-1"));
+
+        // 2-button layout (no song cards): Shuffle is hidden and History/More stay mapped cleanly.
+        let non_songs = [&artist, &album];
+        assert!(header_button_center(&ctx, &non_songs, crate::tr!("ui-shuffle")).is_none());
+
+        let history = header_button_center(&ctx, &non_songs, crate::tr!("nav-history")).expect("History button missing");
+        let acts = click_header_button(&ctx, &non_songs, history);
+        assert_eq!(acts.len(), 1);
+        assert!(matches!(acts[0], Action::Go(Page::Library(LibTab::History))));
+
+        let more = header_button_center(&ctx, &non_songs, crate::tr!("player-more")).expect("More button missing");
+        let acts = click_header_button(&ctx, &non_songs, more);
+        assert_eq!(acts.len(), 1);
+        assert!(matches!(&acts[0], Action::Go(Page::ListenAgain(Some(p))) if p == "params-1"));
     }
 }
 

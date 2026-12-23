@@ -1377,10 +1377,36 @@ impl App {
         storage: Option<&dyn eframe::Storage>,
         language: Option<String>,
     ) -> Self {
+        Self::new_inner(backend, audio, ch, media, bg, storage, language, true)
+    }
+
+    #[cfg(test)]
+    pub(super) fn new_for_test(dir: &std::path::Path) -> Self {
+        let audio = AudioHandle::dummy();
+        let (resp_tx, resp_rx) = crossbeam_channel::unbounded();
+        let (_audio_tx, audio_rx) = crossbeam_channel::unbounded();
+        let (_media_tx, media_rx) = crossbeam_channel::unbounded();
+        let backend = Backend::test_offline(dir.to_path_buf(), resp_tx, audio.clone());
+        Self::new_inner(backend, audio, Channels { resp_rx, audio_rx, media_rx }, None, None, None, None, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_inner(
+        backend: Backend,
+        audio: AudioHandle,
+        ch: Channels,
+        media: Option<Media>,
+        bg: Option<Background>,
+        storage: Option<&dyn eframe::Storage>,
+        language: Option<String>,
+        init_globals: bool,
+    ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
-        // Dev hook: YTM_FONT=<font name> tries a font without saving it.
-        theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
-        theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
+        if init_globals {
+            // Dev hook: YTM_FONT=<font name> tries a font without saving it.
+            theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
+            theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
+        }
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let sing_on = get("sing_on").is_some_and(|v| v == "1");
@@ -1390,25 +1416,29 @@ impl App {
         let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
-        // Updates reinstall the shortcuts. The installer gives them the chosen icon, but
-        // one from before it did, or run as another (admin) account, doesn't, and an
-        // all-users install gives them the icon of whoever ran it.
-        crate::appicon::sync_shortcuts_at_launch(app_icon, backend.data_dir());
-        crate::downloads::init(
-            backend.data_dir(),
-            &get("download_dir").unwrap_or_default(),
-            &get("download_default").unwrap_or_default(),
-            get("download_folder_per_list").is_some_and(|v| v == "1"),
-            crate::downloads::FileLyrics::from_key(&get("download_lyrics").unwrap_or_default()),
-            crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
-            get("download_opus_only").is_some_and(|v| v == "1"),
-        );
-        crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
-        crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
-        crate::sources::set_downloads(get("sources_downloads").is_some_and(|v| v == "1"));
-        crate::lastfm::init(backend.data_dir());
+        if init_globals {
+            // Updates reinstall the shortcuts. The installer gives them the chosen icon, but
+            // one from before it did, or run as another (admin) account, doesn't, and an
+            // all-users install gives them the icon of whoever ran it.
+            crate::appicon::sync_shortcuts_at_launch(app_icon, backend.data_dir());
+            crate::downloads::init(
+                backend.data_dir(),
+                &get("download_dir").unwrap_or_default(),
+                &get("download_default").unwrap_or_default(),
+                get("download_folder_per_list").is_some_and(|v| v == "1"),
+                crate::downloads::FileLyrics::from_key(&get("download_lyrics").unwrap_or_default()),
+                crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
+                get("download_opus_only").is_some_and(|v| v == "1"),
+            );
+            crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
+            crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
+            crate::sources::set_downloads(get("sources_downloads").is_some_and(|v| v == "1"));
+            crate::lastfm::init(backend.data_dir());
+        }
         let logged_in = backend.is_logged_in();
-        saved::reset(logged_in);
+        if init_globals {
+            saved::reset(logged_in);
+        }
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
@@ -1417,12 +1447,14 @@ impl App {
         backend.set_music_premium(music_premium);
         // On unless turned off: it stays on this computer. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
-        let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
+        let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), init_globals && listening_on && crate::backend::reports_plays());
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
         backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
-        crate::listenbrainz::init(backend.data_dir());
+        if init_globals {
+            crate::listenbrainz::init(backend.data_dir());
+        }
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
         backend.set_hide_explicit(hide_explicit, restricted_mode);
         let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref());
@@ -1430,14 +1462,16 @@ impl App {
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
         let home_videos = get("home_videos").is_some_and(|v| v == "1");
-        crate::ytm::set_podcasts(show_podcasts);
-        // Load 1, which Home waits for (`home_load`).
-        backend.request_load(Req::Home(None, home_videos), 1);
+        if init_globals {
+            crate::ytm::set_podcasts(show_podcasts);
+            // Load 1, which Home waits for (`home_load`).
+            backend.request_load(Req::Home(None, home_videos), 1);
+        }
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
         // Opening on the Library asks for it below, as visiting the page does.
         let start_asks_library = matches!(start, Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts));
-        if logged_in {
+        if init_globals && logged_in {
             if !start_asks_library {
                 backend.request(Req::Library);
             }
@@ -1456,8 +1490,8 @@ impl App {
             audio,
             ch,
             media,
-            awake: crate::awake::Awake::spawn(),
-            discord: discord_enabled.then(crate::discord::Discord::spawn).flatten(),
+            awake: init_globals.then(crate::awake::Awake::spawn).flatten(),
+            discord: (init_globals && discord_enabled).then(crate::discord::Discord::spawn).flatten(),
             discord_enabled,
             discord_sent: None,
             discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
@@ -1837,7 +1871,9 @@ impl App {
             lyric_prefs: {
                 // Downloaded files' lyrics follow the same source order and picks.
                 let p = lyric_prefs::Prefs::load(&get);
-                p.share();
+                if init_globals {
+                    p.share();
+                }
                 p
             },
             lyric_view: Default::default(),
@@ -1875,8 +1911,10 @@ impl App {
         app.find.hide_explicit = hide_explicit;
         app.find.hiding = Arc::clone(&app.hiding);
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
-        app.request_liked(false);
-        app.load_kept_downloaded();
+        if init_globals {
+            app.request_liked(false);
+            app.load_kept_downloaded();
+        }
         // Settings › Open on: in place, not a visit (nothing to go back to), and without
         // the page transition.
         if start != Page::Home {

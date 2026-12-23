@@ -875,7 +875,11 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         if let Some(f) = full_panel {
             let side = content.width() * (1.0 - f);
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
-        } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content }
+        } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else if bare && wide && np.shows_info_card(app.fullscreen) {
+            // In the middle they'd run into the theme's card: they keep below (or above) it.
+            let card = info_card_room(np, content);
+            if np.info_card_top { content.with_min_y(card.bottom() + 16.0) } else { content.with_max_y(card.top() - 16.0) }
+        } else { content }
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
@@ -915,7 +919,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     };
     // The theme's card for the song, in a corner of the cover's place (the cover then has no
     // title under it). It stays with the backdrop's cover too, so it's the one card through the transition.
-    let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || !lyrics_only { 1.0 } else { art_vis };
+    let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || (bare && wide) || !lyrics_only { 1.0 } else { art_vis };
     if np.shows_info_card(app.fullscreen) && card_vis > 0.001 {
         let mut card = ui.new_child(egui::UiBuilder::new().max_rect(card_at));
         card.multiply_opacity(card_vis);
@@ -1124,7 +1128,8 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     let side = r.height();
     let art = Rect::from_min_size(r.min, Vec2::splat(side));
     let radius = look.cover.radius_pct.map_or(look.cover.radius, |p| p * side);
-    if look.cover.shadow > 0.0 {
+    // An empty tile is see-through: a shadow would show inside it.
+    if look.cover.shadow > 0.0 && !crate::covers::hidden() {
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
     }
     let px = (side * ui.ctx().pixels_per_point()) as u32;
@@ -1438,7 +1443,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let top_only = cs.top_only || fs.top_only;
     let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
     let shadow_a = fs.shadow.unwrap_or(cs.shadow);
-    if shadow_a > 0.0 {
+    // An empty tile is see-through: a shadow would show inside it.
+    let shadowed = !crate::covers::hidden();
+    if shadowed && shadow_a > 0.0 {
         // Corner radii stop at 255: a bigger disc's rounded-rectangle shadow shows as a square.
         // A theme with an offset has said where it goes; with none, the usual drop.
         if round && art.width() / 2.0 > 255.0 {
@@ -1449,7 +1456,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             widgets::soft_shadow(ui, art, radius.min(255.0), cs.shadow_blur, shadow_a.min(1.0));
         }
     }
-    for [y, blur, a] in [cs.shadow2, cs.shadow3, cs.shadow4, cs.shadow5].into_iter().flatten() {
+    for [y, blur, a] in [cs.shadow2, cs.shadow3, cs.shadow4, cs.shadow5].into_iter().flatten().filter(|_| shadowed) {
         widgets::soft_shadow_placed(ui, art.translate(vec2(0.0, y)), radius.min(255.0), blur, a);
     }
     if cs.opacity < 1.0 {

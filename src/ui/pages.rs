@@ -1623,6 +1623,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         match look.app.header_art_shadow {
+            // An empty tile is see-through: a shadow would show inside it.
+            _ if crate::covers::hidden() => {}
             Some([sy, sb, sa]) => widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa),
             // A faint close shadow under a wide, light one: the cover sits on the page
             // without a dark halo round it. Lighter still on a pale page.

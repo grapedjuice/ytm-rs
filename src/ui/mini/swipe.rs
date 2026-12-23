@@ -17,15 +17,15 @@ pub(super) struct Swipe {
     slide: Option<CornerSlide>,
 }
 
-/// The centered pill's wait to stand still. Apart from `Swipe`, whose gesture state is
-/// cleared while swiping is off.
+/// The centered or snapping pill's wait to stand still. Apart from `Swipe`, whose gesture
+/// state is cleared while swiping is off.
 #[derive(Default)]
 pub(super) struct Centering {
     /// Where the window last stood still, and since when (app time, s).
     still: Option<(Rect, f64)>,
-    /// A centering slide has just reached its end.
+    /// A centering or snapping slide has just reached its end.
     landed_now: bool,
-    /// Where the window was left after the last centering slide, and where it was sent:
+    /// Where the window was left after the last such slide, and where it was sent:
     /// a system that keeps it elsewhere isn't asked again until it moves or the place does.
     landed: Option<(Pos2, Pos2)>,
 }
@@ -35,7 +35,7 @@ struct CornerSlide {
     to: Pos2,
     velocity: Vec2,
     updated: f64,
-    /// Started by `center_when_still`, not by a swipe.
+    /// Started by `place_when_still`, not by a swipe.
     centering: bool,
 }
 
@@ -140,6 +140,23 @@ fn edge_middle(area: Rect, outer: Rect, margin: f32) -> (Pos2, bool) {
     (egui::pos2(origins.center().x, if bottom { origins.bottom() } else { origins.top() }), bottom)
 }
 
+/// How close (in points) a dropped pill has to come to one of its places for
+/// `mini_pill_snap` to slide it there.
+const SNAP_REACH: f32 = 24.0;
+
+/// The snapping pill's place: of the four corners and the middles of the top and bottom
+/// edges, the one nearest to the pill `outer` if it's within `reach`, and whether that's
+/// at the bottom.
+fn nearest_place(area: Rect, outer: Rect, margin: f32, reach: f32) -> Option<(Pos2, bool)> {
+    let origins = corner_origins(area, outer.size(), margin);
+    [origins.left(), origins.center().x, origins.right()]
+        .into_iter()
+        .flat_map(|x| [egui::pos2(x, origins.top()), egui::pos2(x, origins.bottom())])
+        .filter(|place| place.distance(outer.min) <= reach)
+        .min_by(|a, b| a.distance(outer.min).total_cmp(&b.distance(outer.min)))
+        .map(|place| (place, outer.center().y >= area.center().y))
+}
+
 /// A nearly straight swipe keeps the nearer edge on the other axis. A diagonal
 /// chooses both edges, even if the player starts in the opposite corner.
 fn corner(area: Rect, outer: Rect, delta: Vec2, margin: f32) -> (Pos2, bool) {
@@ -155,7 +172,7 @@ fn corner(area: Rect, outer: Rect, delta: Vec2, margin: f32) -> (Pos2, bool) {
 impl super::Mini {
     pub(in crate::ui) fn swipe_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if !self.swipe_to_corner {
-            // The centered pill's slide (`center_when_still`) goes on without swiping,
+            // The centered or snapping pill's slide (`place_when_still`) goes on without swiping,
             // unless the pointer takes the window.
             let slide = self.swipe.slide.take().filter(|_| !ctx.input(|i| i.pointer.any_down()));
             self.swipe = Swipe { slide, ..Swipe::default() };
@@ -219,8 +236,8 @@ impl super::Mini {
             }
         }
         let half_pixel = 0.5 / ctx.pixels_per_point();
-        if self.swipe.slide.is_none() && self.pill_centered && super::pill_now() {
-            self.center_when_still(ctx, frame, now, rate, half_pixel);
+        if self.swipe.slide.is_none() && (self.pill_centered || self.pill_snap) && super::pill_now() {
+            self.place_when_still(ctx, frame, now, rate, half_pixel);
         }
         let Some(slide) = &self.swipe.slide else { return };
         let settled = slide.pos.distance(slide.to) <= half_pixel && slide.velocity.length() <= rate * half_pixel;
@@ -239,8 +256,9 @@ impl super::Mini {
 
 impl super::Mini {
     /// Once the pill has stood still for a moment (dragged, swiped, shown, or its screen
-    /// changed), it slides to the middle of the top or bottom edge, whichever is nearer.
-    fn center_when_still(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64, rate: f32, half_pixel: f32) {
+    /// changed), it slides to the middle of the top or bottom edge, whichever is nearer,
+    /// or with `mini_pill_snap` alone to a corner or edge middle it was dropped near.
+    fn place_when_still(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64, rate: f32, half_pixel: f32) {
         let landed_now = std::mem::take(&mut self.centering.landed_now);
         if ctx.input(|i| i.pointer.any_down()) {
             self.centering.still = None;
@@ -256,7 +274,15 @@ impl super::Mini {
             }
         };
         let pad = vec2(0.0, super::pad());
-        let (to, bottom) = edge_middle(area, Rect::from_min_max(outer.min + pad, outer.max - pad), super::MARGIN / ctx.zoom_factor());
+        let pill = Rect::from_min_max(outer.min + pad, outer.max - pad);
+        let margin = super::MARGIN / ctx.zoom_factor();
+        let place = if self.pill_centered {
+            Some(edge_middle(area, pill, margin))
+        } else {
+            nearest_place(area, pill, margin, SNAP_REACH / ctx.zoom_factor())
+        };
+        // Dropped away from every place: it stays where it was put.
+        let Some((to, bottom)) = place else { return };
         let to = to - pad;
         if landed_now {
             self.centering.landed = Some((outer.min, to));
@@ -390,6 +416,21 @@ mod tests {
         assert_eq!(place(pos2(-900.0, 400.0)), (bottom, true));
         // Its own place stays put.
         assert_eq!(place(bottom), (bottom, true));
+    }
+
+    #[test]
+    fn a_dropped_pill_snaps_only_near_a_corner_or_edge_middle() {
+        let area = Rect::from_min_max(pos2(-1200.0, 50.0), pos2(-200.0, 850.0));
+        let size = vec2(300.0, 120.0);
+        let place = |from| nearest_place(area, Rect::from_min_size(from, size), 16.0, 24.0);
+        let (top_left, bottom_middle, bottom_right) = (pos2(-1184.0, 66.0), pos2(-850.0, 714.0), pos2(-516.0, 714.0));
+        assert_eq!(place(pos2(-1170.0, 75.0)), Some((top_left, false)));
+        assert_eq!(place(pos2(-860.0, 700.0)), Some((bottom_middle, true)));
+        assert_eq!(place(pos2(-500.0, 730.0)), Some((bottom_right, true)), "also from past the place");
+        assert_eq!(place(bottom_right), Some((bottom_right, true)), "its own place stays put");
+        // Further away than the reach, or between places: left where it was dropped.
+        assert_eq!(place(pos2(-1150.0, 66.0)), None);
+        assert_eq!(place(pos2(-900.0, 400.0)), None);
     }
 
     fn pad(phase: TouchPhase, delta: Vec2) -> Event {

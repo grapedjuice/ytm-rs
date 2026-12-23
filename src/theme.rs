@@ -104,23 +104,28 @@ pub fn menu_fill() -> Color32 {
     }
     let look = &crate::preset::active().app;
     // See-through only when what's behind is really frosted: menus have to stay readable.
-    let alpha = if look.glass.menu.is_some() && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
+    let alpha = if look.glass.menu.is_some_and(|g| g[0] > 0.0) && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
     let color = crate::preset::colour(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
     with_alpha(color, alpha)
 }
 
-/// Menu colour for what has no frost behind it (toasts, the selection bar, the volume
-/// popup): never so see-through that it needs the blur to stay readable.
+/// Menu colour for what has no frost behind it (toasts, the selection bar): never so
+/// see-through that it needs the blur to stay readable.
 pub fn menu_fill_solid() -> Color32 {
+    menu_fill_alpha(crate::preset::active().app.menu_look.alpha.max(0.85))
+}
+
+/// Menu colour at an `alpha` of its own, for a menu with its own frost behind it. A theme
+/// file's colour and light mode's white stay solid.
+pub fn menu_fill_alpha(alpha: f32) -> Color32 {
     if let Some(c) = filed(F_MENU) {
         return c;
     }
     if light() {
         return Color32::WHITE;
     }
-    let look = &crate::preset::active().app;
-    let color = crate::preset::colour(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
-    with_alpha(color, look.menu_look.alpha.max(0.85))
+    let color = crate::preset::colour(&crate::preset::active().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+    with_alpha(color, alpha)
 }
 
 /// What popups and menus are drawn on.

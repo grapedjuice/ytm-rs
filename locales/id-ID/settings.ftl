@@ -22,6 +22,12 @@ settings-group-listening = Mendengarkan
 settings-group-look = Tampilan
 settings-group-accounts = Akun
 settings-group-app = Aplikasi
+settings-group-more = Lainnya
+settings-section-text = Teks dan ukuran
+settings-section-layout = Tata letak
+settings-section-motion = Gerakan
+settings-section-between-songs = Di antara lagu
+settings-section-translation = Terjemahan dan romanisasi
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Hasil pencarian
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

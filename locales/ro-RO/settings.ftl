@@ -22,6 +22,12 @@ settings-group-listening = Ascultare
 settings-group-look = Aspect
 settings-group-accounts = Conturi
 settings-group-app = Aplicație
+settings-group-more = Altele
+settings-section-text = Text și dimensiune
+settings-section-layout = Aranjare
+settings-section-motion = Mișcare
+settings-section-between-songs = Între melodii
+settings-section-translation = Traducere și transliterare
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Rezultatele căutării
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

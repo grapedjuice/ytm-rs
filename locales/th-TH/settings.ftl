@@ -22,6 +22,12 @@ settings-group-listening = การฟัง
 settings-group-look = รูปลักษณ์
 settings-group-accounts = บัญชี
 settings-group-app = แอป
+settings-group-more = อื่นๆ
+settings-section-text = ข้อความและขนาด
+settings-section-layout = เค้าโครง
+settings-section-motion = การเคลื่อนไหว
+settings-section-between-songs = ระหว่างเพลง
+settings-section-translation = คำแปลและการถอดเสียง
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = ผลการค้นหา
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

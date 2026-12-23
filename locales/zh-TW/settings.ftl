@@ -22,6 +22,12 @@ settings-group-listening = 聆聽
 settings-group-look = 外觀
 settings-group-accounts = 帳戶
 settings-group-app = 應用程式
+settings-group-more = 更多
+settings-section-text = 文字與大小
+settings-section-layout = 版面配置
+settings-section-motion = 動態效果
+settings-section-between-songs = 歌曲之間
+settings-section-translation = 翻譯與羅馬拼音
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = 搜尋結果
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

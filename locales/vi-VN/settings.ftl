@@ -22,6 +22,12 @@ settings-group-listening = Nghe nhạc
 settings-group-look = Giao diện
 settings-group-accounts = Tài khoản
 settings-group-app = Ứng dụng
+settings-group-more = Thêm
+settings-section-text = Chữ và kích thước
+settings-section-layout = Bố cục
+settings-section-motion = Chuyển động
+settings-section-between-songs = Giữa các bài hát
+settings-section-translation = Bản dịch và phiên âm Latinh
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Kết quả tìm kiếm
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -701,7 +707,7 @@ settings-log-files = Tệp nhật ký
 settings-log-files-desc = aeri.log của lần chạy này và aeri.prev.log của lần chạy trước, để đính kèm vào báo cáo lỗi.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou và Better Lyrics TTML
 settings-about-themes-credit = Được chuyển thể từ kho chủ đề Better Lyrics; mỗi thẻ ghi công cho người tạo ra nó
-settings-background = Bối cảnh
+settings-background = Nền
 settings-about-background-credit = Một cổng của Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Phông chữ và biểu tượng
 settings-about-fonts-credit = Inter, DM Sans, Google Sans Flex, Figtree, Instrument Sans (SIL OFL 1.1) • Lucide (ISC)

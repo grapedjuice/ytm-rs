@@ -22,6 +22,12 @@ settings-group-listening = האזנה
 settings-group-look = עיצוב
 settings-group-accounts = חשבונות
 settings-group-app = אפליקציה
+settings-group-more = עוד
+settings-section-text = טקסט וגודל
+settings-section-layout = פריסה
+settings-section-motion = תנועה
+settings-section-between-songs = בין שירים
+settings-section-translation = תרגום ותעתיק לטיני
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = תוצאות חיפוש
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

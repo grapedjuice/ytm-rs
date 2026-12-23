@@ -194,14 +194,22 @@ struct Entry {
 /// Settings' categories and sections, by their titles. One named as its category opens
 /// that; any other is looked for with Settings' own search.
 /// As Settings titles them, in this run's language: a search for one finds it there.
-fn sections() -> [(&'static str, SettingsTab); 30] {
+fn sections() -> [(&'static str, SettingsTab); 36] {
     use SettingsTab::*;
-    let mut all = [("", Account); 30];
+    let mut all = [("", General); 36];
     // Each category as itself, then the sections that aren't named as theirs.
     for (slot, tab) in all.iter_mut().zip(SettingsTab::ALL) {
         *slot = (tab.label(), tab);
     }
-    all[18..].copy_from_slice(&[
+    all[SettingsTab::ALL.len()..].copy_from_slice(&[
+        (tr!("settings-section-text"), Appearance),
+        (tr!("settings-section-layout"), Appearance),
+        (tr!("settings-background"), Appearance),
+        (tr!("settings-section-motion"), Appearance),
+        (tr!("settings-app-icon"), Appearance),
+        ("Discord", Connections),
+        (tr!("settings-section-between-songs"), Playback),
+        (tr!("settings-section-translation"), Lyrics),
         (tr!("settings-playback-speed"), Playback),
         (tr!("settings-lyrics-timing"), Lyrics),
         (tr!("settings-lyrics-sources"), Lyrics),
@@ -212,7 +220,7 @@ fn sections() -> [(&'static str, SettingsTab); 30] {
         (tr!("settings-window"), General),
         (crate::tr!("extra-system-shortcuts"), Shortcuts),
         (tr!("settings-network"), Advanced),
-        (tr!("settings-storage"), Advanced),
+        (tr!("settings-storage"), Downloads),
         (tr!("settings-updates"), About),
     ]);
     all
@@ -793,7 +801,7 @@ mod tests {
     #[test]
     fn sections_are_in_settings() {
         // A renamed section would else turn into a plain search for its old name.
-        let code = [include_str!("pages.rs"), include_str!("hotkeys.rs"), include_str!("transfer.rs")]
+        let code = [include_str!("pages.rs"), include_str!("hotkeys.rs"), include_str!("transfer.rs"), include_str!("presence.rs")]
             .concat()
             .replace("crate::", "");
         // A section's title, written out or by its message's id.

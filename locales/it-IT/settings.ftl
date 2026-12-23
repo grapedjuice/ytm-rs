@@ -22,6 +22,12 @@ settings-group-listening = Ascolto
 settings-group-look = Aspetto
 settings-group-accounts = Account
 settings-group-app = App
+settings-group-more = Altro
+settings-section-text = Testo e dimensioni
+settings-section-layout = Disposizione
+settings-section-motion = Movimento
+settings-section-between-songs = Tra un brano e l'altro
+settings-section-translation = Traduzione e romanizzazione
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Risultati di ricerca
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

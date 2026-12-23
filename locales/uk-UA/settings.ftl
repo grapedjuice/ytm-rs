@@ -22,6 +22,12 @@ settings-group-listening = Прослуховування
 settings-group-look = Вигляд
 settings-group-accounts = Облікові записи
 settings-group-app = Застосунок
+settings-group-more = Більше
+settings-section-text = Текст і розмір
+settings-section-layout = Розташування
+settings-section-motion = Рух
+settings-section-between-songs = Між піснями
+settings-section-translation = Переклад і транслітерація
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Результати пошуку
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

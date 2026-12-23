@@ -855,6 +855,15 @@ struct SeekJob {
 /// A long AAC song's seekable decoder, built in the background from when it starts.
 type Prepared = Arc<std::sync::Mutex<Option<Receiver<anyhow::Result<TrackDecoder>>>>>;
 
+/// Whether a seek in the playing decoder won't wait on the download, which would hold up the
+/// device's callback (silence until it's there). Opus, HLS, a podcast feed's file and one of
+/// the user's sources' read at the new spot, so all of it has to be in memory. YouTube's AAC
+/// file was read to its end to build its seekable decoder; a long one, no longer all in
+/// memory, may still wait, as building another would mean reading it all again.
+fn seeks_without_waiting(s: &Shared) -> bool {
+    !(s.opus || s.segments.is_some() || s.feed || s.own) || s.is_complete()
+}
+
 /// Build a decoder for `j` (it may wait for the download) and hand it to the audio thread.
 /// `pending`: the seek asked for since, if any.
 fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &Sender<AudioCmd>, events: &Sender<AudioEvent>) {
@@ -887,6 +896,8 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
             Some(failure) => {
                 let _ = events.send(AudioEvent::Interrupted { generation, at: pos, failure });
             }
+            // Stopped, or skipped, while it waited: nothing to seek in any more.
+            None if shared.cancelled() => {}
             None => {
                 let _ = events.send(AudioEvent::Error(crate::tr!("audio-seek-failed", error = e)));
             }
@@ -2674,11 +2685,8 @@ fn run(
                     idle_since = Some(Instant::now());
                 }
                 // A seekable decoder already indexed the (fully downloaded) file. Without a
-                // device to take the seek, a new decoder (below) instead. Likewise for a
-                // podcast feed's file, or one of the user's sources', not all in memory: its
-                // seek reads at the new spot, which would wait on the download inside the
-                // device's callback.
-                let in_place = seekable && shared.as_ref().is_none_or(|s| !(s.feed || s.own) || s.is_complete());
+                // device to take the seek, a new decoder (below) instead.
+                let in_place = seekable && shared.as_ref().is_none_or(|s| seeks_without_waiting(s));
                 if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
                     seek_done = seek_seq;
@@ -3500,6 +3508,22 @@ mod tests {
         status.publish_info(5, &episode, 44_100);
         let shown = status.stream_info(5).unwrap();
         assert_eq!((shown.codec, shown.sample_rate, shown.origin), (Codec::Flac, Some(44_100), Origin::Podcast));
+    }
+
+    #[test]
+    fn a_seek_waits_on_the_download_outside_the_devices_callback() {
+        let block = || bytes::Bytes::from_static(b"x");
+        let hls = Shared::segmented(vec![0.0, 7.0], 14_000, None, false);
+        hls.put_for_test(0, block());
+        assert!(!seeks_without_waiting(&hls));
+        hls.put_for_test(1, block());
+        assert!(seeks_without_waiting(&hls));
+        let opus = Shared::new(1, 0, None, true, false);
+        assert!(!seeks_without_waiting(&opus));
+        opus.put_for_test(0, block());
+        assert!(seeks_without_waiting(&opus));
+        // YouTube's AAC file: its decoder has read all of it already.
+        assert!(seeks_without_waiting(&Shared::new(1, 0, None, false, false)));
     }
 
     #[test]

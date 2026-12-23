@@ -228,6 +228,33 @@ mod either {
         !cfg!(test) || cfg!(windows) || std::env::var_os("YTM_TEST_KEYRING").is_some()
     }
 
+    /// Secrets the Keychain refused since the app started. Each try at one asks for the
+    /// login password again, and the Google sign-in is saved every few minutes, so after a
+    /// refusal it's left alone until the next start and the file is used.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub struct Refused(std::sync::Mutex<std::collections::BTreeSet<String>>);
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    impl Refused {
+        pub const fn new() -> Self {
+            Self(std::sync::Mutex::new(std::collections::BTreeSet::new()))
+        }
+
+        pub fn has(&self, key: &str) -> bool {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).contains(key)
+        }
+
+        /// Only on macOS: the other stores don't ask per secret, and may be back at the next try.
+        pub fn note(&self, key: &str) {
+            if cfg!(target_os = "macos") {
+                self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_owned());
+            }
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    static REFUSED: Refused = Refused::new();
+
     pub fn get(key: &str, dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         // The file first: `set` removes it whenever the store takes a save, so one that's
         // there holds a save the store refused, newer than what the store kept (Google's
@@ -238,11 +265,14 @@ mod either {
             return Ok(Some(s));
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        if use_store() {
+        if use_store() && !REFUSED.has(key) {
             match super::store::get(key) {
                 Ok(Some(s)) => return Ok(Some(s)),
                 Ok(None) => {}
-                Err(e) => log::debug!("credential store unavailable: {e:#}"),
+                Err(e) => {
+                    REFUSED.note(key);
+                    log::debug!("credential store unavailable: {e:#}");
+                }
             }
         }
         in_file
@@ -250,11 +280,14 @@ mod either {
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        if use_store() {
+        if use_store() && !REFUSED.has(key) {
             match super::store::set(key, secret) {
                 // Saved in the keyring: drop any copy an earlier run left in a file.
                 Ok(()) => return super::file::delete(key, dir),
-                Err(e) => log::info!("no credential store, keeping {key:?} in a file: {e:#}"),
+                Err(e) => {
+                    REFUSED.note(key);
+                    log::info!("no credential store, keeping {key:?} in a file: {e:#}");
+                }
             }
         }
         super::file::set(key, dir, secret)
@@ -403,6 +436,17 @@ mod unix_tests {
         super::delete("test", &dir);
         assert!(super::get("test", &dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A secret the Keychain refused isn't tried there again, so it asks once and not at
+    /// every save. Others still are, and so is every secret on Linux.
+    #[test]
+    fn a_refused_secret_is_left_alone_on_macos() {
+        let refused = super::either::Refused::new();
+        assert!(!refused.has("google session"));
+        refused.note("google session");
+        assert_eq!(refused.has("google session"), cfg!(target_os = "macos"));
+        assert!(!refused.has("spotify sp_dc"));
     }
 
     /// Saving over a secret in a file replaces the file whole: what's there stays as it

@@ -26,12 +26,14 @@ pub struct Better {
     pub shared: Arc<Shared>,
     /// Whether it's still to be used: not once its source is switched off, say.
     pub wanted: Box<dyn Fn() -> bool + Send>,
-    /// Told once the song plays from it.
-    pub taken: Box<dyn FnOnce() + Send>,
+    /// Told once the song plays from it, and what it played from before that.
+    pub taken: Taken,
     /// Given it back if the song never goes over to it: for the play to be picked up from,
     /// should what plays stop, or for its download to be stopped.
     pub declined: Box<dyn FnOnce(Arc<Shared>) + Send>,
 }
+
+type Taken = Box<dyn FnOnce(&Arc<Shared>) + Send>;
 
 /// The new decoder, ready for the mixer.
 pub(super) type Song = Box<tempo::Tempo<crate::sing::Sing<TrackDecoder>>>;
@@ -122,6 +124,11 @@ impl Drop for Improving {
             stop.store(true, Ordering::Release);
         }
         if !self.taken {
+            // Its download stops as its decoder goes, here or on that thread: nothing could
+            // play from it then, unless it's all here.
+            if (self.song.is_some() || self.job.is_some()) && !self.better.shared.is_complete() {
+                self.better.shared.cancel();
+            }
             let declined = std::mem::replace(&mut self.better.declined, Box::new(|_| {}));
             declined(self.better.shared.clone());
         }
@@ -195,9 +202,13 @@ impl Improving {
         }
     }
 
-    /// Its thread is done.
-    pub fn prepared(&mut self, done: Prepared) -> Result<(), &'static str> {
-        let stopped = self.job.take().is_none_or(|stop| stop.load(Ordering::Acquire));
+    /// Its thread is done; or that of a stream this one pushed out (another `job`), which
+    /// says nothing about this one.
+    pub fn prepared(&mut self, job: &Arc<AtomicBool>, done: Prepared) -> Result<(), &'static str> {
+        if self.job.take_if(|own| Arc::ptr_eq(own, job)).is_none() {
+            return Ok(());
+        }
+        let stopped = job.load(Ordering::Acquire);
         match done {
             Prepared::Ready { song, at, song_ms } => {
                 self.song = Some((song, song_ms));
@@ -240,8 +251,8 @@ impl Improving {
             let job = Job { generation: playing.generation, shared: self.better.shared.clone(), old, offset: self.offset.clone(), song: self.song.take(), clock: playing.song_ms.clone(), speed: playing.speed.clone(), length, status: playing.status.clone(), stop: stop.clone() };
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let generation = job.generation;
-                let _ = tx.send(AudioCmd::Improved { generation, song: prepare(job) });
+                let stop = job.stop.clone();
+                let _ = tx.send(AudioCmd::Improved { job: stop, song: prepare(job) });
             });
             self.job = Some(stop);
             return Step::Wait(SOON);
@@ -278,15 +289,17 @@ impl Improving {
     }
 
     /// The song plays from it now; before that, from `old`.
-    pub fn took_over(mut self, old: Option<&Shared>) -> Arc<Shared> {
+    pub fn took_over(mut self, old: Option<&Arc<Shared>>) -> Arc<Shared> {
         self.taken = true;
         // Nothing says how loud a source's file is, and it's the same recording: it keeps the
         // level the song was brought to, or it would jump. So does a replay of it.
-        if let Some(db) = old.and_then(Shared::loudness) {
+        if let Some(db) = old.and_then(|old| old.loudness()) {
             self.better.shared.carry_loudness(db);
         }
-        let taken = std::mem::replace(&mut self.better.taken, Box::new(|| {}));
-        taken();
+        let taken = std::mem::replace(&mut self.better.taken, Box::new(|_| {}));
+        if let Some(old) = old {
+            taken(old);
+        }
         self.better.shared.clone()
     }
 }
@@ -466,7 +479,7 @@ mod tests {
     }
 
     fn better(shared: &Arc<Shared>) -> Better {
-        Better { generation: 1, shared: shared.clone(), wanted: Box::new(|| true), taken: Box::new(|| {}), declined: Box::new(|s| s.cancel()) }
+        Better { generation: 1, shared: shared.clone(), wanted: Box::new(|| true), taken: Box::new(|_| {}), declined: Box::new(|s| s.cancel()) }
     }
 
     /// The song that plays, from YouTube.
@@ -495,11 +508,17 @@ mod tests {
         }
     }
 
-    fn improved(rx: &Receiver<AudioCmd>) -> Prepared {
+    fn improved(rx: &Receiver<AudioCmd>) -> (Arc<AtomicBool>, Prepared) {
         match rx.recv_timeout(Duration::from_secs(20)) {
-            Ok(AudioCmd::Improved { generation: 1, song }) => song,
+            Ok(AudioCmd::Improved { job, song }) => (job, song),
             _ => panic!("it was never ready"),
         }
+    }
+
+    /// What `i` made of its thread being done.
+    fn prepared(i: &mut Improving, rx: &Receiver<AudioCmd>) -> Result<(), &'static str> {
+        let (job, done) = improved(rx);
+        i.prepared(&job, done)
     }
 
     /// How many samples `heard` is behind (or ahead of, less than 0) the song at `from`, as
@@ -570,12 +589,12 @@ mod tests {
         // Spent as tries, they would all have been over long before this.
         assert!(rx.recv_timeout(ALIGN_NEXT * 2).is_err(), "it gave up");
         i.sought();
-        assert!(matches!(improved(&rx), Prepared::Stopped(_)));
+        assert!(matches!(improved(&rx).1, Prepared::Stopped(_)));
         let now = Now { shared: long, ..Now::new() };
         let (file, _) = own(SECS, usize::MAX);
         let mut i = Improving::new(better(&file), &now.playing()).unwrap();
         assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)));
-        assert!(i.prepared(improved(&rx)).is_err());
+        assert!(prepared(&mut i, &rx).is_err());
     }
 
     fn goes_over(late: f64, refused: bool) {
@@ -602,7 +621,7 @@ mod tests {
         let (tx, rx) = unbounded();
         let (file, _) = own_as(SECS, usize::MAX, file_rate, late);
         let told = Arc::new(AtomicBool::new(false));
-        let better = Better { taken: Box::new({ let told = told.clone(); move || told.store(true, Ordering::Relaxed) }), ..better(&file) };
+        let better = Better { taken: Box::new({ let told = told.clone(); move |_| told.store(true, Ordering::Relaxed) }), ..better(&file) };
         let mut out: Vec<f32> = source.by_ref().take(RATE).collect();
         let mut improving = Improving::new(better, &now.playing());
         assert!(improving.is_some());
@@ -611,7 +630,7 @@ mod tests {
         for _ in 0..1000 {
             if let Some(i) = &mut improving {
                 if i.job.is_some() {
-                    i.prepared(improved(&rx)).unwrap();
+                    prepared(i, &rx).unwrap();
                 }
                 match i.step(&now.playing(), &tx) {
                     Step::Wait(_) => {}
@@ -705,7 +724,7 @@ mod tests {
         assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)) && i.job.is_none());
         now.settled = true;
         assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)) && i.job.is_some());
-        i.prepared(improved(&rx)).unwrap();
+        prepared(&mut i, &rx).unwrap();
         assert_eq!(i.at, Some(Duration::from_secs(3)));
         // Paused (or fading, or with the next song lined up) as it gets there: not now.
         now.steady = false;
@@ -716,7 +735,7 @@ mod tests {
         i.sought();
         now.at(25);
         assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)));
-        i.prepared(improved(&rx)).unwrap();
+        prepared(&mut i, &rx).unwrap();
         assert_eq!(i.at, Some(Duration::from_secs(28)));
         now.song_ms.store(28_005, Ordering::Relaxed);
         let Step::Switch(_, ms) = i.step(&now.playing(), &tx) else { panic!("not switched") };
@@ -735,6 +754,52 @@ mod tests {
         assert!(file.cancelled());
     }
 
+    /// A stream pushed out by a better one while it was being placed: what its thread ends
+    /// with, however it does, isn't taken for the other's.
+    #[test]
+    fn whats_pushed_out_doesnt_answer_for_what_pushed_it_out() {
+        let now = Now::new();
+        for failed in [false, true] {
+            let ((tx, rx), (tx2, rx2)) = (unbounded(), unbounded());
+            let (first, _) = own(SECS, 3);
+            let mut i = Improving::new(better(&first), &now.playing()).unwrap();
+            assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)));
+            if failed {
+                first.fail_for_test("gone", false, false);
+            }
+            let (file, _) = own(SECS, usize::MAX);
+            i = Improving::new(better(&file), &now.playing()).unwrap();
+            assert!(matches!(i.step(&now.playing(), &tx2), Step::Wait(_)));
+            let (job, done) = improved(&rx);
+            assert_eq!(matches!(done, Prepared::Failed(_)), failed);
+            assert!(i.prepared(&job, done).is_ok() && i.song.is_none() && i.job.is_some());
+            prepared(&mut i, &rx2).unwrap();
+            assert!(i.at.is_some() && first.cancelled() && !file.cancelled());
+        }
+    }
+
+    /// Handed back once its decoder was opened, a stream that hasn't all come is stopped
+    /// already: it isn't kept to play from. Before that, or all here, it may be.
+    #[test]
+    fn whats_handed_back_is_stopped_if_it_was_opened() {
+        let now = Now::new();
+        // (Only looked for once opened: 10 s of it past the spot are there.)
+        for (blocks, open, stopped) in [(8, true, true), (8, false, false), (usize::MAX, true, false)] {
+            let (tx, rx) = unbounded();
+            let (file, _) = own(SECS, blocks);
+            let back = Arc::new(AtomicBool::new(false));
+            let declined = Box::new({ let back = back.clone(); move |s: Arc<Shared>| back.store(s.cancelled(), Ordering::Relaxed) });
+            let mut i = Improving::new(Better { declined, ..better(&file) }, &now.playing()).unwrap();
+            if open {
+                assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)));
+                prepared(&mut i, &rx).unwrap();
+                assert!(i.song.is_some());
+            }
+            drop(i);
+            assert_eq!(back.load(Ordering::Relaxed), stopped, "{blocks} blocks, opened: {open}");
+        }
+    }
+
     /// A seek as it's being placed, or just as it's done: placed again, with the same decoder.
     #[test]
     fn a_seek_while_its_prepared_places_it_again() {
@@ -746,20 +811,20 @@ mod tests {
         // Only the first moments are there: not ready.
         assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
         i.sought();
-        let done = improved(&rx);
+        let (job, done) = improved(&rx);
         assert!(matches!(done, Prepared::Stopped(Some(_))));
-        i.prepared(done).unwrap();
+        i.prepared(&job, done).unwrap();
         now.at(20);
         rest();
         assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)));
-        let done = improved(&rx);
+        let (job, done) = improved(&rx);
         // (It had finished as the next seek came.)
         i.sought();
-        i.prepared(done).unwrap();
+        i.prepared(&job, done).unwrap();
         assert!(i.at.is_none() && i.song.is_some() && !file.cancelled());
         now.at(10);
         assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)));
-        i.prepared(improved(&rx)).unwrap();
+        prepared(&mut i, &rx).unwrap();
         assert_eq!(i.at, Some(Duration::from_secs(13)));
         // Its download stops before it's used.
         file.fail_for_test("gone", false, false);

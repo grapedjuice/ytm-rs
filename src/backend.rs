@@ -3560,7 +3560,7 @@ impl Backend {
             return;
         }
         let Some(lookup) = held.or_else(|| self.lookups.running(video_id, list)) else { return };
-        let (audio, current, playing) = (self.audio.clone(), self.current.clone(), playing.clone());
+        let (audio, current) = (self.audio.clone(), self.current.clone());
         // Not gone over to (what plays stopped where it couldn't be lined up, say), it stays
         // the play's, which is picked up from there with it (`ui::App::recover`): the
         // source isn't asked for it again.
@@ -3572,7 +3572,7 @@ impl Backend {
                 shared.cancel();
             }
         };
-        self.rt.spawn(switch_once_found(audio.status.clone(), lookup, generation, after, playing, current, move || crate::sources::changes() == list, declined, move |better| audio.send(AudioCmd::Improve(better))));
+        self.rt.spawn(switch_once_found(audio.status.clone(), lookup, generation, after, current, move || crate::sources::changes() == list, declined, move |better| audio.send(AudioCmd::Improve(better))));
     }
 
     fn start_stream(&self, video_id: &str, found: Found, prefetch: bool) -> Arc<Shared> {
@@ -3635,7 +3635,7 @@ impl Backend {
             Err(e) => return log::info!("{video_id}: nothing to go on from before its stream runs out: {e:#}"),
         };
         log::info!("{video_id}: going over to another stream before the refused one runs out");
-        self.audio.send(AudioCmd::Improve(goes_on(generation, self.current.clone(), refused, shared)));
+        self.audio.send(AudioCmd::Improve(goes_on(generation, self.current.clone(), shared)));
     }
 
     /// Settings › Storage › Keep played songs on disk: keep `buffer`, `video_id`'s stream
@@ -4849,7 +4849,7 @@ const START_WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(10
 
 /// Waits for what `lookup` finds while `generation` plays (or is lined up to follow
 /// `after`), and for that to have started, and hands it to the engine (`send`) to go on
-/// from, in place of `playing`. `same_sources`: they're still the ones in use. `declined`
+/// from. `same_sources`: they're still the ones in use. `declined`
 /// gets it back should the engine not go over to it (`audio::Better::declined`).
 #[allow(clippy::too_many_arguments)]
 async fn switch_once_found(
@@ -4857,7 +4857,6 @@ async fn switch_once_found(
     lookup: Waiting,
     generation: u64,
     after: Option<u64>,
-    playing: Arc<Shared>,
     current: StreamSlot,
     same_sources: impl Fn() -> bool + Send + Sync + 'static,
     declined: impl FnOnce(Arc<Shared>) + Send + 'static,
@@ -4894,25 +4893,24 @@ async fn switch_once_found(
         return;
     }
     let Some(shared) = lookup.take() else { return };
-    let taken = takes_over(current, playing, shared.clone());
+    let taken = Box::new(takes_over(current, shared.clone()));
     send(crate::audio::Better { generation, shared, wanted: Box::new(same_sources), taken, declined: Box::new(declined) });
 }
 
-/// Once `better` has taken over from `playing`, the song is played again (a replay, repeat
+/// Once `better` has taken over from what played, the song is played again (a replay, repeat
 /// one) from that one (`audio::Better::taken`).
-fn takes_over(current: StreamSlot, playing: Arc<Shared>, better: Arc<Shared>) -> Box<dyn FnOnce() + Send> {
-    Box::new(move || {
-        if let Some((_, s)) = current.lock().unwrap().as_mut().filter(|(_, s)| Arc::ptr_eq(s, &playing)) {
+fn takes_over(current: StreamSlot, better: Arc<Shared>) -> impl FnOnce(&Arc<Shared>) + Send + 'static {
+    move |playing| {
+        if let Some((_, s)) = current.lock().unwrap().as_mut().filter(|(_, s)| Arc::ptr_eq(s, playing)) {
             *s = better;
         }
-    })
+    }
 }
 
-/// `better`, for the play `generation` to go on from in place of `refused`. Not gone over to,
-/// it's canceled: its decoder, once opened, stops its download as it's dropped, so a play
-/// couldn't start from it.
-fn goes_on(generation: u64, current: StreamSlot, refused: Arc<Shared>, better: Arc<Shared>) -> crate::audio::Better {
-    crate::audio::Better { generation, shared: better.clone(), wanted: Box::new(|| true), taken: takes_over(current, refused, better), declined: Box::new(|s| s.cancel()) }
+/// `better`, for the play `generation` to go on from. Not gone over to, it's canceled: its
+/// decoder, once opened, stops its download as it's dropped, so a play couldn't start from it.
+fn goes_on(generation: u64, current: StreamSlot, better: Arc<Shared>) -> crate::audio::Better {
+    crate::audio::Better { generation, shared: better.clone(), wanted: Box::new(|| true), taken: Box::new(takes_over(current, better)), declined: Box::new(|s| s.cancel()) }
 }
 
 /// Whether a song can go over to another stream from `refused`, which stopped coming for
@@ -9637,7 +9635,7 @@ mod own_source_tests {
         let current: StreamSlot = Arc::new(Mutex::new(Some(("v".to_owned(), youtube.clone()))));
         let sent = Arc::new(Mutex::new(None));
         let waiting = lookups.running("v", 1).expect("still being asked");
-        let switch = tokio::spawn(switch_once_found(status.clone(), waiting, 7, None, youtube.clone(), current.clone(), || true, |s: Arc<Shared>| s.cancel(), {
+        let switch = tokio::spawn(switch_once_found(status.clone(), waiting, 7, None, current.clone(), || true, |s: Arc<Shared>| s.cancel(), {
             let sent = sent.clone();
             move |better| *sent.lock().unwrap() = Some(better)
         }));
@@ -9649,7 +9647,7 @@ mod own_source_tests {
         assert!(better.generation == 7 && better.shared.own && !better.shared.cancelled());
         assert!(Arc::ptr_eq(&current.lock().unwrap().as_ref().unwrap().1, &youtube), "not before the engine has taken it");
         let own = better.shared.clone();
-        (better.taken)();
+        (better.taken)(&youtube);
         assert!(Arc::ptr_eq(&current.lock().unwrap().as_ref().unwrap().1, &own), "a replay is from the file");
         let streams = on.seen.lock().unwrap().iter().filter(|head| head.starts_with("GET /stream/")).count();
         assert_eq!((on.searches(), streams), (1, 1));
@@ -9672,12 +9670,11 @@ mod own_source_tests {
             let status = Arc::new(crate::audio::AudioStatus::default());
             status.wanted_gen.store(7, Relaxed);
             status.mark_listen(7);
-            let youtube = Shared::from_bytes(FLAC.to_vec(), 1000, None);
             let same = {
                 let changes = changes.clone();
                 move || changes.load(Relaxed) == 1
             };
-            let switch = switch_once_found(status.clone(), lookups.running("v", 1).unwrap(), 7, None, youtube, Arc::default(), same, |s: Arc<Shared>| s.cancel(), |_| panic!("handed over"));
+            let switch = switch_once_found(status.clone(), lookups.running("v", 1).unwrap(), 7, None, Arc::default(), same, |s: Arc<Shared>| s.cancel(), |_| panic!("handed over"));
             let (_, ()) = tokio::join!(switch, async {
                 if skipped {
                     status.wanted_gen.store(8, Relaxed);
@@ -9703,7 +9700,7 @@ mod own_source_tests {
         status.wanted_gen.store(7, Relaxed);
         status.staged_gen.store(8, Relaxed);
         let sent = Arc::new(Mutex::new(false));
-        let switch = tokio::spawn(switch_once_found(status.clone(), lookups.running("v", 1).unwrap(), 8, Some(7), Shared::from_bytes(FLAC.to_vec(), 1000, None), Arc::default(), || true, |s: Arc<Shared>| s.cancel(), {
+        let switch = tokio::spawn(switch_once_found(status.clone(), lookups.running("v", 1).unwrap(), 8, Some(7), Arc::default(), || true, |s: Arc<Shared>| s.cancel(), {
             let sent = sent.clone();
             move |better| *sent.lock().unwrap() = better.generation == 8
         }));
@@ -9739,7 +9736,7 @@ mod own_source_tests {
                 status.staged_gen.store(if after.is_some() { generation } else { 0 }, Relaxed);
                 status.mark_listen(generation);
                 let sent = Arc::new(Mutex::new(false));
-                switch_once_found(status, held, generation, after, Shared::from_bytes(FLAC.to_vec(), 1000, None), Arc::default(), || true, |s: Arc<Shared>| s.cancel(), {
+                switch_once_found(status, held, generation, after, Arc::default(), || true, |s: Arc<Shared>| s.cancel(), {
                     let sent = sent.clone();
                     move |better| *sent.lock().unwrap() = better.shared.own
                 })
@@ -9766,7 +9763,7 @@ mod own_source_tests {
         let status = Arc::new(crate::audio::AudioStatus::default());
         status.wanted_gen.store(7, Relaxed);
         let t0 = tokio::time::Instant::now();
-        switch_once_found(status.clone(), waiting, 7, None, Shared::from_bytes(FLAC.to_vec(), 1000, None), Arc::default(), || true, |s: Arc<Shared>| s.cancel(), |_| panic!("handed over")).await;
+        switch_once_found(status.clone(), waiting, 7, None, Arc::default(), || true, |s: Arc<Shared>| s.cancel(), |_| panic!("handed over")).await;
         assert!(t0.elapsed() >= START_WAIT && t0.elapsed() < START_WAIT * 2, "{:?}", t0.elapsed());
         // Its file is let go along with the lookup.
         tokio::time::sleep(Duration::from_secs(10)).await;
@@ -9796,8 +9793,12 @@ mod own_source_tests {
         status.mark_listen(8);
         assert_eq!(waiting.await.unwrap(), Some(8));
         // Gone over to, a replay is from the other one.
-        takes_over(current.clone(), refused.clone(), better.clone())();
+        takes_over(current.clone(), better.clone())(&refused);
         assert!(plays(&current, &better));
+        // A source's file, asked for before that, goes over from the other one.
+        let own = stream();
+        takes_over(current.clone(), own.clone())(&better);
+        assert!(plays(&current, &own));
         assert_eq!(playing_from(&status, &current, &refused).await, None);
         // Skipped, it isn't waited for at all.
         refused.cancel();
@@ -9817,7 +9818,7 @@ mod own_source_tests {
             let refused = Shared::from_bytes(FLAC.to_vec(), 1000, None);
             refused.fail_for_test("403", true, true);
             let current: StreamSlot = Arc::new(Mutex::new(Some(("v".to_owned(), refused.clone()))));
-            let offer = goes_on(7, current.clone(), refused.clone(), better.clone());
+            let offer = goes_on(7, current.clone(), better.clone());
             // Handed back first, then its decoder goes, as the engine drops them.
             let decoder = opened.then(|| stream::decoder(better.clone(), false).unwrap());
             (offer.declined)(offer.shared);
@@ -9868,7 +9869,7 @@ mod own_source_tests {
             move |shared: Arc<Shared>| lookups.keep("v", 1, shared)
         };
         let sent = Arc::new(Mutex::new(None));
-        switch_once_found(status, held.unwrap(), 7, None, youtube, Arc::default(), || true, declined, {
+        switch_once_found(status, held.unwrap(), 7, None, Arc::new(Mutex::new(Some(("v".to_owned(), youtube)))), || true, declined, {
             let sent = sent.clone();
             move |better| *sent.lock().unwrap() = Some(better)
         })

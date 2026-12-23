@@ -42,8 +42,9 @@ pub enum AudioCmd {
     /// A better stream of the playing song has come (a source's file, after the song
     /// started from elsewhere): go over to it, where the song is, if that gains something.
     Improve(Better),
-    /// Internal: what was being made ready for that is, or it isn't to be.
-    Improved { generation: u64, song: improve::Prepared },
+    /// Internal: what was being made ready for that is, or it isn't to be. `job`: by which
+    /// thread (`improve::Improving::prepared`).
+    Improved { job: Arc<AtomicBool>, song: improve::Prepared },
     Pause,
     Resume,
     Stop,
@@ -2443,10 +2444,9 @@ fn run(
                 let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, speed: &speed, length, settled: false, steady: false, status: &status };
                 improving = improve::Improving::new(better, &playing);
             }
-            Ok(AudioCmd::Improved { generation, song }) => {
-                if generation == current
-                    && let Some(i) = &mut improving
-                    && let Err(why) = i.prepared(song)
+            Ok(AudioCmd::Improved { job, song }) => {
+                if let Some(i) = &mut improving
+                    && let Err(why) = i.prepared(&job, song)
                 {
                     log::info!("audio: a source's file for generation {current} isn't gone over to: {why}");
                     improving = None;
@@ -2984,7 +2984,7 @@ fn run(
                     let rate = rodio::Source::sample_rate(&*song).get();
                     // The same play goes on: its generation, history and gain stay as they are,
                     // and nothing is told that a song started.
-                    let new = improving.take().unwrap().took_over(shared.as_deref());
+                    let new = improving.take().unwrap().took_over(shared.as_ref());
                     let old = shared.replace(new.clone());
                     log::info!("audio: generation {current} goes on from a source's file at {:?}", song_pos(&ms));
                     song_ms = ms;

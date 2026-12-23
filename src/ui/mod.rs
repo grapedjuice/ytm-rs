@@ -106,6 +106,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// Listen again's own page: its longer list, by the browse params its More link carried.
+    ListenAgain(Option<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -520,6 +522,16 @@ pub struct HomeState {
     pub picks_expanded: bool,
 }
 
+/// Listen again's own page: the cards loaded so far, the token for the page after them,
+/// and whether that page is on its way.
+pub struct ListenAgainState {
+    /// The browse params the page was asked with: a page for other params isn't this one.
+    pub params: Option<String>,
+    pub cards: Vec<Card>,
+    pub continuation: Option<String>,
+    pub loading_more: bool,
+}
+
 pub struct Channels {
     pub resp_rx: Receiver<Resp>,
     pub audio_rx: Receiver<AudioEvent>,
@@ -699,6 +711,7 @@ pub struct App {
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
+    listen_again: Option<ListenAgainState>,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1513,6 +1526,7 @@ impl App {
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
+            listen_again: None,
             uploads: None,
             downloads: None,
             downloads_seen: 0,
@@ -1887,6 +1901,7 @@ impl App {
             Ok("songs") => app.go(Page::Library(LibTab::Saved)),
             Ok("liked") => app.go(Page::Library(LibTab::Songs)),
             Ok("history") => app.go(Page::Library(LibTab::History)),
+            Ok("listen-again") => app.go(Page::ListenAgain(None)),
             Ok("downloads") => app.go(Page::Library(LibTab::Downloads)),
             Ok("settings") => app.go(Page::Settings),
             Ok("transfer") => app.go(Page::Transfer),
@@ -2120,6 +2135,7 @@ impl App {
             }
             Page::Artist(id) => Some(Req::Artist(id.clone())),
             Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
+            Page::ListenAgain(params) if self.logged_in => Some(Req::ListenAgain(params.clone())),
             Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {
@@ -2150,6 +2166,7 @@ impl App {
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
             Page::Library(LibTab::History) => self.history.is_some(),
+            Page::ListenAgain(params) => self.listen_again.as_ref().is_some_and(|l| &l.params == params),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),

@@ -67,6 +67,10 @@ pub enum Req {
     Playlist { id: String, load: u64, stream: bool },
     Library,
     History,
+    /// Listen again's own page (the More button on its Home shelf), by its browse params.
+    ListenAgain(Option<String>),
+    /// The next page of Listen again's own page, by its token.
+    ListenAgainMore(String),
     /// Songs the account uploaded to YouTube Music.
     Uploads,
     /// The signed-in account's name and photo.
@@ -220,6 +224,7 @@ impl Req {
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History => crate::tr!("nav-history"),
+            Req::ListenAgain(_) | Req::ListenAgainMore(_) => crate::tr!("nav-listen-again"),
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
@@ -643,6 +648,10 @@ pub enum Resp {
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
     Library(Library),
     History(Vec<Track>),
+    /// Listen again's own page; `params` are those it was asked with.
+    ListenAgain { params: Option<String>, page: ytm::ListenAgainPage },
+    /// The next page of Listen again's own page; `token` is the page it was asked by.
+    ListenAgainMore { token: String, cards: Vec<Card>, continuation: Option<String> },
     Uploads(Vec<Track>),
     /// An upload was deleted: the uploads as they are now.
     UploadDeleted(Vec<Track>),
@@ -781,6 +790,8 @@ impl Resp {
                 | Resp::SearchMore { .. }
                 | Resp::Library(_)
                 | Resp::History(_)
+                | Resp::ListenAgain { .. }
+                | Resp::ListenAgainMore { .. }
                 | Resp::Uploads(_)
                 | Resp::Account { .. }
                 | Resp::Channels(_)
@@ -1637,6 +1648,10 @@ impl Backend {
             Req::SearchMore { query, scope, section, token } => Some((query.clone(), *scope, *section, token.clone())),
             _ => None,
         };
+        let listen_again_more = match &req {
+            Req::ListenAgainMore(token) => Some(token.clone()),
+            _ => None,
+        };
         let artist_releases = match &req {
             Req::ArtistReleases { id, asked, shelf, .. } => Some((id.clone(), *asked, *shelf)),
             _ => None,
@@ -1699,6 +1714,12 @@ impl Backend {
                 && !matches!(resp, Some(Resp::SearchMore { .. }))
             {
                 let _ = this.tx.send(Resp::SearchMore { query, scope, section, token, tracks: Vec::new(), continuation: None });
+            }
+            // A failed continuation ends its list where it is, so it stops waiting for one.
+            if let Some(token) = listen_again_more
+                && !matches!(resp, Some(Resp::ListenAgainMore { .. }))
+            {
+                let _ = this.tx.send(Resp::ListenAgainMore { token, cards: Vec::new(), continuation: None });
             }
             // A dropped answer still lets its release shelf stop waiting and retry.
             if let Some((id, asked, shelf)) = artist_releases
@@ -1845,6 +1866,14 @@ impl Backend {
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),
+                Req::ListenAgain(params) => {
+                    let page = ytm::listen_again(api, params.as_deref(), me).await?;
+                    Resp::ListenAgain { params, page }
+                }
+                Req::ListenAgainMore(token) => {
+                    let page = ytm::listen_again_more(api, &token, me).await?;
+                    Resp::ListenAgainMore { token, cards: page.cards, continuation: page.continuation }
+                }
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;

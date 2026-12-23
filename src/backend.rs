@@ -3478,8 +3478,8 @@ impl Backend {
             cell.get_or_try_init(|| async {
                 let found = this.look_up_song(&video, premium, clean).await?;
                 match &found {
-                    Some(s) => log::info!("song version of {} \"{}\": {} \"{}\"", video.id, video.title, s.id, s.title),
-                    None => log::info!("song version of {} \"{}\": none found", video.id, video.title),
+                    Some(s) => log::info!("song version of {}: {}", video.id, s.id),
+                    None => log::info!("song version of {}: none found", video.id),
                 }
                 anyhow::Ok(found)
             })
@@ -3519,8 +3519,8 @@ impl Backend {
         }
         let found = ytm::searched_video(&self.api, song).await?;
         match &found {
-            Some(v) => log::info!("music video of {} \"{}\": {} \"{}\"", song.id, song.title, v.id, v.title),
-            None => log::info!("music video of {} \"{}\": none found", song.id, song.title),
+            Some(v) => log::info!("music video of {}: {}", song.id, v.id),
+            None => log::info!("music video of {}: none found", song.id),
         }
         Ok(found.map(|video| ytm::MusicVideo { video, offset_ms: 0 }))
     }

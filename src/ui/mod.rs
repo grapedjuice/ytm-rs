@@ -4098,8 +4098,9 @@ fn offline_text(on_downloads: bool) -> &'static str {
 }
 
 /// `msg` without the request URLs reqwest's errors name ("… for url (https://…)"), which
-/// tell a listener nothing and run a toast across the window (#361). The log keeps them.
-fn without_urls(mut msg: String) -> String {
+/// tell a listener nothing and run a toast across the window (#361), and name the song a
+/// lyrics search was for, which the log leaves out too (`main.rs`).
+pub fn without_urls(mut msg: String) -> String {
     const AT: &str = " for url (";
     while let Some(start) = msg.find(AT) {
         // Up to the bracket that closes it.

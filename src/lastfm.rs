@@ -167,7 +167,7 @@ pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
                 };
                 let queue = save_session(&data_dir, credentials.as_ref(), &session)?;
                 use_session(&mut STATE.lock().unwrap(), session, queue);
-                log::info!("last.fm: signed in as {name}");
+                log::info!("last.fm: signed in");
                 return Ok(name);
             }
             // 14: not allowed yet.

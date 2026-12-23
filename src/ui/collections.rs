@@ -83,6 +83,7 @@ impl App {
     /// Music adds none if it has some already, and the listener is asked (issue #339).
     /// `done`: the Add to playlist dialog's Done adds them.
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates, done: bool) {
+        self.last_add_playlist.picked(&playlist_id);
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
@@ -98,7 +99,7 @@ impl App {
     /// The playlist Ctrl+click on Add to playlist puts a song straight into, with its name:
     /// the one picked last, while the library (or last launch's sidebar) still lists it.
     pub(super) fn quick_add_target(&self) -> Option<(String, String)> {
-        let id = self.last_add_playlist.as_deref().filter(|_| self.logged_in)?;
+        let id = self.last_add_playlist.id().filter(|_| self.logged_in)?;
         let cards = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref())?;
         remembered_playlist(cards, id)
     }
@@ -186,9 +187,6 @@ impl App {
     pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>, from_done: bool) {
         let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
         let quick = !from_done && self.quick_adds.answered(&playlist_id, &video_ids).is_some();
-        if !quick {
-            self.last_add_playlist = Some(playlist_id.clone());
-        }
         self.lists.add_failed(&playlist_id, &video_ids);
         self.sync_card_count(&playlist_id);
         // Which ones: one song is that song; of more, the ones a playlist kept whole here
@@ -680,6 +678,39 @@ pub(super) fn pinned_first(pinned: &[String], cards: &[Card], order: impl IntoIt
     order
 }
 
+/// The playlist last picked to add songs to, and the one before it, to go back to if this
+/// one takes none.
+#[derive(Default)]
+pub(super) struct LastPicked {
+    id: Option<String>,
+    before: Option<String>,
+}
+
+impl LastPicked {
+    pub fn new(id: Option<String>) -> Self {
+        LastPicked { id: id.filter(|v| !v.is_empty()), before: None }
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    pub fn picked(&mut self, id: &str) {
+        if self.id() != Some(id) {
+            self.before = self.id.replace(id.to_owned());
+        }
+    }
+
+    /// Adding to playlist `id` failed.
+    pub fn refused(&mut self, id: &str) {
+        if self.id() == Some(id) {
+            self.id = self.before.take();
+        } else if self.before.as_deref() == Some(id) {
+            self.before = None;
+        }
+    }
+}
+
 /// A song sent straight into the playlist picked last, whose name was `title`.
 pub(super) struct QuickAdd {
     pub playlist: String,
@@ -757,7 +788,7 @@ pub(super) fn keep_made(listed: &mut Vec<Card>, made: &mut Vec<(Card, std::time:
 mod tests {
     use super::super::lists::Lists;
     use super::super::queue::{Entry, Queue, Repeat};
-    use super::{QuickAdd, QuickAdds, own_row_in, pinned_first, playlist_label, remembered_playlist, same_rows, with_count};
+    use super::{LastPicked, QuickAdd, QuickAdds, own_row_in, pinned_first, playlist_label, remembered_playlist, same_rows, with_count};
     use crate::backend::Collection;
     use crate::model::{Card, Target, Track};
 
@@ -785,6 +816,29 @@ mod tests {
         let mut album = card("PL3", "Album");
         album.target = Target::Album("PL3".into());
         assert_eq!(remembered_playlist(&[album], "PL3"), None);
+    }
+
+    #[test]
+    fn the_playlist_picked_last_is_the_last_one_that_takes_songs() {
+        let mut last = LastPicked::new(Some(String::new()));
+        assert_eq!(last.id(), None);
+        last.picked("A");
+        last.picked("B");
+        last.picked("B");
+        assert_eq!(last.id(), Some("B"));
+        // B takes none, told twice.
+        last.refused("B");
+        assert_eq!(last.id(), Some("A"));
+        last.refused("B");
+        assert_eq!(last.id(), Some("A"));
+        // Two at once, neither taking any, in either order.
+        for order in [["B", "C"], ["C", "B"]] {
+            let mut last = LastPicked::new(Some("A".into()));
+            last.picked("B");
+            last.picked("C");
+            order.iter().for_each(|id| last.refused(id));
+            assert_eq!(last.id(), None, "{order:?}");
+        }
     }
 
     #[test]

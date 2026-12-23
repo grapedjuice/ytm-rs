@@ -760,8 +760,8 @@ pub struct App {
     pinned: Vec<String>,
     /// Playlists left out of the sidebar, still in Library › Playlists to show again.
     hidden: Vec<String>,
-    /// The playlist songs were last added to: Ctrl+click on Add to playlist adds to it.
-    last_add_playlist: Option<String>,
+    /// The playlist last picked to add songs to: Ctrl+click on Add to playlist adds to it.
+    last_add_playlist: collections::LastPicked,
     /// Such adds YouTube Music hasn't answered yet.
     quick_adds: collections::QuickAdds,
 
@@ -1541,7 +1541,7 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
-            last_add_playlist: get("last_add_playlist").filter(|v| !v.is_empty()),
+            last_add_playlist: collections::LastPicked::new(get("last_add_playlist")),
             quick_adds: Default::default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
@@ -3442,7 +3442,7 @@ impl App {
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
-        storage.set_string("last_add_playlist", self.last_add_playlist.clone().unwrap_or_default());
+        storage.set_string("last_add_playlist", self.last_add_playlist.id().unwrap_or_default().to_owned());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));

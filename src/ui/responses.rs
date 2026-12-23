@@ -874,11 +874,6 @@ impl App {
                 // Done's toast told of it already, and a quick add's names its playlist.
                 let quiet = done && self.done_adds.answered(&id, &video_ids);
                 let quick = if done { None } else { self.quick_adds.answered(&id, &video_ids) };
-                // Where Ctrl+click on the next song's Add to playlist puts it. Not set by an
-                // add that fails: a playlist saved from someone else takes none.
-                if quick.is_none() {
-                    self.last_add_playlist = Some(id.clone());
-                }
                 self.on_playlist_changed(id, PlaylistChange::Added, !quiet && quick.is_none());
                 if let Some(add) = quick {
                     self.quick_added(add);
@@ -902,10 +897,14 @@ impl App {
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
+                let quick = !done && self.quick_adds.answered(&id, &video_ids).is_some();
                 if done {
                     self.done_adds.answered(&id, &video_ids);
-                } else {
-                    self.quick_adds.answered(&id, &video_ids);
+                }
+                // A playlist saved from someone else takes no songs: not the one to add to.
+                // A quick add's took some before, so it stays, whatever went wrong this time.
+                if !quick {
+                    self.last_add_playlist.refused(&id);
                 }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
@@ -1328,6 +1327,7 @@ impl App {
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.quick_adds = Default::default();
+        self.last_add_playlist = Default::default();
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());

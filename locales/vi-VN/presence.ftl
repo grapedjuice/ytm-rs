@@ -8,6 +8,7 @@ discord-hide-details-desc = Chỉ hiển thị nhạc đang phát. Không có ch
 discord-status = Trạng thái Discord
 discord-status-text = Văn bản trạng thái
 discord-status-text-desc = Chọn dòng đầu tiên dưới tên của bạn trong danh sách thành viên. Thẻ hồ sơ luôn hiển thị tên của ứng dụng.
+discord-status-both-desc = Hiện cả hai dòng dưới tên bạn dạng “Dòng 1 - Dòng 2”. Dòng đầu của thẻ hồ sơ cũng hiện cả hai.
 discord-app-name = Tên ứng dụng
 discord-app-name-desc = Thay thế “{ $name }” trong Discord. Để trống để giữ bản gốc.
 discord-card = Thẻ Discord

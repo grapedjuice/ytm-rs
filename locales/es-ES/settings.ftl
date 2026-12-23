@@ -147,7 +147,7 @@ settings-couldnt-play-on = No se pudo reproducir en { $name }: reproduciendo en 
 settings-windows-default = Predeterminado de Windows
 settings-system-default = Predeterminado del sistema
 settings-not-connected = { $name } (no conectado)
-settings-normalization-off-desc = Las canciones suenan al volumen original. Normal las iguala, y Bajo las deja al mismo nivel, más bajo.
+settings-normalization-off-desc = Las canciones suenan al volumen original. Normal las iguala, Alto las deja al mismo nivel, más alto, y Suave al mismo nivel, más bajo.
 settings-normalization-normal-desc = Las canciones suenan al mismo nivel: las altas bajan, como en YouTube Music, y las bajas suben hasta 6 dB.
 settings-normalization-quiet-desc = Las canciones suenan al mismo nivel, más bajo: las altas bajan más, para que las bajas casi nunca necesiten subir.
 settings-normalization-loud-desc = Las canciones suenan al mismo nivel, más alto, 3 dB por encima de Normal: las altas bajan menos y las bajas suben hasta 6 dB.
@@ -718,8 +718,8 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } descargas y contando
 }
 settings-counting-downloads = Contando descargas…
-settings-sing-desc = Descarga de Sing: { $size }
+settings-sing-desc = Descarga de Cantar: { $size }
 settings-sing-none = No descargado
 settings-sing-remove = Quitar
-settings-sing-removed = Se quitó la descarga de Sing
-settings-sing-remove-failed = No se pudo quitar toda la descarga de Sing: { $error }
+settings-sing-removed = Descarga de Cantar quitada
+settings-sing-remove-failed = No se pudo quitar toda la descarga de Cantar: { $error }

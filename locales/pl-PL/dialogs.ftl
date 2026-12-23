@@ -2,11 +2,28 @@
 
 dialog-clear-cache-title = Wyczyścić pamięć podręczną?
 dialog-cache-freed-size = Zwolni to { $size }.
+dialog-clear-history-title = Wyczyścić historię słuchania?
+dialog-clear-history-body = Wszystkie odtworzenia zapisane na tym komputerze zostaną usunięte dla wszystkich kont. Tej operacji nie można cofnąć.
 dialog-cache-frees-space = Zwolni to miejsce.
 dialog-delete-playlist-title = Usunąć playlistę?
 dialog-delete-playlist = Usuń playlistę
 dialog-delete-upload-title = Usunąć przesłany utwór?
 dialog-delete-upload = Usuń przesłany utwór
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Dodać to źródło?
+dialog-add-source = Dodaj źródło
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = Zainstalować ten motyw?
+dialog-theme-link-body = Aeri pobierze motyw { $id } z galerii motywów i przełączy się na niego.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = Zastąpi zainstalowany motyw { $name }, który ma ten sam identyfikator.
+dialog-theme-link-install = Zainstaluj motyw
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = Zmienić motyw?
+dialog-theme-switch-body = Przełączyć na wbudowany motyw { $name }?
+dialog-theme-switch = Zmień
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) otrzyma tytuł i wykonawcę utworów, które odtwarzasz, oraz tych następnych, a także tych, które pobierasz, jeśli włączysz Pobieraj ze źródeł, i może zobaczyć Twój adres IP albo adres proxy, jeśli go używasz. Aeri nie udostępnia ani nie sprawdza źródeł. Dodawaj tylko te, którym ufasz i których masz prawo używać.
 dialog-name = Nazwa
 dialog-my-playlist = Moja playlista
 dialog-search-playlists = Szukaj na swoich playlistach
@@ -63,6 +80,37 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Dodaj mimo to
 dialog-skip-duplicates = Pomiń duplikaty
+dialog-lyrics-title = Szukaj tekstu
+dialog-lyrics-field-title = Tytuł
+dialog-lyrics-hint-title = Tytuł utworu
+dialog-lyrics-field-artist = Wykonawca
+dialog-lyrics-hint-artist = Nazwa wykonawcy
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Opcjonalnie
+dialog-lyrics-field-duration = Czas trwania
+dialog-lyrics-hint-duration = np. 3:45
+dialog-lyrics-search = Szukaj
+dialog-lyrics-import = Importuj plik…
+dialog-lyrics-searching = Szukanie…
+dialog-lyrics-no-results = Nie znaleziono tekstu. Spróbuj poprawić tytuł lub wykonawcę albo zaimportuj plik.
+dialog-lyrics-import-empty = Ten plik nie zawiera użytecznego tekstu.
+dialog-lyrics-import-failed = Nie udało się odczytać pliku: { $error }
+dialog-lyrics-import-too-large = Ten plik jest za duży na tekst utworu (ponad { $limit } MB).
+dialog-lyrics-import-not-utf8 = Ten plik nie jest tekstem UTF-8 ani UTF-16, więc nie da się go odczytać jako tekstu utworu.
+dialog-lyrics-search-failed = Nie udało się połączyć z serwisami tekstów. Sprawdź połączenie i spróbuj ponownie.
+dialog-lyrics-file-filter = Teksty
+lyrics-source-local-file = Plik lokalny
+dialog-lyrics-lines = { $count ->
+    [one] { $count } wiersz
+    [few] { $count } wiersze
+    [many] { $count } wierszy
+   *[other] { $count } wiersza
+    }
+dialog-export-playlist = Eksportuj playlistę
+dialog-export-csv = Zapisz jako CSV…
+dialog-export-json = Zapisz jako JSON…
+dialog-export-extension = Użyj rozszerzenia .{ $extension } dla tego formatu.
+
 dialog-move-downloads-title = ytm-rs to teraz Aeri
 dialog-move-downloads-body = Pobrana muzyka jest w starym folderze. Przenieść ją do nowego?
 dialog-move-downloads-from = Stary folder

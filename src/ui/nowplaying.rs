@@ -2101,7 +2101,7 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     };
     if let Some((i, line)) = lyrics.lines.iter().enumerate().find(|(_, l)| !l.instrumental && l.start <= t && t < l.start + l.dur) {
         let text = if app.show_roman && app.roman_only {
-            let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, &app.lyric_prefs.target);
+            let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref()));
             roman_for(line, extras, i).map(karaoke::Roman::text).unwrap_or(&line.text)
         } else {
             &line.text
@@ -2469,7 +2469,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
     let translate = app.show_trans && !app.lyric_prefs.skips_translation(lyrics.language.as_deref());
-    let (roman, trans) = decorations(app.show_roman, translate, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let (roman, trans) = decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2562,7 +2562,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
 }
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics) {
-    let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, &app.lyric_prefs.target);
+    let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref()));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let mut copied = None;
     egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
@@ -2751,7 +2751,8 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
-            let name = crate::i18n::lyrics_name(&app.lyric_prefs.target);
+            let lang = set.get(shown).and_then(|l| l.language.as_deref());
+            let name = crate::i18n::lyrics_name(app.lyric_prefs.target_for(lang));
             let tip = crate::tr!("player-translation-language", language = name.as_ref());
             switch_row(ui, &tip, &mut app.show_trans);
             switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);

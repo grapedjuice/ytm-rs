@@ -170,7 +170,7 @@ impl App {
         }
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
-        let target = self.lyric_prefs.target.clone();
+        let target = self.lyric_prefs.target_for(l.language.as_deref()).to_owned();
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone());
         let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, self.show_roman, translate, || needs_extras(l, &target, self.show_roman, translate)) else {

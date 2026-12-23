@@ -18,6 +18,20 @@ impl App {
         Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
     }
 
+    /// The Add to playlist dialog: every playlist to tick, and for one song, which already
+    /// have it. `has`: one known to, as the quick add just put it there or was told so;
+    /// it's ticked at once, and YouTube Music's answer may not list it yet.
+    pub(super) fn pick_playlist(&mut self, tracks: Vec<Track>, has: Option<String>) {
+        let ticks = match &tracks[..] {
+            [t] => {
+                self.backend.request(Req::PlaylistsWith(t.id.clone()));
+                super::dialogs::Ticks::asking(has)
+            }
+            _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
+        };
+        self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks });
+    }
+
     fn request_unlike(&mut self, unlike: Unlike) {
         if !self.logged_in {
             self.toast(crate::tr!("status-sign-in-like"));
@@ -409,15 +423,11 @@ impl App {
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
                 if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
-                // One song: YouTube Music says which playlists have it, to tick them.
-                let ticks = match &tracks[..] {
-                    [t] => {
-                        self.backend.request(Req::PlaylistsWith(t.id.clone()));
-                        super::dialogs::Ticks::new(super::dialogs::Membership::Asking)
-                    }
-                    _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
-                };
-                self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks });
+                self.pick_playlist(tracks, None);
+            }
+            Action::QuickAddToPlaylist(track) => {
+                if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
+                self.quick_add(track);
             }
             Action::RemoveFromPlaylist(mut rows) => {
                 let Some(c) = self.current_collection().filter(|c| c.owned && !c.is_album) else { return };

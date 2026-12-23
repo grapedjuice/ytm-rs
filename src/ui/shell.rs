@@ -3424,7 +3424,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
     let age = (now - shown) as f32;
     let tl = app.look().app.toast_look.clone();
     let hold = app.toast_hold();
-    let undo = app.undo.is_some();
+    let undo = app.undo.as_ref().map(|u| u.button());
     let folder = app.shown_folder().cloned();
     // With animations off it's there from its first frame, not a frame later.
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
@@ -3461,7 +3461,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                     let color = crate::preset::colour(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
                         ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
-                        // A link-like button after the message: Undo, or an export's Open folder.
+                        // A link-like button after the message: Undo or Change, or an export's Open folder.
                         let button = |ui: &mut Ui, label: &str, tip: Option<&str>| {
                             ui.add_space(10.0);
                             let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), color);
@@ -3477,8 +3477,8 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                             ui.painter().galley(r.min, text, color);
                             resp.clicked()
                         };
-                        if undo {
-                            clicked = button(ui, crate::tr!("ui-undo"), Some(crate::tr!("ui-undo-shortcut")));
+                        if let Some((label, tip)) = undo {
+                            clicked = button(ui, label, tip);
                         } else if folder.is_some() {
                             open = button(ui, crate::tr!("nav-open-folder"), None);
                         }

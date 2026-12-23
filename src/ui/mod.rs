@@ -325,7 +325,10 @@ pub enum Action {
     HideInSidebar(String, bool),
     /// Pin a Listen again card to the Speed dial (true), or unpin it.
     SpeedDial(Target, bool),
+    /// Ask which playlists to add songs to.
     AddToPlaylist(Vec<Track>),
+    /// Add a song to the playlist picked last, without asking.
+    QuickAddToPlaylist(Track),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
     /// The playlist row a queued song was played from, to take out of that playlist.
@@ -760,6 +763,10 @@ pub struct App {
     pinned: Vec<String>,
     /// Playlists left out of the sidebar, still in Library › Playlists to show again.
     hidden: Vec<String>,
+    /// The playlist last picked to add songs to: Ctrl+click on Add to playlist adds to it.
+    last_add_playlist: collections::LastPicked,
+    /// Such adds YouTube Music hasn't answered yet.
+    quick_adds: collections::QuickAdds,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -1542,6 +1549,8 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            last_add_playlist: collections::LastPicked::new(get("last_add_playlist")),
+            quick_adds: Default::default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -2904,6 +2913,8 @@ impl eframe::App for App {
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
+        // Song menus, the mini player's too, offer Ctrl+click to add to it.
+        widgets::set_quick_add(&ctx, self.quick_add_target().map(|(_, title)| title));
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         let app_style = &look.app;
@@ -3442,6 +3453,7 @@ impl App {
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
+        storage.set_string("last_add_playlist", self.last_add_playlist.id().unwrap_or_default().to_owned());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));

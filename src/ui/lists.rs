@@ -407,6 +407,20 @@ impl Lists {
         }
     }
 
+    /// Rows back in with others (one Undo for all) that are to go after all, `items` as
+    /// YouTube Music is told of them: out again, and until it lists them gone.
+    pub fn out_again(&mut self, list: &str, items: &[(String, String)]) {
+        if let Some(c) = self.collection_mut(list) {
+            let gone = |r: usize| {
+                let set_id = c.set_ids.get(r).and_then(|s| s.as_deref());
+                items.iter().any(|(v, s)| if s.is_empty() { *v == c.tracks[r].id } else { set_id == Some(s) })
+            };
+            let rows: Vec<usize> = (0..c.tracks.len()).filter(|&r| gone(r)).collect();
+            c.remove_rows(&rows);
+        }
+        self.edits.remove(list, items);
+    }
+
     /// Likes about to be taken away here: their rows in Liked Music as kept, and their
     /// edits, to put back with an Undo.
     pub fn unliking(&self, tracks: &[Track]) -> Unliked {
@@ -927,6 +941,27 @@ pub(super) mod tests {
         let items: Vec<(String, String)> = gone.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap())).collect();
         lists.edits.remove(id, &items);
         gone
+    }
+
+    #[test]
+    fn one_of_the_songs_taken_out_together_comes_back_without_the_others() {
+        let mut lists = Lists::default();
+        let load = start(&mut lists, "PL1");
+        lists.arrived(load, collection("PL1", &["a", "b", "c", "d"]), false, &[]);
+        let gone = take(&mut lists, "PL1", &[0, 1, 3]);
+        let others: Vec<(String, String)> = gone.iter().filter(|t| t.track.id != "b").map(|t| (t.track.id.clone(), t.set_id.clone().unwrap())).collect();
+        lists.put_back("PL1", gone);
+        lists.out_again("PL1", &others);
+        let c = &lists.get("PL1").unwrap().c;
+        assert_eq!(c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+        assert_eq!(c.set_ids.len(), 2);
+        // YouTube Music still listing all three: only the others are held out.
+        let mut ids = HashSet::from(["PL1".to_owned()]);
+        lists.correct_playlists_with("a", &mut ids);
+        assert!(ids.is_empty());
+        let mut ids = HashSet::from(["PL1".to_owned()]);
+        lists.correct_playlists_with("b", &mut ids);
+        assert!(ids.contains("PL1"));
     }
 
     #[test]

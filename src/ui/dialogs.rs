@@ -1061,8 +1061,8 @@ fn done_button(ui: &mut Ui) -> bool {
 }
 
 /// Which playlists the Add to playlist dialog ticks: what YouTube Music says already
-/// has the song (`initial`), and what's currently ticked in the dialog (`on`). Changes
-/// stay local until Done commits the diff.
+/// has the song (`initial`; until it answers, the one the app knows of, if any), and what's
+/// currently ticked in the dialog (`on`). Changes stay local until Done commits the diff.
 pub(super) struct Ticks {
     initial: HashSet<String>,
     pub on: HashSet<String>,
@@ -1095,6 +1095,12 @@ impl Ticks {
         Ticks { initial: HashSet::new(), on: HashSet::new(), known, held: false }
     }
 
+    /// One song's, YouTube Music being asked which playlists have it. `has`: one that does.
+    pub fn asking(has: Option<String>) -> Self {
+        let initial = HashSet::from_iter(has);
+        Ticks { on: initial.clone(), initial, known: Membership::Asking, held: false }
+    }
+
     /// Playlist `id` has the song after all (an untick undone or refused): ticked again.
     /// Only where unticks take songs out, one song's, YouTube having said which have it.
     pub fn put_back(&mut self, id: &str) {
@@ -1111,15 +1117,15 @@ impl Ticks {
     }
 
     /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't
-    /// say. Ones ticked meanwhile stay.
+    /// say. Ones ticked meanwhile stay, and so does the one known to have it, or its untick.
     pub fn answered(&mut self, ids: Option<HashSet<String>>) {
         if self.known != Membership::Asking {
             return;
         }
         match ids {
             Some(ids) => {
-                self.on.extend(ids.iter().cloned());
-                self.initial = ids;
+                self.on.extend(ids.difference(&self.initial).cloned());
+                self.initial.extend(ids);
                 self.known = Membership::Known;
             }
             None => self.known = Membership::AddOnly,
@@ -1149,11 +1155,7 @@ impl Ticks {
     /// Playlists newly ticked and newly unticked since the dialog opened.
     fn diff(&self) -> (Vec<String>, Vec<String>) {
         let mut added: Vec<String> = self.on.difference(&self.initial).cloned().collect();
-        let mut removed: Vec<String> = if self.known == Membership::Known {
-            self.initial.difference(&self.on).cloned().collect()
-        } else {
-            Vec::new()
-        };
+        let mut removed: Vec<String> = self.initial.difference(&self.on).cloned().collect();
         added.sort();
         removed.sort();
         (added, removed)
@@ -1659,6 +1661,28 @@ mod tests {
         assert_eq!(ticks.tick("PL3"), Tick::On);
         ticks.held = false;
         assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn a_playlist_known_to_have_the_song_is_ticked_before_the_answer() {
+        let has = || Ticks::asking(Some("PL1".into()));
+        // The answer lags the add, lists it, or never comes: Done adds it no second time.
+        for ids in [Some(HashSet::new()), Some(HashSet::from(["PL1".into()])), None] {
+            let mut ticks = has();
+            assert_eq!(ticks.tick("PL1"), Tick::On);
+            assert_eq!(ticks.diff(), (vec![], vec![]));
+            ticks.answered(ids.clone());
+            assert_eq!(ticks.tick("PL1"), Tick::On);
+            assert_eq!(ticks.diff(), (vec![], vec![]));
+            ticks.toggle("PL1");
+            assert_eq!(ticks.diff(), (vec![], vec!["PL1".to_owned()]));
+
+            // Unticked before the answer, it stays that way.
+            let mut ticks = has();
+            ticks.toggle("PL1");
+            ticks.answered(ids);
+            assert_eq!(ticks.diff(), (vec![], vec!["PL1".to_owned()]));
+        }
     }
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {

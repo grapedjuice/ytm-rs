@@ -1526,6 +1526,17 @@ pub fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Respon
     response
 }
 
+/// Paints a menu's look (frost, fill, edge and shadow) on `rect`, for a small popup that
+/// opens on hover and so can't be a [`menu_popup`]. `opacity` is what `ui` fades in by.
+pub(super) fn menu_panel(ui: &Ui, rect: Rect, radius: f32, opacity: f32) {
+    if let Some(look) = crate::preset::active().app.glass.menu {
+        crate::shader::frost(ui.painter(), rect, crate::shader::Frost { look, radius, opacity, fade: 0.0 });
+    }
+    let frame = theme::menu_frame(ui.style()).inner_margin(0).corner_radius(radius);
+    // egui paints a frame's edge around what it's given.
+    ui.painter().add(frame.paint(rect.shrink(frame.stroke.width)));
+}
+
 /// Frosts behind an open popup and lets it pop in, as the theme has it.
 fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let opened = id.with("opened");
@@ -4242,6 +4253,200 @@ mod menu_width_tests {
     fn a_menu_whose_rows_fit_keeps_its_width() {
         for (_, rows, _) in open_menu(&["Play next", "Add to queue"]) {
             assert_eq!(rows, 190.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod menu_look_tests {
+    use egui::{CentralPanel, Color32, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, epaint::RectShape, vec2};
+
+    use crate::theme;
+
+    /// egui's own ways to open a menu, which draw it in egui's plain frame rather than the
+    /// theme's. The helpers in this file (`menu_popup`, `context_popup`, `menu_submenu`…)
+    /// wrap them.
+    const RAW: [&str; 13] = [
+        ".context_menu(",
+        ".container_context_menu(",
+        "Popup::menu(",
+        "Popup::context_menu(",
+        "Popup::new(",
+        "Popup::from_response(",
+        "Popup::from_toggle_button_response(",
+        "SubMenu::new(",
+        "MenuButton::",
+        "ComboBox::",
+        ".menu_button(",
+        ".menu_image",
+        "color_edit_button",
+    ];
+
+    /// The helpers' own calls in this file, the only raw ones there may be.
+    const OWN: [&str; 4] = [
+        "egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))",
+        "egui::Popup::menu(resp).open_bool(open).frame(theme::menu_frame(&resp.ctx.global_style()))",
+        "egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))",
+        "SubMenu::new().config(config).show(ui, response, contents);",
+    ];
+
+    /// The lines of `src` that open a menu egui's way, each with what it used.
+    fn raw_menus(src: &str) -> Vec<(usize, &'static str)> {
+        src.lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim_start().starts_with("//"))
+            .flat_map(|(i, line)| RAW.iter().filter(|raw| line.contains(**raw)).map(move |raw| (i + 1, *raw)))
+            .collect()
+    }
+
+    /// This file with the helpers' own calls and these tests blanked, keeping its line numbers.
+    fn without_own(src: &str) -> String {
+        let mut here = false;
+        let lines = src.lines().map(|line| {
+            here |= line == "mod menu_look_tests {";
+            let skip = here || OWN.contains(&line.trim());
+            here &= line != "}";
+            if skip { "" } else { line }
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    }
+
+    /// A menu opened egui's way shows up as a flat box beside the theme's, as the sidebar's
+    /// right-click menu did.
+    #[test]
+    fn every_menu_goes_through_the_themed_helpers() {
+        let (mut found, mut files) = (Vec::new(), 0);
+        let mut stack = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui"))];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let path = e.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    files += 1;
+                    let mut src = std::fs::read_to_string(&path).unwrap();
+                    if path.ends_with("ui/widgets.rs") {
+                        src = without_own(&src);
+                    }
+                    found.extend(raw_menus(&src).into_iter().map(|(line, raw)| format!("{}:{line} uses {raw}", path.display())));
+                }
+            }
+        }
+        assert!(files > 20, "only {files} files looked at");
+        assert!(found.is_empty(), "open these with widgets::menu_popup, context_popup or menu_submenu instead:\n{}", found.join("\n"));
+    }
+
+    #[test]
+    fn the_guard_sees_the_raw_calls() {
+        let hits = |src| raw_menus(src).len();
+        assert_eq!(hits("resp.context_menu(|ui| rows(ui));"), 1);
+        assert_eq!(hits("egui::Popup::menu(&resp).show(|ui| rows(ui));"), 1);
+        assert_eq!(hits("egui::ComboBox::from_label(name)"), 1);
+        assert_eq!(hits("ui.menu_button(name, |ui| rows(ui));"), 1);
+        assert_eq!(hits("widgets::menu_popup(&resp).show(|ui| rows(ui));\nwidgets::context_popup(&resp).show(|ui| rows(ui));"), 0);
+        assert_eq!(hits("egui::widgets::color_picker::color_edit_button_srgba(ui, &mut c, alpha);"), 1);
+        assert_eq!(hits("egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item)"), 0);
+        assert_eq!(hits("// not resp.context_menu(|ui| rows(ui))"), 0);
+    }
+
+    /// Every filled box in `shapes`, with those inside groups.
+    fn boxes(shape: &Shape, out: &mut Vec<RectShape>) {
+        match shape {
+            Shape::Vec(all) => all.iter().for_each(|s| boxes(s, out)),
+            Shape::Rect(r) => out.push(r.clone()),
+            _ => {}
+        }
+    }
+
+    /// Checks that a popup is painted on the frame and shadow of `theme::menu_frame`. `show`
+    /// gets the button that a click of `click` opens it from, and returns the popup's id.
+    #[track_caller]
+    fn painted_as_menu(click: PointerButton, mut show: impl FnMut(&mut egui::Ui, &egui::Response) -> egui::Id) {
+        let ctx = egui::Context::default();
+        // Unlike the menu's own fill, so a frame that falls back to egui's is caught.
+        ctx.all_styles_mut(|s| {
+            s.visuals.window_fill = Color32::RED;
+            s.visuals.menu_corner_radius = egui::CornerRadius::same(11);
+        });
+        let mut painted = Vec::new();
+        let (mut popup, mut at) = (egui::Id::NULL, Pos2::ZERO);
+        for i in 0..6 {
+            let button = |pressed| Event::PointerButton { pos: at, button: click, pressed, modifiers: Modifiers::NONE };
+            let events = match i {
+                1 => vec![Event::PointerMoved(at), button(true)],
+                2 => vec![button(false)],
+                _ => Vec::new(),
+            };
+            // Half a second a frame: still a click, and no fade is left by the last one.
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(f64::from(i) * 0.5), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                CentralPanel::default().show(ui, |ui| {
+                    let button = ui.button("⋮");
+                    at = button.rect.center();
+                    popup = show(ui, &button);
+                });
+            });
+            out.textures_delta.clear();
+            painted.clear();
+            out.shapes.iter().for_each(|s| boxes(&s.shape, &mut painted));
+        }
+        let rect = ctx.memory(|m| m.area_rect(popup)).expect("it opened");
+        let frame = theme::menu_frame(&ctx.global_style());
+        let mut want = Vec::new();
+        boxes(&frame.paint(rect - frame.inner_margin - egui::epaint::MarginF32::from(frame.stroke.width)), &mut want);
+        assert_eq!(want.len(), 2, "a shadow and a frame");
+        for w in want {
+            assert!(painted.contains(&w), "no {w:?} in {painted:?}");
+        }
+    }
+
+    #[test]
+    fn menus_and_submenus_are_painted_alike() {
+        use super::{context_popup, menu_popup, menu_popup_bool, right_click_menu, show_submenu};
+        let id = egui::Popup::default_response_id;
+        painted_as_menu(PointerButton::Primary, |_, b| {
+            menu_popup(b).show(|ui| ui.label("Play next"));
+            id(b)
+        });
+        painted_as_menu(PointerButton::Primary, |_, b| {
+            menu_popup_bool(b, &mut true).show(|ui| ui.label("Play next"));
+            id(b)
+        });
+        painted_as_menu(PointerButton::Secondary, |_, b| {
+            context_popup(b).show(|ui| ui.label("Play next"));
+            id(b)
+        });
+        painted_as_menu(PointerButton::Secondary, |_, b| {
+            right_click_menu(b).show(|ui| ui.label("Play next"));
+            id(b)
+        });
+        painted_as_menu(PointerButton::Primary, |_, b| {
+            let mut sub = egui::Id::NULL;
+            menu_popup(b).show(|ui| {
+                let row = ui.button("Sleep timer");
+                sub = egui::containers::menu::SubMenu::id_from_widget_id(row.id);
+                egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item = Some(sub));
+                show_submenu(ui, &row, |ui| {
+                    ui.label("30 minutes");
+                });
+            });
+            sub
+        });
+    }
+
+    #[test]
+    fn a_hover_popup_is_painted_as_a_menu_inside_its_rect() {
+        let ctx = egui::Context::default();
+        ctx.all_styles_mut(|s| s.visuals.window_fill = Color32::RED);
+        let rect = Rect::from_min_size(Pos2::new(20.0, 20.0), vec2(140.0, 40.0));
+        let mut out = ctx.run_ui(RawInput::default(), |ui| super::menu_panel(ui, rect, 20.0, 1.0));
+        out.textures_delta.clear();
+        let mut painted = Vec::new();
+        out.shapes.iter().for_each(|s| boxes(&s.shape, &mut painted));
+        let v = &ctx.global_style().visuals;
+        let frame = RectShape::new(rect, 20.0, theme::menu_fill(), v.window_stroke, egui::StrokeKind::Inside);
+        for want in [v.popup_shadow.as_shape(rect, 20.0), frame] {
+            assert!(painted.contains(&want), "no {want:?} in {painted:?}");
         }
     }
 }

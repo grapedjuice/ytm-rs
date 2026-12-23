@@ -43,16 +43,6 @@ ui-duration-minutes = { $minutes } min
 ui-duration-minutes-seconds = { $minutes } min, { $seconds } s
 ui-duration-hours = { $hours } h
 ui-duration-hours-minutes = { $hours } h, { $minutes } min
-ui-duration-days = { RO_PLURAL($days) ->
-    [one] { $days } zi
-    [few] { $days } zile
-   *[other] { $days } de zile
-}
-ui-duration-days-hours = { RO_PLURAL($days) ->
-    [one] { $days } zi
-    [few] { $days } zile
-   *[other] { $days } de zile
-}, { $hours } h
 ui-now-playing = În redare
 ui-open-now-playing = Deschide ecranul de redare
 ui-close-now-playing = Închide ecranul de redare

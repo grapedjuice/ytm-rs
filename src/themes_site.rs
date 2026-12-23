@@ -12,13 +12,15 @@ const SITE: Option<&str> = Some("https://themes.aerimusic.app");
 /// The address the tests take for the site's.
 #[cfg(test)]
 pub const TEST_SITE: &str = "https://themes.example";
-/// The list's answer is 24 cards of text: far under this.
-const MAX_LIST_BYTES: usize = 2 * 1024 * 1024;
+/// The list's answer is a few dozen themes, each whole and nearly always a few KB, and the
+/// versions' is a line for each theme there: far under this.
+const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
 /// How many of the most downloaded themes Settings shows.
-pub const TOP: usize = 6;
-/// The longest a card's name and its maker's are shown.
+pub const TOP: usize = 30;
+/// The longest a card's name and its maker's are shown, and what's new in a version.
 const MAX_NAME: usize = 60;
 const MAX_OWNER: usize = 40;
+const MAX_CHANGELOG: usize = 200;
 
 /// The site's address, without a `/` at its end, if it has one.
 pub fn base() -> Option<&'static str> {
@@ -83,11 +85,25 @@ pub fn valid_image(path: &str) -> bool {
 pub struct Card {
     pub slug: String,
     pub name: String,
-    /// Who published it.
+    /// Who made it.
     pub owner: String,
-    /// The path of its picture (`image_url`), if it has one.
+    /// The path of its picture (`image_url`), its maker's or else the site's own of it, if
+    /// it has one.
     pub image: Option<String>,
     pub downloads: u64,
+}
+
+/// The path of the picture of a theme as the site describes it: its maker's, or else the
+/// site's own of it.
+fn image_of(theme: &serde_json::Value) -> Option<String> {
+    [&theme["image"], &theme["card"]].into_iter().filter_map(|p| p.as_str()).find(|p| valid_image(p)).map(str::to_owned)
+}
+
+/// The picture in the site's answer about the theme `slug` alone.
+fn picture_in(json: &str, slug: &str) -> Option<String> {
+    let answer = serde_json::from_str::<serde_json::Value>(json).ok()?;
+    let theme = &answer["theme"];
+    (theme["slug"] == slug).then(|| image_of(theme))?
 }
 
 /// The first `TOP` themes in the list's answer that can be shown: an id a theme may have
@@ -101,14 +117,15 @@ pub fn cards(json: &str) -> Vec<Card> {
         if out.iter().any(|c| c.slug == slug) {
             continue;
         }
-        let text = |v: &serde_json::Value, max| shown(v.as_str().unwrap_or(""), max);
-        let name = Some(text(&item["name"], MAX_NAME)).filter(|n| !n.is_empty()).unwrap_or_else(|| slug.to_owned());
-        let owner = Some(text(&item["owner"]["name"], MAX_OWNER)).filter(|n| !n.is_empty()).unwrap_or_else(|| text(&item["owner"]["login"], MAX_OWNER));
+        let name = Some(shown(item["name"].as_str().unwrap_or(""), MAX_NAME)).filter(|n| !n.is_empty()).unwrap_or_else(|| slug.to_owned());
+        // The official themes are all published by the app: whom they're by is in the theme.
+        let makers = item["body"]["__creators"].as_array().filter(|_| item["official"] == true).map(|m| m.iter().filter_map(|m| m.as_str()).collect::<Vec<_>>().join(", "));
+        let owner = [makers.as_deref(), item["owner"]["name"].as_str(), item["owner"]["login"].as_str()].into_iter().flatten().map(|n| shown(n, MAX_OWNER)).find(|n| !n.is_empty()).unwrap_or_default();
         out.push(Card {
             slug: slug.to_owned(),
             name,
             owner,
-            image: item["image"].as_str().filter(|p| valid_image(p)).map(str::to_owned),
+            image: image_of(item),
             downloads: item["downloads"].as_u64().unwrap_or(0),
         });
         if out.len() == TOP {
@@ -118,8 +135,50 @@ pub fn cards(json: &str) -> Vec<Card> {
     out
 }
 
+/// `cards` as text, for `cards` to read and check again: the list kept on disk.
+pub fn cards_json(cards: &[Card]) -> String {
+    let items: Vec<_> = cards.iter().map(|c| serde_json::json!({ "slug": c.slug, "name": c.name, "owner": { "name": c.owner }, "image": c.image, "downloads": c.downloads })).collect();
+    serde_json::json!({ "items": items }).to_string()
+}
+
+/// A theme's version out on the site.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Version {
+    pub slug: String,
+    pub version: u64,
+    /// The first of the `creators` in its file.
+    pub by: String,
+    /// What's new in it, as it's shown. May be empty.
+    pub changelog: String,
+}
+
+/// The versions in the site's answer; `None` if it isn't one.
+fn versions_in(json: &str) -> Option<Vec<Version>> {
+    let answer = serde_json::from_str::<serde_json::Value>(json).ok()?;
+    let read = |item: &serde_json::Value| {
+        Some(Version {
+            slug: item["slug"].as_str().filter(|s| preset::valid_id(s))?.to_owned(),
+            version: item["version"].as_u64()?,
+            by: item["by"].as_str()?.to_owned(),
+            changelog: shown(item["changelog"].as_str().unwrap_or(""), MAX_CHANGELOG),
+        })
+    };
+    Some(answer["items"].as_array()?.iter().filter_map(read).collect())
+}
+
+/// The version of the theme `id` that a file from the site says it is, at the end of its
+/// `source`: the theme's page there and "v" and a number. `None` for any other file.
+pub fn version_of(source: &str, id: &str) -> Option<u64> {
+    let page = source.rsplit(" | ").next()?;
+    let url = page.strip_prefix("Aeri themes: ").or_else(|| page.strip_prefix("ytm-rs themes: "))?;
+    let (host, path) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?.split_once('/')?;
+    let number = path.strip_prefix("theme/")?.strip_prefix(id)?.strip_prefix(" v")?;
+    let plain = !host.is_empty() && !host.contains(char::is_whitespace) && !number.starts_with('0') && number.bytes().all(|b| b.is_ascii_digit());
+    number.parse().ok().filter(|_| plain)
+}
+
 /// Text from the site as it's shown: one line, no longer than `max` letters.
-fn shown(text: &str, max: usize) -> String {
+pub fn shown(text: &str, max: usize) -> String {
     let line: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= max {
@@ -143,21 +202,38 @@ pub enum FetchError {
     NoSite,
 }
 
-/// A theme's file, as `preset::install` takes it. Asking counts as a download there.
-pub async fn download(slug: &str) -> Result<String, FetchError> {
+/// A theme's file, as `preset::install` takes it. Asking counts as a download there, unless
+/// it's for a theme the listener `has` already.
+pub async fn download(slug: &str, has: bool) -> Result<String, FetchError> {
     // The id was checked where it came from; again here, as it goes into an address.
     if !preset::valid_id(slug) {
         return Err(FetchError::NotFound);
     }
     let base = base().ok_or(FetchError::NoSite)?;
-    get(&format!("{base}/api/themes/{slug}/download"), Duration::from_secs(20), preset::MAX_THEME_BYTES).await
+    let update = if has { "?update=1" } else { "" };
+    get(&format!("{base}/api/themes/{slug}/download{update}"), Duration::from_secs(20), preset::MAX_THEME_BYTES).await
 }
 
-/// The most downloaded community themes.
+/// The picture of a theme there, if it has one.
+pub async fn picture(slug: &str) -> Option<String> {
+    let base = base().filter(|_| preset::valid_id(slug))?;
+    let answer = get(&format!("{base}/api/themes/{slug}"), Duration::from_secs(10), MAX_LIST_BYTES).await.ok()?;
+    picture_in(&answer, slug)
+}
+
+/// The most downloaded themes: never an empty list, which is no answer.
 pub async fn top() -> Result<Vec<Card>, FetchError> {
     let base = base().ok_or(FetchError::NoSite)?;
-    let url = format!("{base}/api/themes?sort=popular&official=0&page=0");
-    Ok(cards(&get(&url, Duration::from_secs(10), MAX_LIST_BYTES).await?))
+    // The app's own two are in it too.
+    let url = format!("{base}/api/themes?sort=popular&page=0&limit={}", TOP + preset::all().len());
+    let cards = cards(&get(&url, Duration::from_secs(10), MAX_LIST_BYTES).await?);
+    if cards.is_empty() { Err(FetchError::Unreachable) } else { Ok(cards) }
+}
+
+/// The version of every theme there. All of them, so the site isn't told which are here.
+pub async fn versions() -> Result<Vec<Version>, FetchError> {
+    let base = base().ok_or(FetchError::NoSite)?;
+    versions_in(&get(&format!("{base}/api/versions"), Duration::from_secs(10), MAX_LIST_BYTES).await?).ok_or(FetchError::Unreachable)
 }
 
 /// Whether `url` is on the site (or the copy of it in use): its pictures are asked for as
@@ -247,6 +323,21 @@ mod tests {
         assert_eq!(theme_link_at("http://localhost:8787/theme/midnight-drive", None, Some(LOCAL)).as_deref(), Some("midnight-drive"));
         assert_eq!(theme_link_at("https://themes.example/theme/midnight-drive", None, Some(LOCAL)), None);
         assert_eq!(theme_link_at("https://themes.example/theme/midnight-drive", Some(TEST_SITE), None).as_deref(), Some("midnight-drive"));
+    }
+
+    #[test]
+    fn the_picture_of_one_theme() {
+        let (own, card) = ("/media/0123456789abcdef0123456789abcdef.jpg", "/media/fedcba9876543210fedcba9876543210.webp");
+        let picture = |image: serde_json::Value, made: serde_json::Value| picture_in(&serde_json::json!({ "theme": { "slug": "lucid", "image": image, "card": made }, "history": [] }).to_string(), "lucid");
+        assert_eq!(picture(own.into(), card.into()).as_deref(), Some(own));
+        assert_eq!(picture(None::<&str>.into(), card.into()).as_deref(), Some(card));
+        assert_eq!(picture("https://evil.example/x.png".into(), card.into()).as_deref(), Some(card));
+        assert_eq!(picture("/media/../x.png".into(), 5.into()), None);
+        // Another theme's, or no such answer.
+        assert_eq!(picture_in(&serde_json::json!({ "theme": { "slug": "other", "image": own } }).to_string(), "lucid"), None);
+        for bad in ["", "<html>", "{}", "[]", r#"{ "theme": null }"#] {
+            assert_eq!(picture_in(bad, "lucid"), None, "{bad}");
+        }
     }
 
     #[test]
@@ -375,6 +466,11 @@ mod tests {
             { "slug": "classic", "name": "A built-in theme's id" },
             { "slug": "ytm-rs", "name": "The id the app's own theme had" },
             { "name": "No id" },
+            { "slug": "official", "name": "Official", "image": null, "card": "/media/00000000000000000000000000000000.webp", "official": true,
+              "body": { "__creators": ["one", "two"] }, "owner": { "login": "Aeri", "name": "Aeri" } },
+            { "slug": "not-official", "image": "/media/11111111111111111111111111111111.png", "card": "/media/00000000000000000000000000000000.webp",
+              "body": { "__creators": ["someone else"] }, "owner": { "login": "who" } },
+            { "slug": "only-ours", "image": "https://evil.example/x.png", "card": "https://evil.example/y.png" },
             "not a card",
             null
         ], "more": true, "page": 0, "extra": 1 }"##;
@@ -385,13 +481,79 @@ mod tests {
                 Card { slug: "midnight-drive".into(), name: "Midnight Drive".into(), owner: "Some One".into(), image: Some("/media/0123456789abcdef0123456789abcdef.webp".into()), downloads: 1234 },
                 Card { slug: "no-picture".into(), name: "no-picture".into(), owner: "someone".into(), image: None, downloads: 0 },
                 Card { slug: "elsewhere".into(), name: "elsewhere".into(), owner: String::new(), image: None, downloads: 0 },
+                // By whom its file says, and without a picture of its maker's, the site's.
+                Card { slug: "official".into(), name: "Official".into(), owner: "one, two".into(), image: Some("/media/00000000000000000000000000000000.webp".into()), downloads: 0 },
+                Card { slug: "not-official".into(), name: "not-official".into(), owner: "who".into(), image: Some("/media/11111111111111111111111111111111.png".into()), downloads: 0 },
+                Card { slug: "only-ours".into(), name: "only-ours".into(), owner: String::new(), image: None, downloads: 0 },
             ]
         );
+        // Kept on disk and read again, it's the same list.
+        assert_eq!(cards(&cards_json(&got)), got);
+    }
+
+    #[test]
+    fn a_files_version_is_at_the_end_of_its_source() {
+        for (source, version) in [
+            ("Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v3", 3),
+            ("ytm-rs themes: https://old.example/theme/midnight-drive v12", 12),
+            ("Aeri themes: http://localhost:8787/theme/midnight-drive v1", 1),
+            ("Better Lyrics: someone/midnight 1.4.2 | Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v2", 2),
+        ] {
+            assert_eq!(version_of(source, "midnight-drive"), Some(version), "{source}");
+        }
+        for source in [
+            "",
+            "Aeri",
+            "Better Lyrics: someone/midnight-drive 1.4.2",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v0",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v+3",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v3.1",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v3 ",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v3 | mine now",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive v99999999999999999999",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive/ v3",
+            "Aeri themes: https://themes.aerimusic.app/x/theme/midnight-drive v3",
+            "Aeri themes: https:///theme/midnight-drive v3",
+            "Aeri themes: themes.aerimusic.app/theme/midnight-drive v3",
+            "https://themes.aerimusic.app/theme/midnight-drive v3",
+            // Another theme's.
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight v3",
+            "Aeri themes: https://themes.aerimusic.app/theme/midnight-drive-2 v3",
+        ] {
+            assert_eq!(version_of(source, "midnight-drive"), None, "{source}");
+        }
+    }
+
+    #[test]
+    fn versions_are_checked_and_no_answer_is_none() {
+        let long = "c".repeat(500);
+        let json = format!(
+            r#"{{ "items": [
+                {{ "slug": "midnight-drive", "version": 3, "name": "Midnight Drive", "by": "someone", "changelog": "Softer\n glow " }},
+                {{ "slug": "quiet", "version": 1, "by": "someone", "changelog": null }},
+                {{ "slug": "long", "version": 2, "by": "someone", "changelog": "{long}" }},
+                {{ "slug": "../evil", "version": 9, "by": "someone" }},
+                {{ "slug": "no-number", "version": "9", "by": "someone" }},
+                {{ "slug": "minus", "version": -1, "by": "someone" }},
+                {{ "slug": "nobodys", "version": 9 }},
+                null
+            ] }}"#
+        );
+        let got = versions_in(&json).unwrap();
+        let of = |slug: &str, version, changelog: &str| Version { slug: slug.into(), version, by: "someone".into(), changelog: changelog.into() };
+        assert_eq!(got[..2], [of("midnight-drive", 3, "Softer glow"), of("quiet", 1, "")]);
+        assert_eq!((got.len(), got[2].changelog.chars().count()), (3, MAX_CHANGELOG));
+        assert_eq!(versions_in(r#"{ "items": [] }"#), Some(Vec::new()));
+        for none in ["", "<html>404</html>", "null", "[]", r#"{ "error": "Not found" }"#, r#"{ "items": 3 }"#] {
+            assert_eq!(versions_in(none), None, "{none}");
+        }
     }
 
     #[test]
     fn a_list_is_cut_to_the_top_few_and_its_text_to_size() {
-        let items: Vec<String> = (0..24).map(|i| format!(r#"{{ "slug": "theme-{i}", "name": "{}", "owner": {{ "login": "{}" }} }}"#, "n".repeat(500), "o".repeat(500))).collect();
+        let items: Vec<String> = (0..50).map(|i| format!(r#"{{ "slug": "theme-{i}", "name": "{}", "owner": {{ "login": "{}" }} }}"#, "n".repeat(500), "o".repeat(500))).collect();
         let got = cards(&format!(r#"{{ "items": [{}] }}"#, items.join(",")));
         assert_eq!(got.len(), TOP);
         assert_eq!(got[0].slug, "theme-0");

@@ -56,6 +56,8 @@ settings-no-channel = { $name }（チャンネルなし）
 settings-another-channel = 別のチャンネル
 settings-channel-not-during-transfer = 移行中は利用できません
 settings-switching = 切り替え中…
+settings-music-premium = 自分のアカウントは YouTube Music Premium です
+settings-music-premium-desc = Music Premium でログインしていると曲の開始が遅い場合にオンにしてください。高速な内蔵プレイヤーで開始し、YouTube に拒否された場合は通常の方法で再生します。
 
 ## Playback
 
@@ -147,7 +149,8 @@ settings-couldnt-play-on = { $name } で再生できなかったため、この�
 settings-windows-default = Windows の既定
 settings-system-default = システムの既定
 settings-not-connected = { $name }（未接続）
-settings-normalization-off-desc = 曲を元の音量で再生します。「ノーマル」は曲ごとの音量をそろえ、「静か」はさらに低い音量でそろえます。
+settings-normalization-off-desc = 曲を元の音量で再生します。「ノーマル」は曲ごとの音量をそろえ、「ラウド」はさらに高い音量でそろえ、「静か」はさらに低い音量でそろえます。
+settings-normalization-loud-desc = 曲ごとの音量を高めにそろえます。ノーマルより 3 dB 大きく、音量の大きい曲は控えめに抑え、音量の小さい曲は最大 6 dB 増幅します。
 settings-normalization-normal-desc = 曲ごとの音量をそろえます。YouTube Music と同様に音量の大きい曲は抑え、音量の小さい曲は最大 6 dB 増幅します。
 settings-normalization-quiet-desc = 曲ごとの音量を低めにそろえます。音量の大きい曲をさらに抑えるため、音量の小さい曲を増幅する必要がほとんどありません。
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -226,6 +229,7 @@ settings-source-no-search = この取得元は曲の検索に対応していな�
 settings-source-declined = この取得元は Aeri からのリクエストを受け付けていません。
 settings-source-already-added = この取得元はすでに追加されています。
 settings-source-save-failed = 音源の取得元を保存できませんでした：{ $error }
+settings-source-answered = この取得元は応答しました。
 
 ## Music videos
 
@@ -356,7 +360,6 @@ settings-dim-bright-covers-desc = アルバムカバーが明るい場合は背�
 settings-font = フォント
 settings-font-desc = アプリ全体と歌詞に適用します。使用する言語に合ったフォントなど、パソコンにインストールされているフォントを選べます。
 settings-themes = テーマ
-settings-themes-note = Better Lyrics コミュニティのテーマを移植しました。各テーマは背景、歌詞、カバー、プレーヤーバーなどアプリ全体のスタイルを変えます。上の設定はどのテーマでも使えます。
 settings-zoom = 拡大率
 settings-zoom-desc = 全体を拡大・縮小します。Ctrl + プラス、Ctrl + マイナスでも操作できます。Ctrl + 0 で 100% に戻ります。
 settings-window-material-desc = テーマの背景を Windows 11 のマテリアルに置き換えます。
@@ -480,8 +483,8 @@ settings-window = ウィンドウ
 settings-open-on = 起動時のページ
 settings-open-on-desc = 起動時に開くページです。「ダウンロード」以外のライブラリタブにはログインが必要です。未ログイン時はホームを開きます。
 settings-home = ホーム
-settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンのメニューで表示、非表示、終了を選べます。システムのメディアコントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
-settings-close-to-tray-desc = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックするとウィンドウが戻ります。右クリックで表示、非表示、終了を選べます。
+settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックすると表示と非表示を切り替え、メニューから表示、非表示、終了を選べます。GNOME など一部のデスクトップでは、クリックでメニューが開きます。システムのメディアコントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
+settings-close-to-tray-desc = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックするとウィンドウの表示と非表示を切り替えます。右クリックで表示、非表示、終了を選べます。
 settings-close-to-tray = 閉じると通知領域に格納
 settings-autostart = サインイン時に開く
 settings-autostart-desc = パソコンにサインインするとアプリを起動します。「通知領域に格納」を選ぶと、「閉じると通知領域に格納」もオンになります。
@@ -491,7 +494,9 @@ settings-autostart-minimized = 最小化
 settings-autostart-tray = 通知領域に格納
 settings-autostart-failed = 自動起動の設定を変更できませんでした：{ $error }
 settings-tray-click-plays = 通知領域のアイコンで再生 / 一時停止
-settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウを表示する代わりに、少し遅れて再生または一時停止します。ダブルクリックするか、再生できる曲がない状態でクリックするとウィンドウが表示されます。
+settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウの表示を切り替える代わりに、少し遅れて再生または一時停止します。ダブルクリックするか、再生できる曲がない状態でクリックすると、ウィンドウの表示が切り替わります。
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = このデスクトップにはアイコンを置く通知領域がありません。GNOME では AppIndicator 拡張機能が追加します。
 settings-song-notifications-desc = ウィンドウが最小化されている、通知領域に格納されている、または他のウィンドウの背後にあるときに新しい曲が始まると、曲名、アーティスト名、カバー画像を通知します。
 settings-song-notifications-unavailable = インストール版が必要です。Windows はスタートメニューに登録されたアプリの通知のみ表示します。
 settings-song-notifications = 曲の切り替え通知
@@ -616,6 +621,17 @@ settings-audio-cache-desc = 再生した曲をキャッシュに保存し、再�
 settings-audio-cache-limit = 再生した曲のキャッシュ上限
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } / { $limit } 使用済み
+settings-history = 再生履歴を残す
+settings-history-desc = 再生した曲と、どれだけ聴いたかを記録し、再生統計に使います。このパソコンにだけ残り、どこにも送信されません。オフにすると、新しい記録は残りません。
+settings-history-data = 再生履歴
+settings-clear-history = 履歴を消去
+settings-export-history = 履歴をエクスポート
+settings-history-cleared = 再生履歴を消去しました
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] 再生を { $count } 件エクスポートしました
+   *[other] 再生を { $count } 件エクスポートしました
+    }
 
 ## Keyboard shortcuts
 

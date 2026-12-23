@@ -29,17 +29,17 @@
           - "src/{airplay,audio,dash,hls,media}.rs"
           - "src/{airplay,audio,hls,media}/**"
           - src/sing/**
-          - "src/{awake,chromecast,destination,heatmap,hook,jsc,lookups,m4a,node,opus,quality,sources,sponsorblock,stream,video,webmusic,ytdlp}.rs"
+          - "src/{awake,chromecast,destination,heatmap,hook,jsc,lookups,m4a,node,opus,quality,sources,sponsorblock,stream,tv,video,webmusic,ytdlp}.rs"
           - "src/testdata/{flac-16-44.oga,opus-chirp.webm,opus.webm,ramp-16-44.flac,ramp-24-48.m4a,ramp-24-96.flac,ramp-24-96-dash.mp4,vorbis.ogg,vorbis.webm}"
-          - "src/ui/{ab_loop,hook_preview,playback,queue,resume,seek_wheel,shuffle,sing,volume_wheel}.rs"
+          - "src/ui/{ab_loop,hook_preview,playback,queue,resume,seek_wheel,shuffle,sing,song_sound,volume_wheel}.rs"
           - assets/ejs/**
           - vendor/souvlaki/**
 
 "area: interface":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,macos,occluded,preset,renderer,rtss,shader,theme,themes_site,tray,trim}.rs"
-          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,cover_fade,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,theme_store,titlebar,vector,wheel}.rs"
+          - "src/{appicon,art,backdrop,bidi,canvas,covers,dock_icon,fullscreen,hotkeys,images,macos,occluded,preset,renderer,rtss,shader,theme,themes_site,tray,trim}.rs"
+          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,cover_fade,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,theme_store,theme_updates,titlebar,vector,wheel}.rs"
           - src/ui/mini/**
           - assets/themes/**
 
@@ -49,7 +49,7 @@
           - "src/{audio_cache,cache,downloads,history,mp3,playlist_export}.rs"
           - src/downloads/**
           - src/transfer/**
-          - "src/ui/{collections,find,lists,move_downloads,offline_playlists,ratings,related,saved,suggested,transfer,undo}.rs"
+          - "src/ui/{collections,find,hidden,lists,move_downloads,offline_playlists,ratings,related,saved,suggested,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:

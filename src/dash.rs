@@ -1423,7 +1423,7 @@ mod tests {
             let told = Arc::new(std::sync::atomic::AtomicBool::new(false));
             shared.on_refused({
                 let told = told.clone();
-                move || told.store(true, std::sync::atomic::Ordering::Relaxed)
+                move |_| told.store(true, std::sync::atomic::Ordering::Relaxed)
             });
             let (played, rest) = tokio::task::spawn_blocking({
                 let shared = shared.clone();

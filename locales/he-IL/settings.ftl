@@ -85,8 +85,12 @@ settings-skip-silence = דילוג על שקט בסוף
 settings-skip-silence-desc = כששיר משתתק לכמה שניות בחציו השני, עובר לשיר הבא. מדלג על סיומים שקטים ארוכים ועל הרצועות הנסתרות שאחריהם.
 settings-keep-screen-on = השארת המסך דלוק בזמן השמעה
 settings-keep-screen-on-desc = בזמן השמעת שיר, האפליקציה מבקשת מהמערכת להשאיר את המסך דלוק, כמו בסרטון מוזיקה. בכל מקרה, מוזיקה מבקשת מהמחשב לא להיכנס למצב שינה.
+settings-double-click-play = לחיצה כפולה להפעלת שירים
+settings-double-click-play-desc = לחיצה אחת על שיר ברשימה בוחרת אותו במקום להפעיל; לחיצה כפולה מפעילה.
 settings-hide-explicit-songs = הסתרת שירים עם תוכן בוטה
 settings-hide-explicit-songs-desc = שירים המסומנים ב-E לא יופיעו ברשימות, בחיפוש, בתור ובהפעלה אוטומטית. שירים שכבר מתנגנים יסתיימו.
+settings-playlist-suggestions = שירים מוצעים בפלייליסטים
+settings-playlist-suggestions-desc = מתחת לפלייליסטים שלכם, שירים ש-YouTube Music מציע להם, ולכל אחד כפתור להוספה.
 settings-show-podcasts = הצגת פודקאסטים
 settings-show-podcasts-desc = תוכניות ופרקי פודקאסט: מסנן פודקאסטים בדף הבית, בתוצאות החיפוש, וגם אלה ששמרת בספרייה.
 settings-show-comments = הצגת תגובות
@@ -128,6 +132,11 @@ settings-high-quality-audio-desc = 256 kbps במקום 128 kbps, לחשבונו�
 settings-output-device = הפעלה ב
 settings-output-device-desc = איפה המוזיקה מושמעת: ברמקולים או באוזניות של המחשב הזה, או ברמקול ברשת שלך (כשהאפשרות חיפוש רמקולים ברשת פועלת). אם הרמקול שנבחר לא זמין, ברירת המחדל של Windows תפעל עד שיחזור.
 settings-output-device-desc-system = איפה המוזיקה מושמעת: ברמקולים או באוזניות של המחשב הזה, או ברמקול ברשת שלך (כשהאפשרות חיפוש רמקולים ברשת פועלת). אם הרמקול שנבחר לא זמין, ברירת המחדל של המערכת תפעל עד שיחזור.
+settings-pinned-devices = התקנים מוצמדים
+settings-pinned-devices-desc = מצמיד שני כרטיסי קול; קיצור המקשים מחליף את ההפעלה ביניהם. אפשר להגדיר את הקיצור בהגדרות > קיצורי מקשים.
+settings-pin-a = הצמדה א׳
+settings-pin-b = הצמדה ב׳
+settings-pin-none = שום דבר לא מוצמד
 settings-this-computer = המחשב הזה
 settings-on-your-network = ברשת שלך
 settings-playing-on = מתנגן ב-{ $name }
@@ -138,7 +147,8 @@ settings-couldnt-play-on = לא ניתן להפעיל ב-{ $name }: מתנגן �
 settings-windows-default = ברירת המחדל של Windows
 settings-system-default = ברירת המחדל של המערכת
 settings-not-connected = { $name } (לא מחובר)
-settings-normalization-off-desc = שירים מתנגנים בעוצמה שבה נוצרו. רגיל מביא את כולם לאותה רמה, ושקט לאותה רמה נמוכה יותר.
+settings-normalization-off-desc = שירים מתנגנים בעוצמה שבה נוצרו. רגיל מביא את כולם לאותה רמה, חזק לאותה רמה גבוהה יותר, ושקט לאותה רמה נמוכה יותר.
+settings-normalization-loud-desc = שירים מתנגנים באותה רמה גבוהה יותר, 3 dB מעל רגיל: חזקים מונמכים פחות, ושקטים מוגברים עד 6 dB.
 settings-normalization-normal-desc = שירים מתנגנים באותה רמה: חזקים מונמכים, כמו ב-YouTube Music, ושקטים מוגברים עד 6 dB.
 settings-normalization-quiet-desc = שירים מתנגנים באותה רמה נמוכה יותר: חזקים מונמכים עוד יותר, כך ששקטים כמעט לא צריכים הגברה.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -194,6 +204,26 @@ settings-reverb-room = חדר
 settings-reverb-hall = אולם
 settings-reverb-big-hall = אולם גדול
 settings-playback-speed-jam-note = חוזר לרגיל בזמן האזנה משותפת, כך שכולם שומעים את אותו שיר.
+settings-sources = מקורות
+settings-sources-empty = אפשר להוסיף מקור שמע משלכם, ושירים יתנגנו ממנו כשיש לו אותם. Aeri לא מספק מקורות.
+settings-sources-note = נשאלים בסדר הזה, לפני YouTube Music. השינויים חלים מהשיר הבא.
+settings-sources-downloads = הורדה ממקורות
+settings-sources-downloads-desc = שירים שאתם מורידים מגיעים מהמקורות שלכם כשיש להם אותם. הקובץ המקורי נשמר אלא אם ההורדות מוגדרות ל-MP3. קבצים בלי אובדן יכולים להיות גדולים פי עשרה או יותר, כולל שירים שיורדים אוטומטית.
+settings-source-address = כתובת המקור
+settings-source-add = הוספה
+settings-source-kept-note = הכתובת נשמרת ב-Windows Credential Manager, ואם אי אפשר להשתמש בו, בקובץ שרק לכם יש גישה אליו.
+settings-source-kept-note-system = הכתובת נשמרת בצרור המפתחות של המערכת, ואם אי אפשר להשתמש בו, בקובץ שרק לכם יש גישה אליו.
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+settings-source-added = { $name } ({ $host }) נוסף.
+# Under the source address, when it can't be added.
+settings-source-bad-address = זו לא כתובת שמקור יכול לקבל.
+settings-source-insecure = יש להשתמש בכתובת https://. ‏http:// רגיל עובד רק במחשב הזה או ברשת הביתית.
+settings-source-unreachable = לא ניתן להתחבר לכתובת הזו. ייתכן שהיא לא זמינה, או חסומה ברשת או אצל ספק האינטרנט.
+settings-source-not-a-source = הכתובת הזו לא ענתה כמו שמקור עונה.
+settings-source-no-search = המקור הזה לא יכול לחפש שירים, ולכן אי אפשר להשתמש בו.
+settings-source-declined = המקור הזה לא מקבל בקשות מ-Aeri.
+settings-source-already-added = המקור הזה כבר ברשימה שלכם.
+settings-source-save-failed = לא ניתן לשמור את המקורות: { $error }
 
 ## Music videos
 
@@ -210,6 +240,10 @@ settings-animated-covers = עטיפות מונפשות
 settings-animated-covers-desc = עטיפות של חלק מהאלבומים זזות במסך מתנגן עכשיו, כשיש להן קליפ ב-Apple Music. החיפוש שלהן שולח ל-Apple Music את שם השיר והאומן.
 settings-hide-videos-in-search = הסתרת סרטונים בחיפוש
 settings-hide-videos-in-search-desc = רק שירים, אלבומים, אומנים ופלייליסטים בתוצאות החיפוש.
+settings-home-music-videos = הצגת קליפים בדף הבית
+settings-home-music-videos-desc = לכלול מדפי קליפים וסרטונים בפיד דף הבית במקום להסתיר אותם.
+settings-widescreen-home-videos = תמונות ממוזערות רחבות בדף הבית
+settings-widescreen-home-videos-desc = להציג קליפים בדף הבית ביחס 16:9 במקום לחתוך אותם לריבועים.
 settings-skip-non-music-parts = דילוג על חלקים שאינם מוזיקה
 settings-skip-non-music-parts-desc = מדלג על דיבור, סקיצות והפסקות חסויות בקליפים, לפי סימון קהילת SponsorBlock. בשירי אלבום אין כאלה.
 
@@ -217,9 +251,13 @@ settings-skip-non-music-parts-desc = מדלג על דיבור, סקיצות וה
 
 settings-romanization = תעתיק לטינית
 settings-romanization-desc = יפנית, קוריאנית, סינית, קירילית וכתבים אחרים באותיות לטיניות. מסונכרן עם המילים כשהמקור כולל זאת.
+settings-roman-only = מילים בתעתיק לטיני בלבד
+settings-roman-only-desc = להציג את התעתיק במקום כל שורה. להשאיר את המקור כשאין תעתיק.
 settings-translation = תרגום
 settings-translation-desc = מתורגם על ידי Unison, או Google כשזה לא אפשרי. מילים שמגיעות עם תרגום משלהן משתמשות בו.
 settings-translate-into = תרגום ל
+settings-skip-translation = לא לתרגם את השפות האלה
+settings-skip-translation-desc = להשאיר את המילים המקוריות כשהמקור מזהה אחת מהשפות האלה. התעתיק עדיין עובד.
 settings-lyrics-look = סגנון מילים
 settings-lyrics-look-desc = המילים של ערכת נושא אחרת, כמו של Spicy, בזמן שהשאר באפליקציה נשאר בערכה שלך.
 settings-text-size = גודל טקסט
@@ -229,6 +267,9 @@ settings-smaller = קטן יותר
 settings-line-weight = עובי שורה
 settings-line-weight-desc = כמה מודגשות המילים, במקום העובי של ערכת הנושא.
 settings-theme-default = ברירת מחדל של הערכה
+settings-lyrics-font = גופן המילים
+settings-lyrics-font-desc = רק לשורות המילים. התעתיק והתרגום נשארים בגופן של האפליקציה.
+settings-lyrics-font-app = הגופן של האפליקציה
 settings-weight-light = דק
 settings-weight-regular = רגיל
 settings-weight-medium = בינוני
@@ -279,6 +320,8 @@ settings-always-show-seek-knob = הצגת ידית הניווט תמיד
 settings-always-show-seek-knob-desc = הידית בקו ההתקדמות נשארת גלויה, לא רק כשמצביעים עליה, בערכות נושא שיש בהן ידית כזו.
 settings-centered-search-bar = שורת חיפוש במרכז
 settings-centered-search-bar-desc = מציב את תיבת החיפוש באמצע הסרגל העליון, במקום לצד כפתורי הניווט.
+settings-artist-column = עמודת אומן ברשימות שירים
+settings-artist-column-desc = להציג אומנים בעמודה משלהם ברשימות שירים רחבות במקום מתחת לכותרת.
 settings-animated-background = רקע מונפש
 settings-animated-background-desc = עטיפת האלבום נעה לאט מאחורי הכול, בערכות נושא שהרקע שלהן זז.
 settings-background-speed = מהירות הרקע
@@ -293,6 +336,8 @@ settings-animation-speed = מהירות אנימציה
 settings-animation-speed-desc = כמה מהר דפים, תפריטים ופאנלים זזים ומופיעים. המילים נשארות מסונכרנות עם השיר. 100% הוא הערך של ערכת הנושא.
 settings-smooth-scrolling = גלילה חלקה
 settings-smooth-scrolling-desc = כל שלב בגלגל העכבר גולל בהחלקה. כשהאפשרות כבויה, כל שלב גולל מיד. משטחי מגע גוללים אותו דבר בשני המצבים.
+settings-rubber-band-scrolling = גלילה עם קפיצה חזרה
+settings-rubber-band-scrolling-desc = דף נמשך מעבר לראש או לתחתית וקופץ חזרה. כשהאפשרות כבויה, הוא נעצר בקצוות.
 settings-flat-background = רקע אחיד
 settings-flat-background-desc = צבע אחד מאחורי הדפים ומתנגן עכשיו, בלי עטיפת אלבום ובלי מעבר צבעים.
 settings-flat-background-colour = צבע רקע
@@ -309,7 +354,6 @@ settings-dim-bright-covers-desc = מחשיך את הרקע כשעטיפת האל
 settings-font = גופן
 settings-font-desc = לכל האפליקציה ולמילים. כל גופן שמותקן במחשב הזה יעבוד, למשל כזה שנועד לשפה שלך.
 settings-themes = ערכות נושא
-settings-themes-note = הועברו מערכות הנושא של קהילת Better Lyrics. כל אחת מעצבת מחדש את הרקע, המילים, העטיפה, סרגל הנגן ושאר האפליקציה, וכל הגדרה למעלה פועלת בכולן.
 settings-zoom = זום
 settings-zoom-desc = מגדיל או מקטין הכול. Ctrl + plus ו-Ctrl + minus עושים אותו דבר, ו-Ctrl + 0 חוזר ל-100%.
 settings-window-material-desc = החומר של Windows 11 מאחורי הדפים, במקום הרקע של ערכת הנושא.
@@ -325,9 +369,15 @@ settings-looking-for-fonts = מחפש גופנים…
 settings-pill-mini-player-desc = ניסיוני. כמוסה קטנה שמציגה את הבקרים שלה כשמצביעים עליה. לחיצה כפולה פותחת את החלון המלא.
 settings-pill-mini-player-desc-needs-opengl = ניסיוני. כמוסה קטנה שמציגה את הבקרים שלה כשמצביעים עליה. דורש OpenGL, לא Vulkan.
 settings-mini-player = נגן מוקטן
+settings-auto-mini-player = מעבר לנגן מוקטן כשהחלון לא בפוקוס
+settings-auto-mini-player-desc = כשעוברים לאפליקציה אחרת, החלון הופך לנגן המוקטן. חזרה ל-Aeri מחזירה את החלון המלא; לחיצה על הנגן המוקטן משאירה אותו.
 settings-pill-mini-player = נגן מוקטן בצורת כמוסה
 settings-mini-autohide = הסתרת בקרים אוטומטית
+settings-mini-swipe = החלקה לפינה
+settings-mini-swipe-desc = החלקה בשתי אצבעות על משטח המגע מעל הנגן המוקטן שולחת אותו לפינת המסך, במקום לשנות את עוצמת השמע.
 settings-mini-autohide-desc = במצב מילים, הסרגל העליון ובקרי הנגן מחליקים החוצה ונשארות רק המילים. הם חוזרים כשמצביעים על הנגן המוקטן.
+settings-mini-translation = הצגת תרגומי מילים
+settings-mini-translation-desc = כשהתרגום פועל במילים, להציג את התרגום מתחת לכל שורה בכרטיס או במקומה בכמוסה.
 settings-mini-pill-extended = השארת הכמוסה מורחבת במצב מילים
 settings-mini-pill-extended-desc = הנגן המוקטן נשאר ברוחב של מעבר עכבר בזמן שמוצגות מילים, ונותן לשורה יותר מקום. הצבעה עליו עדיין מציגה את הבקרים.
 settings-mini-cover-bg = רקע מעטיפת האלבום
@@ -338,6 +388,8 @@ settings-mini-pill-opacity = אטימות הכמוסה
 settings-mini-pill-opacity-desc = עד כמה הרקע של הכמוסה אטום, וגם זה של הכרטיס כשאין עטיפה. הטקסט, העטיפה והכפתורים נשארים אטומים.
 settings-keep-on-top = השארה מעל הכול
 settings-keep-on-top-desc = הנגן המוקטן נשאר מעל חלונות אחרים.
+settings-mini-all-spaces = הצגה בכל שולחנות העבודה
+settings-mini-all-spaces-desc = אפשר לכבות כדי להשאיר את הנגן המוקטן המוצמד בשולחן עבודה אחד.
 settings-pill-mini-player-restart-desc = הסגנון של הנגן המוקטן ישתנה מההפעלה הבאה.
 settings-keep-on-top-wayland = השארה מעל הכול ב-Wayland
 settings-keep-on-top-wayland-desc = Wayland לא מאפשר לאפליקציות להשאיר את החלון שלהן מעל אחרים, ולכן האפליקציה נפתחת דרך XWayland. גלילה במשטח מגע לא ממשיכה מעצמה שם, וטקסט יכול להיראות רך יותר בקנה מידה חלקי.
@@ -347,6 +399,7 @@ settings-keep-on-top-wayland-restart-desc = החלון ישתנה מההפעלה
 
 settings-app-icon-note-linux = משנה את הסמל בתפריט האפליקציות, בחלון ובמגש המערכת
 settings-app-icon-note = משנה את הסמל בחלון, בשורת המשימות, במגש המערכת ובתפריט התחלה
+settings-app-icon-note-desktop = קיצור שולחן העבודה הותקן לכל המשתמשים, ולכן הוא שומר את הסמל שאיתו הותקן
 settings-app-icon = סמל האפליקציה
 settings-preview = תצוגה מקדימה
 settings-preview-desc = איך זה נראה בשורת המשימות ובמגש המערכת.
@@ -414,6 +467,9 @@ settings-song-info-country-desc = המדינה שעבורה מוצגים המצ�
 settings-sharing = שיתוף
 settings-youtube-links = העתקה כקישורי YouTube
 settings-youtube-links-desc = קישורים שמועתקים ומשותפים מובילים ל-youtube.com במקום ל-music.youtube.com.
+settings-hidden-home = מוסתר בדף הבית
+settings-hidden-home-none = שום דבר לא מוסתר. כדי להסתיר מדף בדף הבית, אפשר להשתמש ב-⋮ ליד הכותרת שלו.
+settings-hidden-home-show = הצגה
 
 ## Window
 
@@ -421,8 +477,8 @@ settings-window = חלון
 settings-open-on = פתיחה ב
 settings-open-on-desc = הדף שבו האפליקציה מתחילה. הלשוניות של הספרייה דורשות התחברות, חוץ מהורדות; בלי התחברות האפליקציה נפתחת בדף הבית.
 settings-home = דף הבית
-settings-close-to-tray-desc-linux = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. תפריט הסמל מחזיר אותו, מסתיר או סוגר. לחיצה על השיר בבקרי המדיה של המערכת מחזירה אותו גם כן, ו-Ctrl+Q סוגר.
-settings-close-to-tray-desc = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. לחיצה על הסמל מחזירה אותו, ולחיצה ימנית מאפשרת להסתיר, להציג או לסגור.
+settings-close-to-tray-desc-linux = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. לחיצה על הסמל מציגה או מסתירה את החלון, או משתמשים בתפריט כדי להציג, להסתיר או לסגור. בחלק משולחנות העבודה, כמו GNOME, לחיצה פותחת את התפריט. לחיצה על השיר בבקרי המדיה של המערכת מחזירה את החלון גם כן, ו-Ctrl+Q סוגר.
+settings-close-to-tray-desc = משאיר סמל במגש המערכת. לחיצה על × מסתירה את החלון שם ומשאירה את המוזיקה מתנגנת. לחיצה על הסמל מציגה או מסתירה את החלון, ולחיצה ימנית מאפשרת להסתיר, להציג או לסגור.
 settings-close-to-tray = סגירה למגש המערכת
 settings-autostart = פתיחה בהתחברות
 settings-autostart-desc = מפעיל את האפליקציה כשמתחברים למחשב. האפשרות במגש המערכת מפעילה גם סגירה למגש המערכת.
@@ -432,10 +488,14 @@ settings-autostart-minimized = ממוזער
 settings-autostart-tray = במגש המערכת
 settings-autostart-failed = לא ניתן לשנות מה מופעל עם המחשב: { $error }
 settings-tray-click-plays = לחיצה על סמל המגש להפעלה או השהיה
-settings-tray-click-plays-desc = לחיצה על הסמל מפעילה או משהה, אחרי רגע, במקום להחזיר את החלון. לחיצה כפולה מחזירה אותו, וכך גם לחיצה כשאין מה להשמיע.
+settings-tray-click-plays-desc = לחיצה על הסמל מפעילה או משהה, אחרי רגע, במקום להציג או להסתיר את החלון. לחיצה כפולה מציגה או מסתירה אותו, וכך גם לחיצה כשאין מה להשמיע.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = בשולחן העבודה הזה אין מגש לשים בו את הסמל. ב-GNOME התוסף AppIndicator מוסיף מגש.
 settings-song-notifications-desc = כשמתחיל שיר חדש בזמן שהחלון ממוזער, במגש המערכת או מאחורי חלונות אחרים, מציג את הכותרת, האומן והעטיפה בהתראה.
 settings-song-notifications-unavailable = דורש את האפליקציה המותקנת: Windows מציג התראות רק מאפליקציות בתפריט התחלה.
 settings-song-notifications = התראות שירים
+settings-media-controls = בקרי מדיה
+settings-media-controls-desc = מציג את השיר בבקרי המדיה של המערכת, כמו השכבה ש-Windows מציג למקשי המדיה ועוצמת השמע. כשהאפשרות כבויה, מקשי המדיה במקלדת כבר לא מגיעים לאפליקציה.
 settings-close-to-tray-restart-desc = ב-Wayland החלון יכול להיעלם רק למגש המערכת ולחזור אחרי הפעלה מחדש. עד אז × ממזער אותו.
 settings-title-bar = שורת כותרת
 settings-title-bar-desc = מי מצייר את שורת הכותרת והכפתורים של החלון. אוטומטי משתמש בזו של Aeri כששולחן העבודה לא מצייר אחת (GNOME ב-Wayland).
@@ -446,6 +506,12 @@ settings-draw-with = ציור עם { $api }
 settings-renderer-restart-desc = האפליקציה תצייר עם מנוע הרינדור החדש מההפעלה הבאה.
 settings-disable-rtss = השבתת שכבת RTSS
 settings-disable-rtss-desc = מבקש מ-RivaTuner Statistics Server לא להציג מעל החלון הזה את שכבת ה-FPS והחומרה שלו.
+settings-settings-file = קובץ הגדרות
+settings-settings-file-desc = אפשר לשמור את ההעדפות לקובץ, או לייבא אותן מקובץ, למשל במחשב אחר. ההתחברות והחשבון לא נמצאים בו, וגם לא החלון, התקן השמע ותיקיית ההורדות של המחשב הזה. ייבוא מפעיל מחדש את האפליקציה.
+settings-export-settings = ייצוא…
+settings-import-settings = ייבוא…
+settings-export-settings-title = ייצוא הגדרות
+settings-import-settings-title = ייבוא הגדרות
 settings-rtss-restart-desc = הגדרת שכבת RTSS תיכנס לתוקף מההפעלה הבאה.
 
 ## Downloads
@@ -457,8 +523,14 @@ settings-change = שינוי
 settings-open = פתיחה
 settings-download-liked = הורדת שירים שאהבתי
 settings-download-liked-desc = שירים שנתת להם לייק יורדים מיד. כשהאפשרות פועלת, ובכל הפעלה של האפליקציה, גם שירים שאהבת ועוד לא ירדו יורדים. רק בהתחברות; בערך 4 MB לשיר.
+settings-keep-downloaded-playlists = סנכרון פלייליסטים שהורדו
+settings-keep-downloaded-playlists-desc = הורדת פלייליסט מפעילה גם השארה כהורד, כך ששירים שנוספים אליו אחר כך יורדים גם הם. רק בהתחברות.
+settings-kept-cleanup = מחיקת שירים שיוצאים מפלייליסטים שנשמרו
+settings-kept-cleanup-desc = מוחק את הקובץ של שיר כשהוא יוצא מפלייליסט שנשמר כהורד, או כשמסירים ממנו לייק כשהורדת שירים שאהבתי פועלת. שירים שהורדתם בעצמכם או שפלייליסט שמור אחר כולל נשארים, וכך גם שירים שהורדו לפני שהאפשרות הופעלה.
 settings-folder-per-list = שמירת אלבומים ופלייליסטים בתיקייה משלהם
 settings-folder-per-list-desc = הורדת אלבום או פלייליסט מהדף או מהתפריט שלו שומרת את השירים בתיקייה בשמו. שירים שכבר ירדו נשארים במקומם.
+settings-folder-per-artist = שמירת אלבומים בתיקייה של האומן
+settings-folder-per-artist-desc = כשההגדרה למעלה פועלת, תיקיית האלבום נכנסת לתיקייה בשם האומן שלו. אלבומים בלי אומן אחד בכל שיר, ופלייליסטים, נשארים בתיקיית ההורדות. אלבומים שכבר הורדו נשארים במקומם.
 settings-file-lyrics = מילים בקובץ
 settings-file-lyrics-desc = שירים שהורדו כוללים את המילים שמוצגות להם, לנגנים אחרים. מילים מתוזמנות נשמרות כ-LRC.
 settings-file-lyrics-synced = מתוזמנות
@@ -468,6 +540,8 @@ settings-file-format = פורמט קובץ
 settings-file-format-desc = לשירים שיורדו מעתה. AAC מתנגן כמעט בכל מקום. Opus נשמע מעט טוב יותר באותו גודל, אבל חלק מהנגנים והמכשירים לא מנגנים אותו.
 settings-file-format-aac = AAC (.m4a)
 settings-file-format-opus = Opus (.opus)
+settings-file-format-mp3 = MP3 (מומר)
+settings-file-format-mp3-desc = לשירים שיורדים מעכשיו. MP3 מתנגן בכל נגן והתקן, אבל הוא מומר מההזרמה של YouTube, ולכן נשמע קצת פחות טוב מ-AAC או Opus והקבצים גדולים יותר.
 settings-no-opus = כששיר אינו זמין ב-Opus
 settings-no-opus-desc = כמה שירים מגיעים רק ב-AAC.
 settings-no-opus-aac = שמירה כ-AAC
@@ -536,6 +610,23 @@ settings-clearing = מנקה…
 settings-measuring = מודד…
 settings-cache = מטמון
 settings-clear-cache = ניקוי מטמון
+settings-audio-cache = שמירת שירים שהושמעו בדיסק
+settings-audio-cache-desc = שירים שאתם מפעילים נשמרים במטמון, כך שהפעלה חוזרת לא מורידה אותם שוב. הורדות עדיין קודמות. כשהאפשרות כבויה, השירים שנשמרו נשארים עד שמנקים את המטמון.
+settings-audio-cache-limit = מקום לשירים שהושמעו
+# How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
+settings-audio-cache-used = { $used } מתוך { $limit } בשימוש
+settings-history = שמירת היסטוריית האזנה
+settings-history-desc = רושמת מה מושמע וכמה ממנו נשמע, לסטטיסטיקות ההאזנה. היא נשארת במחשב הזה ולא נשלחת לשום מקום. כשהאפשרות כבויה, לא נרשם שום דבר חדש.
+settings-history-data = היסטוריית האזנה
+settings-clear-history = ניקוי ההיסטוריה
+settings-export-history = ייצוא ההיסטוריה
+settings-history-cleared = היסטוריית ההאזנה נוקתה
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] יוצאה השמעה אחת
+    [two] יוצאו שתי השמעות
+   *[other] יוצאו { $count } השמעות
+    }
 
 ## Keyboard shortcuts
 
@@ -545,9 +636,13 @@ settings-next-previous-song = השיר הבא / הקודם
 settings-ctrl = Ctrl
 settings-volume-up-down = הגברת / הנמכת עוצמת שמע
 settings-shortcut-seek = אחורה / קדימה 5 שניות בשיר
+settings-shortcut-jump = קפיצה ל-0%, 10% … 90% מהשיר
+settings-shortcut-now-playing = פתיחה / סגירה של מתנגן עכשיו
+settings-shortcut-device = מעבר בין שני התקני הפלט המוצמדים
 settings-shortcut-like = לייק לשיר המתנגן, או הסרת הלייק שלו
 settings-shortcut-command-palette = לוח פקודות: דפים, הגדרות, פלייליסטים ופעולות
 settings-shortcut-open-settings = פתיחת ההגדרות
+settings-shortcut-toggle-window = הצגה או הסתרה של החלון
 settings-other-keyboard-shortcuts = קיצורי מקשים נוספים באפליקציה
 settings-search = חיפוש
 settings-shortcut-find-in-list = חיפוש ברשימת שירים
@@ -566,6 +661,8 @@ settings-f5-ctrl-r = F5 / Ctrl + R
 settings-zoom-in-out = הגדלה / הקטנה
 settings-shortcut-zoom-reset = חזרה לזום של 100%
 settings-shortcut-leave = יציאה ממסך מלא, ממתנגן עכשיו או מבחירה
+settings-shortcut-undo = ביטול מה שההודעה האחרונה מציעה לבטל
+settings-shortcut-quit = יציאה, גם כשסגירה למגש המערכת פועלת
 settings-esc = Esc
 
 ## Updates
@@ -624,3 +721,8 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } הורדות ועוד נספרות
 }
 settings-counting-downloads = סופר הורדות…
+settings-sing-desc = הורדת השירה: { $size }
+settings-sing-none = לא הורד
+settings-sing-remove = הסרה
+settings-sing-removed = הורדת השירה הוסרה
+settings-sing-remove-failed = לא ניתן להסיר את כל הורדת השירה: { $error }

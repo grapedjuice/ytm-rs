@@ -85,8 +85,12 @@ settings-skip-silence = تخطّي الصمت في النهاية
 settings-skip-silence-desc = إذا هدأت أغنية لبضع ثوانٍ في نصفها الثاني، ينتقل إلى التالية. يتخطّى النهايات الصامتة الطويلة والمقاطع المخفية بعدها.
 settings-keep-screen-on = إبقاء الشاشة قيد التشغيل أثناء تشغيل الموسيقى
 settings-keep-screen-on-desc = أثناء تشغيل أغنية، يطلب التطبيق من النظام إبقاء الشاشة قيد التشغيل كما يفعل مع مقاطع الفيديو الموسيقية. وعلى أي حال، تطلب الموسيقى من الجهاز عدم الدخول في وضع السكون.
+settings-double-click-play = النقر المزدوج لتشغيل الأغاني
+settings-double-click-play-desc = النقر مرة واحدة على أغنية في قائمة يحدّدها بدل تشغيلها؛ انقر مرتين للتشغيل.
 settings-hide-explicit-songs = إخفاء الأغاني الصريحة
 settings-hide-explicit-songs-desc = استبعاد الأغاني المميّزة بالرمز E من القوائم والبحث وقائمة الانتظار والتشغيل التلقائي. وتُكمل الأغاني قيد التشغيل حاليًا حتى نهايتها.
+settings-playlist-suggestions = أغانٍ مقترحة في قوائم التشغيل
+settings-playlist-suggestions-desc = تحت قوائم تشغيلك، تظهر الأغاني التي يقترحها YouTube Music لها، ولكل منها زر لإضافتها.
 settings-show-podcasts = إظهار البودكاست
 settings-show-podcasts-desc = برامج وحلقات البودكاست: مرشّح البودكاست في الصفحة الرئيسية وفي نتائج البحث، والحلقات أو البرامج التي حفظتها في مكتبتك.
 settings-show-comments = إظهار التعليقات
@@ -128,6 +132,11 @@ settings-high-quality-audio-desc = 256 kbps بدلاً من 128 kbps، للحس�
 settings-output-device = التشغيل على
 settings-output-device-desc = أين تُشغَّل الموسيقى: مكبّرات هذا الجهاز أو سماعاته، أو مكبّر على شبكتك (مع تشغيل البحث عن مكبّرات على شبكتك). الجهاز المختار غير الموجود يترك التشغيل للافتراضي في Windows إلى أن يعود.
 settings-output-device-desc-system = أين تُشغَّل الموسيقى: مكبّرات هذا الجهاز أو سماعاته، أو مكبّر على شبكتك (مع تشغيل البحث عن مكبّرات على شبكتك). الجهاز المختار غير الموجود يترك التشغيل للافتراضي في النظام إلى أن يعود.
+settings-pinned-devices = الأجهزة المثبّتة
+settings-pinned-devices-desc = يثبّت بطاقتَي صوت؛ يبدّل اختصار لوحة المفاتيح التشغيل بينهما. عيّن الاختصار في الإعدادات > اختصارات لوحة المفاتيح.
+settings-pin-a = تثبيت أ
+settings-pin-b = تثبيت ب
+settings-pin-none = لا شيء مثبّت
 settings-this-computer = هذا الجهاز
 settings-on-your-network = على شبكتك
 settings-playing-on = التشغيل على { $name }
@@ -138,7 +147,8 @@ settings-couldnt-play-on = تعذّر التشغيل على { $name }: التش�
 settings-windows-default = الافتراضي في Windows
 settings-system-default = الافتراضي في النظام
 settings-not-connected = { $name } (غير متصل)
-settings-normalization-off-desc = تُشغَّل الأغاني بمستوى الصوت الذي صُنعت به. يوحّد وضع عادي مستواها جميعًا، ويوحّد وضع هادئ مستواها عند مستوى أخفض.
+settings-normalization-off-desc = تُشغَّل الأغاني بمستوى الصوت الذي صُنعت به. يوحّد وضع عادي مستواها جميعاً، ويوحّد وضع عالٍ مستواها عند مستوى أعلى، ويوحّد وضع هادئ مستواها عند مستوى أخفض.
+settings-normalization-loud-desc = تُشغَّل الأغاني بالمستوى نفسه الأعلى، أي 3 dB فوق عادي: تُخفَّض الأغاني العالية أقل، وتُرفع الأغاني الهادئة بما يصل إلى 6 dB.
 settings-normalization-normal-desc = تُشغَّل الأغاني بالمستوى نفسه: تُخفَّض الأغاني العالية كما في YouTube Music، وتُرفع الأغاني الهادئة بما يصل إلى 6 dB.
 settings-normalization-quiet-desc = تُشغَّل الأغاني بمستوى أخفض موحّد: تُخفَّض الأغاني العالية بشكل أكبر، فلا تحتاج الأغاني الهادئة غالبًا إلى رفع الصوت.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -194,6 +204,26 @@ settings-reverb-room = غرفة
 settings-reverb-hall = قاعة
 settings-reverb-big-hall = قاعة كبيرة
 settings-playback-speed-jam-note = تعود إلى الوضع الطبيعي أثناء وجودك في جلسة مشتركة، حتى يسمع الجميع الأغنية نفسها.
+settings-sources = المصادر
+settings-sources-empty = أضف مصدر صوت خاصاً بك، فتُشغَّل الأغاني منه عندما تكون لديه. لا يوفّر Aeri أي مصادر.
+settings-sources-note = تُسأل بهذا الترتيب، قبل YouTube Music. تسري التغييرات بدءاً من الأغنية التالية.
+settings-sources-downloads = التنزيل من المصادر
+settings-sources-downloads-desc = تأتي الأغاني التي تنزّلها من مصادرك عندما تكون لديها. يُحفظ الملف الأصلي ما لم تكن التنزيلات مضبوطة على MP3. قد تكون الملفات بلا فقدان أكبر بعشر مرات أو أكثر، بما في ذلك الأغاني المنزَّلة تلقائياً.
+settings-source-address = عنوان المصدر
+settings-source-add = إضافة
+settings-source-kept-note = يُحفظ العنوان في إدارة بيانات الاعتماد في Windows، أو، إذا تعذّر استخدامها، في ملف لا يقرأه سواك.
+settings-source-kept-note-system = يُحفظ العنوان في حلقة مفاتيح النظام، أو، إذا تعذّر استخدامها، في ملف لا يقرأه سواك.
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+settings-source-added = تمت إضافة { $name } ({ $host }).
+# Under the source address, when it can't be added.
+settings-source-bad-address = هذا ليس عنواناً يمكن أن يكون لمصدر.
+settings-source-insecure = استخدم عنوان https://. يعمل http:// العادي فقط على هذا الجهاز أو على شبكتك المنزلية.
+settings-source-unreachable = تعذّر الاتصال بذلك العنوان. قد يكون متوقفاً، أو محظوراً من شبكتك أو مزوّد الإنترنت.
+settings-source-not-a-source = لم يجب ذلك العنوان كما يجيب المصدر.
+settings-source-no-search = لا يستطيع ذلك المصدر البحث عن الأغاني، لذا لا يمكن استخدامه.
+settings-source-declined = لا يقبل هذا المصدر الطلبات من Aeri.
+settings-source-already-added = ذلك المصدر موجود مسبقاً في قائمتك.
+settings-source-save-failed = تعذّر حفظ مصادرك: { $error }
 
 ## Music videos
 
@@ -210,6 +240,10 @@ settings-animated-covers = الأغلفة المتحركة
 settings-animated-covers-desc = تتحرك أغلفة بعض الألبومات في شاشة قيد التشغيل الآن عندما يتوفر لها مقطع لدى Apple Music. ويتطلب العثور عليها إرسال عنوان كل أغنية واسم الفنان إلى Apple Music.
 settings-hide-videos-in-search = إخفاء مقاطع الفيديو في البحث
 settings-hide-videos-in-search-desc = إظهار الأغاني والألبومات والفنانين وقوائم التشغيل فقط في نتائج البحث.
+settings-home-music-videos = إظهار الفيديوهات الموسيقية في الصفحة الرئيسية
+settings-home-music-videos-desc = تضمين أرفف الفيديوهات الموسيقية والفيديوهات في موجز الصفحة الرئيسية بدل إخفائها.
+settings-widescreen-home-videos = صور مصغّرة عريضة في الصفحة الرئيسية
+settings-widescreen-home-videos-desc = إظهار الفيديوهات الموسيقية في الصفحة الرئيسية بنسبة 16:9 بدل قصّها إلى مربعات.
 settings-skip-non-music-parts = تخطّي الأجزاء غير الموسيقية
 settings-skip-non-music-parts-desc = القفز فوق الحديث والمشاهد التمثيلية وفواصل الرعاة في مقاطع الفيديو الموسيقية، وفق ما حدّده مجتمع SponsorBlock. ولا تحتوي أغاني الألبومات على أيٍّ منها.
 
@@ -217,9 +251,13 @@ settings-skip-non-music-parts-desc = القفز فوق الحديث والمشا
 
 settings-romanization = الكتابة بالحروف اللاتينية
 settings-romanization-desc = اليابانية والكورية والصينية والسيريلية وغيرها من النصوص بالحروف اللاتينية. تكون متزامنة مع الكلمات عندما يوفر المصدر ذلك.
+settings-roman-only = الكلمات بالحروف اللاتينية فقط
+settings-roman-only-desc = إظهار الكتابة بالحروف اللاتينية بدل كل سطر. الإبقاء على الأصل حيث لا تتوفر كتابة لاتينية.
 settings-translation = الترجمة
 settings-translation-desc = تُترجم بواسطة Unison، أو Google عندما يتعذّر ذلك. وتُستخدم الترجمة المرفقة مع الكلمات إن وُجدت.
 settings-translate-into = الترجمة إلى
+settings-skip-translation = عدم ترجمة هذه اللغات
+settings-skip-translation-desc = الإبقاء على الكلمات الأصلية عندما يحدّد المصدر إحدى هذه اللغات. تبقى الكتابة بالحروف اللاتينية تعمل.
 settings-lyrics-look = نمط كلمات الأغنية
 settings-lyrics-look-desc = كلمات من سمة أخرى، مثل Spicy، بينما يبقى باقي التطبيق على سمتك.
 settings-text-size = حجم النص
@@ -229,6 +267,9 @@ settings-smaller = أصغر
 settings-line-weight = سُمك الخط
 settings-line-weight-desc = مدى سماكة الكلمات، بدل سُمك السمة نفسها.
 settings-theme-default = افتراضي السمة
+settings-lyrics-font = خط الكلمات
+settings-lyrics-font-desc = لأسطر الكلمات فقط. تبقى الكتابة بالحروف اللاتينية والترجمة بخط التطبيق.
+settings-lyrics-font-app = خط التطبيق
 settings-weight-light = خفيف
 settings-weight-regular = عادي
 settings-weight-medium = متوسط
@@ -279,6 +320,8 @@ settings-always-show-seek-knob = إظهار مقبض التقديم دائمًا
 settings-always-show-seek-knob-desc = يبقى المقبض على خط التقدّم ظاهرًا، وليس فقط عند الإشارة إليه بالمؤشر، في السمات التي تتضمنه.
 settings-centered-search-bar = شريط بحث في المنتصف
 settings-centered-search-bar-desc = يضع مربع البحث في منتصف الشريط العلوي بدلاً من بجانب أزرار التنقل.
+settings-artist-column = عمود الفنان في قوائم الأغاني
+settings-artist-column-desc = إظهار الفنانين في عمود خاص بهم في قوائم الأغاني العريضة بدل وضعهم تحت العنوان.
 settings-animated-background = خلفية متحركة
 settings-animated-background-desc = ينجرف غلاف الألبوم ببطء خلف كل شيء, في السمات ذات الخلفية المتحركة.
 settings-background-speed = سرعة الخلفية
@@ -293,6 +336,8 @@ settings-animation-speed = سرعة الحركة
 settings-animation-speed-desc = مدى سرعة انتقال الصفحات والقوائم واللوحات وظهورها. تبقى الكلمات متزامنة مع الأغنية. 100% هي سرعة السمة الافتراضية.
 settings-smooth-scrolling = تمرير سلس
 settings-smooth-scrolling-desc = تتحرك درجات عجلة الفأرة بانسيابية. عند إيقافه، تنتقل كل درجة فوراً. تعمل لوحات اللمس بالطريقة نفسها في الحالتين.
+settings-rubber-band-scrolling = تمرير مطاطي
+settings-rubber-band-scrolling-desc = تتجاوز الصفحة أعلاها أو أسفلها ثم ترتد. عند الإيقاف، تتوقف عند طرفيها.
 settings-flat-background = خلفية سادة
 settings-flat-background-desc = لون واحد خلف الصفحات وشاشة التشغيل، بلا غلاف ألبوم وبلا تدرج.
 settings-flat-background-colour = لون الخلفية
@@ -309,7 +354,6 @@ settings-dim-bright-covers-desc = يغمّق الخلفية عندما يكون 
 settings-font = الخط
 settings-font-desc = للتطبيق بأكمله والكلمات. يعمل أي خط مثبّت على هذا الجهاز، مثل خط مخصّص للغتك.
 settings-themes = السمات
-settings-themes-note = منقولة من سمات مجتمع Better Lyrics. تعيد كل سمة تنسيق الخلفية والكلمات والغلاف وشريط المشغّل وبقية التطبيق، وتعمل جميع الإعدادات أعلاه في كلها.
 settings-zoom = التكبير
 settings-zoom-desc = يجعل كل شيء أكبر أو أصغر. يؤدي الاختصار Ctrl + plus و Ctrl + minus إلى النتيجة نفسها، ويعيد الاختصار Ctrl + 0 الحجم إلى 100%.
 settings-window-material-desc = خامة Windows 11 خلف الصفحات بدلًا من خلفية السمة.
@@ -325,9 +369,15 @@ settings-looking-for-fonts = جارٍ البحث عن الخطوط…
 settings-pill-mini-player-desc = تجريبي. شريط صغير دائري الحواف يُظهر عناصر التحكم عند التمرير فوقه بالمؤشر. انقر عليه مرتين للعودة إلى النافذة الكاملة.
 settings-pill-mini-player-desc-needs-opengl = تجريبي. شريط صغير دائري الحواف يُظهر عناصر التحكم عند التمرير فوقه بالمؤشر. يتطلب OpenGL وليس Vulkan.
 settings-mini-player = المشغّل المصغّر
+settings-auto-mini-player = التبديل إلى المشغّل المصغّر عند فقدان التركيز
+settings-auto-mini-player-desc = عند الانتقال إلى تطبيق آخر، تصبح النافذة المشغّل المصغّر. العودة إلى Aeri تعيد النافذة الكاملة؛ النقر على المشغّل المصغّر يبقيه.
 settings-pill-mini-player = المشغّل المصغّر الكبسولي
 settings-mini-autohide = إخفاء عناصر التحكم تلقائياً
+settings-mini-swipe = السحب إلى زاوية
+settings-mini-swipe-desc = سحب بإصبعين على لوحة اللمس فوق المشغّل المصغّر يرسله إلى زاوية الشاشة، بدل تغيير مستوى الصوت.
 settings-mini-autohide-desc = في وضع الكلمات يختفي الشريط العلوي وعناصر تحكم المشغّل، وتبقى الكلمات فقط. تعود عندما تشير إلى المشغّل المصغّر.
+settings-mini-translation = إظهار ترجمات الكلمات
+settings-mini-translation-desc = عندما تكون الترجمة مفعّلة في الكلمات، أظهر الترجمة تحت كل سطر على البطاقة أو مكانه على الكبسولة.
 settings-mini-pill-extended = إبقاء الكبسولة ممتدة في وضع الكلمات
 settings-mini-pill-extended-desc = يبقى المشغّل المصغّر بعرض المرور عليه بينما تظهر الكلمات، فيتسع السطر. الإشارة إليه ما زالت تُظهر عناصر التحكم.
 settings-mini-cover-bg = خلفية بصورة الغلاف
@@ -338,6 +388,8 @@ settings-mini-pill-opacity = شفافية الكبسولة
 settings-mini-pill-opacity-desc = مدى كثافة خلفية الكبسولة، وخلفية البطاقة عند عدم وجود صورة غلاف. يبقى النص والغلاف والأزرار ثابتة الكثافة.
 settings-keep-on-top = الإبقاء في المقدمة
 settings-keep-on-top-desc = يبقى المشغّل المصغّر فوق النوافذ الأخرى.
+settings-mini-all-spaces = الإظهار على كل أسطح المكتب
+settings-mini-all-spaces-desc = أوقف هذا لإبقاء المشغّل المصغّر المثبّت على سطح مكتب واحد.
 settings-pill-mini-player-restart-desc = يتغيّر شكل المشغّل المصغّر بدءًا من التشغيل التالي.
 settings-keep-on-top-wayland = الإبقاء في المقدمة على Wayland
 settings-keep-on-top-wayland-desc = لا يسمح Wayland للتطبيقات بإبقاء نافذتها فوق النوافذ الأخرى، لذلك يفتح التطبيق عبر XWayland. لا يتابع تمرير لوحة اللمس هناك من تلقاء نفسه، وقد يبدو النص أنعم مع التحجيم الكسري.
@@ -347,6 +399,7 @@ settings-keep-on-top-wayland-restart-desc = تتغيّر النافذة بدءً
 
 settings-app-icon-note-linux = يغيّر الأيقونة في قائمة التطبيقات وعلى النافذة وفي شريط النظام
 settings-app-icon-note = يغيّر الأيقونة على النافذة وشريط المهام وشريط النظام وقائمة ابدأ
+settings-app-icon-note-desktop = ثُبّت اختصار سطح المكتب لجميع المستخدمين، لذلك يحتفظ بالأيقونة التي ثُبّت بها
 settings-app-icon = أيقونة التطبيق
 settings-preview = معاينة
 settings-preview-desc = شكلها على شريط المهام وفي شريط النظام.
@@ -414,6 +467,9 @@ settings-song-info-country-desc = البلد الذي تُخصَّص له الر
 settings-sharing = المشاركة
 settings-youtube-links = النسخ كروابط YouTube
 settings-youtube-links-desc = تشير الروابط المنسوخة والمشاركة إلى youtube.com بدلاً من music.youtube.com.
+settings-hidden-home = مخفي في الصفحة الرئيسية
+settings-hidden-home-none = لا يوجد شيء مخفي. لإخفاء قسم في الصفحة الرئيسية، استخدم ⋮ بجانب عنوانه.
+settings-hidden-home-show = إظهار
 
 ## Window
 
@@ -421,8 +477,8 @@ settings-window = النافذة
 settings-open-on = الفتح على
 settings-open-on-desc = الصفحة التي يبدأ بها التطبيق. تتطلب تبويبات المكتبة تسجيل الدخول باستثناء التنزيلات؛ وعند تسجيل الخروج، يُفتح التطبيق على الصفحة الرئيسية.
 settings-home = الصفحة الرئيسية
-settings-close-to-tray-desc-linux = يُبقي أيقونة في شريط النظام. يؤدي النقر على × إلى إخفاء النافذة هناك مع استمرار تشغيل الموسيقى. تتيح قائمة الأيقونة إظهارها أو إخفاءها أو إنهاء التطبيق. كما يؤدي النقر على الأغنية في عناصر تحكم الوسائط بالنظام إلى إظهار النافذة مجددًا، ويُنهي الاختصار Ctrl+Q التطبيق.
-settings-close-to-tray-desc = يُبقي أيقونة في شريط النظام. يؤدي النقر على × إلى إخفاء النافذة هناك مع استمرار تشغيل الموسيقى. انقر على الأيقونة لإظهارها مجددًا، أو انقر بزر الفأرة الأيمن لإخفائها أو إظهارها أو إنهاء التطبيق.
+settings-close-to-tray-desc-linux = يبقي أيقونة في علبة النظام. النقر على × يخفي النافذة هناك ويستمر تشغيل الموسيقى. انقر الأيقونة لإظهار النافذة أو إخفائها، أو استخدم قائمتها للإظهار أو الإخفاء أو الخروج. في بعض أسطح المكتب مثل GNOME، يفتح النقر القائمة. النقر على الأغنية في عناصر تحكم الوسائط في النظام يعيد النافذة أيضاً، وCtrl+Q يخرج.
+settings-close-to-tray-desc = يبقي أيقونة في علبة النظام. النقر على × يخفي النافذة هناك ويستمر تشغيل الموسيقى. انقر الأيقونة لإظهار النافذة أو إخفائها، أو انقر بزر الفأرة الأيمن للإخفاء أو الإظهار أو الخروج.
 settings-close-to-tray = الإغلاق إلى شريط النظام
 settings-autostart = الفتح عند تسجيل الدخول
 settings-autostart-desc = يبدأ التطبيق عند تسجيل الدخول إلى جهازك. الخيار «في شريط النظام» يفعّل أيضاً «الإغلاق إلى شريط النظام».
@@ -432,10 +488,14 @@ settings-autostart-minimized = مصغّر
 settings-autostart-tray = في شريط النظام
 settings-autostart-failed = تعذّر تغيير ما يبدأ مع جهازك: { $error }
 settings-tray-click-plays = النقر على أيقونة شريط النظام للتشغيل أو الإيقاف المؤقت
-settings-tray-click-plays-desc = النقر على الأيقونة يشغّل أو يوقف مؤقتاً بعد لحظة بدلاً من إظهار النافذة. النقر المزدوج يُظهرها، وكذلك النقر عندما لا يوجد شيء قيد التشغيل.
+settings-tray-click-plays-desc = نقرة على الأيقونة تشغّل أو توقف مؤقتاً بعد لحظة، بدلاً من إظهار النافذة أو إخفائها. النقر المزدوج يظهرها أو يخفيها، وكذلك النقر عندما لا يوجد شيء للتشغيل.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = سطح المكتب هذا بلا علبة نظام لوضع الأيقونة. في GNOME تضيف إضافة AppIndicator واحدة.
 settings-song-notifications-desc = عند بدء أغنية جديدة أثناء تصغير النافذة, وجودها في شريط النظام أو خلف نوافذ أخرى، يتم عرض عنوانها والفنان والغلاف في إشعار.
 settings-song-notifications-unavailable = يتطلب التطبيق المثبّت: يعرض Windows الإشعارات فقط من التطبيقات الموجودة في قائمة ابدأ.
 settings-song-notifications = إشعارات الأغاني
+settings-media-controls = عناصر تحكم الوسائط
+settings-media-controls-desc = يُظهر الأغنية في عناصر تحكم الوسائط بالنظام، مثل الطبقة التي يعرضها Windows لمفاتيح الوسائط ومستوى الصوت. عند الإيقاف، لا تصل مفاتيح الوسائط في لوحة المفاتيح إلى التطبيق.
 settings-close-to-tray-restart-desc = على Wayland، لا يمكن إخفاء النافذة في شريط النظام وإظهارها مجددًا إلا بعد إعادة التشغيل. وحتى ذلك الحين، يقوم الزر × بتصغيرها.
 settings-title-bar = شريط العنوان
 settings-title-bar-desc = الجهة التي ترسم شريط عنوان النافذة وأزرارها. يستخدم الخيار التلقائي شريط Aeri عندما لا ترسم بيئة سطح المكتب شريطًا (مثل GNOME على Wayland).
@@ -446,6 +506,12 @@ settings-draw-with = الرسم باستخدام { $api }
 settings-renderer-restart-desc = سيستخدم التطبيق محرّك العرض الجديد بدءًا من التشغيل التالي.
 settings-disable-rtss = تعطيل طبقة RTSS
 settings-disable-rtss-desc = يطلب من RivaTuner Statistics Server عدم عرض طبقة FPS والأجهزة فوق هذه النافذة.
+settings-settings-file = ملف الإعدادات
+settings-settings-file-desc = احفظ تفضيلاتك في ملف، أو استوردها من ملف، مثلاً على جهاز آخر. لا يتضمن تسجيل الدخول والحساب، ولا نافذة هذا الجهاز وجهاز الصوت ومجلد التنزيلات. يؤدي الاستيراد إلى إعادة تشغيل التطبيق.
+settings-export-settings = تصدير…
+settings-import-settings = استيراد…
+settings-export-settings-title = تصدير الإعدادات
+settings-import-settings-title = استيراد الإعدادات
 settings-rtss-restart-desc = يسري إعداد طبقة RTSS عند التشغيل التالي.
 
 ## Downloads
@@ -457,8 +523,14 @@ settings-change = تغيير
 settings-open = فتح
 settings-download-liked = تنزيل الأغاني التي أُعجبتَ بها
 settings-download-liked-desc = تُنزَّل الأغاني التي تعجبك فورًا. وعند تشغيل هذا، وفي كل مرة يبدأ التطبيق، تُنزَّل أيضًا الأغاني التي أُعجبتَ بها ولم تُنزَّل بعد. عند تسجيل الدخول فقط؛ نحو 4 ميغابايت للأغنية.
+settings-keep-downloaded-playlists = إبقاء قوائم التشغيل المنزَّلة متزامنة
+settings-keep-downloaded-playlists-desc = تنزيل قائمة تشغيل يفعّل أيضاً إبقاء التنزيل، فتُنزَّل الأغاني التي تُضاف إليها لاحقاً أيضاً. عند تسجيل الدخول فقط.
+settings-kept-cleanup = حذف الأغاني التي تغادر قوائم التشغيل المحفوظة
+settings-kept-cleanup-desc = يحذف ملف الأغنية عندما تغادر قائمة تشغيل مُبقاة منزَّلة، أو عند إزالة الإعجاب مع تفعيل تنزيل الأغاني التي أُعجبتَ بها. تبقى الأغاني التي نزّلتها بنفسك أو التي تملكها قائمة تشغيل محفوظة أخرى، وكذلك الأغاني المنزَّلة قبل تفعيل هذا.
 settings-folder-per-list = وضع الألبومات وقوائم التشغيل في مجلد خاص بها
 settings-folder-per-list-desc = تنزيل ألبوم أو قائمة تشغيل من صفحتها أو قائمتها يحفظ أغانيها في مجلد يحمل اسمها. تبقى الأغاني المُنزَّلة مسبقاً في مكانها الحالي.
+settings-folder-per-artist = وضع الألبومات في مجلد لفنانها
+settings-folder-per-artist-desc = مع تفعيل الإعداد أعلاه، يدخل مجلد الألبوم داخل مجلد باسم فنانه. تبقى الألبومات التي ليس لها فنان واحد في كل أغنية، وقوائم التشغيل، في مجلد التنزيلات. تبقى الألبومات المنزَّلة مسبقاً في مكانها.
 settings-file-lyrics = الكلمات في الملف
 settings-file-lyrics-desc = تحمل الأغاني المُنزَّلة الكلمات التي تراها لها، لمشغّلات الموسيقى الأخرى. تُحفَظ الكلمات المتزامنة بصيغة LRC.
 settings-file-lyrics-synced = متزامنة
@@ -468,6 +540,8 @@ settings-file-format = صيغة الملف
 settings-file-format-desc = للأغاني التي تنزّلها من الآن فصاعدًا. تعمل AAC في كل مكان تقريبًا. صوت Opus أفضل قليلًا بالحجم نفسه، لكن بعض المشغّلات والأجهزة لا تشغّلها.
 settings-file-format-aac = AAC (.m4a)
 settings-file-format-opus = Opus (.opus)
+settings-file-format-mp3 = MP3 (محوَّل)
+settings-file-format-mp3-desc = للأغاني المنزَّلة من الآن فصاعداً. يعمل MP3 على كل مشغّل وجهاز، لكنه محوَّل من بث YouTube، لذلك يبدو أسوأ قليلاً من AAC أو Opus والملفات أكبر.
 settings-no-opus = عندما لا تتوفر الأغنية بصيغة Opus
 settings-no-opus-desc = بعض الأغاني متوفرة بصيغة AAC فقط.
 settings-no-opus-aac = حفظها بصيغة AAC
@@ -536,6 +610,26 @@ settings-clearing = جارٍ المسح…
 settings-measuring = جارٍ القياس…
 settings-cache = التخزين المؤقت
 settings-clear-cache = مسح التخزين المؤقت
+settings-audio-cache = الإبقاء على الأغاني المشغَّلة على القرص
+settings-audio-cache-desc = تُحفظ الأغاني التي تشغّلها في ذاكرة التخزين المؤقت، فلا يُعاد تنزيلها عند تشغيلها مرة أخرى. تبقى التنزيلات أولاً. عند الإيقاف، تبقى الأغاني المحفوظة حتى تمسح ذاكرة التخزين المؤقت.
+settings-audio-cache-limit = مساحة الأغاني المشغَّلة
+# How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
+settings-audio-cache-used = المستخدم { $used } من { $limit }
+settings-history = الاحتفاظ بسجل الاستماع
+settings-history-desc = يسجّل ما تشغّله ومقدار ما تسمعه، لإحصاءات الاستماع. يبقى على هذا الجهاز ولا يُرسل إلى أي مكان. عند إيقافه لا يُسجَّل شيء جديد.
+settings-history-data = سجل الاستماع
+settings-clear-history = مسح السجل
+settings-export-history = تصدير السجل
+settings-history-cleared = تم مسح سجل الاستماع
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [zero] لم تُصدَّر أي عملية تشغيل
+    [one] صُدِّرت عملية تشغيل واحدة
+    [two] صُدِّرت عمليتا تشغيل
+    [few] صُدِّرت { $count } عمليات تشغيل
+    [many] صُدِّرت { $count } عملية تشغيل
+   *[other] صُدِّرت { $count } عملية تشغيل
+    }
 
 ## Keyboard shortcuts
 
@@ -545,9 +639,13 @@ settings-next-previous-song = الأغنية التالية / السابقة
 settings-ctrl = Ctrl
 settings-volume-up-down = رفع / خفض مستوى الصوت
 settings-shortcut-seek = الرجوع / التقديم 5 ثوانٍ في الأغنية
+settings-shortcut-jump = الانتقال إلى 0%، 10% … 90% من الأغنية
+settings-shortcut-now-playing = فتح / إغلاق شاشة التشغيل الحالية
+settings-shortcut-device = التبديل بين جهازي الإخراج المثبّتين
 settings-shortcut-like = الإعجاب بالأغنية الحالية، أو إزالة الإعجاب بها
 settings-shortcut-command-palette = لوحة الأوامر: الصفحات, الإعدادات, قوائم التشغيل والإجراءات
 settings-shortcut-open-settings = فتح الإعدادات
+settings-shortcut-toggle-window = إظهار النافذة أو إخفاؤها
 settings-other-keyboard-shortcuts = اختصارات لوحة مفاتيح أخرى داخل التطبيق
 settings-search = بحث
 settings-shortcut-find-in-list = البحث في قائمة أغانٍ
@@ -566,6 +664,8 @@ settings-f5-ctrl-r = F5 / Ctrl + R
 settings-zoom-in-out = تكبير / تصغير
 settings-shortcut-zoom-reset = إعادة مستوى التكبير إلى 100%
 settings-shortcut-leave = الخروج من ملء الشاشة, قيد التشغيل الآن أو التحديد
+settings-shortcut-undo = التراجع عما تعرض الرسالة الأخيرة التراجع عنه
+settings-shortcut-quit = الإنهاء، حتى مع تفعيل الإغلاق إلى شريط النظام
 settings-esc = Esc
 
 ## Updates
@@ -630,3 +730,8 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } تنزيل والعدد في ازدياد
 }
 settings-counting-downloads = جارٍ حساب التنزيلات…
+settings-sing-desc = تنزيل الغناء: { $size }
+settings-sing-none = غير منزَّل
+settings-sing-remove = إزالة
+settings-sing-removed = تمت إزالة تنزيل الغناء
+settings-sing-remove-failed = تعذّرت إزالة كل تنزيل الغناء: { $error }

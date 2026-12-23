@@ -10,13 +10,27 @@ status-unliking-progress = Likes verwijderen: { $done } van { $total }…
 status-playlist-created = Afspeellijst gemaakt
 status-new-playlist-tracks = Toegevoegd aan nieuwe afspeellijst: { $count }
 status-playlist-added = Toegevoegd aan afspeellijst
+status-added-playlists =
+    { $count ->
+        [one] Toegevoegd aan afspeellijst
+       *[other] Toegevoegd aan { $count } afspeellijsten
+    }
+status-removed-playlists =
+    { $count ->
+        [one] Uit afspeellijst verwijderd
+       *[other] Uit { $count } afspeellijsten verwijderd
+    }
 status-playlist-updated = Afspeellijst bijgewerkt
+status-playlists-updated = Afspeellijsten bijgewerkt
 status-picture-unreadable = Kan die afbeelding niet lezen. Probeer een JPEG, PNG of WebP.
 status-playlist-sorted = Afspeellijst gesorteerd
 status-playlist-sort-failed = Afspeellijst sorteren mislukt
 status-playlist-move-failed = YouTube Music heeft de verplaatsing niet opgeslagen
 status-library-saved = Opgeslagen in bibliotheek
 status-library-removed = Uit bibliotheek verwijderd
+status-speed-dial-pinned = Vastgemaakt aan Opnieuw luisteren
+status-speed-dial-unpinned = Losgemaakt van Opnieuw luisteren
+status-hidden-from-sidebar = Verborgen in de zijbalk. Toon hem opnieuw via het menu in Bibliotheek › Afspeellijsten.
 status-unsubscribed = Abonnement opgezegd
 status-subscribe-failed = Abonneren is mislukt
 status-unsubscribe-failed = Abonnement opzeggen is mislukt
@@ -35,6 +49,7 @@ status-download-fail-count = { $count } konden niet worden gedownload ({ $detail
 status-play-premium = ‘{ $title }’ vereist YouTube Music Premium
 status-play-sign-in = Log in om ‘{ $title }’ af te spelen
 status-age-restricted = heeft een leeftijdsbeperking
+status-upload-premium = geüploade nummers vereisen voorlopig YouTube Music Premium in deze app
 status-songs = { $count ->
     [one] { $count } nummer
    *[other] { $count } nummers
@@ -52,12 +67,29 @@ status-subscribers = { $count ->
     [one] { $shown } abonnee
    *[other] { $shown } abonnees
 }
+status-monthly-audience = { $count ->
+    [one] { $shown } maandelijkse luisteraar
+   *[other] { $shown } maandelijkse luisteraars
+    }
 status-download-quoted-title = ‘{ $title }’
 discord-view-artist = Naar artiest
 discord-view-album = Naar album
 status-kept-downloaded = Gedownload houden: nummers die aan deze afspeellijst worden toegevoegd, worden ook gedownload
 status-not-kept-downloaded = Wordt niet meer gedownload gehouden. Nummers die al gedownload zijn, blijven
+status-kept-cleaned-up = { $count ->
+    [one] 1 nummer verwijderd dat een bewaarde afspeellijst heeft verlaten
+   *[other] { $count } nummers verwijderd die bewaarde afspeellijsten hebben verlaten
+    }
 status-resumed-at = Verder waar je was gebleven, bij { $time }
+status-settings-exported = Instellingen geëxporteerd
+status-settings-export-failed = Kan de instellingen niet exporteren: { $error }
+status-settings-imported = Instellingen geïmporteerd. Herstarten…
+status-settings-not-a-settings-file = Dat is geen instellingenbestand van deze app, of het is beschadigd. Er is niets gewijzigd.
+status-settings-from-newer-app = Die instellingen komen van een nieuwere versie van de app. Werk die eerst bij. Er is niets gewijzigd.
+status-settings-file-empty = Dat instellingenbestand bevat geen instellingen. Er is niets gewijzigd.
+status-settings-file-unreadable = Kan dat bestand niet lezen. Er is niets gewijzigd.
+status-settings-bad-value = Dat instellingenbestand heeft een waarde die de app niet kan gebruiken voor ‘{ $setting }’. Er is niets gewijzigd.
+
 status-downloads-moved = Je muziek staat nu in de map Aeri
 status-downloads-moved-but = { $count ->
     [one] 1 bestand kon niet worden verplaatst en staat nog in de oude map

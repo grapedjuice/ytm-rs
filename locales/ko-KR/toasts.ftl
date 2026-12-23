@@ -55,3 +55,5 @@ recognize-play = 재생
 recognize-playlist = 재생목록에 추가
 recognize-cancel = 취소
 recognize-dismiss = 닫기
+toast-lyrics-saved = 가사를 저장했습니다
+toast-lyrics-reset-failed = 가사를 되돌리지 못했습니다

@@ -40,6 +40,12 @@ link-open-album = Deschide acest album
 link-open-playlist = Deschide acest playlist
 link-open-artist = Deschide pagina artistului
 link-queue-hint = Shift+Enter adaugă în lista de redare
+link-find-song = Găsește această piesă
+link-find-album = Găsește acest album
+link-transfer-playlist = Transferă acest playlist
+link-finding-song = Se caută piesa…
+link-finding-album = Se caută albumul…
+link-search-instead = Nu există o potrivire exactă, așa că iată o căutare
 
 nav-remove-recent-search = Elimină din căutările recente
 nav-new-releases-for-you = Lansări noi pentru tine

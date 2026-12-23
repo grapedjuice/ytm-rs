@@ -56,6 +56,8 @@ settings-no-channel = { $name } (No channel)
 settings-another-channel = Another channel
 settings-channel-not-during-transfer = Not while a transfer runs
 settings-switching = Switching…
+settings-music-premium = My account has YouTube Music Premium
+settings-music-premium-desc = Turn on if songs are slow to start while signed in with Music Premium. They start through the faster built-in player, and if YouTube refuses one, it plays the usual way.
 
 ## Playback
 
@@ -89,6 +91,10 @@ settings-double-click-play = Double-click to play songs
 settings-double-click-play-desc = A single click on a song in a list selects it instead of playing; double-click to play.
 settings-hide-explicit-songs = Hide explicit songs
 settings-hide-explicit-songs-desc = Leave songs marked E out of lists, search, the queue and autoplay. Ones already playing finish.
+settings-hidden-artists = Hidden artists
+settings-hidden-artists-none = No artists are hidden. To hide one, use Hide artist on their page or in a song's menu.
+settings-hidden-songs = Hidden songs
+settings-hidden-songs-none = No songs are hidden. To hide one, use Hide song in its menu.
 settings-playlist-suggestions = Suggested songs in playlists
 settings-playlist-suggestions-desc = Under your own playlists, songs YouTube Music suggests for them, each with a button to add it.
 settings-show-podcasts = Show podcasts
@@ -191,7 +197,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts.
+settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
@@ -204,6 +210,19 @@ settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+
+## Remembered songs: those with an equalizer, speed and effects of their own.
+
+settings-remembered-songs = Remembered songs
+# In a song's list of settings, after its speed: { $preset } is an equalizer preset, "Custom" or "Off".
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Forget
+settings-remembered-forget-all = Forget all
+settings-remembered-count =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 
 ## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
 
@@ -261,10 +280,13 @@ settings-roman-only-desc = Show the romanization in place of each line. Keep the
 settings-translation = Translation
 settings-translation-desc = Translated by Unison, or Google when it can't. Lyrics that ship their own translation use it.
 settings-translate-into = Translate into
+settings-translate-fallback = Fallback translation language
+settings-translate-fallback-desc = Used when the song's lyrics are already in the main translation language.
+settings-translate-fallback-none = None
 settings-skip-translation = Don't translate these languages
 settings-skip-translation-desc = Keep the original lyrics when the source identifies one of these languages. Romanization still works.
 settings-lyrics-look = Lyrics style
-settings-lyrics-look-desc = Another theme's lyrics, such as Spicy's, while the rest of the app keeps yours.
+settings-lyrics-look-desc = Another installed theme's lyrics, while the rest of the app keeps yours.
 settings-text-size = Text size
 settings-text-size-desc = Make the lyrics larger or smaller. Works on top of the theme's own size.
 settings-larger = Larger
@@ -323,10 +345,14 @@ settings-accent-coloured-controls = Accent-colored controls
 settings-accent-coloured-controls-desc = The play button and volume slider in the accent color, like the progress line.
 settings-always-show-seek-knob = Always show the seek knob
 settings-always-show-seek-knob-desc = The knob on the progress line stays up, not only when you point at it, in themes that have one.
+settings-quality-badge = Quality beside the song name
+settings-quality-badge-desc = Show the audio quality pill next to the song title instead of Now playing's header.
 settings-centered-search-bar = Centered search bar
 settings-centered-search-bar-desc = Put the search box in the middle of the top bar, instead of beside the navigation buttons.
 settings-artist-column = Artist column in song lists
 settings-artist-column-desc = Show artists in their own column on wide song lists instead of under the title.
+settings-hide-covers = Hide cover art
+settings-hide-covers-desc = Leave every cover as its neutral tile and fetch none, so the backdrop and accent colors come from the theme instead of the song.
 settings-animated-background = Animated background
 settings-animated-background-desc = The album art slowly drifts behind everything, in themes whose background moves.
 settings-background-speed = Background speed
@@ -359,7 +385,7 @@ settings-dim-bright-covers-desc = Darkens the background when the album art is b
 settings-font = Font
 settings-font-desc = For the whole app and the lyrics. Any font installed on this PC works, e.g. one made for your language.
 settings-themes = Themes
-settings-themes-note = Ported from the Better Lyrics community themes. Each one restyles the background, lyrics, cover, player bar and the rest of the app, and every setting above works in all of them.
+settings-themes-included-note = Each theme restyles the background, lyrics, cover, player bar and the rest of the app, and every setting above works in all of them. Aeri comes with these two, and you can install more below.
 settings-zoom = Zoom
 settings-zoom-desc = Makes everything bigger or smaller. Ctrl + plus and Ctrl + minus do the same, and Ctrl + 0 goes back to 100%.
 settings-window-material-desc = Windows 11's material behind the pages, in place of the theme's background.
@@ -382,6 +408,8 @@ settings-mini-autohide = Auto-hide controls
 settings-mini-swipe = Swipe to a corner
 settings-mini-swipe-desc = A two-finger touchpad swipe over the mini player sends it to a screen corner, instead of changing the volume.
 settings-mini-autohide-desc = In lyrics mode, the top bar and player controls slide away, leaving only the lyrics. They come back while you point at the mini player.
+settings-mini-next-line = Show the next lyric line
+settings-mini-next-line-desc = Show the next line below the current one in a dimmer color when both lines fit.
 settings-mini-translation = Show lyric translations
 settings-mini-translation-desc = When translation is on in Lyrics, show the translation below each line on the card or in its place on the pill.
 settings-mini-pill-extended = Keep the pill extended in lyrics mode
@@ -713,7 +741,7 @@ settings-version-copied = Version copied
 settings-log-files = Log files
 settings-log-files-desc = This run's aeri.log and the last run's aeri.prev.log, to attach to a bug report.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou and Better Lyrics TTML
-settings-about-themes-credit = Adapted from the Better Lyrics theme store; each card credits its creators
+settings-about-themes-credit = Made by the community, many adapted from the Better Lyrics theme store; each card credits its creators
 settings-background = Background
 settings-about-background-credit = A port of Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Fonts and icons

@@ -42,8 +42,9 @@ pub enum AudioCmd {
     /// A better stream of the playing song has come (a source's file, after the song
     /// started from elsewhere): go over to it, where the song is, if that gains something.
     Improve(Better),
-    /// Internal: what was being made ready for that is, or it isn't to be.
-    Improved { generation: u64, song: improve::Prepared },
+    /// Internal: what was being made ready for that is, or it isn't to be. `job`: by which
+    /// thread (`improve::Improving::prepared`).
+    Improved { job: Arc<AtomicBool>, song: improve::Prepared },
     Pause,
     Resume,
     Stop,
@@ -133,6 +134,8 @@ pub struct AudioStatus {
     pub previewing: AtomicBool,
     /// Generation the engine last started, set once its length is in.
     started_gen: AtomicU64,
+    /// How long that one takes to fade in over the song before it (ms), 0 for none.
+    fade_in_ms: AtomicU32,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
     stream_ms: AtomicU64,
     /// Song time played on, in µs, over every song: grows only as a song plays through,
@@ -200,8 +203,9 @@ pub struct AudioStatus {
     stereo: Arc<stereo::StereoParams>,
     /// The reverb, between the equalizer and those.
     reverb: Arc<reverb::ReverbParams>,
-    /// Playback speed, applied to each song as it plays.
-    speed: Arc<tempo::Speed>,
+    /// The speed and pitch of the song the app is on. Another song comes with its own
+    /// (`AudioHandle::use_speed`); one still fading out keeps the one it had.
+    speed: std::sync::Mutex<Arc<tempo::Speed>>,
 }
 
 impl AudioStatus {
@@ -215,11 +219,11 @@ impl AudioStatus {
     }
 
     pub fn speed(&self) -> f32 {
-        self.speed.get()
+        self.speed.lock().unwrap().get()
     }
 
     pub fn speed_arc(&self) -> Arc<tempo::Speed> {
-        self.speed.clone()
+        self.speed.lock().unwrap().clone()
     }
 
     pub fn position(&self) -> Duration {
@@ -246,6 +250,12 @@ impl AudioStatus {
     /// going until the engine gets to the new one.
     pub fn started(&self, generation: u64) -> bool {
         self.started_gen.load(Ordering::Acquire) == generation && self.playing.load(Ordering::Relaxed)
+    }
+
+    /// How long the song asked for as `generation` fades in over the one before it, in ms:
+    /// 0 when it doesn't, or hasn't started.
+    pub fn fades_in(&self, generation: u64) -> u32 {
+        if self.started(generation) { self.fade_in_ms.load(Ordering::Relaxed) } else { 0 }
     }
 
     /// The length the song asked for as `generation` has by its stream, once started.
@@ -806,9 +816,10 @@ impl AudioHandle {
     }
 
     /// Takes effect at once, gliding there. `no_clip` turns everything down by the
-    /// curve's highest boost, leaving room for it in loud songs.
-    pub fn set_eq(&self, on: bool, gains: &eq::Gains, no_clip: bool) {
-        self.status.eq.set(on, gains, no_clip);
+    /// curve's highest boost, leaving room for it in loud songs. `over` is how long to take
+    /// (ms), for a song fading in with another equalizer; 0 is as quick as goes unheard.
+    pub fn set_eq(&self, on: bool, gains: &eq::Gains, no_clip: bool, over: u32) {
+        self.status.eq.set_over(on, gains, no_clip, over);
     }
 
     /// Takes effect at once, gliding there.
@@ -817,24 +828,14 @@ impl AudioHandle {
     }
 
     /// The reverb's amount, 0 (off) to 100, and its room. Takes effect at once, gliding
-    /// there.
-    pub fn set_reverb(&self, amount: u8, room: reverb::RoomSize) {
-        self.status.reverb.set(amount, room);
+    /// there over `over` ms (see `set_eq`).
+    pub fn set_reverb(&self, amount: u8, room: reverb::RoomSize, over: u32, anew: bool) {
+        self.status.reverb.set_over(amount, room, over, anew);
     }
 
-    /// Takes effect at once.
-    pub fn set_speed(&self, speed: f32) {
-        self.status.speed.set(speed);
-    }
-
-    /// Whether the speed leaves the pitch alone, or takes it along like a record.
-    pub fn set_keep_pitch(&self, on: bool) {
-        self.status.speed.set_keep_pitch(on);
-    }
-
-    /// Transpose, in semitones, without changing the tempo. Takes effect at once.
-    pub fn set_pitch(&self, semitones: i32) {
-        self.status.speed.set_pitch(semitones);
+    /// The app went on to another song, with `speed` for its own.
+    pub fn use_speed(&self, speed: Arc<tempo::Speed>) {
+        *self.status.speed.lock().unwrap() = speed;
     }
 }
 
@@ -854,6 +855,15 @@ struct SeekJob {
 
 /// A long AAC song's seekable decoder, built in the background from when it starts.
 type Prepared = Arc<std::sync::Mutex<Option<Receiver<anyhow::Result<TrackDecoder>>>>>;
+
+/// Whether a seek in the playing decoder won't wait on the download, which would hold up the
+/// device's callback (silence until it's there). Opus, HLS, a podcast feed's file and one of
+/// the user's sources' read at the new spot, so all of it has to be in memory. YouTube's AAC
+/// file was read to its end to build its seekable decoder; a long one, no longer all in
+/// memory, may still wait, as building another would mean reading it all again.
+fn seeks_without_waiting(s: &Shared) -> bool {
+    !(s.opus || s.segments.is_some() || s.feed || s.own) || s.is_complete()
+}
 
 /// Build a decoder for `j` (it may wait for the download) and hand it to the audio thread.
 /// `pending`: the seek asked for since, if any.
@@ -887,6 +897,8 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
             Some(failure) => {
                 let _ = events.send(AudioEvent::Interrupted { generation, at: pos, failure });
             }
+            // Stopped, or skipped, while it waited: nothing to seek in any more.
+            None if shared.cancelled() => {}
             None => {
                 let _ = events.send(AudioEvent::Error(crate::tr!("audio-seek-failed", error = e)));
             }
@@ -999,6 +1011,7 @@ struct Queued {
     fallback_duration_ms: u64,
     fade_out: Arc<AtomicU32>,
     song_ms: Arc<AtomicU64>,
+    speed: Arc<tempo::Speed>,
     norm: Arc<AtomicU32>,
     cancelled: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
@@ -2115,10 +2128,11 @@ fn run(
     let mut shared: Option<Arc<Shared>> = None;
     // Where the playing song is up to, on its own clock (see `Tempo`).
     let mut song_ms = Arc::new(AtomicU64::new(0));
+    // Its speed. The app may be on the next song already, with another (`AudioStatus::speed`).
+    let mut speed = status.speed_arc();
     // Earliest position in this track or after its latest seek.
     let mut position_start = Duration::ZERO;
     let song_pos = |ms: &AtomicU64| Duration::from_millis(ms.load(Ordering::Relaxed));
-    let tempo = |decoder, from, ms: &Arc<AtomicU64>| tempo::Tempo::new(decoder, status.speed.clone(), from, ms.clone());
     // Drops any staged or queued gapless track and resets staging state. With `discard`
     // true (the player itself is being cleared, replaced, or ran out), drops a queued entry
     // even if it just started; with `discard` false (ClearNext, Pause, Seek, DeviceLost),
@@ -2202,6 +2216,9 @@ fn run(
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
         match rx.recv_timeout(timeout) {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
+                // Taken before looking whether the song's still wanted: the app moves on to
+                // another first, and to that one's speed after.
+                let its_speed = status.speed_arc();
                 if generation != status.wanted_gen.load(Ordering::Relaxed) {
                     log::debug!("audio: dropping stale generation {generation}");
                     continue;
@@ -2269,12 +2286,13 @@ fn run(
                 fade_out = Arc::new(AtomicU32::new(0));
                 norm = Arc::new(AtomicU32::new(gain.to_bits()));
                 song_ms = Arc::new(AtomicU64::new(0));
+                speed = its_speed;
                 position_start = at + lead;
                 // The decoder's own rate, before the device's resampling.
                 let rate = rodio::Source::sample_rate(&decoder).get();
                 // Sing: started on the song's vocals from where it opened, the skipped lead included.
                 let decoder = crate::sing::Sing::new(decoder, Some(s.clone()), at, lead);
-                player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                player.append(Meter::new(tempo::Tempo::new(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
                     cast.track_ready();
@@ -2301,6 +2319,7 @@ fn run(
                 status.stream_ms.store(s.length_ms(), Ordering::Relaxed);
                 status.publish_info(generation, &s, rate);
                 status.mark_listen(generation);
+                status.fade_in_ms.store(fade_in, Ordering::Relaxed);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::Started { generation });
@@ -2327,9 +2346,10 @@ fn run(
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
                 let rate = rodio::Source::sample_rate(&*next_tempo).get();
+                let next_speed = next_tempo.speed().clone();
                 player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
-                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started, rate });
+                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, speed: next_speed, norm: next_norm, cancelled, started, rate });
             }
             Ok(AudioCmd::ClearNext) => {
                 if clear_queued(&mut queued, &mut prepare_sent, false) {
@@ -2362,6 +2382,7 @@ fn run(
                 seek_done = seek_seq;
                 fade_out = q.fade_out;
                 song_ms = q.song_ms;
+                speed = q.speed;
                 position_start = Duration::ZERO;
                 norm = q.norm;
                 seekable = false;
@@ -2403,7 +2424,7 @@ fn run(
                 }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
-                let song = tempo(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), at, &song_ms);
+                let song = tempo::Tempo::new(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), speed.clone(), at, song_ms.clone());
                 if casting {
                     output.flush();
                 }
@@ -2414,13 +2435,21 @@ fn run(
                 wake();
             }
             Ok(AudioCmd::Improve(better)) => {
-                let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, length, settled: false, steady: false, status: &status };
-                improving = improve::Improving::new(better, &playing);
+                // What goes on from a refused stream doesn't push out a source's file being
+                // made ready, which was to take over anyway.
+                if !better.shared.own && improving.as_ref().is_some_and(|i| i.generation() == better.generation && i.own()) {
+                    (better.declined)(better.shared);
+                    continue;
+                }
+                let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, speed: &speed, length, settled: false, steady: false, status: &status };
+                // One that isn't used leaves what's being made ready be.
+                if let Some(new) = improve::Improving::new(better, &playing) {
+                    improving = Some(new);
+                }
             }
-            Ok(AudioCmd::Improved { generation, song }) => {
-                if generation == current
-                    && let Some(i) = &mut improving
-                    && let Err(why) = i.prepared(song)
+            Ok(AudioCmd::Improved { job, song }) => {
+                if let Some(i) = &mut improving
+                    && let Err(why) = i.prepared(&job, song)
                 {
                     log::info!("audio: a source's file for generation {current} isn't gone over to: {why}");
                     improving = None;
@@ -2570,7 +2599,7 @@ fn run(
                 // Left: of its music, in real time, at the speed it's playing.
                 let (pos, known) = (song_pos(&song_ms), tail_known(&tail));
                 let end = music_end(length, known);
-                let left = end.map(|e| e.saturating_sub(pos).div_f32(status.speed()));
+                let left = end.map(|e| e.saturating_sub(pos).div_f32(speed.get()));
                 let outro = known.zip(end).is_some_and(|(t, e)| t.outro(e.saturating_sub(pos)));
                 log::debug!("audio: handing off from generation {current}, {left:?} left (ends {known:?}, in its outro: {outro})");
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
@@ -2665,11 +2694,8 @@ fn run(
                     idle_since = Some(Instant::now());
                 }
                 // A seekable decoder already indexed the (fully downloaded) file. Without a
-                // device to take the seek, a new decoder (below) instead. Likewise for a
-                // podcast feed's file, or one of the user's sources', not all in memory: its
-                // seek reads at the new spot, which would wait on the download inside the
-                // device's callback.
-                let in_place = seekable && shared.as_ref().is_none_or(|s| !(s.feed || s.own) || s.is_complete());
+                // device to take the seek, a new decoder (below) instead.
+                let in_place = seekable && shared.as_ref().is_none_or(|s| seeks_without_waiting(s));
                 if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
                     seek_done = seek_seq;
@@ -2949,7 +2975,7 @@ fn run(
         if let Some(i) = &mut improving {
             fading.retain(|f| !f.player.empty());
             let steady = !player.is_paused() && !player.empty() && !status.hushed.load(Ordering::Relaxed) && output.pulled() && fading.is_empty() && queued.is_none() && !ending_sent && !prepare_sent && status.wanted_gen.load(Ordering::Relaxed) == current;
-            let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, length, settled: seek_done == seek_seq, steady, status: &status };
+            let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, speed: &speed, length, settled: seek_done == seek_seq, steady, status: &status };
             match i.step(&playing, &tx) {
                 // (Paused, nothing changes but by a command.)
                 improve::Step::Wait(t) => improve_in = (!player.is_paused()).then_some(t),
@@ -2961,7 +2987,7 @@ fn run(
                     let rate = rodio::Source::sample_rate(&*song).get();
                     // The same play goes on: its generation, history and gain stay as they are,
                     // and nothing is told that a song started.
-                    let new = improving.take().unwrap().took_over(shared.as_deref());
+                    let new = improving.take().unwrap().took_over(shared.as_ref());
                     let old = shared.replace(new.clone());
                     log::info!("audio: generation {current} goes on from a source's file at {:?}", song_pos(&ms));
                     song_ms = ms;
@@ -2995,7 +3021,7 @@ fn run(
             // it's known). (The fade's in real time: more of the song when faster.) Not a
             // podcast feed's file: the ads its host puts in make it run longer than YouTube
             // Music's length, so it plays to its real end.
-            let crossfade = Duration::from_millis(status.crossfade_ms.load(Ordering::Relaxed) as u64).mul_f32(status.speed());
+            let crossfade = Duration::from_millis(status.crossfade_ms.load(Ordering::Relaxed) as u64).mul_f32(speed.get());
             let fades = !crossfade.is_zero() && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed);
             // Where its music ends is looked for a while before, once it's all here: a
             // second decoder then never waits on (or steers) the download. (Long mixes,
@@ -3031,7 +3057,7 @@ fn run(
                 wake();
             }
             // Stage the next song's decoder ahead of the end so it chains sample-accurately.
-            let stage_before = GAPLESS_STAGE_BEFORE.mul_f32(status.speed());
+            let stage_before = GAPLESS_STAGE_BEFORE.mul_f32(speed.get());
             if !prepare_sent
                 && queued.is_none()
                 && crossfade.is_zero()
@@ -3491,6 +3517,22 @@ mod tests {
         status.publish_info(5, &episode, 44_100);
         let shown = status.stream_info(5).unwrap();
         assert_eq!((shown.codec, shown.sample_rate, shown.origin), (Codec::Flac, Some(44_100), Origin::Podcast));
+    }
+
+    #[test]
+    fn a_seek_waits_on_the_download_outside_the_devices_callback() {
+        let block = || bytes::Bytes::from_static(b"x");
+        let hls = Shared::segmented(vec![0.0, 7.0], 14_000, None, false);
+        hls.put_for_test(0, block());
+        assert!(!seeks_without_waiting(&hls));
+        hls.put_for_test(1, block());
+        assert!(seeks_without_waiting(&hls));
+        let opus = Shared::new(1, 0, None, true, false);
+        assert!(!seeks_without_waiting(&opus));
+        opus.put_for_test(0, block());
+        assert!(seeks_without_waiting(&opus));
+        // YouTube's AAC file: its decoder has read all of it already.
+        assert!(seeks_without_waiting(&Shared::new(1, 0, None, false, false)));
     }
 
     #[test]

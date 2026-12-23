@@ -4691,10 +4691,6 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             // A Wayland window can't be placed by the app (an X11 one through XWayland can).
             if !crate::wayland_window() {
                 divider(ui);
-                setting_row(ui, tr!("settings-mini-pill-centered"), Some(tr!("settings-mini-pill-centered-desc")), |ui| {
-                    toggle(ui, &mut app.mini.pill_centered, tr!("settings-mini-pill-centered"));
-                });
-                divider(ui);
                 setting_row(ui, tr!("settings-mini-pill-snap"), Some(tr!("settings-mini-pill-snap-desc")), |ui| {
                     toggle(ui, &mut app.mini.pill_snap, tr!("settings-mini-pill-snap"));
                 });

@@ -1425,7 +1425,9 @@ impl App {
         crate::listenbrainz::init(backend.data_dir());
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
         backend.set_hide_explicit(hide_explicit, restricted_mode);
-        let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref());
+        // Until one is saved, the computer's own country.
+        let country = get("content_country").or_else(|| crate::locale::system_country().map(str::to_owned));
+        let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), country.as_deref());
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");

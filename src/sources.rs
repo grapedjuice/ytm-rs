@@ -3126,10 +3126,11 @@ mod tests {
         assert_eq!(*again.lock().unwrap(), [mark(&list[0].url); 2], "through with it at once");
         assert_eq!(state.inner().strikes[&list[0].url].0, 1);
         assert!(state.cooling(&list[0]) && !state.resting(&list[0].url));
-        // The next go at it doesn't wait for it again.
-        let (asked, t0) = (hangs.targets().len(), tokio::time::Instant::now());
+        // The next go at it doesn't wait for it again. The time says so: the mock counts on a
+        // thread of its own, and may not have counted the first ask yet.
+        let t0 = tokio::time::Instant::now();
         assert!(find_in(&state, &list, &want, Purpose::Download, &|_| false, Some("v1"), Some(&go)).await.is_none());
-        assert_eq!((hangs.targets().len(), t0.elapsed()), (asked, Duration::ZERO));
+        assert_eq!(t0.elapsed(), Duration::ZERO);
     }
 
     /// One slow answer is one song's matter: it takes two songs running to leave a source

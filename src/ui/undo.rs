@@ -1,8 +1,8 @@
 //! Undo for what has no button to take it back: songs out of the queue, the queue
-//! cleared, songs out of your playlist, a like taken away, a playlist deleted. The toast
-//! saying so has the Undo (Ctrl+Z too, while it shows). YouTube Music is only told once
-//! the toast goes, the next one comes or the app closes: until then it's all here, and
-//! Undo just puts it back as it was.
+//! cleared, songs out of your playlist, a like taken away, a playlist deleted, a song's own
+//! sound forgotten. The toast saying so has the Undo (Ctrl+Z too, while it shows). YouTube
+//! Music is only told once the toast goes, the next one comes or the app closes: until
+//! then it's all here, and Undo just puts it back as it was.
 
 use std::collections::HashMap;
 
@@ -33,13 +33,15 @@ pub enum Undo {
         /// should that one go through, Undo must save it again on YouTube Music too.
         after_removal: bool,
     },
+    /// Songs whose own sound was forgotten, with their places in the list.
+    SongSound(Vec<(usize, super::song_sound::Saved)>),
 }
 
 impl Undo {
     /// What tells YouTube Music, now that it stands.
     fn into_req(self) -> Option<Req> {
         match self {
-            Undo::Queue(_) => None,
+            Undo::Queue(_) | Undo::SongSound(_) => None,
             Undo::Unlike { send, .. } => Some(*send),
             Undo::Removal { id, rows } => Some(Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id }),
             Undo::Delete { id, .. } => Some(Req::DeletePlaylist(id)),
@@ -661,6 +663,10 @@ impl App {
                     self.backend.request(Req::SaveToLibrary { target: save, save: true });
                 }
                 self.put_back_library(&target, LibraryTaken { album_id, card, rows });
+            }
+            Undo::SongSound(songs) => {
+                self.toast = None;
+                self.songs_put_back(songs);
             }
         }
     }

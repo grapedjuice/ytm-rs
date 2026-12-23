@@ -128,6 +128,7 @@ pub(super) struct Playing<'a> {
     pub generation: u64,
     pub shared: Option<&'a Arc<Shared>>,
     pub song_ms: &'a Arc<AtomicU64>,
+    pub speed: &'a Arc<tempo::Speed>,
     pub length: Option<Duration>,
     /// No seek is still on its way.
     pub settled: bool,
@@ -153,8 +154,8 @@ pub(super) enum Step {
 }
 
 /// How much of the song has to come after the switch, at the speed it plays.
-fn least_left(status: &AudioStatus) -> Duration {
-    (MIN_LEFT + Duration::from_millis(status.crossfade_ms.load(Ordering::Relaxed) as u64)).mul_f32(status.speed().max(1.0))
+fn least_left(status: &AudioStatus, speed: &tempo::Speed) -> Duration {
+    (MIN_LEFT + Duration::from_millis(status.crossfade_ms.load(Ordering::Relaxed) as u64)).mul_f32(speed.get().max(1.0))
 }
 
 impl Improving {
@@ -208,7 +209,7 @@ impl Improving {
             return Step::Drop("its download stopped");
         }
         let (pos, Some(length)) = (playing.pos(), playing.length) else { return Step::Drop("nothing says how long the song is") };
-        if pos + least_left(playing.status) > length {
+        if pos + least_left(playing.status, playing.speed) > length {
             return Step::Drop("the song is nearly over");
         }
         if self.job.is_some() {
@@ -226,7 +227,7 @@ impl Improving {
             }
             let stop = Arc::new(AtomicBool::new(false));
             let Some(old) = playing.shared.cloned() else { return Step::Drop("nothing to line it up by") };
-            let job = Job { generation: playing.generation, shared: self.better.shared.clone(), old, offset: self.offset.clone(), song: self.song.take(), clock: playing.song_ms.clone(), length, status: playing.status.clone(), stop: stop.clone() };
+            let job = Job { generation: playing.generation, shared: self.better.shared.clone(), old, offset: self.offset.clone(), song: self.song.take(), clock: playing.song_ms.clone(), speed: playing.speed.clone(), length, status: playing.status.clone(), stop: stop.clone() };
             let tx = tx.clone();
             std::thread::spawn(move || {
                 let generation = job.generation;
@@ -240,7 +241,7 @@ impl Improving {
             return Step::Wait(SOON);
         }
         if pos < at {
-            return Step::Wait((at - pos).div_f32(playing.status.speed()).clamp(Duration::from_millis(1), SOON));
+            return Step::Wait((at - pos).div_f32(playing.speed.get()).clamp(Duration::from_millis(1), SOON));
         }
         // A few ms past the spot, mostly: read on to where the song is. Further (the computer
         // slept, or it was paused right then), and that would keep this thread.
@@ -259,7 +260,7 @@ impl Improving {
         }
         // Both clocks count whole ms: what plays is anywhere in the ms its says, this at its
         // start. Half a ms on, they're half a ms apart at most.
-        let half = (rodio::Source::sample_rate(&*song).get() as f32 * playing.status.speed() / 2000.0).round() as usize;
+        let half = (rodio::Source::sample_rate(&*song).get() as f32 * playing.speed.get() / 2000.0).round() as usize;
         if song.by_ref().take(channels * half).count() < channels * half {
             return Step::Drop("it ended early");
         }
@@ -289,6 +290,7 @@ struct Job {
     song: Option<(Song, Arc<AtomicU64>)>,
     /// Where the song is meanwhile.
     clock: Arc<AtomicU64>,
+    speed: Arc<tempo::Speed>,
     length: Duration,
     status: Arc<AudioStatus>,
     stop: Arc<AtomicBool>,
@@ -302,15 +304,15 @@ struct Job {
 /// memory alone, so neither file's download is ever waited on in there, and a seek still
 /// stops it at once.
 fn prepare(job: Job) -> Prepared {
-    let Job { generation, shared, old, offset, mut song, clock, length, status, stop } = job;
+    let Job { generation, shared, old, offset, mut song, clock, speed, length, status, stop } = job;
     let pos = || Duration::from_millis(clock.load(Ordering::Relaxed));
     let (mut lead, mut aligning) = (LEAD, 0);
     loop {
         if stop.load(Ordering::Acquire) {
             return Prepared::Stopped(song);
         }
-        let at = pos() + lead.mul_f32(status.speed());
-        if at + least_left(&status) > length {
+        let at = pos() + lead.mul_f32(speed.get());
+        if at + least_left(&status, &speed) > length {
             return Prepared::Failed("the song is nearly over");
         }
         let known = offset.load(Ordering::Acquire);
@@ -330,7 +332,7 @@ fn prepare(job: Job) -> Prepared {
                 rodio::Source::try_seek(&mut d, there).map_err(|e| e.to_string())?;
                 let ms = Arc::new(AtomicU64::new(0));
                 let sing = crate::sing::Sing::new(d, Some(shared.clone()), there, Duration::ZERO);
-                Ok((Box::new(tempo::Tempo::new(sing, status.speed_arc(), there, ms.clone())), ms))
+                Ok((Box::new(tempo::Tempo::new(sing, speed.clone(), there, ms.clone())), ms))
             }),
         };
         let (s, song_ms) = match placed {
@@ -342,7 +344,7 @@ fn prepare(job: Job) -> Prepared {
         };
         let left = Duration::from_millis(shared.length_ms()).saturating_sub(there);
         // Time for the audio thread to hear of it, and take its turn.
-        let margin = Duration::from_millis(200).mul_f32(status.speed());
+        let margin = Duration::from_millis(200).mul_f32(speed.get());
         let ready = loop {
             if stop.load(Ordering::Acquire) {
                 return Prepared::Stopped(Some((s, song_ms)));
@@ -461,6 +463,7 @@ mod tests {
     struct Now {
         shared: Arc<Shared>,
         song_ms: Arc<AtomicU64>,
+        speed: Arc<tempo::Speed>,
         status: Arc<AudioStatus>,
         settled: bool,
         steady: bool,
@@ -470,11 +473,11 @@ mod tests {
         fn new() -> Self {
             let shared = Shared::from_bytes(wav(SECS, RATE, 0.0), SECS as u64 * 1000, Some(-4.0));
             shared.set_info(StreamInfo::new(Codec::Opus, None, Some(130), Origin::Stream));
-            Self { shared, song_ms: Arc::default(), status: Arc::default(), settled: true, steady: true }
+            Self { shared, song_ms: Arc::default(), speed: Arc::default(), status: Arc::default(), settled: true, steady: true }
         }
 
         fn playing(&self) -> Playing<'_> {
-            Playing { generation: 1, shared: Some(&self.shared), song_ms: &self.song_ms, length: Some(Duration::from_secs(SECS as u64)), settled: self.settled, steady: self.steady, status: &self.status }
+            Playing { generation: 1, shared: Some(&self.shared), song_ms: &self.song_ms, speed: &self.speed, length: Some(Duration::from_secs(SECS as u64)), settled: self.settled, steady: self.steady, status: &self.status }
         }
 
         fn at(&self, secs: u64) {
@@ -568,7 +571,7 @@ mod tests {
         let (mut fade_out, mut fading) = (Arc::new(AtomicU32::new(0)), Vec::new());
         let mut player = Player::connect_new(&mixer);
         let old = stream::decoder(now.shared.clone(), true).unwrap();
-        player.append(Meter::new(tempo::Tempo::new(old, now.status.speed_arc(), Duration::ZERO, now.song_ms.clone()), now.status.clone(), 0, fade_out.clone()).with_norm(gain.clone()));
+        player.append(Meter::new(tempo::Tempo::new(old, now.speed.clone(), Duration::ZERO, now.song_ms.clone()), now.status.clone(), 0, fade_out.clone()).with_norm(gain.clone()));
         player.play();
 
         let (tx, rx) = unbounded();

@@ -229,6 +229,7 @@ settings-source-no-search = この取得元は曲の検索に対応していな�
 settings-source-declined = この取得元は Aeri からのリクエストを受け付けていません。
 settings-source-already-added = この取得元はすでに追加されています。
 settings-source-save-failed = 音源の取得元を保存できませんでした：{ $error }
+settings-source-answered = この取得元は応答しました。
 
 ## Music videos
 
@@ -726,13 +727,3 @@ settings-sing-none = 未ダウンロード
 settings-sing-remove = 削除
 settings-sing-removed = Sing のダウンロードデータを削除しました
 settings-sing-remove-failed = Sing のダウンロードデータの一部を削除できませんでした：{ $error }
-settings-normalization-loud-desc = 音量のばらつきを抑えつつ、全体を大きめにします
-settings-source-answered = ソースが応答しました
-settings-tray-no-host = トレイホストが見つかりません
-settings-history = 再生履歴
-settings-history-desc = ローカルに保存する再生履歴を管理します
-settings-history-data = 履歴データ
-settings-clear-history = 履歴を消去
-settings-export-history = 履歴をエクスポート
-settings-history-cleared = 履歴を消去しました
-settings-history-exported = 履歴をエクスポートしました

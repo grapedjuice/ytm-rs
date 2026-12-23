@@ -45,6 +45,3 @@ backend-channel-not-saved = チャンネルの選択を保存できませんで�
 status-another-channel = 別のチャンネル
 audio-no-device = 音声出力デバイスがありません
 audio-seek-failed = 再生位置を変更できませんでした：{ $error }
-
-backend-tool-downloading = { $name } をダウンロード中…
-backend-tool-failed = { $name } の取得に失敗しました

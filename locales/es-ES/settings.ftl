@@ -355,7 +355,6 @@ settings-dim-bright-covers-desc = Oscurece el fondo cuando la portada es clara, 
 settings-font = Fuente
 settings-font-desc = Para toda la app y las letras. Cualquier fuente instalada en este PC vale, p. ej. una hecha para tu idioma.
 settings-themes = Temas
-settings-themes-note = Portados de los temas de la comunidad Better Lyrics. Cada uno reestiliza el fondo, las letras, la portada, la barra del reproductor y el resto de la app, y cada ajuste de arriba funciona en todos.
 settings-zoom = Zoom
 settings-zoom-desc = Hace todo más grande o más pequeño. Ctrl + más y Ctrl + menos hacen lo mismo, y Ctrl + 0 vuelve al 100 %.
 settings-window-material-desc = El material de Windows 11 detrás de las páginas, en lugar del fondo del tema.

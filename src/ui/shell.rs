@@ -3555,7 +3555,7 @@ mod tests {
     /// open sidebar has it at its top already (#414).
     #[test]
     fn the_apps_name_shows_once() {
-        let bar = crate::preset::all().iter().map(|p| &p.app.top_bar).find(|tb| tb.logo_in_bar).expect("a theme with the name in the bar");
+        let bar: &crate::preset::TopBarLook = &serde_json::from_str(r#"{"logo_text": "YouTube Music", "logo_in_bar": true}"#).unwrap();
         assert!(logo_in_bar(bar, true, 1200.0));
         assert!(!logo_in_bar(bar, false, 1200.0));
         assert!(!logo_in_bar(bar, true, 500.0));
@@ -3697,10 +3697,9 @@ mod tests {
     /// left, whatever the theme spreads and scales it to and however much has folded.
     #[test]
     fn the_cover_keeps_clear_of_the_transport_left_of_it() {
-        let middle: Vec<_> = crate::preset::all().iter().filter(|p| p.chrome.bar_layout == crate::preset::BarLayout::SongMiddle).collect();
-        assert!(middle.iter().any(|p| p.name == "Lucid"));
-        for preset in middle {
-            let c = &preset.chrome;
+        // Lucid's and the other shared themes' with this layout.
+        for sizes in ["{}", r#"{"icon_scale": 0.75}"#, r#"{"transport_scale": 0.8}"#, r#"{"transport_gap": 0.8, "transport_scale": 1.12}"#] {
+            let c: crate::preset::Chrome = serde_json::from_str(sizes).unwrap();
             let look = [c.transport_gap.clamp(0.7, 1.5), c.icon_scale.clamp(0.75, 1.5) * c.transport_scale.clamp(0.75, 1.5)];
             let x = 146.0;
             for fold in 0..=6 {
@@ -3711,7 +3710,7 @@ mod tests {
                         let next = transport_button(egui::pos2(x, 0.0), inner, 22.0, look);
                         let repeat = transport_button(egui::pos2(x, 0.0), outer, 18.0, look);
                         let end = if fold < 4 { next.right().max(repeat.right()) } else { next.right() };
-                        assert!(cover_left >= end + 10.0 - 0.01, "{}: fold {fold}, cover {art_side}", preset.name);
+                        assert!(cover_left >= end + 10.0 - 0.01, "{sizes}: fold {fold}, cover {art_side}");
                     }
                 }
             }

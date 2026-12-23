@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Dunkelt den Hintergrund heller Cover ab, damit
 settings-font = Schriftart
 settings-font-desc = Schriftart für die App und die Liedtexte. Jede installierte Schriftart ist verfügbar, etwa eine für deine Sprache.
 settings-themes = Designs
-settings-themes-note = Angepasst aus den Designs der Better Lyrics-Community. Jedes Design ändert Hintergrund, Liedtext, Cover, Playerleiste und den Rest der App. Alle Einstellungen oben gelten für jedes Design.
 settings-zoom = Zoom
 settings-zoom-desc = Ändert die Größe der Oberfläche. Strg + Plus und Strg + Minus tun dasselbe. Strg + 0 stellt 100 % wieder her.
 settings-window-material-desc = Verwendet das Material von Windows 11 als Seitenhintergrund.

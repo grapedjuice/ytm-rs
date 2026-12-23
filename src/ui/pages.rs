@@ -3839,12 +3839,12 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         // Another theme's lyrics (Spicy's, Apple Music's, …) under this theme's pages.
         setting_row(ui, tr!("settings-lyrics-look"), Some(tr!("settings-lyrics-look-desc")), |ui| {
             let theme_default = tr!("settings-theme-default");
-            let now = app.lyric_prefs.look.as_deref().map_or(theme_default, |id| crate::preset::get(id).name.as_str());
+            let now = app.lyric_prefs.look_here().map_or(theme_default, |p| p.name.as_str());
             let btn = dropdown_button(ui, now, 210.0, tr!("settings-lyrics-look"));
             widgets::menu_popup(&btn).show(|ui| {
                 widgets::menu_body(ui, 260.0);
                 dropdown_list(ui, 320.0, |ui| {
-                    let looks = std::iter::once(None).chain(crate::preset::all().iter().map(Some));
+                    let looks = std::iter::once(None).chain(crate::preset::all().iter().chain(crate::preset::installed()).map(Some));
                     for p in looks {
                         let id = p.map(|p| p.id.clone());
                         let checked = id == app.lyric_prefs.look;
@@ -4113,8 +4113,6 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         });
     });
 
-    // The installed ones first: they're the ones that were asked for.
-    installed_themes(app, ui);
     let current = crate::preset::get(&app.theme_id).name.clone();
     // Not a card of rows, so it's narrowed here: to the themes that match.
     let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
@@ -4125,11 +4123,12 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         FILTER.with_borrow_mut(|f| f.total += shown.len());
         section_label(ui, tr!("settings-themes"), settings_value(Some(&current)).as_deref());
         if !filtering() {
-            widgets::note(ui, tr!("settings-themes-note"), theme::regular(13.0), theme::text_dim());
+            widgets::note(ui, tr!("settings-themes-included-note"), theme::regular(13.0), theme::text_dim());
             ui.add_space(12.0);
         }
         themes(app, ui, &shown);
     }
+    installed_themes(app, ui);
     community_themes(app, ui);
     if was_theme != app.theme_id {
         // The blur is baked into the art when it arrives: the same song needs it again.
@@ -6314,7 +6313,7 @@ pub(super) fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
     rect.left()
 }
 
-/// Theme preset gallery: one card per preset with its cover, name and creators.
+/// The app's own themes: one card each, with its name and creators.
 fn themes(app: &mut App, ui: &mut Ui, shown: &[&crate::preset::Preset]) {
     let mut picked = None;
     theme_grid(ui, |ui, w| {
@@ -6343,7 +6342,7 @@ fn theme_grid(ui: &mut Ui, cards: impl FnOnce(&mut Ui, f32)) {
 }
 
 /// Settings › Themes: the themes installed on top of the app's own. A right-click on one
-/// has Remove.
+/// has Remove, and Update while there's a newer version, which its card says.
 fn installed_themes(app: &mut App, ui: &mut Ui) {
     let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
         f.section = tr!("themes-installed").to_owned();
@@ -6355,19 +6354,23 @@ fn installed_themes(app: &mut App, ui: &mut Ui) {
     FILTER.with_borrow_mut(|f| f.total += shown.len());
     section_label(ui, tr!("themes-installed"), settings_value(None).as_deref());
     ui.add_space(12.0);
-    let (mut picked, mut removed) = (None, None);
+    let (mut picked, mut updated, mut removed) = (None, None, None);
     theme_grid(ui, |ui, w| {
         for p in &shown {
             let image = app.theme_image(&p.id);
             let by = if p.creators.is_empty() { String::new() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
             let tip = if p.source.is_empty() { String::new() } else { tr!("extra-theme-source", source = p.source.as_str()) };
-            let card = ThemeCard { name: &p.name, by: &by, tip: &tip, art: ThemeArt::Remote(image.as_deref()) };
+            let update = app.themes.updates.offered(&p.id);
+            let card = ThemeCard { name: &p.name, by: &by, tip: &tip, image: image.as_deref(), badge: update.then(|| tr!("themes-update-available")) };
             let resp = theme_card_of(ui, card, w, app.theme_id == p.id, app.accent_color());
             if resp.clicked() {
                 picked = Some(p.id.clone());
             }
             widgets::right_click_menu(&resp).show(|ui| {
                 widgets::menu_body(ui, 170.0);
+                if update && widgets::menu_action(ui, Some(icon::DOWNLOAD), tr!("dialog-theme-update")) {
+                    updated = Some(p.id.clone());
+                }
                 if widgets::menu_action(ui, Some(icon::TRASH_2), tr!("themes-remove")) {
                     removed = Some(p.id.clone());
                 }
@@ -6377,15 +6380,18 @@ fn installed_themes(app: &mut App, ui: &mut Ui) {
     if let Some(id) = picked {
         app.theme_id = id;
     }
+    if let Some(id) = updated {
+        app.update_themes([id]);
+    }
     if let Some(id) = removed {
         app.remove_theme(&id);
     }
 }
 
-/// Settings › Themes: the most downloaded themes where they're shared, installed and
-/// changed to with a click, then the way to the rest and to a theme in a file. Without
-/// the list (not there yet, or not to be had) it's only those two. While the site has no
-/// address, it's only the theme in a file, under the themes.
+/// Settings › Themes: the most downloaded themes where they're shared, but for those here
+/// already, installed and changed to with a click, then the way to the rest and to a theme
+/// in a file. Without the list, that's said. While the site has no address, it's only the
+/// theme in a file, under the themes.
 fn community_themes(app: &mut App, ui: &mut Ui) {
     let Some(gallery) = crate::themes_site::gallery_url() else {
         let import = FILTER.with_borrow_mut(|f| {
@@ -6405,9 +6411,10 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
     let title = tr!("themes-top");
     // A search shows what's here already: it's the page itself that asks for the list.
     let cards = if filtering() { app.top_themes_known() } else { app.top_themes(ui.ctx()) };
+    let none = cards.is_empty();
     let (cards, browse, import) = FILTER.with_borrow_mut(|f| {
         f.section = title.to_owned();
-        let cards: Vec<_> = cards.into_iter().filter(|c| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
+        let cards: Vec<_> = cards.into_iter().filter(|c| !crate::preset::is_installed(&c.slug)).filter(|c| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
         let button = |label: &str| f.words.is_empty() || words_match(&f.words, &f.section, label);
         (cards, button(tr!("themes-browse")), button(tr!("themes-import")))
     });
@@ -6418,28 +6425,32 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
     section_label(ui, title, settings_value(None).as_deref());
     ui.add_space(12.0);
     if !cards.is_empty() {
-        let (mut picked, mut wanted) = (None, None);
+        let mut wanted = None;
         theme_grid(ui, |ui, w| {
             for c in &cards {
                 let image = c.image.as_deref().and_then(crate::themes_site::image_url);
                 let downloads = tr!("themes-downloads", count = c.downloads);
                 let by = if c.owner.is_empty() { downloads } else { tr!("themes-by-and-downloads", name = c.owner.as_str(), downloads = downloads) };
-                let card = ThemeCard { name: &c.name, by: &by, tip: "", art: ThemeArt::Remote(image.as_deref()) };
+                let card = ThemeCard { name: &c.name, by: &by, tip: "", image: image.as_deref(), badge: None };
                 if theme_card_of(ui, card, w, app.theme_id == c.slug, app.accent_color()).clicked() {
-                    // One that's here already is only picked.
-                    if crate::preset::is_installed(&c.slug) {
-                        picked = Some(c.slug.clone());
-                    } else {
-                        wanted = Some(c.slug.clone());
-                    }
+                    wanted = Some(c.slug.clone());
                 }
             }
         });
-        if let Some(id) = picked {
-            app.theme_id = id;
-        }
         if let Some(slug) = wanted {
             app.install_theme(slug, false);
+        }
+        ui.add_space(16.0);
+    } else if none && !filtering() {
+        if app.top_themes_coming() {
+            widgets::loader(ui);
+        } else {
+            ui.add(egui::Label::new(RichText::new(tr!("themes-failed-unreachable")).color(theme::text_dim())).wrap());
+            ui.add_space(12.0);
+            if pill(ui, tr!("ui-try-again"), None, false).clicked() {
+                app.retry_top_themes();
+                ui.ctx().request_repaint();
+            }
         }
         ui.add_space(16.0);
     }
@@ -6460,22 +6471,17 @@ struct ThemeCard<'a> {
     by: &'a str,
     /// Said when pointed at, if anything.
     tip: &'a str,
-    art: ThemeArt<'a>,
-}
-
-/// Where a card's picture is from.
-enum ThemeArt<'a> {
-    /// A built-in theme's own screenshot, by its id.
-    Cover(&'a str),
-    /// A picture where themes are shared, if the theme has one there.
-    Remote(Option<&'a str>),
+    /// Its picture where themes are shared, if it has one there.
+    image: Option<&'a str>,
+    /// Said over its picture, if anything.
+    badge: Option<&'a str>,
 }
 
 fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, accent: Color32) -> egui::Response {
     let by = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
     // Just where it comes from, on one small line: the card already has its name and maker.
     let tip = tr!("extra-theme-source", source = p.source.as_str());
-    theme_card_of(ui, ThemeCard { name: &p.name, by: &by, tip: &tip, art: ThemeArt::Cover(&p.id) }, w, selected, accent)
+    theme_card_of(ui, ThemeCard { name: &p.name, by: &by, tip: &tip, image: None, badge: None }, w, selected, accent)
 }
 
 fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: Color32) -> egui::Response {
@@ -6490,38 +6496,34 @@ fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: C
     let img = Rect::from_min_size(rect.min, vec2(w, img_h));
     let painter = ui.painter();
     painter.rect_filled(rect.expand(6.0), theme::corner(16.0), theme::glass(0.04 * h + 0.06 * s));
-    let cover = if let ThemeArt::Cover(id) = card.art { crate::preset::cover(id).map(|bytes| (id, bytes)) } else { None };
-    match cover {
-        Some((id, bytes)) => {
-            egui::Image::from_bytes(format!("bytes://theme-cover/{id}.jpg"), bytes)
-                .corner_radius(theme::corner(10.0))
-                .paint_at(ui, img);
-        }
-        None => {
-            // The built-in look has no screenshot: a small abstract of it instead.
-            painter.rect_filled(img, theme::corner(10.0), Color32::from_rgb(22, 18, 28));
-            let c = img.center();
-            painter.circle_filled(c - vec2(w * 0.18, 0.0), img_h * 0.42, theme::with_alpha(accent, 0.35));
-            painter.circle_filled(c + vec2(w * 0.2, img_h * 0.1), img_h * 0.36, theme::with_alpha(Color32::from_rgb(110, 80, 200), 0.3));
-            painter.rect_filled(Rect::from_center_size(c - vec2(w * 0.22, 0.0), Vec2::splat(img_h * 0.42)), 6.0, theme::glass_panel(0.25));
-            for (i, len) in [0.34f32, 0.42, 0.28].iter().enumerate() {
-                let y = c.y - img_h * 0.12 + i as f32 * img_h * 0.13;
-                let a = if i == 1 { 0.9 } else { 0.35 };
-                painter.rect_filled(Rect::from_min_size(pos2(c.x - w * 0.02, y), vec2(w * len, img_h * 0.07)), 4.0, theme::with_alpha(Color32::WHITE, a));
-            }
-            // Over it once it's loaded, cropped to the card: until then, or without one, the abstract.
-            if let ThemeArt::Remote(Some(url)) = card.art
-                && let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), img.size())
-            {
-                let (have, want) = (texture.size.x / texture.size.y.max(1.0), img.width() / img.height());
-                let part = if have > want { vec2(want / have, 1.0) } else { vec2(1.0, have / want.max(f32::EPSILON)) };
-                let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
-                egui::Image::from_texture(texture).uv(uv).corner_radius(theme::corner(10.0)).paint_at(ui, img);
-            }
-        }
+    // A small abstract of the look, for a theme with no picture.
+    painter.rect_filled(img, theme::corner(10.0), Color32::from_rgb(22, 18, 28));
+    let c = img.center();
+    painter.circle_filled(c - vec2(w * 0.18, 0.0), img_h * 0.42, theme::with_alpha(accent, 0.35));
+    painter.circle_filled(c + vec2(w * 0.2, img_h * 0.1), img_h * 0.36, theme::with_alpha(Color32::from_rgb(110, 80, 200), 0.3));
+    painter.rect_filled(Rect::from_center_size(c - vec2(w * 0.22, 0.0), Vec2::splat(img_h * 0.42)), 6.0, theme::glass_panel(0.25));
+    for (i, len) in [0.34f32, 0.42, 0.28].iter().enumerate() {
+        let y = c.y - img_h * 0.12 + i as f32 * img_h * 0.13;
+        let a = if i == 1 { 0.9 } else { 0.35 };
+        painter.rect_filled(Rect::from_min_size(pos2(c.x - w * 0.02, y), vec2(w * len, img_h * 0.07)), 4.0, theme::with_alpha(Color32::WHITE, a));
+    }
+    // Over it once it's loaded, cropped to the card: until then, or without one, the abstract.
+    if let Some(url) = card.image
+        && let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), img.size())
+    {
+        let (have, want) = (texture.size.x / texture.size.y.max(1.0), img.width() / img.height());
+        let part = if have > want { vec2(want / have, 1.0) } else { vec2(1.0, have / want.max(f32::EPSILON)) };
+        let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
+        egui::Image::from_texture(texture).uv(uv).corner_radius(theme::corner(10.0)).paint_at(ui, img);
     }
     if h > 0.0 {
         painter.rect_filled(img, theme::corner(10.0), theme::glass(0.06 * h));
+    }
+    if let Some(text) = card.badge {
+        let g = widgets::galley(ui, text, theme::semibold(12.0), theme::on_fill(accent), w - 60.0);
+        let badge = Rect::from_min_size(img.min + vec2(8.0, 8.0), g.size() + vec2(16.0, 8.0));
+        painter.rect_filled(badge, badge.height() / 2.0, accent);
+        painter.galley(badge.center() - g.size() / 2.0, g, theme::on_fill(accent));
     }
     if s > 0.0 {
         painter.rect_stroke(img.expand(2.0), theme::corner(12.0), egui::Stroke::new(2.5, theme::with_alpha(Color32::WHITE, s)), egui::StrokeKind::Outside);

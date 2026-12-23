@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Scurisce lo sfondo delle copertine luminose pe
 settings-font = Carattere
 settings-font-desc = Carattere per tutta l’app e per i testi. Puoi usare qualunque carattere installato, anche uno adatto alla tua lingua.
 settings-themes = Temi
-settings-themes-note = Adattati dai temi della comunità Better Lyrics. Ogni tema cambia sfondo, testi, copertina, barra del lettore e il resto dell’app. Tutte le impostazioni sopra funzionano con ogni tema.
 settings-zoom = Zoom
 settings-zoom-desc = Cambia la dimensione dell’interfaccia. Puoi usare anche Ctrl + più e Ctrl + meno. Ctrl + 0 ripristina il 100%.
 settings-window-material-desc = Usa il materiale di Windows 11 dietro le pagine al posto dello sfondo del tema.

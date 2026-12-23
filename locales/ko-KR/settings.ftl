@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = 앨범 아트가 밝을 때 배경을 어둡�
 settings-font = 세례반
 settings-font-desc = 전체 앱과 가사에 사용됩니다. 이 PC에 설치된 모든 글꼴이 작동합니다. 귀하의 언어로 만들어진 것입니다.
 settings-themes = 테마
-settings-themes-note = Better Lyrics 커뮤니티 테마에서 이식되었습니다. 각각은 배경, 가사, 표지, 플레이어 표시줄 및 앱의 나머지 부분의 스타일을 변경하며 위의 모든 설정은 모두에서 작동합니다.
 settings-zoom = 줌
 settings-zoom-desc = 모든 것을 더 크게 또는 더 작게 만듭니다. Ctrl + 더하기와 Ctrl + 빼기는 동일한 작업을 수행하며 Ctrl + 0은 100%로 돌아갑니다.
 settings-window-material-desc = Windows 11의 자료는 테마 배경 대신 페이지 뒤에 있습니다.

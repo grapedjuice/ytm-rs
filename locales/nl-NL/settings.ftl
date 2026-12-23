@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Maakt de achtergrond van lichte hoezen donkerd
 settings-font = Lettertype
 settings-font-desc = Lettertype voor de hele app en de songteksten. Je kunt elk geïnstalleerd lettertype gebruiken, bijvoorbeeld een voor jouw taal.
 settings-themes = Thema’s
-settings-themes-note = Aangepast uit de thema’s van de Better Lyrics-community. Elk thema verandert de achtergrond, songteksten, hoes, spelerbalk en de rest van de app. De instellingen hierboven werken met elk thema.
 settings-zoom = Zoom
 settings-zoom-desc = Maakt alles groter of kleiner. Ctrl + plus en Ctrl + min doen hetzelfde. Met Ctrl + 0 ga je terug naar 100%.
 settings-window-material-desc = Gebruikt het venstermateriaal van Windows 11 achter de pagina’s als thema-achtergrond.

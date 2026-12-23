@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Làm tối nền khi ảnh bìa album sáng, �
 settings-font = Phông chữ
 settings-font-desc = Dành cho toàn bộ ứng dụng và lời bài hát. Mọi phông chữ được cài đặt trên PC này đều hoạt động, ví dụ: một cái được tạo cho ngôn ngữ của bạn.
 settings-themes = Chủ đề
-settings-themes-note = Được chuyển từ chủ đề cộng đồng Better Lyrics. Mỗi cái đều thiết kế lại nền, lời bài hát, bìa, thanh trình phát và phần còn lại của ứng dụng, đồng thời mọi cài đặt ở trên đều hoạt động trong tất cả chúng.
 settings-zoom = Thu phóng
 settings-zoom-desc = Làm cho mọi thứ lớn hơn hoặc nhỏ hơn. Ctrl + plus và Ctrl + trừ làm tương tự và Ctrl + 0 quay lại 100%.
 settings-window-material-desc = Tài liệu của Windows 11 phía sau các trang, thay cho nền của chủ đề.

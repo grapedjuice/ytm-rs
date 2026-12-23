@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = מחשיך את הרקע כשעטיפת האל
 settings-font = גופן
 settings-font-desc = לכל האפליקציה ולמילים. כל גופן שמותקן במחשב הזה יעבוד, למשל כזה שנועד לשפה שלך.
 settings-themes = ערכות נושא
-settings-themes-note = הועברו מערכות הנושא של קהילת Better Lyrics. כל אחת מעצבת מחדש את הרקע, המילים, העטיפה, סרגל הנגן ושאר האפליקציה, וכל הגדרה למעלה פועלת בכולן.
 settings-zoom = זום
 settings-zoom-desc = מגדיל או מקטין הכול. Ctrl + plus ו-Ctrl + minus עושים אותו דבר, ו-Ctrl + 0 חוזר ל-100%.
 settings-window-material-desc = החומר של Windows 11 מאחורי הדפים, במקום הרקע של ערכת הנושא.

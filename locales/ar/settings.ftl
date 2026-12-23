@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = يغمّق الخلفية عندما يكون 
 settings-font = الخط
 settings-font-desc = للتطبيق بأكمله والكلمات. يعمل أي خط مثبّت على هذا الجهاز، مثل خط مخصّص للغتك.
 settings-themes = السمات
-settings-themes-note = منقولة من سمات مجتمع Better Lyrics. تعيد كل سمة تنسيق الخلفية والكلمات والغلاف وشريط المشغّل وبقية التطبيق، وتعمل جميع الإعدادات أعلاه في كلها.
 settings-zoom = التكبير
 settings-zoom-desc = يجعل كل شيء أكبر أو أصغر. يؤدي الاختصار Ctrl + plus و Ctrl + minus إلى النتيجة نفسها، ويعيد الاختصار Ctrl + 0 الحجم إلى 100%.
 settings-window-material-desc = خامة Windows 11 خلف الصفحات بدلًا من خلفية السمة.

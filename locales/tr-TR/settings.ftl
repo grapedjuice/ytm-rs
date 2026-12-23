@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Albüm kapağı parlak olduğunda arka planı 
 settings-font = Yazı Tipi
 settings-font-desc = Uygulamanın tamamı ve şarkı sözleri için. Bu bilgisayarda yüklü olan herhangi bir yazı tipi çalışır; dilinize uygun bir tane.
 settings-themes = Temalar
-settings-themes-note = Better Lyrics topluluk temalarından taşınmıştır. Her biri arka planı, şarkı sözlerini, kapağı, oynatıcı çubuğunu ve uygulamanın geri kalanını yeniden şekillendirir ve yukarıdaki her ayar hepsinde çalışır.
 settings-zoom = Yakınlaştır
 settings-zoom-desc = Her şeyi büyütür veya küçültür. Ctrl + artı ve Ctrl + eksi aynısını yapar ve Ctrl + 0 %100'e geri döner.
 settings-window-material-desc = Temanın arka planı yerine sayfaların arkasında Windows 11'in materyali.

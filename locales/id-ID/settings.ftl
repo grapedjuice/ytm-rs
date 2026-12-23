@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Gelapkan latar belakang jika sampul album tera
 settings-font = Font
 settings-font-desc = Untuk seluruh aplikasi dan lirik. Font apa pun yang terpasang di PC ini bisa dipakai, misalnya yang dibuat khusus untuk bahasamu.
 settings-themes = Tema
-settings-themes-note = Diadaptasi dari tema komunitas Better Lyrics. Tiap tema mengubah gaya latar belakang, lirik, sampul, bilah pemutar, dan bagian aplikasi lainnya, dan semua pengaturan di atas berlaku di semua tema.
 settings-zoom = Zoom
 settings-zoom-desc = Mengatur ukuran tampilan antarmuka menjadi lebih besar atau lebih kecil. Pintasan Ctrl + plus dan Ctrl + minus memiliki fungsi serupa, dan Ctrl + 0 untuk mengembalikan ke 100%.
 settings-window-material-desc = Material Windows 11 di belakang halaman, menggantikan latar belakang tema.

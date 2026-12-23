@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Escurece o fundo quando a capa é clara, para 
 settings-font = Fonte
 settings-font-desc = Para a aplicação inteiro e as letras. Qualquer fonte instalada neste PC serve. Por exemplo: uma feita para o teu idioma.
 settings-themes = Temas
-settings-themes-note = Portados dos temas da comunidade Better Lyrics. Cada um restiliza o fundo, as letras, a capa, a barra do leitor e o resto da aplicação, e cada definição acima funciona em todos.
 settings-zoom = Zoom
 settings-zoom-desc = Deixa tudo maior ou menor. Ctrl + mais e Ctrl + menos fazem o mesmo, e Ctrl + 0 volta a 100%.
 settings-window-material-desc = O material do Windows 11 atrás das páginas, no lugar do fundo do tema.

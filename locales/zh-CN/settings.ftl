@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = 当专辑封面明亮时使背景变暗，以�
 settings-font = 字体
 settings-font-desc = 对于整个应用程序和歌词。此电脑上安装的任何字体都可以使用，例如专为您的语言而设计的。
 settings-themes = 主题
-settings-themes-note = 从 Better Lyrics 社区主题移植。每一个都重新设计了背景、歌词、封面、播放器栏和应用程序的其余部分，上面的每一个设置都适用于所有这些。
 settings-zoom = 缩放
 settings-zoom-desc = 使一切变大或变小。 Ctrl + 加号和 Ctrl + 减号执行相同操作，Ctrl + 0 返回到 100%。
 settings-window-material-desc = Windows 11 的材料位于页面后面，代替主题背景。

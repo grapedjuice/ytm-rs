@@ -352,7 +352,6 @@ settings-dim-bright-covers-desc = Întunecă fundalul când coperta este luminoa
 settings-font = Font
 settings-font-desc = Pentru toată aplicația, inclusiv versurile. Poți folosi orice font instalat pe computer, de exemplu unul creat pentru limba ta.
 settings-themes = Teme
-settings-themes-note = Adaptate din temele comunității Better Lyrics. Fiecare schimbă fundalul, versurile, coperta, bara de redare și restul aplicației. Toate setările de mai sus funcționează cu orice temă.
 settings-zoom = Zoom
 settings-zoom-desc = Mărește sau micșorează întreaga interfață. Poți folosi și Ctrl + plus sau Ctrl + minus. Ctrl + 0 revine la 100%.
 settings-window-material-desc = Folosește materialul din Windows 11 în locul fundalului temei.

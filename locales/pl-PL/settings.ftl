@@ -354,7 +354,6 @@ settings-dim-bright-covers-desc = Przyciemnia tło jasnych okładek, aby teksty 
 settings-font = Czcionka
 settings-font-desc = Czcionka całej aplikacji i tekstów utworów. Możesz wybrać dowolną zainstalowaną czcionkę, np. przeznaczoną dla Twojego języka.
 settings-themes = Motywy
-settings-themes-note = Motywy zaadaptowane z kolekcji społeczności Better Lyrics. Każdy zmienia tło, tekst, okładkę, pasek odtwarzacza i wygląd aplikacji. Powyższe ustawienia działają w każdym motywie.
 settings-zoom = Skala
 settings-zoom-desc = Zmienia rozmiar interfejsu. Ctrl + plus i Ctrl + minus robią to samo. Ctrl + 0 przywraca 100%.
 settings-window-material-desc = Używa materiału Windows 11 za stronami zamiast tła motywu.

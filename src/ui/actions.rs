@@ -768,39 +768,35 @@ impl App {
         {
             self.actions.push(Action::OpenLink(link, false));
         }
-        // In a text box, Ctrl+arrows move the cursor by words (and lines) instead; on a
+        // In a text box, Ctrl/Cmd+arrows move the cursor by words or lines instead; on a
         // focused button or slider they still skip and change the volume.
         let editing = ctx.text_edit_focused();
         let i = ctx.input(|i| {
-            // Once per press, and not with Ctrl+F and the like, which mean something else.
+            // Once per press, and not with Ctrl/Cmd+F and the like, which mean something else.
             let k = |key: egui::Key| {
                 !typing
                     && i.events.iter().any(|e| matches!(e, egui::Event::Key { key: which, pressed: true, repeat: false, modifiers, .. } if *which == key &&!modifiers.ctrl && !modifiers.alt && !modifiers.command))
             };
-            let ctrl = |key| !editing && i.modifiers.ctrl && i.key_pressed(key);
             let shift = |key| k(key) && i.modifiers.shift;
+            let cmd = command_keys(&i.events, editing);
+            let (alt_back, alt_fwd) = alt_nav_keys(&i.events, editing, backup_prompt_open);
             (
                 k(egui::Key::Space),
-                (!backup_prompt_open && i.pointer.button_pressed(egui::PointerButton::Extra1))
-                    || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)),
-                (!backup_prompt_open && i.pointer.button_pressed(egui::PointerButton::Extra2))
-                    || (i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight)),
-                ctrl(egui::Key::ArrowRight) || shift(egui::Key::N),
-                ctrl(egui::Key::ArrowLeft) || shift(egui::Key::P),
+                (!backup_prompt_open && i.pointer.button_pressed(egui::PointerButton::Extra1)) || alt_back,
+                (!backup_prompt_open && i.pointer.button_pressed(egui::PointerButton::Extra2)) || alt_fwd,
+                cmd.next || shift(egui::Key::N),
+                cmd.prev || shift(egui::Key::P),
                 k(egui::Key::L),
                 k(egui::Key::Q),
                 k(egui::Key::Plus),
                 k(egui::Key::F) || k(egui::Key::F11),
                 i.key_pressed(egui::Key::Escape),
-                ctrl(egui::Key::ArrowUp),
-                ctrl(egui::Key::ArrowDown),
-                // Once per press: holding it doesn't flip back and forth.
+                cmd.vol_up,
+                cmd.vol_down,
+                // Once per press: holding it doesn't flip back and forth. Stays Ctrl+M on
+                // macOS too because Cmd+M minimizes the window in the Window menu (`macos.rs`).
                 i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::M, pressed: true, repeat: false, modifiers, .. } if modifiers.ctrl)),
-                // Once per press too: holding it doesn't fire a request every repeat.
-                i.events.iter().any(|e| {
-                    matches!(e, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
-                        if !editing && (*key == egui::Key::F5 || (*key == egui::Key::R && modifiers.ctrl)))
-                }),
+                cmd.refresh,
                 // Quits for real, with Close to tray on too: GNOME has no tray to quit from (#143).
                 i.modifiers.command && i.key_pressed(egui::Key::Q),
                 // The toast's Undo. With Shift it would be redo, which there isn't.
@@ -832,6 +828,9 @@ impl App {
         let bare = ctx.input(|i| bare_keys(&i.events, typing, covered));
         if let Some(tenth) = bare.tenth {
             self.seek_to_tenth(ctx, tenth);
+        }
+        if bare.shuffle {
+            self.toggle_shuffle();
         }
         if undo && self.undo.is_some() {
             self.actions.push(Action::Undo);
@@ -1140,12 +1139,71 @@ fn unlike_versions(tracks: &[Track], disliked: impl Fn(&str) -> bool) -> UnlikeV
     versions
 }
 
-/// N, and 0 to 9, pressed on their own: now playing open or shut, and a jump to that
-/// tenth of the song.
+/// N, S, and 0 to 9, pressed on their own: now playing open or shut, shuffle on or off,
+/// and a jump to that tenth of the song.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct BareKeys {
     pub now_playing: bool,
+    pub shuffle: bool,
     pub tenth: Option<u8>,
+}
+
+/// Command-modified in-window shortcuts (`Cmd` on macOS, `Ctrl` elsewhere) plus `F5` for
+/// Refresh. Arrows allow key repeat so holding volume up/down keeps nudging it; Refresh
+/// fires once per press. Disabled while `editing` a text box.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CommandKeys {
+    next: bool,
+    prev: bool,
+    vol_up: bool,
+    vol_down: bool,
+    refresh: bool,
+}
+
+fn command_keys(events: &[egui::Event], editing: bool) -> CommandKeys {
+    use egui::Key;
+    let mut out = CommandKeys::default();
+    if editing {
+        return out;
+    }
+    for e in events {
+        let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = e else { continue };
+        if *key == Key::F5 && !repeat && modifiers.is_none() {
+            out.refresh = true;
+        } else if modifiers.command && !modifiers.alt && !modifiers.shift && (!modifiers.ctrl || !modifiers.mac_cmd) {
+            match key {
+                Key::ArrowRight => out.next = true,
+                Key::ArrowLeft => out.prev = true,
+                Key::ArrowUp => out.vol_up = true,
+                Key::ArrowDown => out.vol_down = true,
+                Key::R if !repeat => out.refresh = true,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Alt/Option + ← / → navigation, outside text boxes and blocking prompts, with no other
+/// modifier held (so Option+←/→ and Option+Shift+←/→ keep moving or selecting words in
+/// text inputs on macOS, and Cmd+Option+←/→ never double-fires).
+fn alt_nav_keys(events: &[egui::Event], editing: bool, blocked: bool) -> (bool, bool) {
+    use egui::Key;
+    if editing || blocked {
+        return (false, false);
+    }
+    let (mut back, mut fwd) = (false, false);
+    for e in events {
+        let egui::Event::Key { key, pressed: true, modifiers, .. } = e else { continue };
+        if modifiers.alt && !modifiers.shift && !modifiers.ctrl && !modifiers.command && !modifiers.mac_cmd {
+            match key {
+                Key::ArrowLeft => back = true,
+                Key::ArrowRight => fwd = true,
+                _ => {}
+            }
+        }
+    }
+    (back, fwd)
 }
 
 /// Whether something is in front of the player: the palette, a menu or dialog, or the
@@ -1154,8 +1212,8 @@ pub(super) fn player_covered(palette_open: bool, modal_open: bool, backup_prompt
     palette_open || modal_open || backup_prompt_open
 }
 
-/// The bare N and digit presses in `events`: none with Ctrl, Alt, Shift or Cmd (Shift+N is
-/// the next song, Ctrl+0 the zoom), none repeating from a key held down. None while
+/// The bare N, S and digit presses in `events`: none with Ctrl, Alt, Shift or Cmd (Shift+N
+/// is the next song, Ctrl+0 the zoom), none repeating from a key held down. None while
 /// `typing` (a text box, or any widget with the keyboard focus, as for Space, L and Q) or
 /// while something `covered` the player (a menu, a dialog or the palette, as for ← and →).
 /// The top row and the number pad both come as `Num0` to `Num9`.
@@ -1173,6 +1231,10 @@ pub(super) fn bare_keys(events: &[egui::Event], typing: bool, covered: bool) -> 
         let tenth = match key {
             Key::N => {
                 keys.now_playing = true;
+                continue;
+            }
+            Key::S => {
+                keys.shuffle = true;
                 continue;
             }
             Key::Num0 => 0,
@@ -1242,11 +1304,99 @@ mod bare_key_tests {
 
     #[test]
     fn n_on_its_own_toggles_now_playing() {
-        assert_eq!(bare_keys(&[bare(Key::N)], false, false), BareKeys { now_playing: true, tenth: None });
+        assert_eq!(bare_keys(&[bare(Key::N)], false, false), BareKeys { now_playing: true, shuffle: false, tenth: None });
         // Released, or held down: nothing more.
         let release = Event::Key { key: Key::N, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
         let held = Event::Key { key: Key::N, physical_key: None, pressed: true, repeat: true, modifiers: Modifiers::NONE };
         assert_eq!(bare_keys(&[release, held], false, false), BareKeys::default());
+    }
+
+    #[test]
+    fn s_on_its_own_toggles_shuffle() {
+        assert_eq!(bare_keys(&[bare(Key::S)], false, false), BareKeys { now_playing: false, shuffle: true, tenth: None });
+        let release = Event::Key { key: Key::S, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+        let held = Event::Key { key: Key::S, physical_key: None, pressed: true, repeat: true, modifiers: Modifiers::NONE };
+        assert_eq!(bare_keys(&[release, held], false, false), BareKeys::default());
+        for m in [Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT, Modifiers::COMMAND, Modifiers::MAC_CMD] {
+            assert_eq!(bare_keys(&[press(Key::S, m)], false, false), BareKeys::default(), "{m:?}");
+        }
+        assert_eq!(bare_keys(&[bare(Key::S)], true, false), BareKeys::default());
+        assert_eq!(bare_keys(&[bare(Key::S)], false, true), BareKeys::default());
+    }
+
+    #[test]
+    fn command_shortcuts_use_command_modifier_and_respect_editing() {
+        let held = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: true, modifiers };
+        let mac_cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        let win_ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+
+        for m in [mac_cmd, win_ctrl] {
+            assert_eq!(command_keys(&[press(Key::ArrowRight, m)], false), CommandKeys { next: true, ..Default::default() }, "{m:?}");
+            assert_eq!(command_keys(&[press(Key::ArrowLeft, m)], false), CommandKeys { prev: true, ..Default::default() }, "{m:?}");
+            assert_eq!(command_keys(&[held(Key::ArrowUp, m)], false), CommandKeys { vol_up: true, ..Default::default() }, "{m:?}");
+            assert_eq!(command_keys(&[held(Key::ArrowDown, m)], false), CommandKeys { vol_down: true, ..Default::default() }, "{m:?}");
+            assert_eq!(command_keys(&[press(Key::R, m)], false), CommandKeys { refresh: true, ..Default::default() }, "{m:?}");
+            assert_eq!(command_keys(&[held(Key::R, m)], false), CommandKeys::default(), "{m:?}");
+        }
+        assert_eq!(command_keys(&[press(Key::F5, Modifiers::NONE)], false), CommandKeys { refresh: true, ..Default::default() });
+        assert_eq!(command_keys(&[held(Key::F5, Modifiers::NONE)], false), CommandKeys::default());
+
+        // Modified F5 (e.g. Cmd+F5 VoiceOver, Alt+F5, Ctrl+F5) does not refresh.
+        for m in [Modifiers::ALT, Modifiers::SHIFT, Modifiers::CTRL, mac_cmd, win_ctrl] {
+            assert_eq!(command_keys(&[press(Key::F5, m)], false), CommandKeys::default(), "F5+{m:?}");
+        }
+
+        // Plain Ctrl without Command (macOS Ctrl key) and extra modifiers do not trigger command shortcuts.
+        let rejected = [
+            Modifiers::CTRL,
+            Modifiers::COMMAND | Modifiers::ALT,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            mac_cmd | Modifiers::ALT,
+            mac_cmd | Modifiers::SHIFT,
+            win_ctrl | Modifiers::ALT,
+            win_ctrl | Modifiers::SHIFT,
+            Modifiers::COMMAND | Modifiers::MAC_CMD | Modifiers::CTRL,
+        ];
+        for m in rejected {
+            for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowUp, Key::ArrowDown, Key::R] {
+                assert_eq!(command_keys(&[press(key, m)], false), CommandKeys::default(), "{key:?}+{m:?}");
+            }
+        }
+
+        // Disabled while editing a text box.
+        assert_eq!(
+            command_keys(
+                &[
+                    press(Key::ArrowRight, mac_cmd),
+                    press(Key::ArrowLeft, win_ctrl),
+                    press(Key::ArrowUp, mac_cmd),
+                    press(Key::ArrowDown, win_ctrl),
+                    press(Key::R, mac_cmd),
+                    press(Key::F5, Modifiers::NONE),
+                ],
+                true,
+            ),
+            CommandKeys::default()
+        );
+    }
+
+    #[test]
+    fn alt_navigation_respects_editing_blocking_and_exact_modifiers() {
+        assert_eq!(alt_nav_keys(&[press(Key::ArrowLeft, Modifiers::ALT)], false, false), (true, false));
+        assert_eq!(alt_nav_keys(&[press(Key::ArrowRight, Modifiers::ALT)], false, false), (false, true));
+
+        // Option+←/→ in a text box moves the word cursor instead of navigating back/forward.
+        assert_eq!(alt_nav_keys(&[press(Key::ArrowLeft, Modifiers::ALT), press(Key::ArrowRight, Modifiers::ALT)], true, false), (false, false));
+        assert_eq!(alt_nav_keys(&[press(Key::ArrowLeft, Modifiers::ALT), press(Key::ArrowRight, Modifiers::ALT)], false, true), (false, false));
+
+        for m in [
+            Modifiers::ALT | Modifiers::SHIFT,
+            Modifiers::ALT | Modifiers::COMMAND,
+            Modifiers::ALT | Modifiers::CTRL,
+            Modifiers::ALT | Modifiers::MAC_CMD,
+        ] {
+            assert_eq!(alt_nav_keys(&[press(Key::ArrowLeft, m), press(Key::ArrowRight, m)], false, false), (false, false), "{m:?}");
+        }
     }
 
     #[test]

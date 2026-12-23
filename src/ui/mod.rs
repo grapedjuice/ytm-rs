@@ -673,6 +673,8 @@ pub struct App {
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
+    /// The country picked for Explore's charts, until the app closes. None: Settings' own.
+    charts_country: Option<String>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
     search: Option<SearchResults>,
@@ -1502,6 +1504,7 @@ impl App {
             home_loading: true,
             home_stale: true,
             explore: None,
+            charts_country: None,
             mood: None,
             search: None,
             search_scope: Default::default(),
@@ -2113,9 +2116,9 @@ impl App {
                 self.home_mood = false;
                 Some(Req::Home(None, self.home_videos))
             }
-            Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::Explore => Some(Req::Explore(self.preferred_artist_ids(), self.charts_country.clone())),
             // Explore's own list: asked for only when opened without it (a restart, a link).
-            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids(), self.charts_country.clone())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
             Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {

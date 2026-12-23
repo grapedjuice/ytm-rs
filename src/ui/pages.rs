@@ -4674,6 +4674,13 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             setting_row(ui, tr!("settings-mini-pill-extended"), Some(tr!("settings-mini-pill-extended-desc")), |ui| {
                 toggle(ui, &mut app.mini.pill_extended, tr!("settings-mini-pill-extended"));
             });
+            // A Wayland window can't be placed by the app (an X11 one through XWayland can).
+            if !crate::wayland_window() {
+                divider(ui);
+                setting_row(ui, tr!("settings-mini-pill-centered"), Some(tr!("settings-mini-pill-centered-desc")), |ui| {
+                    toggle(ui, &mut app.mini.pill_centered, tr!("settings-mini-pill-centered"));
+                });
+            }
             // The cover fills the card, which only Windows has.
             if mini::CARD {
                 divider(ui);

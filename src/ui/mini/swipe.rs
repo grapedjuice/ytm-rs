@@ -17,11 +17,26 @@ pub(super) struct Swipe {
     slide: Option<CornerSlide>,
 }
 
+/// The centered pill's wait to stand still. Apart from `Swipe`, whose gesture state is
+/// cleared while swiping is off.
+#[derive(Default)]
+pub(super) struct Centering {
+    /// Where the window last stood still, and since when (app time, s).
+    still: Option<(Rect, f64)>,
+    /// A centering slide has just reached its end.
+    landed_now: bool,
+    /// Where the window was left after the last centering slide, and where it was sent:
+    /// a system that keeps it elsewhere isn't asked again until it moves or the place does.
+    landed: Option<(Pos2, Pos2)>,
+}
+
 struct CornerSlide {
     pos: Pos2,
     to: Pos2,
     velocity: Vec2,
     updated: f64,
+    /// Started by `center_when_still`, not by a swipe.
+    centering: bool,
 }
 
 impl CornerSlide {
@@ -31,7 +46,7 @@ impl CornerSlide {
         // Only the flick toward the corner launches the window. A short trip needs
         // less launch speed to brake before the edge, even with an accelerated trackpad.
         let speed = flick.dot(axis).clamp(0.0, (rate * travel.length()).min(3000.0));
-        Self { pos, to, velocity: axis * speed, updated: now }
+        Self { pos, to, velocity: axis * speed, updated: now, centering: false }
     }
 
     fn advance(&mut self, now: f64, rate: f32) {
@@ -117,6 +132,14 @@ pub(super) fn pill_alignment(ctx: &egui::Context, frame: &eframe::Frame) -> f32 
     egui::remap_clamp(outer.left(), origins.x_range(), 0.0..=1.0)
 }
 
+/// The centered pill's place: the middle of the top or bottom edge of `area`, whichever
+/// half the pill `outer` is in, and whether that's the bottom.
+fn edge_middle(area: Rect, outer: Rect, margin: f32) -> (Pos2, bool) {
+    let bottom = outer.center().y >= area.center().y;
+    let origins = corner_origins(area, outer.size(), margin);
+    (egui::pos2(origins.center().x, if bottom { origins.bottom() } else { origins.top() }), bottom)
+}
+
 /// A nearly straight swipe keeps the nearer edge on the other axis. A diagonal
 /// chooses both edges, even if the player starts in the opposite corner.
 fn corner(area: Rect, outer: Rect, delta: Vec2, margin: f32) -> (Pos2, bool) {
@@ -131,7 +154,14 @@ fn corner(area: Rect, outer: Rect, delta: Vec2, margin: f32) -> (Pos2, bool) {
 
 impl super::Mini {
     pub(in crate::ui) fn swipe_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if !self.swipe_to_corner || !self.showing() || raw.viewport().outer_rect.is_none() || egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_down()) {
+        if !self.swipe_to_corner {
+            // The centered pill's slide (`center_when_still`) goes on without swiping,
+            // unless the pointer takes the window.
+            let slide = self.swipe.slide.take().filter(|_| !ctx.input(|i| i.pointer.any_down()));
+            self.swipe = Swipe { slide, ..Swipe::default() };
+            return;
+        }
+        if !self.showing() || raw.viewport().outer_rect.is_none() || egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_down()) {
             self.swipe = Swipe::default();
             return;
         }
@@ -156,6 +186,7 @@ impl super::Mini {
         if !self.showing() || super::moving() {
             self.swipe.slide = None;
             self.swipe.flick = None;
+            self.centering.still = None;
             return;
         }
         let rate = 1.0 / theme::secs(0.025) as f32;
@@ -169,7 +200,13 @@ impl super::Mini {
             let flick = finger_direction(flick);
             // The pill goes to the corner, not the room around it in its window.
             let pad = vec2(0.0, super::pad());
-            let (to, bottom) = corner(area, Rect::from_min_max(outer.min + pad, outer.max - pad), flick, super::MARGIN / ctx.zoom_factor());
+            let pill = Rect::from_min_max(outer.min + pad, outer.max - pad);
+            let margin = super::MARGIN / ctx.zoom_factor();
+            let (mut to, bottom) = corner(area, pill, flick, margin);
+            if self.pill_centered && super::pill_now() {
+                // Only up or down: the pill keeps to the middle.
+                to.x = edge_middle(area, pill, margin).0.x;
+            }
             let to = to - pad;
             if self.card {
                 // The card stays on the screen: away from the edge the pill goes to.
@@ -181,11 +218,15 @@ impl super::Mini {
                 self.swipe.slide = Some(CornerSlide::new(outer.min, to, flick, rate, now));
             }
         }
-        let Some(slide) = &self.swipe.slide else { return };
         let half_pixel = 0.5 / ctx.pixels_per_point();
+        if self.swipe.slide.is_none() && self.pill_centered && super::pill_now() {
+            self.center_when_still(ctx, frame, now, rate, half_pixel);
+        }
+        let Some(slide) = &self.swipe.slide else { return };
         let settled = slide.pos.distance(slide.to) <= half_pixel && slide.velocity.length() <= rate * half_pixel;
         let pos = if settled || theme::anim_off() {
             let to = slide.to;
+            self.centering.landed_now = slide.centering;
             self.swipe.slide = None;
             to
         } else {
@@ -193,6 +234,46 @@ impl super::Mini {
             slide.pos
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+    }
+}
+
+impl super::Mini {
+    /// Once the pill has stood still for a moment (dragged, swiped, shown, or its screen
+    /// changed), it slides to the middle of the top or bottom edge, whichever is nearer.
+    fn center_when_still(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64, rate: f32, half_pixel: f32) {
+        let landed_now = std::mem::take(&mut self.centering.landed_now);
+        if ctx.input(|i| i.pointer.any_down()) {
+            self.centering.still = None;
+            return;
+        }
+        let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
+        let Some(area) = work_area(ctx, frame) else { return };
+        let since = match self.centering.still {
+            Some((at, since)) if at.min.distance(outer.min) < half_pixel && (at.size() - outer.size()).length() < half_pixel => since,
+            _ => {
+                self.centering.still = Some((outer, now));
+                now
+            }
+        };
+        let pad = vec2(0.0, super::pad());
+        let (to, bottom) = edge_middle(area, Rect::from_min_max(outer.min + pad, outer.max - pad), super::MARGIN / ctx.zoom_factor());
+        let to = to - pad;
+        if landed_now {
+            self.centering.landed = Some((outer.min, to));
+        }
+        let near = |a: Pos2, b: Pos2| a.distance(b) <= half_pixel;
+        if near(outer.min, to) || self.centering.landed.is_some_and(|(at, sent)| near(at, outer.min) && near(sent, to)) {
+            return;
+        }
+        let wait = super::SNAP_AFTER - (now - since);
+        if wait > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.05)));
+            return;
+        }
+        if self.card {
+            self.up = bottom;
+        }
+        self.swipe.slide = Some(CornerSlide { centering: true, ..CornerSlide::new(outer.min, to, Vec2::ZERO, rate, now) });
     }
 }
 
@@ -294,6 +375,21 @@ mod tests {
             assert_eq!(snap(bottom, 0.0, 40.0), bottom);
         }
         assert_eq!(corner(area, Rect::from_min_size(free, area.size() * 2.0), vec2(40.0, 30.0), 16.0).0, area.min);
+    }
+
+    #[test]
+    fn the_centered_pill_takes_the_middle_of_the_nearer_edge() {
+        let area = Rect::from_min_max(pos2(-1200.0, 50.0), pos2(-200.0, 850.0));
+        let size = vec2(300.0, 120.0);
+        let place = |from| edge_middle(area, Rect::from_min_size(from, size), 16.0);
+        // Halfway between the corners a swipe reaches, with the same margin.
+        let (top, bottom) = (pos2(-850.0, 66.0), pos2(-850.0, 714.0));
+        assert_eq!(place(pos2(-1184.0, 66.0)), (top, false));
+        assert_eq!(place(pos2(-516.0, 714.0)), (bottom, true));
+        assert_eq!(place(pos2(-900.0, 300.0)), (top, false));
+        assert_eq!(place(pos2(-900.0, 400.0)), (bottom, true));
+        // Its own place stays put.
+        assert_eq!(place(bottom), (bottom, true));
     }
 
     fn pad(phase: TouchPhase, delta: Vec2) -> Event {

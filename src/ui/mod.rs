@@ -776,6 +776,8 @@ pub struct App {
     /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
     buffering: bool,
+    /// Where the song still loading (`buffering`) is to start: the player has no position for it yet.
+    starting_at: Duration,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
     skip_streak: u32,
@@ -1550,6 +1552,7 @@ impl App {
             gen_counter: 0,
             staged: None,
             buffering: false,
+            starting_at: Duration::ZERO,
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),

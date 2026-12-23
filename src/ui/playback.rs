@@ -820,13 +820,13 @@ impl App {
     }
 
     /// Where the current track is: where it's to start from when it's waiting to (a
-    /// switch made while paused), or the player's position.
+    /// switch made while paused) or still loading, or the player's position.
     fn current_at(&self) -> Duration {
-        self.resume_at.unwrap_or_else(|| self.audio.status.position())
+        self.resume_at.unwrap_or_else(|| if self.buffering { self.starting_at } else { self.audio.status.position() })
     }
 
     /// How far the music video playing for the current song runs ahead of the song.
-    fn video_offset(&self) -> i64 {
+    pub(super) fn video_offset(&self) -> i64 {
         let (Some(song), Some(video)) = (self.current(), self.playing_as()) else { return 0 };
         self.music_videos.get(&song.id).and_then(Option::as_ref).filter(|m| m.video.id == video.id).map_or(0, |m| m.offset_ms)
     }
@@ -839,7 +839,7 @@ impl App {
         if !has_song_version(self.play_songs, self.current().is_some_and(|t| t.music_video), self.jam.active()) {
             return;
         }
-        let at = self.audio.status.position();
+        let at = self.current_at();
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
@@ -946,6 +946,7 @@ impl App {
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
+        self.starting_at = from;
         self.seek_drag = None;
         // A carried song version goes with its music video, which plays if the song won't.
         // A kept row uses the current preference even when its play starts partway in.
@@ -1718,7 +1719,7 @@ fn strip_home_videos(shelves: &mut Vec<crate::model::Shelf>) {
 }
 
 /// `at` moved by `ms`, not before the start.
-fn shifted(at: Duration, ms: i64) -> Duration {
+pub(super) fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 

@@ -950,6 +950,8 @@ impl App {
                             song
                         }
                         None => {
+                            // Still loading, it starts at the same place in the listed track.
+                            self.starting_at = super::playback::shifted(self.starting_at, -self.video_offset());
                             self.playing_as = None;
                             track
                         }

@@ -1418,9 +1418,6 @@ pub struct Backend {
     visionos_hls: Arc<std::sync::atomic::AtomicBool>,
     /// Sources whose stream of a song was refused lately: it reopens from the next one.
     refusals: Arc<Refusals>,
-    /// What was opened for the song that plays as its stream was refused, and couldn't be
-    /// gone over to: it's picked up from there once that one runs out (`go_on_elsewhere`).
-    standby: StreamSlot,
     /// The user's sources being asked for the playing song, and for the next.
     lookups: Lookups,
     /// Videos that came with the audio's yt-dlp runs.
@@ -1467,7 +1464,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), music_premium: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), standby: Default::default(), lookups: Default::default(), listed: Default::default(), ytdlp_runs: Default::default(), tv: Default::default(), prefetch_for: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), music_premium: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), lookups: Default::default(), listed: Default::default(), ytdlp_runs: Default::default(), tv: Default::default(), prefetch_for: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -3020,15 +3017,7 @@ impl Backend {
         let staged = self.staged.lock().unwrap().take_if(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s);
         self.clear_staged();
         let replay = self.current.lock().unwrap().take().filter(|(id, s)| *id == video_id && replayable(s)).map(|(_, s)| s);
-        let standby = self.standby.lock().unwrap().take();
-        let standby = standby.and_then(|(id, s)| {
-            let usable = id == video_id && self.stream_usable(&s);
-            if !usable {
-                s.cancel();
-            }
-            usable.then_some(s)
-        });
-        let ready = take_prefetched(&self.prefetched, &video_id, replay.or(standby), |s| self.stream_usable(s));
+        let ready = take_prefetched(&self.prefetched, &video_id, replay, |s| self.stream_usable(s));
         let ready = match (ready, staged) {
             (Some(r), Some(st)) => {
                 if !Arc::ptr_eq(&r, &st) {
@@ -3631,12 +3620,10 @@ impl Backend {
     /// `refused`, a stream of `video_id`, stopped coming for good. If it's what plays, the
     /// next source in line is opened right away and the engine goes over to it while there's
     /// still some of this one to play (`AudioCmd::Improve`): the song would fall silent where
-    /// this one ends otherwise, for as long as opening another takes. Where it can't go over
-    /// (this one is an MP4, which isn't read partway), it's picked up from there as ever
-    /// (`ui::App::recover`), with the other one open already (`standby`).
+    /// this one ends otherwise, for as long as opening another takes. Where it can't go over,
+    /// it's picked up from there as ever (`ui::App::recover`), from a stream opened then.
     async fn go_on_elsewhere(&self, video_id: &str, refused: Arc<Shared>) {
-        // The backup stream is offered first, not just played. A podcast's file has no other.
-        if refused.feed || refused.failure().is_none_or(|f| f.offer_backup) {
+        if !can_go_on_from(&refused) {
             return;
         }
         let status = self.audio.status.clone();
@@ -3648,9 +3635,7 @@ impl Backend {
             Err(e) => return log::info!("{video_id}: nothing to go on from before its stream runs out: {e:#}"),
         };
         log::info!("{video_id}: going over to another stream before the refused one runs out");
-        let declined = stands_by(self.current.clone(), self.standby.clone(), refused.clone());
-        let taken = takes_over(self.current.clone(), refused, shared.clone());
-        self.audio.send(AudioCmd::Improve(crate::audio::Better { generation, shared, wanted: Box::new(|| true), taken, declined }));
+        self.audio.send(AudioCmd::Improve(goes_on(generation, self.current.clone(), refused, shared)));
     }
 
     /// Settings › Storage › Keep played songs on disk: keep `buffer`, `video_id`'s stream
@@ -4923,20 +4908,18 @@ fn takes_over(current: StreamSlot, playing: Arc<Shared>, better: Arc<Shared>) ->
     })
 }
 
-/// What the song could have gone on from, not gone over to (`audio::Better::declined`), is
-/// kept in `standby` for as long as it's still played from `playing`.
-fn stands_by(current: StreamSlot, standby: StreamSlot, playing: Arc<Shared>) -> Box<dyn FnOnce(Arc<Shared>) + Send> {
-    Box::new(move |better| {
-        let current = current.lock().unwrap();
-        let id = current.as_ref().filter(|(_, s)| Arc::ptr_eq(s, &playing)).map(|(id, _)| id.clone());
-        let unused = match id {
-            Some(id) if better.error().is_none() => standby.lock().unwrap().replace((id, better)).map(|(_, s)| s),
-            _ => Some(better),
-        };
-        if let Some(unused) = unused {
-            unused.cancel();
-        }
-    })
+/// `better`, for the play `generation` to go on from in place of `refused`. Not gone over to,
+/// it's canceled: its decoder, once opened, stops its download as it's dropped, so a play
+/// couldn't start from it.
+fn goes_on(generation: u64, current: StreamSlot, refused: Arc<Shared>, better: Arc<Shared>) -> crate::audio::Better {
+    crate::audio::Better { generation, shared: better.clone(), wanted: Box::new(|| true), taken: takes_over(current, refused, better), declined: Box::new(|s| s.cancel()) }
+}
+
+/// Whether a song can go over to another stream from `refused`, which stopped coming for
+/// good. The backup stream is offered first, not just played; a podcast's file has no other;
+/// and an MP4 cut short can't be lined up with one (`stream::InMemory`).
+fn can_go_on_from(refused: &Shared) -> bool {
+    !refused.feed && refused.failure().is_some_and(|f| !f.offer_backup) && refused.in_memory_reads() == stream::InMemory::Now
 }
 
 /// Whether the current song is played from `stream`.
@@ -9812,13 +9795,6 @@ mod own_source_tests {
         assert!(!waiting.is_finished());
         status.mark_listen(8);
         assert_eq!(waiting.await.unwrap(), Some(8));
-        // Not gone over to, the other one is there for when this one runs out; another
-        // song's isn't kept.
-        let (standby, late) = (StreamSlot::default(), stream());
-        stands_by(current.clone(), standby.clone(), refused.clone())(better.clone());
-        assert!(standby.lock().unwrap().as_ref().is_some_and(|(id, s)| id == "v" && Arc::ptr_eq(s, &better)) && !better.cancelled());
-        stands_by(current.clone(), standby.clone(), stream())(late.clone());
-        assert!(late.cancelled() && !better.cancelled());
         // Gone over to, a replay is from the other one.
         takes_over(current.clone(), refused.clone(), better.clone())();
         assert!(plays(&current, &better));
@@ -9828,6 +9804,46 @@ mod own_source_tests {
         let t0 = tokio::time::Instant::now();
         assert_eq!(playing_from(&status, &current, &refused).await, None);
         assert!(t0.elapsed() < START_WAIT_POLL);
+    }
+
+    /// The other stream, not gone over to, isn't what the song is picked up from: it has come
+    /// only partly, and stops as its decoder is dropped.
+    #[test]
+    fn a_stream_not_gone_over_to_isnt_played_from() {
+        let bytes = [FLAC, &vec![0; 3 * 256 * 1024]].concat();
+        for opened in [true, false] {
+            let better = Shared::new(bytes.len() as u64, 1000, None, false, false);
+            better.put_for_test(0, better.split_for_test(&bytes)[0].clone());
+            let refused = Shared::from_bytes(FLAC.to_vec(), 1000, None);
+            refused.fail_for_test("403", true, true);
+            let current: StreamSlot = Arc::new(Mutex::new(Some(("v".to_owned(), refused.clone()))));
+            let offer = goes_on(7, current.clone(), refused.clone(), better.clone());
+            // Handed back first, then its decoder goes, as the engine drops them.
+            let decoder = opened.then(|| stream::decoder(better.clone(), false).unwrap());
+            (offer.declined)(offer.shared);
+            drop(decoder);
+            assert!(better.cancelled() && !better.is_complete());
+            // The play that picks the song up finds nothing open, and opens it afresh.
+            assert!(plays(&current, &refused));
+            assert!(take_prefetched(&StreamSlot::default(), "v", played_again(&current, "v"), |_| true).is_none());
+        }
+    }
+
+    /// No other stream is opened where the song couldn't go over to it.
+    #[test]
+    fn a_song_goes_on_only_from_a_stream_read_partway() {
+        let refused = |opus: bool| {
+            let s = Shared::new(3 * 256 * 1024, 60_000, None, opus, false);
+            s.put_for_test(0, bytes::Bytes::from_static(b"\0\0\0\x18ftypdash"));
+            assert!(!can_go_on_from(&s), "it's still coming");
+            s.fail_for_test("403", true, true);
+            s
+        };
+        assert!(can_go_on_from(&refused(true)));
+        assert!(!can_go_on_from(&refused(false)), "an MP4");
+        let backup = refused(true);
+        backup.mark_after_bot_check();
+        assert!(!can_go_on_from(&backup), "the backup stream is offered");
     }
 
     /// YouTube's stream stops for good while the sources are still asked: once the

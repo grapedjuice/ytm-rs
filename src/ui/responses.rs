@@ -21,6 +21,7 @@ impl App {
         let cover = self.media_cover.lock().unwrap().take();
         // The listed track's art.
         if let Some((id, file)) = cover
+            && !crate::covers::hidden()
             && self.current().is_some_and(|t| t.id == id)
             && let Some(m) = &mut self.media
         {
@@ -595,6 +596,8 @@ impl App {
                 }
             }
             Resp::Art { key, art } => {
+                // Asked for before covers were hidden.
+                let art = art.filter(|_| !crate::covers::hidden());
                 // An older request's failure doesn't take away a cover already showing.
                 let covered = self.art_key.as_deref() == Some(key.as_str()) && !self.art_uncovered;
                 if self.current_id() == Some(key.as_str()) && (art.is_some() || !covered) {

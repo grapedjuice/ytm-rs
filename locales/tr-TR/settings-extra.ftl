@@ -19,3 +19,30 @@ extra-shortcuts-blocked = Sistem Aeri'nin kısayol oluşturmasına izin vermiyor
 extra-unavailable-here = Burada mevcut değil
 extra-shortcut-app-conflict = Başka bir uygulama bunu kullanıyor olabilir
 extra-reset = Sıfırla
+extra-shortcut-clear = Temizle
+extra-shortcuts-on = Sistem genelinde kısayolları kullan
+extra-shortcuts-focused = Yalnızca bu pencere öndeyken
+extra-shortcuts-focused-desc = Başka bir uygulama öndeyken bu tuşları o alır. Pencereyi göster veya gizle yine çalışır.
+themes-installed = Yüklü
+themes-remove = Kaldır
+themes-import = Tema dosyası içe aktar
+themes-top = Topluluktan öne çıkan temalar
+themes-browse = Tüm temalara göz at
+themes-downloads =
+    { $count ->
+        [one] 1 indirme
+       *[other] { $count } indirme
+    }
+themes-by-and-downloads = { $name } tarafından · { $downloads }
+themes-link-install = Bu temayı yükle
+themes-applied = { $name } teması uygulandı
+themes-installed-toast = { $name } yüklendi
+themes-removed = { $name } kaldırıldı
+themes-remove-failed = { $name } kaldırılamadı
+themes-already-included = { $name } zaten dahil
+themes-failed-unreachable = Tema sitesine ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.
+themes-failed-no-site = Siteden tema yüklemek henüz kullanılamıyor.
+themes-failed-not-found = Bu tema bulunamadı. Kaldırılmış olabilir.
+themes-failed-newer = Bu tema Aeri'nin daha yeni bir sürümünü gerektiriyor.
+themes-failed-invalid = Bu geçerli bir tema dosyası değil.
+themes-failed-save = Tema kaydedilemedi.

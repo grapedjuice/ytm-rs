@@ -732,7 +732,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         }
         x += icon_w;
     } else if let Some(g) = glyph {
-        icon_at(ui, pos2(x + 8.0, r.center().y), g, 17.0, fg);
+        icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
         x += icon_w;
     }
     if labelled {
@@ -861,6 +861,11 @@ fn steady_url_for(ctx: &egui::Context, base: &str, px: u32, wide: bool) -> Strin
     }
 }
 
+/// The note on a cover's empty panel when there is no cover to draw.
+pub fn cover_note(ui: &Ui, rect: Rect) {
+    icon_at(ui, rect.center(), icon::MUSIC, rect.width().min(rect.height()) * 0.3, theme::text_faint());
+}
+
 /// Paint a cover image (square-cropped, CDN-resized) with a placeholder underneath.
 pub fn paint_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) {
     cover_shown(ui, rect, thumbs, radius, zoom);
@@ -873,7 +878,10 @@ pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, rad
     use std::f32::consts::FRAC_PI_2;
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((side * ppp) as u32);
-    let Some(thumb) = pick_thumb(thumbs, px.min(544)) else { return };
+    let Some(thumb) = pick_thumb(thumbs, px.min(544)) else {
+        paint_cover_px(ui, rect, thumbs, radius, 1.0, px);
+        return;
+    };
     let url = steady_url(ui.ctx(), &thumb.url, px);
     let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url.as_str()).load_for_size(ui.ctx(), rect.size()) else {
         paint_cover_px(ui, rect, thumbs, radius, 1.0, px);
@@ -975,12 +983,24 @@ pub fn paint_song_cover_px(ui: &Ui, rect: Rect, t: &Track, radius: f32, px: u32)
 
 /// [`paint_song_cover_px`] showing the middle of the cover, `zoom` times its size.
 fn paint_song_cover_zoomed(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) {
+    song_cover_shown(ui, rect, t, radius, zoom, px);
+}
+
+/// [`paint_song_cover_px`], saying whether the picture itself showed (not yet while it loads).
+pub fn paint_song_cover_shown(ui: &Ui, rect: Rect, t: &Track, radius: f32, px: u32) -> bool {
+    song_cover_shown(ui, rect, t, radius, 1.0, px)
+}
+
+fn song_cover_shown(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) -> bool {
     if !ui.is_rect_visible(rect) {
-        return;
+        return true;
     }
     match file_cover(ui, t, px) {
-        Some((texture, uv)) => paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE),
-        None => paint_cover_px(ui, rect, &t.thumbs, radius, zoom, px),
+        Some((texture, uv)) => {
+            paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE);
+            true
+        }
+        None => cover_px_shown(ui, rect, &t.thumbs, radius, zoom, px, false),
     }
 }
 
@@ -1027,6 +1047,10 @@ fn file_cover(ui: &Ui, t: &Track, px: u32) -> Option<(egui::load::SizedTexture, 
 /// [`file_cover`] where the song's own cover is drawn from `url`, `px` across: for the
 /// covers that pick theirs another way. `None` for a song that has none to fetch.
 pub fn file_cover_for(ui: &Ui, t: &Track, url: Option<&str>, px: u32) -> Option<(egui::load::SizedTexture, Rect)> {
+    // Covers hidden: a downloaded song's file cover is a cover too, so it goes the same way.
+    if crate::covers::hidden() {
+        return None;
+    }
     let ctx = ui.ctx();
     let failed = match url {
         Some(url) => {
@@ -1087,7 +1111,7 @@ fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32,
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, radius, theme::glass_panel(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        icon_at(ui, rect.center(), icon::MUSIC, rect.width().min(rect.height()) * 0.3, theme::text_faint());
+        cover_note(ui, rect);
         return false;
     };
     let zoom_uv = |mut uv: Rect| {
@@ -1121,19 +1145,26 @@ pub fn paint_when_ready(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect) {
     }
 }
 
-/// [`paint_song_cover_px`] with its own corners.
-pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRadius, px: u32) {
+/// [`paint_song_cover_px`] with its own corners, saying whether the picture showed.
+pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRadius, px: u32) -> bool {
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
     if let Some((texture, uv)) = file_cover(ui, song, px) {
         egui::Image::from_texture(texture).uv(uv).corner_radius(corners).paint_at(ui, rect);
-        return;
+        return true;
     }
-    let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
+    let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else {
+        if crate::covers::hidden() {
+            cover_note(ui, rect);
+        }
+        return false;
+    };
     let url = steady_url(ui.ctx(), &t.url, px);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
         egui::Image::from_texture(texture).uv(t.square_uv()).corner_radius(corners).paint_at(ui, rect);
+        return true;
     }
+    false
 }
 
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
@@ -1177,16 +1208,22 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
 /// The cover as a disc rotated by `angle` (radians): a textured triangle fan, since
 /// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]);
 /// the song's cover, or the one in its file like [`paint_song_cover`].
-pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint: Color32, px: u32) {
+/// Says whether the picture showed (not while it loads).
+pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint: Color32, px: u32) -> bool {
     ui.painter().circle_filled(center, r, theme::glass_panel(0.07));
     let px = fetch_px(px);
     let (texture, uv) = if let Some(file) = file_cover(ui, song, px) {
         file
     } else {
-        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return };
+        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else {
+            if crate::covers::hidden() {
+                cover_note(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)));
+            }
+            return false;
+        };
         let url = steady_url(ui.ctx(), &t.url, px);
         // While it loads, the loader wakes the UI once it's ready.
-        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return };
+        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return false };
         (texture, t.square_uv())
     };
     let (uc, uh) = (uv.center(), uv.width() / 2.0);
@@ -1213,6 +1250,7 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint:
         }
     }
     ui.painter().add(egui::Shape::mesh(mesh));
+    true
 }
 
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
@@ -1733,6 +1771,27 @@ pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
     ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::unique("hidden-tracks"))).is_some_and(|h| h.contains(id))
 }
 
+/// The name of the playlist Ctrl+click on a song's Add to playlist adds to, for its menus.
+pub(super) fn set_quick_add(ctx: &egui::Context, playlist: Option<String>) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("quick-add"), playlist));
+}
+
+/// A song menu's Add to playlist, `resp`, `picked` or not: it asks which, and Ctrl+click
+/// (Cmd on macOS) adds to the playlist picked last, which its tooltip names.
+fn add_to_playlist(ui: &Ui, resp: Response, picked: bool, t: &Track, acts: &mut Vec<Action>) {
+    let quick = ui.ctx().data(|d| d.get_temp::<Option<String>>(egui::Id::unique("quick-add"))).flatten();
+    if picked {
+        acts.push(match quick.is_some() && ui.input(|i| i.modifiers.command) {
+            true => Action::QuickAddToPlaylist(t.clone()),
+            false => Action::AddToPlaylist(vec![t.clone()]),
+        });
+    }
+    if let Some(playlist) = quick {
+        let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        resp.on_hover_text(crate::tr!("ui-quick-add-hint", key = key, playlist = playlist));
+    }
+}
+
 /// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
 /// where it is in the queue, for a row of the queue's own.
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
@@ -1752,9 +1811,8 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
         acts.push(Action::Hide(t.id.clone(), !hidden));
     }
-    if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
-        acts.push(Action::AddToPlaylist(vec![t.clone()]));
-    }
+    let (resp, picked) = menu_row_at(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist"), false, None, false);
+    add_to_playlist(ui, resp, picked, t, acts);
     if let Some(remove) = remove
         && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
     {
@@ -1839,28 +1897,28 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         let icon = |ui: &mut Ui, glyph: char, label: &str| {
             let (r, resp, color) = cell(ui, label);
             icon_at(ui, r.center(), glyph, 16.0, color);
-            if resp.clicked() {
+            let picked = resp.clicked();
+            if picked {
                 ui.close();
             }
-            resp.clicked()
+            (resp, picked)
         };
-        if icon(ui, icon::THUMBS_DOWN, crate::tr!("ui-dislike-song")) {
+        if icon(ui, icon::THUMBS_DOWN, crate::tr!("ui-dislike-song")).1 {
             acts.push(Action::Dislike(t.clone()));
         }
-        if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
-            acts.push(Action::AddToPlaylist(vec![t.clone()]));
-        }
-        if icon(ui, icon::LINK, crate::tr!("ui-copy-link")) {
+        let (resp, picked) = icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist"));
+        add_to_playlist(ui, resp, picked, t, acts);
+        if icon(ui, icon::LINK, crate::tr!("ui-copy-link")).1 {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
         match crate::downloads::file_for(t) {
             Some(path) => {
-                if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
+                if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")).1 {
                     crate::downloads::show_file(&path);
                 }
             }
             None => {
-                if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")) {
+                if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")).1 {
                     acts.push(Action::Download(t.clone()));
                 }
             }
@@ -2757,32 +2815,62 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
 /// shelf, and the ⋮ when `hide` is given. Returns the arrow clicks and whether the action
 /// was clicked.
 pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
+    let (res, clicked) = shelf_header_buttons(ui, title, strap, strap_thumb, arrows, action.map(HeaderButton::new).as_slice(), hide);
+    (res, clicked.is_some())
+}
+
+/// A button in a shelf's heading.
+pub struct HeaderButton<'a> {
+    pub label: &'a str,
+    pub glyph: Option<char>,
+    pub hint: Option<&'a str>,
+    pub enabled: bool,
+}
+
+impl<'a> HeaderButton<'a> {
+    pub fn new(label: &'a str) -> Self {
+        Self { label, glyph: None, hint: None, enabled: true }
+    }
+}
+
+/// [`shelf_header`] with `buttons` left of the arrows, in order, and the ⋮ when `hide` is
+/// given. Where the title wouldn't fit on one line beside them, those with an icon show only
+/// that. Returns the arrow clicks and which button was clicked.
+pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, buttons: &[HeaderButton], hide: Option<&mut bool>) -> ((bool, bool), Option<usize>) {
     let mut res = (false, false);
-    let mut clicked = false;
+    let mut clicked = None;
     let look = &crate::preset::active().app;
     ui.add_space(26.0);
     ui.horizontal(|ui| {
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 20.0, theme::glass(0.1));
-            paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            if crate::covers::hidden() {
+                cover_note(ui, r);
+            } else {
+                paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
             ui.add_space(4.0);
         }
         // The buttons' room is kept free, so a long title wraps before it: 34 per icon
-        // button, plus the action pill's own width where there is one.
-        let buttons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
-        let mut room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
-        if let Some(label) = action {
-            room += pill_width(ui, label, None) + ui.spacing().item_spacing.x;
+        // button, plus the pills' own widths.
+        let icons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
+        let mut room = icons as f32 * (34.0 + ui.spacing().item_spacing.x);
+        room += buttons.iter().map(|b| pill_width(ui, b.label, b.glyph) + ui.spacing().item_spacing.x).sum::<f32>();
+        let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text());
+        let icon_only = buttons.iter().any(|b| b.glyph.is_some())
+            && egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x > ui.available_width() - room;
+        if icon_only {
+            room -= buttons.iter().filter(|b| b.glyph.is_some()).map(|b| pill_width(ui, b.label, b.glyph) - 38.0).sum::<f32>();
         }
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
-            ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
+            ui.label(heading);
         });
-        if arrows.is_some() || action.is_some() || hide.is_some() {
+        if arrows.is_some() || !buttons.is_empty() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(hide) = hide {
                     // Keyed by the title, so a menu left open closes when a refreshed Home puts
@@ -2811,8 +2899,15 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
                     });
                 }
                 // Left of the arrows, so they and the menu line up with every other shelf's.
-                if let Some(label) = action {
-                    clicked = pill(ui, label, None, false).clicked();
+                for (i, b) in buttons.iter().enumerate().rev() {
+                    let labelled = b.glyph.is_none() || !icon_only;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None).0).inner;
+                    if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
+                        resp = resp.on_hover_text(hint);
+                    }
+                    if resp.clicked() {
+                        clicked = Some(i);
+                    }
                 }
             });
         }
@@ -2989,6 +3084,9 @@ fn h_scroll_with<R>(
     (inner, reached_end)
 }
 
+/// How far past a shelf's end its end card's shadow may show: about the page's left margin.
+const SHADOW_ROOM: f32 = 28.0;
+
 #[allow(clippy::too_many_arguments)]
 fn scroll_strip<R>(
     ui: &mut Ui,
@@ -3089,7 +3187,14 @@ fn scroll_strip<R>(
             stop_glide(ui.ctx());
         }
     }
+    let page_clip = ui.clip_rect();
     let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
+        // At either end, that end's card is whole: its shadow reaches past the shelf into
+        // the page's margin instead of being cut off at the shelf's edge.
+        let (clip, start) = (ui.clip_rect(), ui.max_rect().left());
+        let left = if clip.left() - start < 0.5 { clip.left() - SHADOW_ROOM } else { clip.left() };
+        let right = if start + content_width - clip.right() < 0.5 { clip.right() + SHADOW_ROOM } else { clip.right() };
+        ui.set_clip_rect(Rect::from_x_y_ranges(left..=right, clip.y_range()).intersect(page_clip));
         ui.set_min_width(content_width);
         add(ui)
     }).inner);
@@ -4012,6 +4117,55 @@ mod go_to_album_tests {
 }
 
 #[cfg(test)]
+mod shelf_header_tests {
+    use super::{HeaderButton, shelf_header_buttons};
+    use crate::theme::icon;
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    /// `buttons` in the heading of a page `width` wide: which was clicked,
+    /// where each is, and where the cards start.
+    fn header(ctx: &egui::Context, width: f32, buttons: &[HeaderButton], events: Vec<Event>) -> (Option<usize>, Vec<Rect>, f32) {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 400.0))), events, ..Default::default() };
+        let (mut clicked, mut below) = (None, 0.0);
+        let mut out = ctx.run_ui(raw, |ui| {
+            clicked = shelf_header_buttons(ui, "From your library", None, None, Some((false, true)), buttons, None).1;
+            below = ui.cursor().top();
+        });
+        out.textures_delta.clear();
+        let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+        let rects = buttons.iter().map(|b| {
+            let r = nodes.iter().find_map(|(_, n)| (n.label() == Some(b.label)).then(|| n.bounds()).flatten()).unwrap();
+            Rect::from_min_max(egui::pos2(r.x0 as f32, r.y0 as f32), egui::pos2(r.x1 as f32, r.y1 as f32))
+        });
+        (clicked, rects.collect(), below)
+    }
+
+    #[test]
+    fn a_shelf_s_buttons_are_told_apart_and_keep_its_height() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let buttons = [
+            HeaderButton { glyph: Some(icon::PLAY), ..HeaderButton::new("Play") },
+            HeaderButton { glyph: Some(icon::SHUFFLE), ..HeaderButton::new("Shuffle") },
+            HeaderButton::new("Show all"),
+        ];
+        let bare = header(&ctx, 900.0, &[], vec![]).2;
+        let (_, wide, below) = header(&ctx, 900.0, &buttons, vec![]);
+        assert!((below - bare).abs() <= 4.0, "{below} with buttons, {bare} without");
+        assert!(wide[0].right() < wide[1].left() && wide[1].right() < wide[2].left(), "{wide:?}");
+        for (i, r) in wide.iter().enumerate() {
+            let button = |pressed| Event::PointerButton { pos: r.center(), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            header(&ctx, 900.0, &buttons, vec![Event::PointerMoved(r.center()), button(true)]);
+            assert_eq!(header(&ctx, 900.0, &buttons, vec![button(false)]).0, Some(i));
+        }
+        // With no room for the title beside them, only those with an icon lose their label.
+        let narrow = header(&ctx, 440.0, &buttons, vec![]).1;
+        assert!(narrow[0].width() < wide[0].width() && narrow[1].width() < wide[1].width(), "{narrow:?}");
+        assert_eq!(narrow[2].width(), wide[2].width());
+    }
+}
+
+#[cfg(test)]
 mod menu_width_tests {
     use egui::{CentralPanel, Pos2, RawInput, Rect, vec2};
 
@@ -4213,6 +4367,56 @@ mod hidden_song_tests {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(HashSet::from(["a".to_owned()]))));
         assert!(song_hidden(&ctx, "a"));
         assert!(!song_hidden(&ctx, "b"));
+    }
+}
+
+#[cfg(test)]
+mod quick_add_tests {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Ui, vec2};
+
+    use super::{set_quick_add, song_action_icons, song_actions};
+    use crate::model::Track;
+    use crate::ui::Action;
+
+    /// Clicks what `show` draws at each of `at`: what its Add to playlist did.
+    fn click(show: impl Fn(&mut Ui, &mut Vec<Action>), playlist: Option<&str>, modifiers: Modifiers, at: impl Iterator<Item = Pos2>) -> Vec<Action> {
+        let ctx = egui::Context::default();
+        let mut acts = Vec::new();
+        for pos in at {
+            for pressed in [None, Some(true), Some(false)] {
+                let events = match pressed {
+                    None => vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos)],
+                    Some(pressed) => vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers }],
+                };
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 900.0))), events, ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    set_quick_add(ui.ctx(), playlist.map(str::to_owned));
+                    show(ui, &mut acts);
+                });
+                output.textures_delta.clear();
+            }
+        }
+        acts.retain(|a| matches!(a, Action::AddToPlaylist(_) | Action::QuickAddToPlaylist(_)));
+        acts
+    }
+
+    #[test]
+    fn only_ctrl_click_with_a_playlist_to_add_to_skips_the_dialog() {
+        let t = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+        // Clicks all over the menu; only what Add to playlist did is kept.
+        let row = |playlist, modifiers| click(|ui, acts| song_actions(ui, &t, None, false, None, None, acts), playlist, modifiers, (0..45).map(|y| Pos2::new(60.0, 4.0 + 8.0 * y as f32)));
+        let icon = |playlist, modifiers| click(|ui, acts| song_action_icons(ui, &t, false, acts), playlist, modifiers, (0..30).map(|x| Pos2::new(5.0 + 10.0 * x as f32, 20.0)));
+        for (playlist, modifiers, quick) in [
+            (Some("Chill"), Modifiers::COMMAND, true),
+            (Some("Chill"), Modifiers::NONE, false),
+            (Some("Chill"), Modifiers::SHIFT, false),
+            (None, Modifiers::COMMAND, false),
+        ] {
+            for acts in [row(playlist, modifiers), icon(playlist, modifiers)] {
+                assert!(!acts.is_empty(), "never clicked");
+                assert!(acts.iter().all(|a| matches!(a, Action::QuickAddToPlaylist(s) if s.id == "t1") == quick), "{playlist:?} {modifiers:?}");
+            }
+        }
     }
 }
 

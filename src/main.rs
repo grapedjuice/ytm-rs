@@ -6,6 +6,7 @@ mod i18n;
 mod appicon;
 mod autostart;
 mod fullscreen;
+mod dash;
 mod hls;
 mod proxy;
 mod quality;
@@ -22,6 +23,7 @@ mod bidi;
 mod audio_cache;
 mod cache;
 mod canvas;
+mod covers;
 mod deeplink;
 mod destination;
 mod discord;
@@ -45,6 +47,7 @@ mod login;
 mod link;
 mod listenbrainz;
 mod locale;
+mod lookups;
 mod lyrics;
 mod lyrics_cache;
 #[cfg(target_os = "macos")]
@@ -74,6 +77,7 @@ mod translate;
 mod tray;
 mod trim;
 mod turnstile;
+mod tv;
 mod ui;
 mod update;
 mod video;
@@ -484,7 +488,9 @@ fn keep_last_log(dir: &std::path::Path) {
 fn init_logging() {
     let mut builder = env_logger::Builder::from_env(
         // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,ytm_rs=debug cargo build.
-        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info")),
+        // The Discord crate warns on every failed connect, and we retry every 15 s while Discord
+        // is closed, which would bury the rest of the log.
+        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info,discord_rich_presence=error")),
     );
     if let Some(path) = log_file_path() {
         if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -634,7 +640,7 @@ fn settle_window_system() {
         log::info!("window: X11 (XWayland), for Close to tray or Keep on top on Wayland");
         // SAFETY: nothing else is running yet (no thread has been started), so nothing
         // reads the environment while it changes. winit picks Wayland whenever
-        // WAYLAND_DISPLAY is set; GTK (the tray, the sign-in window) goes by GDK_BACKEND.
+        // WAYLAND_DISPLAY is set; GTK (the sign-in window) goes by GDK_BACKEND.
         unsafe {
             if let Some(d) = std::env::var_os("WAYLAND_DISPLAY") {
                 std::env::set_var("YTM_WAYLAND_DISPLAY", d);

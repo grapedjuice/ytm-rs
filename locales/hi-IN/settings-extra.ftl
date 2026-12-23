@@ -19,3 +19,29 @@ extra-shortcuts-blocked = सिस्टम Aeri को शॉर्टकट �
 extra-unavailable-here = यहां उपलब्ध नहीं है
 extra-shortcut-app-conflict = हो सकता है कि कोई अन्य ऐप इसका उपयोग कर रहा हो
 extra-reset = रीसेट करें
+extra-shortcut-clear = साफ़ करें
+extra-shortcuts-on = सिस्टम-व्यापी शॉर्टकट इस्तेमाल करें
+extra-shortcuts-focused = केवल जब यह विंडो सामने हो
+extra-shortcuts-focused-desc = जब कोई और ऐप सामने हो, तो ये कुंजियाँ उसे मिलती हैं। विंडो दिखाना या छिपाना फिर भी काम करता है।
+themes-installed = इंस्टॉल की गईं
+themes-remove = हटाएँ
+themes-import = थीम फ़ाइल आयात करें
+themes-top = समुदाय की शीर्ष थीमें
+themes-browse = सभी थीमें देखें
+themes-downloads = { $count ->
+    [one] { $count } डाउनलोड
+   *[other] { $count } डाउनलोड
+    }
+themes-by-and-downloads = { $name } द्वारा · { $downloads }
+themes-link-install = यह थीम इंस्टॉल करें
+themes-applied = थीम { $name } लागू की गई
+themes-installed-toast = { $name } इंस्टॉल की गई
+themes-removed = { $name } हटाई गई
+themes-remove-failed = { $name } नहीं हटाई जा सकी
+themes-already-included = { $name } पहले से शामिल है
+themes-failed-unreachable = थीम साइट तक नहीं पहुँच सके। कनेक्शन जाँचें और फिर कोशिश करें।
+themes-failed-no-site = साइट से थीमें इंस्टॉल करना अभी उपलब्ध नहीं है।
+themes-failed-not-found = वह थीम नहीं मिली। हो सकता है उसे हटा दिया गया हो।
+themes-failed-newer = इस थीम के लिए Aeri का नया संस्करण चाहिए।
+themes-failed-invalid = यह मान्य थीम फ़ाइल नहीं है।
+themes-failed-save = थीम सहेजी नहीं जा सकी।

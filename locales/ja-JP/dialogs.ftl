@@ -2,6 +2,8 @@
 
 dialog-clear-cache-title = キャッシュを削除しますか？
 dialog-cache-freed-size = 空き容量が { $size } 増えます。
+dialog-clear-history-title = 再生履歴を消去しますか？
+dialog-clear-history-body = このパソコンに記録された再生は、すべてのアカウント分が削除されます。この操作は取り消せません。
 dialog-cache-frees-space = 空き容量が増えます。
 dialog-delete-playlist-title = プレイリストを削除しますか？
 dialog-delete-playlist = プレイリストを削除
@@ -10,6 +12,16 @@ dialog-delete-upload = アップロードした曲を削除
 # Before each of the listener's own audio sources is added.
 dialog-add-source-title = この音源の取得元を追加しますか？
 dialog-add-source = 取得元を追加
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = このテーマをインストールしますか？
+dialog-theme-link-body = Aeri がテーマギャラリーからテーマ { $id } をダウンロードし、それに切り替えます。
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = 同じ ID のインストール済みテーマ { $name } を置き換えます。
+dialog-theme-link-install = テーマをインストール
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = テーマを切り替えますか？
+dialog-theme-switch-body = 内蔵テーマ { $name } に切り替えますか？
+dialog-theme-switch = 切り替える
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name }（{ $host }）には、再生する曲と再生待ちの曲の曲名・アーティスト名が送信されます。「追加した取得元からダウンロード」をオンにすると、ダウンロードする曲の情報も送信されます。また、接続元の IP アドレス（プロキシを使用している場合はその IP アドレス）も取得元に伝わります。Aeri は取得元の提供や検証を行っていません。信頼でき、利用する権利のある取得元のみを追加してください。
 dialog-name = 名前

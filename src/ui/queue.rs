@@ -643,6 +643,11 @@ impl Queue {
         self.entries = new.into_iter().map(|i| std::mem::take(&mut old[i])).collect();
     }
 
+    /// A song's length in seconds, if one of its entries has it.
+    pub fn duration(&self, id: &str) -> Option<u32> {
+        self.entries.iter().filter(|e| e.track.id == id).find_map(|e| e.track.duration)
+    }
+
     /// Play the entry after the current song: true when nothing was playing, so it starts now.
     pub fn play_next(&mut self, entry: impl Into<Entry>) -> bool {
         let at = self.index.map_or(0, |i| i + 1).min(self.entries.len());
@@ -1233,6 +1238,15 @@ mod tests {
         assert!(!q.name_album("a", &album("Other")));
         assert!(!q.name_album("gone", &album("Found")));
         assert_eq!(q.current().and_then(|t| t.album.as_ref()).map(|a| a.name.as_str()), Some("Found"));
+    }
+
+    #[test]
+    fn a_songs_length_comes_from_whichever_entry_has_it() {
+        let mut q = queue(&["a", "b", "a"], 0, Repeat::Off);
+        q.entries[2].track.duration = Some(245);
+        assert_eq!(q.duration("a"), Some(245));
+        assert_eq!(q.duration("b"), None);
+        assert_eq!(q.duration("gone"), None);
     }
 
     fn queue(songs: &[&str], index: usize, repeat: Repeat) -> Queue {

@@ -12,6 +12,8 @@ login-youtube = Masuk ke YouTube Music
 login-lyrics = Memverifikasi akses lirik
 login-failed = Gagal membuka jendela masuk: { $error }
 login-spotify-failed = Gagal membuka jendela masuk Spotify: { $error }
+# The sign-in window's Edit menu on macOS, which holds Cut, Copy, Paste and Select All.
+login-menu-edit = Edit
 backend-error = { $operation } gagal: { $error }
 backend-unexpected-reply = YouTube tidak merespons dengan benar
 backend-offline = Tidak dapat menghubungi YouTube Music. Lagu yang sudah diunduh tetap dapat diputar dari Koleksi › Unduhan.
@@ -19,12 +21,17 @@ backend-offline-in-downloads = Tidak dapat menghubungi YouTube Music. Lagu yang 
 backend-offline-proxy = Tidak dapat menghubungi YouTube Music melalui proxy (Pengaturan › Jaringan › Proxy). Lagu yang sudah diunduh tetap dapat diputar.
 backend-unreachable = tidak dapat menghubungi YouTube Music
 backend-stream-refused = Belakangan ini YouTube menolak setiap stream yang tersedia untuk lagu ini; coba lagi nanti
+backend-tool-downloading = { $name } masih diunduh; coba lagi sebentar lagi
+backend-tool-failed = tidak dapat mengunduh { $name }
 backend-proxy-region = YouTube Music tidak tersedia di lokasi koneksi proxy Anda. Coba proxy atau server lain (Pengaturan › Jaringan)
+backend-region = YouTube Music tidak tersedia di negara asal koneksi ini
+backend-bot-check = Google meminta koneksi ini membuktikan bahwa ini bukan bot, jadi YouTube Music tidak akan menjawab aplikasi untuk saat ini. Coba lagi nanti atau dari jaringan lain
 backend-signed-out = Sesi YouTube Music ini telah dikeluarkan; masuk kembali
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music mengembalikan kode HTTP { $status }
 backend-http-status-message = YouTube Music mengembalikan kode HTTP { $status }: { $message }
 backend-session-expired = Sesi masuk YouTube Anda telah berakhir. Masuk kembali untuk memulihkan koleksi Anda.
+backend-cookie-no-sapisid = cookie ini tidak memiliki cookie SAPISID, jadi bukan dari sesi yang sudah masuk; masuk lagi
 backend-empty-download = “{ $title }” tidak memiliki lagu untuk diunduh
 backend-rating = Penilaian lagu
 backend-channel-switch = Beralih channel

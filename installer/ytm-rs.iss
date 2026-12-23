@@ -9,7 +9,7 @@
 #define AppName "Aeri"
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
-  #define AppVersion "0.4.2"
+  #define AppVersion "0.5.0"
 #endif
 #define AppExe "ytm-rs.exe"
 #ifdef Arm64

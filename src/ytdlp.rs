@@ -119,6 +119,67 @@ pub struct Stream {
     pub itag: Option<u32>,
     /// The bitrate yt-dlp gives (bps).
     pub bitrate: Option<u64>,
+    /// The song's videos among the formats this run listed. Only those of a `File` or `Opus`
+    /// run are kept for later: `SafariHls` asks another client.
+    pub videos: Vec<Video>,
+}
+
+/// A video without sound that yt-dlp lists: H.264 in a direct MP4 file, which is what the
+/// player here takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Video {
+    pub url: String,
+    pub itag: u32,
+    /// Bytes in the whole file, when they're known exactly.
+    pub size: Option<u64>,
+    pub width: u32,
+    pub height: u32,
+    fps: Option<u64>,
+    pub user_agent: String,
+    pub available_at: Option<f64>,
+}
+
+impl Video {
+    /// When the URL stops working (Unix time, s).
+    pub fn expires(&self) -> Option<u64> {
+        expires(&self.url)
+    }
+}
+
+/// When a googlevideo `url` stops working (Unix time, s): its `expire`.
+pub fn expires(url: &str) -> Option<u64> {
+    let url = url::Url::parse(url).ok()?;
+    url.query_pairs().find(|(k, _)| k == "expire")?.1.parse().ok()
+}
+
+/// The videos in yt-dlp's `-j` output.
+fn videos(v: &Value) -> Vec<Video> {
+    let h264 = |f: &Value| {
+        let is = |key: &str, what: &str| f[key].as_str() == Some(what);
+        // "https" is a plain file: HLS and DASH fragments are other protocols.
+        is("protocol", "https") && is("ext", "mp4") && is("acodec", "none") && f["vcodec"].as_str().is_some_and(|c| c.starts_with("avc1")) && f["has_drm"].as_bool() != Some(true)
+    };
+    let video = |f: &Value| {
+        Some(Video {
+            // Ranges are asked for in the query.
+            url: f["url"].as_str().filter(|u| u.starts_with("https://") && u.contains('?'))?.to_owned(),
+            itag: f["format_id"].as_str()?.split('-').next()?.parse().ok()?,
+            // Not `filesize_approx`, an estimate.
+            size: f["filesize"].as_u64(),
+            width: f["width"].as_u64()?.try_into().ok()?,
+            height: f["height"].as_u64()?.try_into().ok()?,
+            fps: f["fps"].as_f64().map(|n| n as u64),
+            user_agent: f["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
+            available_at: f["available_at"].as_f64(),
+        })
+    };
+    v["formats"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter(|f| h264(f)).filter_map(video).collect()
+}
+
+/// The best of `videos` at most `max_height` tall, chosen as `innertube` does: of two as
+/// tall, the lower frame rate.
+pub fn pick_video(videos: &[Video], max_height: u32) -> Option<&Video> {
+    videos.iter().filter(|v| v.height <= max_height).max_by_key(|v| (v.height, std::cmp::Reverse(v.fps)))
 }
 
 /// The longest wait for a stream's `available_at` (a 30 s ad, and some): one asking
@@ -146,9 +207,10 @@ const PROBE_EVERY: Duration = Duration::from_millis(250);
 fn after_probe(status: Option<u16>, left: Duration) -> Option<Duration> {
     match status {
         Some(200 | 206) => None,
-        Some(403) => Some(left.min(PROBE_EVERY)),
+        // Held back, or the request got no answer (a dropped connection): asked again.
+        Some(403) | None => Some(left.min(PROBE_EVERY)),
         // Not the hold: the rest of the wait, as before.
-        _ => Some(left),
+        Some(_) => Some(left),
     }
 }
 
@@ -206,6 +268,29 @@ async fn wait_until_open<F: Future<Output = Option<u16>>>(until: tokio::time::In
             }
         }
     }
+}
+
+/// How long is left of a stream's `available_at`.
+fn held_back(available_at: Option<f64>) -> anyhow::Result<Duration> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    let wait = wait_for(available_at, now)?;
+    if !wait.is_zero() {
+        log::info!("waiting up to {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
+    }
+    Ok(wait)
+}
+
+/// Waits until the file at `url` may be fetched.
+pub async fn wait_for_file(http: &reqwest::Client, url: &str, user_agent: &str, available_at: Option<f64>, cancel: Cancel<'_>) -> anyhow::Result<()> {
+    let wait = held_back(available_at)?;
+    if !wait.is_zero() {
+        let probe = |left| {
+            let get = http.get(url).header("User-Agent", user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left);
+            async move { get.send().await.ok().map(|r| r.status().as_u16()) }
+        };
+        wait_until_open(Instant::now() + wait, cancel, probe).await?;
+    }
+    Ok(())
 }
 
 /// When `bin` was put there.
@@ -340,6 +425,15 @@ static SWAP: RwLock<()> = RwLock::new(());
 /// How many newer files are waiting for `SWAP`.
 static SWAPPING: AtomicUsize = AtomicUsize::new(0);
 
+/// How many newer files have taken an older one's place this session.
+static SWAPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Goes up each time a newer yt-dlp (or another program fetched as it is) takes an
+/// older one's place: what the older one answered is not reused after that.
+pub fn swapped() -> u64 {
+    SWAPPED.load(Ordering::Relaxed)
+}
+
 /// `SWAP` for reading, waited for until `stop` is set.
 fn in_place(stop: &AtomicBool) -> Result<RwLockReadGuard<'static, ()>, Cancelled> {
     loop {
@@ -379,7 +473,8 @@ fn version_of(bin: &Path, stop: &AtomicBool) -> Option<String> {
         return Some(v.clone());
     }
     let mut cmd = Command::new(bin);
-    cmd.arg("--version");
+    // As in `run`: `bin` is in the data folder.
+    cmd.arg("--version").current_dir(bin.parent()?);
     let out = Running::start(&mut cmd).ok()?.finish(VERSION_LIMIT, stop).ok()?.filter(|o| o.status.success())?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if v.is_empty() || v.len() > 40 {
@@ -439,9 +534,12 @@ fn swap(tmp: &Path, bin: &Path) -> std::io::Result<()> {
         })?;
         // Still there if a song is running it: `tidy` has it later.
         let _ = std::fs::remove_file(&old);
+        SWAPPED.fetch_add(1, Ordering::Relaxed);
         return Ok(());
     }
-    std::fs::rename(tmp, bin)
+    std::fs::rename(tmp, bin)?;
+    SWAPPED.fetch_add(1, Ordering::Relaxed);
+    Ok(())
 }
 
 /// Where Windows has the program a newer one replaced: it can't be overwritten while a
@@ -557,6 +655,8 @@ async fn with_newer<T, F: Future<Output = (Option<SystemTime>, anyhow::Result<T>
 /// `cancel`: the stream isn't wanted any more, so a wait for it, or for yt-dlp, ends
 /// (`Cancelled`).
 pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format, cancel: Cancel<'_>) -> anyhow::Result<Stream> {
+    // `YTM_DATA_DIR` may be relative, and yt-dlp runs in another folder than this app.
+    let data_dir = &std::path::absolute(data_dir)?;
     let until = Instant::now() + FETCH_WAIT;
     let (bin, newer) = ensure(http, data_dir, YTDLP, until, cancel).await?;
     // Signed in, yt-dlp can't get at the audio without solving YouTube's challenges: with
@@ -601,20 +701,14 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
         async move { ran.await.unwrap_or_else(|e| (None, Err(e.into()))) }
     };
     let mut s = with_newer(&bin, newer, until, cancel, attempt).await?;
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-    let wait = wait_for(s.available_at, now)?;
-    if !wait.is_zero() {
-        log::info!("waiting up to {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
-        match format {
-            Format::SafariHls => pause(wait, cancel).await?,
-            Format::File | Format::Opus => {
-                let probe = |left| {
-                    let get = http.get(&s.url).header("User-Agent", &s.user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left);
-                    async move { get.send().await.ok().map(|r| r.status().as_u16()) }
-                };
-                wait_until_open(Instant::now() + wait, cancel, probe).await?;
+    match format {
+        Format::SafariHls => {
+            let wait = held_back(s.available_at)?;
+            if !wait.is_zero() {
+                pause(wait, cancel).await?;
             }
         }
+        Format::File | Format::Opus => wait_for_file(http, &s.url, &s.user_agent, s.available_at, cancel).await?,
     }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
     if format != Format::SafariHls && s.size == 0 {
@@ -682,7 +776,10 @@ impl Unpacked {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("{UNPACKED}{nonce}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let temp = std::env::temp_dir();
+        // Not relative: yt-dlp runs in another folder than this app.
+        let temp = std::path::absolute(&temp).unwrap_or(temp);
+        let dir = temp.join(format!("{UNPACKED}{nonce}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         #[cfg(unix)]
         let made = {
             use std::os::unix::fs::DirBuilderExt;
@@ -862,6 +959,9 @@ fn run(bin: &Path, version: Option<&str>, ask: &Ask, in_place: RwLockReadGuard<'
     written?;
 
     let mut cmd = Command::new(bin);
+    // yt-dlp takes a config file, whose options can run commands, and on Windows Node or
+    // Deno too, from the folder it's started in: not the one this app was started from.
+    cmd.current_dir(data_dir);
     let selector = selector(format);
     cmd.args(["--extractor-args", &extractor_args(format, version)]);
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
@@ -916,6 +1016,7 @@ fn run(bin: &Path, version: Option<&str>, ask: &Ask, in_place: RwLockReadGuard<'
         opus: is_opus(&v),
         itag: v["format_id"].as_str().and_then(|f| f.split('-').next()?.parse().ok()),
         bitrate: v["abr"].as_f64().or(v["tbr"].as_f64()).filter(|&k| k > 0.0).map(|k| (k * 1000.0) as u64),
+        videos: videos(&v),
     })
 }
 
@@ -1006,8 +1107,13 @@ fn solver_errors(stderr: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A video at `url`, for what keeps them.
+    pub(crate) fn video_at(url: &str) -> Vec<Video> {
+        vec![Video { url: url.to_owned(), itag: 136, size: None, width: 1280, height: 720, fps: Some(30), user_agent: String::new(), available_at: None }]
+    }
 
     pub(super) fn ask(dir: &Path, video_id: &str, cookie: &str) -> Ask {
         Ask { runtime: None, data_dir: dir.to_owned(), video_id: video_id.to_owned(), cookie: cookie.to_owned(), format: Format::File }
@@ -1326,6 +1432,51 @@ mod tests {
         assert_eq!(version().as_deref(), Some("2026.12.12"));
     }
 
+    /// Each prints a file it finds only in the folder it's started in.
+    #[test]
+    fn ytdlp_is_started_in_the_data_folder() {
+        let dir = Dir::new("folder");
+        let (bin, script) = dir.program("cat answer", "type answer");
+        install(&bin, &script).unwrap();
+        let stop = AtomicBool::new(false);
+        std::fs::write(dir.0.join("answer"), "2026.12.20").unwrap();
+        assert_eq!(version_of(&bin, &stop).as_deref(), Some("2026.12.20"));
+        std::fs::write(dir.0.join("answer"), r#"{"url":"https://example.invalid/audio","filesize":123}"#).unwrap();
+        let stream = run(&bin, None, &ask(&dir.0, "video", ""), in_place(&stop).unwrap(), &stop).unwrap();
+        assert_eq!(stream.size, 123);
+    }
+
+    /// Unix only: there a script can pass for yt-dlp under its own name.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_relative_data_folder_is_made_absolute_for_ytdlp() {
+        let dir = Dir::new("relative");
+        // It answers only if it's told of a cookie file, and of the Node here if there's no
+        // other, by their whole paths.
+        let script = r#"#!/bin/sh
+[ "$1" = --version ] && echo 2026.12.20 && exit
+while [ $# -gt 0 ]; do
+    case "$1 $2" in
+        "--cookies /"*) [ -f "$2" ] && cat answer;;
+        "--js-runtimes node:/"*) ;;
+        "--js-runtimes node:"*) exit 1;;
+    esac
+    shift
+done
+"#;
+        install(&dir.0.join(BIN), script.as_bytes()).unwrap();
+        std::fs::write(dir.0.join("answer"), r#"{"url":"https://example.invalid/audio","filesize":123}"#).unwrap();
+        // A fresh Node, so none is downloaded.
+        std::fs::create_dir(dir.0.join("node")).unwrap();
+        std::fs::write(dir.0.join("node/node"), "").unwrap();
+        std::fs::write(dir.0.join("node/version"), "").unwrap();
+        let up: PathBuf = std::env::current_dir().unwrap().components().skip(1).map(|_| "..").collect();
+        let relative = up.join(dir.0.strip_prefix("/").unwrap());
+        assert!(relative.is_relative());
+        let stream = resolve(&reqwest::Client::new(), &relative, "", "video", Format::File, &|| false).await.unwrap();
+        assert_eq!(stream.size, 123);
+    }
+
     #[test]
     fn a_copy_that_cant_be_replaced_stays() {
         let dir = Dir::new("stays");
@@ -1396,6 +1547,45 @@ mod tests {
     }
 
     #[test]
+    fn the_video_is_the_tallest_h264_file_within_the_limit() {
+        let format = |id: &str, vcodec: &str, height: u64, fps: f64| {
+            serde_json::json!({ "format_id": id, "ext": "mp4", "vcodec": vcodec, "acodec": "none", "protocol": "https", "width": height * 16 / 9, "height": height, "fps": fps,
+                "url": format!("https://example.invalid/videoplayback?expire=1797728251&itag={id}"), "available_at": 1796321737.5, "http_headers": { "User-Agent": "its own" } })
+        };
+        let but = |mut f: Value, key: &str, value: Value| {
+            f[key] = value;
+            f
+        };
+        let of = |formats: &[Value]| videos(&serde_json::json!({ "url": "https://example.invalid/audio", "formats": formats }));
+        let listed = of(&[format("135", "avc1.4D401E", 480, 30.0), format("136-1", "avc1.4D401F", 720, 30.0), format("298", "avc1.4D4020", 720, 60.0), format("137", "avc1.640028", 1080, 30.0)]);
+        let best = |max| pick_video(&listed, max).map(|v| v.itag);
+        assert_eq!((best(1080), best(720), best(719), best(144)), (Some(137), Some(136), Some(135), None));
+        let v = pick_video(&listed, 720).unwrap();
+        assert_eq!((v.width, v.height, v.user_agent.as_str(), v.available_at, v.expires()), (1280, 720, "its own", Some(1796321737.5), Some(1797728251)));
+        // The exact size only.
+        let size = |key: &str| of(&[but(format("136", "avc1.4D401F", 720, 30.0), key, 90000.into())])[0].size;
+        assert_eq!((size("filesize"), size("filesize_approx")), (Some(90000), None));
+        // Codecs the decoder doesn't do, fragments, sound in it, and what can't be fetched.
+        let h264 = || format("136", "avc1.4D401F", 720, 30.0);
+        for other in [
+            format("398", "av01.0.05M.08", 720, 30.0),
+            format("247", "vp9", 720, 30.0),
+            format("x", "hev1.1.6.L93", 720, 30.0),
+            but(h264(), "protocol", "m3u8_native".into()),
+            but(h264(), "protocol", "http_dash_segments".into()),
+            but(h264(), "acodec", "mp4a.40.2".into()),
+            but(h264(), "has_drm", true.into()),
+            but(h264(), "url", "http://example.invalid/v?a=1".into()),
+            but(h264(), "url", Value::Null),
+            but(h264(), "height", Value::Null),
+            but(h264(), "width", u64::MAX.into()),
+        ] {
+            assert_eq!(of(std::slice::from_ref(&other)), [], "{other}");
+        }
+        assert_eq!(videos(&serde_json::json!({ "url": "https://example.invalid/audio" })), []);
+    }
+
+    #[test]
     fn a_solver_error_is_logged_by_its_first_line_only() {
         let stderr = "WARNING: [youtube] [jsc:node] Error solving challenge: TypeError: a.addOnDisposeCallback is not a function
     at foo (player.js:1:2)
@@ -1446,9 +1636,10 @@ WARNING: [youtube] n challenge solving failed
         // Still held back: asked again soon, but not past `available_at`.
         assert_eq!(after_probe(Some(403), left), Some(PROBE_EVERY));
         assert_eq!(after_probe(Some(403), Duration::from_millis(100)), Some(Duration::from_millis(100)));
-        // Some other answer, or none: the rest of the wait, as before probing.
+        // A connection dropped says nothing: asked again as well.
+        assert_eq!(after_probe(None, left), Some(PROBE_EVERY));
+        // Some other answer: the rest of the wait, as before probing.
         assert_eq!(after_probe(Some(500), left), Some(left));
-        assert_eq!(after_probe(None, left), Some(left));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1488,7 +1679,7 @@ WARNING: [youtube] n challenge solving failed
         assert_eq!(probes.load(Ordering::Relaxed), 1);
         assert_eq!(tokio::time::Instant::now(), start);
 
-        // Skipped during the rest of a wait (a probe that failed): it ends within a step.
+        // Skipped during the rest of a wait (a server error): it ends within a step.
         let start = tokio::time::Instant::now();
         let skipped = Arc::new(AtomicBool::new(false));
         let later = skipped.clone();
@@ -1499,7 +1690,7 @@ WARNING: [youtube] n challenge solving failed
         let probes = AtomicUsize::new(0);
         let probe = |_| {
             probes.fetch_add(1, Ordering::Relaxed);
-            async { None }
+            async { Some(500) }
         };
         let cancel = || skipped.load(Ordering::Relaxed);
         assert!(wait_until_open(start + Duration::from_secs(30), &cancel, probe).await.is_err());

@@ -73,7 +73,7 @@ const SPICY_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
 async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
     let path = req.url()?.path().to_owned();
     match (req.method(), path.as_str()) {
-        (Method::Get, "/") => Response::ok("ytm-rs lyrics proxy"),
+        (Method::Get, "/") => Response::ok("Aeri lyrics proxy"),
         (Method::Post, "/v2/lyrics") => lyrics(&mut req, &env, &ctx).await,
         (Method::Post, "/invalidate") => invalidate(&mut req, &env).await,
         _ => Response::error("not found", 404),

@@ -188,17 +188,7 @@ fn count_in(locale: &str, n: u64) -> String {
     let units = count_units(locale);
     // The largest unit it reaches; none, and it's written in full.
     let Some(mut at) = units.iter().rposition(|u| n as f64 >= u.0) else {
-        // "12.345" in Italian, "9,999" in Japanese.
-        let digits = n.to_string();
-        let mark = if decimal_in(language, ".") == "," { '.' } else { ',' };
-        let mut s = String::new();
-        for (i, c) in digits.chars().enumerate() {
-            if i > 0 && (digits.len() - i).is_multiple_of(3) {
-                s.push(mark);
-            }
-            s.push(c);
-        }
-        return s;
+        return full_in(language, n);
     };
     let rounded = |at: usize| {
         let v = n as f64 / units[at].0;
@@ -212,6 +202,22 @@ fn count_in(locale: &str, n: u64) -> String {
         s = rounded(at);
     }
     format!("{}{}", decimal_in(language, s.strip_suffix(".0").unwrap_or(&s)), units[at].1)
+}
+
+/// `n` written in full, its thousands grouped as `language` does: "6,950,622", "6.950.622"
+/// in German.
+fn full_in(language: &str, n: u64) -> String {
+    // "12.345" in Italian, "9,999" in Japanese.
+    let digits = n.to_string();
+    let mark = if decimal_in(language, ".") == "," { '.' } else { ',' };
+    let mut s = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            s.push(mark);
+        }
+        s.push(c);
+    }
+    s
 }
 
 /// This run's language without its region: "de" for "de-DE".
@@ -469,12 +475,12 @@ mod tests {
             assert_eq!(lookup("pl-PL", "likes-removed", Some(&args)), expected);
         }
 
-        for (days, expected) in [
-            (0, "0 zile"), (1, "1 zi"), (2, "2 zile"), (20, "20 de zile"),
-            (100, "100 de zile"), (101, "101 zile"), (119, "119 zile"), (120, "120 de zile"),
+        for (count, expected) in [
+            (0, "0 piese adăugate"), (1, "1 piesă adăugată"), (2, "2 piese adăugate"), (20, "20 de piese adăugate"),
+            (100, "100 de piese adăugate"), (101, "101 piese adăugate"), (119, "119 piese adăugate"), (120, "120 de piese adăugate"),
         ] {
-            let args = FluentArgs::from_iter([("days", arg(days))]);
-            assert_eq!(lookup("ro-RO", "ui-duration-days", Some(&args)), expected);
+            let args = FluentArgs::from_iter([("count", arg(count))]);
+            assert_eq!(lookup("ro-RO", "sync-added", Some(&args)), expected);
         }
     }
 
@@ -559,6 +565,27 @@ mod tests {
         // Italian has no short word for thousands: they're written in full.
         assert_eq!(count_in("it-IT", 12_345), "12.345");
         assert_eq!(count_in("it-IT", 1_500_000), "1,5 Mln");
+    }
+
+    #[test]
+    fn full_counts_group_thousands_with_the_languages_mark() {
+        assert_eq!(full_in("en", 0), "0");
+        assert_eq!(full_in("en", 999), "999");
+        assert_eq!(full_in("en", 1_000), "1,000");
+        assert_eq!(full_in("en", 6_950_622), "6,950,622");
+        assert_eq!(full_in("de", 6_950_622), "6.950.622");
+        assert_eq!(full_in("ja", 1_234_567_890), "1,234,567,890");
+    }
+
+    #[test]
+    fn likes_read_as_one_line_with_the_short_count() {
+        let likes = |n: u64| {
+            let args = FluentArgs::from_iter([("shown", arg(count_in("en-US", n)))]);
+            lookup("en-US", "player-likes", Some(&args))
+        };
+        assert_eq!(likes(69_749), "Likes · 69.7K");
+        assert_eq!(likes(6_950_622), "Likes · 7M");
+        assert_eq!(likes(1), "Likes · 1");
     }
 
     #[test]

@@ -266,7 +266,7 @@ impl<S: rodio::Source> Sing<S> {
 
     fn with(inner: S, shared: Option<Arc<Shared>>, base: Duration, skipped: Duration, ctl: &'static Ctl, start_job: Starter, ready: fn() -> bool) -> Self {
         let (ch, rate) = (inner.channels().get() as usize, inner.sample_rate().get());
-        let content_ok = shared.as_ref().is_none_or(|s| !s.feed && s.duration_ms > 0);
+        let content_ok = shared.as_ref().is_none_or(|s| !s.feed && s.length_ms() > 0);
         let fits = content_ok && (1..=2).contains(&ch) && rate >= 8000;
         let ramp_frames = (rate as f32 * RAMP_MS / 1000.0).max(1.0);
         let mut s = Self {

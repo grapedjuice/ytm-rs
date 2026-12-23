@@ -487,9 +487,12 @@ fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
     if mini { clamp_size(target).size() } else { target.size_at(zoom) }
 }
 
-/// Where `go` moves the window: the place's corner in points on its own monitor.
-fn place_pos(target: Place, zoom: f32) -> Pos2 {
-    pos2(target.x, target.y) / (target.scale * zoom)
+/// Where `go` moves the window: the place's corner in points. macOS places it in the
+/// target monitor's points; Windows and X11 scale it by the window's current scale
+/// before winit takes it as physical pixels.
+fn place_pos(target: Place, zoom: f32, current_ppp: f32) -> Pos2 {
+    let ppp = if cfg!(target_os = "macos") { target.scale * zoom } else { current_ppp };
+    pos2(target.x, target.y) / ppp
 }
 
 /// How far up (points) a window at `outer` moves to stay above `area`'s bottom once it's
@@ -1481,7 +1484,7 @@ impl Mini {
     /// small one on the wrong display.
     fn go(&mut self, ctx: &egui::Context, target: Place, maximize: bool, mini: bool) -> Step {
         let zoom = ctx.zoom_factor();
-        let pos = place_pos(target, zoom);
+        let pos = place_pos(target, zoom, ctx.pixels_per_point());
         let size = go_size(target, zoom, mini);
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         #[cfg(target_os = "macos")]
@@ -3487,16 +3490,21 @@ mod tests {
         assert_ne!(key(None, &[]), key(None, &[1]));
     }
 
-    /// A saved place carries the scale of the monitor it was on: moving it there uses
-    /// that scale, not the scale of the window it is leaving.
+    /// A saved place moves using the scale the platform takes the position in: its own
+    /// monitor's on macOS, the current window's elsewhere.
     #[test]
-    fn a_place_moves_to_its_own_monitors_points() {
-        let on_2x = Place { x: 2000.0, y: 700.0, w: 292.0, h: 58.0, scale: 2.0, zoom: 1.0 };
-        assert_eq!(place_pos(on_2x, 1.0), pos2(1000.0, 350.0));
-        let on_1x = Place { x: 992.0, y: -244.0, w: 292.0, h: 58.0, scale: 1.0, zoom: 1.0 };
-        assert_eq!(place_pos(on_1x, 1.0), pos2(992.0, -244.0));
-        // At another zoom, the same point as before.
-        assert_eq!(place_pos(on_2x, 2.0), pos2(500.0, 175.0));
+    fn a_place_moves_in_the_scale_the_platform_uses() {
+        let on_2x = Place { x: 3000.0, y: 900.0, w: 292.0, h: 58.0, scale: 2.0, zoom: 1.0 };
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(1500.0, 450.0));
+            assert_eq!(place_pos(on_2x, 2.0, 1.5), pos2(750.0, 225.0));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(2000.0, 600.0));
+            assert_eq!(place_pos(on_2x, 2.0, 3.0), pos2(1000.0, 300.0));
+        }
     }
 
     #[test]

@@ -39,7 +39,7 @@ pub(super) enum Event {
     Updated { slug: String, file: Result<String, FetchError> },
     /// A theme in use that came with the app before.
     Restored { slug: String, file: Result<String, FetchError> },
-    /// The path of that theme's picture, asked for once it's here.
+    /// The path of the picture of a theme updated or restored, asked for once it's here.
     Picture { slug: String, image: String },
 }
 
@@ -621,6 +621,12 @@ mod tests {
         preset::install(&dir, &serde_json::json!({ "id": id, "name": "Picture" }).to_string()).unwrap();
         themes.note_picture(&dir, id, image);
         assert_eq!(noted_image(&dir, id).as_deref(), Some(image));
+        assert!(!themes.images.contains_key(id));
+        // A newer version's takes its place, and is looked for again.
+        let newer = "/media/fedcba9876543210fedcba9876543210.jpg";
+        themes.images.insert(id.into(), Some(image.into()));
+        themes.note_picture(&dir, id, newer);
+        assert_eq!(noted_image(&dir, id).as_deref(), Some(newer));
         assert!(!themes.images.contains_key(id));
         assert!(preset::remove(&dir, id));
         let _ = std::fs::remove_dir_all(&dir);

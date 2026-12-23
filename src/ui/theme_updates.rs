@@ -233,15 +233,20 @@ impl App {
         if restore(&self.themes_dir(), slug, &json, &self.theme_id, self.lyric_prefs.look.as_deref()).is_some() {
             log::info!("themes: {slug} is back");
             self.theme_replaced(slug);
-            // Its picture, which the list has only for the most downloaded ones.
-            let (slug, tx, backend) = (slug.to_owned(), self.themes.tx.clone(), self.backend.clone());
-            self.backend.spawn(async move {
-                if let Some(image) = themes_site::picture(&slug).await {
-                    let _ = tx.send(Event::Picture { slug, image });
-                    backend.wake();
-                }
-            });
+            self.ask_picture(slug);
         }
+    }
+
+    /// Asks for the picture of a theme that's here now, or is a newer version of itself: the
+    /// list has only the most downloaded ones'. With no answer, one noted before stays.
+    fn ask_picture(&self, slug: &str) {
+        let (slug, tx, backend) = (slug.to_owned(), self.themes.tx.clone(), self.backend.clone());
+        self.backend.spawn(async move {
+            if let Some(image) = themes_site::picture(&slug).await {
+                let _ = tx.send(Event::Picture { slug, image });
+                backend.wake();
+            }
+        });
     }
 
     /// Downloads the newer versions of the themes `slugs`, one after another.
@@ -272,6 +277,7 @@ impl App {
                     log::info!("themes: {slug} updated to version {}", update.version);
                     self.themes.updates.updated.push(themes_site::shown(&p.name, MAX_NAME));
                     self.theme_replaced(slug);
+                    self.ask_picture(slug);
                 }
                 Err(why) => {
                     log::warn!("themes: {slug} not updated: {why:?}");

@@ -800,19 +800,42 @@ pub fn on_fill(fill: Color32) -> Color32 {
 
 /// `c`, with only as much black mixed in as it takes to reach this contrast on a light `bg`.
 pub fn deepen(c: Color32, bg: Color32, ratio: f32) -> Color32 {
+    toward(c, Color32::BLACK, bg, ratio)
+}
+
+/// `c`, with only as much white mixed in as it takes to reach this contrast on a dark `bg`.
+pub fn lighten(c: Color32, bg: Color32, ratio: f32) -> Color32 {
+    toward(c, Color32::WHITE, bg, ratio)
+}
+
+fn toward(c: Color32, end: Color32, bg: Color32, ratio: f32) -> Color32 {
     if contrast(c, bg) >= ratio {
         return c;
     }
     let (mut lo, mut hi) = (0.0, 1.0);
     for _ in 0..8 {
         let mid = (lo + hi) / 2.0;
-        if contrast(lerp_color(c, Color32::BLACK, mid), bg) >= ratio {
+        if contrast(lerp_color(c, end, mid), bg) >= ratio {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    lerp_color(c, Color32::BLACK, hi)
+    lerp_color(c, end, hi)
+}
+
+static BEHIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_le_bytes([24, 24, 24, 255]));
+
+/// About what a dark page (or now playing) shows behind its text, its art as dimmed: as last
+/// drawn, so what's drawn over it can keep its contrast.
+pub fn behind() -> Color32 {
+    let [r, g, b, _] = BEHIND.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// See [`behind`].
+pub fn set_behind(c: Color32) {
+    BEHIND.store(u32::from_le_bytes(c.to_array()), std::sync::atomic::Ordering::Relaxed);
 }
 
 // ------------------------------------------------------------------ motion
@@ -2096,6 +2119,19 @@ mod tests {
         assert!(contrast(deep, BG_LIGHT) < 3.3);
         let dark = Color32::from_rgb(0x20, 0x20, 0x60);
         assert_eq!(deepen(dark, BG_LIGHT, 3.0), dark);
+    }
+
+    #[test]
+    fn lightening_reaches_the_contrast_and_leaves_what_has_it() {
+        // A blue cover's accent on its playing row was 2:1.
+        let (blue, row) = (Color32::from_rgb(0x2c, 0x57, 0xdc), Color32::from_rgb(0x24, 0x35, 0x63));
+        assert!(contrast(blue, row) < 2.1);
+        let light = lighten(blue, row, 4.5);
+        assert!((4.5..4.8).contains(&contrast(light, row)), "{light:?}");
+        // Still blue.
+        assert!(light.b() > light.r() + 40, "{light:?}");
+        let pale = Color32::from_rgb(0xc0, 0xd8, 0xff);
+        assert_eq!(lighten(pale, row, 4.5), pale);
     }
 
     fn fixed(weight: f32) -> SysFace {

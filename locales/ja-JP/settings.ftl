@@ -56,6 +56,8 @@ settings-no-channel = { $name }（チャンネルなし）
 settings-another-channel = 別のチャンネル
 settings-channel-not-during-transfer = 移行中は利用できません
 settings-switching = 切り替え中…
+settings-music-premium = 自分のアカウントは YouTube Music Premium です
+settings-music-premium-desc = Music Premium でログインしていると曲の開始が遅い場合にオンにしてください。高速な内蔵プレイヤーで開始し、YouTube に拒否された場合は通常の方法で再生します。
 
 ## Playback
 
@@ -227,6 +229,7 @@ settings-source-no-search = この取得元は曲の検索に対応していな�
 settings-source-declined = この取得元は Aeri からのリクエストを受け付けていません。
 settings-source-already-added = この取得元はすでに追加されています。
 settings-source-save-failed = 音源の取得元を保存できませんでした：{ $error }
+settings-source-answered = この取得元は応答しました。
 
 ## Music videos
 

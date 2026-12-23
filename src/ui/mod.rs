@@ -2152,7 +2152,9 @@ impl App {
         // The spinner is only for a page with nothing to show yet.
         let cached = match &self.page {
             Page::Home => self.home.is_some(),
-            Page::Explore | Page::NewReleases => self.explore.is_some(),
+            // Not another country's charts than the one picked.
+            Page::Explore => self.explore.as_ref().is_some_and(|e| e.asked == self.charts_country),
+            Page::NewReleases => self.explore.is_some(),
             Page::Mood(p) => self.mood.as_ref().is_some_and(|m| &m.params == p),
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),

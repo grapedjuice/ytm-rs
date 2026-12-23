@@ -6,6 +6,7 @@
 mod ab_loop;
 mod account;
 mod actions;
+mod aerilink;
 mod arrive;
 mod autoscroll;
 mod bar_swipe;
@@ -416,6 +417,8 @@ enum Dialog {
     ConfirmClearCache,
     /// Clearing the listening history (Settings › Storage), asked about first.
     ConfirmClearHistory,
+    /// The code to pair a phone by (Settings › Connections › Aeri on your phone).
+    PairPhone,
     /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
     /// asked about first.
     ConfirmSource(crate::sources::UserSource),
@@ -572,6 +575,9 @@ pub struct App {
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
+    /// Aeri Link, the paired phones' connection. Off until Connections enables it.
+    phones: aerilink::Phones,
+    link_enabled: bool,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
@@ -1383,6 +1389,7 @@ impl App {
         theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
+        let link_enabled = get("link_enabled").is_some_and(|v| v == "1");
         let sing_on = get("sing_on").is_some_and(|v| v == "1");
         let sing_model = get("sing_model");
         let app_icon = crate::appicon::load(backend.data_dir());
@@ -1466,6 +1473,8 @@ impl App {
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
+            phones: Default::default(),
+            link_enabled,
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
@@ -2814,6 +2823,7 @@ impl eframe::App for App {
             self.restore_art();
         }
         self.sync_remote(ctx);
+        self.sync_phones(ctx);
         self.sync_speaker_search(ctx);
         self.sync_song_sound();
         self.sync_tempo();
@@ -3586,6 +3596,7 @@ impl App {
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
+        storage.set_string("link_enabled", b(self.link_enabled));
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());

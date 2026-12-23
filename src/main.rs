@@ -12,6 +12,7 @@ mod proxy;
 mod quality;
 mod renderer;
 mod rtss;
+mod aerilink;
 mod airplay;
 mod chromecast;
 mod art;

@@ -241,13 +241,14 @@ mod tests {
             ("autostart", "tray"),
             ("jam_name", "Me"),
             ("remote_enabled", "1"),
+            ("link_enabled", "1"),
             ("pinned_a", "wasapi:desk-card"),
             ("pinned_a_name", "Desk Speakers"),
             ("pinned_b", "wasapi:usb-headset"),
             ("pinned_b_name", "USB Headset"),
         ]);
         let text = export(|k| saved.get(k).map(|v| (*v).to_owned()));
-        for kept_out in ["account_cache", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
+        for kept_out in ["account_cache", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "link_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
@@ -260,7 +261,7 @@ mod tests {
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
             "account_cache", "session", "window", "egui", "download_dir", "download_default", "download_move_asked", "output_device", "output_device_name", "autostart", "jam_name",
-            "remote_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
+            "remote_enabled", "link_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
             "mini_x11", "pinned_a", "pinned_a_name", "pinned_b", "pinned_b_name",
         ];
         for k in KEYS {

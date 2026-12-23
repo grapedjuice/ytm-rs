@@ -199,6 +199,60 @@ impl App {
         }
     }
 
+    /// The code a phone pairs by, and how long it's good for. False once it's closed, or a
+    /// phone has used it.
+    fn pair_phone_dialog(&mut self, ctx: &egui::Context) -> bool {
+        use crate::aerilink::CodeNow;
+        use egui::vec2;
+        let Some(code) = self.phones.code() else { return false };
+        let accent = self.accent_color();
+        let id = egui::Id::unique("pair-phone");
+        widgets::modal_extras(ctx, id);
+        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-title")).font(theme::bold(22.0)).color(theme::text()));
+                ui.add_space(18.0);
+                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-pair-phone-body")).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                ui.add_space(18.0);
+                // As tall with a code as without, so the card stays as it is when its time is up.
+                let room = vec2(ui.available_width(), 88.0);
+                ui.allocate_ui_with_layout(room, egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.set_min_height(room.y);
+                    match &code {
+                        CodeNow::Good { digits, left } => {
+                            let (a, b) = digits.split_at(digits.len() / 2);
+                            ui.label(egui::RichText::new(format!("{a} {b}")).font(theme::bold(44.0)).color(theme::text()));
+                            ui.add_space(8.0);
+                            let left = super::fmt_time(left.as_secs_f32().ceil() as u32);
+                            ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-left", time = left.as_str())).font(theme::regular(13.0)).color(theme::text_dim()));
+                        }
+                        CodeNow::Out => {
+                            ui.add_space(32.0);
+                            ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-out")).font(theme::regular(14.0)).color(theme::text()));
+                        }
+                    }
+                });
+                ui.add_space(18.0);
+                if code == CodeNow::Out {
+                    let (again, _, cancel) = dialog_buttons(ui, crate::tr!("dialog-pair-phone-new"), None, true, accent);
+                    return (again, cancel);
+                }
+                let row = vec2(ui.available_width(), 38.0);
+                let cancel = ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked());
+                (false, cancel.inner)
+            }).inner
+        });
+        let (again, cancel) = modal.inner;
+        if again {
+            self.phones.new_code();
+        }
+        // The time left counts down.
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        !cancel && !dismissed(&modal)
+    }
+
     fn draw_active_dialog(&mut self, ctx: &egui::Context) {
         if let Some(Dialog::ConfirmClearCache) = &self.dialog {
             let body = match self.storage.known() {
@@ -223,6 +277,12 @@ impl App {
                 }
                 Some(false) => self.dialog = None,
                 None => {}
+            }
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::PairPhone)) {
+            if !self.pair_phone_dialog(ctx) {
+                self.dialog = None;
             }
             return;
         }
@@ -336,6 +396,7 @@ impl App {
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
             Dialog::ConfirmClearHistory => crate::tr!("settings-clear-history"),
+            Dialog::PairPhone => crate::tr!("dialog-pair-phone-title"),
             Dialog::ConfirmSource(_) => crate::tr!("dialog-add-source"),
             Dialog::ConfirmTheme(_) => crate::tr!("dialog-theme-link-title"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
@@ -372,7 +433,7 @@ impl App {
                 Dialog::Description { .. } => 8,
                 Dialog::ManualLyrics(_) => 9,
                 Dialog::ThemeUpdates(_) => 10,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -513,7 +574,7 @@ impl App {
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ThemeUpdates(asked) => done = self.theme_updates_dialog(ui, asked, accent),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });

@@ -338,8 +338,9 @@ impl RoomState {
 
 /// A song from another member of the room, who could send anything: only a YouTube
 /// video ID, which ends up in file names, and only pictures from YouTube's own image
-/// hosts over https, which are fetched and handed to the system's media controls.
-fn peer_track(mut t: Track) -> Option<Track> {
+/// hosts over https, which are fetched and handed to the system's media controls. A paired
+/// phone's songs are held to the same.
+pub fn peer_track(mut t: Track) -> Option<Track> {
     if !is_video_id(&t.id) || t.stands_for.as_deref().is_some_and(|v| !is_video_id(v)) {
         return None;
     }

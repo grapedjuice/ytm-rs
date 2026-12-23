@@ -344,6 +344,20 @@ fn class_of_ip(ip: IpAddr) -> Class {
     }
 }
 
+/// Whether something at `ip` is on this computer or its own network, which is where Aeri Link
+/// takes connections from: loopback, private and link-local addresses. Narrower than a local
+/// source (100.64.0.0/10 can be strangers at the same provider), and wider (nothing is
+/// fetched from a link-local address).
+pub fn nearby(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => nearby(IpAddr::V4(v4)),
+            None => v6.is_loopback() || v6.segments()[0] & 0xfe00 == 0xfc00 || v6.segments()[0] & 0xffc0 == 0xfe80,
+        },
+    }
+}
+
 fn class_of(url: &Url) -> Class {
     match url.host() {
         Some(url::Host::Ipv4(ip)) => class_of_ip(ip.into()),
@@ -438,6 +452,26 @@ fn normalize(pasted: &str) -> Result<Url, AddError> {
         (Class::Public, "http") => Err(AddError::Insecure),
         _ => Ok(u),
     }
+}
+
+/// Whether an address is of this computer itself: on a phone, it would mean the phone.
+pub fn on_this_computer(url: &str) -> bool {
+    match Url::parse(url).ok().as_ref().and_then(Url::host) {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+        Some(url::Host::Domain(name)) => {
+            let name = tidy(name);
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
+/// Whether an address from a paired phone may be tried as a source (`check`) at all: written
+/// as `normalize` leaves it, since its id is a hash of just that text, and not of this
+/// computer itself.
+pub fn may_sync(url: &str) -> bool {
+    url.len() <= 2048 && !on_this_computer(url) && normalize(url).is_ok_and(|u| u.as_str() == url)
 }
 
 /// `{base}/{segments}`, each segment a single one whatever it holds ("/" and "?"
@@ -722,7 +756,7 @@ fn flag(v: &Value) -> Option<bool> {
 
 /// A name a source gave, fit to show: no control characters, none that turn the text
 /// around it the other way, not endless.
-fn shown(s: &str, most: usize) -> String {
+pub fn shown(s: &str, most: usize) -> String {
     let turns = |c: char| matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     s.chars().filter(|&c| !c.is_control() && !turns(c)).collect::<String>().trim().chars().take(most).collect()
 }

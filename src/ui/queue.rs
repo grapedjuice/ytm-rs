@@ -967,16 +967,27 @@ impl Queue {
     }
 
     fn saved_entries(&self) -> Option<(&[Entry], usize)> {
+        let (from, kept) = self.around(SAVED_BEFORE, SAVED_AFTER)?;
+        Some((kept, self.index? - from))
+    }
+
+    /// The part of the queue from `before` songs ahead of the current one up to `after` past
+    /// it, and the place its first song has.
+    pub fn around(&self, before: usize, after: usize) -> Option<(usize, &[Entry])> {
         let i = self.index?;
-        let from = i.saturating_sub(SAVED_BEFORE);
-        let to = (i + SAVED_AFTER).min(self.entries.len());
-        Some((&self.entries[from..to], i - from))
+        let from = i.saturating_sub(before);
+        let to = (i + after).min(self.entries.len());
+        Some((from, &self.entries[from..to]))
     }
 
     /// Shuffled, the order to go back to of the songs a saved session keeps (`saved`).
     pub fn saved_order(&self) -> Option<Vec<String>> {
-        let (kept, _) = self.saved_entries()?;
-        let ids: std::collections::HashSet<&str> = kept.iter().map(|e| e.track.id.as_str()).collect();
+        self.order_of(self.saved_entries()?.0)
+    }
+
+    /// Shuffled, the order to go back to of `part`, some of the queue's songs.
+    pub fn order_of(&self, part: &[Entry]) -> Option<Vec<String>> {
+        let ids: std::collections::HashSet<&str> = part.iter().map(|e| e.track.id.as_str()).collect();
         Some(self.unshuffled.as_ref()?.iter().filter(|id| ids.contains(id.as_str())).cloned().collect())
     }
 

@@ -3404,7 +3404,7 @@ fn forget_gone(test: &mut super::SourceTest, list: &[crate::sources::UserSource]
 
 /// Save the user's sources as changed, and say so if they couldn't be. The playing song
 /// goes on as it is; the next one, fetched ahead by the old list, is fetched again.
-fn save_sources(app: &mut App, list: &[crate::sources::UserSource]) -> bool {
+pub(super) fn save_sources(app: &mut App, list: &[crate::sources::UserSource]) -> bool {
     match crate::sources::save(app.backend.data_dir(), list) {
         Ok(()) => {
             app.clear_staged();
@@ -5030,6 +5030,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         });
     });
     app.remote_enabled = remote_enabled;
+    super::aerilink::settings(app, ui);
 }
 
 /// Settings › Updates.

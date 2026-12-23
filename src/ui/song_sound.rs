@@ -382,6 +382,18 @@ impl App {
         self.song_sound.usual(self.sound())
     }
 
+    /// A new usual equalizer, from a paired phone. While a song with a sound of its own plays,
+    /// that one stays, and this comes with the next.
+    pub(super) fn set_usual_eq(&mut self, eq: Eq) {
+        self.song_sound.came_in.eq = eq;
+        if let Some((_, usual)) = &mut self.song_sound.own {
+            usual.eq = eq;
+        } else if (self.eq_on, self.eq_gains) != (eq.on, eq.gains) {
+            (self.eq_on, self.eq_gains) = (eq.on, eq.gains);
+            self.song_sound.eq_due = true;
+        }
+    }
+
     /// Every frame, before the sound goes to the engine: the song playing's own sound goes
     /// in, or the usual one comes back.
     pub(super) fn sync_song_sound(&mut self) {

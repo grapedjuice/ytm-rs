@@ -133,6 +133,7 @@ impl App {
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
         }
+        self.on_phones();
         // Playing here (not at a jam host's position): where it's left is noted.
         if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
             self.left_from = self.current().map(|t| t.id.clone());
@@ -1695,7 +1696,7 @@ fn remote_move_gap(from: usize, to: usize) -> usize {
 /// A remote client's move of the song at `from` to `to`: only to a place in the queue,
 /// with `id` only while that song is still at `from`, and never for a jam guest (the
 /// host's queue is the host's to order). Whether the queue changed.
-fn remote_move(queue: &mut super::queue::Queue, from: usize, to: usize, id: Option<&str>, jam_guest: bool) -> bool {
+pub(super) fn remote_move(queue: &mut super::queue::Queue, from: usize, to: usize, id: Option<&str>, jam_guest: bool) -> bool {
     to < queue.entries.len()
         && remote_jump(&queue.entries, None, from, id, jam_guest).is_some()
         && queue.move_track(from, remote_move_gap(from, to))

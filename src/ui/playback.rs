@@ -675,17 +675,73 @@ impl App {
                 // The audio thread's pause doesn't hold back a song still loading: it would
                 // start once it came. Call it off, to wait where it was for Play.
                 if self.buffering {
-                    let at = self.audio.status.position();
-                    self.generation += 1;
-                    self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
-                    self.audio.send(AudioCmd::Stop);
-                    self.seek_drag = None;
-                    self.resume_counts = at.is_zero();
-                    self.hold_interrupted_track(at);
+                    self.call_off_loading(self.audio.status.position());
                 }
             }
             _ => {}
         }
+    }
+
+    /// The song still loading doesn't start: it waits at `at`, for Play.
+    fn call_off_loading(&mut self, at: Duration) {
+        self.generation = self.alloc_generation();
+        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.send(AudioCmd::Stop);
+        self.seek_drag = None;
+        self.resume_counts = at.is_zero();
+        self.hold_interrupted_track(at);
+    }
+
+    /// Playing, or paused, whichever it is now: a paired phone's Play and Pause, which may come
+    /// late or twice.
+    pub(super) fn set_playing(&mut self, on: bool) {
+        if self.queue.index.is_none() || self.jam.guest() {
+            // The host's to do, and its answer takes a moment: asked for only if it's a change.
+            if self.playing() != on {
+                self.toggle();
+            }
+        } else if on {
+            if self.resume_at.is_some() {
+                self.toggle();
+            } else if !self.buffering {
+                self.audio.send(AudioCmd::Resume);
+            }
+        } else if self.buffering {
+            self.call_off_loading(self.starting_at);
+        } else {
+            self.audio.send(AudioCmd::Pause);
+        }
+    }
+
+    /// Take over the queue a paired phone was playing, from where it was there. The phone has
+    /// counted the play for the account already.
+    pub(super) fn take_over(&mut self, g: crate::aerilink::Give) {
+        self.note_where_left();
+        self.left_from = None;
+        self.drop_pending_play();
+        self.queue.adopt(g.items, g.index, g.order);
+        self.queue.repeat = super::aerilink::repeat_from(g.repeat);
+        self.ended = false;
+        self.recoveries = 0;
+        // Another song than the one before, though not a new play: nothing of that one's goes on.
+        self.listening.end(crate::history::End::Changed);
+        self.scrobble = None;
+        self.playing_as = None;
+        self.resume_as_song = false;
+        self.video_choice = None;
+        self.video_pref = None;
+        self.queue_source = None;
+        self.queue_list = None;
+        if g.playing {
+            return self.play_current_at(g.pos, false);
+        }
+        let Some(track) = self.current().cloned() else { return };
+        self.clear_staged();
+        self.call_off_loading(Duration::ZERO);
+        self.hold_at_start(&track);
+        self.resume_counts = g.pos.is_zero();
+        self.seek_to(g.pos);
+        self.prefetch_restored();
     }
 
     /// The song ran out with the sleep timer set to its end: the next song waits at its
@@ -853,7 +909,7 @@ impl App {
 
     /// Where the current track is: where it's to start from when it's waiting to (a
     /// switch made while paused) or still loading, or the player's position.
-    fn current_at(&self) -> Duration {
+    pub(super) fn current_at(&self) -> Duration {
         self.resume_at.unwrap_or_else(|| if self.buffering { self.starting_at } else { self.audio.status.position() })
     }
 

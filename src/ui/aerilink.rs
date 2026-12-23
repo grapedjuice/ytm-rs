@@ -1,0 +1,1046 @@
+//! Aeri Link's side of the app (`crate::aerilink` has the connection): what a paired phone is
+//! told, what its commands do, moving the music between the two, what's kept the same on
+//! both, and its part of Settings › Connections.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use egui::Ui;
+use serde_json::{Map, Value, json};
+
+use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, NAMED, ORDER, State, can_share, hash, valid_artist};
+use crate::audio::Normalize;
+use crate::preset;
+use crate::remote::RepeatMode;
+use crate::sources::{AddError, UserSource, shown};
+
+use super::hidden::Hidden;
+use super::pages::{divider, setting_row, settings_section, toggle};
+use super::queue::Entry;
+use super::responses::remote_move;
+use super::song_sound::Eq;
+use super::widgets::pill;
+use super::{Action, App, Dialog, Repeat};
+
+/// How often what's kept the same is looked at for changes made here.
+const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How much of the queue a phone is told: this many songs before the current one, and after.
+const BEFORE: usize = 50;
+const AFTER: usize = 500;
+/// How long a command has to show in the player before a phone is told how things are.
+const SETTLE: Duration = Duration::from_millis(400);
+/// This far (ms) from where playing on would have brought it, the position was moved.
+const MOVED: u64 = 1000;
+/// The most themes and sources there can be with a phone's among them.
+const THEMES: usize = 300;
+const SOURCES: usize = 50;
+/// How much of a message the items in it may take (bytes): the rest is for what's around them.
+const ITEMS: usize = LARGE - 64 * 1024;
+
+/// A connected phone.
+struct Phone {
+    serial: u64,
+    name: String,
+    /// What's kept the same with it, and what of that it hasn't been told of yet.
+    kinds: Vec<Kind>,
+    untold: Vec<Kind>,
+    /// The number of its last command.
+    done: u64,
+}
+
+/// What the phones were told is playing, but for the position, and where it was when.
+struct Told {
+    body: Map<String, Value>,
+    pos: u64,
+    at: Instant,
+}
+
+/// A command's effect that the player may not show yet: whether it plays, or where.
+struct Settling {
+    playing: Option<bool>,
+    pos: Option<Duration>,
+    until: Instant,
+}
+
+/// Sources a phone sent, once they've been asked.
+struct Answered {
+    /// The phone's name.
+    from: String,
+    /// Each with its id, when it changed, and how asking it went.
+    sources: Vec<(String, u64, Result<UserSource, AddError>)>,
+    order: Option<Order>,
+}
+
+/// The order of a phone's sources, by their ids, and when it changed.
+struct Order {
+    ids: Vec<String>,
+    at: u64,
+}
+
+/// A theme's file as it was last read: its time and size, and its hash.
+type ThemeFile = (Option<SystemTime>, u64, String);
+
+#[derive(Default)]
+pub(super) struct Phones {
+    link: Link,
+    ledger: Option<Ledger>,
+    connected: Vec<Phone>,
+    told: Option<Told>,
+    /// A command was done since: they're told again, even if nothing changed.
+    due: bool,
+    settling: Option<Settling>,
+    looked: Option<Instant>,
+    themes: HashMap<String, ThemeFile>,
+    answered: Arc<Mutex<Vec<Answered>>>,
+}
+
+impl Phones {
+    /// The code on show in the pairing dialog; `None` once a phone has used it.
+    pub(super) fn code(&self) -> Option<CodeNow> {
+        self.link.code()
+    }
+
+    pub(super) fn new_code(&self) {
+        self.link.new_code();
+    }
+
+    fn settle(&mut self, playing: Option<bool>, pos: Option<Duration>) {
+        self.settling = Some(Settling { playing, pos, until: Instant::now() + SETTLE });
+    }
+
+    /// Tell the phone at `serial` when things of `kind` changed.
+    fn send_times(&self, serial: u64, kind: Kind, times: &[(String, i64)]) {
+        for part in times.chunks(NAMED) {
+            let items: Map<String, Value> = part.iter().map(|(id, at)| (id.clone(), (*at).into())).collect();
+            self.link.send(serial, &json!({ "t": "list", "kind": kind.key(), "items": items }));
+        }
+    }
+
+    /// Tell the phones that `ids` changed, all but the one it came from.
+    fn tell_times(&self, kind: Kind, ids: &[String], from: Option<u64>) {
+        let Some(ledger) = &self.ledger else { return };
+        let times = ledger.times(kind, Some(ids));
+        for p in self.connected.iter().filter(|p| Some(p.serial) != from && p.kinds.contains(&kind) && !p.untold.contains(&kind)) {
+            self.send_times(p.serial, kind, &times);
+        }
+    }
+}
+
+/// Dev hook: YTM_LINK_CODE=<6 digits> has Aeri Link on for this run, and pairs a phone that
+/// types that code without a click here, again and again. Only in debug builds.
+#[cfg(debug_assertions)]
+fn fixed_code() -> Option<&'static str> {
+    super::dev::dev_var("YTM_LINK_CODE").filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(not(debug_assertions))]
+fn fixed_code() -> Option<&'static str> {
+    None
+}
+
+/// The queue's repeat mode, as a phone names it.
+pub(super) fn repeat_from(mode: RepeatMode) -> Repeat {
+    match mode {
+        RepeatMode::Off => Repeat::Off,
+        RepeatMode::All => Repeat::All,
+        RepeatMode::One => Repeat::One,
+    }
+}
+
+fn repeat_name(repeat: Repeat) -> &'static str {
+    match repeat {
+        Repeat::Off => "off",
+        Repeat::All => "all",
+        Repeat::One => "one",
+    }
+}
+
+fn millis(d: Duration) -> u64 {
+    d.as_millis() as u64
+}
+
+/// A number that's another one whenever the queue is. A long queue's also changes now and
+/// then as it plays on, since a phone only has the part around the current song.
+fn queue_number(entries: &[Entry], index: Option<usize>) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for e in entries {
+        e.track.id.hash(&mut h);
+    }
+    if entries.len() > BEFORE + AFTER {
+        (index.unwrap_or(0) / 100).hash(&mut h);
+    }
+    // As many bits as any JSON reader keeps.
+    h.finish() >> 11
+}
+
+/// The songs of `part` as a phone is sent them, up to where they'd be too much for a message.
+fn songs(part: &[Entry]) -> Vec<Value> {
+    let mut room = ITEMS;
+    part.iter()
+        .map_while(|e| {
+            let song = serde_json::to_value(&e.track).ok()?;
+            room = room.checked_sub(song.to_string().len() + 1)?;
+            Some(song)
+        })
+        .collect()
+}
+
+impl App {
+    /// Every frame: Aeri Link runs while it's switched on, a code is good while it's on show,
+    /// and the phones hear of what changed.
+    pub(super) fn sync_phones(&mut self, ctx: &egui::Context) {
+        let fixed = fixed_code();
+        if !self.link_enabled && fixed.is_none() {
+            if self.phones.link.is_running() {
+                self.phones = Phones::default();
+            }
+            return;
+        }
+        if !self.phones.link.is_running() {
+            let dir = self.backend.data_dir().to_owned();
+            let ledger = self.phones.ledger.get_or_insert_with(|| Ledger::load(&dir));
+            // A new one's id is kept from the start: phones know this computer by it.
+            ledger.save(&dir);
+            let id = ledger.id.clone();
+            let (wake, status) = (ctx.clone(), self.audio.status.clone());
+            let position = move || status.playing.load(Ordering::Relaxed).then(|| millis(status.position()));
+            self.phones.link.start(dir, id, move || wake.request_repaint(), position);
+        }
+        match fixed {
+            #[cfg(debug_assertions)]
+            Some(code) => self.phones.link.fixed_code(code),
+            // The dialog was closed, or something else took its place.
+            _ if !matches!(self.dialog, Some(Dialog::PairPhone)) => self.phones.link.drop_code(),
+            _ => {}
+        }
+        self.sources_answered();
+        if self.phones.looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY) {
+            self.phones.looked = Some(Instant::now());
+            for kind in Kind::ALL {
+                self.look_for_changes(kind);
+            }
+        }
+        // For the next look: nothing else may draw a frame until then.
+        ctx.request_repaint_after(LOOK_EVERY);
+        self.tell_new_phones();
+        self.tell_state(ctx);
+    }
+
+    /// What the phones did and asked for since the last frame.
+    pub(super) fn on_phones(&mut self) {
+        for event in self.phones.link.drain() {
+            match event {
+                Event::Paired { name } => {
+                    if matches!(self.dialog, Some(Dialog::PairPhone)) {
+                        self.dialog = None;
+                    }
+                    self.toast(tr!("settings-link-paired", name = name.as_str()));
+                }
+                Event::Closed { serial } => self.phones.connected.retain(|p| p.serial != serial),
+                // Not of one that was forgotten or replaced by now.
+                Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
+                Event::Open { serial, name, kinds } => {
+                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, done: 0 });
+                    self.phones.due = true;
+                }
+                // `_room`: another may come once this one's done.
+                Event::Asked { serial, ask, room: _room } => self.on_phone(serial, ask),
+            }
+        }
+    }
+
+    fn on_phone(&mut self, serial: u64, ask: Ask) {
+        let (n, done) = match ask {
+            Ask::Cmd { n, cmd } => (n, self.on_phone_cmd(cmd).map(|()| None)),
+            Ask::Give { n, give } => (n, self.take_from_phone(*give).map(|()| None)),
+            Ask::Take { n } => (n, self.give_to_phone(n).map(Some)),
+            Ask::Bad { n } => (n, Err("bad")),
+            Ask::Queue => return self.phones.link.send(serial, &self.queue_for_phones()),
+            Ask::List { kind, times } => return self.on_times(serial, kind, &times),
+            Ask::Get { kind, ids } => return self.put_to_phone(serial, kind, &ids),
+            Ask::Put { kind, items } => return self.on_put(serial, kind, items),
+        };
+        let answer = match done {
+            Ok(Some(give)) => give,
+            Ok(None) => json!({ "t": "ok", "n": n }),
+            Err(code) => json!({ "t": "no", "n": n, "code": code }),
+        };
+        self.phones.link.send(serial, &answer);
+        if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
+            p.done = p.done.max(n);
+        }
+        self.phones.due = true;
+    }
+
+    /// Most of it is what a remote client's do (`on_remote`), but that a phone is told when
+    /// it can't be done, and why.
+    fn on_phone_cmd(&mut self, cmd: Cmd) -> Result<(), &'static str> {
+        let guest = self.jam.guest();
+        let there = |app: &App, index: usize, id: &str| app.queue.entries.get(index).is_some_and(|e| e.track.id == id);
+        match cmd {
+            Cmd::Play | Cmd::Pause => {
+                let on = cmd == Cmd::Play;
+                self.set_playing(on);
+                if !guest && self.queue.index.is_some() {
+                    self.phones.settle(Some(on), None);
+                }
+            }
+            Cmd::Next => self.next(),
+            Cmd::Prev => {
+                self.prev();
+                // It went back to the start of the song.
+                if !guest && !self.buffering && self.queue.index.is_some() {
+                    self.phones.settle(None, Some(Duration::ZERO));
+                }
+            }
+            // The host's to say.
+            Cmd::Shuffle | Cmd::Repeat(_) | Cmd::Jump { .. } | Cmd::Remove { .. } | Cmd::Move { .. } if guest => return Err("jam"),
+            Cmd::Shuffle => self.toggle_shuffle(),
+            Cmd::Repeat(mode) => self.queue.repeat = repeat_from(mode),
+            Cmd::Volume(v) => self.audio.set_volume(v),
+            Cmd::Seek(at) => {
+                let len = self.seek_length();
+                if self.current().is_none() || len <= 0.0 {
+                    return Err("empty");
+                }
+                let at = at.min(Duration::from_secs_f32(len));
+                self.apply(Action::Seek(at.as_secs_f32()));
+                if !guest {
+                    self.phones.settle(None, Some(at));
+                }
+            }
+            Cmd::Like(on) => {
+                let action = self.heard_like_action(on).ok_or("empty")?;
+                if self.heard_liked() != on {
+                    self.apply(action);
+                }
+            }
+            Cmd::Dislike(on) => {
+                let track = self.playing_track().cloned().ok_or("empty")?;
+                if (self.ratings.get(&track.id) == Some(crate::ytm::SongRating::Dislike)) != on {
+                    self.apply(if on { Action::Dislike(track) } else { Action::RemoveDislike(track.id) });
+                }
+            }
+            Cmd::Jump { index, id } => {
+                if !there(self, index, &id) {
+                    return Err("moved");
+                }
+                if self.queue.index != Some(index) {
+                    self.apply(Action::QueueJump(index));
+                }
+            }
+            Cmd::Remove { index, id } => {
+                if !there(self, index, &id) || self.queue.index == Some(index) {
+                    return Err("moved");
+                }
+                self.apply(Action::QueueRemove(index));
+            }
+            Cmd::Move { from, to, id } => {
+                if !there(self, from, &id) || to >= self.queue.entries.len() {
+                    return Err("moved");
+                }
+                if remote_move(&mut self.queue, from, to, Some(&id), false) {
+                    // The host's own order, which By listener would undo.
+                    self.jam.order = super::jam::Order::Added;
+                    self.prefetch_next();
+                }
+            }
+            Cmd::Add { track, next } => self.apply(if next { Action::PlayNext(*track) } else { Action::Enqueue(*track) }),
+        }
+        Ok(())
+    }
+
+    /// Play here what a phone was playing, from where it was.
+    fn take_from_phone(&mut self, give: Give) -> Result<(), &'static str> {
+        if self.jam.active() {
+            return Err("jam");
+        }
+        // Explicit songs are hidden here. The others of the queue are left out as it comes in.
+        if self.hide_explicit && give.items.get(give.index).is_none_or(|t| t.explicit) {
+            return Err("empty");
+        }
+        log::info!("link: taking over a queue of {} songs", give.items.len());
+        self.phones.settle(Some(give.playing), None);
+        self.take_over(give);
+        Ok(())
+    }
+
+    /// What plays here, for a phone to play on. It goes on here until the phone does.
+    fn give_to_phone(&self, n: u64) -> Result<Value, &'static str> {
+        if self.jam.active() {
+            return Err("jam");
+        }
+        let (first, part) = self.queue.around(BEFORE, AFTER + 1).ok_or("empty")?;
+        let items = songs(part);
+        let index = self.queue.index.map(|i| i - first).filter(|i| *i < items.len()).ok_or("empty")?;
+        let pos = super::playback::shifted(self.current_at(), -self.video_offset());
+        let mut give = json!({
+            "t": "give",
+            "re": n,
+            "index": index,
+            "pos": millis(pos),
+            "playing": self.playing() || self.buffering,
+            "repeat": repeat_name(self.queue.repeat),
+        });
+        if let Some(order) = self.queue.order_of(&part[..items.len()]) {
+            give["order"] = order.into();
+        }
+        if let Some((_, name)) = self.queue_source.as_ref().and_then(|s| self.source_label_and_name(s)) {
+            give["title"] = shown(&name, 200).into();
+        }
+        give["items"] = items.into();
+        Ok(give)
+    }
+
+    fn queue_for_phones(&self) -> Value {
+        let (first, part) = self.queue.around(BEFORE, AFTER + 1).unwrap_or((0, &[]));
+        json!({ "t": "queue", "queue": queue_number(&self.queue.entries, self.queue.index), "first": first, "items": songs(part) })
+    }
+
+    /// Tell the phones what's playing, when that changed, or a command of theirs was done.
+    fn tell_state(&mut self, ctx: &egui::Context) {
+        if self.phones.connected.is_empty() {
+            self.phones.told = None;
+            self.phones.settling = None;
+            return;
+        }
+        let playing = self.playing() && !self.buffering;
+        let at = self.current_at();
+        if let Some(s) = &self.phones.settling {
+            // The player has it a moment after it's told to. Until then, a phone that shows
+            // its tap already would see it taken back.
+            let shown = s.playing.is_none_or(|p| p == playing || self.buffering) && s.pos.is_none_or(|p| millis(p.abs_diff(at)) < MOVED);
+            if !shown && Instant::now() < s.until {
+                ctx.request_repaint_after(Duration::from_millis(20));
+                return;
+            }
+            self.phones.settling = None;
+        }
+        let heard = self.playing_track();
+        let track = self.current();
+        let Value::Object(body) = json!({
+            "track": track,
+            "index": self.queue.index.unwrap_or(0),
+            "count": self.queue.entries.len(),
+            "playing": playing,
+            "loading": self.buffering,
+            "dur": self.audio.status.duration().map(millis).or(track.and_then(|t| t.duration).map(|s| u64::from(s) * 1000)).unwrap_or(0),
+            "liked": self.heard_liked(),
+            "disliked": heard.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
+            "repeat": repeat_name(self.queue.repeat),
+            "shuffle": self.queue.shuffled(),
+            "volume": (f64::from(self.audio.volume()) * 100.0).round() / 100.0,
+            "jam": if self.jam.guest() { Some("guest") } else { self.jam.active().then_some("host") },
+            "queue": queue_number(&self.queue.entries, self.queue.index),
+        }) else {
+            return;
+        };
+        let pos = millis(at);
+        let as_told = self.phones.told.as_ref().is_some_and(|t| {
+            let by_now = t.pos + if playing { millis(t.at.elapsed()) } else { 0 };
+            t.body == body && by_now.abs_diff(pos) < MOVED
+        });
+        if as_told && !self.phones.due {
+            return;
+        }
+        let mut whole = body.clone();
+        whole.insert("pos".into(), pos.into());
+        let handled = self.phones.connected.iter().map(|p| (p.serial, p.done)).collect();
+        self.phones.link.publish(State { body: Arc::new(whole), handled });
+        self.phones.told = Some(Told { body, pos, at: Instant::now() });
+        self.phones.due = false;
+    }
+
+    // ---- kept the same on both ----
+
+    /// Look at `kind` for what changed here since the last time, and tell the phones.
+    fn look_for_changes(&mut self, kind: Kind) {
+        // The sources, only once there's a phone they're shared with.
+        if kind == Kind::Sources && !(self.phones.link.shares_sources() && crate::sources::loaded()) {
+            return;
+        }
+        let here = self.hashes(kind);
+        let dir = self.backend.data_dir();
+        let Some(ledger) = &mut self.phones.ledger else { return };
+        if kind == Kind::Sources {
+            ledger.load_sources(dir);
+        }
+        let changed = ledger.walk(kind, &here, crate::unix_ms());
+        ledger.save(dir);
+        if !changed.is_empty() {
+            self.phones.tell_times(kind, &changed, None);
+        }
+    }
+
+    /// A phone that just connected is told when each thing last changed.
+    fn tell_new_phones(&mut self) {
+        for i in 0..self.phones.connected.len() {
+            // The sources once they've been read.
+            let ready: Vec<Kind> = self.phones.connected[i].untold.iter().copied().filter(|k| *k != Kind::Sources || crate::sources::loaded()).collect();
+            for kind in ready {
+                self.look_for_changes(kind);
+                let phones = &mut self.phones;
+                phones.connected[i].untold.retain(|k| *k != kind);
+                let serial = phones.connected[i].serial;
+                let times = phones.ledger.as_ref().map(|l| l.times(kind, None)).unwrap_or_default();
+                if times.is_empty() {
+                    phones.link.send(serial, &json!({ "t": "list", "kind": kind.key(), "items": {} }));
+                }
+                phones.send_times(serial, kind, &times);
+            }
+        }
+    }
+
+    /// When a phone's things changed: what's later there is asked for.
+    fn on_times(&mut self, serial: u64, kind: Kind, times: &BTreeMap<String, i64>) {
+        self.look_for_changes(kind);
+        let wanted = self.phones.ledger.as_ref().map(|l| l.wanted(kind, times)).unwrap_or_default();
+        for ids in wanted.chunks(NAMED) {
+            self.phones.link.send(serial, &json!({ "t": "get", "kind": kind.key(), "ids": ids }));
+        }
+    }
+
+    /// Send a phone the things it asked for.
+    fn put_to_phone(&mut self, serial: u64, kind: Kind, ids: &[String]) {
+        self.look_for_changes(kind);
+        let values = if kind == Kind::Themes { BTreeMap::new() } else { self.values(kind) };
+        let dir = self.themes_dir();
+        let Some(ledger) = &self.phones.ledger else { return };
+        let send = |items: Vec<Value>| self.phones.link.send(serial, &json!({ "t": "put", "kind": kind.key(), "items": items }));
+        let (mut items, mut size, mut sent) = (Vec::new(), 0, 0);
+        for id in ids {
+            let value = if kind == Kind::Themes { theme_value(&dir, id) } else { values.get(id).cloned() };
+            let item = match (value, ledger.at(kind, id), ledger.deleted(kind, id)) {
+                (Some(data), Some(at), _) => json!({ "id": id, "at": at, "data": data }),
+                (None, _, Some(at)) => json!({ "id": id, "at": at, "del": true }),
+                _ => continue,
+            };
+            let len = item.to_string().len() + 1;
+            if len > ITEMS {
+                log::warn!("link: {} {id} not sent, {len} bytes are too long", kind.key());
+                continue;
+            }
+            // Not more than it could take at once: the rest it asks for the next time.
+            sent += len;
+            if sent > BACKLOG / 2 {
+                break;
+            }
+            if size + len > ITEMS {
+                send(std::mem::take(&mut items));
+                size = 0;
+            }
+            size += len;
+            items.push(item);
+        }
+        if !items.is_empty() {
+            send(items);
+        }
+    }
+
+    /// Things a phone sent: each is taken if it changed there after it did here.
+    fn on_put(&mut self, serial: u64, kind: Kind, mut items: Vec<Item>) {
+        self.look_for_changes(kind);
+        let now = crate::unix_ms();
+        let Some(ledger) = &self.phones.ledger else { return };
+        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now) {
+            Some(at) => {
+                item.at = at;
+                true
+            }
+            None => false,
+        });
+        if items.is_empty() {
+            return;
+        }
+        log::info!("link: {} {} from the phone", items.len(), kind.key());
+        match kind {
+            Kind::Themes => self.take_themes(&items),
+            Kind::Sound => self.take_sound(&items),
+            Kind::Hidden => self.change_hidden(|h| take_hidden(h, &items)),
+            Kind::Sources => return self.take_sources(serial, items),
+        }
+        let items: Vec<(String, u64, bool)> = items.into_iter().map(|i| (i.id, i.at, i.data.is_some())).collect();
+        self.note_taken(kind, &items, Some(serial));
+    }
+
+    /// Note that `items` (id, when it changed, and whether it was sent rather than deleted)
+    /// came from a phone, as they are here now, and tell the other phones.
+    fn note_taken(&mut self, kind: Kind, items: &[(String, u64, bool)], from: Option<u64>) {
+        let here = self.hashes(kind);
+        let dir = self.backend.data_dir();
+        let Some(ledger) = &mut self.phones.ledger else { return };
+        for (id, at, sent) in items {
+            ledger.taken(kind, id, here.get(id).map(String::as_str), *at, *sent);
+        }
+        // The order goes along with any source that came or went.
+        if let Some(order) = here.get(ORDER).filter(|_| kind == Kind::Sources) {
+            ledger.follow(kind, ORDER, order);
+        }
+        ledger.save(dir);
+        let ids: Vec<String> = items.iter().map(|(id, ..)| id.clone()).collect();
+        self.phones.tell_times(kind, &ids, from);
+    }
+
+    /// What there is here of `kind` that's kept the same, each with its hash.
+    fn hashes(&mut self, kind: Kind) -> BTreeMap<String, String> {
+        if kind != Kind::Themes {
+            return self.values(kind).into_iter().map(|(id, value)| (id, hash(&value.to_string()))).collect();
+        }
+        let dir = self.themes_dir();
+        let known = std::mem::take(&mut self.phones.themes);
+        for p in preset::installed().into_iter().filter(|p| can_share(kind, &p.id)) {
+            let path = dir.join(format!("{}.json", p.id));
+            let before = known.get(&p.id);
+            let file = match std::fs::metadata(&path) {
+                Ok(m) => {
+                    let (time, size) = (m.modified().ok(), m.len());
+                    match before {
+                        Some(b) if (b.0, b.1) == (time, size) => Some(b.clone()),
+                        _ => std::fs::read_to_string(&path).ok().map(|text| (time, size, hash(&text))),
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => None,
+            };
+            // One that can't be read just now is as it was.
+            if let Some(file) = file.or_else(|| before.cloned()) {
+                self.phones.themes.insert(p.id.clone(), file);
+            }
+        }
+        self.phones.themes.iter().map(|(id, (_, _, hash))| (id.clone(), hash.clone())).collect()
+    }
+
+    /// The same, each with its value: all but the themes, whose files are read as they're sent.
+    fn values(&self, kind: Kind) -> BTreeMap<String, Value> {
+        match kind {
+            Kind::Themes => BTreeMap::new(),
+            Kind::Sound => sound_values(self.usual_sound().eq, self.eq_no_clip, self.normalize),
+            Kind::Hidden => hidden_values(&self.hiding),
+            Kind::Sources => source_values(&crate::sources::current()),
+        }
+    }
+
+    /// Themes are installed, as from Settings › Themes, but not changed to.
+    fn take_themes(&mut self, items: &[Item]) {
+        let dir = self.themes_dir();
+        for item in items {
+            let Some(file) = item.data.as_ref().and_then(|d| d.get("file")).and_then(Value::as_str) else { continue };
+            let new = !preset::is_installed(&item.id);
+            if (new && preset::installed().len() >= THEMES) || super::theme_store::id_in(file).as_deref() != Some(item.id.as_str()) {
+                log::info!("link: theme {} left out", item.id);
+                continue;
+            }
+            // Here already, word for word.
+            if !new && std::fs::read_to_string(dir.join(format!("{}.json", item.id))).is_ok_and(|text| text == file) {
+                continue;
+            }
+            match preset::install(&dir, file) {
+                Ok(_) => {
+                    self.phones.themes.remove(&item.id);
+                    self.theme_replaced(&item.id);
+                }
+                Err(e) => log::info!("link: theme {} not installed: {e:?}", item.id),
+            }
+        }
+    }
+
+    /// The usual sound: a song's own, playing now, stays.
+    fn take_sound(&mut self, items: &[Item]) {
+        let mut eq = self.usual_sound().eq;
+        for item in items {
+            let Some(value) = item.data.as_ref().and_then(Value::as_str) else { continue };
+            let on = match value {
+                "1" => Some(true),
+                "0" => Some(false),
+                _ => None,
+            };
+            match item.id.as_str() {
+                "eq" => eq.on = on.unwrap_or(eq.on),
+                "eq_gains" => eq.gains = super::parse_gains(value).unwrap_or(eq.gains),
+                "eq_no_clip" => self.eq_no_clip = on.unwrap_or(self.eq_no_clip),
+                "normalize" => {
+                    if let Some(level) = Normalize::ALL.into_iter().find(|l| l.key() == value) {
+                        self.normalize = level;
+                        self.audio.set_normalize(level);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.set_usual_eq(eq);
+        self.set_eq();
+    }
+
+    /// Sources a phone sent. A new one is asked first, off this thread, as one typed in is;
+    /// the rest is done at once.
+    fn take_sources(&mut self, serial: u64, items: Vec<Item>) {
+        let here = crate::sources::current();
+        let (mut order, mut ask, mut taken, mut gone) = (None, Vec::new(), Vec::new(), Vec::new());
+        for Item { id, at, data } in items {
+            let Some(data) = data else {
+                gone.push(id.clone());
+                taken.push((id, at, false));
+                continue;
+            };
+            if id == ORDER {
+                let ids = data.get("ids").and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).take(SOURCES).collect());
+                order = ids.map(|ids| Order { ids, at });
+                continue;
+            }
+            let url = data.get("url").and_then(Value::as_str).unwrap_or_default();
+            if hash(url) != id || !crate::sources::may_sync(url) || here.iter().any(|s| s.url == url) {
+                // No use here, or here already.
+                taken.push((id, at, true));
+            } else {
+                ask.push((id, at, url.to_owned()));
+            }
+        }
+        let left: Vec<UserSource> = here.iter().filter(|s| !gone.contains(&hash(&s.url))).cloned().collect();
+        if left.len() != here.len() && !super::pages::save_sources(self, &left) {
+            return;
+        }
+        self.note_taken(Kind::Sources, &taken, Some(serial));
+        let from = self.phones.connected.iter().find(|p| p.serial == serial).map(|p| p.name.clone()).unwrap_or_default();
+        if ask.is_empty() {
+            return self.add_sources(Answered { from, sources: Vec::new(), order });
+        }
+        let (slot, b) = (self.phones.answered.clone(), self.backend.clone());
+        self.backend.spawn(async move {
+            let mut sources = Vec::new();
+            for (id, at, url) in ask.into_iter().take(SOURCES) {
+                let answer = crate::sources::check(&url).await;
+                sources.push((id, at, answer));
+            }
+            slot.lock().unwrap_or_else(|e| e.into_inner()).push(Answered { from, sources, order });
+            b.wake();
+        });
+    }
+
+    fn sources_answered(&mut self) {
+        let answered = std::mem::take(&mut *self.phones.answered.lock().unwrap_or_else(|e| e.into_inner()));
+        for a in answered {
+            self.add_sources(a);
+        }
+    }
+
+    /// Sources of a phone's that were asked: those that answered join the list, switched on
+    /// but not allowed for downloads, and it's put in the phone's order.
+    fn add_sources(&mut self, answered: Answered) {
+        // Switched off for the last phone meanwhile.
+        if !self.phones.link.shares_sources() {
+            return;
+        }
+        self.look_for_changes(Kind::Sources);
+        let now = crate::unix_ms();
+        let mut list = crate::sources::current().to_vec();
+        let before = list.clone();
+        let (mut taken, mut added) = (Vec::new(), 0_u32);
+        let Some(ledger) = &self.phones.ledger else { return };
+        for (id, at, answer) in answered.sources {
+            match answer {
+                // It changed here while it was asked.
+                _ if ledger.accepts(Kind::Sources, &id, at, false, now).is_none() => continue,
+                // Not marked: asked for again the next time the phone connects.
+                Err(AddError::Unreachable) => continue,
+                Ok(_) if list.len() >= SOURCES => continue,
+                Ok(source) if hash(&source.url) == id && list.iter().all(|s| s.url != source.url) => {
+                    list.push(UserSource { enabled: true, allow_downloads: false, ..source });
+                    added += 1;
+                }
+                Ok(_) => {}
+                Err(e) => log::info!("link: source {id} not added: {e:?}"),
+            }
+            taken.push((id, at, true));
+        }
+        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now).is_some()) {
+            put_in_order(&mut list, &ids);
+            taken.push((ORDER.to_owned(), at, true));
+        }
+        if list != before && !super::pages::save_sources(self, &list) {
+            return;
+        }
+        if !taken.is_empty() {
+            self.note_taken(Kind::Sources, &taken, None);
+        }
+        if added > 0 {
+            self.toast(tr!("settings-link-sources-added", count = added, name = answered.from.as_str()));
+        }
+    }
+}
+
+/// A theme's value: the whole of its file.
+fn theme_value(dir: &std::path::Path, id: &str) -> Option<Value> {
+    if !preset::is_installed(id) {
+        return None;
+    }
+    let file = std::fs::read_to_string(dir.join(format!("{id}.json"))).ok()?;
+    Some(json!({ "file": file }))
+}
+
+/// Each as the settings save it.
+fn sound_values(eq: Eq, no_clip: bool, normalize: Normalize) -> BTreeMap<String, Value> {
+    let b = |on: bool| if on { "1" } else { "0" };
+    BTreeMap::from([
+        ("eq".to_owned(), b(eq.on).into()),
+        ("eq_gains".to_owned(), eq.gains.map(|g| g.to_string()).join(",").into()),
+        ("eq_no_clip".to_owned(), b(no_clip).into()),
+        ("normalize".to_owned(), normalize.key().into()),
+    ])
+}
+
+fn hidden_values(h: &Hidden) -> BTreeMap<String, Value> {
+    let songs = h.songs.iter().map(|id| (format!("s:{id}"), json!({ "title": h.titles.get(id).map(String::as_str).unwrap_or_default() })));
+    let artists = h.artists.iter().map(|(id, (name, main))| (format!("a:{id}"), json!({ "name": name, "main": main })));
+    songs.chain(artists).filter(|(id, _)| can_share(Kind::Hidden, id)).collect()
+}
+
+fn take_hidden(h: &mut Hidden, items: &[Item]) {
+    for item in items {
+        let text = |key: &str| shown(item.data.as_ref().and_then(|d| d.get(key)).and_then(Value::as_str).unwrap_or_default(), 200);
+        match (item.id.split_once(':'), item.data.is_some()) {
+            (Some(("s", id)), true) => {
+                h.songs.insert(id.to_owned());
+                let title = text("title");
+                if !title.is_empty() {
+                    h.titles.insert(id.to_owned(), title);
+                }
+            }
+            (Some(("s", id)), false) => h.unhide_song(id),
+            (Some(("a", id)), true) => {
+                let main = Some(text("main")).filter(|m| valid_artist(m)).unwrap_or_else(|| id.to_owned());
+                h.artists.insert(id.to_owned(), (text("name"), main));
+            }
+            // Only this id: any others of the same artist come as items of their own.
+            (Some(("a", id)), false) => {
+                h.artists.remove(id);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The sources a phone can use, and their order. Not those on this computer itself, whose
+/// address would mean the phone there.
+fn source_values(list: &[UserSource]) -> BTreeMap<String, Value> {
+    let shared: Vec<(String, &UserSource)> = list.iter().filter(|s| crate::sources::may_sync(&s.url)).map(|s| (hash(&s.url), s)).collect();
+    let ids: Vec<&str> = shared.iter().map(|(id, _)| id.as_str()).collect();
+    let order = (ORDER.to_owned(), json!({ "ids": ids }));
+    shared.iter().map(|(id, s)| (id.clone(), json!({ "url": s.url, "name": s.name }))).chain([order]).collect()
+}
+
+/// Puts the sources named in `ids` in that order, in the places they have now: the others
+/// (on this computer itself, or new here) stay where they are.
+fn put_in_order(list: &mut [UserSource], ids: &[String]) {
+    let place = |s: &UserSource| {
+        let id = hash(&s.url);
+        ids.iter().position(|i| *i == id)
+    };
+    let (places, mut named): (Vec<usize>, Vec<(usize, UserSource)>) = list.iter().enumerate().filter_map(|(i, s)| Some((i, (place(s)?, s.clone())))).unzip();
+    named.sort_by_key(|(place, _)| *place);
+    for (i, (_, source)) in places.into_iter().zip(named) {
+        list[i] = source;
+    }
+}
+
+/// When a phone was last connected, both in seconds since 1970.
+fn last_here(seen: u64, now: u64) -> String {
+    let mins = now.saturating_sub(seen) / 60;
+    match mins {
+        0 => tr!("settings-link-here-moment").to_owned(),
+        1..60 => tr!("settings-link-here-minutes", count = mins),
+        60..1440 => tr!("settings-link-here-hours", count = mins / 60),
+        _ => tr!("settings-link-here-days", count = mins / 1440),
+    }
+}
+
+/// Settings › Connections › Aeri on your phone.
+pub(super) fn settings(app: &mut App, ui: &mut Ui) {
+    settings_section(ui, tr!("settings-link-phone"), None, None, |ui| {
+        let mut on = app.link_enabled || fixed_code().is_some();
+        setting_row(ui, tr!("settings-link"), Some(tr!("settings-link-desc")), |ui| {
+            if toggle(ui, &mut on, tr!("settings-link")).changed() {
+                app.link_enabled = on;
+            }
+        });
+        if !app.phones.link.is_running() {
+            return;
+        }
+        divider(ui);
+        let mut pair = false;
+        setting_row(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), |ui| {
+            pair = pill(ui, tr!("settings-link-show-code"), None, false).clicked();
+        });
+        if pair {
+            app.phones.new_code();
+            app.dialog = Some(Dialog::PairPhone);
+        }
+        let left_out = crate::sources::current().iter().filter(|s| crate::sources::on_this_computer(&s.url)).count();
+        for phone in app.phones.link.phones() {
+            ui.push_id(&phone.id, |ui| {
+                divider(ui);
+                let here = if phone.here { tr!("settings-link-here-now").to_owned() } else { last_here(phone.last_seen, crate::unix_secs()) };
+                let mut forget = false;
+                setting_row(ui, &phone.name, Some(&here), |ui| {
+                    forget = pill(ui, tr!("settings-link-forget"), None, false).clicked();
+                });
+                divider(ui);
+                let title = tr!("settings-link-share-sources", name = phone.name.as_str());
+                let mut desc = tr!("settings-link-share-sources-desc", name = phone.name.as_str());
+                if left_out > 0 {
+                    desc = format!("{desc} {}", tr!("settings-link-share-sources-left-out", count = left_out));
+                }
+                let mut share = phone.share_sources;
+                setting_row(ui, &title, Some(&desc), |ui| {
+                    if toggle(ui, &mut share, &title).changed() {
+                        app.phones.link.share_sources(&phone.id, share);
+                    }
+                });
+                if forget {
+                    app.phones.link.forget(&phone.id);
+                }
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Track;
+
+    fn entries(n: usize) -> Vec<Entry> {
+        (0..n).map(|i| Entry::new(Track { id: format!("{i:011}"), title: "Song".into(), ..Default::default() }, None)).collect()
+    }
+
+    fn source(url: &str) -> UserSource {
+        UserSource { url: url.into(), name: url.into(), id: "id".into(), enabled: true, allow_downloads: false }
+    }
+
+    fn urls(list: &[UserSource]) -> Vec<&str> {
+        list.iter().map(|s| s.url.as_str()).collect()
+    }
+
+    fn sent(id: &str, data: Value) -> Item {
+        Item { id: id.into(), at: 1, data: Some(data) }
+    }
+
+    fn deleted(id: &str) -> Item {
+        Item { id: id.into(), at: 1, data: None }
+    }
+
+    #[test]
+    fn the_queues_number_goes_with_its_songs() {
+        let short = entries(10);
+        assert_eq!(queue_number(&short, Some(1)), queue_number(&short, Some(9)));
+        assert_ne!(queue_number(&short, Some(1)), queue_number(&short[1..], Some(1)));
+        // A phone has only a part of a long one.
+        let long = entries(2000);
+        assert_eq!(queue_number(&long, Some(1)), queue_number(&long, Some(99)));
+        assert_ne!(queue_number(&long, Some(1)), queue_number(&long, Some(100)));
+        // What a double holds, for a reader that has numbers as those.
+        assert!(queue_number(&long, None) < 1 << 53);
+    }
+
+    #[test]
+    fn the_songs_sent_fit_in_a_message() {
+        assert_eq!(songs(&entries(551)).len(), 551);
+        let mut long = entries(20);
+        for e in &mut long {
+            e.track.title = "a".repeat(100_000);
+        }
+        let sent = songs(&long);
+        assert!((5..20).contains(&sent.len()));
+        assert!(Value::Array(sent.clone()).to_string().len() <= ITEMS);
+        // From the front, so the current song's place among them holds.
+        assert_eq!(sent[0]["id"], "00000000000");
+    }
+
+    #[test]
+    fn a_song_sent_is_one_a_phone_could_send_back() {
+        let song = Track { id: "dQw4w9WgXcQ".into(), title: "Song".into(), duration: Some(200), ..Default::default() };
+        let back: Track = serde_json::from_value(songs(&[Entry::new(song.clone(), None)]).remove(0)).unwrap();
+        assert_eq!((back.id, back.title, back.duration), (song.id, song.title, song.duration));
+    }
+
+    #[test]
+    fn whats_hidden_goes_over_and_comes_back() {
+        let mut here = Hidden::default();
+        here.songs.insert("dQw4w9WgXcQ".into());
+        here.titles.insert("dQw4w9WgXcQ".into(), "Song".into());
+        here.songs.insert("aaaaaaaaaaa".into());
+        here.set_artist(&["UCofficial".into(), "UCmusic".into()], "Artist", true);
+        let values = hidden_values(&here);
+        assert_eq!(values["s:dQw4w9WgXcQ"], json!({ "title": "Song" }));
+        assert_eq!(values["s:aaaaaaaaaaa"], json!({ "title": "" }));
+        assert_eq!(values["a:UCmusic"], json!({ "name": "Artist", "main": "UCofficial" }));
+        let mut there = Hidden::default();
+        let items: Vec<Item> = values.into_iter().map(|(id, data)| sent(&id, data)).collect();
+        take_hidden(&mut there, &items);
+        assert_eq!(there, here);
+        // And taken back, one by one.
+        take_hidden(&mut there, &[deleted("s:dQw4w9WgXcQ"), deleted("s:aaaaaaaaaaa"), deleted("a:UCofficial")]);
+        assert!(there.songs.is_empty() && there.titles.is_empty());
+        // The artist's other id is still hidden, so they're still in the list.
+        assert_eq!(there.artist_list(), [(&"UCmusic".to_owned(), "Artist")]);
+        take_hidden(&mut there, &[deleted("a:UCmusic")]);
+        assert_eq!(there, Hidden::default());
+    }
+
+    #[test]
+    fn whats_hidden_elsewhere_is_made_fit_to_show() {
+        let mut h = Hidden::default();
+        take_hidden(&mut h, &[sent("s:dQw4w9WgXcQ", json!({ "title": 5 })), sent("a:UC1", json!({ "name": "A\u{202e}rtist\n", "main": "not an id" })), sent("a:UC2", json!([]))]);
+        assert!(h.songs.contains("dQw4w9WgXcQ") && h.titles.is_empty());
+        assert_eq!(h.artists["UC1"], ("Artist".to_owned(), "UC1".to_owned()));
+        assert_eq!(h.artists["UC2"], (String::new(), "UC2".to_owned()));
+    }
+
+    #[test]
+    fn the_sound_goes_over_as_its_saved() {
+        let mut gains = [0.0; 10];
+        gains[0] = 3.5;
+        let values = sound_values(Eq { on: true, gains }, false, Normalize::Quiet);
+        assert_eq!(values.keys().map(String::as_str).collect::<Vec<_>>(), crate::aerilink::SOUND);
+        assert_eq!((&values["eq"], &values["eq_no_clip"], &values["normalize"]), (&json!("1"), &json!("0"), &json!("quiet")));
+        assert_eq!(values["eq_gains"], "3.5,0,0,0,0,0,0,0,0,0");
+        assert_eq!(super::super::parse_gains(values["eq_gains"].as_str().unwrap()), Some(gains));
+    }
+
+    #[test]
+    fn a_source_on_this_computer_stays_here() {
+        let list = [source("https://a.example.com/x"), source("http://localhost:8080/"), source("http://192.168.1.20:8080/")];
+        let values = source_values(&list);
+        let ids = [hash("https://a.example.com/x"), hash("http://192.168.1.20:8080/")];
+        assert_eq!(values.len(), 3);
+        assert_eq!(values[ORDER], json!({ "ids": ids }));
+        assert_eq!(values[&ids[0]], json!({ "url": "https://a.example.com/x", "name": "https://a.example.com/x" }));
+        assert!(!values.values().any(|v| v.to_string().contains("localhost")));
+        // None left is still an order, so nothing reads as deleted.
+        assert_eq!(source_values(&[])[ORDER], json!({ "ids": [] }));
+    }
+
+    #[test]
+    fn a_phones_order_leaves_the_others_in_their_places() {
+        let [a, b, c, local] = ["https://a.example.com/", "https://b.example.com/", "https://c.example.com/", "http://localhost:1/"];
+        let mut list: Vec<_> = [a, local, b, c].map(source).into();
+        put_in_order(&mut list, &[hash(c), hash("https://unknown.example.com/"), hash(a), hash(b)]);
+        assert_eq!(urls(&list), [c, local, a, b]);
+        put_in_order(&mut list, &[]);
+        assert_eq!(urls(&list), [c, local, a, b]);
+        put_in_order(&mut list, &[hash(b), hash(c)]);
+        assert_eq!(urls(&list), [b, local, a, c]);
+    }
+
+    #[test]
+    fn last_here_is_said_in_the_largest_unit() {
+        let now = 1_766_500_000;
+        let said: Vec<String> = [0, 59, 60, 3599, 3600, 86_399, 86_400, 10 * 86_400].map(|ago| last_here(now - ago, now)).into();
+        assert_eq!(said[0], said[1]);
+        assert!(said[2].contains('1') && said[3].contains("59") && said[4].contains('1') && said[5].contains("23") && said[6].contains('1') && said[7].contains("10"), "{said:?}");
+        // A clock that went back meanwhile.
+        assert_eq!(last_here(now + 500, now), said[0]);
+    }
+}

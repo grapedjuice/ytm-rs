@@ -1,0 +1,510 @@
+//! What Aeri Link keeps the same on this computer and a paired phone, and when each of it
+//! last changed.
+//!
+//! Nothing else in the app notes when a theme was installed or a song hidden. So this keeps
+//! a hash and a time for every item, and looks at them all now and then: one whose hash is
+//! new or different changed since the last look. The hashes are only ever compared with this
+//! app's own, so a phone needn't write a value the same way.
+//!
+//! No values are in it, and it knows nothing of the network. It's kept in `link.json`, but
+//! for the sources: their ids are hashes of addresses, which may hold a token short enough to
+//! guess from one. That part is kept in the credential store, as the list itself is.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::Value;
+
+const FILE: &str = "link.json";
+const VAULT: &str = "link-sources";
+/// How long it's remembered that something was deleted, for a phone that was away.
+const DELETED_FOR: u64 = 180 * 24 * 60 * 60 * 1000;
+/// A clock this far ahead of ours is wrong: what it says changed then changed now.
+const AHEAD: u64 = 10 * 60 * 1000;
+/// The most items of one kind that are kept, whatever a phone sends.
+pub const MAX_ITEMS: usize = 20_000;
+
+/// The kinds of things kept the same, by the names a phone calls them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Installed themes, but not which one is in use, nor that one was removed.
+    Themes,
+    /// The equalizer and the loudness setting.
+    Sound,
+    /// Songs and artists hidden from their menus.
+    Hidden,
+    /// The user's own audio sources. Only with a phone it's switched on for.
+    Sources,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Themes, Kind::Sound, Kind::Hidden, Kind::Sources];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Themes => "themes",
+            Kind::Sound => "sound",
+            Kind::Hidden => "hidden",
+            Kind::Sources => "sources",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.key() == key)
+    }
+
+    /// Whether something deleted on one device goes from the other too.
+    pub fn deletes(self) -> bool {
+        matches!(self, Kind::Hidden | Kind::Sources)
+    }
+}
+
+/// One item: the hash of its value, and when it last changed (ms since 1970). 0 is "before
+/// this was kept", which any change since comes after.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Mark {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    h: String,
+    at: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    del: bool,
+    /// It isn't here as it was no use here, not as anyone deleted it: never told, so another
+    /// phone doesn't take it for a deletion.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unfit: bool,
+}
+
+impl Mark {
+    fn of(h: &str, at: u64) -> Self {
+        Self { h: h.to_owned(), at, ..Self::default() }
+    }
+
+    /// Deleted, and a phone is told so. (Never at 0, which reads as something that's here.)
+    fn told_deleted(&self, kind: Kind) -> bool {
+        self.del && !self.unfit && self.at > 0 && kind.deletes()
+    }
+}
+
+type Marks = BTreeMap<String, Mark>;
+
+/// The hash a value is known by.
+pub fn hash(value: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(value.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Default)]
+pub struct Ledger {
+    /// This computer's id, made once: what a phone knows it by.
+    pub id: String,
+    /// A kind that isn't here was never looked at.
+    kinds: BTreeMap<Kind, Marks>,
+    /// Changed since they were saved: `link.json`, and the sources' part.
+    unsaved: bool,
+    unsaved_sources: bool,
+}
+
+impl Ledger {
+    /// The saved one, all but the sources' part (`load_sources`). A missing or damaged file
+    /// starts a new one, under a new id.
+    pub fn load(data_dir: &Path) -> Self {
+        let mut ledger = Self::default();
+        if let Ok(bytes) = std::fs::read(data_dir.join(FILE))
+            && let Ok(Value::Object(mut saved)) = serde_json::from_slice(&bytes)
+        {
+            if let Some(Value::String(id)) = saved.remove("id")
+                && super::valid_id(&id)
+            {
+                ledger.id = id;
+            }
+            for kind in Kind::ALL.into_iter().filter(|k| *k != Kind::Sources) {
+                if let Some(marks) = saved.remove(kind.key()).and_then(|v| serde_json::from_value(v).ok()) {
+                    ledger.kinds.insert(kind, marks);
+                }
+            }
+        }
+        if ledger.id.is_empty() {
+            ledger.id = format!("{:016x}", getrandom::u64().unwrap_or_else(|_| crate::unix_ms()));
+            ledger.unsaved = true;
+        }
+        ledger
+    }
+
+    /// The sources' part, read once it's needed.
+    pub fn load_sources(&mut self, data_dir: &Path) {
+        if !self.kinds.contains_key(&Kind::Sources)
+            && let Some(marks) = crate::vault::get(VAULT, data_dir).and_then(|b| serde_json::from_slice(&b).ok())
+        {
+            self.kinds.insert(Kind::Sources, marks);
+        }
+    }
+
+    /// Save what changed since the last save.
+    pub fn save(&mut self, data_dir: &Path) {
+        if std::mem::take(&mut self.unsaved) {
+            let mut file = serde_json::Map::new();
+            file.insert("v".into(), 1.into());
+            file.insert("id".into(), self.id.as_str().into());
+            for (kind, marks) in self.kinds.iter().filter(|(k, _)| **k != Kind::Sources) {
+                file.insert(kind.key().into(), serde_json::to_value(marks).unwrap_or_default());
+            }
+            if let Err(e) = crate::cache::write_atomic(&data_dir.join(FILE), Value::Object(file).to_string().as_bytes()) {
+                log::warn!("link: {FILE} not saved: {e}");
+                self.unsaved = true;
+            }
+        }
+        if std::mem::take(&mut self.unsaved_sources)
+            && let Some(marks) = self.kinds.get(&Kind::Sources)
+            && let Err(e) = serde_json::to_vec(marks).map_err(Into::into).and_then(|b| crate::vault::set(VAULT, data_dir, &b))
+        {
+            log::warn!("link: the sources' times not saved: {e:#}");
+        }
+    }
+
+    fn changed(&mut self, kind: Kind) {
+        match kind {
+            Kind::Sources => self.unsaved_sources = true,
+            _ => self.unsaved = true,
+        }
+    }
+
+    /// Look at every item of `kind` there is now, by id with its hash: what changed since the
+    /// last look, or went, did so now. The first look only takes stock. Returns the ids to
+    /// tell a phone about.
+    pub fn walk(&mut self, kind: Kind, items: &BTreeMap<String, String>, now: u64) -> Vec<String> {
+        let Some(marks) = self.kinds.get_mut(&kind) else {
+            let marks = items.iter().map(|(id, h)| (id.clone(), Mark::of(h, 0))).collect();
+            self.kinds.insert(kind, marks);
+            self.changed(kind);
+            return Vec::new();
+        };
+        let mut tell = Vec::new();
+        let mut touched = false;
+        for (id, h) in items {
+            if marks.get(id).is_some_and(|m| m.h == *h && !m.del) {
+                continue;
+            }
+            // After what it takes the place of, even if a clock went back meanwhile.
+            let at = now.max(marks.get(id).map_or(0, |m| m.at + 1));
+            marks.insert(id.clone(), Mark::of(h, at));
+            tell.push(id.clone());
+        }
+        for (id, m) in marks.iter_mut().filter(|(id, m)| !m.del && !items.contains_key(*id)) {
+            *m = Mark { at: now.max(m.at + 1), del: true, ..Mark::default() };
+            touched = true;
+            if kind.deletes() {
+                tell.push(id.clone());
+            }
+        }
+        // One that isn't told about is kept for good: without it, a theme removed here would
+        // come back from the phone, which still has it.
+        if kind.deletes() {
+            let before = marks.len();
+            marks.retain(|_, m| !m.del || now.saturating_sub(m.at) < DELETED_FOR);
+            touched |= marks.len() != before;
+        }
+        if touched || !tell.is_empty() {
+            self.changed(kind);
+        }
+        tell
+    }
+
+    /// The times a phone is told, of all of `kind` or only of `ids`: negative for what was
+    /// deleted.
+    pub fn times(&self, kind: Kind, ids: Option<&[String]>) -> Vec<(String, i64)> {
+        let Some(marks) = self.kinds.get(&kind) else { return Vec::new() };
+        let told = |id: &String, m: &Mark| match m.del {
+            true => m.told_deleted(kind).then(|| (id.clone(), -(m.at as i64))),
+            false => Some((id.clone(), m.at as i64)),
+        };
+        match ids {
+            Some(ids) => ids.iter().filter_map(|id| told(id, marks.get(id)?)).collect(),
+            None => marks.iter().filter_map(|(id, m)| told(id, m)).collect(),
+        }
+    }
+
+    /// Of what a phone has (`times`, as it told them), what to ask it for: what's later than
+    /// ours, and what isn't here at all. With neither ever changed (both at 0) nothing is asked
+    /// for: the phone settles those, and tells.
+    pub fn wanted(&self, kind: Kind, theirs: &BTreeMap<String, i64>) -> Vec<String> {
+        let marks = self.kinds.get(&kind);
+        let mut room = MAX_ITEMS.saturating_sub(marks.map_or(0, BTreeMap::len));
+        theirs
+            .iter()
+            .filter(|(id, at)| {
+                let deleted = **at < 0;
+                if deleted && !kind.deletes() {
+                    return false;
+                }
+                match marks.and_then(|m| m.get(*id)) {
+                    Some(mine) => at.unsigned_abs() > mine.at && !(deleted && mine.del),
+                    // Nothing to delete. New here, as far as there's room.
+                    None if deleted || room == 0 => false,
+                    None => {
+                        room -= 1;
+                        true
+                    }
+                }
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// When an item a phone sent changed, if that's to be taken: it's later than ours, or
+    /// isn't here. One from a clock that runs ahead changed now.
+    pub fn accepts(&self, kind: Kind, id: &str, at: u64, del: bool, now: u64) -> Option<u64> {
+        let at = if at > now + AHEAD { now } else { at };
+        if del && !kind.deletes() {
+            return None;
+        }
+        match self.kinds.get(&kind).and_then(|m| m.get(id)) {
+            Some(mine) => (at > mine.at).then_some(at),
+            None => (!del && self.kinds.get(&kind).map_or(0, BTreeMap::len) < MAX_ITEMS).then_some(at),
+        }
+    }
+
+    /// When `id` was deleted, for a phone that asks for it.
+    pub fn deleted(&self, kind: Kind, id: &str) -> Option<u64> {
+        self.kinds.get(&kind)?.get(id).filter(|m| m.told_deleted(kind)).map(|m| m.at)
+    }
+
+    /// When `id`, which is here, last changed.
+    pub fn at(&self, kind: Kind, id: &str) -> Option<u64> {
+        self.kinds.get(&kind)?.get(id).filter(|m| !m.del).map(|m| m.at)
+    }
+
+    /// An item was taken from a phone, which changed it `at`: `hash` is of what's here now
+    /// (`None`: nothing). Both say the same from here on, and it isn't taken for a change
+    /// made here. One that was no use here is noted the same, with the hash of what stays, so
+    /// it isn't asked for again and ours isn't sent back for it; `unfit` if nothing's here.
+    pub fn taken(&mut self, kind: Kind, id: &str, hash: Option<&str>, at: u64, unfit: bool) {
+        let mark = match hash {
+            Some(h) => Mark::of(h, at),
+            None => Mark { at, del: true, unfit, ..Mark::default() },
+        };
+        self.kinds.entry(kind).or_default().insert(id.to_owned(), mark);
+        self.changed(kind);
+    }
+
+    /// `id`'s value changed along with something that was taken: no change made here, so it
+    /// keeps its time.
+    pub fn follow(&mut self, kind: Kind, id: &str, hash: &str) {
+        if let Some(m) = self.kinds.get_mut(&kind).and_then(|m| m.get_mut(id)).filter(|m| !m.del && m.h != hash) {
+            hash.clone_into(&mut m.h);
+            self.changed(kind);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    const NOW: u64 = 1_766_500_000_000;
+
+    fn items(list: &[(&str, &str)]) -> BTreeMap<String, String> {
+        list.iter().map(|(id, v)| ((*id).to_owned(), hash(v))).collect()
+    }
+
+    fn times(list: &[(&str, i64)]) -> BTreeMap<String, i64> {
+        list.iter().map(|(id, at)| ((*id).to_owned(), *at)).collect()
+    }
+
+    fn told(l: &Ledger, kind: Kind) -> BTreeMap<String, i64> {
+        l.times(kind, None).into_iter().collect()
+    }
+
+    /// Everything `from` has that `to` wants, taken as it is.
+    fn sync(from: &Ledger, to: &mut Ledger, kind: Kind, now: u64) -> Vec<String> {
+        let ids = to.wanted(kind, &told(from, kind));
+        for id in &ids {
+            let m = &from.kinds[&kind][id];
+            let at = to.accepts(kind, id, m.at, m.del, now).expect("wanted, so taken");
+            to.taken(kind, id, (!m.del).then_some(m.h.as_str()), at, false);
+        }
+        ids
+    }
+
+    #[test]
+    fn a_hash_is_the_start_of_the_values_sha_256() {
+        assert_eq!(hash("abc"), "ba7816bf8f01cfea");
+    }
+
+    #[test]
+    fn the_first_look_takes_stock_and_later_ones_see_what_changed() {
+        let mut l = Ledger::default();
+        assert!(l.walk(Kind::Hidden, &items(&[("s:a", "A"), ("s:b", "B")]), NOW).is_empty());
+        assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", 0), ("s:b", 0)]));
+        // Nothing changed, nothing to say or save.
+        l.unsaved = false;
+        assert!(l.walk(Kind::Hidden, &items(&[("s:a", "A"), ("s:b", "B")]), NOW + 1).is_empty());
+        assert!(!l.unsaved);
+        // One changed, one new, one gone.
+        let mut changed = l.walk(Kind::Hidden, &items(&[("s:a", "A2"), ("s:c", "C")]), NOW + 2);
+        changed.sort();
+        assert_eq!(changed, ["s:a", "s:b", "s:c"]);
+        let at = NOW as i64 + 2;
+        assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", at), ("s:b", -at), ("s:c", at)]));
+        assert_eq!(l.times(Kind::Hidden, Some(&["s:b".into(), "s:x".into()])), [("s:b".to_owned(), -at)]);
+        // Back again.
+        assert_eq!(l.walk(Kind::Hidden, &items(&[("s:a", "A2"), ("s:b", "B"), ("s:c", "C")]), NOW + 3), ["s:b"]);
+        assert_eq!(told(&l, Kind::Hidden)["s:b"], NOW as i64 + 3);
+    }
+
+    #[test]
+    fn a_kind_that_was_empty_at_first_sees_what_comes_later() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Hidden, &items(&[]), NOW);
+        assert_eq!(l.walk(Kind::Hidden, &items(&[("s:a", "A")]), NOW + 1), ["s:a"]);
+        assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", NOW as i64 + 1)]));
+    }
+
+    #[test]
+    fn a_change_comes_after_what_it_changed_though_the_clock_went_back() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Sound, &items(&[]), NOW);
+        l.taken(Kind::Sound, "eq", Some(&hash("1")), NOW, false);
+        assert_eq!(l.walk(Kind::Sound, &items(&[("eq", "0")]), NOW - DAY), ["eq"]);
+        assert_eq!(told(&l, Kind::Sound)["eq"], NOW as i64 + 1);
+    }
+
+    #[test]
+    fn deletions_are_forgotten_in_time_and_a_removed_theme_is_not() {
+        let mut l = Ledger::default();
+        for kind in [Kind::Hidden, Kind::Themes] {
+            l.walk(kind, &items(&[("x", "X")]), NOW);
+            l.walk(kind, &items(&[]), NOW + 1);
+            l.walk(kind, &items(&[]), NOW + 179 * DAY);
+            assert_eq!(l.kinds[&kind].len(), 1);
+            l.walk(kind, &items(&[]), NOW + 181 * DAY);
+        }
+        assert!(l.kinds[&Kind::Hidden].is_empty());
+        // A theme's removal is this computer's own: never told, and the phone's copy of it
+        // isn't fetched, unless it changed since.
+        assert!(told(&l, Kind::Themes).is_empty());
+        assert!(l.wanted(Kind::Themes, &times(&[("x", 0)])).is_empty());
+        assert!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64)])).is_empty());
+        assert_eq!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64 + 2)])), ["x"]);
+    }
+
+    #[test]
+    fn the_later_time_wins_item_by_item() {
+        let (mut here, mut phone) = (Ledger::default(), Ledger::default());
+        here.walk(Kind::Hidden, &items(&[("s:a", "A"), ("s:b", "B"), ("s:here", "H")]), NOW);
+        phone.walk(Kind::Hidden, &items(&[("s:a", "a"), ("s:b", "b"), ("s:phone", "P")]), NOW);
+        // Before any change: each takes what it hasn't got, and leaves what both have.
+        assert_eq!(sync(&phone, &mut here, Kind::Hidden, NOW), ["s:phone"]);
+        assert_eq!(sync(&here, &mut phone, Kind::Hidden, NOW), ["s:here"]);
+        assert_eq!(told(&here, Kind::Hidden).len(), 4);
+        // Taking it wasn't a change made here.
+        let now_here = items(&[("s:a", "A"), ("s:b", "B"), ("s:here", "H"), ("s:phone", "P")]);
+        assert!(here.walk(Kind::Hidden, &now_here, NOW + 1).is_empty());
+        // The phone changes one and deletes another; this computer changed that one before.
+        here.walk(Kind::Hidden, &items(&[("s:a", "A"), ("s:b", "B2"), ("s:here", "H"), ("s:phone", "P")]), NOW + 5);
+        phone.walk(Kind::Hidden, &items(&[("s:a", "a2"), ("s:here", "H"), ("s:phone", "P")]), NOW + 9);
+        assert_eq!(sync(&phone, &mut here, Kind::Hidden, NOW + 10), ["s:a", "s:b"]);
+        assert!(sync(&here, &mut phone, Kind::Hidden, NOW + 10).is_empty());
+        assert_eq!(told(&here, Kind::Hidden), told(&phone, Kind::Hidden));
+        assert_eq!(told(&here, Kind::Hidden)["s:b"], -(NOW as i64 + 9));
+    }
+
+    #[test]
+    fn what_neither_changed_is_left_to_the_phone() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
+        assert!(l.wanted(Kind::Themes, &times(&[("midnight", 0)])).is_empty());
+        assert_eq!(l.accepts(Kind::Themes, "midnight", 0, false, NOW), None);
+        // It settled on one, whichever it was, and stamped it.
+        assert_eq!(l.wanted(Kind::Themes, &times(&[("midnight", 5)])), ["midnight"]);
+        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, false, NOW), Some(5));
+    }
+
+    #[test]
+    fn a_deletion_is_only_taken_where_it_means_something() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Hidden, &items(&[("s:a", "A")]), NOW);
+        l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
+        // Nothing here to delete, or a kind that keeps its own.
+        assert!(l.wanted(Kind::Hidden, &times(&[("s:x", -5)])).is_empty());
+        assert_eq!(l.accepts(Kind::Hidden, "s:x", 5, true, NOW), None);
+        assert!(l.wanted(Kind::Themes, &times(&[("midnight", -5)])).is_empty());
+        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, true, NOW), None);
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", -5)])), ["s:a"]);
+        // Even i64's own lowest, which has no positive of its own.
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", i64::MIN)])), ["s:a"]);
+    }
+
+    #[test]
+    fn something_unfit_isnt_told_as_deleted_nor_asked_for_again() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW);
+        l.taken(Kind::Sources, "0123456789abcdef", None, 7, true);
+        l.taken(Kind::Sources, "fedcba9876543210", None, 7, false);
+        assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 7), ("fedcba9876543210", 7)])).is_empty());
+        assert_eq!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 8)])), ["0123456789abcdef"]);
+        assert_eq!(told(&l, Kind::Sources), times(&[("fedcba9876543210", -7), ("order", 0)]));
+        assert_eq!((l.deleted(Kind::Sources, "0123456789abcdef"), l.deleted(Kind::Sources, "fedcba9876543210")), (None, Some(7)));
+        assert_eq!((l.at(Kind::Sources, "fedcba9876543210"), l.at(Kind::Sources, "order")), (None, Some(0)));
+        // Added here by hand after all, it's a change like any other.
+        assert_eq!(l.walk(Kind::Sources, &items(&[("order", "[]"), ("0123456789abcdef", "X")]), NOW + 1), ["0123456789abcdef"]);
+    }
+
+    #[test]
+    fn what_changes_along_with_something_taken_keeps_its_time() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW);
+        l.follow(Kind::Sources, "order", &hash("[1]"));
+        l.follow(Kind::Sources, "other", &hash("x"));
+        assert!(l.walk(Kind::Sources, &items(&[("order", "[1]")]), NOW + 1).is_empty());
+        assert_eq!(told(&l, Kind::Sources), times(&[("order", 0)]));
+    }
+
+    #[test]
+    fn a_time_from_a_clock_running_ahead_is_now() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Sound, &items(&[("eq", "1")]), NOW);
+        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 5 * 60_000, false, NOW), Some(NOW + 5 * 60_000));
+        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 11 * 60_000, false, NOW), Some(NOW));
+        assert_eq!(l.accepts(Kind::Sound, "eq", u64::MAX, false, NOW), Some(NOW));
+    }
+
+    #[test]
+    fn a_phone_cant_fill_it_without_end() {
+        let mut l = Ledger::default();
+        l.walk(Kind::Hidden, &items(&[("s:a", "A")]), NOW);
+        let many: BTreeMap<String, i64> = (0..MAX_ITEMS + 500).map(|i| (format!("s:{i}"), 1)).collect();
+        let ids = l.wanted(Kind::Hidden, &many);
+        assert_eq!(ids.len(), MAX_ITEMS - 1);
+        for id in &ids {
+            l.taken(Kind::Hidden, id, Some(&hash(id)), 1, false);
+        }
+        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW), None);
+        // What's here already still changes.
+        assert_eq!(l.accepts(Kind::Hidden, "s:a", 1, false, NOW), Some(1));
+    }
+
+    #[test]
+    fn it_comes_back_as_it_was_saved_and_never_with_the_sources() {
+        let dir = std::env::temp_dir().join(format!("ytm-aerilink-ledger-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut l = Ledger::load(&dir);
+        assert!(super::super::valid_id(&l.id));
+        l.walk(Kind::Hidden, &items(&[("s:a", "A"), ("s:b", "B")]), NOW);
+        l.walk(Kind::Hidden, &items(&[("s:a", "A")]), NOW + 1);
+        l.walk(Kind::Sources, &items(&[("0123456789abcdef", "Mine")]), NOW);
+        // Only the file here: the other part would go to this computer's credential store.
+        l.unsaved_sources = false;
+        l.save(&dir);
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(!text.contains("sources") && !text.contains("0123456789abcdef"), "{text}");
+        let back = Ledger::load(&dir);
+        assert_eq!(back.id, l.id);
+        assert_eq!(told(&back, Kind::Hidden), told(&l, Kind::Hidden));
+        assert!(!back.kinds.contains_key(&Kind::Sources));
+        // A damaged one starts over.
+        std::fs::write(dir.join(FILE), b"{\"id\":\"..\\\\x\",\"hidden\":7").unwrap();
+        assert!(Ledger::load(&dir).kinds.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

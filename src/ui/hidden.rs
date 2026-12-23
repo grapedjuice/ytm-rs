@@ -82,12 +82,23 @@ impl Hidden {
     }
 
     /// Whether a list is a hidden artist's own, asked for as such: it's `by` one, or every
-    /// song in it is. Their songs are listed and played there.
+    /// song in it is by the same one. Their songs are listed and played there.
     pub fn owns<'a>(&self, by: &[Link], mut tracks: impl Iterator<Item = &'a Track>) -> bool {
         if self.artists.is_empty() {
             return false;
         }
-        by.iter().any(|a| a.id.as_deref().is_some_and(|id| self.artist(id))) || tracks.next().is_some_and(|t| self.by_artist(t) && tracks.all(|t| self.by_artist(t)))
+        if by.iter().any(|a| a.id.as_deref().is_some_and(|id| self.artist(id))) {
+            return true;
+        }
+        // The hidden artists on every song so far, by the id that stands for each.
+        let mains = |t: &'a Track| t.artists.iter().filter_map(|a| Some(self.artists.get(a.id.as_deref()?)?.1.as_str()));
+        let Some(first) = tracks.next() else { return false };
+        let mut shared: Vec<&str> = mains(first).collect();
+        !shared.is_empty()
+            && tracks.all(|t| {
+                shared.retain(|main| mains(t).any(|m| m == *main));
+                !shared.is_empty()
+            })
     }
 
     /// Hide an artist by all of `ids`; or unhide them. Either way any id hidden with one of
@@ -177,6 +188,10 @@ mod tests {
         assert!(h.owns(&[], theirs.iter()) && !h.owns(&[], mixed.iter()) && !h.owns(&[], [].iter()));
         // Their album, though one of its songs names only someone else.
         assert!(h.owns(&by, mixed.iter()));
+        // A playlist of two hidden artists is neither's own.
+        h.set_artist(&["UC3".into()], "Another", true);
+        let both = [theirs[0].clone(), track("d", &[("Another", Some("UC3"))])];
+        assert!(h.owns(&[], theirs.iter()) && !h.owns(&[], both.iter()));
     }
 
     #[test]

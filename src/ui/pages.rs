@@ -1727,7 +1727,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
                         acts.push(Action::Shuffle(tracks.clone()));
                     }
-                    if let Some(first) = tracks.first()
+                    // From the first song listed, not one by a hidden artist before it.
+                    if let Some(first) = tracks.iter().find(|t| !find.leaves_out(page, t))
                         && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                             acts.push(radio(first, &c.mix));
                         }

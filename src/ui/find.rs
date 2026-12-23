@@ -110,7 +110,7 @@ fn list_key(tracks: &[Track]) -> ListKey {
 impl ListFind {
     /// `t` isn't listed on `page`: explicit while those are hidden, or by a hidden artist
     /// whose own list it isn't.
-    fn leaves_out(&self, page: &Page, t: &Track) -> bool {
+    pub fn leaves_out(&self, page: &Page, t: &Track) -> bool {
         (self.hide_explicit && t.explicit) || (self.own.as_ref() != Some(page) && self.hiding.by_artist(t))
     }
 

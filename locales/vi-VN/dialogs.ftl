@@ -2,11 +2,28 @@
 
 dialog-clear-cache-title = Xóa bộ nhớ đệm?
 dialog-cache-freed-size = Điều này giải phóng { $size }.
+dialog-clear-history-title = Xóa lịch sử nghe?
+dialog-clear-history-body = Mọi lần phát được ghi trên máy tính này sẽ bị xóa, với mọi tài khoản. Không thể hoàn tác.
 dialog-cache-frees-space = Điều này giải phóng không gian.
 dialog-delete-playlist-title = Xóa danh sách phát?
 dialog-delete-playlist = Xóa danh sách phát
 dialog-delete-upload-title = Xóa nội dung tải lên?
 dialog-delete-upload = Xóa tải lên
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Thêm nguồn này?
+dialog-add-source = Thêm nguồn
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = Cài chủ đề này?
+dialog-theme-link-body = Aeri sẽ tải chủ đề { $id } từ thư viện chủ đề và chuyển sang chủ đề đó.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = Chủ đề này thay thế chủ đề đã cài { $name }, vốn có cùng ID.
+dialog-theme-link-install = Cài chủ đề
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = Đổi chủ đề?
+dialog-theme-switch-body = Chuyển sang chủ đề có sẵn { $name }?
+dialog-theme-switch = Đổi
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) sẽ nhận tiêu đề và nghệ sĩ của các bài hát bạn phát và các bài tiếp theo, cùng các bài bạn tải xuống nếu bạn bật Tải xuống từ nguồn, và có thể thấy địa chỉ IP của bạn, hoặc IP của proxy nếu bạn dùng. Aeri không cung cấp hay kiểm tra nguồn. Chỉ thêm những nguồn bạn tin tưởng và có quyền sử dụng.
 dialog-name = Tên
 dialog-my-playlist = Danh sách phát của tôi
 dialog-search-playlists = Tìm trong danh sách phát của bạn
@@ -54,6 +71,35 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Vẫn thêm
 dialog-skip-duplicates = Bỏ qua bản trùng
+dialog-lyrics-title = Tìm lời bài hát
+dialog-lyrics-field-title = Tiêu đề
+dialog-lyrics-hint-title = Tiêu đề bài hát
+dialog-lyrics-field-artist = Nghệ sĩ
+dialog-lyrics-hint-artist = Tên nghệ sĩ
+dialog-lyrics-field-album = Album
+dialog-lyrics-hint-album = Không bắt buộc
+dialog-lyrics-field-duration = Thời lượng
+dialog-lyrics-hint-duration = ví dụ 3:45
+dialog-lyrics-search = Tìm
+dialog-lyrics-import = Nhập tệp…
+dialog-lyrics-searching = Đang tìm…
+dialog-lyrics-no-results = Không tìm thấy lời bài hát. Hãy thử chỉnh tiêu đề hoặc nghệ sĩ, hoặc nhập một tệp.
+dialog-lyrics-import-empty = Tệp đó không chứa lời bài hát dùng được.
+dialog-lyrics-import-failed = Không đọc được tệp: { $error }
+dialog-lyrics-import-too-large = Tệp đó quá lớn cho lời bài hát (hơn { $limit } MB).
+dialog-lyrics-import-not-utf8 = Tệp đó không phải văn bản UTF-8 hoặc UTF-16, nên không thể đọc thành lời bài hát.
+dialog-lyrics-search-failed = Không kết nối được các dịch vụ lời bài hát. Hãy kiểm tra kết nối và thử lại.
+dialog-lyrics-file-filter = Lời bài hát
+lyrics-source-local-file = Tệp cục bộ
+dialog-lyrics-lines =
+    { $count ->
+       *[other] { $count } dòng
+    }
+dialog-export-playlist = Xuất danh sách phát
+dialog-export-csv = Lưu dạng CSV…
+dialog-export-json = Lưu dạng JSON…
+dialog-export-extension = Dùng phần mở rộng tệp .{ $extension } cho định dạng này.
+
 dialog-move-downloads-title = ytm-rs nay là Aeri
 dialog-move-downloads-body = Nhạc bạn đã tải đang ở thư mục cũ. Chuyển sang thư mục mới?
 dialog-move-downloads-from = Thư mục cũ

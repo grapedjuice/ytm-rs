@@ -45,3 +45,5 @@ genre-schlager = Шлягер
 genre-soundtracks = Саундтреки й мюзикли
 home-throwback = Ретро
 home-song-mixes = Мікси треків
+home-section-options = Параметри розділу «{ $title }»
+home-hide-section = Приховати цей розділ

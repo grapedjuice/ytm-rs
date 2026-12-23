@@ -1867,7 +1867,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
 }
 
 /// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones", "Reverb 40%".
-fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = String> {
+pub(super) fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = String> {
     use super::pages as p;
     [
         ((speed - 1.0).abs() > 0.001).then(|| p::times(speed)),
@@ -1877,10 +1877,12 @@ fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = S
 }
 
 /// The player bar's speed button: an icon, lit (with the dot under it) when the speed,
-/// pitch or reverb isn't normal, and its tooltip says what's set. Opens sliders for them.
+/// pitch or reverb isn't normal, and its tooltip says what's set. The dot is a short bar
+/// while the song plays with a sound of its own. Opens sliders for them.
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
     let changed = !jam && app.tempo_changed();
+    let own = app.song_sound.is_own();
     let name = crate::tr!("settings-playback-speed");
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
@@ -1890,6 +1892,9 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             } else {
                 ui.label(name);
             }
+            if own {
+                ui.label(egui::RichText::new(crate::tr!("player-sound-saved")).color(theme::text_dim()));
+            }
         })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -1897,10 +1902,12 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         ui.painter().rect_filled(r, r.height() / 2.0, theme::glass(0.10 * h));
     }
     widgets::focus_ring(ui, &resp, r, r.height() / 2.0);
-    let color = theme::with_alpha(if changed { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
+    let color = theme::with_alpha(if changed || own { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
     super::vector::lucide(ui, super::vector::SLIDERS_HORIZONTAL, r.center(), size, color);
-    if changed {
-        ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
+    let wide = theme::anim_bool(ui.ctx(), resp.id.with("own"), own, 0.2);
+    if changed || own {
+        let dot = Rect::from_center_size(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), vec2(4.0 + 8.0 * wide, 4.0));
+        ui.painter().rect_filled(dot, 2.0, accent);
     }
     // A small card over the button: the speed, the transpose and the reverb, each a slider.
     let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
@@ -1940,8 +1947,14 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
                 }
             });
             ui.add_space(4.0);
-            // Always there, so the card keeps its size while the sliders move.
             widgets::menu_divider(ui);
+            ui.add_enabled_ui(app.current().is_some(), |ui| {
+                let mut on = own;
+                if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), None).changed() {
+                    app.set_song_remembered(on);
+                }
+            });
+            // Always there, so the card keeps its size while the sliders move.
             let normal = !app.tempo_changed();
             ui.add_enabled_ui(!normal, |ui| {
                 if normal {
@@ -2365,6 +2378,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         });
         (plain, album)
     });
+    // The quality pill beside the title (Settings › Appearance) counts as the song's text:
+    // the block holds it, and the title gives up its width where it's drawn.
+    let pill_w = track.as_ref().and_then(|t| super::nowplaying::quality_badge_width(app, ui, t)).map_or(0.0, |w| w + 6.0);
+    let (plain_text, album_text) = (plain_text + pill_w, album_text + pill_w);
     let right_button_step = 40.0;
     let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
@@ -2443,6 +2460,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // With the song on the left, its buttons end before the shuffle button.
         let room = if song_middle { middle_room } else { mid - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
+        // Only where the title keeps its least width besides it.
+        let pill_w = if w > pill_w + MIN_TITLE_W { pill_w } else { 0.0 };
+        let w = w - pill_w;
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
@@ -2508,6 +2528,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let tresp = if title_elided { tresp.on_hover_text(&t.title) } else { tresp };
         if tresp.clicked() {
             app.actions.push(Action::OpenNowPlaying(true));
+        }
+        if pill_w > 0.0 {
+            super::nowplaying::quality_badge_at(app, ui, pos2(tr.right() + 6.0, tr.center().y - 12.0), t, false);
         }
         let mut ax = x;
         // A byline too long for its room scrolls while hovered, and still opens the artist.
@@ -2603,7 +2626,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // What's heard, like Now playing's menu: a song version standing in for the music video.
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
-        let text_end = tr.right().max(ax).min(x + w);
+        let text_end = (tr.right() + pill_w).max(ax).min(x + w + pill_w);
         let lpos = pos2(text_end + 24.0, cy);
         let lr = Rect::from_center_size(lpos, Vec2::splat(36.0));
         let dpos = lpos + vec2(36.0, 0.0);
@@ -2636,7 +2659,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
             let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
             // Named on hover like the bar's other buttons, but not over "hold to remove".
-            let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+            // With how many like it, when that's the count for the version the heart rates.
+            let likes = app.playing_likes().filter(|_| app.playing_id() == Some(t.id.as_str()));
+            let lresp = if gesture.hint {
+                lresp
+            } else if let Some(n) = likes {
+                lresp.on_hover_text(crate::tr!("player-likes", shown = crate::i18n::count(n)))
+            } else {
+                lresp.on_hover_text(like_name)
+            };
             let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
             let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
             ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));

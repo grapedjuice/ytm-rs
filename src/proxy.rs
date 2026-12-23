@@ -14,8 +14,10 @@
 //! The mode lives in `<data dir>/proxy`; a custom URL can carry a password, so it's
 //! kept in the credential store.
 
+use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -164,41 +166,53 @@ pub fn apply(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     apply_with(b, active())
 }
 
-/// The client of `http`, and how it was built to go out: through which exit of which proxy.
+/// The client of `http`, and how it was built to go out: through which exit of which proxy,
+/// and to Google over IPv6 alone or not (`OneFamily`).
+#[derive(Clone)]
 struct Shared {
     client: reqwest::Client,
     circuit: u32,
     via: Option<url::Url>,
+    family: Option<Arc<OneFamily>>,
 }
 
 impl Shared {
-    fn new(circuit: u32) -> Self {
+    fn reaching(circuit: u32, family: Option<Arc<OneFamily>>) -> Self {
         let via = active().resolve();
-        Self { client: build_for(circuit, via.clone()), circuit, via }
+        Self { client: build_for(circuit, via.clone(), family.clone()), circuit, via, family }
+    }
+
+    /// The switch to IPv6 it was built for, while that holds.
+    fn ipv6(&self) -> Option<&Arc<OneFamily>> {
+        self.family.as_ref().filter(|f| f.v6 && f.on.load(Ordering::Acquire))
     }
 }
 
 /// Tor gives each SOCKS username a circuit of its own, so a new name is a new exit.
 /// 0 = no name (the proxy's own choice).
-static CIRCUIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static HTTP: std::sync::RwLock<Option<Shared>> = std::sync::RwLock::new(None);
+static CIRCUIT: AtomicU32 = AtomicU32::new(0);
+static WAYS: Ways = Ways::new(Vec::new());
 
-/// Which exit is in use: it changes with each switch (`new_circuit`).
-pub fn circuit() -> u32 {
-    CIRCUIT.load(std::sync::atomic::Ordering::Relaxed)
+fn circuit() -> u32 {
+    CIRCUIT.load(Ordering::Relaxed)
+}
+
+/// Which way out is in use: it changes with each switch, to another exit (`new_circuit`)
+/// or to IPv6 and back. A stream URL from before one is another address's.
+pub fn exit() -> u32 {
+    WAYS.exit()
 }
 
 /// The client for YouTube Music and its streams. It's rebuilt when `new_circuit`
-/// picks another exit: pooled connections would otherwise stay on the old one.
+/// picks another exit, and for each switch to IPv6 or back: pooled connections would
+/// otherwise stay on the old one.
 pub fn http() -> reqwest::Client {
-    shared(|s| s.client.clone())
+    WAYS.http()
 }
 
-fn shared<T>(get: impl FnOnce(&Shared) -> T) -> T {
-    if let Some(s) = HTTP.read().unwrap().as_ref() {
-        return get(s);
-    }
-    get(HTTP.write().unwrap().get_or_insert_with(|| Shared::new(circuit())))
+/// The app's ways out to Google.
+pub fn ways() -> &'static Ways {
+    &WAYS
 }
 
 /// One like `http`, with connections of its own: for a thread that only drives them while
@@ -206,8 +220,295 @@ fn shared<T>(get: impl FnOnce(&Shared) -> T) -> T {
 /// song's perhaps, would get no answer until then. It goes out as `http` does, even if the
 /// system's proxy has changed since: a stream's URL is tied to the address it was made for.
 pub fn http_alone() -> reqwest::Client {
-    let (circuit, via) = shared(|s| (s.circuit, s.via.clone()));
-    build_for(circuit, via)
+    let (circuit, via, family) = WAYS.shared(|s| (s.circuit, s.via.clone(), s.family.clone()));
+    build_for(circuit, via, family)
+}
+
+/// What a request's connection went over, for the log: never the address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Over {
+    Proxy,
+    V4,
+    V6,
+    /// It failed before there was an answer to tell by.
+    Unknown,
+}
+
+impl Over {
+    /// `remote`: where the answer came from, if one did.
+    pub fn of(remote: Option<SocketAddr>) -> Self {
+        match remote {
+            _ if proxied() => Self::Proxy,
+            Some(a) if is_v6(&a) => Self::V6,
+            Some(_) => Self::V4,
+            None => Self::Unknown,
+        }
+    }
+}
+
+impl std::fmt::Display for Over {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Proxy => "proxy",
+            Self::V4 => "IPv4",
+            Self::V6 => "IPv6",
+            Self::Unknown => "IPv4 or IPv6 not known",
+        })
+    }
+}
+
+fn is_v6(a: &SocketAddr) -> bool {
+    a.ip().to_canonical().is_ipv6()
+}
+
+/// Whether YouTube is reached through a proxy, the environment's included, which reqwest
+/// reads by itself.
+fn proxied() -> bool {
+    in_use() || env_proxy().is_some()
+}
+
+/// How long finding out whether YouTube, or one of its servers, is reached may take.
+const REACH_WAIT: Duration = Duration::from_secs(2);
+/// How long after IPv6 didn't reach it, or YouTube refused it there, it isn't tried again.
+const NO_IPV6_KEPT: Duration = Duration::from_secs(120);
+
+/// Google's servers looked up in one address family: a client's own lookup (`Lookup`), so
+/// what's asked with it leaves from one address, the player and the streams it hands out
+/// alike. Other hosts are looked up as ever.
+struct OneFamily {
+    ways: &'static Ways,
+    v6: bool,
+    /// Off once IPv6 stopped working: every client built for it goes out as usual then,
+    /// rather than leave a song or the app without a way out.
+    on: AtomicBool,
+}
+
+impl OneFamily {
+    fn new(ways: &'static Ways, v6: bool, on: bool) -> Arc<Self> {
+        Arc::new(Self { ways, v6, on: AtomicBool::new(on) })
+    }
+
+    /// The addresses of `found` that `host` is reached at.
+    async fn pick(self: &Arc<Self>, host: &str, found: Vec<SocketAddr>) -> Vec<SocketAddr> {
+        if !self.on.load(Ordering::Acquire) || !is_googles(host) {
+            return found;
+        }
+        // Tried here first: this is the one place every new connection passes, whoever it's
+        // for, and one that IPv6 doesn't take any more still goes out by the rest.
+        if self.v6 && !connects(&found).await && !self.ways.ipv6_works().await {
+            self.ways.ipv6_stopped(self);
+            return found;
+        }
+        one_family(found, self.v6)
+    }
+}
+
+/// The IPv6 (`v6`) or IPv4 addresses of `found`, or all of them where there's none.
+fn one_family(found: Vec<SocketAddr>, v6: bool) -> Vec<SocketAddr> {
+    let same: Vec<SocketAddr> = found.iter().copied().filter(|a| is_v6(a) == v6).collect();
+    if same.is_empty() { found } else { same }
+}
+
+struct Lookup(Arc<OneFamily>);
+
+impl reqwest::dns::Resolve for Lookup {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let family = self.0.clone();
+        Box::pin(async move {
+            let found = family.ways.find(name.as_str()).await?;
+            Ok(Box::new(family.pick(name.as_str(), found).await.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Whether `host` is one of those YouTube, its streams and its pictures are on.
+fn is_googles(host: &str) -> bool {
+    const DOMAINS: [&str; 7] = ["youtube.com", "googlevideo.com", "googleapis.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "google.com"];
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    DOMAINS.iter().any(|d| host.strip_suffix(d).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
+}
+
+/// Where to connect to find out whether the server at `a` is reached.
+fn https(a: &SocketAddr) -> SocketAddr {
+    SocketAddr::new(a.ip(), if a.port() == 0 { 443 } else { a.port() })
+}
+
+/// Whether one of the IPv6 addresses in `found` takes a connection, in `REACH_WAIT` at most.
+async fn connects(found: &[SocketAddr]) -> bool {
+    let addrs: Vec<SocketAddr> = found.iter().filter(|a| is_v6(a)).map(https).collect();
+    matches!(tokio::time::timeout(REACH_WAIT, TcpStream::connect(&addrs[..])).await, Ok(Ok(_)))
+}
+
+/// Dev hook, debug builds only: YTM_START_IPV4 has the app reach Google over IPv4 alone
+/// until it switches to IPv6, as where a slow IPv6 connection loses to IPv4's; with "only",
+/// IPv6 counts as not working, and it never switches.
+fn start_ipv4_hook() -> Option<String> {
+    if cfg!(debug_assertions) { std::env::var("YTM_START_IPV4").ok() } else { None }
+}
+
+/// The ways out to Google, and which is in use: the app's (`ways`), or a test's.
+pub struct Ways {
+    http: std::sync::RwLock<Option<Shared>>,
+    /// Switches to IPv6 and back so far.
+    moves: AtomicU32,
+    /// When IPv6 last turned out no use: it didn't reach YouTube, or was refused there.
+    no_ipv6: Mutex<Option<Instant>>,
+    /// A test's servers, for Google's; none in the app, which looks those up.
+    servers: Vec<SocketAddr>,
+}
+
+impl Ways {
+    const fn new(servers: Vec<SocketAddr>) -> Self {
+        Self { http: std::sync::RwLock::new(None), moves: AtomicU32::new(0), no_ipv6: Mutex::new(None), servers }
+    }
+
+    /// Ways to servers on this machine, tried in the order given; over IPv4 alone until the
+    /// first switch, as with YTM_START_IPV4.
+    #[cfg(test)]
+    pub fn to(servers: Vec<SocketAddr>) -> &'static Self {
+        Box::leak(Box::new(Self::new(servers)))
+    }
+
+    pub fn http(&'static self) -> reqwest::Client {
+        self.shared(|s| s.client.clone())
+    }
+
+    fn shared<T>(&'static self, get: impl FnOnce(&Shared) -> T) -> T {
+        if let Some(s) = self.http.read().unwrap().as_ref() {
+            return get(s);
+        }
+        get(self.http.write().unwrap().get_or_insert_with(|| self.usual(circuit())))
+    }
+
+    /// Out however the system connects, through `circuit` of a proxy that has them.
+    fn usual(&'static self, circuit: u32) -> Shared {
+        let (test, first) = (!self.servers.is_empty(), self.moves.load(Ordering::Relaxed) == 0);
+        let ipv4 = first && !proxied() && (test || start_ipv4_hook().is_some());
+        Shared::reaching(circuit, (ipv4 || test).then(|| OneFamily::new(self, false, ipv4)))
+    }
+
+    fn exit(&self) -> u32 {
+        circuit() + self.moves.load(Ordering::Relaxed)
+    }
+
+    async fn find(&self, host: &str) -> std::io::Result<Vec<SocketAddr>> {
+        if !self.servers.is_empty() && is_googles(host) {
+            return Ok(self.servers.clone());
+        }
+        Ok(tokio::net::lookup_host((host, 0)).await?.collect())
+    }
+
+    /// Whether YouTube is reached over IPv6 now, in `REACH_WAIT` at most.
+    async fn ipv6_works(&self) -> bool {
+        if start_ipv4_hook().is_some_and(|v| v == "only") {
+            return false;
+        }
+        let check = async { connects(&self.find("www.youtube.com").await.unwrap_or_default()).await };
+        tokio::time::timeout(REACH_WAIT, check).await.unwrap_or(false)
+    }
+
+    /// Where YouTube refuses this connection over IPv4, a way to ask it over IPv6: a VPN's
+    /// IPv4 address is one many people share, which its IPv6 one needn't be. `None` through
+    /// a proxy, and where IPv6 doesn't reach YouTube or was no use, lately or just now.
+    pub async fn try_ipv6(&'static self) -> Option<Way> {
+        if proxied() {
+            return None;
+        }
+        let moves = self.moves.load(Ordering::Relaxed);
+        if let Some(shared) = self.shared(|s| s.ipv6().is_some().then(|| s.clone())) {
+            return Some(Way { ways: self, shared, moves });
+        }
+        if self.no_ipv6.lock().unwrap().is_some_and(|at| at.elapsed() < NO_IPV6_KEPT) {
+            return None;
+        }
+        if !self.ipv6_works().await {
+            log::info!("YouTube can't be reached over IPv6 here, so IPv4 it is");
+            self.no_ipv6();
+            return None;
+        }
+        Some(Way { ways: self, shared: Shared::reaching(circuit(), Some(OneFamily::new(self, true, true))), moves })
+    }
+
+    /// Where YouTube refuses it over IPv6 since the switch, a way to ask as the system
+    /// connects: the one in use, if IPv6 was left meanwhile.
+    pub fn try_usual(&'static self) -> Way {
+        let moves = self.moves.load(Ordering::Relaxed);
+        let shared = self.shared(|s| s.ipv6().is_none().then(|| s.clone())).unwrap_or_else(|| self.usual(circuit()));
+        Way { ways: self, shared, moves }
+    }
+
+    fn no_ipv6(&self) {
+        *self.no_ipv6.lock().unwrap() = Some(Instant::now());
+    }
+
+    /// Whether Google is reached over IPv6 alone now.
+    pub fn over_ipv6(&'static self) -> bool {
+        self.shared(|s| s.ipv6().is_some())
+    }
+
+    /// IPv6 doesn't reach YouTube any more: every client of the switch `family` is goes out
+    /// as usual from now on, those of the streams playing too.
+    fn ipv6_stopped(&'static self, family: &Arc<OneFamily>) {
+        family.on.store(false, Ordering::Release);
+        let mut http = self.http.write().unwrap();
+        if http.as_ref().is_some_and(|s| s.family.as_ref().is_some_and(|f| Arc::ptr_eq(f, family))) {
+            self.moves.fetch_add(1, Ordering::Relaxed);
+            *http = Some(self.usual(circuit()));
+            log::info!("IPv6 doesn't reach YouTube any more: left it for the usual connection");
+        }
+    }
+
+    /// For a request that got no answer: whether that was IPv6 having stopped working since
+    /// the switch to it, which is left then. A pooled connection doesn't notice by itself.
+    pub async fn left_ipv6(&'static self) -> bool {
+        let Some(family) = self.shared(|s| s.ipv6().cloned()) else { return false };
+        if self.ipv6_works().await {
+            return false;
+        }
+        self.ipv6_stopped(&family);
+        true
+    }
+}
+
+/// Another way to ask YouTube than the one in use (`Ways::try_ipv6`, `Ways::try_usual`),
+/// not used for anything else yet.
+pub struct Way {
+    ways: &'static Ways,
+    shared: Shared,
+    /// `Ways::moves` when it was made.
+    moves: u32,
+}
+
+impl Way {
+    pub fn client(&self) -> reqwest::Client {
+        self.shared.client.clone()
+    }
+
+    /// YouTube answers better over it: everything `http` is for goes this way from now on,
+    /// for as long as that works. What's playing goes on with the client it has.
+    pub fn keep(self) {
+        let ipv6 = self.shared.ipv6().is_some();
+        let mut http = self.ways.http.write().unwrap();
+        // Another song may have made the switch meanwhile, or IPv6 stopped working.
+        if http.as_ref().is_some_and(|s| s.ipv6().is_some()) == ipv6 || self.ways.moves.load(Ordering::Relaxed) != self.moves {
+            return;
+        }
+        *http = Some(self.shared);
+        self.ways.moves.fetch_add(1, Ordering::Relaxed);
+        if ipv6 {
+            log::info!("YouTube answers over IPv6 what it refuses over IPv4: switched to IPv6");
+        } else {
+            log::info!("YouTube refuses over IPv6 what it answers otherwise: left it for the usual connection");
+        }
+    }
+
+    /// YouTube gave no answer over it, or refused it too: if it's IPv6, that isn't tried
+    /// again for a while.
+    pub fn no_use(self) {
+        if self.shared.ipv6().is_some() {
+            self.ways.no_ipv6();
+        }
+    }
 }
 
 /// How long finding and reaching YouTube's servers may take, proxy or not. On a slow
@@ -236,10 +537,19 @@ impl std::fmt::Display for BotCheck {
 
 impl std::error::Error for BotCheck {}
 
-/// Whether `u` is Google's bot check (see [`BotCheck`]).
+/// Whether `u` is Google's bot check (see [`BotCheck`]), on google.com or a country's
+/// own Google (google.de, google.co.jp, www.google.com.hk), which some connections get.
 fn is_bot_check(u: &url::Url) -> bool {
-    let host = u.host_str().unwrap_or_default();
-    (host == "google.com" || host.ends_with(".google.com")) && (u.path() == "/sorry" || u.path().starts_with("/sorry/"))
+    let labels: Vec<&str> = u.host_str().unwrap_or_default().split('.').collect();
+    let country = |l: &str| l.len() == 2 && l.bytes().all(|b| b.is_ascii_lowercase());
+    let google = |suffix: usize| labels.len() > suffix && labels[labels.len() - 1 - suffix] == "google";
+    let on_google = match labels.as_slice() {
+        [.., "com"] => google(1),
+        [.., "com" | "co", cc] if country(cc) && google(2) => true,
+        [.., cc] => country(cc) && google(1),
+        [] => false,
+    };
+    on_google && (u.path() == "/sorry" || u.path().starts_with("/sorry/"))
 }
 
 /// Whether a request failed at Google's bot check: `e` or what it came from is [`BotCheck`].
@@ -252,8 +562,23 @@ fn redirects() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|a| if is_bot_check(a.url()) { a.error(BotCheck) } else { reqwest::redirect::Policy::default().redirect(a) })
 }
 
-/// `via`: the proxy the active setting resolved to.
-fn build_for(n: u32, via: Option<url::Url>) -> reqwest::Client {
+/// YouTube turned this connection down (HTTP 403, or its bot check), whichever song it was
+/// asked for. `signed_out`: signing in is another way to be answered.
+#[derive(Debug)]
+pub struct ConnectionRefused {
+    pub signed_out: bool,
+}
+
+impl std::fmt::Display for ConnectionRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.signed_out { crate::tr!("backend-connection-refused-signed-out") } else { crate::tr!("backend-connection-refused") })
+    }
+}
+
+impl std::error::Error for ConnectionRefused {}
+
+/// `via`: the proxy the active setting resolved to. `family`: the one Google is reached in.
+fn build_for(n: u32, via: Option<url::Url>, family: Option<Arc<OneFamily>>) -> reqwest::Client {
     let apply = |via| apply_via(reqwest::Client::builder(), active(), via);
     let b = match (n, via) {
         (1.., Some(plain)) => {
@@ -263,6 +588,10 @@ fn build_for(n: u32, via: Option<url::Url>) -> reqwest::Client {
             reqwest::Proxy::all(p.as_str()).map_or_else(|_| apply(Some(plain)), |p| reqwest::Client::builder().proxy(p))
         }
         (_, via) => apply(via),
+    };
+    let b = match family {
+        Some(family) => b.dns_resolver(Arc::new(Lookup(family))),
+        None => b,
     };
     waits(b)
         .redirect(redirects())
@@ -281,7 +610,7 @@ pub fn can_switch_exit() -> bool {
 /// is). Asks for a few circuits at once and keeps the first that works; false when
 /// the proxy can't switch or none of them did.
 pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> bool {
-    use std::sync::atomic::Ordering::Relaxed;
+    use Ordering::Relaxed;
     const AT_ONCE: u32 = 4;
     const ROUNDS: u32 = 3;
     if !can_switch_exit() {
@@ -292,7 +621,7 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
         let tries = (1..=AT_ONCE).map(|i| base + round * AT_ONCE + i).map(|n| {
             let available = &available;
             async move {
-                let s = Shared::new(n);
+                let s = WAYS.usual(n);
                 anyhow::ensure!(available(&s.client).await, "no");
                 anyhow::Ok(s)
             }
@@ -300,7 +629,7 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
         if let Ok((s, _)) = futures_util::future::select_ok(tries.map(Box::pin)).await {
             log::info!("proxy: switched to another exit (circuit {})", s.circuit);
             CIRCUIT.store(s.circuit, Relaxed);
-            *HTTP.write().unwrap() = Some(s);
+            *WAYS.http.write().unwrap() = Some(s);
             return true;
         }
     }
@@ -453,11 +782,21 @@ pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder
 /// For yt-dlp: `--proxy <url>`, or `--proxy ""` (direct) when the proxy is off. One with
 /// a password goes by `ytdlp_env` instead: other programs can read a command line.
 pub fn ytdlp_args() -> Vec<String> {
-    match (active(), active().resolve()) {
+    ytdlp_args_for(active(), active().resolve(), WAYS.over_ipv6())
+}
+
+/// `v6`: over IPv6 alone, as the app is: it downloads from the URL yt-dlp gets.
+fn ytdlp_args_for(s: &Setting, via: Option<url::Url>, v6: bool) -> Vec<String> {
+    let v6 = v6 && via.is_none();
+    let mut args = match (s, via) {
         (_, Some(p)) if !has_login(&p) => vec!["--proxy".into(), p.to_string()],
         (Setting::Off, None) => vec!["--proxy".into(), String::new()],
         _ => vec![],
+    };
+    if v6 {
+        args.push("--force-ipv6".into());
     }
+    args
 }
 
 /// A proxy with a login, in the environment yt-dlp reads when it isn't given `--proxy`.
@@ -646,7 +985,8 @@ pub async fn test(s: &Setting) -> anyhow::Result<Duration> {
     }
     let took = t0.elapsed();
     // Reaching YouTube isn't enough: where the proxy comes out, YouTube Music must be offered.
-    if !crate::ytmapi::offered(&http).await? {
+    // Only its "not available" page says it isn't; an answer that says nothing sure passes (#1224).
+    if crate::ytmapi::offered(&http).await? == Some(false) {
         let tor = s.resolve().is_some_and(|p| p.scheme().starts_with("socks") && p.username().is_empty());
         anyhow::ensure!(tor, "it connects, but YouTube Music isn't available where this proxy comes out. Try a server in another country.");
         log::info!("proxy test: this exit isn't offered YouTube Music; the app switches exits by itself");
@@ -706,7 +1046,19 @@ mod tests {
         assert!(check("https://www.google.com/sorry/index?continue=https://music.youtube.com/&q=x"));
         assert!(check("https://google.com/sorry"));
         assert!(check("https://ipv4.google.com/sorry/index"));
+        // A country's own Google.
+        assert!(check("https://www.google.com.hk/sorry/index?continue=https://music.youtube.com/"));
+        assert!(check("https://www.google.de/sorry/index"));
+        assert!(check("https://www.google.co.jp/sorry/index"));
+        assert!(check("https://google.co.uk/sorry"));
         // Not the check: other paths, other hosts, hosts dressed up as Google.
+        assert!(!check("https://www.google.de/search?q=sorry"));
+        assert!(!check("https://google.com.evil.net/sorry/index"));
+        assert!(!check("https://google.evil.com/sorry/index"));
+        assert!(!check("https://www.google.co.evil/sorry/index"));
+        assert!(!check("https://google.example/sorry/index"));
+        assert!(!check("https://notgoogle.de/sorry/index"));
+        assert!(!check("https://google.de.evil.net/sorry/index"));
         assert!(!check("https://www.google.com/search?q=sorry"));
         assert!(!check("https://www.google.com/sorrynotsorry"));
         assert!(!check("https://music.youtube.com/sorry/index"));
@@ -751,10 +1103,52 @@ mod tests {
         let now = Setting::Custom("http://127.0.0.1:0".into());
         for n in [0, 1] {
             let via = parse(&serve_once(OK).await.to_string()).ok();
-            let client = if n == 0 { apply_via(reqwest::Client::builder(), &now, via).build().unwrap() } else { build_for(n, via) };
+            let client = if n == 0 { apply_via(reqwest::Client::builder(), &now, via).build().unwrap() } else { build_for(n, via, None) };
             // A name only the proxy would take.
             assert_eq!(client.get("http://example.invalid/").send().await.unwrap().text().await.unwrap(), "ok");
         }
+    }
+
+    #[test]
+    fn only_google_goes_over_one_family() {
+        for host in ["youtube.com", "www.youtube.com", "music.youtube.com", "rr4---sn-q4flrne7.googlevideo.com", "youtubei.googleapis.com", "i.ytimg.com", "WWW.YouTube.com."] {
+            assert!(is_googles(host), "{host}");
+        }
+        for host in ["notyoutube.com", "youtube.com.example.org", "lrclib.net", "youtu.be.example", "com", ""] {
+            assert!(!is_googles(host), "{host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lookup_keeps_to_its_family() {
+        let (v4, v6): (SocketAddr, SocketAddr) = ("192.0.2.1:0".parse().unwrap(), "[2001:db8::1]:0".parse().unwrap());
+        // An IPv4 address written as an IPv6 one is still IPv4.
+        let mapped: SocketAddr = "[::ffff:192.0.2.2]:0".parse().unwrap();
+        assert_eq!(one_family(vec![v4, v6, mapped], true), [v6]);
+        assert_eq!(one_family(vec![v6, v4, mapped], false), [v4, mapped]);
+        // None in that family: what there is, rather than nothing.
+        assert_eq!(one_family(vec![v4], true), [v4]);
+
+        let ways = Ways::to(vec![v4, v6]);
+        let ipv4 = OneFamily::new(ways, false, true);
+        assert_eq!(ipv4.pick("www.youtube.com", vec![v6, v4]).await, [v4]);
+        assert_eq!(ipv4.pick("lrclib.net", vec![v6, v4]).await, [v6, v4]);
+        // Left, its clients go out as usual, those of a stream under way too.
+        let ipv6 = OneFamily::new(ways, true, true);
+        ways.ipv6_stopped(&ipv6);
+        assert_eq!(ipv6.pick("www.youtube.com", vec![v6, v4]).await, [v6, v4]);
+    }
+
+    /// yt-dlp makes its own connections: its URLs have to be made for the address the app
+    /// then downloads from.
+    #[test]
+    fn ytdlp_goes_over_ipv6_with_the_app() {
+        assert_eq!(ytdlp_args_for(&Setting::System, None, true), ["--force-ipv6"]);
+        assert_eq!(ytdlp_args_for(&Setting::Off, None, true), ["--proxy", "", "--force-ipv6"]);
+        assert!(ytdlp_args_for(&Setting::System, None, false).is_empty());
+        // Through a proxy, that's what picks the address.
+        let p = parse("http://127.0.0.1:8080").unwrap();
+        assert_eq!(ytdlp_args_for(&Setting::System, Some(p), true), ["--proxy", "http://127.0.0.1:8080/"]);
     }
 
     #[test]

@@ -19,3 +19,29 @@ extra-shortcuts-blocked = Hệ thống không cho phép Aeri thiết lập phím
 extra-unavailable-here = Không có ở đây
 extra-shortcut-app-conflict = Một ứng dụng khác có thể đang sử dụng ứng dụng này
 extra-reset = Đặt lại
+extra-shortcut-clear = Xóa
+extra-shortcuts-on = Dùng phím tắt toàn hệ thống
+extra-shortcuts-focused = Chỉ khi cửa sổ này ở phía trước
+extra-shortcuts-focused-desc = Khi ứng dụng khác ở phía trước, ứng dụng đó nhận các phím này. Hiện hoặc ẩn cửa sổ vẫn hoạt động.
+themes-installed = Đã cài
+themes-remove = Gỡ
+themes-import = Nhập tệp chủ đề
+themes-top = Chủ đề hàng đầu từ cộng đồng
+themes-browse = Duyệt tất cả chủ đề
+themes-downloads =
+    { $count ->
+       *[other] { $count } lượt tải xuống
+    }
+themes-by-and-downloads = bởi { $name } · { $downloads }
+themes-link-install = Cài chủ đề này
+themes-applied = Đã áp dụng chủ đề { $name }
+themes-installed-toast = Đã cài { $name }
+themes-removed = Đã gỡ { $name }
+themes-remove-failed = Không gỡ được { $name }
+themes-already-included = { $name } đã có sẵn
+themes-failed-unreachable = Không kết nối được trang chủ đề. Hãy kiểm tra kết nối và thử lại.
+themes-failed-no-site = Cài chủ đề từ trang web chưa khả dụng.
+themes-failed-not-found = Không tìm thấy chủ đề đó. Có thể chủ đề đã bị gỡ.
+themes-failed-newer = Chủ đề này cần phiên bản Aeri mới hơn.
+themes-failed-invalid = Đó không phải tệp chủ đề hợp lệ.
+themes-failed-save = Không lưu được chủ đề.

@@ -394,7 +394,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
     let reordered = find.reordered(page);
     let movable = movable && !selecting && !find.searching(page) && !reordered;
-    let n = shown.as_ref().map_or(tracks.len(), Vec::len);
+    let n = shown.as_ref().map_or(tracks.len(), |s| s.len());
     // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
     let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
     let g = arrive::group(ui, ("list", page));
@@ -585,7 +585,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     let Some((tracks, own)) = selectable(app, page) else { return };
     // With a list narrowed by find, "all" is what's on show.
     let shown = app.find.rows(page, tracks);
-    let n = shown.as_ref().map_or(tracks.len(), Vec::len);
+    let n = shown.as_ref().map_or(tracks.len(), |s| s.len());
     // In the order on screen.
     let picked: Vec<Track> = match &shown {
         Some(s) => s.iter().filter(|i| app.selection.rows.contains(i)).map(|&i| tracks[i].clone()).collect(),
@@ -649,7 +649,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
         let page = page.clone();
         app.selection.start(&page);
         if !all {
-            app.selection.rows = shown.map_or_else(|| (0..n).collect(), |s| s.into_iter().collect());
+            app.selection.rows = shown.map_or_else(|| (0..n).collect(), |s| s.iter().copied().collect());
         }
     }
     if done || !acts.is_empty() {
@@ -1556,16 +1556,13 @@ fn radio(first: &Track, mix: &Option<String>) -> Action {
 }
 
 /// A collection's total length in its largest unit plus the next one down when
-/// that is nonzero ("1 day, 3 hr"); smaller units are dropped, so seconds go
-/// from an hour up and minutes from a day up.
+/// that is nonzero ("1 hr, 23 min"), so seconds are dropped from an hour up. Hours
+/// are the largest unit: a day or more keeps its minutes ("24 hr, 45 min").
 fn collection_duration(seconds: u64) -> String {
-    let days = seconds / 86_400;
-    let hours = seconds / 3_600 % 24;
+    let hours = seconds / 3_600;
     let minutes = seconds / 60 % 60;
     let remaining_seconds = seconds % 60;
-    if days > 0 {
-        if hours > 0 { tr!("ui-duration-days-hours", days = days, hours = hours) } else { tr!("ui-duration-days", days = days) }
-    } else if seconds >= 3_600 {
+    if hours > 0 {
         if minutes > 0 { tr!("ui-duration-hours-minutes", hours = hours, minutes = minutes) } else { tr!("ui-duration-hours", hours = hours) }
     } else if seconds >= 60 {
         if remaining_seconds > 0 { tr!("ui-duration-minutes-seconds", minutes = seconds / 60, seconds = remaining_seconds) } else { tr!("ui-duration-minutes", minutes = seconds / 60) }
@@ -2192,7 +2189,12 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 return;
             }
             let Some(h) = &app.history else { return };
-            ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h));
+            ui.horizontal(|ui| {
+                if !h.is_empty() && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                    app.actions.push(Action::Shuffle(h.clone()));
+                }
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h);
+            });
             ui.add_space(8.0);
             list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
@@ -2348,7 +2350,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
             }
             let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
-            let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
+            let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards).iter().copied());
             grid(ui, cards, &order, side, &mut app.actions);
         }
     }
@@ -2836,6 +2838,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Playback => {
             settings_playback(app, ui);
             settings_tempo(app, ui);
+            settings_remembered(app, ui);
             settings_sources(app, ui);
         }
         SettingsTab::Sound => settings_sound(app, ui),
@@ -3000,6 +3003,16 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                     channel_picker(app, ui);
                 });
             }
+            divider(ui);
+            setting_row(ui, tr!("settings-music-premium"), Some(tr!("settings-music-premium-desc")), |ui| {
+                if toggle(ui, &mut app.music_premium, tr!("settings-music-premium")).changed() {
+                    app.backend.set_music_premium(app.music_premium);
+                    // Turned on: the signed-in player gets ready for the songs it now plays.
+                    if app.music_premium {
+                        app.backend.warm_signed_in();
+                    }
+                }
+            });
         } else {
             setting_row(ui, tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), |ui| {
                 if busy {
@@ -3810,6 +3823,14 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-translate-fallback"), Some(tr!("settings-translate-fallback-desc")), |ui| {
+            let none = tr!("settings-translate-fallback-none");
+            let current = app.lyric_prefs.fallback_target.as_deref().map_or(none.into(), crate::i18n::lyrics_name);
+            if let Some(pick) = language_picker(ui, &current, tr!("settings-translate-fallback"), app.lyric_prefs.fallback_target.as_deref(), Some(none), |lang| lang.lyrics) {
+                app.lyric_prefs.fallback_target = pick.map(str::to_owned);
+            }
+        });
+        divider(ui);
         let label = tr!("settings-skip-translation");
         setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
             translation_exceptions(ui, label, &mut app.lyric_prefs);
@@ -4122,6 +4143,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-appearance"), None, None, |ui| {
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-quality-badge"), Some(tr!("settings-quality-badge-desc")), |ui| {
+            toggle(ui, &mut app.quality_badge, tr!("settings-quality-badge"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
@@ -4637,6 +4662,10 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             divider(ui);
             setting_row(ui, tr!("settings-mini-autohide"), Some(tr!("settings-mini-autohide-desc")), |ui| {
                 toggle(ui, &mut app.mini.lyrics_autohide, tr!("settings-mini-autohide"));
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-next-line"), Some(tr!("settings-mini-next-line-desc")), |ui| {
+                toggle(ui, &mut app.mini.next_line, tr!("settings-mini-next-line"));
             });
             divider(ui);
             setting_row(ui, tr!("settings-mini-translation"), Some(tr!("settings-mini-translation-desc")), |ui| {
@@ -5573,7 +5602,7 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
 
 /// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it
 /// turns `on` over. One control; the switch is only drawn, as in the lyrics menu's.
-fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
+pub(super) fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
     // The label and hint wrap: in some languages they don't fit on one line beside the switch.
     let w = ui.available_width();
     let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 89.0);
@@ -5595,7 +5624,7 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
     let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
+    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, if t < 0.5 { Color32::WHITE } else { knob_on(accent) });
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
     let label_h = label_g.size().y;
@@ -5604,6 +5633,12 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
         ui.painter().galley(pos2(x, rect.top() + 9.0 + label_h), g, theme::text_faint());
     }
     resp
+}
+
+/// A switched-on switch's knob: on a pale accent a white one would vanish into its track.
+fn knob_on(accent: Color32) -> Color32 {
+    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
+    if pale { Color32::from_gray(24) } else { Color32::WHITE }
 }
 
 /// An equalizer preset's name (`eq::PRESETS`'), in the app's language.
@@ -5636,6 +5671,9 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
                 app.set_eq();
             }
         });
+        // Whether the equalizer is on or off: off can be what the song is to have.
+        divider(ui);
+        remember_song_row(app, ui);
         ui.add_enabled_ui(app.eq_on, |ui| {
             divider(ui);
             setting_row(ui, tr!("settings-preset"), None, |ui| {
@@ -5715,8 +5753,82 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
+            divider(ui);
+            remember_song_row(app, ui);
         });
     });
+}
+
+/// "Remember for this song", in the equalizer's and the speed's settings: one switch, as
+/// both are remembered together.
+fn remember_song_row(app: &mut App, ui: &mut Ui) {
+    let own = app.song_sound.is_own();
+    // Which song that is: Settings can cover the player.
+    let title = app.current().map(|t| t.title.clone());
+    ui.add_enabled_ui(title.is_some(), |ui| {
+        setting_row(ui, tr!("player-remember-song"), title.as_deref(), |ui| {
+            let mut on = own;
+            if toggle(ui, &mut on, tr!("player-remember-song")).changed() {
+                app.set_song_remembered(on);
+            }
+        });
+    });
+}
+
+/// Settings › Playback › Remembered songs: those with a sound of their own, and what it
+/// is, each with a button that forgets it. Only once there are any.
+fn settings_remembered(app: &mut App, ui: &mut Ui) {
+    // Before "Show all".
+    const SHOWN: usize = 8;
+    let count = app.song_sound.songs().len();
+    if count == 0 {
+        return;
+    }
+    let all_id = egui::Id::unique("remembered-songs-all");
+    // A search looks through all of them.
+    let all = filtering() || ui.data(|d| d.get_temp(all_id).unwrap_or(false));
+    settings_section(ui, tr!("settings-remembered-songs"), None, None, |ui| {
+        let mut forget = None;
+        for (i, song) in app.song_sound.songs().take(if all { count } else { SHOWN }).enumerate() {
+            if i > 0 {
+                divider(ui);
+            }
+            let desc = std::iter::once(song.artist.clone()).filter(|a| !a.is_empty()).chain(remembered_parts(song)).collect::<Vec<_>>().join(" · ");
+            setting_row(ui, &song.title, Some(&desc), |ui| {
+                if widgets::pill(ui, tr!("settings-remembered-forget"), None, false).clicked() {
+                    forget = Some(song.clone());
+                }
+            });
+        }
+        if let Some(song) = forget {
+            app.forget_song(&song);
+        }
+        if count > 1 {
+            divider(ui);
+            setting_row(ui, &tr!("settings-remembered-count", count = count), None, |ui| {
+                if widgets::pill(ui, tr!("settings-remembered-forget-all"), None, false).clicked() {
+                    app.forget_all_songs();
+                }
+                if !all && count > SHOWN && widgets::pill(ui, tr!("nav-show-all"), None, false).clicked() {
+                    ui.data_mut(|d| d.insert_temp(all_id, true));
+                }
+            });
+        }
+    });
+}
+
+/// What a remembered song is set to: "1.25×", "Reverb 40%", "Equalizer: Rock".
+fn remembered_parts(song: &super::song_sound::Saved) -> Vec<String> {
+    use crate::audio::eq;
+    let tempo = song.tempo.unwrap_or_default();
+    let mut parts: Vec<_> = super::shell::tempo_parts(tempo.speed, tempo.transpose, tempo.reverb).collect();
+    let preset = if song.eq.on {
+        eq::preset_name(&song.eq.gains).map_or(tr!("settings-custom"), eq_preset_label)
+    } else {
+        tr!("ui-off")
+    };
+    parts.push(tr!("settings-remembered-eq", preset = preset));
+    parts
 }
 
 pub(super) fn tempo_in_jam() -> &'static str {
@@ -6112,9 +6224,7 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let knob_r = tl.knob.unwrap_or(20.0) / 2.0;
     let knob = pos2(egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t), rect.center().y);
     ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
-    // On a pale accent a white knob would vanish into its track.
-    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620 && !tl.on_outline;
-    let on_knob = if pale { Color32::from_gray(24) } else { Color32::WHITE };
+    let on_knob = if tl.on_outline { Color32::WHITE } else { knob_on(accent) };
     ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { Color32::WHITE } else { on_knob }, fade));
     resp
 }
@@ -6726,10 +6836,11 @@ mod collection_duration_tests {
     }
 
     #[test]
-    fn uses_days_and_hours_without_minutes() {
-        assert_eq!(collection_duration(86_400), "1 day");
-        assert_eq!(collection_duration(86_400 + 3 * 3_600 + 59 * 60 + 59), "1 day, 3 hr");
-        assert_eq!(collection_duration(2 * 86_400 + 3_600), "2 days, 1 hr");
+    fn stays_in_hours_and_minutes_from_a_day_up() {
+        assert_eq!(collection_duration(86_400), "24 hr");
+        assert_eq!(collection_duration(86_400 + 45 * 60), "24 hr, 45 min");
+        assert_eq!(collection_duration(86_400 + 3 * 3_600 + 59 * 60 + 59), "27 hr, 59 min");
+        assert_eq!(collection_duration(5 * 86_400 + 60), "120 hr, 1 min");
     }
 
     #[test]
@@ -6738,7 +6849,7 @@ mod collection_duration_tests {
         assert_eq!(collection_duration(59), "59 sec");
         assert_eq!(collection_duration(3_599), "59 min, 59 sec");
         assert_eq!(collection_duration(86_399), "23 hr, 59 min");
-        assert_eq!(collection_duration(86_400 + 5 * 60), "1 day");
+        assert_eq!(collection_duration(86_400 + 59), "24 hr");
     }
 }
 

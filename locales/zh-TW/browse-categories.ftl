@@ -45,3 +45,5 @@ genre-schlager = 施拉格音樂
 genre-soundtracks = 原聲帶與音樂劇
 home-throwback = 懷舊音樂
 home-song-mixes = 精選混搭
+home-section-options = { $title } 的選項
+home-hide-section = 隱藏這個區塊

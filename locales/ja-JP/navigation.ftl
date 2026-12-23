@@ -40,6 +40,12 @@ link-open-album = このアルバムを開く
 link-open-playlist = このプレイリストを開く
 link-open-artist = このアーティストを開く
 link-queue-hint = Shift+Enter で再生キューに追加
+link-find-song = この曲を探す
+link-find-album = このアルバムを探す
+link-transfer-playlist = このプレイリストを移行
+link-finding-song = 曲を探しています…
+link-finding-album = アルバムを探しています…
+link-search-instead = 完全に一致するものがなかったので、検索結果を表示します
 
 nav-remove-recent-search = 検索履歴から削除
 nav-new-releases-for-you = あなたにおすすめの新作

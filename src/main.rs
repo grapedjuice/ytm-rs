@@ -76,6 +76,7 @@ mod translate;
 mod tray;
 mod trim;
 mod turnstile;
+mod tv;
 mod ui;
 mod update;
 mod video;
@@ -486,7 +487,9 @@ fn keep_last_log(dir: &std::path::Path) {
 fn init_logging() {
     let mut builder = env_logger::Builder::from_env(
         // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,ytm_rs=debug cargo build.
-        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info")),
+        // The Discord crate warns on every failed connect, and we retry every 15 s while Discord
+        // is closed, which would bury the rest of the log.
+        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info,discord_rich_presence=error")),
     );
     if let Some(path) = log_file_path() {
         if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

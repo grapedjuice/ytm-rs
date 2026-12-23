@@ -55,3 +55,5 @@ recognize-play = เล่น
 recognize-playlist = เพิ่มไปยังเพลย์ลิสต์
 recognize-cancel = ยกเลิก
 recognize-dismiss = ปิด
+toast-lyrics-saved = บันทึกเนื้อเพลงแล้ว
+toast-lyrics-reset-failed = รีเซ็ตเนื้อเพลงไม่ได้

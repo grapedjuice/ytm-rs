@@ -20,7 +20,14 @@ transfer-start = Overzetten starten
 transfer-sign-in-liked = Log in bij Spotify om gelikete nummers te kopiëren.
 transfer-estimate = Zoeken naar { $count } nummers duurt ongeveer { $time }. Je kunt blijven luisteren.
 transfer-listen-while-running = Je kunt tijdens het overzetten blijven luisteren.
-transfer-pick-playlist = Kies een afspeellijst om te kopiëren.
+transfer-pick-playlist = Kies afspeellijsten om te kopiëren, of plak een Spotify-afspeellijstlink.
+transfer-start-batch = { $count } overdrachten starten
+transfer-batch-destination = Elke afspeellijst krijgt een aparte privéafspeellijst. Nummers die je leuk vindt van Spotify gaan naar de gelikete nummers van YouTube Music.
+transfer-batch-sequence = Overdrachten lopen één voor één en pauzeren als een match gecontroleerd moet worden.
+transfer-batch-pending = { $count ->
+    [one] 1 overdracht in de wachtrij
+   *[other] { $count } overdrachten in de wachtrij
+    }
 transfer-playlist = Afspeellijst
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Nummers die je leuk vindt
@@ -36,6 +43,10 @@ transfer-credential-storage-system = Je aanmeldgegevens staan in de sleutelbos v
 transfer-checking-sign-in = Aanmelding controleren…
 transfer-private-sign-in = Nodig voor gelikete nummers en privéafspeellijsten. Openbare lijsten werken zonder inloggen.
 transfer-sign-in-spotify = Inloggen bij Spotify
+transfer-sp-dc-desc = Plak de sp_dc-cookie van open.spotify.com uit je browser.
+transfer-paste-sp-dc = sp_dc-cookie plakken
+transfer-sp-dc-instructions = Open open.spotify.com in je browser en open de ontwikkelaarstools (F12, of ⌥⌘I op een Mac). Kopieer onder Toepassing (Opslag in Firefox) › Cookies de sp_dc-waarde.
+transfer-sp-dc-hint = Waarde van de sp_dc-cookie
 transfer-dest-liked = Toevoegen aan gelikete nummers
 transfer-dest-liked-desc = Liket elk nummer in YouTube Music in de Spotify-volgorde. Bestaande likes blijven staan.
 transfer-dest-new = Nieuwe afspeellijst maken
@@ -79,10 +90,12 @@ transfer-use-selected = Selectie gebruiken
 transfer-keep-current = Huidige keuze behouden
 transfer-leave-out = Weglaten
 transfer-pick-or-play = Klik op een nummer om het te gebruiken of op de hoes om het af te spelen.
+transfer-pick-song = Klik op een nummer om het te gebruiken.
 transfer-back = Terug naar overdracht
 transfer-another = Nog een afspeellijst overzetten
 transfer-open-liked = Gelikete nummers openen
 transfer-open-playlist = Afspeellijst openen
+transfer-open-playlist-part = Deel { $part } openen
 transfer-liked = Geliket
 transfer-added = Toegevoegd
 transfer-already-liked = Al geliket
@@ -120,6 +133,7 @@ transfer-pick-youtube-match = Kies het juiste nummer op YouTube Music
 transfer-choosing-for = Een match kiezen voor
 transfer-views = Weergaven: { $count }
 transfer-complete = Overdracht voltooid
+transfer-batch-complete = Overdracht van meerdere lijsten voltooid
 transfer-finished-time = voltooid in { $time }
 transfer-not-added = Niet toegevoegd
 transfer-sidebar-status = Spotify-overdracht: { $status }
@@ -161,3 +175,61 @@ transfer-error-no-songs = Die Spotify-afspeellijst bevat geen nummers
 transfer-error-library-sign-in = Spotify gaf je bibliotheek niet terug; meld je opnieuw aan bij Spotify
 transfer-error-liked-sign-in = Spotify gaf Nummers die je leuk vindt niet terug; meld je opnieuw aan bij Spotify
 transfer-error-expired = Je Spotify-aanmelding is verlopen. Meld je opnieuw aan bij Spotify
+## Playlists kept in sync with Spotify
+sync-title = Gesynchroniseerde afspeellijsten
+sync-keep = Gesynchroniseerd houden
+sync-keep-desc = Nummers die later op Spotify worden toegevoegd, komen hier ook bij.
+sync-check-now = Nu controleren
+sync-open-playlist = Afspeellijst openen
+sync-stop = Synchroniseren stoppen
+sync-review = Controleren
+sync-use-sign-in = Deze aanmelding gebruiken
+sync-other-sign-in = Gemaakt met een andere YouTube Music-aanmelding
+sync-checking = Spotify controleren…
+sync-up-to-date = Bijgewerkt
+sync-never-checked = nog niet gecontroleerd
+sync-checked-now = zojuist gecontroleerd
+sync-checked-minutes = { $count } minuten geleden gecontroleerd
+sync-checked-hours = { $count ->
+    [one] 1 uur geleden gecontroleerd
+   *[other] { $count } uur geleden gecontroleerd
+    }
+sync-checked-days = { $count ->
+    [one] gisteren gecontroleerd
+   *[other] { $count } dagen geleden gecontroleerd
+    }
+sync-added = { $count ->
+    [one] 1 nummer toegevoegd
+   *[other] { $count } nummers toegevoegd
+    }
+sync-to-review = { $count ->
+    [one] 1 nieuw nummer moet worden bekeken
+   *[other] { $count } nieuwe nummers moeten worden bekeken
+    }
+sync-nothing-to-review = Er wachten geen nummers op controle
+sync-error-other-account = Deze afspeellijst is gesynchroniseerd met een andere YouTube Music-aanmelding
+sync-paused-sign-in = Gepauzeerd · log opnieuw in bij Spotify
+sync-unreadable = Kan niet worden gelezen: de Spotify-afspeellijst is verwijderd of privé gemaakt
+sync-playlist-gone = De YouTube Music-afspeellijst is verwijderd
+sync-needs-you = Moet worden bekeken
+sync-notice = { $count ->
+    [one] 1 nummer toegevoegd aan { $name }
+   *[other] { $count } nummers toegevoegd aan { $name }
+    }
+sync-auto = Gesynchroniseerde afspeellijsten controleren
+sync-auto-desc = Zoekt naar nieuwe nummers op Spotify terwijl de app open is.
+sync-auto-off = Uit
+sync-auto-start = Bij het starten van de app
+sync-auto-hours = Elke 6 uur
+sync-remove = Nummers verwijderen die op Spotify zijn verwijderd
+sync-removed = { $count ->
+    [one] 1 nummer verwijderd
+   *[other] { $count } nummers verwijderd
+    }
+sync-notice-removed = { $count ->
+    [one] 1 nummer verwijderd uit { $name }
+   *[other] { $count } nummers verwijderd uit { $name }
+    }
+sync-error-empty = Spotify gaf een lege afspeellijst terug, dus is er niets verwijderd
+sync-error-remove = Kan nummers niet uit de YouTube Music-afspeellijst verwijderen
+sync-tag = Gesynchroniseerd vanaf Spotify

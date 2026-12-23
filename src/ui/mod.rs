@@ -3744,6 +3744,8 @@ struct StagedNext {
     generation: u64,
     repeat_one: bool,
     want_song: bool,
+    /// Staged as its music video (`song`), for a remembered Video pick.
+    want_video: bool,
     track: Track,
     song: Option<Track>,
     /// Its own, kept up to date until it plays (`sync_staged`).

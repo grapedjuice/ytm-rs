@@ -139,7 +139,7 @@ impl App {
         if self.page != Page::Library(LibTab::Downloads)
             || self.offline_playlist_scope != self.backend.playlist_cache_scope()
             || pending.generation != self.generation
-            || pending.allow_song != self.allows_song_versions()
+            || pending.allow_song != self.new_queue_allows_song_versions()
             || pending.clean != self.hide_explicit
             || pending.guest != self.jam.guest()
         {
@@ -218,7 +218,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     let Some(playlist) = app.offline_playlist.as_ref()
         .and_then(|id| app.offline_playlists.for_scope(&scope)?.get(id)) else { return false };
     let tracks: Vec<&Track> = playlist.tracks.iter().filter(|t| rows.shows(t)).collect();
-    let allow_song = app.allows_song_versions();
+    let allow_song = app.new_queue_allows_song_versions();
     let clean = app.hide_explicit;
     let is_available = |t: &Track| crate::downloads::can_play(t, allow_song, clean);
     let checking = app.offline_play_pending.is_some();

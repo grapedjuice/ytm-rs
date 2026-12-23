@@ -2970,8 +2970,9 @@ impl Backend {
     async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, ask: Option<crate::sources::Song>, play: Play) -> anyhow::Result<()> {
         let Play { generation, at, report } = play;
         let t0 = std::time::Instant::now();
-        // The prefetch of this song leaves yt-dlp's run for it to this play.
-        self.prefetch_for.lock().unwrap().play(listed, generation);
+        // The prefetch of this song leaves yt-dlp's run for it to this play. (A version known
+        // before the play was fetched ahead by its own id.)
+        self.prefetch_for.lock().unwrap().play(carried.as_ref().map_or(listed, |s| s.id.as_str()), generation);
         // The sources' head start runs from the press, whatever else is looked up first.
         let head_start = tokio::time::Instant::now() + HEAD_START;
         // Skipped past: a wait for its stream ends there.

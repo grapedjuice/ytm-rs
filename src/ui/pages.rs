@@ -941,6 +941,7 @@ fn listen_again(app: &mut App, ui: &mut Ui, params: &Option<String>, now: f64) {
         && let Some(token) = l.continuation.clone()
     {
         l.loading_more = true;
+        l.used.insert(token.clone());
         app.backend.request(crate::backend::Req::ListenAgainMore(token));
     }
 }

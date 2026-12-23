@@ -440,11 +440,12 @@ impl App {
                 self.history = Some(h);
                 self.loading = false;
             }
-            Resp::ListenAgain { params, page } => {
+            Resp::ListenAgain { asked, .. } if asked != self.listen_again_asked => {}
+            Resp::ListenAgain { params, page, .. } => {
                 if self.page == Page::ListenAgain(params.clone()) {
                     self.loading = false;
                 }
-                self.listen_again = Some(ListenAgainState { params, cards: page.cards, continuation: page.continuation, loading_more: false });
+                self.listen_again = Some(ListenAgainState { params, cards: page.cards, continuation: page.continuation, used: Default::default(), loading_more: false });
             }
             Resp::ListenAgainMore { token, cards, continuation } => {
                 let Some(l) = self.listen_again.as_mut() else { return };
@@ -453,7 +454,7 @@ impl App {
                     return;
                 }
                 l.loading_more = false;
-                l.continuation = continuation;
+                l.continuation = continuation.filter(|next| !l.used.contains(next));
                 l.cards.extend(cards);
             }
             Resp::UploadDeleted(t) => {

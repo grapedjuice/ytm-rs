@@ -68,7 +68,7 @@ pub enum Req {
     Library,
     History,
     /// Listen again's own page (the More button on its Home shelf), by its browse params.
-    ListenAgain(Option<String>),
+    ListenAgain(Option<String>, u64),
     /// The next page of Listen again's own page, by its token.
     ListenAgainMore(String),
     /// Songs the account uploaded to YouTube Music.
@@ -224,7 +224,7 @@ impl Req {
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History => crate::tr!("nav-history"),
-            Req::ListenAgain(_) | Req::ListenAgainMore(_) => crate::tr!("nav-listen-again"),
+            Req::ListenAgain(..) | Req::ListenAgainMore(_) => crate::tr!("nav-listen-again"),
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
@@ -649,7 +649,7 @@ pub enum Resp {
     Library(Library),
     History(Vec<Track>),
     /// Listen again's own page; `params` are those it was asked with.
-    ListenAgain { params: Option<String>, page: ytm::ListenAgainPage },
+    ListenAgain { params: Option<String>, asked: u64, page: ytm::ListenAgainPage },
     /// The next page of Listen again's own page; `token` is the page it was asked by.
     ListenAgainMore { token: String, cards: Vec<Card>, continuation: Option<String> },
     Uploads(Vec<Track>),
@@ -1866,9 +1866,9 @@ impl Backend {
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),
-                Req::ListenAgain(params) => {
+                Req::ListenAgain(params, asked) => {
                     let page = ytm::listen_again(api, params.as_deref(), me).await?;
-                    Resp::ListenAgain { params, page }
+                    Resp::ListenAgain { params, asked, page }
                 }
                 Req::ListenAgainMore(token) => {
                     let page = ytm::listen_again_more(api, &token, me).await?;

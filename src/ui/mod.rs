@@ -529,6 +529,8 @@ pub struct ListenAgainState {
     pub params: Option<String>,
     pub cards: Vec<Card>,
     pub continuation: Option<String>,
+    /// The tokens asked for so far: one that comes back again ends the list.
+    pub used: HashSet<String>,
     pub loading_more: bool,
 }
 
@@ -712,6 +714,8 @@ pub struct App {
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
     listen_again: Option<ListenAgainState>,
+    /// The last request for it: an earlier one's late answer is dropped.
+    listen_again_asked: u64,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1529,6 +1533,7 @@ impl App {
             library_requested: std::time::Instant::now(),
             history: None,
             listen_again: None,
+            listen_again_asked: 0,
             uploads: None,
             downloads: None,
             downloads_seen: 0,
@@ -2095,13 +2100,19 @@ impl App {
 
     /// Listen again opened anew or refreshed: asked for again, with the list it had shown
     /// until it's here. One not loaded yet is asked for by the page's load.
-    fn reload_listen_again(&self) {
-        if let Page::ListenAgain(params) = &self.page
+    fn reload_listen_again(&mut self) {
+        if let Page::ListenAgain(params) = self.page.clone()
             && self.logged_in
-            && self.listen_again_loaded(params)
+            && self.listen_again_loaded(&params)
         {
-            self.backend.request(Req::ListenAgain(params.clone()));
+            let req = self.listen_again_req(params);
+            self.backend.request(req);
         }
+    }
+
+    fn listen_again_req(&mut self, params: Option<String>) -> Req {
+        self.listen_again_asked = self.next_load();
+        Req::ListenAgain(params, self.listen_again_asked)
     }
 
     /// Whether a visit to Home asks for it.
@@ -2157,7 +2168,7 @@ impl App {
             Page::Artist(id) => Some(Req::Artist(id.clone())),
             Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
             // Going back to it keeps the pages loaded so far (see `reload_listen_again`).
-            Page::ListenAgain(params) if self.logged_in && !self.listen_again_loaded(params) => Some(Req::ListenAgain(params.clone())),
+            Page::ListenAgain(params) if self.logged_in && !self.listen_again_loaded(params) => Some(self.listen_again_req(params.clone())),
             Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {

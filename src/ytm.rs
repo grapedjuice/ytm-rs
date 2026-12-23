@@ -116,8 +116,7 @@ pub async fn listen_again(api: &Api, params: Option<&str>, auth: bool) -> anyhow
 pub async fn listen_again_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<ListenAgainPage> {
     let v = api.call("browse", json!({ "continuation": token }), auth).await?;
     let (items, continuation) = grid_continuation_items(&v).unwrap_or_default();
-    // A page pointing back at itself would be asked for again and again.
-    Ok(ListenAgainPage { cards: listen_again_cards(items), continuation: continuation.filter(|next| next != token) })
+    Ok(ListenAgainPage { cards: listen_again_cards(items), continuation })
 }
 
 /// Listen again's list is one grid of cards (songs, albums and playlists) in the page's

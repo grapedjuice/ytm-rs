@@ -874,6 +874,11 @@ impl App {
                 // Done's toast told of it already, and a quick add's names its playlist.
                 let quiet = done && self.done_adds.answered(&id, &video_ids);
                 let quick = if done { None } else { self.quick_adds.answered(&id, &video_ids) };
+                // Where Ctrl+click on the next song's Add to playlist puts it. Not set by an
+                // add that fails: a playlist saved from someone else takes none.
+                if quick.is_none() {
+                    self.last_add_playlist = Some(id.clone());
+                }
                 self.on_playlist_changed(id, PlaylistChange::Added, !quiet && quick.is_none());
                 if let Some(add) = quick {
                     self.quick_added(add);

@@ -597,6 +597,24 @@ impl App {
         matches!(&self.undo, Some(Undo::Removal { id: p, rows }) if p == id && rows.iter().any(|r| r.track.id == video_id))
     }
 
+    /// Song `video_id` goes back into playlist `id`, if the Undo standing is for taking it
+    /// out. Songs taken out with it stay out: YouTube Music is told of those now.
+    pub(super) fn undo_removal(&mut self, id: &str, video_id: &str) -> bool {
+        let others = match &self.undo {
+            Some(Undo::Removal { rows, .. }) if self.removal_pending(id, video_id) => {
+                items(rows).into_iter().filter(|(v, _)| v != video_id).collect::<Vec<_>>()
+            }
+            _ => return false,
+        };
+        self.undo();
+        if !others.is_empty() {
+            self.lists.out_again(id, &others);
+            self.after_put_back(id);
+            self.backend.request(Req::RemoveFromPlaylist { playlist_id: id.to_owned(), items: others });
+        }
+        true
+    }
+
     /// Settled before playlist `id` changes order: rows put back go by the rows near them.
     pub(super) fn settle_removal(&mut self, id: &str) {
         if matches!(&self.undo, Some(Undo::Removal { id: p, .. }) if p == id) {

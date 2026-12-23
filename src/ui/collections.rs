@@ -83,8 +83,6 @@ impl App {
     /// Music adds none if it has some already, and the listener is asked (issue #339).
     /// `done`: the Add to playlist dialog's Done adds them.
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates, done: bool) {
-        // Where Ctrl+click on the next song's Add to playlist puts it.
-        self.last_add_playlist = Some(playlist_id.clone());
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
@@ -109,8 +107,7 @@ impl App {
     pub(super) fn quick_add(&mut self, track: Track) {
         let Some((playlist, title)) = self.quick_add_target() else { return self.pick_playlist(vec![track], None) };
         // Just taken out of it, YouTube Music not told yet: that Undo puts it back.
-        if self.removal_pending(&playlist, &track.id) {
-            self.undo();
+        if self.undo_removal(&playlist, &track.id) {
             return self.quick_added(QuickAdd { playlist, title, track });
         }
         self.quick_adds.sent(QuickAdd { playlist: playlist.clone(), title, track: track.clone() });
@@ -166,9 +163,7 @@ impl App {
             return;
         }
         for id in &added {
-            if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
-                self.undo();
-            } else {
+            if tracks.len() != 1 || !self.undo_removal(id, &tracks[0].id) {
                 self.done_adds.sent(id, tracks);
                 self.add_to_playlist(id.clone(), tracks, Duplicates::Ask, true);
             }
@@ -191,6 +186,9 @@ impl App {
     pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>, from_done: bool) {
         let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
         let quick = !from_done && self.quick_adds.answered(&playlist_id, &video_ids).is_some();
+        if !quick {
+            self.last_add_playlist = Some(playlist_id.clone());
+        }
         self.lists.add_failed(&playlist_id, &video_ids);
         self.sync_card_count(&playlist_id);
         // Which ones: one song is that song; of more, the ones a playlist kept whole here

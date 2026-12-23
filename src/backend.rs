@@ -4212,17 +4212,19 @@ impl Backend {
             return Ok((Source::Feed, self.feed_stream(feed).await?));
         }
         let premium = self.premium_answer(session).await;
+        let mut last = None;
         for source in signed_in_retry_sources(premium, |s| self.refused(video_id, s)) {
             match self.resolve_from(source, video_id, want, cancel).await {
                 Ok(s) => return Ok((source, s)),
-                Err(e) if source == Source::Tv && !e.is::<ytdlp::Cancelled>() => {
+                Err(e) if !e.is::<ytdlp::Cancelled>() => {
                     log::warn!("{source:?} failed for {video_id} ({e:#})");
+                    last = error_to_show(source, e).or(last);
                 }
                 Err(e) => return Err(e),
             }
         }
         // iOS Producer, after this, may still have it.
-        anyhow::bail!("{}", crate::tr!("backend-stream-refused"))
+        Err(last.unwrap_or_else(|| anyhow::anyhow!("{}", crate::tr!("backend-stream-refused"))))
     }
 
     /// A song visionOS can't play, from the signed-in players in turn (`signed_in_order`).
@@ -4306,7 +4308,10 @@ impl Backend {
             Source::WebMusic => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("signed out"))?;
                 match session.audio_stream(&self.http(), &self.jsc, video_id, want).await? {
-                    webmusic::Audio::YouTube(s) => plain(s, webmusic::UA, Origin::Premium),
+                    webmusic::Audio::YouTube(s) => {
+                        let origin = if matches!(s.itag, 774 | 141) { Origin::Premium } else { Origin::Stream };
+                        plain(s, webmusic::UA, origin)
+                    }
                     webmusic::Audio::Feed(feed) => self.feed_stream(feed).await?,
                 }
             }
@@ -5536,11 +5541,17 @@ async fn found_again(old: &crate::sources::Found, song: &crate::sources::Song) -
 /// The signed-in players a song visionOS can't play tries in turn: Premium's web player,
 /// or the TV player without Premium (neither when that couldn't be told, `premium` being
 /// `None`), the Safari HLS backup (`safari`: playback with the setting on) after a bot
-/// check, then yt-dlp. Those that refused the song's stream lately (`refused`) are passed
+/// check, then yt-dlp, and the web player last without Premium (for user uploads, which
+/// don't need Premium). Those that refused the song's stream lately (`refused`) are passed
 /// over.
 fn signed_in_order(premium: Option<bool>, safari: bool, blocked: bool, refused: impl Fn(Source) -> bool) -> Vec<Source> {
     let ytdlp = if blocked { Source::YtDlpAfterBotCheck } else { Source::YtDlp };
-    [for_account(premium), (safari && blocked).then_some(Source::SafariHls), Some(ytdlp)].into_iter().flatten().filter(|&s| !refused(s)).collect()
+    let fallback = (premium != Some(true)).then_some(Source::WebMusic);
+    [for_account(premium), (safari && blocked).then_some(Source::SafariHls), Some(ytdlp), fallback]
+        .into_iter()
+        .flatten()
+        .filter(|&s| !refused(s))
+        .collect()
 }
 
 /// Why `source` failed on a song, for the user should no other play it. Not the TV player's
@@ -5554,13 +5565,15 @@ fn for_account(premium: Option<bool>) -> Option<Source> {
     premium.map(|yes| if yes { Source::WebMusic } else { Source::Tv })
 }
 
-/// The signed-in players `signed_in_retry` asks: Premium's web player, else yt-dlp, and
-/// without Premium the TV player before that. One that refused the song's stream lately
-/// (`refused`) is passed over, so an account taken to have Premium by mistake still gets
-/// yt-dlp. None: each one refused it.
+/// The signed-in players `signed_in_retry` asks: Premium's web player, else yt-dlp,
+/// with the TV player before it and the web player as a fallback without Premium (for
+/// user uploads). One that refused the song's stream lately (`refused`) is passed over,
+/// so an account taken to have Premium by mistake still gets yt-dlp. Empty: each one
+/// refused it.
 fn signed_in_retry_sources(premium: Option<bool>, refused: impl Fn(Source) -> bool) -> Vec<Source> {
-    let most = if premium == Some(true) { 1 } else { 2 };
-    [for_account(premium), Some(Source::YtDlp)].into_iter().flatten().filter(|&s| !refused(s)).take(most).collect()
+    let most = if premium == Some(true) { 1 } else { 3 };
+    let fallback = (premium != Some(true)).then_some(Source::WebMusic);
+    [for_account(premium), Some(Source::YtDlp), fallback].into_iter().flatten().filter(|&s| !refused(s)).take(most).collect()
 }
 
 /// What the visionOS player gives `ask`, which gets the client to use and whether to take a
@@ -7075,7 +7088,7 @@ mod resolve_tests {
         let e = yt.play().await.unwrap_err();
         assert_eq!(yt.asked(), (1, 1));
         assert!(needs_account(&e));
-        assert_eq!(signed_in_order(Some(false), true, bot_check(&e), |_| false), [Source::Tv, Source::SafariHls, Source::YtDlpAfterBotCheck]);
+        assert_eq!(signed_in_order(Some(false), true, bot_check(&e), |_| false), [Source::Tv, Source::SafariHls, Source::YtDlpAfterBotCheck, Source::WebMusic]);
     }
 
     #[tokio::test]
@@ -7252,22 +7265,23 @@ mod resolve_tests {
     fn a_refused_player_is_passed_over_for_the_next() {
         use Source::*;
         let none = |_: Source| false;
-        assert_eq!(signed_in_order(Some(false), false, false, none), [Tv, YtDlp]);
+        assert_eq!(signed_in_order(Some(false), false, false, none), [Tv, YtDlp, WebMusic]);
         assert_eq!(signed_in_order(Some(true), true, false, none), [WebMusic, YtDlp]);
         // The Safari backup only stands in after a bot check, with the setting on.
-        assert_eq!(signed_in_order(Some(false), false, true, none), [Tv, YtDlpAfterBotCheck]);
-        assert_eq!(signed_in_order(Some(false), true, true, none), [Tv, SafariHls, YtDlpAfterBotCheck]);
+        assert_eq!(signed_in_order(Some(false), false, true, none), [Tv, YtDlpAfterBotCheck, WebMusic]);
+        assert_eq!(signed_in_order(Some(false), true, true, none), [Tv, SafariHls, YtDlpAfterBotCheck, WebMusic]);
         assert_eq!(signed_in_order(Some(true), true, true, none), [WebMusic, SafariHls, YtDlpAfterBotCheck]);
         // A refusal moves the song on, rather than back to the same player.
         assert_eq!(signed_in_order(Some(true), true, true, |s| s == WebMusic), [SafariHls, YtDlpAfterBotCheck]);
-        assert_eq!(signed_in_order(Some(false), true, true, |s| s == SafariHls), [Tv, YtDlpAfterBotCheck]);
-        // The Premium check failed: the account may have it, so neither's player is asked.
-        assert_eq!(signed_in_order(None, true, true, none), [SafariHls, YtDlpAfterBotCheck]);
+        assert_eq!(signed_in_order(Some(false), true, true, |s| s == SafariHls), [Tv, YtDlpAfterBotCheck, WebMusic]);
+        // The Premium check failed: the account may have it, so neither's player is asked first.
+        assert_eq!(signed_in_order(None, true, true, none), [SafariHls, YtDlpAfterBotCheck, WebMusic]);
         // Without the TV player, just as it was before there was one.
-        assert_eq!(signed_in_order(Some(false), false, false, |s| s == Tv), [YtDlp]);
-        assert_eq!(signed_in_order(Some(false), true, true, |s| s == Tv), [SafariHls, YtDlpAfterBotCheck]);
+        assert_eq!(signed_in_order(Some(false), false, false, |s| s == Tv), [YtDlp, WebMusic]);
+        assert_eq!(signed_in_order(Some(false), true, true, |s| s == Tv), [SafariHls, YtDlpAfterBotCheck, WebMusic]);
         // Each one refused: none is left, and the song fails rather than loops.
         assert!(signed_in_order(Some(true), true, true, |_| true).is_empty());
+        assert!(signed_in_order(Some(false), true, true, |_| true).is_empty());
     }
 
     #[test]
@@ -7280,14 +7294,15 @@ mod resolve_tests {
     fn a_signed_in_retry_falls_back_to_ytdlp() {
         use Source::*;
         let none = |_: Source| false;
-        assert_eq!(signed_in_retry_sources(Some(false), none), [Tv, YtDlp]);
-        assert_eq!(signed_in_retry_sources(Some(false), |s| s == Tv), [YtDlp]);
-        assert_eq!(signed_in_retry_sources(None, none), [YtDlp]);
+        assert_eq!(signed_in_retry_sources(Some(false), none), [Tv, YtDlp, WebMusic]);
+        assert_eq!(signed_in_retry_sources(Some(false), |s| s == Tv), [YtDlp, WebMusic]);
+        assert_eq!(signed_in_retry_sources(None, none), [YtDlp, WebMusic]);
         assert_eq!(signed_in_retry_sources(Some(true), none), [WebMusic]);
         // Taken to have Premium, and the web player refused it: yt-dlp, not nothing.
         assert_eq!(signed_in_retry_sources(Some(true), |s| s == WebMusic), [YtDlp]);
-        assert_eq!(signed_in_retry_sources(Some(false), |s| s == YtDlp), [Tv]);
+        assert_eq!(signed_in_retry_sources(Some(false), |s| s == YtDlp), [Tv, WebMusic]);
         assert!(signed_in_retry_sources(Some(true), |_| true).is_empty());
+        assert!(signed_in_retry_sources(Some(false), |_| true).is_empty());
     }
 
     #[test]

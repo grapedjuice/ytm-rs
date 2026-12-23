@@ -2114,7 +2114,7 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
         r.center() - size / 2.0
     };
     if let Some((i, line)) = lyrics.lines.iter().enumerate().find(|(_, l)| !l.instrumental && l.start <= t && t < l.start + l.dur) {
-        let text = if app.show_roman && app.roman_only {
+        let text = if app.roman_only && app.romanize_lyrics(lyrics) {
             let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref()));
             roman_for(line, extras, i).map(karaoke::Roman::text).unwrap_or(&line.text)
         } else {
@@ -2483,7 +2483,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
     let translate = app.show_trans && !app.lyric_prefs.skips_translation(lyrics.language.as_deref());
-    let (roman, trans) = decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
+    let (roman, trans) = decorations(app.romanize_lyrics(lyrics), translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2584,9 +2584,10 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyric
         ui.add_space(14.0);
         let style = app.lyric_prefs.style(app.look());
         let size = style.plain_size().min(rect.width() / 14.0).max(18.0);
+        let roman_only = app.roman_only && app.romanize_lyrics(lyrics);
         for (i, l) in lyrics.lines.iter().enumerate() {
             let weight = app.lyric_prefs.weight.unwrap_or(style.weight);
-            let roman = if app.show_roman && app.roman_only { roman_for(l, extras, i) } else { None };
+            let roman = if roman_only { roman_for(l, extras, i) } else { None };
             let (text, font) = match roman.map(karaoke::Roman::text) {
                 Some(t) => (t, theme::lyric_font_for(&style.font, weight, size, t)),
                 None => (l.text.as_str(), theme::lyric_line_font_for(&style.font, weight, size, &l.text)),

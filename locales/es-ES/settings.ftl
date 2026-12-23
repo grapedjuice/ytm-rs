@@ -300,7 +300,7 @@ settings-earlier = Más temprano
 
 settings-netease-source-desc = Busca la canción en NetEase Cloud Music por título, artista y duración. Destaca en canciones chinas y suele incluir traducción al chino y romanización.
 settings-lyrics-sources = Fuentes de letras
-settings-lyrics-sources-note = Se prueban en este orden. Desactiva una para omitirla; la barra bajo las letras elige otra para una sola canción.
+settings-lyrics-sources-note = Se prueban en este orden. Desactiva una para omitirla; el menú ⋯ de Reproducción en curso permite elegir otra para una sola canción.
 settings-lower = Más bajo
 settings-higher = Más alto
 
@@ -345,7 +345,7 @@ settings-flat-background-colour = Color de fondo
 settings-frosted-glass = Vidrio esmerilado
 settings-frosted-glass-desc = Los menús y barras flotantes desenfocan lo que hay detrás, en temas que lo usan. Desactivado, quedan un poco más sólidos.
 settings-classic-title-bar = Barra de título clásica
-settings-classic-title-bar-desc = Los botones de la ventana como eran antes de la 2.0.2: cuadrados en la esquina superior derecha, en lugar de un recorte. Los botones de Reproducción en curso y el de la cuenta vuelven a quedar a su lado.
+settings-classic-title-bar-desc = Botones de la ventana cuadrados en la esquina superior derecha, en lugar de un recorte. Los botones de Reproducción en curso y el de la cuenta quedan a su lado.
 settings-pulse-with-the-music = Pulsar con la música
 settings-pulse-with-the-music-desc = El fondo se hincha con el ritmo, en temas cuyo fondo se mueve.
 settings-visualizer = Visualizador

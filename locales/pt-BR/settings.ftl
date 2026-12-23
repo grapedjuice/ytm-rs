@@ -299,7 +299,7 @@ settings-earlier = Mais cedo
 
 settings-netease-source-desc = Encontra a música no NetEase Cloud Music por título, artista e duração. Forte em músicas chinesas e costuma ter tradução para chinês e romanização.
 settings-lyrics-sources = Fontes de letras
-settings-lyrics-sources-note = Tentadas nesta ordem. Desligue uma para pulá-la; a barra sob as letras escolhe outra para uma única música.
+settings-lyrics-sources-note = Tentadas nesta ordem. Desligue uma para pulá-la; o menu ⋯ de Tocando agora permite escolher outra para uma única música.
 settings-lower = Mais baixo
 settings-higher = Mais alto
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = Cor de fundo
 settings-frosted-glass = Vidro fosco
 settings-frosted-glass-desc = Menus e barras flutuantes desfocam o que está atrás, em temas que usam isso. Desligado, ficam um pouco mais sólidos.
 settings-classic-title-bar = Barra de título clássica
-settings-classic-title-bar-desc = Os botões da janela como eram antes da 2.0.2: quadrados no canto superior direito, em vez de um recorte. Os botões de Tocando agora e o botão da conta voltam para o lado deles.
+settings-classic-title-bar-desc = Botões da janela quadrados no canto superior direito, em vez de um recorte. Os botões de Tocando agora e o botão da conta ficam ao lado deles.
 settings-pulse-with-the-music = Pulsar com a música
 settings-pulse-with-the-music-desc = O fundo incha com a batida, em temas cujo fundo se move.
 settings-visualizer = Visualizador

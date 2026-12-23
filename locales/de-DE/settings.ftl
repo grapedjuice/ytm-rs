@@ -299,7 +299,7 @@ settings-earlier = Früher
 
 settings-netease-source-desc = Sucht den Titel bei NetEase Cloud Music nach Titel, Interpret und Länge. Stark bei chinesischen Titeln und oft mit chinesischer Übersetzung und Umschrift.
 settings-lyrics-sources = Liedtextquellen
-settings-lyrics-sources-note = Die Quellen werden in dieser Reihenfolge geprüft. Deaktiviere eine, um sie zu überspringen. Für einzelne Titel kannst du in der Leiste unter dem Liedtext eine andere wählen.
+settings-lyrics-sources-note = Die Quellen werden in dieser Reihenfolge geprüft. Deaktiviere eine, um sie zu überspringen. Für einzelne Titel kannst du im ⋯-Menü der aktuellen Wiedergabe eine andere wählen.
 settings-lower = Nach unten
 settings-higher = Nach oben
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = Hintergrundfarbe
 settings-frosted-glass = Milchglas
 settings-frosted-glass-desc = In Designs mit diesem Effekt wird der Hintergrund von Menüs und schwebenden Leisten weichgezeichnet. Ausgeschaltet sind sie etwas undurchsichtiger.
 settings-classic-title-bar = Klassische Titelleiste
-settings-classic-title-bar-desc = Die Fensterschaltflächen wie vor 2.0.2: eckig oben rechts, statt in einer Aussparung. Die Schaltflächen der aktuellen Wiedergabe und die Kontoschaltfläche liegen wieder daneben.
+settings-classic-title-bar-desc = Eckige Fensterschaltflächen oben rechts, statt in einer Aussparung. Die Schaltflächen der aktuellen Wiedergabe und die Kontoschaltfläche liegen daneben.
 settings-pulse-with-the-music = Im Takt pulsieren
 settings-pulse-with-the-music-desc = In Designs mit bewegtem Hintergrund dehnt er sich im Takt der Musik aus.
 settings-visualizer = Visualizer

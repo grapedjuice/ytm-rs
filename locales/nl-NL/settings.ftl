@@ -299,7 +299,7 @@ settings-earlier = Eerder
 
 settings-netease-source-desc = Zoekt het nummer op NetEase Cloud Music op titel, artiest en duur. Sterk voor Chinese nummers, vaak met Chinese vertaling en romanisatie.
 settings-lyrics-sources = Bronnen voor songteksten
-settings-lyrics-sources-note = Bronnen worden in deze volgorde geprobeerd. Schakel er een uit om die over te slaan. In de balk onder de tekst kun je per nummer een andere bron kiezen.
+settings-lyrics-sources-note = Bronnen worden in deze volgorde geprobeerd. Schakel er een uit om die over te slaan. In het ⋯-menu van Speelt nu kun je per nummer een andere bron kiezen.
 settings-lower = Omlaag
 settings-higher = Omhoog
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = Achtergrondkleur
 settings-frosted-glass = Matglas
 settings-frosted-glass-desc = Menu’s en zwevende balken vervagen hun achtergrond in thema’s die dat ondersteunen. Met het effect uit zijn ze wat minder doorzichtig.
 settings-classic-title-bar = Klassieke titelbalk
-settings-classic-title-bar-desc = De vensterknoppen zoals vóór 2.0.2: vierkant rechtsboven, in plaats van in een inkeping. De knoppen van Speelt nu en de accountknop komen weer ernaast.
+settings-classic-title-bar-desc = Vierkante vensterknoppen rechtsboven, in plaats van in een inkeping. De knoppen van Speelt nu en de accountknop staan ernaast.
 settings-pulse-with-the-music = Meebewegen op de muziek
 settings-pulse-with-the-music-desc = In thema’s met bewegende achtergronden zet de achtergrond uit op de maat.
 settings-visualizer = Visualizer

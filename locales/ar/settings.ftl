@@ -299,7 +299,7 @@ settings-earlier = مبكر
 
 settings-netease-source-desc = يبحث عن الأغنية في NetEase Cloud Music حسب العنوان والفنان والمدة. قوي في الأغاني الصينية، وغالباً ما يتضمن ترجمة صينية ونطقاً بالحروف اللاتينية.
 settings-lyrics-sources = مصادر الكلمات
-settings-lyrics-sources-note = تُجرَّب بهذا الترتيب. أوقف تفعيل أي مصدر لتخطّيه؛ كما يتيح شريط الأدوات أسفل الكلمات اختيار مصدر مختلف لأغنية واحدة.
+settings-lyrics-sources-note = تُجرَّب بهذا الترتيب. أوقف تفعيل أي مصدر لتخطّيه؛ كما تتيح قائمة ⋯ في قيد التشغيل الآن اختيار مصدر مختلف لأغنية واحدة.
 settings-lower = لأسفل
 settings-higher = لأعلى
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = لون الخلفية
 settings-frosted-glass = الزجاج المصنفر
 settings-frosted-glass-desc = تقوم القوائم والأشرطة العائمة بتمويه ما خلفها في السمات التي تستخدم هذه الميزة. وعند إيقافها تصبح أكثر كثافةً.
 settings-classic-title-bar = شريط العنوان الكلاسيكي
-settings-classic-title-bar-desc = أزرار النافذة كما كانت قبل 2.0.2: مربعة في أعلى اليمين، بدل التجويف. تعود أزرار قيد التشغيل الآن وزر الحساب إلى جانبها.
+settings-classic-title-bar-desc = أزرار نافذة مربعة في أعلى اليمين، بدل التجويف. تكون أزرار قيد التشغيل الآن وزر الحساب إلى جانبها.
 settings-pulse-with-the-music = النبض مع الموسيقى
 settings-pulse-with-the-music-desc = تتمدد الخلفية مع الإيقاع, في السمات ذات الخلفية المتحركة.
 settings-visualizer = العارض البصري

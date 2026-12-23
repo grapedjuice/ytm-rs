@@ -1519,6 +1519,14 @@ impl App {
     /// Settings › Song info: what's on screen is asked for again in the new language.
     pub(super) fn set_locale(&mut self) {
         self.backend.set_locale(self.locale);
+        self.charts_country = None;
+        // Under Settings, it's asked for again now; elsewhere, on the next visit.
+        self.explore = None;
+        if matches!(self.page, super::Page::Explore | super::Page::NewReleases) {
+            self.loading = true;
+            self.load_failed = false;
+            self.backend.request_load(Req::Explore(self.preferred_artist_ids(), None), self.page_load);
+        }
         self.search = None;
         self.scoped.clear();
         self.mood = None;

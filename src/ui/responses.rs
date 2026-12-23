@@ -274,6 +274,8 @@ impl App {
                     h.loading_more = None;
                 }
             }
+            // Not one asked for before another country was picked.
+            Resp::Explore(e) if e.asked != self.charts_country => {}
             Resp::Explore(e) => {
                 self.explore = Some(e);
                 self.loading = false;

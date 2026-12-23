@@ -1787,17 +1787,29 @@ pub struct Charts {
     pub playlists: Vec<Card>,
     /// Channel IDs of the chart's top artists.
     pub artists: Vec<String>,
+    /// The countries with charts of their own, and [`GLOBAL`], each with whether these are its.
+    pub countries: Vec<(String, bool)>,
 }
 
-/// Charts for the country in Settings › Song info, or the global ones where YouTube Music
-/// has none for it.
-pub async fn charts(api: &Api) -> anyhow::Result<Charts> {
-    let body = json!({ "browseId": "FEmusic_charts", "params": "sgYPRkVtdXNpY19leHBsb3Jl", "formData": { "selectedValues": [api.locale().gl] } });
+/// The code of the charts for the whole world.
+pub const GLOBAL: &str = "ZZ";
+
+/// Charts for `country`, else the one in Settings › Song info, or the global ones where
+/// YouTube Music has none for it.
+pub async fn charts(api: &Api, country: Option<&str>) -> anyhow::Result<Charts> {
+    let body = json!({ "browseId": "FEmusic_charts", "params": "sgYPRkVtdXNpY19leHBsb3Jl", "formData": { "selectedValues": [country.unwrap_or(api.locale().gl)] } });
     Ok(parse_charts(&api.call("browse", body, false).await?))
 }
 
 fn parse_charts(v: &Value) -> Charts {
-    let mut c = Charts { top: Vec::new(), playlists: Vec::new(), artists: Vec::new() };
+    let countries = arr(&v["frameworkUpdates"]["entityBatchUpdate"]["mutations"])
+        .iter()
+        .map(|m| &m["payload"]["musicFormBooleanChoice"])
+        .filter_map(|c| Some((c["opaqueToken"].as_str()?.to_owned(), c["selected"] == true)))
+        // Only those the app has a name for.
+        .filter(|(code, _)| code == GLOBAL || crate::locale::country(code).is_some())
+        .collect();
+    let mut c = Charts { top: Vec::new(), playlists: Vec::new(), artists: Vec::new(), countries };
     let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
     for s in arr(sections) {
         for i in arr(&s["musicCarouselShelfRenderer"]["contents"]).iter().filter(|i| !is_video(i)) {
@@ -3894,6 +3906,16 @@ mod tests {
         // Liked Music's menu has nothing to send: no Sort of YouTube Music's there.
         let liked = json!({"header": {"musicSideAlignedItemRenderer": {"startItems": [{"sortFilterSubMenuRenderer": {"subMenuItems": [{"title": "Newest first", "selected": true}]}}]}}});
         assert!(sorts(&liked).is_empty());
+    }
+
+    #[test]
+    fn charts_list_the_countries_that_have_them() {
+        let choice = |code: &str, on: bool| json!({"payload": {"musicFormBooleanChoice": {"opaqueToken": code, "selected": on}}});
+        let page = json!({"frameworkUpdates": {"entityBatchUpdate": {"mutations": [
+            {"payload": {"musicForm": {"id": "menu"}}}, choice("VN", true), choice("ZZ", false), choice("JP", false), choice("??", false)
+        ]}}});
+        assert_eq!(parse_charts(&page).countries, [("VN".to_owned(), true), (GLOBAL.to_owned(), false), ("JP".to_owned(), false)]);
+        assert!(parse_charts(&json!({})).countries.is_empty());
     }
 
     #[test]

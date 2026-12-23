@@ -1753,15 +1753,16 @@ impl View {
                 let current = &layout.blocks[i];
                 // An earlier line sung on over this one stays in the card, unless it's as good
                 // as done. The pill follows the latest line alone.
-                let first = active
-                    .iter()
-                    .copied()
-                    .take_while(|&j| j < i && !f.own.follow)
-                    .find(|&j| !layout.blocks[j].instrumental && layout.blocks[j].start + layout.blocks[j].dur - current.start > ENDING_THRESHOLD)
-                    .unwrap_or(i);
+                let sung_on = |j: &usize| {
+                    let b = &layout.blocks[*j];
+                    !f.own.follow && active.contains(j) && !b.instrumental && b.start + b.dur - current.start > ENDING_THRESHOLD
+                };
+                let first = (0..i).find(sung_on).unwrap_or(i);
                 let next = layout.blocks.get(i + 1).is_some_and(|n| n.line.is_some() && !current.instrumental && !n.instrumental && n.start > t);
                 let last = if next { i + 1 } else { i };
-                [(first, last), (first, i), (i, last)].into_iter().filter(|(a, b)| a < b).find_map(|(a, b)| {
+                // Everything, else as many of the sung lines as fit, else the latest and the next.
+                let sung = (first..i).filter(sung_on).map(|a| (a, i));
+                std::iter::once((first, last)).chain(sung).chain([(i, last)]).filter(|(a, b)| a < b).find_map(|(a, b)| {
                     let height = layout.blocks[a..=b].iter().map(|b| b.height).sum::<f32>();
                     (height + 12.0 <= view_h).then_some((a, b, height, (b > i).then_some(b)))
                 })
@@ -4690,6 +4691,9 @@ mod tests {
         assert_eq!(at(song(), 3.0, own, 6.0), (Some((1, 2)), Some(2)));
         let brief = vec![line(1000, 2300, "Hold on"), line(3000, 2000, "Oh oh"), line(7000, 1000, "Let go")];
         assert_eq!(at(brief, 3.0, own, 3.05), (Some((1, 2)), Some(2)));
+        // Three at once, with room for two: the latest two, not the next line.
+        let three = vec![line(1000, 5000, "Hold on"), line(2000, 4000, "Hey hey"), line(3000, 2000, "Oh oh"), line(7000, 1000, "Let go")];
+        assert_eq!(at(three, 2.0, own, 3.5), (Some((1, 2)), None));
         // The last two lines of a song, with nothing after them.
         assert_eq!(at(song()[..2].to_vec(), 3.0, own, 3.5), (Some((0, 1)), None));
         // The pill follows the latest line.

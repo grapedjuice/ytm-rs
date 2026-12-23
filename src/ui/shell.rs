@@ -3214,36 +3214,26 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
     ui.add_space(8.0);
 }
 
-/// Up next's scroll area, for `n` songs and `extra` space among them. When the current song
-/// (`at`: its index and id) changes, it's brought into view: one in sight leaves the list where
-/// it is, so the songs don't move at every Next, and one out of sight goes to the top.
+/// Up next's scroll area, for `n` songs and `extra` space among them. A new current song
+/// (`at`: its index and id), or a new queue, brings it to the top of the list, as far as the
+/// list can scroll.
 fn queue_area(ui: &Ui, salt: &str, at: (Option<usize>, Option<String>), n: usize, extra: f32) -> egui::ScrollArea {
     let area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
     let shown = egui::Id::unique(("queue-at", salt));
-    let before = ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown));
-    if before.as_ref() == Some(&at) {
+    if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() == Some(&at) {
         return area;
     }
     let (h, view) = (widgets::row_height(ui), ui.available_height());
     let row = at.0.unwrap_or(0) as f32 * h;
     ui.data_mut(|d| d.insert_temp(shown, at));
-    // The ID ScrollArea makes of its id_salt.
-    let id = ui.make_persistent_id(egui::IdSalt::new(("queue", salt)));
-    let now = before.and_then(|_| egui::scroll_area::State::load(ui.ctx(), id)).map(|s| s.clamped_offset().y);
-    let to = match now {
-        // In sight: only a row cut off at an edge moves, as far as it takes to show it whole.
-        Some(y) if row + h > y && row < y + view => y.max(row + h - view).min(row),
-        _ => row,
-    };
     // Past the last song it would spring back up.
-    let to = to.min(n as f32 * h + extra - view).max(0.0);
-    if now == Some(to) { area } else { area.vertical_scroll_offset(to) }
+    area.vertical_scroll_offset(row.min(n as f32 * h + extra - view).max(0.0))
 }
 
 /// Room under the last song for the pick bar.
 const PICK_BAR_ROOM: f32 = 64.0;
 
-/// The whole queue, the current song brought into view when it changes: the songs already
+/// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time)).without_replay();
@@ -3620,14 +3610,6 @@ mod tests {
             .clear();
         }
         drawn
-    }
-
-    /// Next, Previous or a click on a song in sight leaves Up next where it is; a song out of
-    /// sight goes to the top of it.
-    #[test]
-    fn up_next_stays_put_while_the_song_is_in_sight() {
-        assert_eq!(queue_offsets(100, &[20, 20, 21, 21, 23, 23, 22, 22, 20, 20]), [20.0; 10]);
-        assert_eq!(queue_offsets(100, &[20, 20, 60, 60, 5, 5]), [20.0, 20.0, 60.0, 60.0, 5.0, 5.0]);
     }
 
     /// At the queue's end there's nothing to scroll past: Up next is drawn where it stays,

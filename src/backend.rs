@@ -1418,6 +1418,9 @@ pub struct Backend {
     visionos_hls: Arc<std::sync::atomic::AtomicBool>,
     /// Sources whose stream of a song was refused lately: it reopens from the next one.
     refusals: Arc<Refusals>,
+    /// What was opened for the song that plays as its stream was refused, and couldn't be
+    /// gone over to: it's picked up from there once that one runs out (`go_on_elsewhere`).
+    standby: StreamSlot,
     /// The user's sources being asked for the playing song, and for the next.
     lookups: Lookups,
     /// Videos that came with the audio's yt-dlp runs.
@@ -1464,7 +1467,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), music_premium: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), lookups: Default::default(), listed: Default::default(), ytdlp_runs: Default::default(), tv: Default::default(), prefetch_for: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), music_premium: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), standby: Default::default(), lookups: Default::default(), listed: Default::default(), ytdlp_runs: Default::default(), tv: Default::default(), prefetch_for: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -3017,7 +3020,15 @@ impl Backend {
         let staged = self.staged.lock().unwrap().take_if(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s);
         self.clear_staged();
         let replay = self.current.lock().unwrap().take().filter(|(id, s)| *id == video_id && replayable(s)).map(|(_, s)| s);
-        let ready = take_prefetched(&self.prefetched, &video_id, replay, |s| self.stream_usable(s));
+        let standby = self.standby.lock().unwrap().take();
+        let standby = standby.and_then(|(id, s)| {
+            let usable = id == video_id && self.stream_usable(&s);
+            if !usable {
+                s.cancel();
+            }
+            usable.then_some(s)
+        });
+        let ready = take_prefetched(&self.prefetched, &video_id, replay.or(standby), |s| self.stream_usable(s));
         let ready = match (ready, staged) {
             (Some(r), Some(st)) => {
                 if !Arc::ptr_eq(&r, &st) {
@@ -3603,15 +3614,43 @@ impl Backend {
         let epoch = crate::audio_cache::epoch(&self.data_dir);
         self.rt.spawn(async move {
             stream::download(this.http(), s.media, s.user_agent, buffer.clone(), refresh).await;
-            this.keep_on_disk(id, buffer.clone(), epoch);
+            this.keep_on_disk(id.clone(), buffer.clone(), epoch);
             // Fresh visionOS file URLs refused too: YouTube wants a PO token for them
             // here, past the first MiB. Its HLS segments play without one; the song
-            // reopens where it stopped, and the rest of the session goes that way.
+            // goes on from those, as does the rest of the session.
             if source == Source::VisionOs && buffer.refused() && !this.visionos_hls.swap(true, Ordering::Relaxed) {
                 log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
             }
+            if buffer.refusal_told() {
+                this.go_on_elsewhere(&id, buffer).await;
+            }
         });
         shared
+    }
+
+    /// `refused`, a stream of `video_id`, stopped coming for good. If it's what plays, the
+    /// next source in line is opened right away and the engine goes over to it while there's
+    /// still some of this one to play (`AudioCmd::Improve`): the song would fall silent where
+    /// this one ends otherwise, for as long as opening another takes. Where it can't go over
+    /// (this one is an MP4, which isn't read partway), it's picked up from there as ever
+    /// (`ui::App::recover`), with the other one open already (`standby`).
+    async fn go_on_elsewhere(&self, video_id: &str, refused: Arc<Shared>) {
+        // The backup stream is offered first, not just played. A podcast's file has no other.
+        if refused.feed || refused.failure().is_none_or(|f| f.offer_backup) {
+            return;
+        }
+        let status = self.audio.status.clone();
+        let Some(generation) = playing_from(&status, &self.current, &refused).await else { return };
+        let moot = || status.wanted_gen.load(Ordering::Relaxed) != generation || !plays(&self.current, &refused);
+        let shared = match self.open_stream(video_id, None, false, &moot).await {
+            Ok(shared) if moot() => return self.cancel_if_not_current(&shared),
+            Ok(shared) => shared,
+            Err(e) => return log::info!("{video_id}: nothing to go on from before its stream runs out: {e:#}"),
+        };
+        log::info!("{video_id}: going over to another stream before the refused one runs out");
+        let declined = stands_by(self.current.clone(), self.standby.clone(), refused.clone());
+        let taken = takes_over(self.current.clone(), refused, shared.clone());
+        self.audio.send(AudioCmd::Improve(crate::audio::Better { generation, shared, wanted: Box::new(|| true), taken, declined }));
     }
 
     /// Settings › Storage › Keep played songs on disk: keep `buffer`, `video_id`'s stream
@@ -4870,14 +4909,55 @@ async fn switch_once_found(
         return;
     }
     let Some(shared) = lookup.take() else { return };
-    let better = shared.clone();
-    // Once it's taken over, the song is played again (a replay, repeat one) from this one.
-    let taken = Box::new(move || {
+    let taken = takes_over(current, playing, shared.clone());
+    send(crate::audio::Better { generation, shared, wanted: Box::new(same_sources), taken, declined: Box::new(declined) });
+}
+
+/// Once `better` has taken over from `playing`, the song is played again (a replay, repeat
+/// one) from that one (`audio::Better::taken`).
+fn takes_over(current: StreamSlot, playing: Arc<Shared>, better: Arc<Shared>) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
         if let Some((_, s)) = current.lock().unwrap().as_mut().filter(|(_, s)| Arc::ptr_eq(s, &playing)) {
             *s = better;
         }
-    });
-    send(crate::audio::Better { generation, shared, wanted: Box::new(same_sources), taken, declined: Box::new(declined) });
+    })
+}
+
+/// What the song could have gone on from, not gone over to (`audio::Better::declined`), is
+/// kept in `standby` for as long as it's still played from `playing`.
+fn stands_by(current: StreamSlot, standby: StreamSlot, playing: Arc<Shared>) -> Box<dyn FnOnce(Arc<Shared>) + Send> {
+    Box::new(move |better| {
+        let current = current.lock().unwrap();
+        let id = current.as_ref().filter(|(_, s)| Arc::ptr_eq(s, &playing)).map(|(id, _)| id.clone());
+        let unused = match id {
+            Some(id) if better.error().is_none() => standby.lock().unwrap().replace((id, better)).map(|(_, s)| s),
+            _ => Some(better),
+        };
+        if let Some(unused) = unused {
+            unused.cancel();
+        }
+    })
+}
+
+/// Whether the current song is played from `stream`.
+fn plays(current: &StreamSlot, stream: &Arc<Shared>) -> bool {
+    current.lock().unwrap().as_ref().is_some_and(|(_, s)| Arc::ptr_eq(s, stream))
+}
+
+/// The play that has started from `stream`, waited for: `None` once it's let go (skipped),
+/// or if none has in a while (it was only fetched ahead).
+async fn playing_from(status: &crate::audio::AudioStatus, current: &StreamSlot, stream: &Arc<Shared>) -> Option<u64> {
+    let started = async {
+        while !stream.cancelled() {
+            let wanted = status.wanted_gen.load(Ordering::Relaxed);
+            if plays(current, stream) && status.listened_since(wanted).is_some() {
+                return Some(wanted);
+            }
+            tokio::time::sleep(START_WAIT_POLL).await;
+        }
+        None
+    };
+    tokio::time::timeout(START_WAIT, started).await.ok().flatten()
 }
 
 /// How long a source is passed over for a song whose file it couldn't give just now (it
@@ -9708,6 +9788,46 @@ mod own_source_tests {
         // Its file is let go along with the lookup.
         tokio::time::sleep(Duration::from_secs(10)).await;
         assert!(lookups.running("v", 1).is_none());
+    }
+
+    /// A stream refused as it's fetched is gone on from only once the song plays from it,
+    /// not while the one before it does, nor when it was skipped.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_stream_is_gone_on_from_once_it_plays() {
+        let stream = || Shared::from_bytes(FLAC.to_vec(), 1000, None);
+        let (before, refused, better) = (stream(), stream(), stream());
+        let status = Arc::new(crate::audio::AudioStatus::default());
+        let current: StreamSlot = Arc::new(Mutex::new(Some(("u".to_owned(), before))));
+        status.wanted_gen.store(7, Relaxed);
+        status.mark_listen(7);
+        let waiting = tokio::spawn({
+            let (status, current, refused) = (status.clone(), current.clone(), refused.clone());
+            async move { playing_from(&status, &current, &refused).await }
+        });
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        // Its turn, but not heard yet.
+        status.wanted_gen.store(8, Relaxed);
+        *current.lock().unwrap() = Some(("v".to_owned(), refused.clone()));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!waiting.is_finished());
+        status.mark_listen(8);
+        assert_eq!(waiting.await.unwrap(), Some(8));
+        // Not gone over to, the other one is there for when this one runs out; another
+        // song's isn't kept.
+        let (standby, late) = (StreamSlot::default(), stream());
+        stands_by(current.clone(), standby.clone(), refused.clone())(better.clone());
+        assert!(standby.lock().unwrap().as_ref().is_some_and(|(id, s)| id == "v" && Arc::ptr_eq(s, &better)) && !better.cancelled());
+        stands_by(current.clone(), standby.clone(), stream())(late.clone());
+        assert!(late.cancelled() && !better.cancelled());
+        // Gone over to, a replay is from the other one.
+        takes_over(current.clone(), refused.clone(), better.clone())();
+        assert!(plays(&current, &better));
+        assert_eq!(playing_from(&status, &current, &refused).await, None);
+        // Skipped, it isn't waited for at all.
+        refused.cancel();
+        let t0 = tokio::time::Instant::now();
+        assert_eq!(playing_from(&status, &current, &refused).await, None);
+        assert!(t0.elapsed() < START_WAIT_POLL);
     }
 
     /// YouTube's stream stops for good while the sources are still asked: once the

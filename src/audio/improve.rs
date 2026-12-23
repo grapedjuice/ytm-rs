@@ -1,5 +1,6 @@
 //! A song that started from one place going on, in the middle of it, from a better one: the
-//! file of one of the user's sources, which took longer to come than a play waits.
+//! file of one of the user's sources, which took longer to come than a play waits; or,
+//! where the stream it plays from was refused partway, from another one that goes on.
 //!
 //! Everything that takes time is done on a thread of its own (`prepare`): the new decoder
 //! is opened and placed a few seconds ahead of where the song is, and waits there until
@@ -76,6 +77,10 @@ fn gains(now: &Shared, new: &Shared) -> bool {
     // podcast's isn't a song.
     if now.own || now.feed || now.info().is_some_and(|i| matches!(i.origin, Origin::Downloaded { .. })) {
         return false;
+    }
+    // It stops where what came of it ends: any that goes on is better.
+    if now.error().is_some() {
+        return true;
     }
     let Some(new) = new.info() else { return false };
     match now.info() {
@@ -175,6 +180,11 @@ impl Improving {
 
     pub fn generation(&self) -> u64 {
         self.better.generation
+    }
+
+    /// It's a file of one of the user's sources.
+    pub fn own(&self) -> bool {
+        self.better.shared.own
     }
 
     /// The song was sought: wherever the decoder was placed isn't where it's needed.
@@ -506,8 +516,14 @@ mod tests {
     #[test]
     fn a_song_is_gone_over_where_it_is_without_a_gap_or_a_click() {
         for late in [0.0, 0.037, 0.4, 2.6, -0.25] {
-            goes_over(late);
+            goes_over(late, false);
         }
+    }
+
+    /// So it is from a stream refused partway, while what came of it still plays.
+    #[test]
+    fn a_refused_stream_is_gone_over_from_without_a_gap() {
+        goes_over(0.037, true);
     }
 
     /// The files, as read, lined up: at another rate too, and quieter.
@@ -562,11 +578,20 @@ mod tests {
         assert!(i.prepared(improved(&rx)).is_err());
     }
 
-    fn goes_over(late: f64) {
+    fn goes_over(late: f64, refused: bool) {
         let file_rate = RATE;
         let (mono, rate) = (NonZero::new(1).unwrap(), NonZero::new(RATE as u32).unwrap());
         let (mixer, mut source) = rodio::mixer::mixer(mono, rate);
-        let now = Now::new();
+        let mut now = Now::new();
+        if refused {
+            // Only its first 19 s or so came.
+            let data = wav(SECS, RATE, 0.0);
+            now.shared = Shared::new(data.len() as u64, SECS as u64 * 1000, Some(-4.0), false, false);
+            now.shared.set_info(StreamInfo::new(Codec::Opus, None, Some(130), Origin::Stream));
+            let blocks = now.shared.split_for_test(&data);
+            blocks.into_iter().enumerate().take(8).for_each(|(i, b)| now.shared.put_for_test(i, b));
+            now.shared.fail_for_test("403", true, true);
+        }
         let gain = Arc::new(AtomicU32::new(0.5f32.to_bits()));
         let (mut fade_out, mut fading) = (Arc::new(AtomicU32::new(0)), Vec::new());
         let mut player = Player::connect_new(&mixer);
@@ -649,6 +674,13 @@ mod tests {
         let saved = Shared::from_bytes(vec![0; 64], 1000, None);
         saved.set_info(StreamInfo::new(Codec::Aac, None, Some(130), Origin::Downloaded { ext: "m4a".into() }));
         assert!(!gains(&saved, &flac));
+        // Refused partway, what plays is gone over from to any other, but a source's file.
+        let refused = youtube(Codec::Opus, 130);
+        assert!(!gains(&refused, &youtube(Codec::Aac, 128)));
+        refused.fail_for_test("403", true, true);
+        assert!(gains(&refused, &youtube(Codec::Aac, 128)));
+        mp3.fail_for_test("403", true, true);
+        assert!(!gains(&mp3, &youtube(Codec::Aac, 128)));
         // Another length is another cut; and one that isn't used stops downloading.
         let now = Now::new();
         for (secs, fits) in [(SECS, true), (SECS + 3, true), (SECS - 3, true), (SECS + 4, false), (SECS - 5, false)] {

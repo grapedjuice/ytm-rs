@@ -2423,6 +2423,12 @@ fn run(
                 wake();
             }
             Ok(AudioCmd::Improve(better)) => {
+                // What goes on from a refused stream doesn't push out a source's file being
+                // made ready, which was to take over anyway.
+                if !better.shared.own && improving.as_ref().is_some_and(|i| i.generation() == better.generation && i.own()) {
+                    (better.declined)(better.shared);
+                    continue;
+                }
                 let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, speed: &speed, length, settled: false, steady: false, status: &status };
                 improving = improve::Improving::new(better, &playing);
             }

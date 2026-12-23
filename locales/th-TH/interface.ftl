@@ -45,12 +45,6 @@ ui-duration-minutes = { $minutes } นาที
 ui-duration-minutes-seconds = { $minutes } นาที { $seconds } วินาที
 ui-duration-hours = { $hours } ชั่วโมง
 ui-duration-hours-minutes = { $hours } ชั่วโมง { $minutes } นาที
-ui-duration-days = { $days ->
-   *[other] { $days } วัน
-    }
-ui-duration-days-hours = { $days ->
-   *[other] { $days } วัน
-    } { $hours } ชั่วโมง
 ui-now-playing = กำลังเล่นอยู่
 ui-open-now-playing = เปิดเล่นแล้ว
 ui-close-now-playing = ปิด กำลังเล่นอยู่

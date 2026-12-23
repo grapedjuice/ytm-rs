@@ -45,14 +45,6 @@ ui-duration-minutes = { $minutes }분
 ui-duration-minutes-seconds = { $minutes }분 { $seconds }초
 ui-duration-hours = { $hours }시간
 ui-duration-hours-minutes = { $hours }시간 { $minutes }분
-ui-duration-days = { $days ->
-    [one] 1일
-   *[other] { $days }일
-    }
-ui-duration-days-hours = { $days ->
-    [one] 1일
-   *[other] { $days }일
-    }, { $hours }시간
 ui-now-playing = 지금 재생 중
 ui-open-now-playing = 열기 지금 재생 중
 ui-close-now-playing = 닫기 지금 재생 중

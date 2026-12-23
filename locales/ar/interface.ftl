@@ -45,22 +45,6 @@ ui-duration-minutes = { $minutes } د
 ui-duration-minutes-seconds = { $minutes } د، { $seconds } ث
 ui-duration-hours = { $hours } س
 ui-duration-hours-minutes = { $hours } س، { $minutes } د
-ui-duration-days = { $days ->
-    [zero] { $days } يوم
-    [one] يوم واحد
-    [two] يومان
-    [few] { $days } أيام
-    [many] { $days } يوماً
-   *[other] { $days } يوم
-    }
-ui-duration-days-hours = { $days ->
-    [zero] { $days } يوم
-    [one] يوم واحد
-    [two] يومان
-    [few] { $days } أيام
-    [many] { $days } يوماً
-   *[other] { $days } يوم
-    }، { $hours } س
 ui-now-playing = قيد التشغيل الآن
 ui-open-now-playing = فتح شاشة التشغيل الحالية
 ui-close-now-playing = إغلاق شاشة التشغيل الحالية

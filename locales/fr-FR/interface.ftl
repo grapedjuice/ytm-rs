@@ -45,14 +45,6 @@ ui-duration-minutes = { $minutes } min
 ui-duration-minutes-seconds = { $minutes } min, { $seconds } s
 ui-duration-hours = { $hours } h
 ui-duration-hours-minutes = { $hours } h, { $minutes } min
-ui-duration-days = { $days ->
-    [one] 1 jour
-   *[other] { $days } jours
-    }
-ui-duration-days-hours = { $days ->
-    [one] 1 jour
-   *[other] { $days } jours
-    }, { $hours } h
 ui-now-playing = Lecture en cours
 ui-open-now-playing = Ouvrir la lecture en cours
 ui-close-now-playing = Fermer la lecture en cours

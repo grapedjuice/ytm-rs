@@ -45,14 +45,6 @@ ui-duration-minutes = { $minutes } मिनट
 ui-duration-minutes-seconds = { $minutes } मिनट, { $seconds } सेकंड
 ui-duration-hours = { $hours } घंटे
 ui-duration-hours-minutes = { $hours } घंटे, { $minutes } मिनट
-ui-duration-days = { $days ->
-    [one] { $days } दिन
-   *[other] { $days } दिन
-    }
-ui-duration-days-hours = { $days ->
-    [one] { $days } दिन
-   *[other] { $days } दिन
-    }, { $hours } घंटे
 ui-now-playing = अभी खेल रहा हूँ
 ui-open-now-playing = ओपन अभी चल रहा है
 ui-close-now-playing = अब खेलना बंद करें

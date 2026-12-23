@@ -45,12 +45,6 @@ ui-duration-minutes = { $minutes } mnt
 ui-duration-minutes-seconds = { $minutes } mnt, { $seconds } dtk
 ui-duration-hours = { $hours } jam
 ui-duration-hours-minutes = { $hours } jam, { $minutes } mnt
-ui-duration-days = { $days ->
-   *[other] { $days } hari
-    }
-ui-duration-days-hours = { $days ->
-   *[other] { $days } hari
-    }, { $hours } jam
 ui-now-playing = Sedang diputar
 ui-open-now-playing = Buka Sedang diputar
 ui-close-now-playing = Tutup Sedang diputar

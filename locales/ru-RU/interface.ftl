@@ -45,18 +45,6 @@ ui-duration-minutes = { $minutes } мин
 ui-duration-minutes-seconds = { $minutes } мин, { $seconds } с
 ui-duration-hours = { $hours } ч
 ui-duration-hours-minutes = { $hours } ч, { $minutes } мин
-ui-duration-days = { $days ->
-    [one] 1 день
-    [few] { $days } дня
-    [many] { $days } дней
-   *[other] { $days } дня
-    }
-ui-duration-days-hours = { $days ->
-    [one] 1 день
-    [few] { $days } дня
-    [many] { $days } дней
-   *[other] { $days } дня
-    }, { $hours } ч
 ui-now-playing = Сейчас играет
 ui-open-now-playing = Открыть экран воспроизведения
 ui-close-now-playing = Закрыть экран воспроизведения

@@ -45,14 +45,6 @@ ui-duration-minutes = { $minutes } dk
 ui-duration-minutes-seconds = { $minutes } dk, { $seconds } sn
 ui-duration-hours = { $hours } sa
 ui-duration-hours-minutes = { $hours } sa, { $minutes } dk
-ui-duration-days = { $days ->
-    [one] 1 gün
-   *[other] { $days } gün
-    }
-ui-duration-days-hours = { $days ->
-    [one] 1 gün
-   *[other] { $days } gün
-    }, { $hours } sa
 ui-now-playing = Şimdi oynatılıyor
 ui-open-now-playing = Açık şu anda oynatılıyor
 ui-close-now-playing = Şimdi oynatılıyor kapat

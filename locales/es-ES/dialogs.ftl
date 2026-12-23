@@ -2,7 +2,7 @@
 
 dialog-clear-cache-title = ¿Borrar caché?
 dialog-cache-freed-size = Esto libera { $size }.
-dialog-clear-history-title = ¿Borrar el historial de reproducción?
+dialog-clear-history-title = ¿Borrar el historial de escucha?
 dialog-clear-history-body = Se eliminan todas las reproducciones anotadas en este equipo, de todas las cuentas. Esto no se puede deshacer.
 dialog-cache-frees-space = Esto libera espacio.
 dialog-delete-playlist-title = ¿Eliminar lista?

@@ -43,6 +43,6 @@ themes-already-included = { $name } est déjà inclus
 themes-failed-unreachable = Impossible de joindre le site des thèmes. Vérifiez votre connexion et réessayez.
 themes-failed-no-site = L’installation de thèmes depuis le site n’est pas encore disponible.
 themes-failed-not-found = Ce thème est introuvable. Il a peut-être été retiré.
-themes-failed-newer = Ce thème nécessite une version plus récente de Aeri.
+themes-failed-newer = Ce thème nécessite une version plus récente d’Aeri.
 themes-failed-invalid = Ce n’est pas un fichier de thème valide.
 themes-failed-save = Impossible d’enregistrer le thème.

@@ -13,14 +13,14 @@ dialog-delete-upload = حذف الملف المرفوع
 dialog-add-source-title = إضافة هذا المصدر؟
 dialog-add-source = إضافة مصدر
 # Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
-dialog-theme-link-title = تثبيت هذا المظهر؟
-dialog-theme-link-body = سينزّل Aeri المظهر { $id } من معرض المظاهر وينتقل إليه.
+dialog-theme-link-title = تثبيت هذه السمة؟
+dialog-theme-link-body = سينزّل Aeri السمة { $id } من معرض السمات وينتقل إليها.
 # { $name }: the installed theme's name.
-dialog-theme-link-replace = سيستبدل المظهر المثبَّت { $name } الذي له المعرّف نفسه.
-dialog-theme-link-install = تثبيت المظهر
+dialog-theme-link-replace = ستحلّ محلّ السمة المثبَّتة { $name } التي لها المعرّف نفسه.
+dialog-theme-link-install = تثبيت السمة
 # A link to one of the themes Aeri comes with. { $name }: its name.
-dialog-theme-switch-title = تبديل المظهر؟
-dialog-theme-switch-body = التبديل إلى المظهر المضمَّن { $name }؟
+dialog-theme-switch-title = تبديل السمة؟
+dialog-theme-switch-body = التبديل إلى السمة المضمَّنة { $name }؟
 dialog-theme-switch = تبديل
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = سيُرسل إلى { $name } ({ $host }) عنوان الأغاني التي تشغّلها والفنان، وكذلك الأغاني التالية في الانتظار، والأغاني التي تنزّلها إذا فعّلت التنزيل من المصادر، ويمكنه رؤية عنوان IP الخاص بك، أو عنوان وكيلك إذا كنت تستخدم وكيلاً. لا يوفّر Aeri المصادر ولا يتحقق منها. أضف فقط المصادر التي تثق بها ويحق لك استخدامها.

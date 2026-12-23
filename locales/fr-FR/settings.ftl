@@ -46,7 +46,7 @@ settings-not-signed-in-desc = Connectez-vous pour retrouver votre accueil, votre
 settings-sign-in-with-google = Se connecter avec Google
 settings-sign-in-finish = Terminez la connexion dans la fenêtre qui s’est ouverte.
 settings-sign-in-with-cookies = Se connecter avec des cookies
-settings-sign-in-with-cookies-desc = Collez l’en-tête Cookie de youtube.com ou music.youtube.com dans votre navigateur.
+settings-sign-in-with-cookies-desc = Collez l’en-tête Cookie de youtube.com ou music.youtube.com depuis votre navigateur.
 settings-paste-cookies = Coller les cookies
 settings-open-in-browser = Ouvrir dans le navigateur
 settings-cookie-instructions = Connectez-vous sur youtube.com ou music.youtube.com dans une fenêtre de navigation privée et ouvrez les outils de développement (F12, ou ⌥⌘I sur un Mac). Sous Réseau, rechargez la page, cliquez sur une requête et copiez son en-tête Cookie. Fermez ensuite la fenêtre privée sans vous déconnecter, pour que le navigateur cesse d’utiliser cette connexion.
@@ -221,7 +221,7 @@ settings-source-insecure = Utilisez une adresse https://. Le http:// simple ne f
 settings-source-unreachable = Impossible de se connecter à cette adresse. Elle est peut-être hors service, ou bloquée par votre réseau ou votre fournisseur d’accès.
 settings-source-not-a-source = Cette adresse n’a pas répondu comme le fait une source.
 settings-source-no-search = Cette source ne peut pas rechercher de titres, elle ne peut donc pas être utilisée.
-settings-source-declined = Cette source n’accepte pas les requêtes de Aeri.
+settings-source-declined = Cette source n’accepte pas les requêtes d’Aeri.
 settings-source-already-added = Cette source est déjà dans votre liste.
 settings-source-save-failed = Impossible d’enregistrer vos sources : { $error }
 

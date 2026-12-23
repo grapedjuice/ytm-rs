@@ -292,7 +292,8 @@ impl App {
         let video = self.current().is_some_and(Track::has_video);
         // A video track whose song version is on show has a stand-in even if `playing_as`
         // hasn't caught up with the selection yet (it is set when the play starts).
-        let song_on_show = !self.jam.active() && video && self.shown_video().is_none();
+        // Nor is it known what plays while the song version is looked up: found, it would play.
+        let song_on_show = !self.jam.active() && video && (self.shown_video().is_none() || self.song_lookup());
         if !has_stand_in(self.playing_as().is_some(), song_on_show) {
             return;
         }
@@ -911,7 +912,12 @@ impl App {
         // A link's time is a new play starting partway in: no picking up, as from 0:00.
         let from = linked.unwrap_or(at);
         let from_start = from.is_zero();
-        let from = video_offset.map_or(from, |ms| shifted(from, ms));
+        // `listed_at`: the same place in the track as listed, which plays if its video won't.
+        let (from, listed_at) = match video_offset {
+            Some(ms) => (shifted(from, ms), from),
+            None if carried.is_some() => (from, shifted(from, -self.video_offset())),
+            None => (from, from),
+        };
         self.queue.started();
         self.clear_staged();
         self.resume_at = None;
@@ -947,7 +953,7 @@ impl App {
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.song_lookup = song_of.is_some().then_some(self.generation);
         self.start_sound(Arc::default());
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, listed_at, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
         self.note_play(report);
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {

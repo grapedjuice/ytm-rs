@@ -103,6 +103,11 @@ impl<T: Clone> Layers<T> {
 /// that take over from each other (Now Playing's layouts, as lyrics come and go) share
 /// one, so a fade carries on across the switch.
 pub fn show(ui: &mut Ui, key: &str, song: &Track, mut paint: impl FnMut(&mut Ui, &Track) -> bool) {
+    // Every song's tile is the same see-through one: two at once would only show darker.
+    if crate::covers::hidden() {
+        paint(ui, song);
+        return;
+    }
     let id = egui::Id::unique(("cover-fade", key));
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);

@@ -23,6 +23,7 @@ mod bidi;
 mod audio_cache;
 mod cache;
 mod canvas;
+mod covers;
 mod deeplink;
 mod destination;
 mod discord;

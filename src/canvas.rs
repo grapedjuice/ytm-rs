@@ -396,6 +396,8 @@ pub async fn load(http: &reqwest::Client, url: &str, side: u32) -> anyhow::Resul
     let (init, files) = media(&playlist).ok_or_else(|| anyhow::anyhow!("not fragmented MP4"))?;
     let mut out = Vec::with_capacity(files.len());
     for f in &files {
+        // Hidden partway through: the rest isn't fetched.
+        anyhow::ensure!(!crate::covers::hidden(), "covers are hidden");
         out.push(bytes(playlist_url.join(f)?).await?);
     }
     // In one of those files, the init segment is at its start: only that much of it again.

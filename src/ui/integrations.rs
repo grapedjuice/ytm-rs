@@ -137,7 +137,8 @@ impl App {
             artist: t.artist_line(),
             cover: None,
         };
-        let (art, id, generation) = (backend::art_url(&t), t.id, self.generation);
+        let art = if crate::covers::hidden() { None } else { backend::art_url(&t) };
+        let (id, generation) = (t.id, self.generation);
         n.expect(generation);
         let dir = self.backend.data_dir().join("notification-cover");
         let http = self.backend.http();
@@ -157,6 +158,8 @@ impl App {
                 .ok(),
                 None => None,
             };
+            // Covers may have been hidden while it downloaded.
+            let cover = cover.filter(|_| !crate::covers::hidden());
             n.show(generation, crate::notify::Song { cover, ..song });
         });
     }

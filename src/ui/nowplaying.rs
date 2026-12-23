@@ -373,7 +373,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // way from its song back to the video, and the switch's choice for this play keeps it
     // there after Song.
     // A song standing in for a liked video is that video's too, as a music video is.
-    let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
+    let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none();
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()

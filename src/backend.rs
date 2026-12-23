@@ -143,10 +143,11 @@ pub enum Req {
     /// YouTube about the play (not when picking up a song already counted). `song_of`:
     /// the track, when it's a music video to play as its song version if one is found.
     /// `song`: the song version already playing for the music video `video_id` (picked up
-    /// mid-song): played without a lookup, and the video if it won't.
+    /// mid-song), or the music video for the song: played without a lookup, and `video_id`
+    /// if it won't, from `listed_at` (a music video and its song may start apart).
     /// `ask`: the listed track as the user's own sources are asked for it (`sources::song`),
     /// `None` for one they aren't.
-    Play { video_id: String, generation: u64, at: std::time::Duration, report: bool, song_of: Option<Track>, song: Option<Box<Track>>, ask: Option<crate::sources::Song> },
+    Play { video_id: String, generation: u64, at: std::time::Duration, listed_at: std::time::Duration, report: bool, song_of: Option<Track>, song: Option<Box<Track>>, ask: Option<crate::sources::Song> },
     /// A video's stream, for showing it: the tallest at most `max_height`.
     /// `wanted`: gone once nothing would show the video any more, which ends the lookup.
     VideoStream { video_id: String, max_height: u32, wanted: std::sync::Weak<()> },
@@ -1087,6 +1088,8 @@ impl DownloadRun {
 struct Play {
     generation: u64,
     at: std::time::Duration,
+    /// The same place in the track as listed, for when what stands in for it won't play.
+    listed_at: std::time::Duration,
     report: bool,
 }
 
@@ -2151,7 +2154,7 @@ impl Backend {
                     let (title, path) = saved?;
                     Resp::PlaylistExported { title, path }
                 }
-                Req::Play { video_id, generation, at, report, song_of, song, ask } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), ask, Play { generation, at, report }).await {
+                Req::Play { video_id, generation, at, listed_at, report, song_of, song, ask } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), ask, Play { generation, at, listed_at, report }).await {
                     Ok(()) => return Ok(None),
                     Err(e) => {
                         log::warn!("play {video_id}: {e:#}");
@@ -2968,10 +2971,11 @@ impl Backend {
 
     /// `ask`: the listed track as the user's sources are asked for it.
     async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, ask: Option<crate::sources::Song>, play: Play) -> anyhow::Result<()> {
-        let Play { generation, at, report } = play;
+        let Play { generation, at, listed_at, report } = play;
         let t0 = std::time::Instant::now();
-        // The prefetch of this song leaves yt-dlp's run for it to this play.
-        self.prefetch_for.lock().unwrap().play(listed, generation);
+        // The prefetch of this song leaves yt-dlp's run for it to this play. (A version known
+        // before the play was fetched ahead by its own id.)
+        self.prefetch_for.lock().unwrap().play(carried.as_ref().map_or(listed, |s| s.id.as_str()), generation);
         // The sources' head start runs from the press, whatever else is looked up first.
         let head_start = tokio::time::Instant::now() + HEAD_START;
         // Skipped past: a wait for its stream ends there.
@@ -3078,11 +3082,13 @@ impl Backend {
             }
         };
         let still_asked = of_sources(&video_id, song.as_ref()).is_some();
+        // What was carried wouldn't open: the listed track plays, from its own place.
+        let at = if was_carried && song.is_none() { listed_at } else { at };
         // If the song's audio won't start after all, the music video plays instead.
         let fallback = song.is_some().then(|| (self.clone(), listed.to_owned(), report));
         // Unless it's a file of one of the user's sources that won't: then what was to
         // play still does, from YouTube.
-        let without_source = shared.own.then(|| (self.clone(), video_id.clone(), play_without_sources(listed, song.clone(), generation, at, report)));
+        let without_source = shared.own.then(|| (self.clone(), video_id.clone(), play_without_sources(listed, song.clone(), Play { generation, at, listed_at, report })));
         if let Some(song) = song {
             log::info!("play {listed} as its {} {video_id}", if song.has_video() { "music video" } else { "song" });
             // Carried over, the UI has it already.
@@ -3152,7 +3158,7 @@ impl Backend {
                 (None, Some((this, listed, report))) => {
                     log::warn!("{listed}'s song won't start ({e}); playing the music video");
                     let _ = tx.send(Resp::PlayingAs { generation, listed: listed.clone(), song: None });
-                    this.request(Req::Play { video_id: listed, generation, at, report, song_of: None, song: None, ask: None });
+                    this.request(Req::Play { video_id: listed, generation, at: listed_at, listed_at, report, song_of: None, song: None, ask: None });
                     wake();
                 }
                 // Each time a source more is passed over, so this ends: on a stream that
@@ -3160,7 +3166,7 @@ impl Backend {
                 (None, None) if shared2.refusal_told() && !shared2.failure().is_some_and(|f| f.offer_backup) => {
                     let (this, listed, report) = reopen;
                     log::warn!("{listed} was refused before it started ({e}); opening it again");
-                    this.request(Req::Play { video_id: listed, generation, at, report, song_of: None, song: None, ask: None });
+                    this.request(Req::Play { video_id: listed, generation, at, listed_at: at, report, song_of: None, song: None, ask: None });
                 }
                 (None, None) => {
                     let (msg, offer_backup_at) = match shared2.failure() {
@@ -5304,8 +5310,9 @@ async fn sources_in_turn<F: Future<Output = Option<crate::sources::Found>>>(
 /// wouldn't start: of the same song (`song`: the song version that was to play for the
 /// music video `listed`, which is carried along so it isn't the video that plays), with
 /// no source asked for it.
-fn play_without_sources(listed: &str, song: Option<Track>, generation: u64, at: std::time::Duration, report: bool) -> Req {
-    Req::Play { video_id: listed.to_owned(), generation, at, report, song_of: None, song: song.map(Box::new), ask: None }
+fn play_without_sources(listed: &str, song: Option<Track>, play: Play) -> Req {
+    let Play { generation, at, listed_at, report } = play;
+    Req::Play { video_id: listed.to_owned(), generation, at, listed_at, report, song_of: None, song: song.map(Box::new), ask: None }
 }
 
 /// `task`'s answer, unless `cancel` says meanwhile that what it's for is moot (the song
@@ -8677,8 +8684,9 @@ mod own_source_tests {
     fn a_sources_file_that_wont_start_plays_the_same_song_from_youtube() {
         let song = Track { id: "song".into(), title: "Blue Monday".into(), artists: vec![crate::model::Link { name: "New Order".into(), id: None }], duration: Some(447), ..Default::default() };
         let at = Duration::from_secs(30);
-        let Req::Play { video_id, generation, at: from, report, song_of, song: carried, ask } = play_without_sources("video", Some(song.clone()), 7, at, true) else { panic!("not a play") };
-        assert_eq!((video_id.as_str(), generation, from, report), ("video", 7, at, true));
+        let listed_at = Duration::from_secs(15);
+        let Req::Play { video_id, generation, at: from, listed_at: listed_from, report, song_of, song: carried, ask } = play_without_sources("video", Some(song.clone()), Play { generation: 7, at, listed_at, report: true }) else { panic!("not a play") };
+        assert_eq!((video_id.as_str(), generation, from, listed_from, report), ("video", 7, at, listed_at, true));
         // Carried along: it plays without a lookup, as the song it was.
         assert_eq!(carried.map(|t| t.id), Some("song".to_owned()));
         assert!(song_of.is_none() && ask.is_none());
@@ -8693,7 +8701,7 @@ mod own_source_tests {
         assert_eq!(places(false, true).collect::<Vec<_>>(), [Place::Download, Place::Kept, Place::YouTube]);
 
         // A song that was itself listed: the same again, nothing carried.
-        let Req::Play { video_id, song: carried, ask, .. } = play_without_sources("song", None, 7, at, false) else { panic!("not a play") };
+        let Req::Play { video_id, song: carried, ask, .. } = play_without_sources("song", None, Play { generation: 7, at, listed_at: at, report: false }) else { panic!("not a play") };
         assert!(video_id == "song" && carried.is_none() && ask.is_none());
     }
 

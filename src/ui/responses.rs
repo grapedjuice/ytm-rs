@@ -950,6 +950,8 @@ impl App {
                             song
                         }
                         None => {
+                            // Still loading, it starts at the same place in the listed track.
+                            self.starting_at = super::playback::shifted(self.starting_at, -self.video_offset());
                             self.playing_as = None;
                             track
                         }
@@ -971,7 +973,16 @@ impl App {
                 }
             }
             Resp::MusicVideo { song, video } => {
-                self.music_videos.insert(song, video);
+                let found = video.is_some();
+                self.music_videos.insert(song.clone(), video);
+                // A remembered Video pick may have been waiting for this song's music video:
+                // it's swapped in, or fetched ahead in the next song's place.
+                if self.current_id() == Some(song.as_str()) {
+                    self.play_remembered_video();
+                } else if found && self.queue.upcoming().is_some_and(|t| t.id == song && self.video_ahead(t).is_some()) {
+                    self.sync_staged();
+                    self.prefetch_next();
+                }
             }
             Resp::PlayError { generation, msg, offer_backup_at, without_premium } => self.on_play_error(generation, msg, offer_backup_at, without_premium),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),

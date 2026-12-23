@@ -776,6 +776,8 @@ pub struct App {
     /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
     buffering: bool,
+    /// Where the song still loading (`buffering`) is to start: the player has no position for it yet.
+    starting_at: Duration,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
     skip_streak: u32,
@@ -860,8 +862,11 @@ pub struct App {
     /// whether a song version or the video plays isn't known yet.
     song_lookup: Option<u64>,
     /// The Song/Video switch's choice for the current play, apart from the "Show music
-    /// videos" setting. A new play starts from the setting again.
+    /// videos" setting and the remembered choice for the queue.
     video_choice: Option<VideoChoice>,
+    /// The Song/Video side picked by hand for this queue: songs after it start the same
+    /// way (Video where a music video is available), until a new queue or the setting.
+    video_pref: Option<bool>,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -1547,6 +1552,7 @@ impl App {
             gen_counter: 0,
             staged: None,
             buffering: false,
+            starting_at: Duration::ZERO,
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
@@ -1593,6 +1599,7 @@ impl App {
             playing_as: None,
             song_lookup: None,
             video_choice: None,
+            video_pref: None,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
@@ -3740,6 +3747,8 @@ struct StagedNext {
     generation: u64,
     repeat_one: bool,
     want_song: bool,
+    /// Staged as its music video (`song`), for a remembered Video pick.
+    want_video: bool,
     track: Track,
     song: Option<Track>,
     /// Its own, kept up to date until it plays (`sync_staged`).

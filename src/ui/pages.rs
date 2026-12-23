@@ -63,6 +63,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
             Page::Artist(id) => artist(app, ui, id, now),
             Page::Library(tab) => library(app, ui, *tab, now),
+            Page::ListenAgain(params) => listen_again(app, ui, params, now),
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
@@ -710,7 +711,8 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    let more = s.more.as_ref().filter(|m| m.id == crate::ytm::LISTEN_AGAIN).and_then(|m| m.params.as_deref());
+                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, more, widescreen, Some(&mut hide));
                 } else {
                     cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 }
@@ -792,19 +794,22 @@ fn cards_shelf_buttons(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Acti
 }
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
-/// columns scroll sideways as one shelf, and its History opens Library › History. Its ⋮
-/// hides the section like any other Home shelf. On a page too wide for two rows to reach
-/// its edge the cards go in one row instead. With widescreen video cards on, a column
-/// holds two videos or two square cards, so both rows share one scroll position and every
-/// page stop is a whole column.
+/// columns scroll sideways as one shelf; its History opens Library › History and its More
+/// Listen again's own page. Its ⋮ hides the section like any other Home shelf. On a page
+/// too wide for two rows to reach its edge the cards go in one row instead. With widescreen
+/// video cards on, a column holds two videos or two square cards, so both rows share one
+/// scroll position and every page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
-fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
+fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], more_params: Option<&str>, widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
-    let ((l, r), history) = arrive::item(ui, g, 0, 10.0, |ui| {
-        shelf_header_action(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-history")), hide)
+    let buttons = [HeaderButton::new(crate::tr!("nav-history")), HeaderButton::new(crate::tr!("player-more"))];
+    let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| {
+        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons, hide)
     });
-    if history {
-        acts.push(Action::Go(Page::Library(LibTab::History)));
+    match clicked {
+        Some(0) => acts.push(Action::Go(Page::Library(LibTab::History))),
+        Some(1) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
+        _ => {}
     }
     let nudge = r as i32 - l as i32;
     if !speed_dial_wide(cards, widescreen) {
@@ -891,6 +896,56 @@ fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
     let edge = visible as f32 * (CARD + gap) - gap;
     let row = if widths.is_empty() { 0.0 } else { widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32 };
     row + 1e-3 >= edge
+}
+
+// ------------------------------------------------------------------ listen again
+
+/// Listen again's own page: every song, album and playlist to hear again, in a grid. The
+/// next page loads as the end comes near, until YouTube Music has no more.
+fn listen_again(app: &mut App, ui: &mut Ui, params: &Option<String>, now: f64) {
+    page_title(ui, crate::tr!("nav-listen-again"));
+    if !app.logged_in {
+        sign_in_prompt(app, ui);
+        return;
+    }
+    if app.listen_again.as_ref().is_none_or(|l| &l.params != params) {
+        placeholder(app, ui, now, 3, CARD);
+        return;
+    }
+    ui.add_space(14.0);
+    let rows = Rows::new(app, now);
+    let Some(l) = &app.listen_again else { return };
+    let cards: Vec<&Card> = l.cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
+    if cards.is_empty() && l.continuation.is_none() {
+        ui.add_space(20.0);
+        ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
+    }
+    let g = arrive::group(ui, "listen-again");
+    let acts = &mut app.actions;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+        for (i, c) in cards.iter().enumerate() {
+            let is_liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+        }
+    });
+    // While there's another page, cards still to come end the list; the next page is
+    // asked for once they're less than a screen away, one page at a time.
+    let mut load = false;
+    if l.continuation.is_some() {
+        let top = ui.cursor().top();
+        widgets::skeleton(ui, now, 1, CARD);
+        let near = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 600.0..=ui.cursor().top());
+        load = !l.loading_more && ui.is_rect_visible(near);
+    }
+    if load
+        && let Some(l) = &mut app.listen_again
+        && let Some(token) = l.continuation.clone()
+    {
+        l.loading_more = true;
+        l.used.insert(token.clone());
+        app.backend.request(crate::backend::Req::ListenAgainMore(token));
+    }
 }
 
 // ------------------------------------------------------------------ explore
@@ -2200,6 +2255,16 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 
 // ------------------------------------------------------------------ library
 
+/// A page that needs the account: why, and the button to sign in.
+fn sign_in_prompt(app: &mut App, ui: &mut Ui) {
+    ui.add_space(10.0);
+    widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+    ui.add_space(12.0);
+    if pill(ui, crate::tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked() {
+        app.start_sign_in(ui.ctx());
+    }
+}
+
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
@@ -2221,12 +2286,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
-        ui.add_space(10.0);
-        widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
-        ui.add_space(12.0);
-        if pill(ui, crate::tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked() {
-            app.start_sign_in(ui.ctx());
-        }
+        sign_in_prompt(app, ui);
         return;
     }
     // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.

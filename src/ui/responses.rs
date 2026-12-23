@@ -14,7 +14,7 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -441,6 +441,23 @@ impl App {
             Resp::History(h) => {
                 self.history = Some(h);
                 self.loading = false;
+            }
+            Resp::ListenAgain { asked, .. } if asked != self.listen_again_asked => {}
+            Resp::ListenAgain { params, page, .. } => {
+                if self.page == Page::ListenAgain(params.clone()) {
+                    self.loading = false;
+                }
+                self.listen_again = Some(ListenAgainState { params, cards: page.cards, continuation: page.continuation, used: Default::default(), loading_more: false });
+            }
+            Resp::ListenAgainMore { token, cards, continuation } => {
+                let Some(l) = self.listen_again.as_mut() else { return };
+                // An answer for a page since refreshed or left isn't this list's.
+                if l.continuation.as_deref() != Some(token.as_str()) {
+                    return;
+                }
+                l.loading_more = false;
+                l.continuation = continuation.filter(|next| !l.used.contains(next));
+                l.cards.extend(cards);
             }
             Resp::UploadDeleted(t) => {
                 self.set_uploads(t);
@@ -1368,6 +1385,7 @@ impl App {
         self.sidebar_cache = None;
         self.library = None;
         self.history = None;
+        self.listen_again = None;
         self.uploads = None;
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
@@ -1398,7 +1416,7 @@ impl App {
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.
         let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
-        if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads)) {
+        if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads) | Page::ListenAgain(_)) {
             self.refresh();
         }
         self.home = None;

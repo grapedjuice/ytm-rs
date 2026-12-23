@@ -1596,7 +1596,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let is_album = c.is_album;
     let look = &crate::preset::active();
     // Under the art, fading out down the header: one more picture, already loaded for the cover.
-    if let Some(a) = look.app.immersive_header {
+    if let Some(a) = look.app.immersive_header
+        && !crate::covers::hidden()
+    {
         let top = ui.cursor().min;
         let band = Rect::from_min_max(pos2(ui.max_rect().left(), top.y), pos2(ui.max_rect().right(), top.y + 340.0));
         // On a pale page the picture stays faint: dark text goes over it.
@@ -1616,7 +1618,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(18.0);
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
-    let preview = is_album && !c.thumbs.is_empty();
+    let preview = is_album && !c.thumbs.is_empty() && !crate::covers::hidden();
     ui.horizontal_top(|ui| {
         let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
@@ -4162,8 +4164,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             let before = app.hide_covers;
             toggle(ui, &mut app.hide_covers, tr!("settings-hide-covers"));
             if app.hide_covers != before {
-                // Read by `model::pick_thumb`, which every cover draw and fetch goes through.
-                crate::covers::set_hidden(app.hide_covers);
+                app.covers_switched();
             }
         });
         if crate::backdrop::supported() {

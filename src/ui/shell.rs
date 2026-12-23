@@ -3130,6 +3130,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     // The card is dark in light mode too: what's on it stays white.
     let mut white_on_card = false;
     if q.queue_card
+        && !crate::covers::hidden()
         && let Some(t) = app.current().cloned()
     {
         // The heading on a card of what's playing.

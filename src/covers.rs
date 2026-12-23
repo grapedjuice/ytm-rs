@@ -1,8 +1,11 @@
 //! Whether covers are drawn and fetched at all (Settings › Appearance › Hide cover art).
 //!
-//! A cover is drawn through `model::pick_thumb`, and nothing else asks for a thumbnail: egui
-//! only fetches a texture when something asks for it. So one flag there covers every page,
-//! and the neutral tile each cover already sits on is what stays behind.
+//! Covers are drawn through `model::pick_thumb`, and egui only fetches a texture when
+//! something asks for it. So one flag there covers every page, and the neutral tile each
+//! cover already sits on is what stays behind. The few places that draw or fetch a picture
+//! another way ask [`hidden`] themselves. What's only written down or passed on (a
+//! download's own cover, the play history, Discord, the remote) goes by `model::pick`,
+//! which keeps its cover: hiding them here mustn't lose them there.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

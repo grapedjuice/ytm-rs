@@ -819,8 +819,11 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let corner = wide && layout == Layout::Corner;
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
-    // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
-    let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
+    // reCover: the backdrop cover sits on the left, so the lyrics take the right side. With
+    // covers hidden there's nothing there, and they take the middle.
+    let bleeds = look.background.fullbleed(app.fullscreen);
+    let bare = bleeds && crate::covers::hidden();
+    let beside_cover = wide && layout == Layout::LyricsOnly && bleeds && !bare;
     let centered = portrait || (lyrics_only && !beside_cover);
     let stacked_portrait = portrait && !lyrics_only;
     // Artwork alone: centered.
@@ -868,7 +871,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             // Hidden behind the lyrics: have it loaded for when they're turned off.
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
         }
-        let full_panel = look.now_playing.fullscreen_panel_frac.filter(|_| app.fullscreen && !portrait);
+        let full_panel = look.now_playing.fullscreen_panel_frac.filter(|_| app.fullscreen && !portrait && !bare);
         if let Some(f) = full_panel {
             let side = content.width() * (1.0 - f);
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
@@ -2067,6 +2070,10 @@ fn quality_rows(app: &mut App, ui: &mut Ui) {
 /// whole 16:9 of it, sharp once YouTube's biggest one has loaded.
 pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Track, radius: f32) {
     ui.painter().rect_filled(picture, radius, Color32::BLACK);
+    if crate::covers::hidden() {
+        widgets::icon_at(ui, picture.center(), icon::MUSIC, picture.height() * 0.3, theme::with_alpha(Color32::WHITE, 0.4));
+        return;
+    }
     if let Some(t) = track.thumbs.iter().max_by_key(|t| t.width) {
         let ratio = t.width as f32 / t.height.max(1) as f32;
         // 16:9 inside a 4:3 frame, as the smaller ones are: the middle three quarters.
@@ -2203,7 +2210,7 @@ impl CoverClip {
 /// The animated cover's latest frame, and how far it has faded in. Keeps the clip in step
 /// with the song.
 fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, px: u32, now: f64) -> Option<(egui::TextureHandle, f32)> {
-    if !app.animated_covers {
+    if !app.animated_covers || crate::covers::hidden() {
         app.drop_cover_clip(now);
         return None;
     }

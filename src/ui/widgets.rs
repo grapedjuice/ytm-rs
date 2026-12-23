@@ -861,11 +861,9 @@ fn steady_url_for(ctx: &egui::Context, base: &str, px: u32, wide: bool) -> Strin
     }
 }
 
-/// The tile a cover leaves behind when there is none to draw: the glass panel and the note.
-/// The same one every cover already sits on, so hiding covers changes no layout.
-fn cover_placeholder(ui: &Ui, rect: Rect, radius: f32) {
-    ui.painter().rect_filled(rect, radius, theme::glass_panel(0.07));
-    icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+/// The note on a cover's empty panel when there is no cover to draw.
+pub fn cover_note(ui: &Ui, rect: Rect) {
+    icon_at(ui, rect.center(), icon::MUSIC, rect.width().min(rect.height()) * 0.3, theme::text_faint());
 }
 
 /// Paint a cover image (square-cropped, CDN-resized) with a placeholder underneath.
@@ -881,7 +879,7 @@ pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, rad
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((side * ppp) as u32);
     let Some(thumb) = pick_thumb(thumbs, px.min(544)) else {
-        cover_placeholder(ui, rect, radius);
+        paint_cover_px(ui, rect, thumbs, radius, 1.0, px);
         return;
     };
     let url = steady_url(ui.ctx(), &thumb.url, px);
@@ -1111,8 +1109,9 @@ fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32,
         return true;
     }
     let px = fetch_px(px);
+    ui.painter().rect_filled(rect, radius, theme::glass_panel(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        cover_placeholder(ui, rect, radius);
+        cover_note(ui, rect);
         return false;
     };
     let zoom_uv = |mut uv: Rect| {
@@ -1155,8 +1154,9 @@ pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRad
         return true;
     }
     let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else {
-        // The panel is already down; the note is what a cover leaves behind.
-        icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+        if crate::covers::hidden() {
+            cover_note(ui, rect);
+        }
         return false;
     };
     let url = steady_url(ui.ctx(), &t.url, px);
@@ -1215,7 +1215,12 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint:
     let (texture, uv) = if let Some(file) = file_cover(ui, song, px) {
         file
     } else {
-        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else { return false };
+        let Some(t) = pick_thumb(&song.thumbs, px.min(544)) else {
+            if crate::covers::hidden() {
+                cover_note(ui, Rect::from_center_size(center, Vec2::splat(r * 2.0)));
+            }
+            return false;
+        };
         let url = steady_url(ui.ctx(), &t.url, px);
         // While it loads, the loader wakes the UI once it's ready.
         let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return false };
@@ -2840,7 +2845,11 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 20.0, theme::glass(0.1));
-            paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            if crate::covers::hidden() {
+                cover_note(ui, r);
+            } else {
+                paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
             ui.add_space(4.0);
         }
         // The buttons' room is kept free, so a long title wraps before it: 34 per icon

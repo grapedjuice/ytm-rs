@@ -3789,10 +3789,7 @@ impl Backend {
 
     /// A song as its download keeps it, and its cover to go in the file.
     async fn as_saved(&self, t: &Track) -> (Track, Option<Vec<u8>>) {
-        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
-            Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
-            None => None,
-        };
+        let cover = fetch_cover(&self.http(), &cover_urls(&t.thumbs)).await;
         let mut t = t.clone();
         // Not every list gives a song's plays (album pages often don't): keep them with the download.
         if t.plays.is_none() {
@@ -6361,6 +6358,36 @@ fn unreachable(e: &anyhow::Error) -> bool {
 
 pub fn art_url(t: &Track) -> Option<String> {
     model::pick(&t.thumbs, 120).map(|u| sized(u, 544))
+}
+
+/// Cover URLs to try when saving a downloaded track, largest first.
+///
+/// Video tracks only list smaller `i.ytimg.com` frames (360p/480p), so try
+/// `maxresdefault.jpg` (1280×720) first and fall back to the largest listed
+/// thumbnail if the video has none.
+fn cover_urls(thumbs: &[model::Thumb]) -> Vec<String> {
+    let Some(listed) = model::pick(thumbs, 1200).map(|u| sized(u, 1200)) else {
+        return Vec::new();
+    };
+    let mut urls = Vec::with_capacity(2);
+    if let Some(max) = model::ytimg_max(&listed)
+        && max != listed
+    {
+        urls.push(max);
+    }
+    urls.push(listed);
+    urls
+}
+
+async fn fetch_cover(http: &reqwest::Client, urls: &[String]) -> Option<Vec<u8>> {
+    for url in urls {
+        if let Ok(bytes) = async { http.get(url).send().await?.error_for_status()?.bytes().await }.await
+            && !bytes.is_empty()
+        {
+            return Some(bytes.to_vec());
+        }
+    }
+    None
 }
 
 /// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
@@ -9752,6 +9779,54 @@ mod own_source_tests {
         lookups.keep("v", 1, picked_up);
         lookups.play(Some("w"), 1);
         assert!(file.cancelled());
+    }
+
+    #[test]
+    fn cover_urls_prefers_ytimg_max_and_largest_listed() {
+        use model::Thumb;
+        assert!(cover_urls(&[]).is_empty());
+        let video = vec![
+            Thumb { url: "https://i.ytimg.com/vi/abc123/mqdefault.jpg".into(), width: 320, height: 180 },
+            Thumb { url: "https://i.ytimg.com/vi/abc123/hqdefault.jpg".into(), width: 480, height: 360 },
+            Thumb { url: "https://i.ytimg.com/vi/abc123/sddefault.jpg".into(), width: 640, height: 480 },
+        ];
+        assert_eq!(cover_urls(&video), [
+            "https://i.ytimg.com/vi/abc123/maxresdefault.jpg",
+            "https://i.ytimg.com/vi/abc123/sddefault.jpg",
+        ]);
+        let already_max = vec![Thumb { url: "https://i.ytimg.com/vi/abc123/maxresdefault.jpg".into(), width: 1280, height: 720 }];
+        assert_eq!(cover_urls(&already_max), ["https://i.ytimg.com/vi/abc123/maxresdefault.jpg"]);
+        let song = vec![
+            Thumb { url: "https://lh3.googleusercontent.com/x=w120-h120-p-l90-rj".into(), width: 120, height: 120 },
+            Thumb { url: "https://lh3.googleusercontent.com/x=w544-h544-p-l90-rj".into(), width: 544, height: 544 },
+        ];
+        assert_eq!(cover_urls(&song), ["https://lh3.googleusercontent.com/x=w1200-h1200-p-l90-rj"]);
+    }
+
+    #[tokio::test]
+    async fn fetch_cover_falls_back_when_first_url_fails() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 1024];
+                let n = sock.read(&mut buf).await.unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let resp = if req.starts_with("GET /maxresdefault.jpg") {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nJPG".to_string()
+                };
+                sock.write_all(resp.as_bytes()).await.unwrap();
+            }
+        });
+        let http = reqwest::Client::new();
+        let urls = vec![format!("http://{addr}/maxresdefault.jpg"), format!("http://{addr}/sddefault.jpg")];
+        assert_eq!(fetch_cover(&http, &urls).await.as_deref(), Some(b"JPG".as_slice()));
+        server.await.unwrap();
     }
 
 }

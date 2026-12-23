@@ -160,6 +160,11 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
+    // A folder the user chose is theirs to share.
+    #[cfg(unix)]
+    if std::env::var_os("YTM_DATA_DIR").is_none() && update::portable_dir().is_none() {
+        keep_private(&data_dir());
+    }
     settle_window_system();
     trim_heap_periodically();
     trim::watch();
@@ -517,6 +522,17 @@ impl<W: std::io::Write> std::io::Write for Private<W> {
     }
 }
 
+/// Only the user gets into `dir`, the app's own data folder: the listening history, the
+/// settings and the log are in it, and a home folder may be open to the computer's others.
+#[cfg(unix)]
+fn keep_private(dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let set = std::fs::create_dir_all(dir).and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)));
+    if let Err(e) = set {
+        log::warn!("couldn't keep {} from other users: {e}", dir.display());
+    }
+}
+
 /// Log to stderr in debug builds; release builds have no console, so log to a file
 /// next to the settings (overwritten each launch).
 fn init_logging() {
@@ -728,6 +744,21 @@ mod tests {
         assert_eq!(logged("/home/zoe", "lrclib: timed out for url (https://a.example/s?track_name=Song)\n"), "lrclib: timed out\n");
         assert_eq!(logged("/", "a/b"), "a/b");
         assert_eq!(logged("", "a/b"), "a/b");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_data_folder_is_the_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ytm-rs-test-private-{}", std::process::id()));
+        let mode = || std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        // New, and one that was open to others before.
+        super::keep_private(&dir);
+        assert_eq!(mode(), 0o700);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        super::keep_private(&dir);
+        assert_eq!(mode(), 0o700);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

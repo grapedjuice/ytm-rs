@@ -57,6 +57,7 @@ ui-empty-queue = Nothing queued yet
 ui-auto-similar = Autoplay similar songs
 ui-add-queue = Add to queue
 ui-remove-queue = Remove from queue
+ui-quick-add-hint = { $key }+click to add to { $playlist }
 ui-add-playlist = Add to playlist
 ui-suggested-songs = Suggested songs
 ui-suggested-refresh = Refresh

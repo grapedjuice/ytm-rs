@@ -871,14 +871,12 @@ impl App {
             }
             Resp::AddedToPlaylist { id, video_ids, error: None, done } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                // Done's own toast told of it already; a quick add names its playlist instead.
+                // Done's toast told of it already, and a quick add's names its playlist.
                 let quiet = done && self.done_adds.answered(&id, &video_ids);
-                let quick = self.quick_add.take().filter(|(quick, ..)| *quick == id);
-                self.on_playlist_changed(id.clone(), PlaylistChange::Added, !quiet && quick.is_none());
-                // Straight into the playlist picked last: the toast names it, and Change
-                // opens the dialog to tick another and untick that one.
-                if let Some((_, tracks, title)) = quick {
-                    self.toast_undo(crate::tr!("status-saved-to", playlist = title), super::undo::Undo::Added { tracks, playlist: id });
+                let quick = if done { None } else { self.quick_adds.answered(&id, &video_ids) };
+                self.on_playlist_changed(id, PlaylistChange::Added, !quiet && quick.is_none());
+                if let Some(add) = quick {
+                    self.quick_added(add);
                 }
             }
             Resp::AlreadyInPlaylist { id, tracks, done } => {
@@ -899,12 +897,10 @@ impl App {
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
-                // A quick add that failed leaves nothing waiting on its answer.
-                if self.quick_add.as_ref().is_some_and(|(quick, ..)| *quick == id) {
-                    self.quick_add = None;
-                }
                 if done {
                     self.done_adds.answered(&id, &video_ids);
+                } else {
+                    self.quick_adds.answered(&id, &video_ids);
                 }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
@@ -1326,6 +1322,7 @@ impl App {
         self.undo = None;
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
+        self.quick_adds = Default::default();
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());

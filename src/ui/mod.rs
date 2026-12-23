@@ -324,7 +324,10 @@ pub enum Action {
     HideInSidebar(String, bool),
     /// Pin a Listen again card to the Speed dial (true), or unpin it.
     SpeedDial(Target, bool),
+    /// Ask which playlists to add songs to.
     AddToPlaylist(Vec<Track>),
+    /// Add a song to the playlist picked last, without asking.
+    QuickAddToPlaylist(Track),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
     /// The playlist row a queued song was played from, to take out of that playlist.
@@ -757,11 +760,10 @@ pub struct App {
     pinned: Vec<String>,
     /// Playlists left out of the sidebar, still in Library › Playlists to show again.
     hidden: Vec<String>,
-    /// The playlist the last song went into: Add to playlist goes straight back into it.
+    /// The playlist songs were last added to: Ctrl+click on Add to playlist adds to it.
     last_add_playlist: Option<String>,
-    /// A quick add whose songs YouTube Music hasn't answered for yet, with the playlist's
-    /// name: its answer is "Saved to …" with Change, or the picker if they were in it.
-    quick_add: Option<(String, Vec<Track>, String)>,
+    /// Such adds YouTube Music hasn't answered yet.
+    quick_adds: collections::QuickAdds,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -1540,7 +1542,7 @@ impl App {
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             last_add_playlist: get("last_add_playlist").filter(|v| !v.is_empty()),
-            quick_add: None,
+            quick_adds: Default::default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -2900,6 +2902,8 @@ impl eframe::App for App {
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
+        // Song menus, the mini player's too, offer Ctrl+click to add to it.
+        widgets::set_quick_add(&ctx, self.quick_add_target().map(|(_, title)| title));
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         let app_style = &look.app;

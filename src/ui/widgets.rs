@@ -1749,6 +1749,27 @@ pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
     ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::unique("hidden-tracks"))).is_some_and(|h| h.contains(id))
 }
 
+/// The name of the playlist Ctrl+click on a song's Add to playlist adds to, for its menus.
+pub(super) fn set_quick_add(ctx: &egui::Context, playlist: Option<String>) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("quick-add"), playlist));
+}
+
+/// A song menu's Add to playlist, `resp`, `picked` or not: it asks which, and Ctrl+click
+/// (Cmd on macOS) adds to the playlist picked last, which its tooltip names.
+fn add_to_playlist(ui: &Ui, resp: Response, picked: bool, t: &Track, acts: &mut Vec<Action>) {
+    let quick = ui.ctx().data(|d| d.get_temp::<Option<String>>(egui::Id::unique("quick-add"))).flatten();
+    if picked {
+        acts.push(match quick.is_some() && ui.input(|i| i.modifiers.command) {
+            true => Action::QuickAddToPlaylist(t.clone()),
+            false => Action::AddToPlaylist(vec![t.clone()]),
+        });
+    }
+    if let Some(playlist) = quick {
+        let key = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        resp.on_hover_text(crate::tr!("ui-quick-add-hint", key = key, playlist = playlist));
+    }
+}
+
 /// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
 /// where it is in the queue, for a row of the queue's own.
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
@@ -1768,9 +1789,8 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
         acts.push(Action::Hide(t.id.clone(), !hidden));
     }
-    if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
-        acts.push(Action::AddToPlaylist(vec![t.clone()]));
-    }
+    let (resp, picked) = menu_row_at(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist"), false, None, false);
+    add_to_playlist(ui, resp, picked, t, acts);
     if let Some(remove) = remove
         && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
     {
@@ -1855,28 +1875,28 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
         let icon = |ui: &mut Ui, glyph: char, label: &str| {
             let (r, resp, color) = cell(ui, label);
             icon_at(ui, r.center(), glyph, 16.0, color);
-            if resp.clicked() {
+            let picked = resp.clicked();
+            if picked {
                 ui.close();
             }
-            resp.clicked()
+            (resp, picked)
         };
-        if icon(ui, icon::THUMBS_DOWN, crate::tr!("ui-dislike-song")) {
+        if icon(ui, icon::THUMBS_DOWN, crate::tr!("ui-dislike-song")).1 {
             acts.push(Action::Dislike(t.clone()));
         }
-        if icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist")) {
-            acts.push(Action::AddToPlaylist(vec![t.clone()]));
-        }
-        if icon(ui, icon::LINK, crate::tr!("ui-copy-link")) {
+        let (resp, picked) = icon(ui, icon::LIST_PLUS, crate::tr!("ui-add-playlist"));
+        add_to_playlist(ui, resp, picked, t, acts);
+        if icon(ui, icon::LINK, crate::tr!("ui-copy-link")).1 {
             acts.push(Action::Share(Target::Song(t.clone())));
         }
         match crate::downloads::file_for(t) {
             Some(path) => {
-                if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")) {
+                if icon(ui, icon::FOLDER_OPEN, crate::tr!("widget-show-in-folder")).1 {
                     crate::downloads::show_file(&path);
                 }
             }
             None => {
-                if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")) {
+                if icon(ui, icon::DOWNLOAD, crate::tr!("settings-download")).1 {
                     acts.push(Action::Download(t.clone()));
                 }
             }
@@ -4321,6 +4341,56 @@ mod hidden_song_tests {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(HashSet::from(["a".to_owned()]))));
         assert!(song_hidden(&ctx, "a"));
         assert!(!song_hidden(&ctx, "b"));
+    }
+}
+
+#[cfg(test)]
+mod quick_add_tests {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Ui, vec2};
+
+    use super::{set_quick_add, song_action_icons, song_actions};
+    use crate::model::Track;
+    use crate::ui::Action;
+
+    /// Clicks what `show` draws at each of `at`: what its Add to playlist did.
+    fn click(show: impl Fn(&mut Ui, &mut Vec<Action>), playlist: Option<&str>, modifiers: Modifiers, at: impl Iterator<Item = Pos2>) -> Vec<Action> {
+        let ctx = egui::Context::default();
+        let mut acts = Vec::new();
+        for pos in at {
+            for pressed in [None, Some(true), Some(false)] {
+                let events = match pressed {
+                    None => vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(pos)],
+                    Some(pressed) => vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers }],
+                };
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 900.0))), events, ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    set_quick_add(ui.ctx(), playlist.map(str::to_owned));
+                    show(ui, &mut acts);
+                });
+                output.textures_delta.clear();
+            }
+        }
+        acts.retain(|a| matches!(a, Action::AddToPlaylist(_) | Action::QuickAddToPlaylist(_)));
+        acts
+    }
+
+    #[test]
+    fn only_ctrl_click_with_a_playlist_to_add_to_skips_the_dialog() {
+        let t = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+        // Clicks all over the menu; only what Add to playlist did is kept.
+        let row = |playlist, modifiers| click(|ui, acts| song_actions(ui, &t, None, false, None, None, acts), playlist, modifiers, (0..45).map(|y| Pos2::new(60.0, 4.0 + 8.0 * y as f32)));
+        let icon = |playlist, modifiers| click(|ui, acts| song_action_icons(ui, &t, false, acts), playlist, modifiers, (0..30).map(|x| Pos2::new(5.0 + 10.0 * x as f32, 20.0)));
+        for (playlist, modifiers, quick) in [
+            (Some("Chill"), Modifiers::COMMAND, true),
+            (Some("Chill"), Modifiers::NONE, false),
+            (Some("Chill"), Modifiers::SHIFT, false),
+            (None, Modifiers::COMMAND, false),
+        ] {
+            for acts in [row(playlist, modifiers), icon(playlist, modifiers)] {
+                assert!(!acts.is_empty(), "never clicked");
+                assert!(acts.iter().all(|a| matches!(a, Action::QuickAddToPlaylist(s) if s.id == "t1") == quick), "{playlist:?} {modifiers:?}");
+            }
+        }
     }
 }
 

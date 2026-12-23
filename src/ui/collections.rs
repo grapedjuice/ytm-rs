@@ -83,7 +83,7 @@ impl App {
     /// Music adds none if it has some already, and the listener is asked (issue #339).
     /// `done`: the Add to playlist dialog's Done adds them.
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates, done: bool) {
-        // The next song's Add to playlist goes into this one, unless it's in it already.
+        // Where Ctrl+click on the next song's Add to playlist puts it.
         self.last_add_playlist = Some(playlist_id.clone());
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
@@ -97,16 +97,30 @@ impl App {
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done });
     }
 
-    /// The playlist a song goes straight into: the one picked last, if the sidebar or the
-    /// library still lists it — deleted, it's the dialog again. One song at a time: the
-    /// toast names the one playlist, and a queue saved into one is a choice worth making.
-    pub(super) fn quick_add_target(&self, tracks: &[Track]) -> Option<(String, String)> {
-        if tracks.len() != 1 {
-            return None;
-        }
-        let id = self.last_add_playlist.as_deref()?;
+    /// The playlist Ctrl+click on Add to playlist puts a song straight into, with its name:
+    /// the one picked last, while the library (or last launch's sidebar) still lists it.
+    pub(super) fn quick_add_target(&self) -> Option<(String, String)> {
+        let id = self.last_add_playlist.as_deref().filter(|_| self.logged_in)?;
         let cards = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref())?;
         remembered_playlist(cards, id)
+    }
+
+    /// Put `track` straight into the playlist picked last; none, and the dialog asks.
+    pub(super) fn quick_add(&mut self, track: Track) {
+        let Some((playlist, title)) = self.quick_add_target() else { return self.pick_playlist(vec![track], None) };
+        // Just taken out of it, YouTube Music not told yet: that Undo puts it back.
+        if self.removal_pending(&playlist, &track.id) {
+            self.undo();
+            return self.quick_added(QuickAdd { playlist, title, track });
+        }
+        self.quick_adds.sent(QuickAdd { playlist: playlist.clone(), title, track: track.clone() });
+        self.add_to_playlist(playlist, &[track], Duplicates::Ask, false);
+    }
+
+    /// The song is in: the toast names the playlist, and its Change opens the dialog.
+    pub(super) fn quick_added(&mut self, add: QuickAdd) {
+        let QuickAdd { playlist, title, track } = add;
+        self.toast_undo(crate::tr!("status-saved-to", playlist = title), super::undo::Undo::Added { track, playlist });
     }
 
     /// Take `track` out of local playlist `id` and mark it removed until YouTube Music
@@ -176,6 +190,7 @@ impl App {
     /// Done sent it, maybe with adds to other playlists, whose questions come one by one.
     pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>, from_done: bool) {
         let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        let quick = !from_done && self.quick_adds.answered(&playlist_id, &video_ids).is_some();
         self.lists.add_failed(&playlist_id, &video_ids);
         self.sync_card_count(&playlist_id);
         // Which ones: one song is that song; of more, the ones a playlist kept whole here
@@ -192,17 +207,14 @@ impl App {
             .map(|c| c.title.clone())
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
-        // Straight into the playlist picked last, and the song is in it already: the dialog
-        // opens ticked, to tick another and untick this one — not the duplicate question.
-        if self.quick_add.take().is_some_and(|(quick, ..)| quick == playlist_id) {
-            return self.pick_playlist_ticked(tracks, Some(playlist_id));
-        }
         // Another dialog opened meanwhile stays, and the mini player shows none: Done's
         // question waits for it to close (even the Add to playlist dialog opened again, with
         // picks not made yet), and any other answer is a toast. Otherwise the Add to playlist
         // dialog gives way to the question for several songs, which ones are there being the
         // question; for one, it's ticked, and that says it's there.
         match &self.dialog {
+            // A quick add: the dialog, ticked, to pick another or untick this one.
+            None if quick && !self.mini.busy() => self.pick_playlist(tracks, Some(playlist_id)),
             None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
             _ if from_done => {
                 self.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
@@ -670,6 +682,32 @@ pub(super) fn pinned_first(pinned: &[String], cards: &[Card], order: impl IntoIt
     order
 }
 
+/// A song sent straight into the playlist picked last, whose name was `title`.
+pub(super) struct QuickAdd {
+    pub playlist: String,
+    pub title: String,
+    pub track: Track,
+}
+
+/// Quick adds YouTube Music hasn't answered yet: several can be on their way at once, each
+/// told apart by its playlist and song.
+#[derive(Default)]
+pub(super) struct QuickAdds(Vec<QuickAdd>);
+
+impl QuickAdds {
+    pub fn sent(&mut self, add: QuickAdd) {
+        self.0.push(add);
+    }
+
+    /// YouTube Music answered an add of `video_ids` to `playlist`: the quick add it was, if
+    /// it was one.
+    pub fn answered(&mut self, playlist: &str, video_ids: &[String]) -> Option<QuickAdd> {
+        let [video_id] = video_ids else { return None };
+        let i = self.0.iter().position(|a| a.playlist == playlist && a.track.id == *video_id)?;
+        Some(self.0.remove(i))
+    }
+}
+
 /// Playlist `id` among `cards`, with its name, while it's still one of them.
 pub(super) fn remembered_playlist(cards: &[Card], id: &str) -> Option<(String, String)> {
     cards.iter().find_map(|c| match &c.target {
@@ -721,7 +759,7 @@ pub(super) fn keep_made(listed: &mut Vec<Card>, made: &mut Vec<(Card, std::time:
 mod tests {
     use super::super::lists::Lists;
     use super::super::queue::{Entry, Queue, Repeat};
-    use super::{own_row_in, pinned_first, playlist_label, remembered_playlist, same_rows, with_count};
+    use super::{QuickAdd, QuickAdds, own_row_in, pinned_first, playlist_label, remembered_playlist, same_rows, with_count};
     use crate::backend::Collection;
     use crate::model::{Card, Target, Track};
 
@@ -749,6 +787,26 @@ mod tests {
         let mut album = card("PL3", "Album");
         album.target = Target::Album("PL3".into());
         assert_eq!(remembered_playlist(&[album], "PL3"), None);
+    }
+
+    #[test]
+    fn quick_adds_on_their_way_together_are_each_answered() {
+        let add = |playlist: &str, song: &str| QuickAdd { playlist: playlist.into(), title: "Chill".into(), track: Track { id: song.into(), ..Track::default() } };
+        let mut adds = QuickAdds::default();
+        for (playlist, song) in [("PL1", "a"), ("PL1", "b"), ("PL2", "a")] {
+            adds.sent(add(playlist, song));
+        }
+        let mut answered = |playlist: &str, songs: &[&str]| {
+            let ids: Vec<String> = songs.iter().map(|s| (*s).to_owned()).collect();
+            adds.answered(playlist, &ids).map(|a| (a.playlist, a.track.id))
+        };
+        // Out of order, and with other adds to the same playlist answered in between.
+        assert_eq!(answered("PL1", &["b"]), Some(("PL1".to_owned(), "b".to_owned())));
+        assert_eq!(answered("PL1", &["c"]), None);
+        assert_eq!(answered("PL1", &["a", "b"]), None);
+        assert_eq!(answered("PL1", &["a"]), Some(("PL1".to_owned(), "a".to_owned())));
+        assert_eq!(answered("PL1", &["a"]), None, "answered once");
+        assert_eq!(answered("PL2", &["a"]), Some(("PL2".to_owned(), "a".to_owned())));
     }
 
     #[test]

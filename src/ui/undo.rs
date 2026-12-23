@@ -22,7 +22,7 @@ pub enum Undo {
     Delete { id: String, card: Option<(usize, Card)> },
     /// A song the quick add put into `playlist`: its toast offers Change, which opens the
     /// dialog to tick another and untick that one. YouTube Music has it.
-    Added { tracks: Vec<Track>, playlist: String },
+    Added { track: Track, playlist: String },
     /// A song, album or playlist removed from the library.
     RemoveFromLibrary {
         target: Box<Target>,
@@ -41,11 +41,12 @@ pub enum Undo {
 }
 
 impl Undo {
-    /// What the toast's action says: Change, where that is what it does.
-    pub(super) fn action(&self) -> &'static str {
+    /// What the toast's button says, and its tooltip: Change, which undoes nothing by
+    /// itself, has none.
+    pub(super) fn button(&self) -> (&'static str, Option<&'static str>) {
         match self {
-            Undo::Added { .. } => crate::tr!("ui-change"),
-            _ => crate::tr!("ui-undo"),
+            Undo::Added { .. } => (crate::tr!("ui-change"), None),
+            _ => (crate::tr!("ui-undo"), Some(crate::tr!("ui-undo-shortcut"))),
         }
     }
 
@@ -666,9 +667,13 @@ impl App {
                     _ => self.request_library(),
                 }
             }
-            Undo::Added { tracks, playlist } => {
+            Undo::Added { track, playlist } => {
                 self.toast = None;
-                self.pick_playlist_ticked(tracks, Some(playlist));
+                // The mini player has no room for the dialog.
+                if self.mini.busy() {
+                    self.apply(super::Action::Mini(false));
+                }
+                self.pick_playlist(vec![track], Some(playlist));
             }
             Undo::RemoveFromLibrary { target, album_id, card, rows, after_removal } => {
                 self.toast = None;

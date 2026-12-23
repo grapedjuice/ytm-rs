@@ -19,21 +19,13 @@ impl App {
     }
 
     /// The Add to playlist dialog: every playlist to tick, and for one song, which already
-    /// have it.
-    pub(super) fn pick_playlist(&mut self, tracks: Vec<Track>) {
-        self.pick_playlist_ticked(tracks, None);
-    }
-
-    /// `ticked`: a playlist the songs are in already — the one the quick add just put them
-    /// in. YouTube Music's answer can lag the add by a moment, and a Change pressed right
-    /// after it would show the song nowhere; ticked here, the dialog is right at once.
-    pub(super) fn pick_playlist_ticked(&mut self, tracks: Vec<Track>, ticked: Option<String>) {
+    /// have it. `has`: one known to, as the quick add just put it there or was told so;
+    /// it's ticked at once, and YouTube Music's answer may not list it yet.
+    pub(super) fn pick_playlist(&mut self, tracks: Vec<Track>, has: Option<String>) {
         let ticks = match &tracks[..] {
             [t] => {
                 self.backend.request(Req::PlaylistsWith(t.id.clone()));
-                let mut ticks = super::dialogs::Ticks::new(super::dialogs::Membership::Asking);
-                ticks.on.extend(ticked);
-                ticks
+                super::dialogs::Ticks::asking(has)
             }
             _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
         };
@@ -420,16 +412,11 @@ impl App {
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
                 if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
-                // One song goes straight into the playlist it went into last, unless it's
-                // in it already: YouTube Music says which playlists have it, and an answer
-                // with that one in it opens the dialog ticked instead.
-                match self.quick_add_target(&tracks) {
-                    Some((id, title)) => {
-                        self.quick_add = Some((id.clone(), tracks.clone(), title));
-                        self.add_to_playlist(id, &tracks, crate::ytm::Duplicates::Ask, false);
-                    }
-                    None => self.pick_playlist(tracks),
-                }
+                self.pick_playlist(tracks, None);
+            }
+            Action::QuickAddToPlaylist(track) => {
+                if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
+                self.quick_add(track);
             }
             Action::RemoveFromPlaylist(mut rows) => {
                 let Some(c) = self.current_collection().filter(|c| c.owned && !c.is_album) else { return };

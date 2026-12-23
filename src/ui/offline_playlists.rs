@@ -230,14 +230,17 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     if tracks.is_empty() {
         ui.label(crate::tr!("nav-empty"));
     }
+    let dur_w = widgets::list_dur_w(tracks.iter().copied());
     widgets::visible_rows(ui, tracks.len(), |ui, i| {
         let track = tracks[i];
         let available = is_available(track);
         let mut opts = rows.opts(&app.liked, track, Some(i + 1), false);
+        opts.dur_w = dur_w;
         if !available {
             opts.added = Some(crate::tr!("nav-offline-track-missing").to_owned());
         }
-        if ui.add_enabled_ui(available, |ui| widgets::track_row(ui, track, &opts, &mut app.actions)).inner.clicked() {
+        let resp = ui.add_enabled_ui(available, |ui| widgets::track_row(ui, track, &opts, &mut app.actions)).inner;
+        if widgets::row_activated(ui, &resp, false) {
             picked = Some(i);
         }
     });

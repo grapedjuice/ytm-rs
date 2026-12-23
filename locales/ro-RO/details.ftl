@@ -1,0 +1,42 @@
+### App interface.
+
+ui-podcast = Podcast
+ui-unpin-window = Dezactivează „Mereu deasupra”
+ui-scroll-right = Derulează „{ $title }” spre dreapta
+ui-scroll-left = Derulează „{ $title }” spre stânga
+nav-listen-again = Ascultă din nou
+nav-quick-picks = Alegeri rapide
+nav-mood-genres = Stări și genuri
+nav-your-mixes = Mixurile tale
+login-youtube = Conectează-te la YouTube Music
+login-lyrics = Se verifică accesul la versuri
+login-failed = Eroare la deschiderea ferestrei de conectare: { $error }
+login-spotify-failed = Eroare la deschiderea ferestrei de conectare la Spotify: { $error }
+login-menu-edit = Editează
+backend-error = Operațiunea „{ $operation }” a eșuat: { $error }
+backend-unexpected-reply = Răspuns nevalid de la YouTube
+backend-offline = Nu se poate accesa YouTube Music. Poți asculta în continuare piesele din Bibliotecă › Descărcări.
+backend-offline-in-downloads = Nu se poate accesa YouTube Music. Poți asculta în continuare piesele descărcate.
+backend-offline-proxy = Nu se poate accesa YouTube Music prin proxy (Setări › Rețea › Proxy). Poți asculta în continuare piesele descărcate.
+backend-unreachable = nu se poate accesa YouTube Music
+backend-stream-refused = YouTube a refuzat recent toate fluxurile disponibile pentru această piesă. Încearcă din nou mai târziu
+backend-proxy-region = YouTube Music nu este disponibil în regiunea serverului proxy. Încearcă alt proxy sau alt server (Setări › Rețea)
+backend-signed-out = YouTube Music a încheiat sesiunea. Conectează-te din nou
+# { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
+backend-http-status = YouTube Music a returnat codul HTTP { $status }
+backend-http-status-message = YouTube Music a returnat codul HTTP { $status }: { $message }
+backend-session-expired = Sesiunea YouTube a expirat. Conectează-te din nou pentru a accesa biblioteca.
+backend-cookie-no-sapisid = lipsește cookie-ul SAPISID, deci cookie-urile nu provin dintr-o sesiune autentificată. Conectează-te din nou
+backend-empty-download = „{ $title }” nu conține piese de descărcat
+backend-rating = Evaluarea piesei
+backend-channel-switch = Se schimbă canalul
+backend-move-playlist = Mută în playlist
+backend-remove-failed = Nu s-a putut elimina din playlist: { $error }
+backend-delete-playlist-failed = Nu s-a putut șterge playlistul: { $error }
+backend-delete-upload-failed = Nu s-a putut șterge „{ $title }”: { $error }
+backend-channel-wait-likes = Așteaptă să se salveze aprecierile în curs
+backend-channel-account-changed = Contul s-a schimbat între timp. Alege din nou canalul
+backend-channel-not-saved = Nu s-a putut salva canalul ales
+status-another-channel = alt canal
+audio-no-device = Niciun dispozitiv de ieșire audio
+audio-seek-failed = Nu s-a putut schimba poziția de redare: { $error }

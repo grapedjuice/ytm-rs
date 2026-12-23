@@ -54,3 +54,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = เพิ่มต่อไป
 dialog-skip-duplicates = ข้ามรายการซ้ำ
+dialog-move-downloads-title = ytm-rs เปลี่ยนชื่อเป็น Aeri แล้ว
+dialog-move-downloads-body = เพลงที่คุณดาวน์โหลดไว้อยู่ในโฟลเดอร์เก่า ต้องการย้ายไปโฟลเดอร์ใหม่ไหม
+dialog-move-downloads-from = โฟลเดอร์เก่า
+dialog-move-downloads-to = โฟลเดอร์ใหม่
+dialog-move-downloads = ย้ายไปที่ Aeri
+dialog-move-downloads-keep = ใช้โฟลเดอร์เก่าต่อ
+dialog-move-downloads-moving = กำลังย้ายเพลงของคุณ…

@@ -34,6 +34,9 @@ pub struct Limiter {
     lookahead: u64,
     /// The loudest sample of the frame coming in.
     peak: f32,
+    /// Off, with nothing turned down: `peaks` isn't kept up (it's built again from `delay`
+    /// when it turns on), which saves a deque's work on every frame of every song.
+    idle: bool,
     gain: f32,
     attack: f32,
     release: f32,
@@ -56,6 +59,7 @@ impl Limiter {
             frame: 0,
             lookahead,
             peak: 0.0,
+            idle: false,
             gain: 1.0,
             attack,
             release,
@@ -70,29 +74,73 @@ impl Limiter {
     /// One sample in (channel `channel` of the frame), the one from `LOOKAHEAD_MS`
     /// earlier out.
     pub fn process(&mut self, s: f32, channel: usize) -> f32 {
+        // Turned on (or boosted) while idle: the peaks still in the lookahead, as if they'd
+        // been kept all along. At a frame's start, when `delay` holds whole frames.
+        if channel == 0 && self.idle && self.active() {
+            self.rebuild_peaks();
+        }
+        // Off, it's still the same lookahead behind: dropping the delay would move the
+        // music 2 ms the moment it's turned on or off, and that's a click.
         let out = std::mem::replace(&mut self.delay[self.at], s);
         self.at = (self.at + 1) % self.delay.len();
-        self.peak = self.peak.max(s.abs());
+        if !self.idle {
+            self.peak = self.peak.max(s.abs());
+        }
         if channel + 1 >= self.channels {
             self.end_frame();
         }
         (out * self.gain).clamp(-1.0, 1.0)
     }
 
+    /// It may turn the music down for the frame coming in.
+    fn active(&self) -> bool {
+        self.frame < self.boost_until || self.on.load(Ordering::Relaxed)
+    }
+
     fn end_frame(&mut self) {
-        let peak = std::mem::take(&mut self.peak);
-        while self.peaks.back().is_some_and(|&(_, p)| p <= peak) {
-            self.peaks.pop_back();
+        if self.idle {
+            self.frame += 1;
+            return;
         }
-        self.peaks.push_back((self.frame, peak));
+        let peak = std::mem::take(&mut self.peak);
+        self.push_peak(self.frame, peak);
         while self.peaks.front().is_some_and(|&(f, _)| f + self.lookahead <= self.frame) {
             self.peaks.pop_front();
         }
         self.frame += 1;
+        let active = self.active();
         let loudest = self.peaks.front().map_or(0.0, |&(_, p)| p);
-        let want = if (self.frame < self.boost_until || self.on.load(Ordering::Relaxed)) && loudest > CEILING { CEILING / loudest } else { 1.0 };
+        let want = if active && loudest > CEILING { CEILING / loudest } else { 1.0 };
         let k = if want < self.gain { self.attack } else { self.release };
-        self.gain += (want - self.gain) * k;
+        let next = self.gain + (want - self.gain) * k;
+        // Letting go, f32 stops a hair short of 1 (about 1/7000 under, -0.001 dB, at
+        // 48 kHz), where a step no longer moves it: from there it's 1.
+        self.gain = if want == 1.0 && next == self.gain { 1.0 } else { next };
+        if !active && self.gain == 1.0 {
+            self.idle = true;
+            self.peaks.clear();
+        }
+    }
+
+    fn push_peak(&mut self, frame: u64, peak: f32) {
+        while self.peaks.back().is_some_and(|&(_, p)| p <= peak) {
+            self.peaks.pop_back();
+        }
+        self.peaks.push_back((frame, peak));
+    }
+
+    /// `peaks` again from the frames in `delay`, oldest (the next out) first.
+    fn rebuild_peaks(&mut self) {
+        self.idle = false;
+        self.peaks.clear();
+        let len = self.delay.len();
+        for k in 0..self.lookahead {
+            // Before the first frames came in, `delay` held silence.
+            let Some(frame) = (self.frame + k).checked_sub(self.lookahead) else { continue };
+            let start = self.at + k as usize * self.channels;
+            let peak = (0..self.channels).map(|c| self.delay[(start + c) % len].abs()).fold(0.0, f32::max);
+            self.push_peak(frame, peak);
+        }
     }
 }
 
@@ -158,6 +206,40 @@ mod tests {
             .collect();
         let max = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         assert!(max <= CEILING * 1.01, "peak {max}");
+    }
+
+    #[test]
+    fn turned_on_mid_song_it_covers_peaks_already_in_the_lookahead() {
+        let on = Arc::new(AtomicBool::new(false));
+        let mut l = Limiter::new(on.clone(), 48_000, 2);
+        // Off and loud: passed through (clipped), nothing tracked.
+        run(&mut l, 4_800, |i| sine(i, 2.0));
+        assert!(l.idle);
+        on.store(true, Ordering::Relaxed);
+        let out = run(&mut l, 4_800, |i| sine(i + 4_800, 2.0));
+        assert!(!l.idle);
+        // The lookahead's worth already on its way out may still go past; after it, nothing.
+        let max = out[96 * 2..].iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(max <= CEILING * 1.01, "peak {max}");
+        // Turned off again: it lets go, and goes idle once the gain is back at 1.
+        on.store(false, Ordering::Relaxed);
+        run(&mut l, 96_000, |i| sine(i, 0.5));
+        assert!(l.idle);
+    }
+
+    #[test]
+    fn idle_or_not_the_delay_stays_the_same() {
+        let on = Arc::new(AtomicBool::new(false));
+        let mut l = Limiter::new(on.clone(), 48_000, 2);
+        let mut out = run(&mut l, 2_000, |i| sine(i, 0.8));
+        on.store(true, Ordering::Relaxed);
+        out.extend(run(&mut l, 2_000, |i| sine(i + 2_000, 0.8)));
+        on.store(false, Ordering::Relaxed);
+        out.extend(run(&mut l, 2_000, |i| sine(i + 4_000, 0.8)));
+        // Below the ceiling, toggling changes nothing: no jump in time, no change in level.
+        for i in 0..6_000 - 96 {
+            assert_eq!(out[(i + 96) * 2], sine(i, 0.8));
+        }
     }
 
     #[test]

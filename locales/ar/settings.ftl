@@ -181,7 +181,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = السرعة والتأثيرات
-settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها ytm-rs.
+settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها Aeri.
 settings-speed = السرعة
 settings-keep-pitch = الحفاظ على طبقة الصوت
 settings-keep-pitch-desc = أسرع أو أبطأ دون أن يصبح الصوت أعلى أو أخفض طبقةً. عند إيقافه، تتغير الطبقة مع السرعة، مثل الأسطوانة.
@@ -366,12 +366,12 @@ settings-app-icon-warp = انحناء
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = السماح لإضافة Stream Deck على هذا الجهاز بالتحكم في التشغيل.
 settings-lastfm-connected = إرسال سجل ما تشغّله إلى ملف { $name } الشخصي.
-settings-lastfm-allow = اسمح لـ ytm-rs في صفحة Last.fm التي فُتحت في متصفحك.
+settings-lastfm-allow = اسمح لـ Aeri في صفحة Last.fm التي فُتحت في متصفحك.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = لم يتم السماح لـ Last.fm في الوقت المناسب
 settings-lastfm-desc = إرسال سجل ما تشغّله إلى ملفك الشخصي على Last.fm.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm غير متاح في هذه النسخة من ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm غير متاح في هذه النسخة من Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = قام Last.fm بتسجيل خروجك. وصّله مجدداً في الإعدادات لمتابعة التسجيل.
 settings-disconnect = قطع الاتصال
@@ -433,15 +433,12 @@ settings-autostart-tray = في شريط النظام
 settings-autostart-failed = تعذّر تغيير ما يبدأ مع جهازك: { $error }
 settings-tray-click-plays = النقر على أيقونة شريط النظام للتشغيل أو الإيقاف المؤقت
 settings-tray-click-plays-desc = النقر على الأيقونة يشغّل أو يوقف مؤقتاً بعد لحظة بدلاً من إظهار النافذة. النقر المزدوج يُظهرها، وكذلك النقر عندما لا يوجد شيء قيد التشغيل.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = تحتاج أيقونة شريط النظام إلى GTK، الذي تعذّر تشغيله ({ $error }).
-settings-tray-no-appindicator = تحتاج أيقونة شريط النظام إلى مكتبة AppIndicator غير المثبّتة: libayatana-appindicator3-1 على Debian وUbuntu، وlibayatana-appindicator-gtk3 على Fedora (على Bazzite وSilverblue والأنظمة الذرية الأخرى: rpm-ostree install libayatana-appindicator-gtk3 ثم أعد تشغيل الجهاز)، وlibayatana-appindicator على Arch.
 settings-song-notifications-desc = عند بدء أغنية جديدة أثناء تصغير النافذة, وجودها في شريط النظام أو خلف نوافذ أخرى، يتم عرض عنوانها والفنان والغلاف في إشعار.
 settings-song-notifications-unavailable = يتطلب التطبيق المثبّت: يعرض Windows الإشعارات فقط من التطبيقات الموجودة في قائمة ابدأ.
 settings-song-notifications = إشعارات الأغاني
 settings-close-to-tray-restart-desc = على Wayland، لا يمكن إخفاء النافذة في شريط النظام وإظهارها مجددًا إلا بعد إعادة التشغيل. وحتى ذلك الحين، يقوم الزر × بتصغيرها.
 settings-title-bar = شريط العنوان
-settings-title-bar-desc = الجهة التي ترسم شريط عنوان النافذة وأزرارها. يستخدم الخيار التلقائي شريط ytm-rs عندما لا ترسم بيئة سطح المكتب شريطًا (مثل GNOME على Wayland).
+settings-title-bar-desc = الجهة التي ترسم شريط عنوان النافذة وأزرارها. يستخدم الخيار التلقائي شريط Aeri عندما لا ترسم بيئة سطح المكتب شريطًا (مثل GNOME على Wayland).
 settings-title-bar-restart-desc = يتغيّر شريط العنوان بدءًا من التشغيل التالي.
 settings-collapse-sidebar = طيّ الشريط الجانبي
 settings-collapse-sidebar-desc = عرض الأيقونات فقط في الشريط الجانبي للنوافذ الضيقة. يقوم زر القائمة في أعلاه بالدور نفسه.
@@ -496,11 +493,11 @@ settings-proxy = الوكيل
 settings-proxy-use-system = استخدام إعدادات Windows
 settings-proxy-use-system-system = استخدام إعدادات النظام
 settings-proxy-off = بدون وكيل
-settings-proxy-desc = إرسال كل ما يجلبه ytm-rs عبر وكيل: الأغاني، الكلمات، تسجيل الدخول، والاستماع معًا.
+settings-proxy-desc = إرسال كل ما يجلبه Aeri عبر وكيل: الأغاني، الكلمات، تسجيل الدخول، والاستماع معًا.
 settings-proxy-windows-uses = نظام Windows مضبوط لاستخدام { $proxy }.
-settings-proxy-windows-none = نظام Windows غير مضبوط لاستخدام وكيل، لذا يتصل ytm-rs مباشرةً.
+settings-proxy-windows-none = نظام Windows غير مضبوط لاستخدام وكيل، لذا يتصل Aeri مباشرةً.
 settings-proxy-environment-sets = تعيّن متغيرات البيئة { $proxy }.
-settings-proxy-environment-none = لم يتم ضبط HTTPS_PROXY أو ALL_PROXY، لذا يتصل ytm-rs مباشرةً.
+settings-proxy-environment-none = لم يتم ضبط HTTPS_PROXY أو ALL_PROXY، لذا يتصل Aeri مباشرةً.
 settings-windows-proxy = وكيل Windows
 settings-system-proxy = وكيل النظام
 settings-proxy-address = عنوان الوكيل
@@ -578,7 +575,7 @@ settings-updates-dev-build = تعمل التحديثات فقط في التطب�
 settings-checking-for-updates = جارٍ التحقق من وجود تحديثات…
 settings-up-to-date = لديك أحدث إصدار ({ $version }).
 settings-update-downloading = جارٍ تنزيل { $version }… { $percent }%
-settings-update-ready = الإصدار { $version } جاهز. سيتم تثبيته عند إغلاق ytm-rs.
+settings-update-ready = الإصدار { $version } جاهز. سيتم تثبيته عند إغلاق Aeri.
 settings-update-available = متوفر الإصدار { $version }. { $step }
 settings-update-failed = يعذّر التحقق من وجود تحديثات: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -601,7 +598,7 @@ settings-restart-to-update = إعادة التشغيل للتحديث
 settings-download = تنزيل
 settings-check-now = التحقق الآن
 settings-another-copy = نسخة أخرى
-settings-another-copy-desc = تطبيق ytm-rs مثبّت أيضًا من { $kind }. لإزالة تلك النسخة، شغّل { $cmd }
+settings-another-copy-desc = تطبيق Aeri مثبّت أيضًا من { $kind }. لإزالة تلك النسخة، شغّل { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = حزمة .deb
 settings-another-copy-arch = حزمة Arch
@@ -616,7 +613,7 @@ settings-copy = نسخ
 settings-copy-version-tip = انقر نقراً مزدوجاً لنسخ الإصدار
 settings-version-copied = تم نسخ الإصدار
 settings-log-files = ملفات السجل
-settings-log-files-desc = ملف ytm-rs.log لهذا التشغيل وملف ytm-rs.prev.log للتشغيل السابق، لإرفاقهما بتقرير خطأ.
+settings-log-files-desc = ملف aeri.log لهذا التشغيل وملف aeri.prev.log للتشغيل السابق، لإرفاقهما بتقرير خطأ.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB وQQ وKuGou وBetter Lyrics TTML
 settings-about-themes-credit = مقتبس من متجر سمات Better Lyrics؛ وتنسب كل بطاقة الفضل إلى منشئيها
 settings-background = الخلفية

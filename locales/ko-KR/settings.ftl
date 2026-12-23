@@ -165,7 +165,7 @@ settings-0-db = 0dB
 ## Speed and effects
 
 settings-playback-speed = 속도 및 효과
-settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 또는 리버브와 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. ytm-rs를 시작할 때마다 기본값으로 돌아갑니다.
+settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 또는 리버브와 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. Aeri를 시작할 때마다 기본값으로 돌아갑니다.
 settings-speed = 속도
 settings-keep-pitch = 음정 유지
 settings-keep-pitch-desc = 더 높거나 낮아지지 않고 빠르게 또는 느리게 재생합니다. 끄면 레코드처럼 속도에 따라 음정이 바뀝니다.
@@ -348,12 +348,12 @@ settings-app-icon-warp = 워프
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 이 컴퓨터의 Stream Deck 플러그인으로 재생을 제어할 수 있습니다.
 settings-lastfm-connected = 플레이하는 내용을 { $name }의 프로필로 스크롤합니다.
-settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 ytm-rs를 허용합니다.
+settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 Aeri를 허용합니다.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = 시간 내에 Last.fm 권한이 허용되지 않았습니다
 settings-lastfm-desc = 연주하는 내용을 Last.fm 프로필로 스크롤하세요.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = 이 ytm-rs 빌드에서는 Last.fm을 사용할 수 없습니다.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = 이 Aeri 빌드에서는 Last.fm을 사용할 수 없습니다.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm에서 로그아웃되었습니다. 스크로블을 계속하려면 설정에서 다시 연결하세요.
 settings-disconnect = 연결 끊기
@@ -409,15 +409,12 @@ settings-autostart-tray = 트레이에서 열기
 settings-autostart-failed = 자동 시작 설정을 변경할 수 없습니다: { $error }
 settings-tray-click-plays = 트레이 아이콘을 클릭하여 재생 또는 일시정지
 settings-tray-click-plays-desc = 아이콘을 클릭하면 창을 띄우는 대신 잠시 후 재생하거나 일시정지합니다. 더블클릭하거나 재생할 곡이 없을 때 클릭하면 창이 나타납니다.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = 트레이 아이콘에는 GTK가 필요하지만 시작하지 못했습니다({ $error }).
-settings-tray-no-appindicator = 트레이 아이콘에는 AppIndicator 라이브러리가 필요하지만 설치되어 있지 않습니다: Debian/Ubuntu에서는 libayatana-appindicator3-1, Fedora에서는 libayatana-appindicator-gtk3(Bazzite, Silverblue 등 아토믹 시스템: rpm-ostree install libayatana-appindicator-gtk3 실행 후 재시작), Arch에서는 libayatana-appindicator.
 settings-song-notifications-desc = 창이 최소화된 상태에서 새 노래가 시작되면 트레이나 다른 창 뒤에 제목, 아티스트, 커버가 알림으로 표시됩니다.
 settings-song-notifications-unavailable = 설치된 앱 필요: Windows는 시작 메뉴의 앱 알림만 표시합니다.
 settings-song-notifications = 노래 알림
 settings-close-to-tray-restart-desc = Wayland에서는 창이 트레이에만 숨겨졌다가 다시 시작한 후에 다시 나타날 수 있습니다. 그때까지 ×는 그것을 최소화합니다.
 settings-title-bar = 제목 표시줄
-settings-title-bar-desc = 창의 제목 표시줄과 버튼을 그리는 사람. 자동은 데스크탑이 아무것도 그리지 않는 ytm-rs를 사용합니다(Wayland의 GNOME).
+settings-title-bar-desc = 창의 제목 표시줄과 버튼을 그리는 사람. 자동은 데스크탑이 아무것도 그리지 않는 Aeri를 사용합니다(Wayland의 GNOME).
 settings-title-bar-restart-desc = 다음 시작부터 제목 표시줄이 변경됩니다.
 settings-collapse-sidebar = 사이드바 접기
 settings-collapse-sidebar-desc = 좁은 창의 경우 사이드바에 아이콘만 표시합니다. 상단의 메뉴 버튼도 동일합니다.
@@ -472,11 +469,11 @@ settings-proxy = 대리
 settings-proxy-use-system = Windows 설정 사용
 settings-proxy-use-system-system = 시스템 설정 사용
 settings-proxy-off = 프록시 없음
-settings-proxy-desc = 노래, 가사, 로그인 및 듣기 등 ytm-rs가 가져오는 모든 항목을 프록시를 통해 보냅니다.
+settings-proxy-desc = 노래, 가사, 로그인 및 듣기 등 Aeri가 가져오는 모든 항목을 프록시를 통해 보냅니다.
 settings-proxy-windows-uses = Windows는 { $proxy }를 사용하도록 설정되어 있습니다.
-settings-proxy-windows-none = Windows는 프록시를 사용하도록 설정되지 않았으므로 ytm-rs가 직접 연결됩니다.
+settings-proxy-windows-none = Windows는 프록시를 사용하도록 설정되지 않았으므로 Aeri가 직접 연결됩니다.
 settings-proxy-environment-sets = 환경은 { $proxy }를 설정합니다.
-settings-proxy-environment-none = HTTPS_PROXY 또는 ALL_PROXY가 설정되지 않았으므로 ytm-rs가 직접 연결됩니다.
+settings-proxy-environment-none = HTTPS_PROXY 또는 ALL_PROXY가 설정되지 않았으므로 Aeri가 직접 연결됩니다.
 settings-windows-proxy = Windows 프록시
 settings-system-proxy = 시스템 프록시
 settings-proxy-address = 프록시 주소
@@ -551,7 +548,7 @@ settings-updates-dev-build = 업데이트는 설치된 앱이나 휴대용 앱(�
 settings-checking-for-updates = 업데이트 확인 중…
 settings-up-to-date = 최신 버전({ $version })을 사용하고 있습니다.
 settings-update-downloading = { $version } 다운로드 중… { $percent }%
-settings-update-ready = 버전 { $version }가 준비되었습니다. ytm-rs를 닫으면 설치됩니다.
+settings-update-ready = 버전 { $version }가 준비되었습니다. Aeri를 닫으면 설치됩니다.
 settings-update-available = 버전 { $version }가 나왔습니다. { $step }
 settings-update-failed = 업데이트를 확인할 수 없습니다: { $error }
 settings-update-rate-limited = GitHub이 이 네트워크의 업데이트 확인을 제한하고 있습니다. { $minutes }분 후에 다시 시도하세요.
@@ -567,7 +564,7 @@ settings-restart-to-update = 업데이트하려면 다시 시작하세요.
 settings-download = 다운로드
 settings-check-now = 지금 확인하세요
 settings-another-copy = 또 다른 사본
-settings-another-copy-desc = ytm-rs는 { $kind }에서도 설치됩니다. 해당 복사본을 제거하려면 { $cmd }를 실행하세요.
+settings-another-copy-desc = Aeri는 { $kind }에서도 설치됩니다. 해당 복사본을 제거하려면 { $cmd }를 실행하세요.
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb 패키지
 settings-another-copy-arch = Arch 패키지
@@ -582,7 +579,7 @@ settings-copy = 복사
 settings-copy-version-tip = 더블클릭하여 버전 복사
 settings-version-copied = 버전이 복사되었습니다
 settings-log-files = 로그 파일
-settings-log-files-desc = 버그 신고에 첨부할 이번 실행의 ytm-rs.log와 이전 실행의 ytm-rs.prev.log입니다.
+settings-log-files-desc = 버그 신고에 첨부할 이번 실행의 aeri.log와 이전 실행의 aeri.prev.log입니다.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou 및 Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics 테마 스토어에서 채택되었습니다. 각 카드는 제작자에게 크레딧을 제공합니다.
 settings-background = 배경

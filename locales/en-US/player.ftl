@@ -15,6 +15,12 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Fit to screen
 player-fill-video = Fill the screen
 player-comments = Comments
+# The player bar heart's tooltip: how many people like the song on YouTube, "Likes · 69.7K". { $shown } is the count written short.
+player-likes = Likes · { $shown }
+# YouTube's graph of the parts of a song people play again, shown over the progress line.
+player-most-replayed = Most replayed
+# The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
+player-most-replayed-at = Most replayed · { $time }
 player-related = Related
 player-loading-related = Loading related…
 player-no-related = Nothing related for this song
@@ -60,6 +66,10 @@ player-pitch-semitones =
        *[other] { $pitch } semitones
     }
 player-reverb-amount = Reverb { $percent }%
+# In the speed button's tooltip, under what's set, while the song playing has a sound of its own.
+player-sound-saved = Saved for this song
+# A switch: the song playing always plays with the speed, effects and equalizer it has now.
+player-remember-song = Remember for this song
 player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist
@@ -84,3 +94,33 @@ player-sleep-timer = Sleep timer
 player-sleep-off = Off
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = End of song
+player-search-lyrics = Search lyrics…
+player-reset-lyrics = Reset to automatic lyrics
+
+# Sing: turns the singer down so you can sing along
+sing = Sing
+sing-tip = Sing along: turn the singer down
+sing-unavailable = Sing isn't available for podcasts, live streams, or tracks without a known length
+sing-intro = Sing turns the singer down so you can sing along, to any song.
+sing-download = It needs a one-time download of { $size }.
+sing-local = It runs on this computer: nothing is sent anywhere.
+sing-off-idle = Nothing runs while it's off.
+sing-install = Download
+sing-downloading = Downloading { $done } of { $total }
+sing-cancel = Cancel
+sing-install-failed = The download didn't finish: { $error }
+sing-damaged = Some of Sing's files were damaged. Download them again to repair them.
+sing-turn-on = Turn on
+sing-turn-off = Turn off
+sing-reset = Reset
+sing-vocals = Vocals
+sing-preparing = Getting the vocals ready…
+sing-full = Full vocals: nothing is running.
+sing-failed = Sing stopped: { $error }
+sing-out-of-step = The vocals didn't line up with this song, so it plays as it is.
+sing-jam = Only you hear this, not the others in the jam.
+sing-model = Which vocals
+sing-model-all = All vocals
+sing-model-lead = Lead vocal only
+sing-model-all-desc = Takes out every voice, backing vocals too.
+sing-model-lead-desc = Keeps backing vocals and harmonies. A doubled or layered lead voice can stay in.

@@ -26,6 +26,12 @@ pub fn set(on: bool) -> bool {
     }
 }
 
+/// Whether the window is in this module's full screen mode right now.
+#[cfg(windows)]
+pub fn active() -> bool {
+    imp::active()
+}
+
 /// The work area (the monitor less the taskbar) of the monitor the window is on, in
 /// physical pixels. None where the app can't ask (not Windows, no window handle yet).
 pub fn work_area() -> Option<egui::Rect> {
@@ -75,15 +81,6 @@ pub fn window_shaped() -> bool {
     true
 }
 
-/// Move the window's corner to `x`, `y` (pixels) now, not after the frame the way eframe
-/// does: with its shape set in the same frame, what's drawn moves with it.
-pub fn move_window(x: i32, y: i32) {
-    #[cfg(windows)]
-    imp::move_window(x, y);
-    #[cfg(not(windows))]
-    let _ = (x, y);
-}
-
 /// How the window starts the system's move (winit's, which also lets go of the button
 /// afterwards), from `main`.
 pub fn set_drag(start: impl Fn() -> bool + Send + Sync + 'static) {
@@ -121,6 +118,7 @@ pub fn on_a_monitor(rect: egui::Rect) -> bool {
 
 #[cfg(windows)]
 mod imp {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Mutex, OnceLock};
 
     use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
@@ -148,6 +146,13 @@ mod imp {
     unsafe impl Send for Saved {}
 
     static SAVED: Mutex<Option<Saved>> = Mutex::new(None);
+    /// Read from the window subclass on the UI thread, including re-entrantly during `set`,
+    /// where locking `SAVED` would deadlock.
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    pub fn active() -> bool {
+        ACTIVE.load(Ordering::Acquire)
+    }
 
     /// The window keeps winit's class without a background brush. With one, Windows
     /// erased the whole window to it at every repaint, over the OpenGL frame the app had
@@ -207,14 +212,6 @@ mod imp {
         let mut r = RECT::default();
         // SAFETY: the app's own window; `r` is ours. Zero is an error: no region.
         unsafe { GetWindowRgnBox(HWND(h as *mut _), &mut r) }.0 != 0
-    }
-
-    pub fn move_window(x: i32, y: i32) {
-        let Some(&h) = WINDOW.get() else { return };
-        // SAFETY: the app's own window.
-        unsafe {
-            let _ = SetWindowPos(HWND(h as *mut _), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
     }
 
     static DRAG: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();
@@ -291,6 +288,7 @@ mod imp {
                 if IsZoomed(hwnd).as_bool() {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                 }
+                ACTIVE.store(true, Ordering::Release);
                 SetWindowLongW(hwnd, GWL_STYLE, style & !((WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE).0 as i32));
                 let edges = WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE;
                 SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style & !(edges.0 as i32));
@@ -300,6 +298,7 @@ mod imp {
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top + 1, flags);
                 *saved = Some(Saved { style, ex_style, placement });
             } else if let Some(s) = saved.take() {
+                ACTIVE.store(false, Ordering::Release);
                 SetWindowLongW(hwnd, GWL_STYLE, s.style);
                 SetWindowLongW(hwnd, GWL_EXSTYLE, s.ex_style);
                 let _ = SetWindowPlacement(hwnd, &s.placement);

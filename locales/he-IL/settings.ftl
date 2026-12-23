@@ -181,7 +181,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = מהירות ואפקטים
-settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של ytm-rs.
+settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של Aeri.
 settings-speed = מהירות
 settings-keep-pitch = שמירה על גובה הצליל
 settings-keep-pitch-desc = מהר או לאט יותר בלי להישמע גבוה או נמוך יותר. כשהאפשרות כבויה, גובה הצליל משתנה עם המהירות, כמו באקדח תקליטים.
@@ -366,12 +366,12 @@ settings-app-icon-warp = עיוות
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = מאפשר לתוסף Stream Deck במחשב הזה לשלוט בהשמעה.
 settings-lastfm-connected = שולח סקרובלים של מה שמתנגן לפרופיל של { $name }.
-settings-lastfm-allow = יש לאשר את ytm-rs בדף Last.fm שנפתח בדפדפן.
+settings-lastfm-allow = יש לאשר את Aeri בדף Last.fm שנפתח בדפדפן.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm לא אושר בזמן
 settings-lastfm-desc = שליחת סקרובלים של מה שמתנגן לפרופיל Last.fm שלך.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm לא זמין בגרסה הזו של ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm לא זמין בגרסה הזו של Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm ניתק אותך. יש להתחבר אליו שוב בהגדרות כדי להמשיך לשלוח סקרובלים.
 settings-disconnect = ניתוק
@@ -433,15 +433,12 @@ settings-autostart-tray = במגש המערכת
 settings-autostart-failed = לא ניתן לשנות מה מופעל עם המחשב: { $error }
 settings-tray-click-plays = לחיצה על סמל המגש להפעלה או השהיה
 settings-tray-click-plays-desc = לחיצה על הסמל מפעילה או משהה, אחרי רגע, במקום להחזיר את החלון. לחיצה כפולה מחזירה אותו, וכך גם לחיצה כשאין מה להשמיע.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = סמל המגש דורש GTK, שלא הצליח להיפתח ({ $error }).
-settings-tray-no-appindicator = סמל המגש דורש את ספריית AppIndicator, שאינה מותקנת: libayatana-appindicator3-1 ב-Debian וב-Ubuntu, libayatana-appindicator-gtk3 ב-Fedora (ב-Bazzite, ב-Silverblue ובמערכות אטומיות אחרות: rpm-ostree install libayatana-appindicator-gtk3, ואז הפעלה מחדש של המחשב), libayatana-appindicator ב-Arch.
 settings-song-notifications-desc = כשמתחיל שיר חדש בזמן שהחלון ממוזער, במגש המערכת או מאחורי חלונות אחרים, מציג את הכותרת, האומן והעטיפה בהתראה.
 settings-song-notifications-unavailable = דורש את האפליקציה המותקנת: Windows מציג התראות רק מאפליקציות בתפריט התחלה.
 settings-song-notifications = התראות שירים
 settings-close-to-tray-restart-desc = ב-Wayland החלון יכול להיעלם רק למגש המערכת ולחזור אחרי הפעלה מחדש. עד אז × ממזער אותו.
 settings-title-bar = שורת כותרת
-settings-title-bar-desc = מי מצייר את שורת הכותרת והכפתורים של החלון. אוטומטי משתמש בזו של ytm-rs כששולחן העבודה לא מצייר אחת (GNOME ב-Wayland).
+settings-title-bar-desc = מי מצייר את שורת הכותרת והכפתורים של החלון. אוטומטי משתמש בזו של Aeri כששולחן העבודה לא מצייר אחת (GNOME ב-Wayland).
 settings-title-bar-restart-desc = שורת הכותרת תשתנה מההפעלה הבאה.
 settings-collapse-sidebar = כיווץ סרגל הצד
 settings-collapse-sidebar-desc = מציג רק סמלים בסרגל הצד, לחלונות צרים. כפתור התפריט שבראשו עושה אותו דבר.
@@ -496,11 +493,11 @@ settings-proxy = פרוקסי
 settings-proxy-use-system = שימוש בהגדרות Windows
 settings-proxy-use-system-system = שימוש בהגדרות המערכת
 settings-proxy-off = ללא פרוקסי
-settings-proxy-desc = שליחת כל מה ש-ytm-rs מביא דרך פרוקסי: שירים, מילים, התחברות והאזנה משותפת.
+settings-proxy-desc = שליחת כל מה ש-Aeri מביא דרך פרוקסי: שירים, מילים, התחברות והאזנה משותפת.
 settings-proxy-windows-uses = Windows מוגדר להשתמש ב-{ $proxy }.
-settings-proxy-windows-none = Windows לא מוגדר להשתמש בפרוקסי, ולכן ytm-rs מתחבר ישירות.
+settings-proxy-windows-none = Windows לא מוגדר להשתמש בפרוקסי, ולכן Aeri מתחבר ישירות.
 settings-proxy-environment-sets = הסביבה מגדירה את { $proxy }.
-settings-proxy-environment-none = לא הוגדר HTTPS_PROXY או ALL_PROXY, ולכן ytm-rs מתחבר ישירות.
+settings-proxy-environment-none = לא הוגדר HTTPS_PROXY או ALL_PROXY, ולכן Aeri מתחבר ישירות.
 settings-windows-proxy = פרוקסי של Windows
 settings-system-proxy = פרוקסי של המערכת
 settings-proxy-address = כתובת פרוקסי
@@ -578,7 +575,7 @@ settings-updates-dev-build = עדכונים עובדים רק באפליקציה
 settings-checking-for-updates = בודק עדכונים…
 settings-up-to-date = הגרסה שלך עדכנית ({ $version }).
 settings-update-downloading = מוריד את { $version }… { $percent }%
-settings-update-ready = גרסה { $version } מוכנה. היא מותקנת כשסוגרים את ytm-rs.
+settings-update-ready = גרסה { $version } מוכנה. היא מותקנת כשסוגרים את Aeri.
 settings-update-available = גרסה { $version } זמינה. { $step }
 settings-update-failed = לא ניתן לבדוק עדכונים: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -598,7 +595,7 @@ settings-restart-to-update = הפעלה מחדש לעדכון
 settings-download = הורדה
 settings-check-now = בדיקה עכשיו
 settings-another-copy = עותק נוסף
-settings-another-copy-desc = ytm-rs מותקן גם מ{ $kind }. כדי להסיר את העותק הזה, יש להריץ { $cmd }
+settings-another-copy-desc = Aeri מותקן גם מ{ $kind }. כדי להסיר את העותק הזה, יש להריץ { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = ה-.deb
 settings-another-copy-arch = חבילת Arch
@@ -613,7 +610,7 @@ settings-copy = העתקה
 settings-copy-version-tip = לחיצה כפולה להעתקת הגרסה
 settings-version-copied = הגרסה הועתקה
 settings-log-files = קובצי יומן
-settings-log-files-desc = ytm-rs.log של ההפעלה הזו ו-ytm-rs.prev.log של ההפעלה הקודמת, לצירוף לדיווח על באג.
+settings-log-files-desc = aeri.log של ההפעלה הזו ו-aeri.prev.log של ההפעלה הקודמת, לצירוף לדיווח על באג.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ו-Better Lyrics TTML
 settings-about-themes-credit = הותאם מחנות ערכות הנושא של Better Lyrics; כל כרטיס נותן קרדיט ליוצריו
 settings-background = רקע

@@ -1,4 +1,4 @@
-/* ytm-rs site. No framework, no build step. */
+/* Aeri site. No framework, no build step. */
 (() => {
   "use strict";
 
@@ -553,7 +553,8 @@ void main(){
     showRelease(rel.tag_name, rel.published_at);
     try { localStorage.setItem("ytmrs-release-seen", JSON.stringify({ tag: rel.tag_name, at: rel.published_at || null, savedAt: Date.now() })); } catch {}
     const assets = rel.assets || [];
-    const find = (re) => assets.find((a) => re.test(a.name));
+    // Each file is there under the app's name and its old one (ytm-rs-...); older releases have only the old.
+    const find = (re) => { const hits = assets.filter((a) => re.test(a.name)); return hits.find((a) => a.name.startsWith("aeri")) || hits[0]; };
     const builds = {
       windows: { x86: find(/setup-[\d.]+\.exe$/i), arm: find(/setup-[\d.]+-arm64\.exe$/i) },
       macos: { arm: find(/setup-[\d.]+-macos-aarch64\.dmg$/i), x86: find(/setup-[\d.]+-macos-x86_64\.dmg$/i) },

@@ -30,6 +30,18 @@ fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
         // The marks Fluent puts around a variable keep it in order in right-to-left text,
         // which the interface's text already lays out by itself; drawn, they'd show as boxes.
         bundle.set_use_isolating(false);
+        if lang == "ro-RO" {
+            // intl_pluralrules 7 checks only 2..=19, missing counts like 101 and 112.
+            // Romanian uses the last two digits for integer counts other than 0 and 1.
+            bundle.add_function("RO_PLURAL", |args, _| {
+                let [FluentValue::Number(n)] = args else { return FluentValue::Error };
+                match n.value as u64 {
+                    1 => "one",
+                    n if n == 0 || (1..=19).contains(&(n % 100)) => "few",
+                    _ => "other",
+                }.into()
+            }).unwrap();
+        }
         for src in FILES[i].1 {
             // A test checks every file reads cleanly; a mistake still keeps the messages around it.
             let resource = FluentResource::try_new((*src).to_owned()).unwrap_or_else(|(resource, _)| resource);
@@ -72,6 +84,7 @@ pub const LANGUAGES: &[Language] = &[
     language("it-IT", "it"),
     language("nl-NL", "nl"),
     language("pl-PL", "pl"),
+    language("ro-RO", "ro"),
     language("uk-UA", "uk"),
     language("tr-TR", "tr"),
     language("ar", "ar"),
@@ -131,6 +144,82 @@ pub fn decimal(n: &str) -> String {
     decimal_in(primary(), n)
 }
 
+/// How `locale` shortens a large count: each unit's size and what's written after the
+/// number, smallest first (CLDR's short forms). Below the first unit a count is written
+/// in full. English's K, M and B mean other sizes elsewhere: "M" is a billion in
+/// Indonesian, "B" a thousand in Turkish (#845).
+fn count_units(locale: &str) -> &'static [(f64, &'static str)] {
+    match locale {
+        "zh-TW" => return &[(1e4, "萬"), (1e8, "億"), (1e12, "兆")],
+        "pt-PT" => return &[(1e3, " mil"), (1e6, " M"), (1e9, " mM")],
+        _ => {}
+    }
+    match locale.split('-').next().unwrap_or_default() {
+        "ar" => &[(1e3, " ألف"), (1e6, " مليون"), (1e9, " مليار")],
+        "de" => &[(1e3, " Tsd."), (1e6, " Mio."), (1e9, " Mrd.")],
+        "es" => &[(1e3, " mil"), (1e6, " M"), (1e9, " mil M")],
+        "fr" => &[(1e3, " k"), (1e6, " M"), (1e9, " Md")],
+        "hi" => &[(1e3, " हज़ार"), (1e5, " लाख"), (1e7, " क॰"), (1e9, " अ॰")],
+        "id" => &[(1e3, " rb"), (1e6, " jt"), (1e9, " M")],
+        "it" => &[(1e6, " Mln"), (1e9, " Mrd")],
+        "ja" => &[(1e4, "万"), (1e8, "億"), (1e12, "兆")],
+        "ko" => &[(1e3, "천"), (1e4, "만"), (1e8, "억"), (1e12, "조")],
+        "nl" => &[(1e3, "K"), (1e6, " mln."), (1e9, " mld.")],
+        "pl" => &[(1e3, " tys."), (1e6, " mln"), (1e9, " mld")],
+        "pt" => &[(1e3, " mil"), (1e6, " mi"), (1e9, " bi")],
+        "ro" => &[(1e3, " K"), (1e6, " mil."), (1e9, " mld.")],
+        "ru" => &[(1e3, " тыс."), (1e6, " млн"), (1e9, " млрд")],
+        "tr" => &[(1e3, " B"), (1e6, " Mn"), (1e9, " Mr")],
+        "uk" => &[(1e3, " тис."), (1e6, " млн"), (1e9, " млрд")],
+        "vi" => &[(1e3, " N"), (1e6, " Tr"), (1e9, " T")],
+        "zh" => &[(1e4, "万"), (1e8, "亿")],
+        // English, and the languages that write it the same way (Hebrew, Thai).
+        _ => &[(1e3, "K"), (1e6, "M"), (1e9, "B")],
+    }
+}
+
+/// `n` shortened as this run's language writes it: "1.3K", "1,3 Mio.", "55 jt", "37億".
+pub fn count(n: u64) -> String {
+    count_in(active().lang, n)
+}
+
+fn count_in(locale: &str, n: u64) -> String {
+    let language = locale.split('-').next().unwrap_or_default();
+    let units = count_units(locale);
+    // The largest unit it reaches; none, and it's written in full.
+    let Some(mut at) = units.iter().rposition(|u| n as f64 >= u.0) else {
+        return full_in(language, n);
+    };
+    let rounded = |at: usize| {
+        let v = n as f64 / units[at].0;
+        // "6M", not "6.0M"; three significant figures and up need no decimal.
+        if v >= 99.95 { format!("{v:.0}") } else { format!("{v:.1}") }
+    };
+    let mut s = rounded(at);
+    // The unit the number rounds into: 999,950 is "1M", not "1000K".
+    if at + 1 < units.len() && s.parse::<f64>().is_ok_and(|v| v * units[at].0 >= units[at + 1].0) {
+        at += 1;
+        s = rounded(at);
+    }
+    format!("{}{}", decimal_in(language, s.strip_suffix(".0").unwrap_or(&s)), units[at].1)
+}
+
+/// `n` written in full, its thousands grouped as `language` does: "6,950,622", "6.950.622"
+/// in German.
+fn full_in(language: &str, n: u64) -> String {
+    // "12.345" in Italian, "9,999" in Japanese.
+    let digits = n.to_string();
+    let mark = if decimal_in(language, ".") == "," { '.' } else { ',' };
+    let mut s = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            s.push(mark);
+        }
+        s.push(c);
+    }
+    s
+}
+
 /// This run's language without its region: "de" for "de-DE".
 fn primary() -> &'static str {
     active().lang.split('-').next().unwrap_or_default()
@@ -138,7 +227,7 @@ fn primary() -> &'static str {
 
 fn decimal_in(language: &str, n: &str) -> String {
     // The languages offered that write a decimal comma (CLDR); Arabic here uses Western digits and a point.
-    if matches!(language, "de" | "es" | "fr" | "id" | "it" | "nl" | "pl" | "pt" | "ru" | "tr" | "uk" | "vi") { n.replace('.', ",") } else { n.to_owned() }
+    if matches!(language, "de" | "es" | "fr" | "id" | "it" | "nl" | "pl" | "pt" | "ro" | "ru" | "tr" | "uk" | "vi") { n.replace('.', ",") } else { n.to_owned() }
 }
 
 /// Of [`LANGUAGES`]: `picked`, else the first of the system's languages offered (its
@@ -361,6 +450,7 @@ mod tests {
         assert_eq!(choose(Some("xx-XX"), &sys(&["fr_CA.UTF-8"])), "fr-FR");
         assert_eq!(choose(None, &sys(&["sv-SE", "nl-BE", "en-US"])), "nl-NL");
         assert_eq!(choose(None, &sys(&["pt-PT"])), "pt-PT");
+        assert_eq!(choose(None, &sys(&["ro_MD.UTF-8"])), "ro-RO");
         assert_eq!(choose(None, &sys(&["pt"])), "pt-BR");
         assert_eq!(choose(None, &sys(&["sv-SE"])), "en-US");
         assert_eq!(choose(None, &sys(&["id"])), "id-ID");
@@ -384,6 +474,26 @@ mod tests {
             let args = FluentArgs::from_iter([("count", arg(count))]);
             assert_eq!(lookup("pl-PL", "likes-removed", Some(&args)), expected);
         }
+
+        for (count, expected) in [
+            (0, "0 piese adăugate"), (1, "1 piesă adăugată"), (2, "2 piese adăugate"), (20, "20 de piese adăugate"),
+            (100, "100 de piese adăugate"), (101, "101 piese adăugate"), (119, "119 piese adăugate"), (120, "120 de piese adăugate"),
+        ] {
+            let args = FluentArgs::from_iter([("count", arg(count))]);
+            assert_eq!(lookup("ro-RO", "sync-added", Some(&args)), expected);
+        }
+    }
+
+    /// What's said once the downloads have moved is right for any count in every language.
+    #[test]
+    fn files_left_behind_are_counted_in_every_language() {
+        for Language { locale, .. } in LANGUAGES {
+            let of = |lang, n: usize| lookup(lang, "status-downloads-moved-but", Some(&FluentArgs::from_iter([("count", arg(n))])));
+            for n in [1, 2, 3, 11, 21, 100] {
+                assert!(*locale == "en-US" || of(locale, n) != of("en-US", n), "{locale} fell back to English for {n}");
+                assert!(n < 3 || of(locale, n).contains(&n.to_string()), "{locale}: {}", of(locale, n));
+            }
+        }
     }
 
     /// The plural follows the count, not its short form, which Fluent can't read as a number.
@@ -404,6 +514,78 @@ mod tests {
         assert_eq!(decimal_in("en", "1.5"), "1.5");
         assert_eq!(decimal_in("ja", "1.5"), "1.5");
         assert_eq!(decimal_in("de", "12"), "12");
+    }
+
+    #[test]
+    fn counts_round_into_the_next_unit() {
+        let en = |n| count_in("en-US", n);
+        assert_eq!(en(999), "999");
+        assert_eq!(en(1_000), "1K");
+        assert_eq!(en(1_260), "1.3K");
+        assert_eq!(en(99_960), "100K");
+        assert_eq!(en(123_456), "123K");
+        assert_eq!(en(999_499), "999K");
+        assert_eq!(en(999_500), "1M");
+        assert_eq!(en(999_950), "1M");
+        assert_eq!(en(6_000_000), "6M");
+        assert_eq!(en(999_960_000), "1B");
+        assert_eq!(en(3_600_000_000), "3.6B");
+        assert_eq!(en(1_234_000_000_000), "1234B");
+    }
+
+    #[test]
+    fn counts_take_the_languages_units() {
+        // The two that English's letters got wrong (#845).
+        assert_eq!(count_in("id-ID", 55_000_000), "55 jt");
+        assert_eq!(count_in("tr-TR", 3_700_000_000), "3,7 Mr");
+        assert_eq!(count_in("tr-TR", 3_700), "3,7 B");
+        // The decimal mark changes, the unit's own full stop doesn't.
+        assert_eq!(count_in("de-DE", 1_500_000), "1,5 Mio.");
+        assert_eq!(count_in("ru-RU", 1_500), "1,5 тыс.");
+        assert_eq!(count_in("ro-RO", 1_500_000), "1,5 mil.");
+        assert_eq!(count_in("fr-FR", 2_400_000), "2,4 M");
+        // Brazil's and Portugal's differ, and so do the two Chinese scripts.
+        assert_eq!(count_in("pt-BR", 2_000_000), "2 mi");
+        assert_eq!(count_in("pt-PT", 2_000_000), "2 M");
+        assert_eq!(count_in("zh-CN", 3_700_000_000), "37亿");
+        assert_eq!(count_in("zh-TW", 3_700_000_000), "37億");
+    }
+
+    #[test]
+    fn counts_group_by_ten_thousands_where_the_language_does() {
+        assert_eq!(count_in("ja-JP", 9_999), "9,999");
+        assert_eq!(count_in("ja-JP", 15_000), "1.5万");
+        assert_eq!(count_in("ja-JP", 99_960_000), "9996万");
+        assert_eq!(count_in("ja-JP", 99_996_000), "1億");
+        assert_eq!(count_in("ja-JP", 3_700_000_000), "37億");
+        assert_eq!(count_in("ko-KR", 1_500), "1.5천");
+        assert_eq!(count_in("ko-KR", 9_960), "1만");
+        assert_eq!(count_in("hi-IN", 99_960), "1 लाख");
+        assert_eq!(count_in("hi-IN", 25_000_000), "2.5 क॰");
+        // Italian has no short word for thousands: they're written in full.
+        assert_eq!(count_in("it-IT", 12_345), "12.345");
+        assert_eq!(count_in("it-IT", 1_500_000), "1,5 Mln");
+    }
+
+    #[test]
+    fn full_counts_group_thousands_with_the_languages_mark() {
+        assert_eq!(full_in("en", 0), "0");
+        assert_eq!(full_in("en", 999), "999");
+        assert_eq!(full_in("en", 1_000), "1,000");
+        assert_eq!(full_in("en", 6_950_622), "6,950,622");
+        assert_eq!(full_in("de", 6_950_622), "6.950.622");
+        assert_eq!(full_in("ja", 1_234_567_890), "1,234,567,890");
+    }
+
+    #[test]
+    fn likes_read_as_one_line_with_the_short_count() {
+        let likes = |n: u64| {
+            let args = FluentArgs::from_iter([("shown", arg(count_in("en-US", n)))]);
+            lookup("en-US", "player-likes", Some(&args))
+        };
+        assert_eq!(likes(69_749), "Likes · 69.7K");
+        assert_eq!(likes(6_950_622), "Likes · 7M");
+        assert_eq!(likes(1), "Likes · 1");
     }
 
     #[test]

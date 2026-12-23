@@ -55,3 +55,10 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = फिर भी जोड़ें
 dialog-skip-duplicates = डुप्लिकेट छोड़ें
+dialog-move-downloads-title = ytm-rs अब Aeri है
+dialog-move-downloads-body = आपका डाउनलोड किया गया संगीत पुराने फ़ोल्डर में है। इसे नए फ़ोल्डर में ले जाएँ?
+dialog-move-downloads-from = पुराना फ़ोल्डर
+dialog-move-downloads-to = नया फ़ोल्डर
+dialog-move-downloads = Aeri में ले जाएँ
+dialog-move-downloads-keep = पुराना फ़ोल्डर रखें
+dialog-move-downloads-moving = आपका संगीत ले जाया जा रहा है…

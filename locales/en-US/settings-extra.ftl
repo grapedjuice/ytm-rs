@@ -14,8 +14,8 @@ extra-shortcut-hold = Hold { $keys } as well, so typing isn't taken from other a
 extra-shortcut-occupied = Already assigned to “{ $command }”.
 extra-shortcut-press = Press the new shortcut.
 extra-shortcut-wait = Waiting for a key
-extra-shortcuts-wayland = Wayland doesn't let apps watch for keys in the background. Use your desktop's media shortcuts to control ytm-rs.
-extra-shortcuts-blocked = The system wouldn't let ytm-rs set up shortcuts.
+extra-shortcuts-wayland = Wayland doesn't let apps watch for keys in the background. Use your desktop's media shortcuts to control Aeri.
+extra-shortcuts-blocked = The system wouldn't let Aeri set up shortcuts.
 extra-unavailable-here = Not available here
 extra-shortcut-app-conflict = Another app may be using this
 extra-reset = Reset
@@ -23,3 +23,26 @@ extra-shortcut-clear = Clear
 extra-shortcuts-on = Use system-wide shortcuts
 extra-shortcuts-focused = Only while this window is in front
 extra-shortcuts-focused-desc = When another app is in front, it gets these keys instead. Show or hide the window still works.
+themes-installed = Installed
+themes-remove = Remove
+themes-import = Import theme file
+themes-top = Top themes from the community
+themes-browse = Browse all themes
+themes-downloads =
+    { $count ->
+        [one] 1 download
+       *[other] { $count } downloads
+    }
+themes-by-and-downloads = by { $name } · { $downloads }
+themes-link-install = Install this theme
+themes-applied = Theme { $name } applied
+themes-installed-toast = Installed { $name }
+themes-removed = Removed { $name }
+themes-remove-failed = Couldn't remove { $name }
+themes-already-included = { $name } is already included
+themes-failed-unreachable = Couldn't reach the theme site. Check your connection and try again.
+themes-failed-no-site = Installing themes from the site isn't available yet.
+themes-failed-not-found = That theme wasn't found. It may have been removed.
+themes-failed-newer = This theme needs a newer version of Aeri.
+themes-failed-invalid = That isn't a valid theme file.
+themes-failed-save = Couldn't save the theme.

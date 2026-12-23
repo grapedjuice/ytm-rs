@@ -165,7 +165,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Velocidade e efeitos
-settings-playback-speed-desc = Reproduza músicas mais depressa ou mais devagar, noutro tom ou com reverb, também a partir de um botão na barra do leitor. A letra mantém-se sincronizada. Volta ao normal sempre que o ytm-rs inicia.
+settings-playback-speed-desc = Reproduza músicas mais depressa ou mais devagar, noutro tom ou com reverb, também a partir de um botão na barra do leitor. A letra mantém-se sincronizada. Volta ao normal sempre que o Aeri inicia.
 settings-speed = Velocidade
 settings-keep-pitch = Manter o tom
 settings-keep-pitch-desc = Mais rápido ou mais lento sem soar mais agudo ou mais grave. Desligado, o tom muda com a velocidade, como um disco.
@@ -348,12 +348,12 @@ settings-app-icon-warp = Warp
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Deixa um plugin do Stream Deck neste computador controlar a reprodução.
 settings-lastfm-connected = A enviar o scrobble d o que toca no perfil de { $name }.
-settings-lastfm-allow = Autorize o ytm-rs na página do Last.fm que abriu no navegador.
+settings-lastfm-allow = Autorize o Aeri na página do Last.fm que abriu no navegador.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = O Last.fm não foi autorizado a tempo
 settings-lastfm-desc = Scrobble o que toca no seu perfil do Last.fm.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = O Last.fm não está disponível nesta compilação do ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = O Last.fm não está disponível nesta compilação do Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = O Last.fm terminou a sua sessão. Ligue-o novamente em Definições para continuar o scrobbling.
 settings-disconnect = Desligar
@@ -409,15 +409,12 @@ settings-autostart-tray = Na área de notificação
 settings-autostart-failed = Não foi possível alterar o que inicia com o computador: { $error }
 settings-tray-click-plays = Clicar no ícone da área de notificação para reproduzir ou pausar
 settings-tray-click-plays-desc = Um clique no ícone reproduz ou pausa, um instante depois, em vez de trazer a janela de volta. Um duplo clique traz a janela de volta, tal como um clique quando não há nada para reproduzir.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = O ícone da área de notificação precisa do GTK, que não foi possível iniciar ({ $error }).
-settings-tray-no-appindicator = O ícone da área de notificação precisa da biblioteca AppIndicator, que não está instalada: libayatana-appindicator3-1 no Debian e Ubuntu, libayatana-appindicator-gtk3 no Fedora (no Bazzite, Silverblue e outros sistemas atómicos: rpm-ostree install libayatana-appindicator-gtk3 e reinicie o computador), libayatana-appindicator no Arch.
 settings-song-notifications-desc = Quando uma nova música começa com a janela minimizada, no tabuleiro ou atrás de outras, mostra título, artista e capa numa notificação.
 settings-song-notifications-unavailable = Precisa da aplicação instalado: o Windows só mostra notificações de apps no menu Iniciar.
 settings-song-notifications = Notificações de música
 settings-close-to-tray-restart-desc = No Wayland a janela só pode esconder no tabuleiro e voltar após reiniciar. Até lá × a minimiza.
 settings-title-bar = Barra de título
-settings-title-bar-desc = Quem desenha a barra de título e os botões da janela. Automático usa a do ytm-rs onde o desktop não desenha nenhuma (GNOME no Wayland).
+settings-title-bar-desc = Quem desenha a barra de título e os botões da janela. Automático usa a do Aeri onde o desktop não desenha nenhuma (GNOME no Wayland).
 settings-title-bar-restart-desc = A barra de título muda no seguinte início.
 settings-collapse-sidebar = Recolher barra lateral
 settings-collapse-sidebar-desc = Mostra só ícones na barra lateral, para janelas estreitas. O botão de menu no topo faz o mesmo.
@@ -472,11 +469,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Usar as definições do Windows
 settings-proxy-use-system-system = Usar as definições do sistema
 settings-proxy-off = Sem proxy
-settings-proxy-desc = Envia tudo que o ytm-rs pesquisa por um proxy: músicas, letras, início de sessão e Ouvir juntos.
+settings-proxy-desc = Envia tudo que o Aeri pesquisa por um proxy: músicas, letras, início de sessão e Ouvir juntos.
 settings-proxy-windows-uses = O Windows está configurado para usar { $proxy }.
-settings-proxy-windows-none = O Windows não está configurado para usar proxy, então o ytm-rs liga diretamente.
+settings-proxy-windows-none = O Windows não está configurado para usar proxy, então o Aeri liga diretamente.
 settings-proxy-environment-sets = O ambiente define { $proxy }.
-settings-proxy-environment-none = Nenhum HTTPS_PROXY ou ALL_PROXY está definido, então o ytm-rs liga diretamente.
+settings-proxy-environment-none = Nenhum HTTPS_PROXY ou ALL_PROXY está definido, então o Aeri liga diretamente.
 settings-windows-proxy = Proxy do Windows
 settings-system-proxy = Proxy do sistema
 settings-proxy-address = Endereço do proxy
@@ -551,7 +548,7 @@ settings-updates-dev-build = Atualizações só funcionam na aplicação instala
 settings-checking-for-updates = A verificar atualizações…
 settings-up-to-date = Tu está na versão mais recente ({ $version }).
 settings-update-downloading = A transferir { $version }… { $percent }%
-settings-update-ready = A versão { $version } está pronta. Instala quando fechar o ytm-rs.
+settings-update-ready = A versão { $version } está pronta. Instala quando fechar o Aeri.
 settings-update-available = A versão { $version } saiu. { $step }
 settings-update-failed = Não foi possível verificar atualizações: { $error }
 settings-update-rate-limited = { $minutes ->
@@ -570,7 +567,7 @@ settings-restart-to-update = Reiniciar para atualizar
 settings-download = Transferir
 settings-check-now = Verificar agora
 settings-another-copy = Outra cópia
-settings-another-copy-desc = O ytm-rs também está instalado de { $kind }. Para remover essa cópia, execute { $cmd }
+settings-another-copy-desc = O Aeri também está instalado de { $kind }. Para remover essa cópia, execute { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = o .deb
 settings-another-copy-arch = o pacote do Arch
@@ -585,7 +582,7 @@ settings-copy = Copiar
 settings-copy-version-tip = Faça duplo clique para copiar a versão
 settings-version-copied = Versão copiada
 settings-log-files = Ficheiros de registo
-settings-log-files-desc = O ytm-rs.log desta execução e o ytm-rs.prev.log da execução anterior, para anexar a um relatório de erro.
+settings-log-files-desc = O aeri.log desta execução e o aeri.prev.log da execução anterior, para anexar a um relatório de erro.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou e Better Lyrics TTML
 settings-about-themes-credit = Adaptado da loja de temas Better Lyrics; cada cartão credita seus criadores
 settings-background = Fundo

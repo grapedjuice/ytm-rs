@@ -55,3 +55,9 @@ discord-view-album = एल्बम देखें
 status-kept-downloaded = डाउनलोड रखा: इस प्लेलिस्ट में जोड़े गाने भी डाउनलोड होते हैं
 status-not-kept-downloaded = अब डाउनलोड नहीं रखा जाता। जो गाने डाउनलोड हो चुके हैं, वे रहते हैं
 status-resumed-at = जहाँ छोड़ा था, वहीं से, { $time } पर
+status-downloads-moved = आपका संगीत अब Aeri फ़ोल्डर में है
+status-downloads-moved-but = { $count ->
+    [one] { $count } फ़ाइल नहीं ले जाई जा सकी और अब भी पुराने फ़ोल्डर में है
+   *[other] { $count } फ़ाइलें नहीं ले जाई जा सकीं और अब भी पुराने फ़ोल्डर में हैं
+}
+status-downloads-not-moved = आपका संगीत नहीं ले जाया जा सका। वह अब भी पुराने फ़ोल्डर में है।

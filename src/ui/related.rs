@@ -7,7 +7,7 @@ use egui::{RichText, Ui};
 
 use super::pages::{Rows, browse_label};
 use super::widgets;
-use super::{Action, App};
+use super::App;
 use crate::backend::Req;
 use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 use crate::theme;
@@ -98,9 +98,11 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                 continue;
                             }
                             widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
+                            let dur_w = widgets::list_dur_w(tracks.iter().copied());
                             for t in tracks {
-                                let o = rows.opts(&app.liked, t, None, false);
-                                if widgets::track_row(ui, t, &o, &mut app.actions).clicked() {
+                                let o = widgets::RowOpts { dur_w, ..rows.opts(&app.liked, t, None, false) };
+                                let resp = widgets::track_row(ui, t, &o, &mut app.actions);
+                                if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                                     picked = Some(Track::clone(t));
                                 }
                             }
@@ -129,7 +131,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                 ui.add_space(12.0);
             });
             if let Some(t) = picked {
-                app.actions.push(Action::Open(Target::Song(t)));
+                app.actions.push(rows.open_song(t));
             }
         }
     }

@@ -2442,7 +2442,10 @@ fn run(
                     continue;
                 }
                 let playing = improve::Playing { generation: current, shared: shared.as_ref(), song_ms: &song_ms, speed: &speed, length, settled: false, steady: false, status: &status };
-                improving = improve::Improving::new(better, &playing);
+                // One that isn't used leaves what's being made ready be.
+                if let Some(new) = improve::Improving::new(better, &playing) {
+                    improving = Some(new);
+                }
             }
             Ok(AudioCmd::Improved { job, song }) => {
                 if let Some(i) = &mut improving

@@ -764,13 +764,15 @@ mod tests {
             let (first, _) = own(SECS, 3);
             let mut i = Improving::new(better(&first), &now.playing()).unwrap();
             assert!(matches!(i.step(&now.playing(), &tx), Step::Wait(_)));
-            if failed {
+            // Done before it's pushed out, but not heard of yet; or stopped by that.
+            let before = failed.then(|| {
                 first.fail_for_test("gone", false, false);
-            }
+                improved(&rx)
+            });
             let (file, _) = own(SECS, usize::MAX);
             i = Improving::new(better(&file), &now.playing()).unwrap();
             assert!(matches!(i.step(&now.playing(), &tx2), Step::Wait(_)));
-            let (job, done) = improved(&rx);
+            let (job, done) = before.unwrap_or_else(|| improved(&rx));
             assert_eq!(matches!(done, Prepared::Failed(_)), failed);
             assert!(i.prepared(&job, done).is_ok() && i.song.is_none() && i.job.is_some());
             prepared(&mut i, &rx2).unwrap();

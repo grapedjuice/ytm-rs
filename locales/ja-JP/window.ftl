@@ -4,6 +4,7 @@ window-update-ready = アップデートの準備完了
 
 ui-off = オフ
 ui-none = なし
+ui-loud = ラウド
 ui-normal = ノーマル
 ui-quiet = 静か
 ui-crossfeed-light = 弱

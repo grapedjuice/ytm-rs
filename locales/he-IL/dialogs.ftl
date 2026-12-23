@@ -2,11 +2,28 @@
 
 dialog-clear-cache-title = לנקות את המטמון?
 dialog-cache-freed-size = פעולה זו תפנה { $size }.
+dialog-clear-history-title = לנקות את היסטוריית ההאזנה?
+dialog-clear-history-body = כל השמעה שנרשמה במחשב הזה תימחק, בכל החשבונות. אי אפשר לבטל את הפעולה.
 dialog-cache-frees-space = פעולה זו תפנה מקום.
 dialog-delete-playlist-title = למחוק את הפלייליסט?
 dialog-delete-playlist = מחיקת פלייליסט
 dialog-delete-upload-title = למחוק את ההעלאה?
 dialog-delete-upload = מחיקת העלאה
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = להוסיף את המקור הזה?
+dialog-add-source = הוספת מקור
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = להתקין את ערכת הנושא הזו?
+dialog-theme-link-body = Aeri יוריד את ערכת הנושא { $id } מגלריית ערכות הנושא ויעבור אליה.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = היא מחליפה את ערכת הנושא המותקנת { $name }, שיש לה אותו מזהה.
+dialog-theme-link-install = התקנת ערכת נושא
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = להחליף ערכת נושא?
+dialog-theme-switch-body = לעבור לערכת הנושא המובנית { $name }?
+dialog-theme-switch = החלפה
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = אל { $name } ({ $host }) יישלחו הכותרת והאומן של השירים שאתם מפעילים ושל אלה שבתור, וגם של אלה שתורידו אם תפעילו הורדה ממקורות, והוא יכול לראות את כתובת ה-IP שלכם, או של הפרוקסי אם אתם משתמשים באחד. Aeri לא מספק מקורות ולא בודק אותם. יש להוסיף רק מקורות שאתם סומכים עליהם ויש לכם זכות להשתמש בהם.
 dialog-name = שם
 dialog-my-playlist = הפלייליסט שלי
 dialog-search-playlists = חיפוש בפלייליסטים שלך
@@ -56,6 +73,36 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = הוספה בכל זאת
 dialog-skip-duplicates = דילוג על כפילויות
+dialog-lyrics-title = חיפוש מילים
+dialog-lyrics-field-title = כותרת
+dialog-lyrics-hint-title = שם השיר
+dialog-lyrics-field-artist = אומן
+dialog-lyrics-hint-artist = שם האומן
+dialog-lyrics-field-album = אלבום
+dialog-lyrics-hint-album = לא חובה
+dialog-lyrics-field-duration = משך
+dialog-lyrics-hint-duration = למשל 3:45
+dialog-lyrics-search = חיפוש
+dialog-lyrics-import = ייבוא קובץ…
+dialog-lyrics-searching = מחפש…
+dialog-lyrics-no-results = לא נמצאו מילים. אפשר לנסות לשנות את הכותרת או האומן, או לייבא קובץ.
+dialog-lyrics-import-empty = הקובץ הזה לא מכיל מילים שאפשר להשתמש בהן.
+dialog-lyrics-import-failed = לא ניתן לקרוא את הקובץ: { $error }
+dialog-lyrics-import-too-large = הקובץ גדול מדי למילים (מעל { $limit } MB).
+dialog-lyrics-import-not-utf8 = הקובץ אינו טקסט UTF-8 או UTF-16, ולכן אי אפשר לקרוא אותו כמילים.
+dialog-lyrics-search-failed = לא ניתן להגיע לשירותי המילים. יש לבדוק את החיבור ולנסות שוב.
+dialog-lyrics-file-filter = מילים
+lyrics-source-local-file = קובץ מקומי
+dialog-lyrics-lines = { $count ->
+    [one] שורה אחת
+    [two] שתי שורות
+   *[other] { $count } שורות
+    }
+dialog-export-playlist = ייצוא פלייליסט
+dialog-export-csv = שמירה כ-CSV…
+dialog-export-json = שמירה כ-JSON…
+dialog-export-extension = יש להשתמש בסיומת הקובץ .{ $extension } לפורמט הזה.
+
 dialog-move-downloads-title = ytm-rs הוא עכשיו Aeri
 dialog-move-downloads-body = המוזיקה שהורדת נמצאת בתיקייה הישנה. להעביר אותה לחדשה?
 dialog-move-downloads-from = תיקייה ישנה

@@ -63,6 +63,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
             Page::Artist(id) => artist(app, ui, id, now),
             Page::Library(tab) => library(app, ui, *tab, now),
+            Page::ListenAgain(params) => listen_again(app, ui, params, now),
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
@@ -96,6 +97,7 @@ pub(super) struct Rows {
     accent: Color32,
     now: f64,
     hide_explicit: bool,
+    hiding: std::sync::Arc<super::hidden::Hidden>,
     replays: bool,
     /// A match for a transferred song is being chosen: a song row picks its song.
     pub(super) transfer_pick: bool,
@@ -112,6 +114,7 @@ impl Rows {
             accent: app.accent_color(),
             now,
             hide_explicit: app.hide_explicit,
+            hiding: app.hiding.clone(),
             replays: app.click_replays(),
             transfer_pick: app.xfer.picking.is_some(),
             artist_column: app.artist_column,
@@ -139,9 +142,9 @@ impl Rows {
         self
     }
 
-    /// `t` is listed: it isn't an explicit song while those are hidden.
+    /// `t` is listed: it isn't an explicit song while those are hidden, nor by a hidden artist.
     pub(super) fn shows(&self, t: &Track) -> bool {
-        !(self.hide_explicit && t.explicit)
+        !(self.hide_explicit && t.explicit) && !self.hiding.by_artist(t)
     }
 
     pub(super) fn opts(&self, liked: &HashSet<String>, t: &Track, number: Option<usize>, show_album: bool) -> RowOpts {
@@ -708,7 +711,8 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
+                    let more = s.more.as_ref().filter(|m| m.id == crate::ytm::LISTEN_AGAIN).and_then(|m| m.params.as_deref());
+                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, more, widescreen, Some(&mut hide));
                 } else {
                     cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 }
@@ -790,19 +794,22 @@ fn cards_shelf_buttons(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Acti
 }
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
-/// columns scroll sideways as one shelf, and its History opens Library › History. Its ⋮
-/// hides the section like any other Home shelf. On a page too wide for two rows to reach
-/// its edge the cards go in one row instead. With widescreen video cards on, a column
-/// holds two videos or two square cards, so both rows share one scroll position and every
-/// page stop is a whole column.
+/// columns scroll sideways as one shelf; its History opens Library › History and its More
+/// Listen again's own page. Its ⋮ hides the section like any other Home shelf. On a page
+/// too wide for two rows to reach its edge the cards go in one row instead. With widescreen
+/// video cards on, a column holds two videos or two square cards, so both rows share one
+/// scroll position and every page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
-fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
+fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], more_params: Option<&str>, widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
-    let ((l, r), history) = arrive::item(ui, g, 0, 10.0, |ui| {
-        shelf_header_action(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-history")), hide)
+    let buttons = [HeaderButton::new(crate::tr!("nav-history")), HeaderButton::new(crate::tr!("player-more"))];
+    let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| {
+        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons, hide)
     });
-    if history {
-        acts.push(Action::Go(Page::Library(LibTab::History)));
+    match clicked {
+        Some(0) => acts.push(Action::Go(Page::Library(LibTab::History))),
+        Some(1) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
+        _ => {}
     }
     let nudge = r as i32 - l as i32;
     if !speed_dial_wide(cards, widescreen) {
@@ -891,6 +898,56 @@ fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
     row + 1e-3 >= edge
 }
 
+// ------------------------------------------------------------------ listen again
+
+/// Listen again's own page: every song, album and playlist to hear again, in a grid. The
+/// next page loads as the end comes near, until YouTube Music has no more.
+fn listen_again(app: &mut App, ui: &mut Ui, params: &Option<String>, now: f64) {
+    page_title(ui, crate::tr!("nav-listen-again"));
+    if !app.logged_in {
+        sign_in_prompt(app, ui);
+        return;
+    }
+    if app.listen_again.as_ref().is_none_or(|l| &l.params != params) {
+        placeholder(app, ui, now, 3, CARD);
+        return;
+    }
+    ui.add_space(14.0);
+    let rows = Rows::new(app, now);
+    let Some(l) = &app.listen_again else { return };
+    let cards: Vec<&Card> = l.cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
+    if cards.is_empty() && l.continuation.is_none() {
+        ui.add_space(20.0);
+        ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
+    }
+    let g = arrive::group(ui, "listen-again");
+    let acts = &mut app.actions;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+        for (i, c) in cards.iter().enumerate() {
+            let is_liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+        }
+    });
+    // While there's another page, cards still to come end the list; the next page is
+    // asked for once they're less than a screen away, one page at a time.
+    let mut load = false;
+    if l.continuation.is_some() {
+        let top = ui.cursor().top();
+        widgets::skeleton(ui, now, 1, CARD);
+        let near = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 600.0..=ui.cursor().top());
+        load = !l.loading_more && ui.is_rect_visible(near);
+    }
+    if load
+        && let Some(l) = &mut app.listen_again
+        && let Some(token) = l.continuation.clone()
+    {
+        l.loading_more = true;
+        l.used.insert(token.clone());
+        app.backend.request(crate::backend::Req::ListenAgainMore(token));
+    }
+}
+
 // ------------------------------------------------------------------ explore
 
 fn explore(app: &mut App, ui: &mut Ui, now: f64) {
@@ -900,7 +957,8 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
         return;
     }
     let rows = Rows::new(app, now);
-    let Some(e) = &app.explore else { return };
+    // Out of the app while it's drawn: the charts' place can show that they load.
+    let Some(e) = app.explore.take() else { return };
     let new = if app.logged_in { crate::tr!("nav-new-releases-for-you") } else { crate::tr!("nav-new-releases") };
     // Show all where YouTube Music lists more than the row's pick of them.
     if e.new_all.len() > e.new_albums.len() {
@@ -910,13 +968,50 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         card_row(ui, "ex-new", new, &e.new_albums, &mut app.actions);
     }
-    if !e.top.is_empty() {
-        song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.top, 4, true, false, None);
+    let picked = charts_country_picker(ui, &e, app.charts_country.as_deref());
+    if e.asked != app.charts_country {
+        // Another country's: not shown as the picked one's while those load, or if they can't.
+        placeholder(app, ui, now, 1, CARD);
+    } else {
+        if !e.top.is_empty() {
+            song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.top, 4, true, false, None);
+        }
+        card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
     }
-    card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
     for g in &e.moods {
         mood_grid(ui, g, &mut app.actions);
     }
+    app.explore = Some(e);
+    if picked.is_some() {
+        app.charts_country = picked;
+        app.refresh();
+    }
+}
+
+/// The country the charts below are for, `asked` for or YouTube Music's own choice, and the
+/// others to pick from. Returns a newly picked one.
+fn charts_country_picker(ui: &mut Ui, e: &super::Explore, asked: Option<&str>) -> Option<String> {
+    let theirs = e.countries.iter().find(|c| c.1)?.0.as_str();
+    let shown = asked.filter(|_| e.asked.as_deref() != asked).unwrap_or(theirs);
+    let mut picked = None;
+    ui.add_space(26.0);
+    let btn = dropdown_button(ui, &charts_country_name(shown), 210.0, tr!("nav-charts-country")).on_hover_text(tr!("nav-charts-country"));
+    widgets::menu_popup(&btn).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        dropdown_list(ui, 320.0, |ui| {
+            for (code, _) in &e.countries {
+                if option_row(ui, &charts_country_name(code), code == shown).clicked() {
+                    picked = (code != shown).then(|| code.clone());
+                    ui.close();
+                }
+            }
+        });
+    });
+    picked
+}
+
+fn charts_country_name(code: &str) -> String {
+    if code == crate::ytm::GLOBAL { tr!("nav-charts-global").to_owned() } else { crate::i18n::country_name(code) }
 }
 
 /// Explore's Show all for new releases: every new album and single YouTube Music lists,
@@ -1584,6 +1679,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let Some(o) = app.lists.get(id) else { return };
     // Sorted once all of it is here: until then it plays as it arrives.
     app.find.hold(&app.page, !o.complete);
+    // A hidden artist's own album (or a playlist of only their songs) still lists them.
+    app.find.list_own(&app.page, app.hiding.owns(if o.c.is_album { &o.c.artists } else { &[] }, o.c.tracks.iter()));
     let (c, more) = (&o.c, app.receiving(id));
     // A sort of it is under way. None starts while it loads (what's ticked may be stale) or a
     // drag is still being saved (the load after the sort would wait for it).
@@ -1723,7 +1820,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
                         acts.push(Action::Shuffle(tracks.clone()));
                     }
-                    if let Some(first) = tracks.first()
+                    // From the first song listed, not one by a hidden artist before it.
+                    if let Some(first) = tracks.iter().find(|t| !find.leaves_out(page, t))
                         && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                             acts.push(radio(first, &c.mix));
                         }
@@ -1912,7 +2010,18 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         placeholder(app, ui, now, 2, CARD);
         return;
     }
-    let rows = Rows::new(app, now);
+    let mut rows = Rows::new(app, now);
+    // A hidden artist's own page still lists their songs.
+    let ids = app.artist.as_ref().map(|a| super::hidden::artist_ids(id, &a.name, a.channel_id.as_deref(), &a.top)).unwrap_or_default();
+    let hidden = ids.iter().any(|id| app.hiding.artist(id));
+    if hidden {
+        rows.hiding = Default::default();
+        // Hidden from a song's menu, which knows only one of their ids: the others too.
+        if let Some(a) = app.artist.as_ref().filter(|_| !ids.iter().all(|id| app.hiding.artist(id))) {
+            let name = a.name.clone();
+            app.change_hidden(|h| h.set_artist(&ids, &name, true));
+        }
+    }
     let accent = app.accent_color();
     let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
@@ -1996,6 +2105,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
         {
             acts.push(Action::Subscribe(!a.subscribed));
+        }
+        if pill(ui, if hidden { crate::tr!("ui-unhide-artist") } else { crate::tr!("ui-hide-artist") }, None, false).clicked() {
+            acts.push(Action::HideArtist { ids, name: a.name.clone(), hide: !hidden });
         }
     });
     if !top.is_empty() {
@@ -2143,6 +2255,16 @@ fn more_link(ui: &mut Ui, label: &str) -> bool {
 
 // ------------------------------------------------------------------ library
 
+/// A page that needs the account: why, and the button to sign in.
+fn sign_in_prompt(app: &mut App, ui: &mut Ui) {
+    ui.add_space(10.0);
+    widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+    ui.add_space(12.0);
+    if pill(ui, crate::tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked() {
+        app.start_sign_in(ui.ctx());
+    }
+}
+
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     page_title(ui, tr!("nav-library"));
     ui.add_space(12.0);
@@ -2164,12 +2286,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
     if !app.logged_in && tab != LibTab::Downloads {
-        ui.add_space(10.0);
-        widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
-        ui.add_space(12.0);
-        if pill(ui, crate::tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked() {
-            app.start_sign_in(ui.ctx());
-        }
+        sign_in_prompt(app, ui);
         return;
     }
     // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.
@@ -3448,6 +3565,7 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
             });
         });
     });
+    settings_hidden(app, ui);
     settings_section(ui, tr!("settings-song-ratings"), None, None, |ui| {
         let ratings = &mut app.rating_settings;
         for (i, (title, description, value)) in [
@@ -4454,10 +4572,40 @@ fn settings_sharing(app: &mut App, ui: &mut Ui) {
 /// Settings › General › Home: the sections hidden from Home (each one's ⋮ › Hide this
 /// section), each with a button that brings it back.
 fn settings_home(app: &mut App, ui: &mut Ui) {
-    settings_section(ui, tr!("settings-hidden-home"), None, None, |ui| {
-        if app.hidden_home.is_empty() {
+    let labels: Vec<&str> = app.hidden_home.iter().map(|t| home_label(t)).collect();
+    if let Some(i) = hidden_list(ui, tr!("settings-hidden-home"), tr!("settings-hidden-home-none"), &labels) {
+        // Both names of Listen again go, or the one left would keep it hidden.
+        let title = app.hidden_home.remove(i);
+        app.hidden_home.retain(|t| !same_home_section(t, &title));
+    }
+}
+
+/// Settings › Content & ratings: the artists and songs hidden from their menus.
+fn settings_hidden(app: &mut App, ui: &mut Ui) {
+    let hiding = app.hiding.clone();
+    let mut artists = hiding.artist_list();
+    artists.sort_by_key(|(_, name)| *name);
+    let names: Vec<&str> = artists.iter().map(|(_, name)| *name).collect();
+    if let Some(i) = hidden_list(ui, tr!("settings-hidden-artists"), tr!("settings-hidden-artists-none"), &names) {
+        app.change_hidden(|h| h.set_artist(std::slice::from_ref(artists[i].0), "", false));
+    }
+    // One hidden before titles were kept goes by its id.
+    let mut songs: Vec<(&str, &String)> = hiding.songs.iter().map(|id| (hiding.titles.get(id).unwrap_or(id).as_str(), id)).collect();
+    songs.sort_unstable();
+    let titles: Vec<&str> = songs.iter().map(|(title, _)| *title).collect();
+    if let Some(i) = hidden_list(ui, tr!("settings-hidden-songs"), tr!("settings-hidden-songs-none"), &titles) {
+        app.change_hidden(|h| h.unhide_song(songs[i].1));
+    }
+}
+
+/// A settings card of what's hidden, each with a button that brings it back: the one
+/// clicked. `none`: what it says with nothing hidden.
+fn hidden_list(ui: &mut Ui, title: &str, none: &str, labels: &[&str]) -> Option<usize> {
+    let mut show = None;
+    settings_section(ui, title, None, None, |ui| {
+        if labels.is_empty() {
             // As tall as a setting row, the line centered in it like a row's text.
-            let text = tr!("settings-hidden-home-none");
+            let text = none;
             if !filter_show(ui, text) {
                 return;
             }
@@ -4469,23 +4617,18 @@ fn settings_home(app: &mut App, ui: &mut Ui) {
             ui.painter().galley(pos2(x, rect.center().y - g.size().y / 2.0), g, theme::text_dim());
             return;
         }
-        let mut show = None;
-        for (i, t) in app.hidden_home.iter().enumerate() {
+        for (i, label) in labels.iter().enumerate() {
             if i > 0 {
                 divider(ui);
             }
-            setting_row(ui, home_label(t), None, |ui| {
+            setting_row(ui, label, None, |ui| {
                 if widgets::pill(ui, tr!("settings-hidden-home-show"), None, false).clicked() {
                     show = Some(i);
                 }
             });
         }
-        if let Some(i) = show {
-            // Both names of Listen again go, or the one left would keep it hidden.
-            let title = app.hidden_home.remove(i);
-            app.hidden_home.retain(|t| !same_home_section(t, &title));
-        }
     });
+    show
 }
 
 /// Settings › Window.
@@ -6807,7 +6950,7 @@ mod transfer_pick_tests {
     use super::*;
 
     fn rows(transfer_pick: bool) -> Rows {
-        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, replays: false, transfer_pick, artist_column: false }
+        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, hiding: Default::default(), replays: false, transfer_pick, artist_column: false }
     }
 
     /// While a transfer match is chosen, a song row picks its song; the header's Play,
@@ -6893,6 +7036,7 @@ mod song_grid_tests {
             accent: Color32::WHITE,
             now: 0.0,
             hide_explicit,
+            hiding: Default::default(),
             replays: false,
             transfer_pick: false,
             artist_column: false,

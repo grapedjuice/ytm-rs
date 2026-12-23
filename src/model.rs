@@ -284,6 +284,15 @@ pub enum ShelfKind {
     },
 }
 
+/// A YouTube Music browse page: its id and the params that pick its part, as a shelf's
+/// More button carries them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BrowseLink {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Shelf {
     pub title: String,
@@ -299,6 +308,9 @@ pub struct Shelf {
     /// not the title, which comes translated. Drawn in two rows when it arrives as cards.
     #[serde(default)]
     pub speed_dial: bool,
+    /// The page the header's More button opens. Listen again's is its longer list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<BrowseLink>,
     pub kind: ShelfKind,
 }
 
@@ -318,7 +330,7 @@ mod quick_picks_tests {
 
     fn shelf(title: &str, songs: bool) -> Shelf {
         let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4, episodes: false } } else { ShelfKind::Cards(vec![]) };
-        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, kind }
+        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, kind }
     }
 
     #[test]
@@ -335,6 +347,7 @@ mod quick_picks_tests {
         let json = r#"{"title":"Song mixes","strapline":null,"strap_thumb":null,"kind":{"Songs":{"tracks":[],"rows":4}}}"#;
         let parsed: Shelf = serde_json::from_str(json).unwrap();
         assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: false, rows: 4, .. }));
+        assert!(parsed.more.is_none());
     }
 }
 

@@ -20,6 +20,7 @@ mod theme_updates;
 mod dev;
 mod dialogs;
 mod find;
+mod hidden;
 mod hotkeys;
 mod integrations;
 mod jam;
@@ -106,6 +107,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// Listen again's own page: its longer list, by the browse params its More link carried.
+    ListenAgain(Option<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -315,8 +318,10 @@ pub enum Action {
     Dislike(Track),
     RemoveLike(Track),
     RemoveDislike(String),
-    /// A song's Hide song (true) or Unhide song (false), by its id.
-    Hide(String, bool),
+    /// A song's Hide song (true) or Unhide song (false).
+    Hide(Track, bool),
+    /// Hide artist (true) or Unhide artist (false), by the ids known (`hidden::artist_ids`).
+    HideArtist { ids: Vec<String>, name: String, hide: bool },
     Share(Target),
     /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
@@ -520,6 +525,18 @@ pub struct HomeState {
     pub picks_expanded: bool,
 }
 
+/// Listen again's own page: the cards loaded so far, the token for the page after them,
+/// and whether that page is on its way.
+pub struct ListenAgainState {
+    /// The browse params the page was asked with: a page for other params isn't this one.
+    pub params: Option<String>,
+    pub cards: Vec<Card>,
+    pub continuation: Option<String>,
+    /// The tokens asked for so far: one that comes back again ends the list.
+    pub used: HashSet<String>,
+    pub loading_more: bool,
+}
+
 pub struct Channels {
     pub resp_rx: Receiver<Resp>,
     pub audio_rx: Receiver<AudioEvent>,
@@ -673,6 +690,8 @@ pub struct App {
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
     explore: Option<Explore>,
+    /// The country picked for Explore's charts, until the app closes. None: Settings' own.
+    charts_country: Option<String>,
     /// The Moods & genres category last opened.
     mood: Option<crate::ytm::MoodPage>,
     search: Option<SearchResults>,
@@ -699,6 +718,9 @@ pub struct App {
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
+    listen_again: Option<ListenAgainState>,
+    /// The last request for it: an earlier one's late answer is dropped.
+    listen_again_asked: u64,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1262,9 +1284,9 @@ pub struct App {
     youtube_links: bool,
     /// Home sections hidden from their ⋮ menu, by their title as shown.
     hidden_home: Vec<String>,
-    /// Songs hidden from their menu, by id: the queue skips them. Shared with the menus
-    /// (`widgets::song_hidden`).
-    pub hidden_tracks: Arc<HashSet<String>>,
+    /// Songs and artists hidden from their menus: the queue skips their songs. Shared with
+    /// the menus (`widgets::song_hidden`, `widgets::artist_hidden`).
+    pub hiding: Arc<hidden::Hidden>,
     share_pending: Option<String>,
     smoke: Option<String>,
     /// The one part of egui's memory that's saved (see `save`).
@@ -1502,6 +1524,7 @@ impl App {
             home_loading: true,
             home_stale: true,
             explore: None,
+            charts_country: None,
             mood: None,
             search: None,
             search_scope: Default::default(),
@@ -1515,6 +1538,8 @@ impl App {
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
+            listen_again: None,
+            listen_again_asked: 0,
             uploads: None,
             downloads: None,
             downloads_seen: 0,
@@ -1840,7 +1865,7 @@ impl App {
             download_confirmations: Default::default(),
             youtube_links: get("youtube_links").is_some_and(|v| v == "1"),
             hidden_home: get("hidden_home_sections").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
-            hidden_tracks: Arc::new(get("hidden_tracks").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()),
+            hiding: Arc::new(hidden::Hidden::load(get("hidden_tracks"), get("hidden_song_titles"), get("hidden_artists"))),
             share_pending: None,
             smoke: None,
             zoom: 1.0,
@@ -1848,6 +1873,7 @@ impl App {
         };
         app.queue.hide_explicit = hide_explicit;
         app.find.hide_explicit = hide_explicit;
+        app.find.hiding = Arc::clone(&app.hiding);
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
         app.load_kept_downloaded();
@@ -1890,6 +1916,7 @@ impl App {
             Ok("songs") => app.go(Page::Library(LibTab::Saved)),
             Ok("liked") => app.go(Page::Library(LibTab::Songs)),
             Ok("history") => app.go(Page::Library(LibTab::History)),
+            Ok("listen-again") => app.go(Page::ListenAgain(None)),
             Ok("downloads") => app.go(Page::Library(LibTab::Downloads)),
             Ok("settings") => app.go(Page::Settings),
             Ok("transfer") => app.go(Page::Transfer),
@@ -2019,6 +2046,7 @@ impl App {
         let prev = std::mem::replace(&mut self.page, page);
         self.back.push(prev);
         self.forward.clear();
+        self.reload_listen_again();
         self.page_loaded();
     }
 
@@ -2067,9 +2095,31 @@ impl App {
         if self.page == Page::Home {
             self.home_stale = true;
         }
+        self.reload_listen_again();
         let changed = self.page_changed;
         self.page_loaded();
         self.page_changed = changed;
+    }
+
+    fn listen_again_loaded(&self, params: &Option<String>) -> bool {
+        self.listen_again.as_ref().is_some_and(|l| &l.params == params)
+    }
+
+    /// Listen again opened anew or refreshed: asked for again, with the list it had shown
+    /// until it's here. One not loaded yet is asked for by the page's load.
+    fn reload_listen_again(&mut self) {
+        if let Page::ListenAgain(params) = self.page.clone()
+            && self.logged_in
+            && self.listen_again_loaded(&params)
+        {
+            let req = self.listen_again_req(params);
+            self.backend.request(req);
+        }
+    }
+
+    fn listen_again_req(&mut self, params: Option<String>) -> Req {
+        self.listen_again_asked = self.next_load();
+        Req::ListenAgain(params, self.listen_again_asked)
     }
 
     /// Whether a visit to Home asks for it.
@@ -2113,9 +2163,9 @@ impl App {
                 self.home_mood = false;
                 Some(Req::Home(None, self.home_videos))
             }
-            Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::Explore => Some(Req::Explore(self.preferred_artist_ids(), self.charts_country.clone())),
             // Explore's own list: asked for only when opened without it (a restart, a link).
-            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
+            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids(), self.charts_country.clone())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
             Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
@@ -2124,6 +2174,8 @@ impl App {
             }
             Page::Artist(id) => Some(Req::Artist(id.clone())),
             Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
+            // Going back to it keeps the pages loaded so far (see `reload_listen_again`).
+            Page::ListenAgain(params) if self.logged_in && !self.listen_again_loaded(params) => Some(self.listen_again_req(params.clone())),
             Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {
@@ -2149,11 +2201,14 @@ impl App {
         // The spinner is only for a page with nothing to show yet.
         let cached = match &self.page {
             Page::Home => self.home.is_some(),
-            Page::Explore | Page::NewReleases => self.explore.is_some(),
+            // Not another country's charts than the one picked.
+            Page::Explore => self.explore.as_ref().is_some_and(|e| e.asked == self.charts_country),
+            Page::NewReleases => self.explore.is_some(),
             Page::Mood(p) => self.mood.as_ref().is_some_and(|m| &m.params == p),
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
             Page::Library(LibTab::History) => self.history.is_some(),
+            Page::ListenAgain(params) => self.listen_again_loaded(params),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
@@ -2968,7 +3023,7 @@ impl eframe::App for App {
             shell::background(self, ui, screen, now);
         }
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hiding)));
         // The snapshots are consumed by page widgets. Keep their allocations while the
         // page is covered, then publish the latest state as soon as it is drawn again.
         if !self.fullscreen && np < 1.0 {
@@ -3514,7 +3569,10 @@ impl App {
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
         storage.set_string("youtube_links", b(self.youtube_links));
         storage.set_string("hidden_home_sections", serde_json::to_string(&self.hidden_home).unwrap_or_default());
-        storage.set_string("hidden_tracks", serde_json::to_string(&*self.hidden_tracks).unwrap_or_default());
+        let [songs, titles, artists] = self.hiding.saved();
+        storage.set_string("hidden_tracks", songs);
+        storage.set_string("hidden_song_titles", titles);
+        storage.set_string("hidden_artists", artists);
         // Pretend versions (dev hook) mustn't decide the real "what's new".
         if std::env::var_os("YTM_UPDATE_AS").is_none() {
             storage.set_string("last_version", crate::update::current_version());
@@ -3731,6 +3789,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// Started from a hidden artist's own page or album (`Queue::hidden_asked`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hidden_asked: bool,
     /// The list the queue was started from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     list: Option<queue::QueueList>,

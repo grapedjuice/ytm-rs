@@ -21,3 +21,28 @@ extra-shortcut-app-conflict = ייתכן שאפליקציה אחרת משתמש�
 extra-reset = איפוס
 extra-shortcut-clear = ניקוי
 extra-shortcuts-on = שימוש בקיצורי מקשים גלובליים
+extra-shortcuts-focused = רק כשהחלון הזה בחזית
+extra-shortcuts-focused-desc = כשאפליקציה אחרת בחזית, היא מקבלת את המקשים האלה במקום. הצגה או הסתרה של החלון עדיין עובדת.
+themes-installed = מותקנות
+themes-remove = הסרה
+themes-import = ייבוא קובץ ערכת נושא
+themes-top = ערכות נושא מובילות מהקהילה
+themes-browse = עיון בכל ערכות הנושא
+themes-downloads = { $count ->
+    [one] הורדה אחת
+    [two] שתי הורדות
+   *[other] { $count } הורדות
+    }
+themes-by-and-downloads = מאת { $name } · { $downloads }
+themes-link-install = התקנת ערכת הנושא הזו
+themes-applied = ערכת הנושא { $name } הוחלה
+themes-installed-toast = { $name } הותקנה
+themes-removed = { $name } הוסרה
+themes-remove-failed = לא ניתן להסיר את { $name }
+themes-already-included = { $name } כבר כלולה
+themes-failed-unreachable = לא ניתן להגיע לאתר ערכות הנושא. יש לבדוק את החיבור ולנסות שוב.
+themes-failed-no-site = התקנת ערכות נושא מהאתר עדיין לא זמינה.
+themes-failed-not-found = ערכת הנושא הזו לא נמצאה. ייתכן שהוסרה.
+themes-failed-newer = ערכת הנושא הזו דורשת גרסה חדשה יותר של Aeri.
+themes-failed-invalid = זה לא קובץ ערכת נושא תקין.
+themes-failed-save = לא ניתן לשמור את ערכת הנושא.

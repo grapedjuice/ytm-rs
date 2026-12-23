@@ -45,3 +45,5 @@ genre-schlager = 슐라거
 genre-soundtracks = 사운드트랙 및 뮤지컬
 home-throwback = 후퇴
 home-song-mixes = 노래 믹스
+home-section-options = { $title } 옵션
+home-hide-section = 이 섹션 숨기기

@@ -106,6 +106,9 @@ pub enum Media {
 /// Resolves fresh URLs for the same video and format.
 pub type Refresh = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<Media>> + Send>> + Send + Sync>;
 
+/// Hears that a download was refused, and whether on every fresh URL too.
+type OnRefused = Box<dyn FnOnce(bool) + Send>;
+
 pub struct DownloadFailure {
     pub reason: String,
     pub offer_backup: bool,
@@ -202,6 +205,8 @@ pub struct Shared {
     retired: std::sync::atomic::AtomicBool,
     /// A visionOS file (`mark_visionos_file`): what YouTube may refuse past its start.
     visionos_file: std::sync::atomic::AtomicBool,
+    /// `gives_way`.
+    gives_way: std::sync::atomic::AtomicBool,
     /// Which of the user's sources its file is from (`set_from`).
     from: std::sync::OnceLock<u64>,
     /// HLS, and a source's DASH: each segment's start (s). Its blocks are the segments.
@@ -217,7 +222,7 @@ pub struct Shared {
     failed: Arc<std::sync::atomic::AtomicBool>,
     /// Told once when the download fails on HTTP 403s that fresh URLs didn't get past. Held
     /// while it runs: no other worker's failure is heard before it's done.
-    on_refused: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    on_refused: Mutex<Option<OnRefused>>,
     /// Told once when the download fails, whatever the cause, before a reader hears of it.
     /// Held while it runs, as `on_refused` is.
     on_failed: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -299,6 +304,7 @@ impl Shared {
             unreached: std::sync::atomic::AtomicBool::new(false),
             retired: std::sync::atomic::AtomicBool::new(false),
             visionos_file: std::sync::atomic::AtomicBool::new(false),
+            gives_way: std::sync::atomic::AtomicBool::new(false),
             from: std::sync::OnceLock::new(),
             segments,
             fragments,
@@ -357,6 +363,13 @@ impl Shared {
 
     pub fn visionos_file(&self) -> bool {
         self.visionos_file.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// There's a slower source behind this one that does as well: the download gets one
+    /// fresh URL, and goes on record however it fails (`on_refused`), so the song goes on
+    /// from there.
+    pub fn gives_way(&self) {
+        self.gives_way.store(true, std::sync::atomic::Ordering::Release);
     }
 
     /// Which of the user's sources the file is from (`sources::Found::mark`), so a file
@@ -499,8 +512,9 @@ impl Shared {
     }
 
     /// Runs `f` when the download fails on HTTP 403s that fresh URLs didn't get past, as
-    /// it fails: before a reader hears of it.
-    pub fn on_refused(&self, f: impl FnOnce() + Send + 'static) {
+    /// it fails: before a reader hears of it. One that `gives_way` tells of any failure,
+    /// and `f` hears whether it was that.
+    pub fn on_refused(&self, f: impl FnOnce(bool) + Send + 'static) {
         *self.on_refused.lock().unwrap() = Some(Box::new(f));
     }
 
@@ -646,8 +660,8 @@ impl Shared {
         // Told first, and any other worker's failure waits for it: the song may be reopened
         // as soon as its reader hears.
         let mut hook = self.on_refused.lock().unwrap();
-        if for_good && let Some(tell) = hook.take() {
-            tell();
+        if (for_good || self.gives_way.load(std::sync::atomic::Ordering::Acquire)) && let Some(tell) = hook.take() {
+            tell(for_good);
             self.refusal_told.store(true, std::sync::atomic::Ordering::Release);
         }
         drop(hook);
@@ -702,6 +716,8 @@ struct UrlSlot {
     refresh: Option<Refresh>,
     /// Segments the buffer has: fresh ones must be the same.
     segments: Option<usize>,
+    /// How many times it may be replaced.
+    most: u32,
 }
 
 impl UrlSlot {
@@ -712,8 +728,8 @@ impl UrlSlot {
             return true; // another worker already refreshed it
         }
         let Some(refresh) = self.refresh.as_ref() else { return false };
-        if slot.1 >= MAX_REFRESHES {
-            log::warn!("stream URL still refused after {MAX_REFRESHES} refreshes");
+        if slot.1 >= self.most {
+            log::warn!("stream URL still refused after {} refresh(es)", self.most);
             return false;
         }
         match refresh().await {
@@ -852,7 +868,9 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
     // while (`on_refused`), whatever stopped it: YouTube has the song too.
     let own = matches!(&media, Media::Source { .. } | Media::Fragments { .. });
     let retries = if own { SOURCE_RETRIES } else { RETRIES };
-    let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((media, 0)), refresh, segments });
+    let gives_way = shared.gives_way.load(std::sync::atomic::Ordering::Acquire);
+    let most = if gives_way { 1 } else { MAX_REFRESHES };
+    let slot = Arc::new(UrlSlot { url: tokio::sync::Mutex::new((media, 0)), refresh, segments, most });
     let mut set = tokio::task::JoinSet::new();
     for _ in 0..WORKERS {
         let (http, ua, shared, slot, ahead) = (http.clone(), ua.clone(), shared.clone(), slot.clone(), ahead.clone());
@@ -922,7 +940,9 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                         Err(e) if unresponsive(&e) && slot.fall_back(host_of(&url).unwrap_or_default()).await => {
                             log::warn!("{what}: {e:#}");
                         }
-                        Err(e) if attempt < retries && !is_forbidden(&e) => {
+                        // Told no, one that gives way soon does. A lost connection is waited
+                        // out as ever: the source behind it needs that too.
+                        Err(e) if attempt < if gives_way && answered(&e) { SOURCE_RETRIES } else { retries } && !is_forbidden(&e) => {
                             attempt += 1;
                             log::warn!("{what}: {e:#} (retry {attempt})");
                             tokio::time::sleep(Duration::from_millis(400 * (attempt * attempt) as u64)).await;
@@ -941,7 +961,7 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
                             }
                             // Only a source whose every fresh URL was refused too goes on record:
                             // a refresh that failed or came back different says nothing of it.
-                            shared.fail(format!("{what}: {e:#}{tail}"), refused, own || (refused && refreshed >= MAX_REFRESHES));
+                            shared.fail(format!("{what}: {e:#}{tail}"), refused, own || (refused && refreshed >= most));
                             return;
                         }
                     }
@@ -968,6 +988,11 @@ async fn run(http: Option<reqwest::Client>, media: Media, ua: String, shared: Ar
         }
     }
     shared.done.send_replace(true);
+}
+
+/// A server's answer (a 404, a 503), rather than none.
+fn answered(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.status().is_some())
 }
 
 pub(crate) fn is_forbidden(e: &anyhow::Error) -> bool {
@@ -2488,12 +2513,13 @@ mod tests {
         let shared = super::Shared::new(1, 0, None, false, false);
         shared.on_refused({
             let told = told.clone();
-            move || {
+            move |for_good| {
+                assert!(for_good);
                 told.fetch_add(1, Ordering::Relaxed);
             }
         });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let download = super::download(client.clone(), super::Media::File(url.clone()), String::new(), shared.clone(), Some(refresh));
+        let download = super::download(client.clone(), super::Media::File(url.clone()), String::new(), shared.clone(), Some(refresh.clone()));
         tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
         assert!(shared.refused() && shared.refusal_told());
         assert_eq!(refreshes.load(Ordering::Relaxed), super::MAX_REFRESHES as usize);
@@ -2501,18 +2527,87 @@ mod tests {
 
         // A refresh that fails says nothing of the source: refused, but not on record.
         let failing: super::Refresh = Arc::new(|| Box::pin(async { Err(anyhow::anyhow!("resolver timed out")) }));
-        let shared = super::Shared::new(1, 0, None, false, false);
-        shared.on_refused({
-            let told = told.clone();
-            move || {
-                told.fetch_add(1, Ordering::Relaxed);
+        for gives_way in [false, true] {
+            let shared = super::Shared::new(1, 0, None, false, false);
+            shared.on_refused({
+                let told = told.clone();
+                move |for_good| {
+                    assert!(!for_good);
+                    told.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            // Unless another source is there to take over.
+            if gives_way {
+                shared.gives_way();
             }
+            let download = super::download(client.clone(), super::Media::File(url.clone()), String::new(), shared.clone(), Some(failing.clone()));
+            tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
+            assert!(shared.refused());
+            assert_eq!(shared.refusal_told(), gives_way);
+            assert_eq!(told.load(Ordering::Relaxed), 1 + usize::from(gives_way));
+        }
+
+        // That one is given a single fresh URL, refused too here.
+        let heard = Arc::new(super::Mutex::new(None));
+        let shared = super::Shared::new(1, 0, None, false, false);
+        shared.gives_way();
+        shared.on_refused({
+            let heard = heard.clone();
+            move |for_good| *heard.lock().unwrap() = Some(for_good)
         });
-        let download = super::download(client, super::Media::File(url), String::new(), shared.clone(), Some(failing));
+        refreshes.store(0, Ordering::Relaxed);
+        let download = super::download(client, super::Media::File(url), String::new(), shared.clone(), Some(refresh));
         tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
         server.abort();
-        assert!(shared.refused() && !shared.refusal_told());
-        assert_eq!(told.load(Ordering::Relaxed), 1);
+        assert_eq!((refreshes.load(Ordering::Relaxed), *heard.lock().unwrap()), (1, Some(true)));
+    }
+
+    /// A server's answer other than a 403 is asked for once more, not for half a minute.
+    #[tokio::test]
+    async fn a_stream_that_gives_way_does_so_soon() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio?test=1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut chunk = [0; 1024];
+                    let n = socket.read(&mut chunk).await.unwrap();
+                    request.extend_from_slice(&chunk[..n]);
+                }
+                let _ = socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            }
+        });
+        let shared = super::Shared::new(1, 0, None, false, false);
+        shared.gives_way();
+        shared.on_refused(|for_good| assert!(!for_good));
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let download = super::download(client, super::Media::File(url), String::new(), shared.clone(), None);
+        tokio::time::timeout(Duration::from_secs(5), download).await.expect("the download went on trying");
+        server.abort();
+        assert!(shared.refusal_told() && !shared.refused());
+    }
+
+    /// Whatever stops one that gives way (a 404, a server error, the network), it's on
+    /// record; any other's is only its own failure.
+    #[test]
+    fn a_stream_that_gives_way_tells_of_any_failure() {
+        for gives_way in [false, true] {
+            let heard = std::sync::Arc::new(super::Mutex::new(None));
+            let shared = super::Shared::new(1, 0, None, false, false);
+            if gives_way {
+                shared.gives_way();
+            }
+            shared.on_refused({
+                let heard = heard.clone();
+                move |for_good| *heard.lock().unwrap() = Some(for_good)
+            });
+            shared.fail("HTTP 404".into(), false, false);
+            assert_eq!(shared.refusal_told(), gives_way);
+            assert_eq!(*heard.lock().unwrap(), gives_way.then_some(false));
+        }
     }
 
     #[tokio::test]

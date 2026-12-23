@@ -26,7 +26,7 @@ raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
 rubato = "5.1.0"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-aac", "symphonia-alac", "symphonia-flac", "symphonia-isomp4", "symphonia-mp3", "symphonia-pcm", "symphonia-wav"] }
-rquickjs = "0.14.0"
+rquickjs = "0.15.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 skrifa = "0.44.0"

@@ -585,7 +585,11 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
 }
 
 /// Songs the host adds have their own turn even if a guest queued the same song.
-pub fn host_entry(app: &mut App, track: Track, next: bool) -> Entry {
+pub fn host_entry(app: &mut App, mut track: Track, next: bool) -> Entry {
+    // Home's songs come without a length, which Up next would leave blank.
+    if track.duration.is_none() {
+        track.duration = crate::downloads::duration(&track.id).or_else(|| app.queue.duration(&track.id)).or_else(|| app.lists.duration(&track.id));
+    }
     if !app.jam.is_host() || app.jam.you.is_empty() {
         return track.into();
     }

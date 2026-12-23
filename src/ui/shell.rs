@@ -2378,6 +2378,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         });
         (plain, album)
     });
+    // The quality pill beside the title (Settings › Appearance) counts as the song's text:
+    // the block holds it, and the title gives up its width where it's drawn.
+    let pill_w = track.as_ref().and_then(|t| super::nowplaying::quality_badge_width(app, ui, t)).map_or(0.0, |w| w + 6.0);
+    let (plain_text, album_text) = (plain_text + pill_w, album_text + pill_w);
     let right_button_step = 40.0;
     let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
@@ -2456,6 +2460,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // With the song on the left, its buttons end before the shuffle button.
         let room = if song_middle { middle_room } else { mid - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
+        // Only where the title keeps its least width besides it.
+        let pill_w = if w > pill_w + MIN_TITLE_W { pill_w } else { 0.0 };
+        let w = w - pill_w;
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
@@ -2521,6 +2528,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let tresp = if title_elided { tresp.on_hover_text(&t.title) } else { tresp };
         if tresp.clicked() {
             app.actions.push(Action::OpenNowPlaying(true));
+        }
+        if pill_w > 0.0 {
+            super::nowplaying::quality_badge_at(app, ui, pos2(tr.right() + 6.0, tr.center().y - 12.0), t, false);
         }
         let mut ax = x;
         // A byline too long for its room scrolls while hovered, and still opens the artist.
@@ -2616,7 +2626,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // What's heard, like Now playing's menu: a song version standing in for the music video.
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
-        let text_end = tr.right().max(ax).min(x + w);
+        let text_end = (tr.right() + pill_w).max(ax).min(x + w + pill_w);
         let lpos = pos2(text_end + 24.0, cy);
         let lr = Rect::from_center_size(lpos, Vec2::splat(36.0));
         let dpos = lpos + vec2(36.0, 0.0);
@@ -3414,7 +3424,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
     let age = (now - shown) as f32;
     let tl = app.look().app.toast_look.clone();
     let hold = app.toast_hold();
-    let undo = app.undo.is_some();
+    let undo = app.undo.as_ref().map(|u| u.button());
     let folder = app.shown_folder().cloned();
     // With animations off it's there from its first frame, not a frame later.
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
@@ -3451,7 +3461,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                     let color = crate::preset::colour(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
                         ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
-                        // A link-like button after the message: Undo, or an export's Open folder.
+                        // A link-like button after the message: Undo or Change, or an export's Open folder.
                         let button = |ui: &mut Ui, label: &str, tip: Option<&str>| {
                             ui.add_space(10.0);
                             let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), color);
@@ -3467,8 +3477,8 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                             ui.painter().galley(r.min, text, color);
                             resp.clicked()
                         };
-                        if undo {
-                            clicked = button(ui, crate::tr!("ui-undo"), Some(crate::tr!("ui-undo-shortcut")));
+                        if let Some((label, tip)) = undo {
+                            clicked = button(ui, label, tip);
                         } else if folder.is_some() {
                             open = button(ui, crate::tr!("nav-open-folder"), None);
                         }
@@ -3545,7 +3555,7 @@ mod tests {
     /// open sidebar has it at its top already (#414).
     #[test]
     fn the_apps_name_shows_once() {
-        let bar = crate::preset::all().iter().map(|p| &p.app.top_bar).find(|tb| tb.logo_in_bar).expect("a theme with the name in the bar");
+        let bar: &crate::preset::TopBarLook = &serde_json::from_str(r#"{"logo_text": "YouTube Music", "logo_in_bar": true}"#).unwrap();
         assert!(logo_in_bar(bar, true, 1200.0));
         assert!(!logo_in_bar(bar, false, 1200.0));
         assert!(!logo_in_bar(bar, true, 500.0));
@@ -3687,10 +3697,9 @@ mod tests {
     /// left, whatever the theme spreads and scales it to and however much has folded.
     #[test]
     fn the_cover_keeps_clear_of_the_transport_left_of_it() {
-        let middle: Vec<_> = crate::preset::all().iter().filter(|p| p.chrome.bar_layout == crate::preset::BarLayout::SongMiddle).collect();
-        assert!(middle.iter().any(|p| p.name == "Lucid"));
-        for preset in middle {
-            let c = &preset.chrome;
+        // Lucid's and the other shared themes' with this layout.
+        for sizes in ["{}", r#"{"icon_scale": 0.75}"#, r#"{"transport_scale": 0.8}"#, r#"{"transport_gap": 0.8, "transport_scale": 1.12}"#] {
+            let c: crate::preset::Chrome = serde_json::from_str(sizes).unwrap();
             let look = [c.transport_gap.clamp(0.7, 1.5), c.icon_scale.clamp(0.75, 1.5) * c.transport_scale.clamp(0.75, 1.5)];
             let x = 146.0;
             for fold in 0..=6 {
@@ -3701,7 +3710,7 @@ mod tests {
                         let next = transport_button(egui::pos2(x, 0.0), inner, 22.0, look);
                         let repeat = transport_button(egui::pos2(x, 0.0), outer, 18.0, look);
                         let end = if fold < 4 { next.right().max(repeat.right()) } else { next.right() };
-                        assert!(cover_left >= end + 10.0 - 0.01, "{}: fold {fold}, cover {art_side}", preset.name);
+                        assert!(cover_left >= end + 10.0 - 0.01, "{sizes}: fold {fold}, cover {art_side}");
                     }
                 }
             }

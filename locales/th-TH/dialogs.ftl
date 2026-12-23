@@ -2,11 +2,28 @@
 
 dialog-clear-cache-title = ล้างแคช?
 dialog-cache-freed-size = สิ่งนี้ทำให้ { $size } ว่างขึ้น
+dialog-clear-history-title = ล้างประวัติการฟังหรือไม่
+dialog-clear-history-body = การเล่นทุกครั้งที่บันทึกไว้ในคอมพิวเตอร์เครื่องนี้จะถูกลบ สำหรับทุกบัญชี การกระทำนี้ย้อนกลับไม่ได้
 dialog-cache-frees-space = ซึ่งจะทำให้มีพื้นที่ว่างมากขึ้น
 dialog-delete-playlist-title = ลบเพลย์ลิสต์ใช่ไหม
 dialog-delete-playlist = ลบเพลย์ลิสต์
 dialog-delete-upload-title = ลบการอัปโหลดใช่ไหม
 dialog-delete-upload = ลบการอัพโหลด
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = เพิ่มแหล่งนี้หรือไม่
+dialog-add-source = เพิ่มแหล่ง
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = ติดตั้งธีมนี้หรือไม่
+dialog-theme-link-body = Aeri จะดาวน์โหลดธีม { $id } จากคลังธีม แล้วสลับไปใช้ธีมนั้น
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = ธีมนี้จะแทนที่ธีมที่ติดตั้งไว้ { $name } ซึ่งมีรหัสเดียวกัน
+dialog-theme-link-install = ติดตั้งธีม
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = สลับธีมหรือไม่
+dialog-theme-switch-body = สลับไปใช้ธีมที่มีมาให้ { $name } หรือไม่
+dialog-theme-switch = สลับ
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) จะได้รับชื่อเพลงและศิลปินของเพลงที่คุณเล่นและเพลงถัดไป รวมถึงเพลงที่คุณดาวน์โหลดหากเปิดดาวน์โหลดจากแหล่ง และอาจเห็นที่อยู่ IP ของคุณ หรือของพร็อกซีหากคุณใช้ Aeri ไม่ได้จัดหาหรือตรวจสอบแหล่ง เพิ่มเฉพาะแหล่งที่คุณไว้ใจและมีสิทธิ์ใช้
 dialog-name = ชื่อ
 dialog-my-playlist = เพลย์ลิสต์ของฉัน
 dialog-search-playlists = ค้นหาเพลย์ลิสต์ของคุณ
@@ -54,6 +71,35 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = เพิ่มต่อไป
 dialog-skip-duplicates = ข้ามรายการซ้ำ
+dialog-lyrics-title = ค้นหาเนื้อเพลง
+dialog-lyrics-field-title = ชื่อเรื่อง
+dialog-lyrics-hint-title = ชื่อเพลง
+dialog-lyrics-field-artist = ศิลปิน
+dialog-lyrics-hint-artist = ชื่อศิลปิน
+dialog-lyrics-field-album = อัลบั้ม
+dialog-lyrics-hint-album = ไม่บังคับ
+dialog-lyrics-field-duration = ระยะเวลา
+dialog-lyrics-hint-duration = เช่น 3:45
+dialog-lyrics-search = ค้นหา
+dialog-lyrics-import = นำเข้าไฟล์…
+dialog-lyrics-searching = กำลังค้นหา…
+dialog-lyrics-no-results = ไม่พบเนื้อเพลง ลองปรับชื่อเพลงหรือศิลปิน หรือนำเข้าไฟล์
+dialog-lyrics-import-empty = ไฟล์นั้นไม่มีเนื้อเพลงที่ใช้ได้
+dialog-lyrics-import-failed = อ่านไฟล์ไม่ได้: { $error }
+dialog-lyrics-import-too-large = ไฟล์นั้นใหญ่เกินไปสำหรับเนื้อเพลง (เกิน { $limit } MB)
+dialog-lyrics-import-not-utf8 = ไฟล์นั้นไม่ใช่ข้อความ UTF-8 หรือ UTF-16 จึงอ่านเป็นเนื้อเพลงไม่ได้
+dialog-lyrics-search-failed = ติดต่อบริการเนื้อเพลงไม่ได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง
+dialog-lyrics-file-filter = เนื้อเพลง
+lyrics-source-local-file = ไฟล์ในเครื่อง
+dialog-lyrics-lines =
+    { $count ->
+       *[other] { $count } บรรทัด
+    }
+dialog-export-playlist = ส่งออกเพลย์ลิสต์
+dialog-export-csv = บันทึกเป็น CSV…
+dialog-export-json = บันทึกเป็น JSON…
+dialog-export-extension = ใช้ส่วนขยายไฟล์ .{ $extension } สำหรับรูปแบบนี้
+
 dialog-move-downloads-title = ytm-rs เปลี่ยนชื่อเป็น Aeri แล้ว
 dialog-move-downloads-body = เพลงที่คุณดาวน์โหลดไว้อยู่ในโฟลเดอร์เก่า ต้องการย้ายไปโฟลเดอร์ใหม่ไหม
 dialog-move-downloads-from = โฟลเดอร์เก่า

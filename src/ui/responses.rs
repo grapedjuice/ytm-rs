@@ -871,9 +871,13 @@ impl App {
             }
             Resp::AddedToPlaylist { id, video_ids, error: None, done } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                // Done's toast told of it already.
+                // Done's toast told of it already, and a quick add's names its playlist.
                 let quiet = done && self.done_adds.answered(&id, &video_ids);
-                self.on_playlist_changed(id, PlaylistChange::Added, !quiet);
+                let quick = if done { None } else { self.quick_adds.answered(&id, &video_ids) };
+                self.on_playlist_changed(id, PlaylistChange::Added, !quiet && quick.is_none());
+                if let Some(add) = quick {
+                    self.quick_added(add);
+                }
             }
             Resp::AlreadyInPlaylist { id, tracks, done } => {
                 let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
@@ -893,8 +897,14 @@ impl App {
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
+                let quick = !done && self.quick_adds.answered(&id, &video_ids).is_some();
                 if done {
                     self.done_adds.answered(&id, &video_ids);
+                }
+                // A playlist saved from someone else takes no songs: not the one to add to.
+                // A quick add's took some before, so it stays, whatever went wrong this time.
+                if !quick {
+                    self.last_add_playlist.refused(&id);
                 }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
@@ -950,6 +960,8 @@ impl App {
                             song
                         }
                         None => {
+                            // Still loading, it starts at the same place in the listed track.
+                            self.starting_at = super::playback::shifted(self.starting_at, -self.video_offset());
                             self.playing_as = None;
                             track
                         }
@@ -971,7 +983,16 @@ impl App {
                 }
             }
             Resp::MusicVideo { song, video } => {
-                self.music_videos.insert(song, video);
+                let found = video.is_some();
+                self.music_videos.insert(song.clone(), video);
+                // A remembered Video pick may have been waiting for this song's music video:
+                // it's swapped in, or fetched ahead in the next song's place.
+                if self.current_id() == Some(song.as_str()) {
+                    self.play_remembered_video();
+                } else if found && self.queue.upcoming().is_some_and(|t| t.id == song && self.video_ahead(t).is_some()) {
+                    self.sync_staged();
+                    self.prefetch_next();
+                }
             }
             Resp::PlayError { generation, msg, offer_backup_at, without_premium } => self.on_play_error(generation, msg, offer_backup_at, without_premium),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),
@@ -1278,11 +1299,12 @@ impl App {
             self.buffering = false;
             let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
             let has_next = !self.queue.at_end() && self.queue.index.is_some();
-            // Skipping can't help when the account is the problem: the rest of
-            // an album like this needs it too. Stop on the song instead.
+            // Skipping can't help when the account or the connection is the problem: the
+            // rest of an album like this needs it too. Stop on the song instead.
             if let Some(block) = account_block(&msg, self.logged_in) {
                 self.skip_streak = 0;
                 self.toast(match block {
+                    AccountBlock::Connection => crate::tr!("status-track-failed", title = title.as_str(), reason = msg.as_str()),
                     AccountBlock::Premium => crate::tr!("status-play-premium", title = title.as_str()),
                     AccountBlock::SignIn => crate::tr!("status-play-sign-in", title = title.as_str()),
                 });
@@ -1315,6 +1337,8 @@ impl App {
         self.undo = None;
         // So are picks of its playlists, and questions about adding to them.
         super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
+        self.quick_adds = Default::default();
+        self.last_add_playlist = Default::default();
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
@@ -1504,10 +1528,11 @@ mod download_summary_tests {
     }
 }
 
-/// When a song failed because of the account (Premium-only, or needs signing in),
-/// the message to show instead of skipping: the rest of an album like that fails the
-/// same way.
+/// When a song failed because of the account (Premium-only, or needs signing in) or the
+/// connection (YouTube refuses it), the message to show instead of skipping: the rest of
+/// an album like that fails the same way.
 enum AccountBlock {
+    Connection,
     Premium,
     SignIn,
 }
@@ -1528,7 +1553,9 @@ fn failure_reason(msg: &str, upload: bool, without_premium: bool) -> &str {
 
 fn account_block(msg: &str, logged_in: bool) -> Option<AccountBlock> {
     let m = msg.to_ascii_lowercase();
-    if m.contains("premium") {
+    if msg == crate::tr!("backend-connection-refused") || msg == crate::tr!("backend-connection-refused-signed-out") {
+        Some(AccountBlock::Connection)
+    } else if m.contains("premium") {
         Some(AccountBlock::Premium)
     } else if !logged_in && (m.contains("sign in") || m.contains("age-restricted") || m.contains("confirm your age")) {
         Some(AccountBlock::SignIn)
@@ -1566,7 +1593,7 @@ mod home_videos_tests {
 
 #[cfg(test)]
 mod account_block_tests {
-    use super::{account_block, failure_reason};
+    use super::{AccountBlock, account_block, failure_reason};
 
     #[test]
     fn an_upload_without_premium_says_it_needs_premium() {
@@ -1600,6 +1627,19 @@ mod account_block_tests {
         assert!(account_block("sign in to play this song", true).is_none());
         assert!(account_block("This video is only available to Music Premium members", true).is_some());
         assert!(account_block("decode: end of stream", false).is_none());
+    }
+
+    #[test]
+    fn a_refused_connection_stops_with_its_own_message() {
+        // Signed in or not, and never "Sign in to play": that's for what an account opens.
+        for signed_out in [true, false] {
+            let msg = format!("{:#}", anyhow::Error::from(crate::proxy::ConnectionRefused { signed_out }));
+            assert!(msg.contains("VPN"), "{msg}");
+            assert_eq!(msg.contains("Signing in"), signed_out);
+            assert!(matches!(account_block(&msg, !signed_out), Some(AccountBlock::Connection)));
+            assert_eq!(failure_reason(&msg, false, false), msg);
+        }
+        assert!(matches!(account_block("sign in to play this song", false), Some(AccountBlock::SignIn)));
     }
 }
 

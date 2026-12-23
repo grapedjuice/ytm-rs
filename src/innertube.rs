@@ -11,6 +11,7 @@
 use serde_json::{Value, json};
 
 use crate::locale::ENGLISH;
+use crate::proxy::Over;
 
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 pub const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
@@ -250,11 +251,7 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
 }
 
 pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, max_height: u64) -> anyhow::Result<VideoStream> {
-    // Its errors go to the log, which no URL of a video's does.
-    let resp = player(http, video_id, visitor_data).await.map_err(|e| match e.downcast::<reqwest::Error>() {
-        Ok(e) => e.without_url().into(),
-        Err(e) => e,
-    })?;
+    let resp = player(http, video_id, visitor_data).await?;
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut stream = pick_video(formats, max_height).ok_or(NoH264)?;
     stream.hls = resp["streamingData"]["hlsManifestUrl"].as_str().map(str::to_owned);
@@ -348,7 +345,7 @@ async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str,
         "contentCheckOk": true,
         "racyCheckOk": true,
     });
-    let resp: Value = http
+    let sent = http
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
         .header("User-Agent", client.ua)
         .header("X-YouTube-Client-Name", client.id)
@@ -358,28 +355,79 @@ async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str,
         .timeout(std::time::Duration::from_secs(8))
         .json(&body)
         .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+        .await;
+    let over = Over::of(sent.as_ref().ok().and_then(reqwest::Response::remote_addr));
+    let failed = |e: reqwest::Error| {
+        let e = anyhow::Error::from(Failed { over, error: e.without_url() });
+        log::info!("{} player: {video_id} failed ({over}): {e:#}", client.name);
+        e
+    };
+    let answer = sent.map_err(failed)?;
+    if let Err(e) = answer.error_for_status_ref() {
+        let kind = answer.headers().get("content-type").map_or("no content type", |t| content_type(t.to_str().unwrap_or_default())).to_owned();
+        let said = error_page(&answer.text().await.unwrap_or_default());
+        log::info!("{} player: {video_id} HTTP {} ({over}), {kind}: {said}", client.name, e.status().map_or(0, |s| s.as_u16()));
+        return Err(Failed { over, error: e.without_url() }.into());
+    }
+    let resp: Value = answer.json().await.map_err(failed)?;
 
     let status = &resp["playabilityStatus"];
     if status["status"] != "OK" {
-        return Err(Refused {
+        let refused = Refused {
             status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
             reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
-        }
-        .into());
+            over,
+        };
+        log::info!("{} player: {video_id} {refused} ({over})", client.name);
+        return Err(refused.into());
     }
+    log::info!("{} player: {video_id} OK ({over})", client.name);
     Ok(resp)
 }
 
+/// A `Content-Type` header, for the log: its `type/subtype`, or "other" for what isn't one.
+fn content_type(header: &str) -> &str {
+    let kind = header.split(';').next().unwrap_or_default().trim();
+    let plain = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b));
+    if kind.len() <= 40 && kind.split_once('/').is_some_and(|(a, b)| plain(a) && plain(b)) { kind } else { "other" }
+}
+
+/// An error page, for the log: how long it is, and the API's own name for the error if it
+/// gives one, such as PERMISSION_DENIED. None of its text, which may repeat the request's
+/// address or cookies.
+fn error_page(body: &str) -> String {
+    let json = serde_json::from_str::<Value>(body).unwrap_or_default();
+    let status = json["error"]["status"].as_str().filter(|s| (1..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'));
+    format!("{}{} bytes", status.map(|s| format!("{s}, ")).unwrap_or_default(), body.len())
+}
+
+/// The player's request got no answer, or an HTTP error for one. `over`: what it went over.
+#[derive(Debug)]
+pub struct Failed {
+    pub over: Over,
+    pub error: reqwest::Error,
+}
+
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.error.status().is_some() { "YouTube's player answered with an error" } else { "YouTube's player didn't answer" })
+    }
+}
+
+impl std::error::Error for Failed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.error)
+    }
+}
+
 /// The player's `playabilityStatus` when it won't play the video: `status` is
-/// LOGIN_REQUIRED, UNPLAYABLE, ERROR and so on, `reason` the words it gives.
+/// LOGIN_REQUIRED, UNPLAYABLE, ERROR and so on, `reason` the words it gives, `over` what
+/// the answer came over.
 #[derive(Debug)]
 pub struct Refused {
     pub status: String,
     pub reason: String,
+    pub over: Over,
 }
 
 impl std::fmt::Display for Refused {
@@ -393,6 +441,28 @@ impl std::error::Error for Refused {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_text_of_an_error_page_is_logged() {
+        let denied = r#"{"error": {"code": 403, "message": "Your IP 203.0.113.7", "status": "PERMISSION_DENIED"}}"#;
+        assert_eq!(error_page(denied), format!("PERMISSION_DENIED, {} bytes", denied.len()));
+        for body in [
+            "<title>Sorry 203.0.113.7</title>",
+            r#"{"error": {"status": "Your IP 203.0.113.7"}}"#,
+            r#"{"error": {"status": "SID=ABCDEF"}}"#,
+            r#"{"error": {"status": ""}}"#,
+            r#"{"error": "DENIED"}"#,
+            "[1]",
+            "",
+        ] {
+            assert_eq!(error_page(body), format!("{} bytes", body.len()));
+        }
+        assert_eq!(content_type("text/html; charset=utf-8"), "text/html");
+        assert_eq!(content_type("application/vnd.api+json;ip=203.0.113.7"), "application/vnd.api+json");
+        for header in ["", "text", "text/", "a/b/c", "SID=AbCdEf/x", "text/html 203.0.113.7", "2001:db8::17/x", &format!("text/{}", "x".repeat(40))] {
+            assert_eq!(content_type(header), "other", "{header}");
+        }
+    }
 
     #[test]
     fn hls_audio_rendition_and_segments() {

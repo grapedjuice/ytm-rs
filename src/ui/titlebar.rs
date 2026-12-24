@@ -1142,7 +1142,7 @@ mod frame {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
     use windows::Win32::Graphics::Gdi::{
-        BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, GetWindowDC, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ReleaseDC,
+        BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, GetWindowDC, GetWindowRgnBox, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ReleaseDC,
         ScreenToClient,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -1152,8 +1152,8 @@ mod frame {
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
-        WS_CAPTION, WS_SYSMENU,
+        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
+        WS_CAPTION, WS_SYSMENU, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -1161,6 +1161,10 @@ mod frame {
 
     /// The style the window goes without (`super::strip`), or 0.
     static STRIPPED: AtomicU32 = AtomicU32::new(0);
+
+    /// Windows' own messages to draw a title bar and a frame the old way (not in its headers).
+    const WM_NCUAHDRAWCAPTION: u32 = 0xAE;
+    const WM_NCUAHDRAWFRAME: u32 = 0xAF;
 
     /// Whether a Windhawk mod is in the process. Windhawk loads its engine into every
     /// program, mods or not, but only a mod brings its C++ library, `libc++.whl`.
@@ -1329,6 +1333,13 @@ mod frame {
         }
     }
 
+    /// Whether Windows should skip painting the classic frame for `msg` (either while clipped
+    /// to the mini player's pill shape, or while borderless full screen has dropped `WS_CAPTION`
+    /// without `Strip::Caption` being set).
+    fn suppress_frame_draw(msg: u32, fullscreen: bool, shaped: impl FnOnce() -> bool) -> bool {
+        matches!(msg, WM_NCACTIVATE | WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME | WM_SETTEXT | WM_SETICON) && (fullscreen || shaped())
+    }
+
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
         // SAFETY: called by Windows with the window's own message; for WM_NCCALCSIZE with
         // wparam set, lparam points at an NCCALCSIZE_PARAMS; for WM_STYLECHANGING, at a
@@ -1368,6 +1379,34 @@ mod frame {
                 if msg == WM_NCPAINT {
                     clear_edge(hwnd);
                     return LRESULT(1);
+                }
+            }
+            // Clipped to a shape (the mini player's pill) or in borderless full screen (which
+            // removes `WS_CAPTION` even when `Strip::Nothing` is in effect), the window's frame
+            // is no longer the desktop's to draw but Windows' own, which draws an old-style title
+            // bar over the app on activation (e.g. refocusing from another monitor) and for a new
+            // title or icon. None of it is drawn, as for the frameless window above.
+            if suppress_frame_draw(msg, crate::fullscreen::active(), || GetWindowRgnBox(hwnd, &mut RECT::default()).0 != 0) {
+                match msg {
+                    WM_NCACTIVATE => {
+                        DefSubclassProc(hwnd, msg, wparam, LPARAM(-1));
+                        return LRESULT(1);
+                    }
+                    WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => return LRESULT(0),
+                    // The title and the icon are still set: only while the window counts as
+                    // hidden does Windows not draw them.
+                    _ => {
+                        let style = GetWindowLongW(hwnd, GWL_STYLE);
+                        let visible = style & WS_VISIBLE.0 as i32 != 0;
+                        if visible {
+                            SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_VISIBLE.0 as i32));
+                        }
+                        let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                        if visible {
+                            SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) | WS_VISIBLE.0 as i32);
+                        }
+                        return result;
+                    }
                 }
             }
             if msg != WM_NCCALCSIZE || wparam.0 == 0 {
@@ -1499,6 +1538,21 @@ mod frame {
             let mut pos = WINDOWPOS { x: 0, y: -1440, cx: 2560, cy: 1392, flags: SWP_NOZORDER, ..Default::default() };
             fit(&mut pos, WORK);
             assert_eq!((pos.x, pos.y, pos.cx, pos.cy), (0, -1440, 2560, 1392));
+        }
+
+        #[test]
+        fn fullscreen_and_shaped_windows_suppress_classic_frame_messages() {
+            use windows::Win32::UI::WindowsAndMessaging::{WM_ACTIVATE, WM_NCACTIVATE, WM_NCPAINT, WM_SETICON, WM_SETTEXT};
+            use super::{WM_NCUAHDRAWCAPTION, WM_NCUAHDRAWFRAME, suppress_frame_draw};
+
+            for msg in [WM_NCACTIVATE, WM_NCPAINT, WM_NCUAHDRAWCAPTION, WM_NCUAHDRAWFRAME, WM_SETTEXT, WM_SETICON] {
+                assert!(suppress_frame_draw(msg, true, || false), "fullscreen should suppress msg {msg:#x}");
+                assert!(suppress_frame_draw(msg, false, || true), "shaped window should suppress msg {msg:#x}");
+                assert!(!suppress_frame_draw(msg, false, || false), "normal window should not suppress msg {msg:#x}");
+            }
+            // Short-circuits the region query while in full screen.
+            assert!(suppress_frame_draw(WM_NCACTIVATE, true, || panic!("shaped check should not run in fullscreen")));
+            assert!(!suppress_frame_draw(WM_ACTIVATE, true, || true));
         }
     }
 }

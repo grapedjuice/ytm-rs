@@ -360,6 +360,7 @@ fn rich_lines(value: &str, duration_seconds: Option<f64>) -> Option<(Vec<Line>, 
             translations: vec![],
             romanization: None,
             timed_roman: vec![],
+            section: None,
         };
         if line.text.is_empty() {
             line.text = entries.iter().map(|(_, text)| text.trim()).collect::<Vec<_>>().join(" ");

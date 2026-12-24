@@ -8,6 +8,7 @@
 //! push an update every frame while a song plays. A seek may include a fraction of a second.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -37,6 +38,10 @@ pub enum RepeatMode {
 /// What a client is told, as one JSON text frame, on connect and whenever it changes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
+    /// The playing song's video id.
+    pub id: Option<String>,
+    /// Where the playing song sits in the queue.
+    pub index: Option<usize>,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -72,6 +77,8 @@ pub struct QueueItem {
     pub title: String,
     pub artist: String,
     pub cover_url: Option<String>,
+    /// Seconds, when known.
+    pub duration: Option<u32>,
 }
 
 /// The rows for `tracks`, the first of which sits at `first` in the queue.
@@ -85,6 +92,7 @@ fn items(tracks: &[crate::model::Track], first: usize) -> Vec<QueueItem> {
             title: t.title.clone(),
             artist: t.artist_line(),
             cover_url: crate::backend::art_url(t),
+            duration: t.duration,
         })
         .collect()
 }
@@ -101,6 +109,8 @@ struct UpNext {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
+            id: None,
+            index: None,
             title: String::new(),
             artist: String::new(),
             album: None,
@@ -138,6 +148,15 @@ pub enum Cmd {
     Jump { index: usize, id: Option<String> },
     /// Seek the playing song to this far in.
     Seek(Duration),
+    /// Look up the song with this video id and add it to the queue: after the one
+    /// playing with `next`, else at the end.
+    Enqueue { id: String, next: bool },
+    /// Take the queue's song at `index` out (not the one playing); with `id`, only if
+    /// that song is still there.
+    Remove { index: usize, id: Option<String> },
+    /// Move the queue's song at `from` so it ends up at `to`; with `id`, only if that
+    /// song is still at `from`.
+    Move { from: usize, to: usize, id: Option<String> },
 }
 
 pub struct Remote {
@@ -147,6 +166,8 @@ pub struct Remote {
     /// Dropping it (or `stop`) ends the server thread.
     stop: Option<oneshot::Sender<()>>,
     up_next: UpNext,
+    /// Clients connected now.
+    clients: Arc<AtomicUsize>,
 }
 
 impl Remote {
@@ -160,11 +181,17 @@ impl Remote {
             state,
             stop: None,
             up_next: UpNext::default(),
+            clients: Arc::default(),
         }
     }
 
     pub fn is_running(&self) -> bool {
         self.stop.is_some()
+    }
+
+    /// Whether a client is connected, which the position is sent to as it moves.
+    pub fn has_clients(&self) -> bool {
+        self.is_running() && self.clients.load(Ordering::Relaxed) > 0
     }
 
     /// Listen until [`Self::stop`]. A port already taken is retried; the previous
@@ -176,6 +203,7 @@ impl Remote {
         let (stop_tx, stop_rx) = oneshot::channel();
         let cmd_tx = self.cmd_tx.clone();
         let state = self.state.subscribe();
+        let clients = self.clients.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let spawned = std::thread::Builder::new()
             .name("remote".into())
@@ -190,7 +218,7 @@ impl Remote {
                         return;
                     }
                 };
-                rt.block_on(run(cmd_tx, state, wake, stop_rx));
+                rt.block_on(run(cmd_tx, state, wake, stop_rx, clients));
             });
         if let Err(e) = spawned {
             log::warn!("remote control: {e}");
@@ -259,6 +287,7 @@ async fn run(
     state: watch::Receiver<Snapshot>,
     wake: Arc<dyn Fn() + Send + Sync>,
     mut stop: oneshot::Receiver<()>,
+    clients: Arc<AtomicUsize>,
 ) {
     let mut logged = false;
     loop {
@@ -271,7 +300,7 @@ async fn run(
                         logged = false;
                         tokio::select! {
                             _ = &mut stop => return,
-                            _ = accept_loop(listener, state.clone(), cmds.clone(), wake.clone()) => {}
+                            _ = accept_loop(listener, state.clone(), cmds.clone(), wake.clone(), clients.clone()) => {}
                         }
                     }
                     Err(e) => {
@@ -314,6 +343,7 @@ async fn accept_loop(
     state: watch::Receiver<Snapshot>,
     cmds: Sender<Cmd>,
     wake: Arc<dyn Fn() + Send + Sync>,
+    clients: Arc<AtomicUsize>,
 ) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -322,11 +352,31 @@ async fn accept_loop(
         let state = state.clone();
         let cmds = cmds.clone();
         let wake = wake.clone();
+        let client = Client::new(clients.clone());
         tokio::spawn(async move {
+            // The UI moves the position on for the client: wake it to start doing so.
+            wake();
             if let Err(e) = handle(stream, state, cmds, wake).await {
                 log::debug!("remote client: {e}");
             }
+            drop(client);
         });
+    }
+}
+
+/// Counts a connection for as long as it's held, ended or dropped with its server.
+struct Client(Arc<AtomicUsize>);
+
+impl Client {
+    fn new(count: Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count)
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -386,6 +436,12 @@ fn preview(text: &str) -> String {
     s
 }
 
+/// A YouTube video id: 11 of `A-Z a-z 0-9 - _`.
+fn video_id(v: &Value) -> Option<String> {
+    let id = v.as_str()?;
+    (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| id.to_owned())
+}
+
 /// `None` for a frame that isn't a command. The connection stays up.
 fn parse_cmd(text: &str) -> Option<Cmd> {
     let v: Value = serde_json::from_str(text).ok()?;
@@ -431,6 +487,28 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
         },
         // Not `from_secs_f64`: it panics on a negative, endless or too large number.
         "seek" => Cmd::Seek(Duration::try_from_secs_f64(value?.as_f64()?).ok()?),
+        "enqueue" => Cmd::Enqueue {
+            id: video_id(value?)?,
+            next: match v.get("next") {
+                None => false,
+                Some(n) => n.as_bool()?,
+            },
+        },
+        "remove" => Cmd::Remove {
+            index: usize::try_from(value?.as_u64()?).ok()?,
+            id: match v.get("id") {
+                None => None,
+                Some(id) => Some(id.as_str()?.to_owned()),
+            },
+        },
+        "move" => Cmd::Move {
+            from: usize::try_from(value?.as_u64()?).ok()?,
+            to: usize::try_from(v.get("to")?.as_u64()?).ok()?,
+            id: match v.get("id") {
+                None => None,
+                Some(id) => Some(id.as_str()?.to_owned()),
+            },
+        },
         _ => return None,
     })
 }
@@ -450,6 +528,36 @@ mod tests {
             Some(Cmd::Jump { index: 7, id: Some("abc".into()) })
         );
         assert_eq!(parse_cmd(r#"{"cmd":"seek","value":42.5}"#), Some(Cmd::Seek(Duration::from_millis(42_500))));
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQ"}"#),
+            Some(Cmd::Enqueue { id: "dQw4w9WgXcQ".into(), next: false })
+        );
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQ","next":true}"#),
+            Some(Cmd::Enqueue { id: "dQw4w9WgXcQ".into(), next: true })
+        );
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"not an id!"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"remove","value":4,"id":"abc"}"#),
+            Some(Cmd::Remove { index: 4, id: Some("abc".into()) })
+        );
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"move","value":5,"to":2}"#),
+            Some(Cmd::Move { from: 5, to: 2, id: None })
+        );
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":5}"#), None);
+        // Not a place in the queue, an id that isn't text, or Next that isn't true or false.
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":-1}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":1.5}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":"3"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":4,"id":7}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":1,"to":-2}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":1,"to":2,"id":null}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQ","next":"yes"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQQ"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXc/"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":42}"#), None);
         assert_eq!(parse_cmd(r#"{"cmd":"volume_up"}"#), Some(Cmd::VolumeUp));
         assert_eq!(parse_cmd(r#"{"cmd":"volume_down"}"#), Some(Cmd::VolumeDown));
         assert_eq!(
@@ -538,7 +646,7 @@ mod tests {
         tracks[70].title = "Changed far away".into();
         assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
         // Nor a change to a listed song the rows don't show.
-        tracks[10].duration = Some(200);
+        tracks[10].plays = Some(200);
         assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
         // A listed song's title, the next song playing, or songs moving do.
         tracks[10].title = "Renamed".into();
@@ -560,7 +668,7 @@ mod tests {
             title: "Song".into(),
             artist: "Artist".into(),
             playing: true,
-            up_next: Arc::new(vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None }]),
+            up_next: Arc::new(vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None, duration: None }]),
             ..Snapshot::default()
         };
         let v: Value = serde_json::from_str(&snapshot_json(&snap)).unwrap();
@@ -583,7 +691,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (_tx, rx) = watch::channel(Snapshot::default());
         let (cmd_tx, _cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {})));
+        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
 
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -608,7 +716,7 @@ mod tests {
             ..Snapshot::default()
         });
         let (cmd_tx, cmd_rx) = unbounded();
-        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {})));
+        tokio::spawn(accept_loop(listener, rx, cmd_tx, Arc::new(|| {}), Arc::default()));
 
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
             .await

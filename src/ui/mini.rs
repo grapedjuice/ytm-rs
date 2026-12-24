@@ -487,6 +487,14 @@ fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
     if mini { clamp_size(target).size() } else { target.size_at(zoom) }
 }
 
+/// Where `go` moves the window: the place's corner in points. macOS places it in the
+/// target monitor's points; Windows and X11 scale it by the window's current scale
+/// before winit takes it as physical pixels.
+fn place_pos(target: Place, zoom: f32, current_ppp: f32) -> Pos2 {
+    let ppp = if cfg!(target_os = "macos") { target.scale * zoom } else { current_ppp };
+    pos2(target.x, target.y) / ppp
+}
+
 /// How far up (points) a window at `outer` moves to stay above `area`'s bottom once it's
 /// `grow` taller: no further than the area's top.
 fn lift_for(outer: Rect, grow: f32, area: Rect) -> f32 {
@@ -523,6 +531,10 @@ enum Step {
     /// Waiting for the window to reach its new size (None: to be maximized) before the
     /// new layout shows.
     Settle(Option<Vec2>),
+    /// macOS: the pill's decorations are back; size the full window once its title bar is
+    /// under the content again.
+    #[cfg(target_os = "macos")]
+    Restore,
 }
 
 struct Switch {
@@ -551,6 +563,7 @@ pub struct Mini {
     #[cfg(target_os = "macos")]
     hover_area: Option<objc2::rc::Retained<objc2_app_kit::NSTrackingArea>>,
     swipe: swipe::Swipe,
+    snap: swipe::Snap,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
@@ -566,6 +579,9 @@ pub struct Mini {
     full_ex_style: Option<i32>,
     /// The card's lyrics button is on: its body is the lyrics.
     lyrics: bool,
+    /// Use Now playing's translations in the pill and card.
+    pub translation: bool,
+    pub next_line: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
     /// A two-finger swipe over it moves it to a screen corner, instead of scrolling.
@@ -574,6 +590,8 @@ pub struct Mini {
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
     pub pill_extended: bool,
+    /// A pill dropped near a corner or the middle of the top or bottom edge slides into it.
+    pub pill_snap: bool,
     /// How blurred the card's cover background is, 0–10 (0: sharp).
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
@@ -581,17 +599,15 @@ pub struct Mini {
     /// How solid the pill's and the card's background is, in percent: lower, what's
     /// behind the window shows through it.
     pub pill_opacity: f32,
+    /// Reused when more than one artist needs to be joined for display.
+    artist_buf: String,
     /// The blurred cover texture currently made for the card's background.
     cover_tex: Option<(String, egui::TextureHandle)>,
     /// The collapsed pill's lyric view: Lucid's look, at the pill's small size.
     pill_lyric_view: super::karaoke::View,
     /// The frame key that pill view was laid out for.
     pill_lyric_key: u64,
-    /// The full lyrics the pill shows, credits cleared, for that song and source.
-    pill_lyric_lines: Option<crate::lyrics::Lyrics>,
-    /// Which of those lines sing their romanization in place of the lyric.
-    pill_lyric_romanized: Vec<bool>,
-    /// The line being sung's block height, for the pill's one-line window.
+    /// How much of the line being sung the pill shows: all of it when it fits, else a row.
     pill_lyric_h: f32,
     /// The pill has the line being sung to show right now.
     pill_lyric_live: bool,
@@ -599,8 +615,6 @@ pub struct Mini {
     lyric_view: super::karaoke::View,
     /// The frame key that view was laid out for, so another song starts afresh.
     lyric_key: u64,
-    /// The full lyrics the card shows, credits cleared, for that song and source.
-    lyric_lines: Option<crate::lyrics::Lyrics>,
     /// The line being sung's block height, for the card's one-line window.
     lyric_h: f32,
     /// When the right-edge volume hint last showed (app time, s).
@@ -654,7 +668,7 @@ pub struct Mini {
     menu_button: Option<egui::Id>,
     /// While the card's menu lists playlists to add a song to: that song (the one playing
     /// as it opened, not whichever plays by the click), and what's searched for.
-    picking: Option<(crate::model::Track, String)>,
+    picking: Option<(crate::model::Track, Box<PlaylistPicker>)>,
     /// The window's size, and since when it's had it.
     sized: Option<(Vec2, f64)>,
     /// A size the video's shape was asked for from, so a desktop that says no isn't asked again.
@@ -676,6 +690,7 @@ impl Mini {
             #[cfg(target_os = "macos")]
             hover_area: None,
             swipe: Default::default(),
+            snap: Default::default(),
             on: false,
             #[cfg(target_os = "macos")]
             full_spaces: None,
@@ -685,23 +700,24 @@ impl Mini {
             all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
+            translation: get("mini_translation").is_some_and(|v| v == "1"),
+            next_line: get("mini_next_line").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
             swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
+            pill_snap: get("mini_pill_snap").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
+            artist_buf: String::new(),
             cover_tex: None,
             pill_lyric_view: Default::default(),
             pill_lyric_key: 0,
-            pill_lyric_lines: None,
-            pill_lyric_romanized: Vec::new(),
             pill_lyric_h: 0.0,
             pill_lyric_live: false,
             lyric_view: Default::default(),
             lyric_key: 0,
-            lyric_lines: None,
             lyric_h: 0.0,
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
@@ -884,10 +900,13 @@ impl Mini {
         #[cfg(any(target_os = "macos", windows))]
         storage.set_string("mini_all_spaces", if self.all_spaces { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
+        storage.set_string("mini_translation", if self.translation { "1" } else { "0" }.into());
+        storage.set_string("mini_next_line", if self.next_line { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
         storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
+        storage.set_string("mini_pill_snap", if self.pill_snap { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
@@ -933,6 +952,13 @@ impl Mini {
     /// Its lyrics button is on: the card's body, or the pill's line, is the lyrics.
     pub fn lyrics_on(&self) -> bool {
         self.lyrics
+    }
+
+    /// Called every frame, as the full window's lyrics are: the card's and the pill's lyric
+    /// glows go once they aren't drawn (the full window is back, or the lyrics are off).
+    pub fn release_hidden(&mut self, pass: u64) {
+        self.lyric_view.release_hidden(pass);
+        self.pill_lyric_view.release_hidden(pass);
     }
 
     /// The strip is showing (not mid-switch).
@@ -1245,6 +1271,12 @@ impl Mini {
                 (down || waited > 0.5).then_some(Step::Resize)
             }
             Step::Resize => Some(self.resize(ctx, to_mini)),
+            #[cfg(target_os = "macos")]
+            Step::Restore => {
+                titlebar::set_mini(false);
+                let now_place = Place::current(ctx);
+                Some(self.restore_full(ctx, now_place, frame(ctx)))
+            }
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
                 let size = go_size(target, ctx.zoom_factor(), to_mini);
@@ -1264,8 +1296,11 @@ impl Mini {
                     }
                     self.switch = None;
                     self.shown_at = now;
-                    // Shown again with the fade-in's first frame.
-                    if self.cloaked {
+                    // Shown again with the fade-in's first frame; the pill a frame later (the
+                    // check above), drawn and clipped by then.
+                    if to_mini && pill_now() {
+                        ctx.request_repaint();
+                    } else if self.cloaked {
                         self.cloaked = false;
                         crate::fullscreen::set_cloaked(false);
                     }
@@ -1379,11 +1414,10 @@ impl Mini {
         }
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
-            // Hidden first: the frame comes back at once, the size a frame or two later.
-            if !to_mini {
-                self.cloaked = true;
-                crate::fullscreen::set_cloaked(true);
-            }
+            // Hidden first: the frame comes back at once, the size a frame or two later; and
+            // on the way in, the window has the pill's size before it's clipped to the pill.
+            self.cloaked = true;
+            crate::fullscreen::set_cloaked(true);
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
         }
@@ -1415,45 +1449,73 @@ impl Mini {
             }
             self.up_next_lift = None;
             set_level(ctx, false);
-            // Kept until the window has settled: a save meanwhile still writes it.
-            match self.full {
-                Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
-                // Its monitor is gone: its size, in the middle of the strip's monitor.
-                full => {
-                    let zoom = ctx.zoom_factor();
-                    let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
-                    let max = full.is_some_and(|(_, max)| max);
-                    match ((self.screens.work_area)(), now_place) {
-                        (Some(area), Some(here)) => {
-                            // Its new place is the one to save (and restore down to).
-                            let target = centered(area, size, frame, here.scale, zoom);
-                            self.full = Some((target, max));
-                            self.go(ctx, target, max, false)
-                        }
-                        _ => {
-                            self.limits(ctx, false);
-                            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-                            Step::Settle(Some(size))
-                        }
+            #[cfg(target_os = "macos")]
+            if pill_now() {
+                // Wait a frame: the decorations the pill took off have to be back, with the
+                // title bar under the content, before the window is sized and maximized.
+                return Step::Restore;
+            }
+            self.restore_full(ctx, now_place, frame)
+        }
+    }
+
+    /// The full window's place to go back to, after the strip (or pill) has gone.
+    fn restore_full(&mut self, ctx: &egui::Context, now_place: Option<Place>, frame: Vec2) -> Step {
+        // Kept until the window has settled: a save meanwhile still writes it.
+        match self.full {
+            Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
+            // Its monitor is gone: its size, in the middle of the strip's monitor.
+            full => {
+                let zoom = ctx.zoom_factor();
+                let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
+                let max = full.is_some_and(|(_, max)| max);
+                match ((self.screens.work_area)(), now_place) {
+                    (Some(area), Some(here)) => {
+                        // Its new place is the one to save (and restore down to).
+                        let target = centered(area, size, frame, here.scale, zoom);
+                        self.full = Some((target, max));
+                        self.go(ctx, target, max, false)
+                    }
+                    _ => {
+                        self.limits(ctx, false);
+                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                        Step::Settle(Some(size))
                     }
                 }
             }
         }
     }
 
-    /// Move first, then the limits (changing them can resize the window at once, which
-    /// could carry it onto another monitor before the move), then the size.
+    /// Move and size the window for `target`. On Windows, move first, then the limits
+    /// (changing them can resize the window at once, which could carry it onto another
+    /// monitor before the move), then the size. On macOS size first: a full window's old
+    /// size at the target's corner can span two displays, and the system then keeps the
+    /// small one on the wrong display.
     fn go(&mut self, ctx: &egui::Context, target: Place, maximize: bool, mini: bool) -> Step {
-        let ppp = ctx.pixels_per_point();
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(target.x, target.y) / ppp));
-        self.limits(ctx, mini);
+        let zoom = ctx.zoom_factor();
+        let pos = place_pos(target, zoom, ctx.pixels_per_point());
+        let size = go_size(target, zoom, mini);
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
-        if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
-            // Points mean another size there: wait for the move to land.
-            return Step::Rescale(target);
+        #[cfg(target_os = "macos")]
+        {
+            self.limits(ctx, mini);
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
         }
-        let size = go_size(target, ctx.zoom_factor(), mini);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        #[cfg(not(target_os = "macos"))]
+        {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            self.limits(ctx, mini);
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        }
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
             return Step::Settle(None);
@@ -1479,6 +1541,25 @@ impl Mini {
     }
 }
 
+/// The same song can get better metadata without a new playback generation.
+fn display_text<'a>(track: Option<&'a crate::model::Track>, buf: &'a mut String) -> (&'a str, &'a str) {
+    let Some(track) = track else { return (crate::tr!("player-nothing-playing"), "") };
+    let artists = match track.artists.as_slice() {
+        [] => "",
+        [only] => &only.name,
+        [first, rest @ ..] => {
+            buf.clear();
+            buf.push_str(&first.name);
+            for artist in rest {
+                buf.push_str(", ");
+                buf.push_str(&artist.name);
+            }
+            buf.as_str()
+        }
+    };
+    (&track.title, artists)
+}
+
 /// The strip: cover, title and artists, rating and playback controls, a seek
 /// line along the bottom, and Up next / pin / full window / close at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
@@ -1496,14 +1577,18 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let pad = 12.0;
     let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
     match &track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0),
+        Some(t) => cover(ui, "mini-bar", art, t, theme::thumb_radius() + 1.0),
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 1.0, theme::glass_panel(0.08));
             icon_at(ui, art.center(), icon::MUSIC, 28.0, theme::text_faint());
         }
     }
     // The wheel over the cover sets the volume.
-    app.volume_wheel.cover(ui, art, false);
+    if !app.mini.swipe_to_corner && !egui::Popup::is_any_open(ui.ctx()) {
+        app.volume_wheel.cover(ui, r, false);
+    } else {
+        app.volume_wheel.cover(ui, art, false);
+    }
 
     // Leave the title the full row until the window controls appear.
     let scope = ui.scope_id();
@@ -1519,16 +1604,18 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let x1 = r.right() - 10.0;
     let text_w = (x1 - x0).max(20.0);
     let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
-    let (title, artists) = match &track {
-        Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
-        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
-    };
+    // The quality pill beside the name comes out of its width (Settings › Appearance).
+    let pill_w = track.as_ref().and_then(|t| super::nowplaying::quality_badge_width(app, ui, t)).map_or(0.0, |w| w + 6.0);
+    let (title, artists) = display_text(track.as_ref(), &mut app.mini.artist_buf);
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), title_w);
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), title, explicit, theme::semibold(14.5), theme::text(), (title_w - pill_w).max(10.0));
     if let Some(t) = &track {
         named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
     }
-    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
+    text_at(ui, pos2(x0, art.top() + 22.0), artists, theme::regular(12.5), theme::text_dim(), text_w);
+    if pill_w > 0.0 && let Some(t) = &track {
+        super::nowplaying::quality_badge_at(app, ui, pos2(tr.right() + 6.0, tr.center().y - 12.0), t, false);
+    }
 
     if !cfg!(target_os = "macos") {
         let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
@@ -1701,7 +1788,7 @@ fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
                 ui.painter().rect_filled(rect, 6.0, theme::glass(0.08));
             }
             let art = Rect::from_min_size(rect.min + Vec2::splat(4.0), Vec2::splat(UP_NEXT_ROW - 8.0));
-            paint_cover(ui, art, &t.thumbs, theme::thumb_radius(), 1.0);
+            widgets::paint_song_cover(ui, art, t, theme::thumb_radius());
             let (x, w) = (art.right() + 10.0, rect.right() - art.right() - 16.0);
             let artists = t.artist_line();
             text_at(ui, pos2(x, rect.top() + 4.0), &t.title, theme::semibold(12.5), theme::text(), w);
@@ -1838,7 +1925,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
                 let sharp = if app.mini.cover_tex.is_some() { 1.0 - blur } else { 1.0 };
                 if sharp > 0.001 {
                     let tint = if theme::light() { Color32::from_gray(224) } else { Color32::from_gray(140) };
-                    widgets::paint_cover_fill(&art, card, &t.thumbs, tint.gamma_multiply(sharp));
+                    widgets::paint_song_cover_fill(&art, card, t, tint.gamma_multiply(sharp));
                 }
                 let scrim = if theme::light() { theme::with_alpha(Color32::WHITE, 0.5) } else { theme::shade(0.3) };
                 ui.painter().rect_filled(rect, radius, scrim);
@@ -1880,10 +1967,11 @@ fn pill_btn(key: &str) -> egui::Id {
 fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<String>, now: f64, in_card: bool, active: bool) {
     let ctx = ui.ctx().clone();
     // The cover, with how far the song has got around it.
-    let track = app.current().cloned();
+    let track = app.current();
+    let enabled = track.is_some();
     let c = pos2(rect.left() + 27.0, rect.center().y);
     let status = app.audio.status.clone();
-    let total = song_length(app, track.as_ref());
+    let total = song_length(app, track);
     let frac = if total > 0.0 { (status.position_smooth().as_secs_f32() / total).clamp(0.0, 1.0) } else { 0.0 };
     ui.painter().circle_stroke(c, 18.5, egui::Stroke::new(2.0, theme::glass(0.2)));
     if frac > 0.0 {
@@ -1895,14 +1983,18 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts.collect(), egui::epaint::PathStroke::new(2.0, app.accent_color()))));
     }
     let art = Rect::from_center_size(c, Vec2::splat(32.0));
-    match &track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, 16.0, 1.0),
+    match track {
+        Some(t) => cover(ui, "mini-round", art, t, 16.0),
         None => {
             ui.painter().rect_filled(art, 16.0, theme::glass_panel(0.08));
             icon_at(ui, c, icon::MUSIC, 15.0, theme::text_faint());
         }
     }
-    app.volume_wheel.cover(ui, art, true);
+    if !app.mini.swipe_to_corner && !egui::Popup::is_any_open(ui.ctx()) {
+        app.volume_wheel.cover(ui, rect, false);
+    } else {
+        app.volume_wheel.cover(ui, art, true);
+    }
 
     // Title and artists, making room for the buttons as they slide out. The collapsed
     // pill's mic takes one more button's room there (the card's capsule has its own).
@@ -1911,11 +2003,6 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let x0 = c.x + 30.0;
     let text_w = (rect.right() - 14.0 - (126.0 + shift + extra) * reveal - x0).max(10.0);
     let cy = rect.center().y;
-    let (title, artists) = match &track {
-        Some(t) => (t.title.clone(), t.artist_line()),
-        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
-    };
-    let explicit = track.as_ref().is_some_and(|t| t.explicit);
     // The pill's lyric line: Lucid's look whatever theme the app uses, opening when the
     // lyrics are on and the pointer is away while the title and artists slide up out of it.
     let lyrics_on = app.mini.lyrics && !in_card;
@@ -1947,8 +2034,11 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
                 credit_link(&detail_ui, pos2(x0, y + dy), &text, &url, font, color, text_w);
             }
         } else {
-            widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), &title, explicit, theme::semibold(13.0), theme::text(), text_w);
-            text_at(&detail_ui, pos2(x0, cy + 2.0 + dy), &artists, theme::regular(11.5), theme::text_dim(), text_w);
+            let track = app.queue.current();
+            let (title, artists) = display_text(track, &mut app.mini.artist_buf);
+            let explicit = track.is_some_and(|t| t.explicit);
+            widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), title, explicit, theme::semibold(13.0), theme::text(), text_w);
+            text_at(&detail_ui, pos2(x0, cy + 2.0 + dy), artists, theme::regular(11.5), theme::text_dim(), text_w);
         }
     }
 
@@ -1967,7 +2057,6 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         }
         if live { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
     };
-    let enabled = track.is_some();
     let right = rect.right();
     // Which way it'll open from here, while the window is the pill's.
     let up = if app.mini.card { app.mini.up } else { app.mini.opens_up(&ctx) };
@@ -2060,6 +2149,20 @@ fn credit_link(ui: &Ui, pos: Pos2, text: &str, url: &str, font: egui::FontId, co
     widgets::tip_if_elided(ui, r, &g, text);
 }
 
+/// The pill has room for one line. Keep its usual romanization or original wherever
+/// the source has no translation. Translated words have no timing of their own.
+fn pill_lines<'a>(roman: &mut [Option<super::karaoke::Roman<'a>>], trans: &[Option<&'a str>]) {
+    for (line, translation) in roman.iter_mut().zip(trans) {
+        if let Some(text) = translation.filter(|t| !t.trim().is_empty()) {
+            *line = Some(super::karaoke::Roman::Text(text));
+        }
+    }
+}
+
+fn mini_translates(app: &App, lyrics: &crate::lyrics::Lyrics) -> bool {
+    app.mini.translation && app.show_trans && !app.lyric_prefs.skips_translation(lyrics.language.as_deref())
+}
+
 /// The pill's lyric line: Lucid's look and word sweep, always, whatever theme the rest of
 /// the app uses. It gets the whole lyrics set so its normal scroll rolls the next line in.
 fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
@@ -2085,47 +2188,42 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
-    // The pill has room for one row: with romanization on, it is sung in place of the
-    // line (#769).
-    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let translate = mini_translates(app, lyrics);
+    let (mut roman, trans) = super::nowplaying::decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
+    if translate {
+        pill_lines(&mut roman, &trans);
+    }
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut h);
         lyrics.provider.key().hash(&mut h);
-        "lucid".hash(&mut h);
         13.0_f32.to_bits().hash(&mut h);
         super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
-    if app.mini.pill_lyric_key != key || app.mini.pill_lyric_lines.is_none() {
+    if app.mini.pill_lyric_key != key {
         app.mini.pill_lyric_key = key;
         app.mini.pill_lyric_view.reset();
         app.mini.pill_lyric_h = 0.0;
-        // Keep the songwriters and Unison credit: the renderer appends them after the
-        // last line, and the lyrics must carry their attribution here too.
-        let (lines, flags) = romanized(lyrics, &roman);
-        (app.mini.pill_lyric_lines, app.mini.pill_lyric_romanized) = (Some(lines), flags);
     }
-    let full = app.mini.pill_lyric_lines.as_ref().expect("the pill's lyrics were cached above");
     let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
     let band_h = ui.ctx().animate_value_with_time(egui::Id::unique(("pill-lyric-band", key)), target_h, 0.2);
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(band.intersect(area).intersect(clip));
-    let lucid = crate::preset::get("lucid");
     let frame = super::karaoke::Frame {
-        lyrics: full,
+        lyrics,
         key,
-        roman: Vec::new(),
+        roman,
         trans: Vec::new(),
-        romanized: &app.mini.pill_lyric_romanized,
+        roman_only: true,
         t,
         playing,
         now,
         rect: area,
-        style: &lucid.lyrics,
-        accent: crate::preset::hex(&lucid.accent).unwrap_or(Color32::WHITE),
+        style: crate::preset::pill_lyrics(),
+        accent: Color32::WHITE,
         centered: false,
         own: super::karaoke::Own {
             scale: 1.0,
@@ -2134,10 +2232,11 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             size: Some(13.0),
             anchor: Some(0.5),
             padding: Some(0.0),
-            // Light mode gets black ink instead of a dark backdrop behind Lucid's white.
+            // Light mode gets black ink instead of a dark backdrop behind the style's white.
             ink: theme::light().then_some(Color32::BLACK),
             follow: true,
             active_row: true,
+            next_line: app.mini.next_line,
         },
         fullscreen: false,
         glass_chip: None,
@@ -2155,54 +2254,6 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
     }
     app.mini.pill_lyric_live = true;
-}
-
-/// The lyrics with each line's romanization sung in its place: its own timing when it
-/// has one, else its words spread over the line's time (a line sung word by word) or
-/// swept across the line. With it, which lines were swapped, to keep those in the app
-/// font rather than the lyrics font.
-fn romanized(lyrics: &crate::lyrics::Lyrics, roman: &[Option<super::karaoke::Roman<'_>>]) -> (crate::lyrics::Lyrics, Vec<bool>) {
-    let mut out = lyrics.clone();
-    let mut swapped = vec![false; out.lines.len()];
-    for ((line, r), swapped) in out.lines.iter_mut().zip(roman).zip(&mut swapped) {
-        match r {
-            Some(super::karaoke::Roman::Timed(parts, text)) => (line.text, line.parts) = ((*text).to_owned(), parts.to_vec()),
-            // A blank romanization keeps the lyric it would replace.
-            Some(super::karaoke::Roman::Text(text)) if !text.trim().is_empty() => {
-                // Word by word, a romanization that wraps rolls the pill on to its next
-                // row only once the first is sung.
-                let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
-                (line.text, line.parts) = ((*text).to_owned(), parts);
-            }
-            Some(super::karaoke::Roman::Text(_)) | None => continue,
-        }
-        *swapped = true;
-    }
-    (out, swapped)
-}
-
-/// `text`'s words as parts sharing `dur` from `start` by their length. Spaces take no
-/// time: they go with the word before them (or, at the start, the first word).
-fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
-    let mut words: Vec<String> = Vec::new();
-    for w in text.split_inclusive(char::is_whitespace) {
-        match words.last_mut() {
-            Some(last) if w.trim().is_empty() || last.trim().is_empty() => last.push_str(w),
-            _ => words.push(w.to_owned()),
-        }
-    }
-    let weight = |w: &str| w.trim().chars().count() as i64;
-    let total: i64 = words.iter().map(|w| weight(w)).sum();
-    let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
-    let mut done = 0;
-    words
-        .into_iter()
-        .map(|w| {
-            let from = at(done);
-            done += weight(&w);
-            crate::lyrics::Part { start: from, dur: at(done) - from, text: w, bg: false }
-        })
-        .collect()
 }
 
 /// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
@@ -2224,8 +2275,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
-    // The card shows romanization under the line, as Now playing does (#769).
-    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let translate = mini_translates(app, lyrics);
+    let (roman, trans) = super::nowplaying::decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2235,17 +2286,17 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
+        // An installed theme replaced by a newer version keeps its id, not its place.
+        std::ptr::from_ref(app.lyric_prefs.style(app.look())).hash(&mut h);
+        app.roman_only.hash(&mut h);
         super::nowplaying::hash_roman(&roman, &mut h);
+        trans.hash(&mut h);
         h.finish()
     };
-    if app.mini.lyric_key != key || app.mini.lyric_lines.is_none() {
+    if app.mini.lyric_key != key {
         app.mini.lyric_key = key;
         app.mini.lyric_view.reset();
-        // Keep the songwriters and Unison credit: the renderer appends them after the
-        // last line, and the lyrics must carry their attribution here too.
-        app.mini.lyric_lines = Some(lyrics.clone());
     }
-    let full = app.mini.lyric_lines.as_ref().expect("the lyrics were cached above");
     let playing = app.playing();
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
@@ -2254,22 +2305,20 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     // Unison's credit gets its turn before a crossfade can take the song away.
     let t = credit_due(app, lyrics, t, off).map_or(t, |end| t.max(end + 0.05));
     // The whole lyrics are fed to the renderer, so its normal scroll runs between lines.
-    // With the chrome showing, the band is only the line being sung: the next line rolls
-    // through during the transition, but at rest only the active line is in the card. With
-    // the chrome hidden, the band opens to the whole card and the neighbours show, fading
-    // toward its edges like the normal player.
+    // Keep the band around the pair in preview mode. Otherwise hiding the controls
+    // opens it to the whole card, including the surrounding lyrics.
     let target_h = if app.mini.lyric_h > 0.0 { (app.mini.lyric_h + 12.0).min(area.height()) } else { 96.0_f32.min(area.height()) };
     let one_h = ui.ctx().animate_value_with_time(egui::Id::unique(("mini-lyric-band", key)), target_h, 0.2);
-    let band_h = egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0));
+    let band_h = if app.mini.next_line { one_h } else { egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0)) };
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(band.intersect(area));
     let frame = super::karaoke::Frame {
-        lyrics: full,
+        lyrics,
         key,
         roman,
-        trans: Vec::new(),
-        romanized: &[],
+        trans,
+        roman_only: app.roman_only,
         t,
         playing,
         now,
@@ -2288,6 +2337,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             ink: theme::light().then_some(Color32::BLACK),
             follow: false,
             active_row: false,
+            next_line: app.mini.next_line,
         },
         fullscreen: false,
         glass_chip: app.look().app.glass.instrumental,
@@ -2305,7 +2355,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     if let Some(s) = out.seek {
         // A line clicked in the card seeks like one in Now playing: leave any reader
         // scrolling behind, and put the line's time on the player's clock.
-        let at = s + app.lyric_prefs.offset(id, full.provider, full.sync == crate::lyrics::Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
+        let at = s + off + app.audio.status.lyric_latency().as_secs_f64();
         app.mini.lyric_view.resume();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
@@ -2487,13 +2537,17 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     // The cover, title, artists, album and rating controls.
     let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(68.0));
     match &track {
-        Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 4.0, 1.0),
+        Some(t) => cover(ui, "mini", art, t, theme::thumb_radius() + 4.0),
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 4.0, theme::glass_panel(0.08));
             icon_at(ui, art.center(), icon::MUSIC, 26.0, theme::text_faint());
         }
     }
-    app.volume_wheel.cover(ui, art, false);
+    if !app.mini.swipe_to_corner && !egui::Popup::is_any_open(ui.ctx()) {
+        app.volume_wheel.cover(ui, cr, false);
+    } else {
+        app.volume_wheel.cover(ui, art, false);
+    }
     // The cover is the card's play/pause: a click there, and again to carry on.
     let art_hit = ui.interact(art, ui.scope_id().with("card-art"), Sense::click());
     let art_hit = named(art_hit, if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
@@ -2506,9 +2560,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let text_w = (rt - if show_dislike { 68.0 } else { 34.0 } - x0).max(20.0);
     match &track {
         Some(t) => {
-            let tr = widgets::title_at(ui, pos2(x0, art.top() + 6.0), &t.title, t.explicit, theme::semibold(15.0), theme::text(), text_w);
+            let (title, artists) = display_text(Some(t), &mut app.mini.artist_buf);
+            let tr = widgets::title_at(ui, pos2(x0, art.top() + 6.0), title, t.explicit, theme::semibold(15.0), theme::text(), text_w);
             named(ui.interact(tr, ui.scope_id().with("card-title"), Sense::hover()), &widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
-            text_at(ui, pos2(x0, art.top() + 27.0), &t.artist_line(), theme::regular(12.5), theme::text_dim(), text_w);
+            text_at(ui, pos2(x0, art.top() + 27.0), artists, theme::regular(12.5), theme::text_dim(), text_w);
             if let Some(album) = &t.album {
                 text_at(ui, pos2(x0, art.top() + 45.0), &album.name, theme::regular(12.0), theme::text_faint(), text_w);
             }
@@ -2619,16 +2674,16 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
     if !menu_open(app, &ctx) {
         app.mini.picking = None;
     }
-    // What's heard, as the card's like button has it: a song version standing in for the video.
-    let t = app.playing_track().cloned().unwrap_or_else(|| t.clone());
     let mut pick = None;
     // Centered under the ⋮, the one place the whole menu fits inside the card.
     widgets::menu_popup(&resp).align(egui::RectAlign::BOTTOM).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         widgets::menu_body(ui, MENU_W);
-        if let Some((song, query)) = app.mini.picking.take() {
-            app.mini.picking = pick_playlist(app, ui, &song, query).map(|q| (song, q));
+        if let Some((song, picker)) = app.mini.picking.take() {
+            app.mini.picking = pick_playlist(app, ui, &song, picker).map(|picker| (song, picker));
             return;
         }
+        // What's heard, as the card's like button has it: a song version standing in for the video.
+        let t = app.playing_track().unwrap_or(t).clone();
         let asked = app.actions.len();
         super::nowplaying::heard_action_icons(app, ui, &t);
         // The full window's dialog doesn't show here: the menu lists the playlists instead.
@@ -2659,29 +2714,89 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
     });
     // Its icons close the menu as they're clicked: open again, as the list.
     if let Some(song) = pick {
-        app.mini.picking = Some((song, String::new()));
+        app.mini.picking = Some((song, Box::default()));
         egui::Popup::open_id(&ctx, resp.id.with("popup"));
     }
 }
 
-/// The card menu's playlists, searchable, in the room the card has below the ⋮: a click
-/// adds the song to one and closes the menu, and the back row goes back to the menu.
-/// The query, while it's still listing.
-fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query: String) -> Option<String> {
+/// Kept only while the menu is open. The library can change between a press and
+/// its release, so check the live IDs before reusing any indices.
+#[derive(Default)]
+struct PlaylistPicker {
+    query: String,
+    pinned: Vec<String>,
+    ids: Vec<Option<String>>,
+    order: Vec<usize>,
+    previous: String,
+    titles: Vec<PickerTitle>,
+    matches: Vec<usize>,
+}
+
+#[derive(Default)]
+struct PickerTitle {
+    raw: String,
+    folded: String,
+}
+
+fn picker_id(card: &crate::model::Card) -> Option<&str> {
+    match &card.target {
+        crate::model::Target::Playlist(id) if id.starts_with("PL") => Some(id),
+        _ => None,
+    }
+}
+
+impl PlaylistPicker {
+    fn rows(&mut self, cards: &[crate::model::Card], pinned: &[String]) -> &[usize] {
+        use super::find::fold;
+
+        let reordered = self.pinned != pinned || !self.ids.iter().map(Option::as_deref).eq(cards.iter().map(picker_id));
+        if reordered {
+            pinned.clone_into(&mut self.pinned);
+            self.ids = cards.iter().map(|card| picker_id(card).map(str::to_owned)).collect();
+            let playlists = (0..cards.len()).filter(|&i| self.ids[i].is_some());
+            self.order = super::collections::pinned_first(pinned, cards, playlists);
+            self.previous.clear();
+        }
+
+        let query = self.query.trim();
+        if query.is_empty() {
+            return &self.order;
+        }
+        if query != self.previous || !self.titles.iter().map(|t| &t.raw).eq(cards.iter().map(|c| &c.title)) {
+            let folded = fold(query);
+            let words: Vec<_> = folded.split_whitespace().collect();
+            self.titles.resize_with(cards.len(), PickerTitle::default);
+            for (title, card) in self.titles.iter_mut().zip(cards) {
+                if title.raw != card.title {
+                    title.raw.clone_from(&card.title);
+                    title.folded = fold(&card.title);
+                }
+            }
+            self.matches.clear();
+            self.matches.extend(self.order.iter().copied().filter(|&i| words.iter().all(|word| self.titles[i].folded.contains(word))));
+            query.clone_into(&mut self.previous);
+        }
+        &self.matches
+    }
+}
+
+/// The card menu's playlists. A click adds the song that was playing when it opened.
+fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut picker: Box<PlaylistPicker>) -> Option<Box<PlaylistPicker>> {
     if pick_row(ui, None, Some(icon::CHEVRON_LEFT), crate::tr!("ui-add-playlist")) {
         return None;
     }
     ui.add_space(4.0);
-    let changed = super::dialogs::search_field(ui, &mut query, 30.0);
+    let changed = super::dialogs::search_field(ui, &mut picker.query, 30.0);
     ui.add_space(4.0);
-    let cards = app.playlists_to_add_to(&query);
-    if cards.is_empty() {
+    let cards = app.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);
+    let rows = picker.rows(cards, &app.pinned);
+    if rows.is_empty() {
         ui.add_space(6.0);
-        if !query.trim().is_empty() {
+        if !picker.query.trim().is_empty() {
             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(13.0)).color(theme::text_dim()));
         }
         ui.add_space(6.0);
-        return Some(query);
+        return Some(picker);
     }
     // Down to the card's foot, less the menu's margin and the card's rounded corners.
     let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - 22.0;
@@ -2689,28 +2804,36 @@ fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query:
     if changed {
         list = list.vertical_scroll_offset(0.0);
     }
-    let mut added = false;
-    list.show(ui, |ui| {
-        for card in &cards {
-            let crate::model::Target::Playlist(id) = &card.target else { continue };
-            // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
-            if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
-                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask, false);
-                added = true;
-            }
-        }
-    });
-    if added {
+    if let Some(id) = pick_rows(ui, list, cards, rows) {
+        app.add_to_playlist(id, std::slice::from_ref(t), crate::ytm::Duplicates::Ask, false);
         ui.close();
         return None;
     }
-    Some(query)
+    Some(picker)
+}
+
+fn pick_rows(ui: &mut Ui, list: egui::ScrollArea, cards: &[crate::model::Card], rows: &[usize]) -> Option<String> {
+    list.show_rows(ui, pick_row_height(), rows.len(), |ui, visible| {
+        for &index in &rows[visible] {
+            let card = &cards[index];
+            let crate::model::Target::Playlist(id) = &card.target else { continue };
+            // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
+            if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
+                return Some(id.clone());
+            }
+        }
+        None
+    }).inner
+}
+
+fn pick_row_height() -> f32 {
+    crate::preset::active().app.menu_look.row_px.max(30.0)
 }
 
 /// A row of the card's playlist list, the menu's rows' height with a small cover.
 fn pick_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str) -> bool {
     let m = crate::preset::active().app.menu_look;
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(30.0)), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), pick_row_height()), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
@@ -2823,7 +2946,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
             let fit = vec2(16.0, 9.0) * (r.width() / 16.0).min(r.height() / 9.0);
             super::nowplaying::video_placeholder(ui, Rect::from_center_size(r.center(), fit), v, 0.0);
         }
-        (None, None, Some(t)) => paint_cover(ui, Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), &t.thumbs, theme::thumb_radius() + 2.0, 1.0),
+        (None, None, Some(t)) => cover(ui, "pip", Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), t, theme::thumb_radius() + 2.0),
         (None, None, None) => icon_at(ui, r.center(), icon::MUSIC, 32.0, theme::text_faint()),
     }
 
@@ -2911,6 +3034,12 @@ fn close_window(app: &mut App, ctx: &egui::Context) {
 }
 
 /// The song's length in seconds: its stream's, else what it's listed with, else 0.
+/// The song's cover at `art`, dissolving from the last song's (see [`super::cover_fade`]).
+fn cover(ui: &mut Ui, place: &str, art: Rect, t: &crate::model::Track, radius: f32) {
+    let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, place, t, |ui, t| widgets::paint_song_cover_shown(ui, art, t, radius, px));
+}
+
 fn song_length(app: &App, track: Option<&crate::model::Track>) -> f32 {
     app.audio.status.duration().map(|d| d.as_secs_f32()).or(track.and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
 }
@@ -2964,41 +3093,117 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pill_sings_the_romanization_in_place_of_the_line() {
-        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
-        let part = |start, text: &str| Part { start, dur: 400, text: text.to_owned(), bg: false };
-        let lines = vec![
-            // Shipped with its own timing.
-            Line { start: 0, dur: 800, text: "君に".into(), parts: vec![part(0, "君"), part(400, "に")], romanization: Some("kimi ni".into()), timed_roman: vec![part(0, "kimi "), part(400, "ni")], ..Default::default() },
-            // Only the translation service's, untimed.
-            Line { start: 1000, dur: 800, text: "会いたい".into(), parts: vec![part(1000, "会い"), part(1400, "たい")], ..Default::default() },
-            Line { start: 2000, dur: 800, text: "hello".into(), parts: vec![part(2000, "hello")], ..Default::default() },
-        ];
-        let lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
-        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), Some("hello".into())], trans: vec![], lines_hash: 0 };
-        let extras = ("v".to_owned(), Provider::BLyricsRich.key().to_owned(), "en".to_owned(), extras);
-        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
-        let (out, swapped) = romanized(&lyrics, &roman);
-        // Those lines keep the app font, not the lyrics font.
-        assert_eq!(swapped, [true, true, false]);
-        assert_eq!(out.lines[0].text, "kimi ni");
-        assert_eq!(out.lines[0].parts, lyrics.lines[0].timed_roman);
-        assert_eq!(out.lines[1].text, "ai tai");
-        // An untimed romanization's words share the line's time by their length.
-        let spread = |start, dur, text: &str| Part { start, dur, text: text.to_owned(), bg: false };
-        assert_eq!(out.lines[1].parts, vec![spread(1000, 320, "ai "), spread(1320, 480, "tai")]);
-        assert_eq!(out.lines[2], lyrics.lines[2]);
-        // Switched off, the pill sings the lyrics as they are.
-        let (roman, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);
-        let (out, swapped) = romanized(&lyrics, &roman);
-        assert_eq!(out.lines, lyrics.lines);
-        assert_eq!(swapped, [false, false, false]);
+    fn pill_falls_back_to_romanization_or_original_per_line() {
+        use super::super::karaoke::Roman;
+        let mut lines = [Some(Roman::Text("asa")), Some(Roman::Text("yoru")), None, None];
+        pill_lines(&mut lines, &[Some("morning"), None, Some(" "), Some("wind")]);
+        assert_eq!(lines.map(|line| line.map(Roman::text)), [Some("morning"), Some("yoru"), None, Some("wind")]);
+    }
+
+    fn playlist_card(id: &str, title: &str) -> crate::model::Card {
+        crate::model::Card {
+            title: title.into(), subtitle: String::new(), thumbs: vec![], target: crate::model::Target::Playlist(id.into()),
+            round: false, links: vec![], album: None,
+        }
     }
 
     #[test]
-    fn spread_romanization_spaces_take_no_singing_time() {
-        let part = |start, dur, text: &str| crate::lyrics::Part { start, dur, text: text.to_owned(), bg: false };
-        assert_eq!(spread(" ai  tai", 0, 500), vec![part(0, 200, " ai  "), part(200, 300, "tai")]);
+    fn picker_follows_edits_deletion_undo_and_pins_during_search() {
+        use crate::model::Target;
+        let mut picker = PlaylistPicker::default();
+        let mut cards = vec![playlist_card("PL1", "Été Mix"), playlist_card("PL2", "夜"), playlist_card("PL3", "Mix été")];
+        let pinned = ["PL3".into(), "PL1".into()];
+        assert_eq!(picker.rows(&cards, &pinned), [2, 0, 1]);
+        picker.query = "  mix  ETE ".into();
+        assert_eq!(picker.rows(&cards, &pinned), [2, 0]);
+        assert_eq!(picker.rows(&cards, &[]), [0, 2]);
+        cards[0].title = "夕方".into();
+        assert_eq!(picker.rows(&cards, &pinned), [2]);
+        let deleted = cards.remove(2);
+        assert!(picker.rows(&cards, &pinned).is_empty());
+        cards.insert(0, deleted);
+        assert_eq!(picker.rows(&cards, &pinned), [0]);
+        cards[0].target = Target::Artist("PL3".into());
+        assert!(picker.rows(&cards, &pinned).is_empty());
+        cards[0].target = Target::Playlist("LM".into());
+        picker.query = "  ".into();
+        assert_eq!(picker.rows(&cards, &pinned), [1, 2]);
+        cards.swap(1, 2);
+        picker.query = "夜".into();
+        assert_eq!(picker.rows(&cards, &pinned), [1]);
+        assert!(picker.rows(&[], &pinned).is_empty());
+        assert_eq!(picker.rows(&cards, &pinned), [1]);
+    }
+
+    #[test]
+    fn picker_agrees_with_the_full_window_during_typing_and_reload() {
+        let mut picker = PlaylistPicker::default();
+        let mut cards = vec![playlist_card("PL1", "Chill Été"), playlist_card("PL2", "Morning"), playlist_card("PL3", "夜の歌")];
+        let pinned = ["PL3".into(), "PL1".into()];
+        for (n, query) in ["", "ch", "chill ete", "ETE", "", "ETE", "夜", "歌", "none", " ", "chill"].iter().enumerate() {
+            if n == 5 { cards[0].title = "Evening".into(); }
+            if n == 7 { cards.rotate_left(1); }
+            picker.query = query.to_string();
+            let expected: Vec<_> = super::super::collections::pinned_first(&pinned, &cards, 0..cards.len()).into_iter()
+                .filter(|&i| super::super::find::has_words(&cards[i].title, query))
+                .collect();
+            assert_eq!(picker.rows(&cards, &pinned), expected, "{query}");
+            assert_eq!(picker.rows(&cards, &pinned), expected, "redraw {query}");
+        }
+    }
+
+    #[test]
+    fn playlist_click_tracks_the_id_after_scrolling_and_reordering() {
+        use egui::{Event, Modifiers, PointerButton};
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, "Inter", &[]);
+        let mut cards: Vec<_> = (0..500).map(|i| playlist_card(&format!("PL{i}"), &format!("Music {i}"))).collect();
+        let mut picker = PlaylistPicker::default();
+        let mut frame = |cards: &[crate::model::Card], row: usize, button: Option<bool>| {
+            let pos = pos2(50.0, 18.0);
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(256.0, 180.0))), ..Default::default() };
+            input.events.push(Event::PointerMoved(pos));
+            if let Some(pressed) = button {
+                input.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            }
+            let mut picked = None;
+            ctx.run_ui(input, |ui| {
+                widgets::menu_body(ui, MENU_W);
+                let offset = row as f32 * (pick_row_height() + ui.spacing().item_spacing.y);
+                let list = egui::ScrollArea::vertical().max_height(144.0).vertical_scroll_offset(offset);
+                picked = pick_rows(ui, list, cards, picker.rows(cards, &[]));
+            }).textures_delta.clear();
+            picked
+        };
+        frame(&cards, 0, None);
+        frame(&cards, 250, None);
+        frame(&cards, 250, Some(true));
+        assert_eq!(frame(&cards, 250, Some(false)).as_deref(), Some("PL250"));
+        frame(&cards, 250, Some(true));
+        cards.swap(250, 251);
+        assert_eq!(frame(&cards, 250, Some(false)), None);
+        frame(&cards, 0, None);
+        frame(&cards, 0, Some(true));
+        assert_eq!(frame(&cards, 0, Some(false)).as_deref(), Some("PL0"));
+    }
+
+    #[test]
+    fn mini_labels_follow_in_place_edits_and_the_empty_state() {
+        use crate::model::{Link, Track};
+        let mut buf = String::new();
+        let artist = |name: &str| Link { name: name.into(), id: None };
+        let mut track = Track { id: "song".into(), title: "First".into(), artists: vec![artist("A")], ..Default::default() };
+        assert_eq!(display_text(Some(&track), &mut buf), ("First", "A"));
+        track.title = "Updated".into();
+        track.artists = vec![artist("B"), artist("C")];
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", "B, C"));
+        track.artists.reverse();
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", "C, B"));
+        track.artists.clear();
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", ""));
+        track.id.clear();
+        assert_eq!(display_text(None, &mut buf), (crate::tr!("player-nothing-playing"), ""));
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", ""));
     }
 
     #[test]
@@ -3297,6 +3502,23 @@ mod tests {
         assert_ne!(key(None, &[]), key(None, &[1]));
     }
 
+    /// A saved place moves using the scale the platform takes the position in: its own
+    /// monitor's on macOS, the current window's elsewhere.
+    #[test]
+    fn a_place_moves_in_the_scale_the_platform_uses() {
+        let on_2x = Place { x: 3000.0, y: 900.0, w: 292.0, h: 58.0, scale: 2.0, zoom: 1.0 };
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(1500.0, 450.0));
+            assert_eq!(place_pos(on_2x, 2.0, 1.5), pos2(750.0, 225.0));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(2000.0, 600.0));
+            assert_eq!(place_pos(on_2x, 2.0, 3.0), pos2(1000.0, 300.0));
+        }
+    }
+
     #[test]
     fn a_strip_saved_at_another_zoom_keeps_its_height() {
         // Saved at 100% (with a short height, as one could be), opened at 125%: the same
@@ -3340,6 +3562,10 @@ mod tests {
         // background starts slightly blurred and mostly visible.
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
+        assert!(!m.translation);
+        assert!(!m.next_line);
+        assert!(Mini::load(|k| (k == "mini_next_line").then(|| "1".to_owned())).next_line);
+        assert!(Mini::load(|k| (k == "mini_translation").then(|| "1".to_owned())).translation);
         #[cfg(any(target_os = "macos", windows))]
         {
             assert!(m.all_spaces);
@@ -3348,6 +3574,9 @@ mod tests {
         // Two-finger scrolling over it changes the volume unless swiping is turned on.
         assert!(!m.swipe_to_corner);
         assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);
+        // The pill stays where it's put unless snapping is turned on.
+        assert!(!m.pill_snap);
+        assert!(Mini::load(|k| (k == "mini_pill_snap").then(|| "1".to_owned())).pill_snap);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
         // The pill is solid unless made see-through, and never so far that it's gone.
         assert_eq!(m.pill_opacity, 100.0);

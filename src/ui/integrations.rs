@@ -137,7 +137,8 @@ impl App {
             artist: t.artist_line(),
             cover: None,
         };
-        let (art, id, generation) = (backend::art_url(&t), t.id, self.generation);
+        let art = if crate::covers::hidden() { None } else { backend::art_url(&t) };
+        let (id, generation) = (t.id, self.generation);
         n.expect(generation);
         let dir = self.backend.data_dir().join("notification-cover");
         let http = self.backend.http();
@@ -157,6 +158,8 @@ impl App {
                 .ok(),
                 None => None,
             };
+            // Covers may have been hidden while it downloaded.
+            let cover = cover.filter(|_| !crate::covers::hidden());
             n.show(generation, crate::notify::Song { cover, ..song });
         });
     }
@@ -178,6 +181,8 @@ impl App {
         let up_next = self.remote.up_next(self.queue.entries.iter().map(|e| &e.track), self.queue.index);
         let track = self.playing_track();
         self.remote.publish(crate::remote::Snapshot {
+            id: track.map(|t| t.id.clone()),
+            index: self.queue.index,
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),
             album: track.and_then(|t| t.album.as_ref().map(|a| a.name.clone())),
@@ -196,8 +201,9 @@ impl App {
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),
             up_next,
         });
-        // The window may be hidden, and nothing else would move the position along.
-        if self.playing() {
+        // The window may be hidden, and nothing else would move the position along. Only
+        // for a client: with none connected, nobody sees it.
+        if self.playing() && self.remote.has_clients() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
@@ -249,7 +255,8 @@ impl App {
         let now = crate::unix_secs() as i64;
         let play = crate::lastfm::Scrobble {
             artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
-            track: t.title.clone(),
+            // The song's own title, without the translation YouTube adds ("夜に駆ける (Yoru ni Kakeru)").
+            track: crate::lyrics::scrobble_title(&t.title),
             album: t.album.as_ref().map(|a| a.name.clone()),
             duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
             // When it started, in real time.
@@ -289,6 +296,25 @@ impl App {
                 self.backend.spawn(crate::listenbrainz::listen(&http, listen));
             }
         }
+    }
+
+    /// How long until the playing song has played enough to scrobble, while it hasn't yet:
+    /// the hidden window wakes for it then (`sync_scrobbles`).
+    pub(super) fn scrobble_wait(&self) -> Option<Duration> {
+        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !self.playing() || self.buffering {
+            return None;
+        }
+        let (generation, done) = self.scrobble?;
+        if generation != self.generation || done {
+            return None;
+        }
+        let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
+        if dur < Duration::from_secs(30) {
+            return None;
+        }
+        let left = (dur / 2).min(Duration::from_secs(240)).saturating_sub(self.audio.status.position());
+        // The song's position moves at its speed; a little after, so it's past the mark.
+        Some(left.div_f64(f64::from(self.audio.status.speed()).max(0.1)) + Duration::from_millis(50))
     }
 
     pub(super) fn lastfm_sign_in(&mut self) {
@@ -383,18 +409,13 @@ impl App {
             // An idle app doesn't repaint on its own: wake up when the next check is due.
             ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.5) + 0.1));
         }
-        match u.state() {
-            State::Ready { version, .. } if !self.update_announced => {
-                self.update_announced = true;
-                self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
-            }
-            // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
-            State::Available { version, .. } if !self.update_announced && self.update_seen.as_ref() != Some(&version) => {
-                self.update_announced = true;
+        let state = u.state();
+        if let Some(version) = to_announce(&state, self.update_announced, self.update_seen.as_deref(), self.dialog.is_some()) {
+            self.update_announced = true;
+            if matches!(state, State::Available { .. }) {
                 self.update_seen = Some(version.clone());
-                self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
-            _ => {}
+            self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
         }
     }
 
@@ -459,15 +480,21 @@ impl App {
     /// On Wayland a window can't hide itself, so × minimizes it instead. It can't
     /// bring itself back either: the compositor is only asked for attention, and the
     /// window counts as hidden until it has focus again.
+    ///
+    /// On Linux the desktop may have no tray (`tray_visible`): × closes the app then.
     pub(super) fn tray_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         // Turning the setting off and on again tries again after a failure.
         self.tray_failed &= self.close_to_tray;
+        self.tray_wait &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
         if want && self.tray.is_none() {
             let c = ctx.clone();
             self.tray_error = None;
-            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), move || c.request_repaint()) {
-                Ok(t) => self.tray = Some(t),
+            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, move || c.request_repaint()) {
+                Ok(t) => {
+                    self.tray = Some(t);
+                    self.tray_wait = true;
+                }
                 // Without an icon there'd be no way back: × just closes.
                 Err(e) => {
                     log::warn!("tray icon unavailable: {e:#}");
@@ -488,7 +515,7 @@ impl App {
         }
         // A launch at sign-in: into the tray once it's there, else minimized.
         if let Some(start) = self.start_hidden.take() {
-            if start == crate::autostart::Start::Tray && self.tray.is_some() {
+            if start == crate::autostart::Start::Tray && self.tray_visible() {
                 ctx.send_viewport_cmd(hide_command(is_wayland(frame)));
                 self.in_tray = true;
                 self.tray_left_focus = false;
@@ -509,20 +536,26 @@ impl App {
             app.tray_left_focus = false;
         };
         let show = |app: &mut Self| app.bring_back(ctx, wayland);
-        if ctx.input(|i| i.viewport().close_requested()) && !self.exiting {
+        if close_hides(ctx.input(|i| i.viewport().close_requested()), self.exiting, self.tray_visible()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             hide(self);
         }
         // Minimized counts as hidden: "Show" is what brings it back.
         let shown = |app: &Self| !app.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
+        let toggle_window = |app: &mut Self| {
+            if shown(app) { hide(app) } else { show(app) }
+        };
         for cmd in crate::tray::take() {
             match cmd {
-                crate::tray::Cmd::Click if !self.tray_click_plays => show(self),
-                // Playing or pausing waits to see it isn't a double-click, which shows the window.
-                crate::tray::Cmd::Click if self.tray_click.take().is_some() => show(self),
+                crate::tray::Cmd::Click if !self.tray_click_plays => {
+                    if tray_click_toggles(&mut self.tray_toggled, std::time::Instant::now(), crate::tray::double_click_time()) {
+                        toggle_window(self);
+                    }
+                }
+                // Playing or pausing waits to see it isn't a double-click, which shows or hides the window.
+                crate::tray::Cmd::Click if self.tray_click.take().is_some() => toggle_window(self),
                 crate::tray::Cmd::Click => self.tray_click = Some(std::time::Instant::now()),
-                crate::tray::Cmd::Toggle if shown(self) => hide(self),
-                crate::tray::Cmd::Toggle => show(self),
+                crate::tray::Cmd::Toggle => toggle_window(self),
                 // As the media keys do.
                 crate::tray::Cmd::PlayPause => self.toggle(),
                 crate::tray::Cmd::Next => self.next(),
@@ -536,7 +569,7 @@ impl App {
             if self.queue.index.is_some() {
                 self.toggle();
             } else {
-                show(self);
+                toggle_window(self);
             }
         }
         let shown = shown(self);
@@ -547,6 +580,11 @@ impl App {
             t.set_shown(shown);
             t.set_now(song.as_ref().map(|(title, artist)| (title.as_str(), artist.as_str())), playing);
         }
+    }
+
+    /// Whether a tray icon is there to bring a hidden window back.
+    pub(super) fn tray_visible(&self) -> bool {
+        self.tray.as_ref().is_some_and(|t| t.visible())
     }
 
     /// macOS: the red button and ⌘W hide the window and the music plays on, as Mac apps
@@ -599,7 +637,7 @@ impl App {
         if self.in_tray || minimized == Some(true) || focused != Some(true) {
             return self.show_window(ctx);
         }
-        if self.tray.is_some() {
+        if self.tray_visible() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             self.in_tray = true;
             self.tray_left_focus = false;
@@ -631,6 +669,14 @@ impl App {
                     return;
                 }
                 ctx.forget_all_images();
+                super::comments::forget_gifs();
+                // Covered, the frame painted for it is what would show when uncovered, until
+                // that's noticed: the textures go with the next frame drawn instead.
+                if self.occluded {
+                    self.trim = super::Trim::Page;
+                    ctx.request_repaint();
+                    return;
+                }
                 // eframe paints nothing for a minimized window, and the textures would only
                 // go with the next painted frame: when it's back.
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
@@ -648,6 +694,7 @@ impl App {
     /// Bring the window back (from the tray, or minimized) and to the front.
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.in_tray = false;
+        self.occlusion.recheck();
         self.focus_mini_switch_at = None;
         if self.focus_mini_active {
             self.focus_mini_active = false;
@@ -690,7 +737,7 @@ fn window_title(song: Option<(&str, String)>) -> String {
     match song {
         Some((title, artist)) if !artist.is_empty() => format!("{title} – {artist}"),
         Some((title, _)) if !title.is_empty() => title.to_owned(),
-        _ => "YT Music".to_owned(),
+        _ => "Aeri".to_owned(),
     }
 }
 
@@ -702,6 +749,12 @@ pub(super) fn is_wayland(frame: &eframe::Frame) -> bool {
 /// `Visible(false)` does nothing on Wayland; minimizing is what's left.
 fn hide_command(wayland: bool) -> egui::ViewportCommand {
     if wayland { egui::ViewportCommand::Minimized(true) } else { egui::ViewportCommand::Visible(false) }
+}
+
+/// Whether × hides the window instead of closing the app: not without an icon to bring it
+/// back with, nor when closing for real.
+fn close_hides(requested: bool, exiting: bool, icon: bool) -> bool {
+    requested && !exiting && icon
 }
 
 /// Wayland doesn't say when a minimized window comes back (from the taskbar, say),
@@ -731,6 +784,29 @@ fn tray_click_due(ctx: &egui::Context, at: std::time::Instant, wait: std::time::
         ctx.request_repaint_after(left);
     }
     left.is_zero()
+}
+
+/// Whether a tray click at `now` shows or hides the window: not within `wait` (the
+/// double-click time) of the `last` one that did, so a double-click does it only once.
+fn tray_click_toggles(last: &mut Option<std::time::Instant>, now: std::time::Instant, wait: std::time::Duration) -> bool {
+    if last.is_some_and(|at| now.saturating_duration_since(at) <= wait) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+/// The update to open the window about now: not over a dialog (`open`), which one press of
+/// Escape would close along with it, but once that's closed.
+fn to_announce(state: &crate::update::State, announced: bool, seen: Option<&str>, open: bool) -> Option<String> {
+    use crate::update::State;
+    match state {
+        _ if announced || open => None,
+        State::Ready { version, .. } => Some(version.clone()),
+        // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
+        State::Available { version, .. } if seen != Some(version) => Some(version.clone()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -775,17 +851,37 @@ mod tests {
     }
 
     #[test]
+    fn a_tray_double_click_toggles_the_window_once() {
+        let (start, wait) = (std::time::Instant::now(), std::time::Duration::from_millis(500));
+        let mut last = None;
+        let mut click = |ms| tray_click_toggles(&mut last, start + std::time::Duration::from_millis(ms), wait);
+        assert!(click(0));
+        assert!(!click(300));
+        // Counted from the click that toggled, not the ignored one.
+        assert!(click(600));
+        assert!(!click(700));
+    }
+
+    #[test]
     fn window_title_is_the_song() {
         assert_eq!(window_title(Some(("Get Lucky", "Daft Punk".to_owned()))), "Get Lucky – Daft Punk");
         assert_eq!(window_title(Some(("Get Lucky", String::new()))), "Get Lucky");
-        assert_eq!(window_title(Some(("", String::new()))), "YT Music");
-        assert_eq!(window_title(None), "YT Music");
+        assert_eq!(window_title(Some(("", String::new()))), "Aeri");
+        assert_eq!(window_title(None), "Aeri");
     }
 
     #[test]
     fn wayland_minimizes_because_it_cannot_hide() {
         assert_eq!(hide_command(true), egui::ViewportCommand::Minimized(true));
         assert_eq!(hide_command(false), egui::ViewportCommand::Visible(false));
+    }
+
+    #[test]
+    fn closing_hides_only_behind_an_icon() {
+        assert!(close_hides(true, false, true));
+        assert!(!close_hides(true, false, false));
+        assert!(!close_hides(true, true, true));
+        assert!(!close_hides(false, false, true));
     }
 
     #[test]
@@ -798,5 +894,20 @@ mod tests {
         assert!(back_from_tray(true, &mut left));
         // Once only.
         assert!(!back_from_tray(true, &mut left));
+    }
+
+    #[test]
+    fn an_update_waits_for_the_dialog_on_screen() {
+        use crate::update::State;
+        let ready = State::Ready { version: "9.0.0".into(), installer: Default::default() };
+        let available = State::Available { version: "9.0.0".into(), url: String::new() };
+        for state in [&ready, &available] {
+            assert_eq!(to_announce(state, false, None, true), None);
+            assert_eq!(to_announce(state, false, None, false).as_deref(), Some("9.0.0"));
+            assert_eq!(to_announce(state, true, None, false), None);
+        }
+        assert_eq!(to_announce(&available, false, Some("9.0.0"), false), None);
+        assert_eq!(to_announce(&available, false, Some("8.0.0"), false).as_deref(), Some("9.0.0"));
+        assert_eq!(to_announce(&State::Checking, false, None, false), None);
     }
 }

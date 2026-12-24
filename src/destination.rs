@@ -190,6 +190,13 @@ pub fn discover() {
     chromecast::discover();
 }
 
+/// Stops looking for speakers, forgetting the ones found, until `discover` again: for
+/// when nothing needs them (the music plays here and the "Play on" menu is closed).
+pub fn stop_looking() {
+    airplay::stop();
+    chromecast::stop();
+}
+
 /// The speakers on the network, by name: each device once, however many ways it's found.
 pub fn receivers() -> Vec<Receiver> {
     let mut all: Vec<Receiver> = Vec::new();

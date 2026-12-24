@@ -99,6 +99,7 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
             Cmd::VolumeDown => app.nudge_volume(false),
             Cmd::Recognize => super::recognize::toggle(app),
             Cmd::ToggleWindow => app.toggle_window(ctx),
+            Cmd::SwitchDevice => app.toggle_pinned_device(),
             Cmd::OpenSettings => {}
         }
     }

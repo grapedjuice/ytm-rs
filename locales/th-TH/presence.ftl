@@ -8,6 +8,7 @@ discord-hide-details-desc = แสดงเฉพาะเพลงที่ก�
 discord-status = สถานะ Discord
 discord-status-text = ข้อความสถานะ
 discord-status-text-desc = เลือกบรรทัดแรกใต้ชื่อของคุณในรายชื่อสมาชิก การ์ดโปรไฟล์จะแสดงชื่อแอปเสมอ
+discord-status-both-desc = แสดงทั้งสองบรรทัดใต้ชื่อคุณเป็น “บรรทัดที่ 1 - บรรทัดที่ 2” บรรทัดแรกของการ์ดโปรไฟล์ก็แสดงทั้งสองเช่นกัน
 discord-app-name = ชื่อแอป
 discord-app-name-desc = แทนที่ “{ $name }” ใน Discord เว้นว่างไว้เพื่อคงต้นฉบับไว้
 discord-card = การ์ด Discord

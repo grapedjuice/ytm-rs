@@ -1865,7 +1865,11 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
     if let Some(off) = meta.get("offset") {
         // A cast that saturates and a subtraction that does: a file's offset can be any
         // number, and an absurd one mustn't overflow.
-        let off = (off.trim().parse::<f64>().unwrap_or(0.0) * 1000.0) as i32;
+        // A whole number is milliseconds, the tag's own unit; a decimal one is seconds.
+        let off = match off.trim().parse::<i64>() {
+            Ok(ms) => ms.clamp(i32::MIN.into(), i32::MAX.into()) as i32,
+            Err(_) => (off.trim().parse::<f64>().unwrap_or(0.0) * 1000.0) as i32,
+        };
         for a in &mut lines {
             a.start = a.start.saturating_sub(off);
             for p in &mut a.parts {
@@ -3207,6 +3211,15 @@ Two");
         assert_eq!(parse_duration_input("24:00:00"), Some(86_400));
         assert_eq!(parse_duration_input("24:00:01"), None);
         assert_eq!(parse_duration_input("4294967295"), None);
+    }
+
+    #[test]
+    fn a_whole_number_lrc_offset_is_milliseconds() {
+        // The LRC tag's own unit, as `.lrc` files write it; positive shows the words sooner.
+        for (off, start) in [("+500", 4500), ("-500", 5500), ("250", 4750), ("0.5", 4500)] {
+            let l = from_local_file(&format!("[offset:{off}]\n[00:05.00]Hello\n[00:07.00]World"), 10_000).unwrap();
+            assert_eq!(l.lines[0].start, start, "{off}");
+        }
     }
 
     #[test]

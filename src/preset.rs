@@ -6,7 +6,7 @@
 //! `assets/themes/presets/<id>.json`; the rest are installed from where they're shared.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 use egui::Color32;
@@ -2231,6 +2231,12 @@ pub const MAX_THEME_BYTES: usize = 512 * 1024;
 /// A theme registered is leaked, so that it is `'static` like the built-in ones: replacing
 /// or removing one leaves the old copy behind, a few kilobytes each time.
 static INSTALLED: RwLock<Vec<&'static Preset>> = RwLock::new(Vec::new());
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// How many times a theme was installed, replaced or removed: another number whenever one was.
+pub fn changes() -> u64 {
+    CHANGES.load(Ordering::Acquire)
+}
 
 fn registry() -> std::sync::RwLockReadGuard<'static, Vec<&'static Preset>> {
     INSTALLED.read().unwrap_or_else(|e| e.into_inner())
@@ -2342,6 +2348,7 @@ pub fn remove(dir: &Path, id: &str) -> bool {
     let gone = list.remove(at);
     // Still under the lock, so a theme installed again meanwhile is not the one dropped.
     let _ = ACTIVE.compare_exchange(std::ptr::from_ref(gone).cast_mut(), std::ptr::null_mut(), Ordering::Release, Ordering::Acquire);
+    CHANGES.fetch_add(1, Ordering::AcqRel);
     true
 }
 
@@ -2357,6 +2364,7 @@ fn register(p: Preset) -> &'static Preset {
         }
         None => list.push(p),
     }
+    CHANGES.fetch_add(1, Ordering::AcqRel);
     p
 }
 

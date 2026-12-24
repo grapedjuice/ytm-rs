@@ -3,6 +3,7 @@
 //! both, and its part of Settings › Connections.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -25,8 +26,13 @@ use super::song_sound::Eq;
 use super::widgets::pill;
 use super::{Action, App, Dialog, Repeat};
 
-/// How often what's kept the same is looked at for changes made here.
+/// How long a change made here rests before it's looked at: a slider may still be moving.
+const REST: Duration = Duration::from_millis(1500);
+/// How often all that's kept the same is looked at, for what `Seen` doesn't tell: a theme's
+/// file that was changed or deleted by hand.
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How long the app waits as it closes for its settings to be on the disk.
+const SAVED_IN: Duration = Duration::from_secs(1);
 /// How much of the queue a phone is told: this many songs before the current one, and after.
 const BEFORE: usize = 50;
 const AFTER: usize = 500;
@@ -92,6 +98,29 @@ enum SourceTimes {
 /// A theme's file as it was last read: its time and size, and its hash.
 type ThemeFile = (Option<SystemTime>, u64, String);
 
+/// What's kept the same as it was a frame ago, as far as a change of it is seen at no cost.
+#[derive(Clone)]
+struct Seen {
+    themes: u64,
+    sound: (Eq, bool, Normalize),
+    /// Held on to, so whoever changes it makes a new one.
+    hidden: Arc<Hidden>,
+    sources: u64,
+}
+
+impl Seen {
+    /// The kinds that may have changed since `before`.
+    fn changed(&self, before: &Seen) -> impl Iterator<Item = Kind> {
+        let changed = [
+            (Kind::Themes, self.themes != before.themes),
+            (Kind::Sound, self.sound != before.sound),
+            (Kind::Hidden, !Arc::ptr_eq(&self.hidden, &before.hidden)),
+            (Kind::Sources, self.sources != before.sources),
+        ];
+        changed.into_iter().filter_map(|(kind, changed)| changed.then_some(kind))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Phones {
     link: Link,
@@ -102,6 +131,11 @@ pub(super) struct Phones {
     due: bool,
     settling: Option<Settling>,
     looked: Option<Instant>,
+    seen: Option<Seen>,
+    /// The kinds that changed here and weren't looked at yet: when (ms since 1970), and since then.
+    changed: BTreeMap<Kind, (u64, Instant)>,
+    /// The number the settings hold of the last `link.json` (see `Ledger::hold`).
+    stamp: u64,
     themes: HashMap<String, ThemeFile>,
     answered: Arc<Mutex<Vec<Answered>>>,
     source_times: SourceTimes,
@@ -112,6 +146,21 @@ pub(super) struct Phones {
 }
 
 impl Phones {
+    /// `stamp`: the number in the saved settings.
+    pub(super) fn new(stamp: u64) -> Self {
+        Self { stamp, ..Self::default() }
+    }
+
+    /// The app closes, and its settings are being saved. When each thing here last changed is
+    /// kept, once those are on the disk.
+    pub(super) fn quit(&mut self, data_dir: &Path) {
+        let Some(ledger) = &mut self.ledger else { return };
+        let until = Instant::now() + SAVED_IN;
+        while let Some(wait) = ledger.settle(data_dir).filter(|_| Instant::now() < until) {
+            std::thread::sleep(wait.min(Duration::from_millis(50)));
+        }
+    }
+
     /// The code on show in the pairing dialog; `None` once a phone has used it.
     pub(super) fn code(&self) -> Option<CodeNow> {
         self.link.code()
@@ -210,16 +259,23 @@ impl App {
         let fixed = fixed_code();
         if !self.link_enabled && fixed.is_none() {
             if self.phones.link.is_running() {
-                // Switched on again, they're still what couldn't be read.
-                self.phones = Phones { sources_lost: self.phones.sources_lost, ..Phones::default() };
+                // Switched on again, they're still what couldn't be read. When things changed may
+                // not be saved yet.
+                let ledger = self.phones.ledger.take();
+                self.phones = Phones { ledger, stamp: self.phones.stamp, sources_lost: self.phones.sources_lost, ..Phones::default() };
             }
             return;
         }
         if !self.phones.link.is_running() {
             let dir = self.backend.data_dir().to_owned();
-            let ledger = self.phones.ledger.get_or_insert_with(|| Ledger::load(&dir));
-            // A new one's id is kept from the start: phones know this computer by it.
-            ledger.save(&dir);
+            let stamp = self.phones.stamp;
+            let ledger = self.phones.ledger.get_or_insert_with(|| {
+                let mut ledger = Ledger::load(&dir);
+                // A new one's id is kept from the start: phones know this computer by it.
+                ledger.save(&dir);
+                ledger.settings_behind(stamp);
+                ledger
+            });
             let id = ledger.id.clone();
             let (wake, status) = (ctx.clone(), self.audio.status.clone());
             let position = move || status.playing.load(Ordering::Relaxed).then(|| millis(status.position()));
@@ -244,6 +300,14 @@ impl App {
             }
             // For the next look: nothing else may draw a frame until then.
             ctx.request_repaint_after(LOOK_EVERY);
+            self.notice_changes();
+            let rested: Vec<Kind> = self.phones.changed.iter().filter(|(_, (_, since))| since.elapsed() >= REST).map(|(kind, _)| *kind).collect();
+            for kind in rested {
+                self.look_for_changes(kind);
+            }
+            if let Some(since) = self.phones.changed.values().map(|(_, since)| *since).min() {
+                ctx.request_repaint_after(REST.saturating_sub(since.elapsed()));
+            }
         }
         self.tell_new_phones();
         // Nor does anything draw one when the sources have been read, which is in a moment.
@@ -252,6 +316,51 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         self.tell_state(ctx);
+    }
+
+    /// Every frame: note what was changed here since the last one, and when.
+    fn notice_changes(&mut self) {
+        let now = Seen {
+            themes: preset::changes(),
+            sound: (self.usual_sound().eq, self.eq_no_clip, self.normalize),
+            hidden: Arc::clone(&self.hiding),
+            sources: crate::sources::changes(),
+        };
+        if let Some(before) = &self.phones.seen {
+            for kind in now.changed(before) {
+                self.phones.changed.insert(kind, (crate::unix_ms(), Instant::now()));
+            }
+        }
+        self.phones.seen = Some(now);
+    }
+
+    /// The settings are about to be saved. Returns the number they're to hold, for `link.json`,
+    /// which is saved after them (`save_phones`).
+    pub(super) fn phones_stamp(&mut self) -> u64 {
+        // The app may be closing: what was changed a moment ago can't rest first.
+        if self.phones.link.is_running() && self.phones.link.has_phones() {
+            self.notice_changes();
+            for kind in self.phones.changed.keys().copied().collect::<Vec<_>>() {
+                self.look_for_changes(kind);
+            }
+        }
+        if let Some(ledger) = &mut self.phones.ledger {
+            self.phones.stamp = ledger.hold();
+        }
+        self.phones.stamp
+    }
+
+    /// Every frame: when things here changed is saved, the settings with what a phone sent first.
+    pub(super) fn save_phones(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.phones.ledger.as_ref().is_some_and(Ledger::unsaved)
+            && let Some(storage) = frame.storage_mut()
+        {
+            eframe::App::save(self, storage);
+            storage.flush();
+        }
+        if let Some(wait) = self.phones.ledger.as_mut().and_then(|l| l.settle(self.backend.data_dir())) {
+            ctx.request_repaint_after(wait);
+        }
     }
 
     /// Forget a phone. With the last one goes when each thing here changed.
@@ -264,6 +373,7 @@ impl App {
             // Nothing's left to read, and what's being read now is of no use either.
             self.phones.source_times = SourceTimes::Read;
             self.phones.looked = None;
+            self.phones.changed.clear();
             // Its connection ended with it. Nothing more is looked at for it.
             self.phones.connected.clear();
         }
@@ -555,6 +665,7 @@ impl App {
 
     /// Look at `kind` for what changed here since the last time, and tell the phones.
     fn look_for_changes(&mut self, kind: Kind) {
+        let changed = self.phones.changed.remove(&kind).map_or_else(crate::unix_ms, |(at, _)| at);
         // The sources, only once there's a phone they're shared with.
         if kind == Kind::Sources && !(self.phones.link.shares_sources() && self.sources_known() == Some(true)) {
             return;
@@ -562,8 +673,8 @@ impl App {
         let here = self.hashes(kind);
         let dir = self.backend.data_dir();
         let Some(ledger) = &mut self.phones.ledger else { return };
-        let changed = ledger.walk(kind, &here, crate::unix_ms());
-        ledger.save(dir);
+        let changed = ledger.walk(kind, &here, changed);
+        ledger.save_sources(dir);
         if !changed.is_empty() {
             self.phones.tell_times(kind, &changed, None);
         }
@@ -676,7 +787,7 @@ impl App {
         if let Some(order) = here.get(ORDER).filter(|_| kind == Kind::Sources) {
             ledger.follow(kind, ORDER, order);
         }
-        ledger.save(dir);
+        ledger.save_sources(dir);
         let ids: Vec<String> = items.iter().map(|(id, ..)| id.clone()).collect();
         self.phones.tell_times(kind, &ids, from);
     }
@@ -1027,6 +1138,21 @@ mod tests {
 
     fn deleted(id: &str) -> Item {
         Item { id: id.into(), at: 1, data: None }
+    }
+
+    #[test]
+    fn a_change_here_is_seen_at_the_next_frame() {
+        let changed = |a: &Seen, b: &Seen| b.changed(a).collect::<Vec<_>>();
+        let before = Seen { themes: 1, sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1 };
+        let mut now = before.clone();
+        assert!(changed(&before, &now).is_empty());
+        // As `App::change_hidden` does it: with this one held, it can't be changed in place.
+        Arc::make_mut(&mut now.hidden).songs.insert("dQw4w9WgXcQ".into());
+        assert_eq!(changed(&before, &now), [Kind::Hidden]);
+        now.sound.0.gains[3] = 2.0;
+        assert_eq!(changed(&before, &now), [Kind::Sound, Kind::Hidden]);
+        let all = Seen { themes: 2, sources: 2, ..now };
+        assert_eq!(changed(&before, &all), Kind::ALL);
     }
 
     #[test]

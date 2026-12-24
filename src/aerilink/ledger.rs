@@ -9,14 +9,28 @@
 //! No values are in it, and it knows nothing of the network. It's kept in `link.json`, but
 //! for the sources: their ids are hashes of addresses, which may hold a token short enough to
 //! guess from one. That part is kept in the credential store, as the list itself is.
+//!
+//! What it says is here has to be on the disk before it is: if the app ended in between, what
+//! a phone sent last would look deleted at the next start, and go from the phone too. Themes
+//! and sources are saved as they come. The rest is in the settings (`app.ron`), so `link.json`
+//! waits for those (`hold`, `settle`). Both hold the same number, too: settings that are older
+//! than it all the same say nothing of what was changed or deleted (`settings_behind`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 const FILE: &str = "link.json";
 const VAULT: &str = "link-sources";
+/// The app's settings, and what the number is called in them.
+const SETTINGS: &str = "app.ron";
+pub const STAMP: &str = "link_stamp";
+/// How long after they were saved the settings are looked for on the disk: twice as long each
+/// time, up to this.
+const LOOK_AGAIN: Duration = Duration::from_millis(20);
+const LOOK_RARELY: Duration = Duration::from_secs(30);
 /// How long it's remembered that something was deleted, for a phone that was away.
 const DELETED_FOR: u64 = 180 * 24 * 60 * 60 * 1000;
 /// A clock this far ahead of ours is wrong: what it says changed then changed now.
@@ -112,6 +126,24 @@ pub fn saved_sources(data_dir: &Path) -> Option<Marks> {
     serde_json::from_slice(&crate::vault::get(VAULT, data_dir)?).ok()
 }
 
+/// Whether `saved`, a settings file, is whole and holds the number `stamp`.
+fn stamped(saved: &str, stamp: u64) -> bool {
+    // A line break in a value is written as `\n`, so only the end of it all looks like this.
+    saved.trim_end().ends_with("\n}") && saved.contains(&format!("\"{STAMP}\": \"{stamp}\""))
+}
+
+/// Write `link.json`; whether it could be.
+fn write(data_dir: &Path, file: &str) -> bool {
+    crate::cache::write_atomic(&data_dir.join(FILE), file.as_bytes()).inspect_err(|e| log::warn!("link: {FILE} not saved: {e}")).is_ok()
+}
+
+/// `link.json` as it's to be written once the settings with its number are on the disk.
+struct Held {
+    file: String,
+    look: Instant,
+    pause: Duration,
+}
+
 #[derive(Default)]
 pub struct Ledger {
     /// This computer's id, made once: what a phone knows it by.
@@ -121,6 +153,11 @@ pub struct Ledger {
     /// Changed since they were saved: `link.json`, and the sources' part.
     unsaved: bool,
     unsaved_sources: bool,
+    /// The number of the last `link.json`: one more each time.
+    stamp: u64,
+    held: Option<Held>,
+    /// The kinds of which there's something older here than what this says, until the next look.
+    behind: Vec<Kind>,
 }
 
 impl Ledger {
@@ -136,6 +173,7 @@ impl Ledger {
             {
                 ledger.id = id;
             }
+            ledger.stamp = saved.get("stamp").and_then(Value::as_u64).unwrap_or_default();
             for kind in Kind::ALL.into_iter().filter(|k| *k != Kind::Sources) {
                 if let Some(marks) = saved.remove(kind.key()).and_then(|v| serde_json::from_value(v).ok()) {
                     ledger.kinds.insert(kind, marks);
@@ -156,20 +194,74 @@ impl Ledger {
         }
     }
 
-    /// Save what changed since the last save.
-    pub fn save(&mut self, data_dir: &Path) {
-        if std::mem::take(&mut self.unsaved) {
-            let mut file = serde_json::Map::new();
-            file.insert("v".into(), 1.into());
-            file.insert("id".into(), self.id.as_str().into());
-            for (kind, marks) in self.kinds.iter().filter(|(k, _)| **k != Kind::Sources) {
-                file.insert(kind.key().into(), serde_json::to_value(marks).unwrap_or_default());
-            }
-            if let Err(e) = crate::cache::write_atomic(&data_dir.join(FILE), Value::Object(file).to_string().as_bytes()) {
-                log::warn!("link: {FILE} not saved: {e}");
-                self.unsaved = true;
-            }
+    /// The settings were read, and hold the number `stamp`. If this has a later one, it was
+    /// saved after them: what differs in them, or is missing, was then changed or deleted by
+    /// nobody, and is asked for again.
+    pub fn settings_behind(&mut self, stamp: u64) {
+        if self.stamp > stamp {
+            log::warn!("link: the settings are older than what's kept of them, so what's missing doesn't count as deleted");
+            self.behind = vec![Kind::Sound, Kind::Hidden];
         }
+        // The next one is later than both.
+        self.stamp = self.stamp.max(stamp);
+    }
+
+    /// Whether `link.json` is to be saved, for which the settings must be first.
+    pub fn unsaved(&self) -> bool {
+        self.unsaved
+    }
+
+    /// The settings are about to be saved: `link.json` as it is now waits for them. Returns the
+    /// number they're to hold.
+    pub fn hold(&mut self) -> u64 {
+        if std::mem::take(&mut self.unsaved) {
+            self.stamp += 1;
+            self.held = Some(Held { file: self.file(), look: Instant::now(), pause: LOOK_AGAIN });
+        }
+        self.stamp
+    }
+
+    /// Write the `link.json` that waits, if the settings are on the disk by now. Returns how
+    /// long until the next look, if they aren't.
+    pub fn settle(&mut self, data_dir: &Path) -> Option<Duration> {
+        let held = self.held.as_mut()?;
+        let left = held.look.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            return Some(left);
+        }
+        if std::fs::read_to_string(data_dir.join(SETTINGS)).is_ok_and(|saved| stamped(&saved, self.stamp)) && write(data_dir, &held.file) {
+            self.held = None;
+            return None;
+        }
+        let pause = held.pause;
+        held.look = Instant::now() + pause;
+        held.pause = (pause * 2).min(LOOK_RARELY);
+        Some(pause)
+    }
+
+    fn file(&self) -> String {
+        let mut file = serde_json::Map::new();
+        file.insert("v".into(), 1.into());
+        file.insert("id".into(), self.id.as_str().into());
+        file.insert("stamp".into(), self.stamp.into());
+        for (kind, marks) in self.kinds.iter().filter(|(k, _)| **k != Kind::Sources) {
+            file.insert(kind.key().into(), serde_json::to_value(marks).unwrap_or_default());
+        }
+        Value::Object(file).to_string()
+    }
+
+    /// Save it at once, as it has nothing to say of the settings that isn't on the disk: it's
+    /// just read, or empty.
+    pub fn save(&mut self, data_dir: &Path) {
+        if self.unsaved {
+            self.held = None;
+            self.unsaved = !write(data_dir, &self.file());
+        }
+        self.save_sources(data_dir);
+    }
+
+    /// Save the sources' part. The list itself always is by then.
+    pub fn save_sources(&mut self, data_dir: &Path) {
         if std::mem::take(&mut self.unsaved_sources)
             && let Some(marks) = self.kinds.get(&Kind::Sources)
             && let Err(e) = serde_json::to_vec(marks).map_err(Into::into).and_then(|b| crate::vault::set(VAULT, data_dir, &b))
@@ -207,8 +299,8 @@ impl Ledger {
     }
 
     /// Look at every item of `kind` there is now, by id with its hash: what changed since the
-    /// last look, or went, did so now. The first look only takes stock. Returns the ids to
-    /// tell a phone about.
+    /// last look, or went, did so `now` (when it was noticed). The first look only takes stock.
+    /// Returns the ids to tell a phone about.
     pub fn walk(&mut self, kind: Kind, items: &BTreeMap<String, String>, now: u64) -> Vec<String> {
         let Some(marks) = self.kinds.get_mut(&kind) else {
             let marks = items.iter().map(|(id, h)| (id.clone(), Mark::of(h, 0))).collect();
@@ -216,6 +308,19 @@ impl Ledger {
             self.changed(kind);
             return Vec::new();
         };
+        if let Some(i) = self.behind.iter().position(|k| *k == kind) {
+            self.behind.swap_remove(i);
+            // It's from before what this says, which came from a phone or went to one: those
+            // still have it. At 0, theirs is the later one, and what's missing is new here.
+            marks.retain(|id, m| m.del || items.contains_key(id));
+            for (id, h) in items {
+                if marks.get(id).is_none_or(|m| m.h != *h || m.del) {
+                    marks.insert(id.clone(), Mark::of(h, 0));
+                }
+            }
+            self.changed(kind);
+            return Vec::new();
+        }
         let mut tell = Vec::new();
         let mut touched = false;
         for (id, h) in items {
@@ -572,6 +677,95 @@ mod tests {
         // What was changed or deleted before is no news to the next one.
         assert!(l.walk(Kind::Hidden, &items(&[("s:a", "A2")]), NOW + 2).is_empty());
         assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", 0)]));
+    }
+
+    /// A settings file as eframe writes it.
+    fn settings(stamp: u64) -> String {
+        format!("{{\r\n    \"hidden_tracks\": \"[\\\"a\\\"]\",\r\n    \"{STAMP}\": \"{stamp}\",\r\n    \"volume\": \"0.5\",\r\n}}")
+    }
+
+    #[test]
+    fn a_settings_file_counts_once_its_whole_and_has_the_number() {
+        assert!(stamped(&settings(12), 12));
+        assert!(!stamped(&settings(12), 1) && !stamped(&settings(12), 13));
+        // Cut off, as it's written over: the number is there, but maybe not all of the rest.
+        let whole = settings(12);
+        for (i, _) in whole.char_indices() {
+            assert!(!stamped(&whole[..i], 12), "{}", &whole[..i]);
+        }
+        // Another setting's text that reads like it.
+        assert!(!stamped("{\n    \"a\": \"\\\"link_stamp\\\": \\\"12\\\"\",\n}", 12));
+    }
+
+    #[test]
+    fn it_isnt_saved_before_the_settings_are() {
+        let dir = std::env::temp_dir().join(format!("ytm-aerilink-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut l = Ledger::load(&dir);
+        l.save(&dir);
+        l.walk(Kind::Hidden, &items(&[]), NOW);
+        l.taken(Kind::Hidden, "s:a", Some(&hash("A")), NOW, false);
+        assert!(l.unsaved());
+        let stamp = l.hold();
+        assert!(!l.unsaved());
+        // The settings on the disk are still the ones from before.
+        std::fs::write(dir.join(SETTINGS), settings(stamp - 1)).unwrap();
+        assert!(l.settle(&dir).is_some());
+        assert!(Ledger::load(&dir).kinds.is_empty());
+        std::fs::write(dir.join(SETTINGS), settings(stamp)).unwrap();
+        while let Some(wait) = l.settle(&dir) {
+            std::thread::sleep(wait);
+        }
+        let mut back = Ledger::load(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(back.kinds[&Kind::Hidden].keys().collect::<Vec<_>>(), ["s:a"]);
+        // They match, so what's gone at the next start was deleted.
+        back.settings_behind(stamp);
+        assert_eq!(back.walk(Kind::Hidden, &items(&[]), NOW + 1), ["s:a"]);
+    }
+
+    #[test]
+    fn settings_older_than_it_delete_and_change_nothing() {
+        let (mut here, mut phone) = (Ledger::default(), Ledger::default());
+        let theirs = items(&[("s:a", "A"), ("s:b", "B")]);
+        here.walk(Kind::Hidden, &items(&[("s:b", "B"), ("s:c", "C")]), NOW);
+        here.walk(Kind::Sound, &items(&[("eq", "0"), ("normalize", "1")]), NOW);
+        phone.walk(Kind::Hidden, &items(&[]), NOW);
+        phone.walk(Kind::Hidden, &theirs, NOW + 1);
+        phone.walk(Kind::Sound, &items(&[("eq", "0"), ("normalize", "1")]), NOW);
+        phone.walk(Kind::Sound, &items(&[("eq", "1"), ("normalize", "1")]), NOW + 1);
+        phone.taken(Kind::Hidden, "s:c", None, NOW + 2, false);
+        for kind in [Kind::Hidden, Kind::Sound] {
+            sync(&phone, &mut here, kind, NOW + 3);
+        }
+        here.hold();
+        // The app ends there. Its settings are still from before the phone was ever heard.
+        here.settings_behind(0);
+        assert!(here.walk(Kind::Hidden, &items(&[("s:b", "B"), ("s:c", "C")]), NOW + 100).is_empty());
+        assert!(here.walk(Kind::Sound, &items(&[("eq", "0"), ("normalize", "1")]), NOW + 100).is_empty());
+        // The phone loses nothing, and what it sent before comes once more.
+        for kind in [Kind::Hidden, Kind::Sound] {
+            assert!(phone.wanted(kind, &told(&here, kind)).is_empty());
+        }
+        assert_eq!(sync(&phone, &mut here, Kind::Hidden, NOW + 101), ["s:a", "s:c"]);
+        assert_eq!(sync(&phone, &mut here, Kind::Sound, NOW + 101), ["eq"]);
+        assert_eq!(told(&here, Kind::Hidden), told(&phone, Kind::Hidden));
+        assert_eq!(here.kinds[&Kind::Sound]["eq"].h, hash("1"));
+        // From then on what's missing was deleted, as ever.
+        assert_eq!(here.walk(Kind::Hidden, &items(&[("s:b", "B")]), NOW + 200), ["s:a"]);
+    }
+
+    #[test]
+    fn a_change_counts_from_when_it_was_made_not_from_when_it_was_looked_at() {
+        let (mut here, mut phone) = (Ledger::default(), Ledger::default());
+        for l in [&mut here, &mut phone] {
+            l.walk(Kind::Sound, &items(&[("eq_gains", "0")]), NOW);
+        }
+        // Here first, then on the phone, which tells before there was a look here.
+        phone.walk(Kind::Sound, &items(&[("eq_gains", "phone")]), NOW + 5_000);
+        here.walk(Kind::Sound, &items(&[("eq_gains", "here")]), NOW + 4_000);
+        assert_eq!(sync(&phone, &mut here, Kind::Sound, NOW + 6_000), ["eq_gains"]);
+        assert!(phone.wanted(Kind::Sound, &told(&here, Kind::Sound)).is_empty());
     }
 
     #[test]

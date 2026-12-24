@@ -1390,6 +1390,7 @@ impl App {
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let link_enabled = get("link_enabled").is_some_and(|v| v == "1");
+        let link_stamp = get(crate::aerilink::STAMP).and_then(|v| v.parse().ok()).unwrap_or(0);
         let sing_on = get("sing_on").is_some_and(|v| v == "1");
         let sing_model = get("sing_model");
         let app_icon = crate::appicon::load(backend.data_dir());
@@ -1473,7 +1474,7 @@ impl App {
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
-            phones: Default::default(),
+            phones: aerilink::Phones::new(link_stamp),
             link_enabled,
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
@@ -2824,6 +2825,7 @@ impl eframe::App for App {
         }
         self.sync_remote(ctx);
         self.sync_phones(ctx);
+        self.save_phones(ctx, frame);
         self.sync_speaker_search(ctx);
         self.sync_song_sound();
         self.sync_tempo();
@@ -3415,6 +3417,10 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let stamp = self.phones_stamp();
+        if stamp > 0 {
+            storage.set_string(crate::aerilink::STAMP, stamp.to_string());
+        }
         self.save_to(storage);
         self.last_saved = std::time::Instant::now();
     }
@@ -3422,6 +3428,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
         self.listening.quit();
+        self.phones.quit(self.backend.data_dir());
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);

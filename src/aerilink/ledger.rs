@@ -87,6 +87,19 @@ impl Mark {
 
 type Marks = BTreeMap<String, Mark>;
 
+/// When something that was as `was` says changed, if that's `now`. What it takes the place of
+/// may have a later time: from a phone whose clock is a little ahead, or from before this
+/// computer's was set back. With the plain time, the older value would win and come back. One
+/// further ahead is only known here, from when this computer's clock was wrong: a phone took
+/// it as changed when it heard of it. The plain time is after that, and before what changes
+/// there next.
+fn after(was: Option<&Mark>, now: u64) -> u64 {
+    match was {
+        Some(m) if m.at <= now + AHEAD => now.max(m.at + 1),
+        _ => now,
+    }
+}
+
 /// The hash a value is known by.
 pub fn hash(value: &str) -> String {
     use sha2::Digest;
@@ -205,13 +218,12 @@ impl Ledger {
             if marks.get(id).is_some_and(|m| m.h == *h && !m.del) {
                 continue;
             }
-            // After what it takes the place of, even if a clock went back meanwhile.
-            let at = now.max(marks.get(id).map_or(0, |m| m.at + 1));
+            let at = after(marks.get(id), now);
             marks.insert(id.clone(), Mark::of(h, at));
             tell.push(id.clone());
         }
         for (id, m) in marks.iter_mut().filter(|(id, m)| !m.del && !items.contains_key(*id)) {
-            *m = Mark { at: now.max(m.at + 1), del: true, ..Mark::default() };
+            *m = Mark { at: after(Some(&*m), now), del: true, ..Mark::default() };
             touched = true;
             if kind.deletes() {
                 tell.push(id.clone());
@@ -387,8 +399,31 @@ mod tests {
         let mut l = Ledger::default();
         l.walk(Kind::Sound, &items(&[]), NOW);
         l.taken(Kind::Sound, "eq", Some(&hash("1")), NOW, false);
-        assert_eq!(l.walk(Kind::Sound, &items(&[("eq", "0")]), NOW - DAY), ["eq"]);
+        assert_eq!(l.walk(Kind::Sound, &items(&[("eq", "0")]), NOW - AHEAD), ["eq"]);
         assert_eq!(told(&l, Kind::Sound)["eq"], NOW as i64 + 1);
+        // One that's gone is no different.
+        l.walk(Kind::Hidden, &items(&[]), NOW);
+        l.taken(Kind::Hidden, "s:a", Some(&hash("A")), NOW, false);
+        assert_eq!(l.walk(Kind::Hidden, &items(&[]), NOW - AHEAD), ["s:a"]);
+        assert_eq!(told(&l, Kind::Hidden)["s:a"], -(NOW as i64 + 1));
+    }
+
+    #[test]
+    fn a_change_counts_from_now_once_a_clock_far_ahead_is_put_right() {
+        let mut l = Ledger::default();
+        let ahead = NOW + AHEAD + 1;
+        l.walk(Kind::Hidden, &items(&[]), ahead);
+        l.walk(Kind::Hidden, &items(&[("s:a", "A"), ("s:b", "B"), ("s:c", "C")]), ahead);
+        assert_eq!(told(&l, Kind::Hidden)["s:a"], ahead as i64);
+        // The clock is right again: one changed, one gone, one as it was.
+        let mut changed = l.walk(Kind::Hidden, &items(&[("s:a", "A2"), ("s:c", "C")]), NOW);
+        changed.sort();
+        assert_eq!(changed, ["s:a", "s:b"]);
+        let now = NOW as i64;
+        assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", now), ("s:b", -now), ("s:c", ahead as i64)]));
+        // So what a phone changes next wins, rather than waiting for that time to come.
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", now + 1), ("s:b", now + 1)])), ["s:a", "s:b"]);
+        assert_eq!(l.accepts(Kind::Hidden, "s:a", NOW + 1, false, NOW + 1), Some(NOW + 1));
     }
 
     #[test]

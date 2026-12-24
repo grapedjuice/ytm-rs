@@ -2455,9 +2455,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let rect = rect.translate(vec2(0.0, -rl.hover_lift * h));
     // What the title sits on, for the playing one's accent to stay readable on its fill. A
     // light page over art is the art under a white wash, gray 212 at its darkest
-    // (shell::background), well below the theme's own background.
+    // (shell::background), well below the theme's own background. A dark one is as bright as
+    // its art shows.
     let sum = |c: Color32| c.r() as u16 + c.g() as u16 + c.b() as u16;
-    let mut row_bg = [theme::bg(), Color32::from_gray(212)].into_iter().min_by_key(|&c| sum(c)).unwrap_or_default();
+    let mut row_bg = if theme::light() { [theme::bg(), Color32::from_gray(212)].into_iter().min_by_key(|&c| sum(c)).unwrap_or_default() } else { theme::behind() };
     if h > 0.0 || o.current {
         let a = if o.current { rl.current + 0.05 * h } else { rl.hover * h };
         let fill = if o.current && !rl.current_color.is_empty() { theme::with_alpha(crate::preset::paint(&rl.current_color, o.accent), a) } else { theme::glass(a) };
@@ -2542,12 +2543,12 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // An album's own artists are left out, so those rows keep the usual columns.
     let RowColumns { title_w, artist_x, album_x, plays_x } = row_columns(x, avail, o.show_album, o.plays_col, o.artist_col && !o.album_artists);
     let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
-    // On light pages the accent is deepened against the page, not the playing row's darker
-    // fill: a pale one fell to 2:1 there.
+    // The accent is deepened on light pages and lightened on dark ones, as far as it takes to
+    // read on the playing row's fill: a pale one fell to 2:1 there, and a deep blue in the dark.
     let title_col = if dimmed || o.hidden {
         theme::with_alpha(theme::text_dim(), opacity)
     } else if o.current {
-        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { o.accent }
+        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { theme::lighten(o.accent, row_bg, 4.5) }
     } else {
         theme::text()
     };

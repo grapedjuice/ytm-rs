@@ -296,6 +296,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     // One colour, even where Windows' material would otherwise show through.
     if app.flat_bg {
         painter.rect_filled(screen, 0.0, base_color(app));
+        theme::set_behind(base_color(app));
         return;
     }
     let mode = page_mode(look);
@@ -307,10 +308,18 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     // Windows' material shows through instead of the theme's colour, lightly tinted.
     if crate::backdrop::shows() {
         painter.rect_filled(screen, 0.0, if light { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
+        // Windows' dark material, over a bright desktop.
+        theme::set_behind(Color32::from_gray(44));
         return;
     }
     let art = matches!(mode, BgMode::Kawarp | BgMode::CoverStatic | BgMode::CoverFullbleed);
     let bg = app.bg.as_ref().filter(|_| art);
+    theme::set_behind(match (&bg, mode) {
+        // Where the lists start, under little of the shade below.
+        (Some(bg), _) => Color32::from_gray((bg.light() * dim * (1.0 - PAGE_SHADE_TOP) * 255.0) as u8),
+        (None, BgMode::Solid) => base_color(app),
+        _ => theme::over(theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid()),
+    });
     // The art is drawn opaque over all of it (alpha 1): the colour would never show.
     if bg.is_none() {
         painter.rect_filled(screen, 0.0, base_color(app));
@@ -353,7 +362,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
         }
     } else if mode != BgMode::Solid {
         // Keep text readable: darken toward the bottom and under the sidebar.
-        vgradient(&painter, screen, theme::shade(0.12), theme::shade(0.55));
+        vgradient(&painter, screen, theme::shade(PAGE_SHADE_TOP), theme::shade(0.55));
     }
     // A theme's own gradients over the pages.
     // A wash meant for dark pages would only dirty light ones.
@@ -539,6 +548,9 @@ fn sign_in_room(room: f32, note_h: f32, button_h: f32, t: f32, divider_h: f32) -
 
 /// The expanded sidebar's width where the theme sets none and it was never dragged (points).
 pub const SIDEBAR_W: f32 = 236.0;
+
+/// How much the shade over a dark page's art takes at its top, where it's least.
+const PAGE_SHADE_TOP: f32 = 0.12;
 
 /// The least the player bar's title gets before the thumbs-down, and then other buttons,
 /// make way for it.

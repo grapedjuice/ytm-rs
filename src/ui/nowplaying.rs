@@ -156,6 +156,12 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let prev = app.art_prev.clone();
     let dim_prev = |dim: &dyn Fn(f32, f32) -> f32| if blend < 1.0 { prev.dim(|b| { let (a, r) = dims(b); dim(a, r) }) } else { dim(auto_dim, readable) };
     let readable_prev = dim_prev(&|_, readable| readable);
+    // Without its art it's a flat colour, about as dark as the theme's own.
+    theme::set_behind(match (app.flat_bg, art || b.fullbleed(app.fullscreen)) {
+        (true, _) => super::shell::base_color(app),
+        (_, true) => Color32::from_gray((app.bg.as_ref().map_or(app.art_brightness, |bg| bg.light()) * shown_level(b, art, fullbleed_level, fullscreen, auto_dim) * readable * 255.0) as u8),
+        _ => look.solid(),
+    });
     if themed && let (Some(layer), Some(bg)) = (b.layer, app.bg.as_ref()) {
         // The theme's still cover under everything, pulsing if it does.
         // On the background's clock, so Settings › Appearance › Background speed moves it too.

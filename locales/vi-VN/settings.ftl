@@ -299,7 +299,7 @@ settings-earlier = Trước đó
 
 settings-netease-source-desc = Tìm bài hát trên NetEase Cloud Music theo tên, nghệ sĩ và thời lượng. Mạnh về nhạc Hoa và thường có bản dịch tiếng Trung cùng phiên âm Latinh.
 settings-lyrics-sources = Nguồn lời bài hát
-settings-lyrics-sources-note = Đã thử theo thứ tự này. Tắt một cái để bỏ qua nó; thanh công cụ bên dưới lời bài hát sẽ chọn một thanh công cụ khác cho một bài hát.
+settings-lyrics-sources-note = Các nguồn được thử theo thứ tự này. Tắt một nguồn để bỏ qua; menu ⋯ trong Đang phát cho phép chọn nguồn khác cho một bài hát.
 settings-lower = Thấp hơn
 settings-higher = Cao hơn
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = Màu nền
 settings-frosted-glass = Kính mờ
 settings-frosted-glass-desc = Các menu và thanh nổi làm mờ những gì đằng sau chúng, trong các chủ đề sử dụng chúng. Tắt đi, chúng chắc chắn hơn một chút.
 settings-classic-title-bar = Thanh tiêu đề cổ điển
-settings-classic-title-bar-desc = Các nút cửa sổ như trước 2.0.2: hình vuông ở góc trên bên phải, thay vì trong một khuyết. Nút của Đang phát và nút tài khoản trở lại bên cạnh.
+settings-classic-title-bar-desc = Các nút cửa sổ hình vuông ở góc trên bên phải, thay vì trong một khuyết. Nút của Đang phát và nút tài khoản nằm bên cạnh.
 settings-pulse-with-the-music = Rung động theo âm nhạc
 settings-pulse-with-the-music-desc = Nền tăng dần theo nhịp, trong các chủ đề có nền chuyển động.
 settings-visualizer = Trình hiển thị

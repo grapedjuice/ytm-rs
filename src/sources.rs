@@ -269,6 +269,14 @@ pub fn loaded() -> bool {
     CURRENT.read().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
+/// Whether the list in use is the one that was saved. False if none was, or if it couldn't
+/// be read: what's missing from it then wasn't removed by anyone.
+pub fn as_saved() -> bool {
+    AS_SAVED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+static AS_SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn set_current(list: &[UserSource]) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(list.into());
     STATE.clear();
@@ -292,7 +300,10 @@ pub fn changes() -> u64 {
 
 /// Read the saved list and put it to use. One that's missing or damaged is an empty list.
 pub fn load(data_dir: &Path) -> Vec<UserSource> {
-    let list = read(data_dir);
+    let saved = read(data_dir);
+    // Before it's in use: who sees the list sees this.
+    AS_SAVED.store(saved.is_some(), std::sync::atomic::Ordering::Release);
+    let list = saved.unwrap_or_default();
     set_current(&list);
     list
 }
@@ -300,16 +311,15 @@ pub fn load(data_dir: &Path) -> Vec<UserSource> {
 /// Save the list, in the user's order, and put it to use.
 pub fn save(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
     store(data_dir, list)?;
+    AS_SAVED.store(true, std::sync::atomic::Ordering::Release);
     set_current(list);
     Ok(())
 }
 
-fn read(data_dir: &Path) -> Vec<UserSource> {
-    let Some(bytes) = crate::vault::get(VAULT, data_dir) else { return Vec::new() };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        log::warn!("sources: the saved list can't be read, starting with none");
-        Vec::new()
-    })
+/// `None`: nothing saved, or nothing that can be read.
+fn read(data_dir: &Path) -> Option<Vec<UserSource>> {
+    let bytes = crate::vault::get(VAULT, data_dir)?;
+    serde_json::from_slice(&bytes).inspect_err(|_| log::warn!("sources: the saved list can't be read, starting with none")).ok()
 }
 
 /// An empty list too is saved as one (`[]`), not by deleting what was: a delete the
@@ -3683,13 +3693,13 @@ mod tests {
     fn the_list_is_saved_in_order_and_survives_damage() {
         let dir = std::env::temp_dir().join(format!("ytm-rs-sources-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(read(&dir).is_empty(), "nothing saved yet");
+        assert!(read(&dir).is_none(), "nothing saved yet");
         let list = vec![
             UserSource { url: "https://example.com/t0ken?key=s3cret".into(), name: "Second, listed first".into(), id: "b".into(), enabled: false, allow_downloads: true },
             UserSource { url: "http://127.0.0.1:8080/".into(), name: "First".into(), id: "a".into(), enabled: true, allow_downloads: false },
         ];
         store(&dir, &list).unwrap();
-        assert_eq!(read(&dir), list);
+        assert_eq!(read(&dir).as_deref(), Some(&list[..]));
         // Not in a file anyone else could read the token from. Where the vault keeps
         // it in a file (tests leave the desktop's keyring alone, `vault`), that's one
         // only this user can read: by its mode, or on Windows, where files have none,
@@ -3709,14 +3719,14 @@ mod tests {
         }
         for damaged in [&b"not json"[..], b"{\"url\":1}", b"[{\"name\":\"no url\"}]", b"\xff\xfe", b""] {
             crate::vault::set(VAULT, &dir, damaged).unwrap();
-            assert!(read(&dir).is_empty());
+            assert!(read(&dir).is_none());
         }
         store(&dir, &list[..1]).unwrap();
-        assert_eq!(read(&dir), &list[..1]);
+        assert_eq!(read(&dir).as_deref(), Some(&list[..1]));
         store(&dir, &[]).unwrap();
         // Saved as an empty list, not left to a delete that may not take.
         assert_eq!(crate::vault::get(VAULT, &dir).as_deref(), Some(&b"[]"[..]), "an empty list is saved as one");
-        assert!(read(&dir).is_empty());
+        assert!(read(&dir).is_some_and(|l| l.is_empty()));
         crate::vault::delete(VAULT, &dir);
         let _ = std::fs::remove_dir_all(&dir);
     }

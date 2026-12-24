@@ -161,6 +161,18 @@ impl Ledger {
         }
     }
 
+    /// Starts anew for the sources: when they changed isn't known any more.
+    pub fn forget_sources(&mut self, data_dir: &Path) {
+        self.kinds.remove(&Kind::Sources);
+        self.unsaved_sources = false;
+        crate::vault::delete(VAULT, data_dir);
+    }
+
+    /// Whether there were any sources here at the last look.
+    pub fn has_sources(&self) -> bool {
+        self.kinds.get(&Kind::Sources).is_some_and(|marks| marks.iter().any(|(id, m)| !m.del && id != super::ORDER))
+    }
+
     fn changed(&mut self, kind: Kind) {
         match kind {
             Kind::Sources => self.unsaved_sources = true,
@@ -489,6 +501,20 @@ mod tests {
         l.taken(Kind::Sources, "0123456789abcdef", None, 0, true);
         l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW + 1);
         assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 0), ("order", 0)])).is_empty());
+    }
+
+    #[test]
+    fn it_knows_whether_there_were_sources() {
+        let mut l = Ledger::default();
+        assert!(!l.has_sources());
+        // Their order is there without any, and one of a phone's that's no use never was here.
+        l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW);
+        l.taken(Kind::Sources, "0123456789abcdef", None, 7, true);
+        assert!(!l.has_sources());
+        l.walk(Kind::Sources, &items(&[("order", "[1]"), ("fedcba9876543210", "Mine")]), NOW + 1);
+        assert!(l.has_sources());
+        l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW + 2);
+        assert!(!l.has_sources());
     }
 
     #[test]

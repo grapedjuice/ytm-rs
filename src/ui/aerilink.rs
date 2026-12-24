@@ -94,6 +94,10 @@ pub(super) struct Phones {
     looked: Option<Instant>,
     themes: HashMap<String, ThemeFile>,
     answered: Arc<Mutex<Vec<Answered>>>,
+    /// What phones said about their sources before this computer's own were read.
+    held: Vec<Event>,
+    /// This computer's own couldn't be read, so they're left out of it all for now.
+    sources_lost: bool,
 }
 
 impl Phones {
@@ -195,7 +199,8 @@ impl App {
         let fixed = fixed_code();
         if !self.link_enabled && fixed.is_none() {
             if self.phones.link.is_running() {
-                self.phones = Phones::default();
+                // Switched on again, they're still what couldn't be read.
+                self.phones = Phones { sources_lost: self.phones.sources_lost, ..Phones::default() };
             }
             return;
         }
@@ -226,12 +231,20 @@ impl App {
         // For the next look: nothing else may draw a frame until then.
         ctx.request_repaint_after(LOOK_EVERY);
         self.tell_new_phones();
+        // Nor does anything draw one when the sources have been read, which is in a moment.
+        let waiting = !self.phones.held.is_empty() || self.phones.connected.iter().any(|p| p.untold.contains(&Kind::Sources));
+        if waiting && !crate::sources::loaded() {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
         self.tell_state(ctx);
     }
 
     /// What the phones did and asked for since the last frame.
     pub(super) fn on_phones(&mut self) {
-        for event in self.phones.link.drain() {
+        // First what had to wait, so each phone's are done in the order they came.
+        let mut events = std::mem::take(&mut self.phones.held);
+        events.extend(self.phones.link.drain());
+        for event in events {
             match event {
                 Event::Paired { name } => {
                     if matches!(self.dialog, Some(Dialog::PairPhone)) {
@@ -246,6 +259,11 @@ impl App {
                     self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, done: 0 });
                     self.phones.due = true;
                 }
+                Event::Asked { serial, ask, room } if ask.kind() == Some(Kind::Sources) => match self.sources_known() {
+                    Some(true) => self.on_phone(serial, ask),
+                    Some(false) => {}
+                    None => self.phones.held.push(Event::Asked { serial, ask, room }),
+                },
                 // `_room`: another may come once this one's done.
                 Event::Asked { serial, ask, room: _room } => self.on_phone(serial, ask),
             }
@@ -456,10 +474,34 @@ impl App {
 
     // ---- kept the same on both ----
 
+    /// Whether this computer's own sources are known, so that a phone's can be kept the same
+    /// with them. `None`: not yet, they're still being read. Taken for none until then, or when
+    /// they can't be read, they would go from the phone too, or be saved over with its own.
+    fn sources_known(&mut self) -> Option<bool> {
+        if !crate::sources::loaded() {
+            return None;
+        }
+        if !self.phones.sources_lost
+            && !crate::sources::as_saved()
+            && let Some(ledger) = &mut self.phones.ledger
+        {
+            let dir = self.backend.data_dir();
+            ledger.load_sources(dir);
+            if ledger.has_sources() {
+                log::warn!("link: the saved sources couldn't be read, so they aren't kept the same with a phone until the next start");
+                // By then it's not known what became of them: that starts anew, so nothing
+                // that's missing counts as removed.
+                ledger.forget_sources(dir);
+                self.phones.sources_lost = true;
+            }
+        }
+        Some(!self.phones.sources_lost)
+    }
+
     /// Look at `kind` for what changed here since the last time, and tell the phones.
     fn look_for_changes(&mut self, kind: Kind) {
         // The sources, only once there's a phone they're shared with.
-        if kind == Kind::Sources && !(self.phones.link.shares_sources() && crate::sources::loaded()) {
+        if kind == Kind::Sources && !(self.phones.link.shares_sources() && self.sources_known() == Some(true)) {
             return;
         }
         let here = self.hashes(kind);
@@ -479,7 +521,8 @@ impl App {
     fn tell_new_phones(&mut self) {
         for i in 0..self.phones.connected.len() {
             // The sources once they've been read.
-            let ready: Vec<Kind> = self.phones.connected[i].untold.iter().copied().filter(|k| *k != Kind::Sources || crate::sources::loaded()).collect();
+            let sources = self.phones.connected[i].untold.contains(&Kind::Sources) && self.sources_known() == Some(true);
+            let ready: Vec<Kind> = self.phones.connected[i].untold.iter().copied().filter(|k| *k != Kind::Sources || sources).collect();
             for kind in ready {
                 self.look_for_changes(kind);
                 let phones = &mut self.phones;
@@ -730,7 +773,7 @@ impl App {
     /// but not allowed for downloads, and it's put in the phone's order.
     fn add_sources(&mut self, answered: Answered) {
         // Switched off for the last phone meanwhile.
-        if !self.phones.link.shares_sources() {
+        if !self.phones.link.shares_sources() || self.sources_known() != Some(true) {
             return;
         }
         self.look_for_changes(Kind::Sources);

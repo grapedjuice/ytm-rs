@@ -242,6 +242,16 @@ pub enum Ask {
     Put { kind: Kind, items: Vec<Item> },
 }
 
+impl Ask {
+    /// The kind of thing it's about, of those kept the same on both.
+    pub fn kind(&self) -> Option<Kind> {
+        match self {
+            Ask::List { kind, .. } | Ask::Get { kind, .. } | Ask::Put { kind, .. } => Some(*kind),
+            _ => None,
+        }
+    }
+}
+
 pub enum Event {
     /// A phone typed the right code and is kept from now on.
     Paired { name: String },

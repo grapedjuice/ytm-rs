@@ -161,7 +161,16 @@ impl Ledger {
         }
     }
 
-    /// Starts anew for the sources: when they changed isn't known any more.
+    /// No phone is left, so when things changed is of no use: the next one starts from what
+    /// there is by then. This computer stays the same one, under its id.
+    pub fn forget(&mut self, data_dir: &Path) {
+        self.forget_sources(data_dir);
+        self.kinds.clear();
+        self.unsaved = true;
+        self.save(data_dir);
+    }
+
+    /// The same for the sources alone.
     pub fn forget_sources(&mut self, data_dir: &Path) {
         self.kinds.remove(&Kind::Sources);
         self.unsaved_sources = false;
@@ -501,6 +510,27 @@ mod tests {
         l.taken(Kind::Sources, "0123456789abcdef", None, 0, true);
         l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW + 1);
         assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 0), ("order", 0)])).is_empty());
+    }
+
+    #[test]
+    fn with_no_phone_left_the_next_one_starts_anew() {
+        let dir = std::env::temp_dir().join(format!("ytm-aerilink-forget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut l = Ledger::load(&dir);
+        let id = l.id.clone();
+        l.walk(Kind::Hidden, &items(&[("s:a", "A"), ("s:b", "B")]), NOW);
+        l.walk(Kind::Hidden, &items(&[("s:a", "A2")]), NOW + 1);
+        l.walk(Kind::Sources, &items(&[("0123456789abcdef", "Mine")]), NOW);
+        l.save(&dir);
+        l.forget(&dir);
+        assert!(l.kinds.is_empty() && l.id == id);
+        let mut l = Ledger::load(&dir);
+        l.load_sources(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(l.kinds.is_empty() && l.id == id);
+        // What was changed or deleted before is no news to the next one.
+        assert!(l.walk(Kind::Hidden, &items(&[("s:a", "A2")]), NOW + 2).is_empty());
+        assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", 0)]));
     }
 
     #[test]

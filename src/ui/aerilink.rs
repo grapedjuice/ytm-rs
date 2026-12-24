@@ -222,14 +222,18 @@ impl App {
             _ => {}
         }
         self.sources_answered();
-        if self.phones.looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY) {
-            self.phones.looked = Some(Instant::now());
-            for kind in Kind::ALL {
-                self.look_for_changes(kind);
+        // Without a phone there's nobody to keep things the same with: the first one starts
+        // from what there is by then.
+        if self.phones.link.has_phones() {
+            if self.phones.looked.is_none_or(|t| t.elapsed() >= LOOK_EVERY) {
+                self.phones.looked = Some(Instant::now());
+                for kind in Kind::ALL {
+                    self.look_for_changes(kind);
+                }
             }
+            // For the next look: nothing else may draw a frame until then.
+            ctx.request_repaint_after(LOOK_EVERY);
         }
-        // For the next look: nothing else may draw a frame until then.
-        ctx.request_repaint_after(LOOK_EVERY);
         self.tell_new_phones();
         // Nor does anything draw one when the sources have been read, which is in a moment.
         let waiting = !self.phones.held.is_empty() || self.phones.connected.iter().any(|p| p.untold.contains(&Kind::Sources));
@@ -237,6 +241,19 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         self.tell_state(ctx);
+    }
+
+    /// Forget a phone. With the last one goes when each thing here changed.
+    fn forget_phone(&mut self, id: &str) {
+        self.phones.link.forget(id);
+        if !self.phones.link.has_phones()
+            && let Some(ledger) = &mut self.phones.ledger
+        {
+            ledger.forget(self.backend.data_dir());
+            self.phones.looked = None;
+            // Its connection ended with it. Nothing more is looked at for it.
+            self.phones.connected.clear();
+        }
     }
 
     /// What the phones did and asked for since the last frame.
@@ -943,7 +960,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                     }
                 });
                 if forget {
-                    app.phones.link.forget(&phone.id);
+                    app.forget_phone(&phone.id);
                 }
             });
         }

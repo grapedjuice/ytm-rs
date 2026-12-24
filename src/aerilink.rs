@@ -495,6 +495,11 @@ impl Link {
             .collect()
     }
 
+    /// Whether any phone is paired.
+    pub fn has_phones(&self) -> bool {
+        self.shared().is_some_and(|s| !lock(&s.phones).is_empty())
+    }
+
     /// Whether there's a phone the sources are shared with.
     pub fn shares_sources(&self) -> bool {
         self.shared().is_some_and(|s| lock(&s.phones).iter().any(|p| p.share_sources))
@@ -600,6 +605,8 @@ fn shown_name(name: &str) -> String {
 async fn run(shared: Arc<Shared>, stop: oneshot::Receiver<()>) {
     // The credential store can take its time, or ask something first.
     shared.load_phones();
+    // They're in the list from now on, and what's kept the same with them is looked at.
+    (shared.wake)();
     let listen = async {
         let Some(listener) = bind().await else { return };
         let port = listener.local_addr().map_or(PORT, |a| a.port());

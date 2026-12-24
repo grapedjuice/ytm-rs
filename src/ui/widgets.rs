@@ -1047,6 +1047,27 @@ fn file_cover(ui: &Ui, t: &Track, px: u32) -> Option<(egui::load::SizedTexture, 
 /// [`file_cover`] where the song's own cover is drawn from `url`, `px` across: for the
 /// covers that pick theirs another way. `None` for a song that has none to fetch.
 pub fn file_cover_for(ui: &Ui, t: &Track, url: Option<&str>, px: u32) -> Option<(egui::load::SizedTexture, Rect)> {
+    file_cover_from(ui, &t.id, url, px, || crate::downloads::is_listed(t).then(|| t.id.clone()))
+}
+
+/// [`paint_cover`] for the album or playlist `id`: when its own cover can't be had, as
+/// offline, one of its downloaded songs shows the cover in its file.
+pub fn paint_list_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], id: &str, radius: f32, zoom: f32) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let px = fetch_px((rect.width() * ui.ctx().pixels_per_point()) as u32);
+    let url = pick_thumb(thumbs, px.min(544)).map(|t| steady_url(ui.ctx(), &t.url, px));
+    match file_cover_from(ui, id, url.as_deref(), px, || crate::downloads::song_of_list(id)) {
+        Some((texture, uv)) => paint_texture(ui, texture, rect, radius, Rect::from_center_size(uv.center(), uv.size() / zoom.max(1.0)), Color32::WHITE),
+        None => paint_cover(ui, rect, thumbs, radius, zoom),
+    }
+}
+
+/// The cover in the file of the downloaded song `song` names, when the cover of `key` (a
+/// song, album or playlist) drawn from `url` at `px` can't be had (see [`cover_failed`]).
+/// `song` is only asked then.
+fn file_cover_from(ui: &Ui, key: &str, url: Option<&str>, px: u32, song: impl FnOnce() -> Option<String>) -> Option<(egui::load::SizedTexture, Rect)> {
     // Covers hidden: a downloaded song's file cover is a cover too, so it goes the same way.
     if crate::covers::hidden() {
         return None;
@@ -1059,8 +1080,9 @@ pub fn file_cover_for(ui: &Ui, t: &Track, url: Option<&str>, px: u32) -> Option<
                 Ok(egui::load::TexturePoll::Pending { .. }) => CoverLoad::Pending,
                 Err(_) => CoverLoad::Failed,
             };
-            // By song, not by URL: every size of its cover, however it was picked.
-            let id = egui::Id::unique(("cover-failed", &t.id));
+            let load = waited_out(load, loading_for(ctx, url, load));
+            // By song or list, not by URL: every size of its cover, however it was picked.
+            let id = egui::Id::unique(("cover-failed", key));
             let mut sizes = ctx.data(|d| d.get_temp::<Vec<egui::Id>>(id)).unwrap_or_default();
             let (failed, changed) = cover_failed(&mut sizes, egui::Id::unique(url), load);
             // Written only when it changes, not every frame the cover is drawn.
@@ -1073,16 +1095,47 @@ pub fn file_cover_for(ui: &Ui, t: &Track, url: Option<&str>, px: u32) -> Option<
         }
         None => true,
     };
-    if !failed || !crate::downloads::is_listed(t) {
-        return None;
-    }
+    let song = if failed { song()? } else { return None };
     // By its height alone, so a wide picture's middle square is still `px` across. One
     // fixed size: every new size of it is scaled down again from the file's.
     let size = vec2(f32::INFINITY, fetch_px(px) as f32 / ctx.pixels_per_point());
-    match egui::Image::new(format!("{}{}", crate::images::FILE_COVER, t.id)).load_for_size(ctx, size) {
+    match egui::Image::new(format!("{}{song}", crate::images::FILE_COVER)).load_for_size(ctx, size) {
         Ok(egui::load::TexturePoll::Ready { texture }) => Some((texture, file_cover_uv(texture.size))),
         _ => None,
     }
+}
+
+/// How long a cover may load before a downloaded song's file stands in for it. A network
+/// that hangs rather than failing at once holds each download until it times out, and
+/// the cover would stay blank all that time.
+const FILE_COVER_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `load`, with a cover still loading after `waited` past [`FILE_COVER_WAIT`] counted as
+/// failed. One that loads after all is shown then, as a failed one that loads is.
+fn waited_out(load: CoverLoad, waited: std::time::Duration) -> CoverLoad {
+    match load {
+        CoverLoad::Pending if waited >= FILE_COVER_WAIT => CoverLoad::Failed,
+        load => load,
+    }
+}
+
+/// How long the picture at `url`, now at `load`, has been loading (none once it isn't).
+/// While it waits, a repaint comes when [`FILE_COVER_WAIT`] is up, so a file's cover takes
+/// over then even with nothing else moving.
+fn loading_for(ctx: &egui::Context, url: &str, load: CoverLoad) -> std::time::Duration {
+    let id = egui::Id::unique(("cover-loading", url));
+    if !matches!(load, CoverLoad::Pending) {
+        if ctx.data(|d| d.get_temp::<std::time::Instant>(id)).is_some() {
+            ctx.data_mut(|d| d.remove::<std::time::Instant>(id));
+        }
+        return std::time::Duration::ZERO;
+    }
+    // A clock that runs while the window is hidden too, unlike the frame's time.
+    let waited = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id, std::time::Instant::now)).elapsed();
+    if let Some(left) = FILE_COVER_WAIT.checked_sub(waited) {
+        ctx.request_repaint_after(left);
+    }
+    waited
 }
 
 /// The centered square of a file's cover `size` pixels, which may be a video's wide or
@@ -1288,10 +1341,11 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(look.card_stroke)), egui::StrokeKind::Inside);
     }
     let zoom = 1.0 + cl.image_zoom * h * theme::hover_k();
-    if wide {
-        paint_cover_wide(ui, img, &c.thumbs, radius, zoom);
-    } else {
-        paint_cover(ui, img, &c.thumbs, radius, zoom);
+    match &c.target {
+        _ if wide => paint_cover_wide(ui, img, &c.thumbs, radius, zoom),
+        Target::Album(id) | Target::Playlist(id) => paint_list_cover(ui, img, &c.thumbs, id, radius, zoom),
+        Target::Song(t) => paint_song_cover_zoomed(ui, img, t, radius, zoom, (img.width() * ui.ctx().pixels_per_point()) as u32),
+        Target::Artist(_) => paint_cover(ui, img, &c.thumbs, radius, zoom),
     }
     if h > 0.0 && !c.round {
         ui.painter().rect_filled(img, radius, theme::shade(cl.image_dim * h));
@@ -3475,7 +3529,27 @@ mod wide_cover_tests {
 
 #[cfg(test)]
 mod file_cover_tests {
-    use super::{cover_failed, file_cover_uv, fill_uv, CoverLoad};
+    use super::{cover_failed, file_cover_uv, fill_uv, waited_out, CoverLoad, FILE_COVER_WAIT};
+    use std::time::Duration;
+
+    /// A cover that keeps loading, as on a network that hangs rather than failing, gives way
+    /// to the file's after a moment instead of staying blank until it times out; and once
+    /// it loads after all, it's shown again.
+    #[test]
+    fn file_cover_stands_in_for_a_cover_that_hangs() {
+        let url = egui::Id::unique("hangs");
+        let mut failed = Vec::new();
+        let at = |waited: Duration| waited_out(CoverLoad::Pending, waited);
+        assert_eq!(cover_failed(&mut failed, url, at(Duration::ZERO)), (false, false));
+        assert_eq!(cover_failed(&mut failed, url, at(FILE_COVER_WAIT / 2)), (false, false));
+        assert_eq!(cover_failed(&mut failed, url, at(FILE_COVER_WAIT)), (true, true));
+        assert_eq!(cover_failed(&mut failed, url, at(FILE_COVER_WAIT * 15)), (true, false));
+        // Timed out at last, and tried again: still the file's.
+        assert_eq!(cover_failed(&mut failed, url, waited_out(CoverLoad::Failed, Duration::ZERO)), (true, false));
+        assert_eq!(cover_failed(&mut failed, url, at(Duration::ZERO)), (true, false));
+        assert_eq!(cover_failed(&mut failed, url, waited_out(CoverLoad::Ready, FILE_COVER_WAIT * 2)), (false, true));
+        assert!(failed.is_empty());
+    }
 
     /// A cover that can't be fetched stays so through each retry and at a size it's first
     /// drawn at, and a first load with nothing failed never counts as one.

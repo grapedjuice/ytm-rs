@@ -823,6 +823,62 @@ fn song(id: &str) -> Value {
     json!({ "id": id, "title": "Song", "artists": [{ "name": "Someone", "id": null }], "album": null, "duration": 200, "thumbs": [], "track_nr": null, "plays": null, "year": 1999 })
 }
 
+/// A song as the phone's own tests have it, to the letter.
+const RICK: &str = r#"{"id":"dQw4w9WgXcQ","title":"Never","artists":[{"name":"Rick","id":null}],"album":null,"duration":213,"thumbs":[],"track_nr":null,"plays":null,"stands_for":null}"#;
+
+#[test]
+fn a_song_is_the_same_to_both_apps() {
+    let rick = Track { id: "dQw4w9WgXcQ".into(), title: "Never".into(), artists: vec![crate::model::Link { name: "Rick".into(), id: None }], duration: Some(213), ..Default::default() };
+    let theirs: Value = serde_json::from_str(RICK).unwrap();
+    assert_eq!(track(theirs.clone()), Some(rick.clone()));
+    // What it goes back as, but for a field that's only there when it says something.
+    let mut ours = serde_json::to_value(&rick).unwrap();
+    ours["stands_for"] = Value::Null;
+    assert_eq!(ours, theirs);
+}
+
+/// The commands are lines of the phone's own tests; the rest is what it writes for these.
+#[test]
+fn what_the_phone_writes_is_what_is_read() {
+    let heard = |text: &str| match object(text.as_bytes()) {
+        Ok(said) => ask(said, &all()),
+        Err(e) => panic!("{e}"),
+    };
+    let id = "dQw4w9WgXcQ".to_owned();
+    let rick = track(serde_json::from_str(RICK).unwrap()).unwrap();
+    for (text, cmd) in [
+        (r#"{"t":"cmd","n":4,"k":"pause"}"#.to_owned(), Cmd::Pause),
+        (r#"{"t":"cmd","n":4,"k":"seek","pos":0}"#.to_owned(), Cmd::Seek(Duration::ZERO)),
+        (r#"{"t":"cmd","n":4,"k":"volume","value":0.35}"#.to_owned(), Cmd::Volume(0.35)),
+        (r#"{"t":"cmd","n":4,"k":"like","value":true}"#.to_owned(), Cmd::Like(true)),
+        (r#"{"t":"cmd","n":4,"k":"repeat","value":"one"}"#.to_owned(), Cmd::Repeat(RepeatMode::One)),
+        (r#"{"t":"cmd","n":4,"k":"move","from":7,"to":4,"id":"dQw4w9WgXcQ"}"#.to_owned(), Cmd::Move { from: 7, to: 4, id: id.clone() }),
+        (format!(r#"{{"t":"cmd","n":4,"k":"add","track":{RICK},"next":true}}"#), Cmd::Add { track: Box::new(rick.clone()), next: true }),
+    ] {
+        assert_eq!(heard(&text), Some(Ask::Cmd { n: 4, cmd }), "{text}");
+    }
+    assert_eq!(heard(r#"{"t":"take","n":5}"#), Some(Ask::Take { n: 5 }));
+    assert_eq!(heard(r#"{"t":"queue"}"#), Some(Ask::Queue));
+    assert_eq!(heard(r#"{"t":"ping"}"#), None);
+    let give = Give { items: vec![rick.clone(), rick], index: 1, pos: Duration::from_millis(61_250), playing: true, repeat: RepeatMode::Off, order: Some(vec![id.clone(), id]) };
+    let text = format!(r#"{{"t":"give","n":6,"items":[{RICK},{RICK}],"index":1,"pos":61250,"playing":true,"repeat":"off","order":["dQw4w9WgXcQ","dQw4w9WgXcQ"],"title":"Mix"}}"#);
+    assert_eq!(heard(&text), Some(Ask::Give { n: 6, give: Box::new(give) }));
+    let times = BTreeMap::from([("a:UC123".to_owned(), 1_766_500_000_000), ("s:dQw4w9WgXcQ".to_owned(), -1_766_400_000_000)]);
+    assert_eq!(heard(r#"{"t":"list","kind":"hidden","items":{"s:dQw4w9WgXcQ":-1766400000000,"a:UC123":1766500000000}}"#), Some(Ask::List { kind: Kind::Hidden, times }));
+    assert_eq!(heard(r#"{"t":"list","kind":"sources","items":{}}"#), Some(Ask::List { kind: Kind::Sources, times: BTreeMap::new() }));
+    assert_eq!(heard(r#"{"t":"get","kind":"sound","ids":["eq","normalize"]}"#), Some(Ask::Get { kind: Kind::Sound, ids: vec!["eq".into(), "normalize".into()] }));
+    let items = vec![
+        Item { id: "eq_gains".into(), at: 1_766_500_000_000, data: Some(json!("3.5,0,0,0,0,0,0,0,0,0")) },
+        Item { id: "normalize".into(), at: 0, data: Some(json!("quiet")) },
+    ];
+    assert_eq!(heard(r#"{"t":"put","kind":"sound","items":[{"id":"eq_gains","at":1766500000000,"data":"3.5,0,0,0,0,0,0,0,0,0"},{"id":"normalize","at":0,"data":"quiet"}]}"#), Some(Ask::Put { kind: Kind::Sound, items }));
+    let items = vec![
+        Item { id: "a:UC123".into(), at: 7, data: Some(json!({ "name": "Rick", "main": "UC123" })) },
+        Item { id: "s:dQw4w9WgXcQ".into(), at: 1_766_400_000_000, data: None },
+    ];
+    assert_eq!(heard(r#"{"t":"put","kind":"hidden","items":[{"id":"a:UC123","at":7,"data":{"name":"Rick","main":"UC123"}},{"id":"s:dQw4w9WgXcQ","at":1766400000000,"del":true}]}"#), Some(Ask::Put { kind: Kind::Hidden, items }));
+}
+
 const A: &str = "aaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbb";
 const C: &str = "ccccccccccc";

@@ -946,14 +946,17 @@ impl App {
         let now = crate::unix_ms();
         let mut list = crate::sources::current().to_vec();
         let before = list.clone();
-        let (mut taken, mut added) = (Vec::new(), 0_u32);
+        let (mut taken, mut added, mut away) = (Vec::new(), 0_u32, false);
         let Some(ledger) = &self.phones.ledger else { return };
         for (id, at, answer) in answered.sources {
             match answer {
                 // It changed here while it was asked.
                 _ if ledger.accepts(Kind::Sources, &id, at, false, now, 0).is_none() => continue,
                 // Not marked: asked for again the next time the phone connects.
-                Err(AddError::Unreachable) => continue,
+                Err(AddError::Unreachable) => {
+                    away = true;
+                    continue;
+                }
                 Ok(_) if list.len() >= SOURCES => log::info!("link: a source not added, there are {SOURCES} already"),
                 Ok(source) if hash(&source.url) == id && list.iter().all(|s| s.url != source.url) => {
                     list.push(UserSource { enabled: true, allow_downloads: false, ..source });
@@ -967,12 +970,15 @@ impl App {
         }
         if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, 0).is_some()) {
             put_in_order(&mut list, &ids);
-            taken.push((ORDER.to_owned(), at, true));
+            // With one still to come it's asked for again as well: it has that one's place.
+            if !away {
+                taken.push((ORDER.to_owned(), at, true));
+            }
         }
         if list != before && !super::pages::save_sources(self, &list) {
             return;
         }
-        if !taken.is_empty() {
+        if !taken.is_empty() || list != before {
             self.note_taken(Kind::Sources, &taken, None);
         }
         if added > 0 {

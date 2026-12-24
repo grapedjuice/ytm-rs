@@ -288,6 +288,9 @@ impl SongSound {
             if episode != self.episodes {
                 std::mem::swap(&mut now.tempo.speed, &mut self.away_speed);
                 self.episodes = episode;
+                // The same id can change kind (listed without its show, then with it), which
+                // `come_in` doesn't see: `remember` would bring back the other kind's speed.
+                self.came_in.tempo.speed = now.tempo.speed;
             }
             // The song's usual sound, not the one put in for it.
             self.come_in(ids, now);
@@ -345,14 +348,23 @@ impl SongSound {
         if self.episodes { self.usual(live).tempo.speed } else { self.away_speed }
     }
 
-    /// Sets it where it's kept: true when that's `live`, the speed heard now.
+    /// Sets it where it's kept: true when it's the speed heard now too, for the caller to set.
     fn set_podcast_speed(&mut self, speed: f32) -> bool {
-        match (&mut self.own, self.episodes) {
-            (_, false) => self.away_speed = speed,
-            (Some((_, usual)), true) => usual.tempo.speed = speed,
-            (None, true) => return true,
+        if !self.episodes {
+            self.away_speed = speed;
+            return false;
         }
-        false
+        // For every episode, not just this one: remembering this one brings the usual back.
+        self.came_in.tempo.speed = speed;
+        let Some((id, usual)) = &mut self.own else { return true };
+        usual.tempo.speed = speed;
+        // Remembered without a speed of its own, it plays at this one.
+        self.store.find(&[id.as_str()]).is_some_and(|s| s.tempo.is_none())
+    }
+
+    /// The songs' usual speed, while it waits aside for an episode at the podcast speed.
+    pub(super) fn songs_speed_aside(&mut self) -> Option<&mut f32> {
+        (self.episodes && self.own.is_none()).then_some(&mut self.away_speed)
     }
 }
 
@@ -511,6 +523,13 @@ mod tests {
 
         fn usual(&self) -> Sound {
             self.songs.usual(self.live)
+        }
+
+        /// Moved in Settings.
+        fn set_podcast_speed(&mut self, speed: f32) {
+            if self.songs.set_podcast_speed(speed) {
+                self.live.tempo.speed = speed;
+            }
         }
     }
 
@@ -689,6 +708,91 @@ mod tests {
         assert!(!p.songs.set_podcast_speed(1.1));
         p.play_episode(&["ep"]);
         assert_eq!(p.live, at_speed(1.1));
+    }
+
+    #[test]
+    fn a_podcast_speed_set_in_settings_stays_when_the_episode_is_remembered() {
+        let mut p = Player::default();
+        p.play_episode(&["ep"]);
+        p.set_podcast_speed(1.5);
+        p.remember();
+        assert_eq!((p.live, p.usual()), (at_speed(1.5), at_speed(1.5)));
+        // Changed while it's remembered: it keeps its own, until it's forgotten.
+        p.set_podcast_speed(1.75);
+        p.frame();
+        assert_eq!((p.live, p.usual()), (at_speed(1.5), at_speed(1.75)));
+        p.songs.store.remove("ep");
+        p.frame();
+        assert_eq!(p.live, at_speed(1.75));
+        p.remember();
+        assert_eq!(p.usual(), at_speed(1.75));
+        p.play_episode(&["next"]);
+        assert_eq!(p.live, at_speed(1.75));
+        // From the player bar it's this episode's, as a song's is.
+        p.live = at_speed(2.0);
+        p.remember();
+        assert_eq!((p.live, p.usual()), (at_speed(2.0), at_speed(1.75)));
+        p.play(&["song"]);
+        assert_eq!(p.live, Sound::default());
+    }
+
+    /// The same id, listed without its show and then with it: a saved session's episode,
+    /// played again from its show's page.
+    #[test]
+    fn a_song_that_turns_out_an_episode_leaves_the_podcast_speed_when_remembered() {
+        let mut p = Player { songs: SongSound { away_speed: 1.5, ..SongSound::default() }, live: at_speed(1.1), ..Player::default() };
+        p.play(&["ep"]);
+        p.live.tempo.reverb = 40;
+        p.play_episode(&["ep"]);
+        assert_eq!(p.live.tempo, Tempo { reverb: 40, ..at_speed(1.5).tempo });
+        p.remember();
+        // Only the speed goes by the kind: the reverb set meanwhile was for this one.
+        assert_eq!((p.usual(), p.songs.podcast_speed(p.live)), (at_speed(1.5), 1.5));
+        p.play(&["song"]);
+        assert_eq!((p.live, p.songs.podcast_speed(p.live)), (at_speed(1.1), 1.5));
+    }
+
+    #[test]
+    fn an_episode_that_turns_out_a_song_leaves_the_songs_speed_when_remembered() {
+        let mut p = Player { songs: SongSound { away_speed: 1.5, ..SongSound::default() }, live: at_speed(1.1), ..Player::default() };
+        p.play_episode(&["a"]);
+        assert_eq!(p.live, at_speed(1.5));
+        p.play(&["a"]);
+        assert_eq!(p.live, at_speed(1.1));
+        p.remember();
+        assert_eq!((p.usual(), p.songs.podcast_speed(p.live)), (at_speed(1.1), 1.5));
+        p.play(&["song"]);
+        assert_eq!((p.live, p.songs.podcast_speed(p.live)), (at_speed(1.1), 1.5));
+    }
+
+    #[test]
+    fn an_episode_saved_without_the_speed_follows_the_podcast_speed() {
+        let mut p = Player::default();
+        p.songs.store.add(Saved { tempo: None, ..saved("ep", Sound { eq: Eq { on: true, ..Eq::default() }, ..Sound::default() }) });
+        p.play_episode(&["ep"]);
+        p.set_podcast_speed(1.5);
+        p.frame();
+        assert_eq!((p.live.tempo, p.live.eq.on), (at_speed(1.5).tempo, true));
+        assert_eq!(p.songs.store.songs[0].tempo, None, "still at the usual speed, not pinned to the old one");
+        p.play_episode(&["next"]);
+        assert_eq!(p.live, at_speed(1.5));
+    }
+
+    #[test]
+    fn the_songs_speed_can_be_set_while_an_episode_plays() {
+        let mut p = Player { live: at_speed(1.1), ..Player::default() };
+        p.play(&["song"]);
+        assert_eq!(p.songs.songs_speed_aside(), None, "it's the speed heard");
+        p.play_episode(&["ep"]);
+        let aside = p.songs.songs_speed_aside().unwrap();
+        assert_eq!(*aside, 1.1);
+        *aside = 1.2;
+        p.frame();
+        assert_eq!(p.live, Sound::default(), "the episode plays on as it was");
+        p.remember();
+        assert_eq!(p.songs.songs_speed_aside(), None, "the speed heard is this episode's own");
+        p.play(&["song"]);
+        assert_eq!(p.live, at_speed(1.2));
     }
 
     #[test]

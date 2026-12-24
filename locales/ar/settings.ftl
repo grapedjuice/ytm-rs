@@ -22,6 +22,12 @@ settings-group-listening = الاستماع
 settings-group-look = المظهر
 settings-group-accounts = الحسابات
 settings-group-app = التطبيق
+settings-group-more = المزيد
+settings-section-text = النص والحجم
+settings-section-layout = التخطيط
+settings-section-motion = الحركة
+settings-section-between-songs = بين الأغاني
+settings-section-translation = الترجمة والكتابة بالحروف اللاتينية
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = نتائج البحث
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

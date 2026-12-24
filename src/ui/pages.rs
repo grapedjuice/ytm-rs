@@ -2494,23 +2494,21 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
 /// Settings' categories, listed in groups down the side of its sheet.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum SettingsTab {
+    #[default]
+    General,
+    Downloads,
+    Shortcuts,
+    Account,
+    Connections,
+    Themes,
+    Appearance,
+    Mini,
     Playback,
     Sound,
     Equalizer,
     Lyrics,
     Videos,
     Content,
-    Themes,
-    Appearance,
-    Mini,
-    AppIcon,
-    #[default]
-    Account,
-    Connections,
-    Discord,
-    General,
-    Downloads,
-    Shortcuts,
     Advanced,
     About,
 }
@@ -2529,8 +2527,6 @@ mod tab_icons {
     pub const SHIELD: &str = "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z";
     pub const PALETTE: &str = "M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2zM13 6.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M17 10.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M8 7.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M6 12.5a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0";
     pub const PAINTBRUSH: &str = "M14.622 17.897l-10.68-2.913M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0zM9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15";
-    pub const IMAGE: &str = "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM7 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0M21 15l-3.086-3.086a2 2 0 0 0-2.828 0L6 21";
-    pub const GAMEPAD: &str = "M6 11h4M8 9v4M15 12h.01M18 10h.01M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z";
     pub const KEYBOARD: &str = "M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z";
     pub const WRENCH: &str = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z";
     pub const INFO: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 16v-4M12 8h.01";
@@ -2538,35 +2534,34 @@ mod tab_icons {
 
 impl SettingsTab {
     /// In the order they're listed.
-    pub(super) const ALL: [Self; 18] = [
+    pub(super) const ALL: [Self; 16] = [
+        Self::General,
+        Self::Downloads,
+        Self::Shortcuts,
+        Self::Account,
+        Self::Connections,
+        Self::Themes,
+        Self::Appearance,
+        Self::Mini,
         Self::Playback,
         Self::Sound,
         Self::Equalizer,
         Self::Lyrics,
         Self::Videos,
         Self::Content,
-        Self::Themes,
-        Self::Appearance,
-        Self::Mini,
-        Self::AppIcon,
-        Self::Account,
-        Self::Connections,
-        Self::Discord,
-        Self::General,
-        Self::Downloads,
-        Self::Shortcuts,
         Self::Advanced,
         Self::About,
     ];
 
     /// The categories under their group's heading.
-    fn groups() -> [(&'static str, &'static [Self]); 4] {
+    fn groups() -> [(&'static str, &'static [Self]); 5] {
         use SettingsTab::*;
         [
+            (tr!("settings-group-app"), &[General, Downloads, Shortcuts]),
+            (tr!("settings-group-accounts"), &[Account, Connections]),
+            (tr!("settings-group-look"), &[Themes, Appearance, Mini]),
             (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
-            (tr!("settings-group-look"), &[Themes, Appearance, Mini, AppIcon]),
-            (tr!("settings-group-accounts"), &[Account, Connections, Discord]),
-            (tr!("settings-group-app"), &[General, Downloads, Shortcuts, Advanced, About]),
+            (tr!("settings-group-more"), &[Advanced, About]),
         ]
     }
 
@@ -2581,11 +2576,8 @@ impl SettingsTab {
             Self::Themes => tr!("settings-themes"),
             Self::Appearance => tr!("settings-appearance"),
             Self::Mini => tr!("settings-mini-player"),
-            Self::AppIcon => tr!("settings-app-icon"),
             Self::Account => tr!("settings-account"),
             Self::Connections => tr!("settings-connections"),
-            // A name, as its own section has it.
-            Self::Discord => "Discord",
             Self::General => tr!("settings-general"),
             Self::Downloads => tr!("settings-downloads"),
             Self::Shortcuts => tr!("settings-keyboard-shortcuts"),
@@ -2606,10 +2598,8 @@ impl SettingsTab {
             Self::Themes => Path(tab_icons::PALETTE),
             Self::Appearance => Path(tab_icons::PAINTBRUSH),
             Self::Mini => Glyph(icon::PICTURE_IN_PICTURE),
-            Self::AppIcon => Path(tab_icons::IMAGE),
             Self::Account => Glyph(icon::CIRCLE_USER),
             Self::Connections => Glyph(icon::LINK),
-            Self::Discord => Path(tab_icons::GAMEPAD),
             Self::General => Glyph(icon::SETTINGS),
             Self::Downloads => Glyph(icon::DOWNLOAD),
             Self::Shortcuts => Path(tab_icons::KEYBOARD),
@@ -2980,23 +2970,28 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Videos => settings_videos(app, ui),
         SettingsTab::Content => settings_content(app, ui),
         SettingsTab::Themes => settings_themes(app, ui),
-        SettingsTab::Appearance => settings_appearance(app, ui),
+        SettingsTab::Appearance => {
+            settings_appearance(app, ui);
+            settings_app_icon(app, ui);
+        }
         SettingsTab::Mini => settings_mini(app, ui),
-        SettingsTab::AppIcon => settings_app_icon(app, ui),
         SettingsTab::Account => settings_account(app, ui),
         SettingsTab::Connections => {
             settings_connections(app, ui);
+            super::presence::settings(app, ui);
             super::transfer::settings_section(app, ui);
         }
-        SettingsTab::Discord => super::presence::settings(app, ui),
         SettingsTab::General => {
             settings_language(app, ui);
+            settings_window(app, ui);
             settings_song_info(app, ui);
             settings_sharing(app, ui);
             settings_home(app, ui);
-            settings_window(app, ui);
         }
-        SettingsTab::Downloads => settings_downloads(app, ui),
+        SettingsTab::Downloads => {
+            settings_downloads(app, ui);
+            settings_storage(app, ui);
+        }
         SettingsTab::Shortcuts => {
             settings_section(ui, tab.label(), None, None, |ui| {
                 super::hotkeys::settings_rows(app, ui, &[crate::hotkeys::Cmd::OpenSettings]);
@@ -3007,8 +3002,6 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Advanced => {
             settings_advanced(app, ui);
             settings_section(ui, tr!("settings-network"), None, None, |ui| network(app, ui));
-            // Last, as most apps keep it.
-            settings_storage(app, ui);
         }
         SettingsTab::About => {
             settings_updates(app, ui);
@@ -3263,6 +3256,15 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), |ui| {
+            toggle(ui, &mut app.keep_screen_on, tr!("settings-keep-screen-on"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-double-click-play"), Some(tr!("settings-double-click-play-desc")), |ui| {
+            toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
+        });
+    });
+    settings_section(ui, tr!("settings-section-between-songs"), None, None, |ui| {
         // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
         ui.add_enabled_ui(!app.crossfade, |ui| {
             setting_row(ui, tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), |ui| {
@@ -3311,14 +3313,6 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut app.skip_silence, tr!("settings-skip-silence")).changed() {
                 app.audio.set_skip_silence(app.skip_silence);
             }
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), |ui| {
-            toggle(ui, &mut app.keep_screen_on, tr!("settings-keep-screen-on"));
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-double-click-play"), Some(tr!("settings-double-click-play-desc")), |ui| {
-            toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
         });
     });
 }
@@ -3936,40 +3930,6 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
 /// Settings › Lyrics: the better-lyrics extension's options.
 fn settings_lyrics(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-lyrics"), None, None, |ui| {
-        setting_row(ui, tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), |ui| {
-            toggle(ui, &mut app.show_roman, tr!("settings-romanization"));
-        });
-        if app.show_roman {
-            divider(ui);
-            setting_row(ui, tr!("settings-roman-only"), Some(tr!("settings-roman-only-desc")), |ui| {
-                toggle(ui, &mut app.roman_only, tr!("settings-roman-only"));
-            });
-        }
-        divider(ui);
-        setting_row(ui, tr!("settings-translation"), Some(tr!("settings-translation-desc")), |ui| {
-            toggle(ui, &mut app.show_trans, tr!("settings-translation"));
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-translate-into"), None, |ui| {
-            let current = crate::i18n::lyrics_name(&app.lyric_prefs.target);
-            if let Some(Some(code)) = language_picker(ui, &current, tr!("settings-translate-into"), Some(&app.lyric_prefs.target), None, |lang| lang.lyrics) {
-                app.lyric_prefs.target = code.to_owned();
-            }
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-translate-fallback"), Some(tr!("settings-translate-fallback-desc")), |ui| {
-            let none = tr!("settings-translate-fallback-none");
-            let current = app.lyric_prefs.fallback_target.as_deref().map_or(none.into(), crate::i18n::lyrics_name);
-            if let Some(pick) = language_picker(ui, &current, tr!("settings-translate-fallback"), app.lyric_prefs.fallback_target.as_deref(), Some(none), |lang| lang.lyrics) {
-                app.lyric_prefs.fallback_target = pick.map(str::to_owned);
-            }
-        });
-        divider(ui);
-        let label = tr!("settings-skip-translation");
-        setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
-            translation_exceptions(ui, label, &mut app.lyric_prefs);
-        });
-        divider(ui);
         // Another theme's lyrics (Spicy's, Apple Music's, …) under this theme's pages.
         setting_row(ui, tr!("settings-lyrics-look"), Some(tr!("settings-lyrics-look-desc")), |ui| {
             let theme_default = tr!("settings-theme-default");
@@ -4031,16 +3991,51 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        setting_row(ui, tr!("settings-translation-size"), Some(tr!("settings-translation-size-desc")), |ui| {
-            percent_stepper(ui, &mut app.lyric_prefs.deco_scale, super::lyric_prefs::DECO_SCALE, tr!("settings-larger"), tr!("settings-smaller"));
-        });
-        divider(ui);
         setting_row(ui, tr!("settings-quick-line-changes"), Some(tr!("settings-quick-line-changes-desc")), |ui| {
             toggle(ui, &mut app.quick_lyric_scroll, tr!("settings-quick-line-changes"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-lyrics-full-frame-rate"), Some(tr!("settings-lyrics-full-frame-rate-desc")), |ui| {
             toggle(ui, &mut app.lyrics_full_rate, tr!("settings-lyrics-full-frame-rate"));
+        });
+    });
+    settings_section(ui, tr!("settings-section-translation"), None, None, |ui| {
+        setting_row(ui, tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), |ui| {
+            toggle(ui, &mut app.show_roman, tr!("settings-romanization"));
+        });
+        if app.show_roman {
+            divider(ui);
+            setting_row(ui, tr!("settings-roman-only"), Some(tr!("settings-roman-only-desc")), |ui| {
+                toggle(ui, &mut app.roman_only, tr!("settings-roman-only"));
+            });
+        }
+        divider(ui);
+        setting_row(ui, tr!("settings-translation"), Some(tr!("settings-translation-desc")), |ui| {
+            toggle(ui, &mut app.show_trans, tr!("settings-translation"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-translate-into"), None, |ui| {
+            let current = crate::i18n::lyrics_name(&app.lyric_prefs.target);
+            if let Some(Some(code)) = language_picker(ui, &current, tr!("settings-translate-into"), Some(&app.lyric_prefs.target), None, |lang| lang.lyrics) {
+                app.lyric_prefs.target = code.to_owned();
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-translate-fallback"), Some(tr!("settings-translate-fallback-desc")), |ui| {
+            let none = tr!("settings-translate-fallback-none");
+            let current = app.lyric_prefs.fallback_target.as_deref().map_or(none.into(), crate::i18n::lyrics_name);
+            if let Some(pick) = language_picker(ui, &current, tr!("settings-translate-fallback"), app.lyric_prefs.fallback_target.as_deref(), Some(none), |lang| lang.lyrics) {
+                app.lyric_prefs.fallback_target = pick.map(str::to_owned);
+            }
+        });
+        divider(ui);
+        let label = tr!("settings-skip-translation");
+        setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
+            translation_exceptions(ui, label, &mut app.lyric_prefs);
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-translation-size"), Some(tr!("settings-translation-size-desc")), |ui| {
+            percent_stepper(ui, &mut app.lyric_prefs.deco_scale, super::lyric_prefs::DECO_SCALE, tr!("settings-larger"), tr!("settings-smaller"));
         });
     });
     settings_section(ui, tr!("settings-lyrics-timing"), None, None, |ui| {
@@ -4271,19 +4266,30 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Appearance: the background, the window and the type.
+/// Settings › Appearance: the type, what's shown where, the background and how things move.
 fn settings_appearance(app: &mut App, ui: &mut Ui) {
-    settings_section(ui, tr!("settings-appearance"), None, None, |ui| {
-        setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
-            toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
+    settings_section(ui, tr!("settings-section-text"), None, None, |ui| {
+        setting_row(ui, tr!("settings-font"), Some(tr!("settings-font-desc")), |ui| {
+            if let Some(name) = font_picker(ui, &theme::font_choice(), tr!("settings-font"), tr!("settings-themes-font"), true) {
+                theme::set_font_choice(&name);
+                // Applied again next frame. Not None: that's the first frame, which adds a texture loader.
+                app.chrome_applied = Some(String::new());
+            }
         });
         divider(ui);
-        setting_row(ui, tr!("settings-quality-badge"), Some(tr!("settings-quality-badge-desc")), |ui| {
-            toggle(ui, &mut app.quality_badge, tr!("settings-quality-badge"));
-        });
-        divider(ui);
+        settings_zoom(ui);
+    });
+    settings_section(ui, tr!("settings-section-layout"), None, None, |ui| {
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
             toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-collapse-sidebar"), Some(tr!("settings-collapse-sidebar-desc")), |ui| {
+            // What shows: a theme that starts as a rail turns the setting around.
+            let mut collapsed = super::shell::is_rail(app);
+            if toggle(ui, &mut collapsed, tr!("settings-collapse-sidebar")).changed() {
+                app.sidebar_collapsed = !app.sidebar_collapsed;
+            }
         });
         divider(ui);
         setting_row(ui, tr!("settings-artist-column"), Some(tr!("settings-artist-column-desc")), |ui| {
@@ -4297,11 +4303,27 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
                 app.covers_switched();
             }
         });
-        if crate::backdrop::supported() {
-            divider(ui);
-            settings_backdrop(app, ui);
-        }
         divider(ui);
+        setting_row(ui, tr!("settings-quality-badge"), Some(tr!("settings-quality-badge-desc")), |ui| {
+            toggle(ui, &mut app.quality_badge, tr!("settings-quality-badge"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
+            toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
+        });
+        // Where the app draws the title bar itself: Windows, and Linux where it's asked to.
+        if super::titlebar::custom() {
+            divider(ui);
+            setting_row(ui, tr!("settings-classic-title-bar"), Some(tr!("settings-classic-title-bar-desc")), |ui| {
+                toggle(ui, &mut app.classic_titlebar, tr!("settings-classic-title-bar"));
+            });
+        }
+    });
+    settings_section(ui, tr!("settings-background"), None, None, |ui| {
+        if crate::backdrop::supported() {
+            settings_backdrop(app, ui);
+            divider(ui);
+        }
         setting_row(ui, tr!("settings-animated-background"), Some(tr!("settings-animated-background-desc")), |ui| {
             toggle(ui, &mut app.anim_bg, tr!("settings-animated-background"));
         });
@@ -4331,13 +4353,6 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-frosted-glass"), Some(tr!("settings-frosted-glass-desc")), |ui| {
             toggle(ui, &mut app.glass_on, tr!("settings-frosted-glass"));
         });
-        // Where the app draws the title bar itself: Windows, and Linux where it's asked to.
-        if super::titlebar::custom() {
-            divider(ui);
-            setting_row(ui, tr!("settings-classic-title-bar"), Some(tr!("settings-classic-title-bar-desc")), |ui| {
-                toggle(ui, &mut app.classic_titlebar, tr!("settings-classic-title-bar"));
-            });
-        }
         divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));
@@ -4352,17 +4367,8 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-dim-bright-covers"), Some(tr!("settings-dim-bright-covers-desc")), |ui| {
             toggle(ui, &mut app.dim_bright, tr!("settings-dim-bright-covers"));
         });
-        divider(ui);
-        setting_row(ui, tr!("settings-font"), Some(tr!("settings-font-desc")), |ui| {
-            if let Some(name) = font_picker(ui, &theme::font_choice(), tr!("settings-font"), tr!("settings-themes-font"), true) {
-                theme::set_font_choice(&name);
-                // Applied again next frame. Not None: that's the first frame, which adds a texture loader.
-                app.chrome_applied = Some(String::new());
-            }
-        });
-        divider(ui);
-        settings_zoom(ui);
-        divider(ui);
+    });
+    settings_section(ui, tr!("settings-section-motion"), None, None, |ui| {
         setting_row(ui, tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), |ui| {
             anim_speed_stepper(ui, &mut app.anim_speed);
         });
@@ -4731,14 +4737,6 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 m.set_enabled(app.media_controls);
             }
         });
-        divider(ui);
-        setting_row(ui, tr!("settings-collapse-sidebar"), Some(tr!("settings-collapse-sidebar-desc")), |ui| {
-            // What shows: a theme that starts as a rail turns the setting around.
-            let mut collapsed = super::shell::is_rail(app);
-            if toggle(ui, &mut collapsed, tr!("settings-collapse-sidebar")).changed() {
-                app.sidebar_collapsed = !app.sidebar_collapsed;
-            }
-        });
     });
 }
 
@@ -4825,22 +4823,6 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                     log::warn!("mini player: couldn't save the style: {e}");
                 }
             });
-            divider(ui);
-            setting_row(ui, tr!("settings-mini-autohide"), Some(tr!("settings-mini-autohide-desc")), |ui| {
-                toggle(ui, &mut app.mini.lyrics_autohide, tr!("settings-mini-autohide"));
-            });
-            divider(ui);
-            setting_row(ui, tr!("settings-mini-next-line"), Some(tr!("settings-mini-next-line-desc")), |ui| {
-                toggle(ui, &mut app.mini.next_line, tr!("settings-mini-next-line"));
-            });
-            divider(ui);
-            setting_row(ui, tr!("settings-mini-translation"), Some(tr!("settings-mini-translation-desc")), |ui| {
-                toggle(ui, &mut app.mini.translation, tr!("settings-mini-translation"));
-            });
-            divider(ui);
-            setting_row(ui, tr!("settings-mini-pill-extended"), Some(tr!("settings-mini-pill-extended-desc")), |ui| {
-                toggle(ui, &mut app.mini.pill_extended, tr!("settings-mini-pill-extended"));
-            });
             // A Wayland window can't be placed by the app (an X11 one through XWayland can).
             if !crate::wayland_window() {
                 divider(ui);
@@ -4848,28 +4830,6 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                     toggle(ui, &mut app.mini.pill_snap, tr!("settings-mini-pill-snap"));
                 });
             }
-            // The cover fills the card, which only Windows has.
-            if mini::CARD {
-                divider(ui);
-                setting_row(ui, tr!("settings-mini-cover-bg"), Some(tr!("settings-mini-cover-bg-desc")), |ui| {
-                    toggle(ui, &mut app.mini.cover_bg, tr!("settings-mini-cover-bg"));
-                });
-                if app.mini.cover_bg {
-                    divider(ui);
-                    setting_row_wide(ui, tr!("settings-mini-cover-blur"), None, SLIDER_W, |ui| {
-                        step_slider(ui, &mut app.mini.cover_blur, (0.0, 10.0, 1.0), Some(0.0), |v| format!("{}", v.round() as u32), tr!("settings-mini-cover-blur"));
-                    });
-                    divider(ui);
-                    setting_row_wide(ui, tr!("settings-mini-cover-opacity"), None, SLIDER_W, |ui| {
-                        // Fills from the left like a level; a double-click still goes to 100%.
-                        step_slider_home(ui, &mut app.mini.cover_opacity, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-cover-opacity"));
-                    });
-                }
-            }
-            divider(ui);
-            setting_row_wide(ui, tr!("settings-mini-pill-opacity"), Some(tr!("settings-mini-pill-opacity-desc")), SLIDER_W, |ui| {
-                step_slider_home(ui, &mut app.mini.pill_opacity, (10.0, 100.0, 1.0), Some(10.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-pill-opacity"));
-            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {
@@ -4896,6 +4856,48 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.mini_x11, tr!("settings-keep-on-top-wayland"));
             });
         }
+    });
+    ui.add_enabled_ui(opengl, |ui| {
+        settings_section(ui, tr!("settings-lyrics"), None, None, |ui| {
+            setting_row(ui, tr!("settings-mini-autohide"), Some(tr!("settings-mini-autohide-desc")), |ui| {
+                toggle(ui, &mut app.mini.lyrics_autohide, tr!("settings-mini-autohide"));
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-next-line"), Some(tr!("settings-mini-next-line-desc")), |ui| {
+                toggle(ui, &mut app.mini.next_line, tr!("settings-mini-next-line"));
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-translation"), Some(tr!("settings-mini-translation-desc")), |ui| {
+                toggle(ui, &mut app.mini.translation, tr!("settings-mini-translation"));
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-pill-extended"), Some(tr!("settings-mini-pill-extended-desc")), |ui| {
+                toggle(ui, &mut app.mini.pill_extended, tr!("settings-mini-pill-extended"));
+            });
+        });
+        settings_section(ui, tr!("settings-background"), None, None, |ui| {
+            // The cover fills the card, which only Windows has.
+            if mini::CARD {
+                setting_row(ui, tr!("settings-mini-cover-bg"), Some(tr!("settings-mini-cover-bg-desc")), |ui| {
+                    toggle(ui, &mut app.mini.cover_bg, tr!("settings-mini-cover-bg"));
+                });
+                if app.mini.cover_bg {
+                    divider(ui);
+                    setting_row_wide(ui, tr!("settings-mini-cover-blur"), None, SLIDER_W, |ui| {
+                        step_slider(ui, &mut app.mini.cover_blur, (0.0, 10.0, 1.0), Some(0.0), |v| format!("{}", v.round() as u32), tr!("settings-mini-cover-blur"));
+                    });
+                    divider(ui);
+                    setting_row_wide(ui, tr!("settings-mini-cover-opacity"), None, SLIDER_W, |ui| {
+                        // Fills from the left like a level; a double-click still goes to 100%.
+                        step_slider_home(ui, &mut app.mini.cover_opacity, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-cover-opacity"));
+                    });
+                }
+                divider(ui);
+            }
+            setting_row_wide(ui, tr!("settings-mini-pill-opacity"), Some(tr!("settings-mini-pill-opacity-desc")), SLIDER_W, |ui| {
+                step_slider_home(ui, &mut app.mini.pill_opacity, (10.0, 100.0, 1.0), Some(10.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-pill-opacity"));
+            });
+        });
     });
 }
 
@@ -4927,7 +4929,7 @@ fn settings_backdrop(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › App icon.
+/// Settings › Appearance › App icon.
 fn settings_app_icon(app: &mut App, ui: &mut Ui) {
     // Linux desktops take the icon from the app's menu entry.
     let (what, more) = if cfg!(target_os = "linux") {
@@ -4953,10 +4955,6 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
 fn settings_connections(app: &mut App, ui: &mut Ui) {
     let mut remote_enabled = app.remote_enabled;
     settings_section(ui, tr!("settings-connections"), None, None, |ui| {
-        setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
-            toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
-        });
-        divider(ui);
         let busy = app.lastfm_busy.load(Ordering::Relaxed);
         let available = crate::lastfm::available();
         let desc = match &app.lastfm_user {
@@ -5018,6 +5016,10 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         if disconnect {
             app.listenbrainz_sign_out();
         }
+        divider(ui);
+        setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
+            toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
+        });
     });
     app.remote_enabled = remote_enabled;
 }

@@ -22,6 +22,13 @@ settings-group-listening = Listening
 settings-group-look = Look
 settings-group-accounts = Accounts
 settings-group-app = App
+settings-group-more = More
+# The headings inside a category: Appearance has the first three, Playback and Lyrics one each.
+settings-section-text = Text and size
+settings-section-layout = Layout
+settings-section-motion = Motion
+settings-section-between-songs = Between songs
+settings-section-translation = Translation and romanization
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Search results
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

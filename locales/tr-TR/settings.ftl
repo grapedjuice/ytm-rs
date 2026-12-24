@@ -22,6 +22,12 @@ settings-group-listening = Dinleme
 settings-group-look = Görünüm
 settings-group-accounts = Hesaplar
 settings-group-app = Uygulama
+settings-group-more = Diğer
+settings-section-text = Metin ve boyut
+settings-section-layout = Düzen
+settings-section-motion = Hareket
+settings-section-between-songs = Şarkılar arasında
+settings-section-translation = Çeviri ve Latin harfleriyle yazım
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Arama sonuçları
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

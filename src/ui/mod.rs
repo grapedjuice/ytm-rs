@@ -1228,7 +1228,7 @@ pub struct App {
     pub(super) wgpu_renderer: bool,
     /// Settings › Advanced: opt out of RivaTuner Statistics Server overlay on Windows (rtss.rs).
     pub(super) disable_rtss: bool,
-    /// Settings › App icon (`appicon::ALL` id).
+    /// Settings › Appearance › App icon (`appicon::ALL` id).
     app_icon: &'static str,
     /// The tray icon, while "Close to tray" is on.
     tray: Option<crate::tray::Tray>,

@@ -22,6 +22,12 @@ settings-group-listening = 감상
 settings-group-look = 모양
 settings-group-accounts = 계정
 settings-group-app = 앱
+settings-group-more = 기타
+settings-section-text = 글자와 크기
+settings-section-layout = 레이아웃
+settings-section-motion = 움직임
+settings-section-between-songs = 곡 사이
+settings-section-translation = 번역과 로마자 표기
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = 검색 결과
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).

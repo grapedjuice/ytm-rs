@@ -66,6 +66,12 @@ impl Prefs {
                     .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                     .unwrap_or(order.len())
             };
+            // Whoever moved YouTube Music's plain lyrics up wants its lyrics first: the timed
+            // ones go in ahead of them.
+            let at = match order.iter().position(|s| *s == (Provider::YoutubePlain, true)) {
+                Some(plain) if *p == Provider::YoutubeSynced => at.min(plain),
+                _ => at,
+            };
             order.insert(at, (*p, !p.is_netease()));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
@@ -457,6 +463,16 @@ mod tests {
         }
         let get = |k: &str| (k == "lyric_providers").then(|| "d_original-retimed".to_owned());
         assert!(Prefs::load(&get).order.contains(&(Provider::OriginalRetimed, false)));
+    }
+
+    #[test]
+    fn youtube_music_moved_up_takes_its_timed_lyrics_along() {
+        let s = set(&[Provider::BLyricsRich, Provider::YoutubeSynced, Provider::YoutubePlain]);
+        let shown = |order: &str| Prefs::load(&|k: &str| (k == "lyric_providers").then(|| order.to_owned())).choose("v", &s);
+        assert_eq!(shown("yt-lyrics,bLyrics-richsynced,lrclib-synced"), Some(Provider::YoutubeSynced));
+        // Never moved, or moved but switched off: they go in after the other synced sources.
+        assert_eq!(shown("bLyrics-richsynced,lrclib-synced,yt-lyrics"), Some(Provider::BLyricsRich));
+        assert_eq!(shown("d_yt-lyrics,bLyrics-richsynced,lrclib-synced"), Some(Provider::BLyricsRich));
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

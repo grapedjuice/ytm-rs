@@ -1602,20 +1602,35 @@ pub async fn comments(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<O
 }
 
 /// The lyrics YouTube Music shows on a song's Lyrics tab (licensed from Musixmatch or
-/// LyricFind), as plain text: a signed-out client gets them without timing. `None`: the
-/// song has no lyrics there. Signed out, so looking them up leaves no trace on the account.
-pub async fn lyrics(api: &Api, video_id: &str) -> anyhow::Result<Option<String>> {
+/// LyricFind), and whether every request for them was answered. The web player's page has
+/// them as plain text, the mobile app's with each line's time. Signed out, so looking them
+/// up leaves no trace on the account.
+pub async fn lyrics(api: &Api, video_id: &str, song_ms: i32) -> anyhow::Result<(Vec<crate::lyrics::Lyrics>, bool)> {
     let watch = api.call("next", json!({ "videoId": video_id }), false).await?;
     let tabs = &watch["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"];
     // The Lyrics tab by its page (`MPLY…`), whatever language the tab's title is in.
-    let Some(id) = arr(tabs).iter().filter_map(|t| t["tabRenderer"]["endpoint"]["browseEndpoint"]["browseId"].as_str()).find(|id| id.starts_with("MPLY")) else { return Ok(None) };
-    let page = api.call("browse", json!({ "browseId": id }), false).await?;
+    let Some(id) = arr(tabs).iter().filter_map(|t| t["tabRenderer"]["endpoint"]["browseEndpoint"]["browseId"].as_str()).find(|id| id.starts_with("MPLY")) else { return Ok((vec![], true)) };
+    let http = crate::proxy::http();
+    let (page, timed) = tokio::join!(api.call("browse", json!({ "browseId": id }), false), crate::innertube::timed_lyrics(&http, id));
+    Ok(tab_lyrics(page, timed, song_ms))
+}
+
+/// The lyrics in a Lyrics tab's web page and in the mobile app's (`timed`), and whether
+/// both answered.
+fn tab_lyrics(page: anyhow::Result<Value>, timed: anyhow::Result<Value>, song_ms: i32) -> (Vec<crate::lyrics::Lyrics>, bool) {
+    let answered = page.is_ok() && timed.is_ok();
+    let [page, timed] = [page, timed].map(|r| {
+        r.unwrap_or_else(|e| {
+            log::info!("youtube lyrics: {e:#}");
+            Value::Null
+        })
+    });
     let text: String = arr(&page["contents"]["sectionListRenderer"]["contents"])
         .iter()
         .flat_map(|s| arr(&s["musicDescriptionShelfRenderer"]["description"]["runs"]))
         .filter_map(|r| r["text"].as_str())
         .collect();
-    Ok(Some(text).filter(|t| !t.trim().is_empty()))
+    (crate::lyrics::from_youtube(&text, &timed, song_ms), answered)
 }
 
 /// The `browseId` of a song's Related tab (`MPTR…`) from a `next` response.
@@ -3800,6 +3815,7 @@ fn upload_page(run: &Value) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lyrics::Provider;
 
     /// A description in runs as YouTube Music sends an artist's (Justin Hayward's, 2026-12-18):
     /// the addresses shortened for show, the whole ones in the runs' links.
@@ -5032,8 +5048,29 @@ mod tests {
     #[ignore]
     async fn lyrics_live() {
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-lyrics-test"));
-        let text = lyrics(&api, "fJ9rUzIMcZQ").await.unwrap().expect("Bohemian Rhapsody has lyrics");
-        assert!(text.starts_with("Is this the real life?"), "{text}");
+        let (got, answered) = lyrics(&api, "BSTsnWoslP4", 355_000).await.unwrap();
+        assert!(answered);
+        let first = |l: &crate::lyrics::Lyrics| l.lines.iter().find(|l| !l.instrumental).map(|l| l.text.clone()).unwrap_or_default();
+        assert_eq!(got.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::YoutubeSynced, Provider::YoutubePlain]);
+        assert!(got.iter().all(|l| first(l).starts_with("Is this the real life?")), "{got:?}");
+    }
+
+    /// A Lyrics tab request that failed leaves what the other one found, and says one
+    /// didn't answer, so the song is looked up again rather than kept without it.
+    #[test]
+    fn a_failed_lyrics_request_leaves_the_other_ones_lyrics() {
+        let page = || json!({"contents": {"sectionListRenderer": {"contents": [{"musicDescriptionShelfRenderer": {"description": {"runs": [{"text": "One\nTwo"}]}}}]}}});
+        let line = json!([{"lyricLine": "One", "cueRange": {"startTimeMilliseconds": "1000", "endTimeMilliseconds": "2000"}}]);
+        let timed = || json!({"contents": {"elementRenderer": {"newElement": {"type": {"componentType": {"model": {"timedLyricsModel": {"lyricsData": {"timedLyricsData": line}}}}}}}}});
+        let failed = || Err(anyhow::anyhow!("timed out"));
+        let found = |page, timed| {
+            let (got, answered) = tab_lyrics(page, timed, 3000);
+            (got.iter().map(|l| l.provider).collect::<Vec<_>>(), answered)
+        };
+        assert_eq!(found(Ok(page()), Ok(timed())), (vec![Provider::YoutubeSynced, Provider::YoutubePlain], true));
+        assert_eq!(found(Ok(page()), failed()), (vec![Provider::YoutubePlain], false));
+        assert_eq!(found(failed(), Ok(timed())), (vec![Provider::YoutubeSynced], false));
+        assert_eq!(found(Ok(page()), Ok(Value::Null)), (vec![Provider::YoutubePlain], true));
     }
 
     /// Asks the Android VR client for a real album (no sign-in). Run alone:

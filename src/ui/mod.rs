@@ -4100,6 +4100,13 @@ fn offline_text(on_downloads: bool) -> &'static str {
     }
 }
 
+/// The toast for a request that couldn't reach YouTube Music, if it needs one. `browsing`:
+/// it only loaded a page or list to show. Downloads shows none of those, so a load for
+/// elsewhere (Home at launch, a page left meanwhile) says nothing over the songs that play.
+fn offline_toast(on_downloads: bool, browsing: bool) -> Option<&'static str> {
+    (!(on_downloads && browsing)).then(|| offline_text(on_downloads))
+}
+
 /// `msg` without the request URLs reqwest's errors name ("… for url (https://…)"), which
 /// tell a listener nothing and run a toast across the window (#361). The log keeps them.
 fn without_urls(mut msg: String) -> String {
@@ -4147,6 +4154,18 @@ mod artist_column_tests {
 
 #[cfg(test)]
 mod toast_tests {
+    #[test]
+    fn downloads_is_quiet_about_pages_that_could_not_load() {
+        use super::offline_toast;
+        // Home or the library, loading behind Downloads: nothing on it waits for them.
+        assert_eq!(offline_toast(true, true), None);
+        // Something done from there (a like, a save) still says it didn't work.
+        assert!(offline_toast(true, false).is_some());
+        // Anywhere else, both say so.
+        assert!(offline_toast(false, true).is_some());
+        assert!(offline_toast(false, false).is_some());
+    }
+
     #[test]
     fn toasts_leave_request_urls_out() {
         let msg = "Home failed: error sending request for url (https://music.youtube.com/youtubei/v1/browse?prettyPrint=false)";

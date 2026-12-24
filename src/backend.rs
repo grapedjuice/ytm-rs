@@ -115,6 +115,8 @@ pub enum Req {
     Segments { video_id: String },
     /// YouTube's "Most replayed" graph of a video.
     Heatmap { video_id: String },
+    /// The shape of the song playing, once all of it has downloaded.
+    Waveform { video_id: String },
     /// Alt over a song row: play its hook over the song playing, paused meanwhile (see
     /// `AudioCmd::Preview`). Moot once `seq` isn't the audio's `preview_seq`.
     HookPreview { track: Track, seq: u64 },
@@ -239,6 +241,7 @@ impl Req {
             Req::Lyrics { .. } | Req::ManualLyricsSearch { .. } | Req::SaveCustomLyrics { .. } | Req::ClearCustomLyrics { .. } => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::Heatmap { .. } => crate::tr!("player-most-replayed"),
+            Req::Waveform { .. } => crate::tr!("settings-waveform-seek-bar"),
             Req::HookPreview { .. } => crate::tr!("settings-playback"),
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
@@ -280,7 +283,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::Waveform { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -701,6 +704,8 @@ pub enum Resp {
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
     /// The video's replay graph and like count. `Err`: the lookup failed (offline, say).
     Heatmap { video_id: String, info: Result<crate::heatmap::WatchInfo, String> },
+    /// `None`: it has none (`waveform::measure`). `Err`: its audio didn't come whole.
+    Waveform { video_id: String, wave: Result<Option<crate::waveform::Waveform>, String> },
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
@@ -2045,6 +2050,10 @@ impl Backend {
                     let info = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));
                     Resp::Heatmap { video_id, info }
                 }
+                Req::Waveform { video_id } => {
+                    let wave = self.waveform(&video_id).await.map_err(|e| format!("{e:#}"));
+                    Resp::Waveform { video_id, wave }
+                }
                 Req::HookPreview { track, seq } => {
                     self.hook_preview(track, seq).await;
                     return Ok(None);
@@ -2770,6 +2779,18 @@ impl Backend {
     /// Opens `track`'s stream at its hook (`hook::start`) and hands it to the audio to play.
     /// Its lyrics and replay graph are waited for only so long: the preview should start
     /// about when the stream can, and they're for next time (kept) when they're late.
+    async fn waveform(&self, video_id: &str) -> anyhow::Result<Option<crate::waveform::Waveform>> {
+        let playing = self.current.lock().unwrap().as_ref().filter(|(id, _)| id == video_id).map(|(_, s)| s.clone());
+        let shared = playing.ok_or_else(|| anyhow::anyhow!("not playing any more"))?;
+        shared.finished().await;
+        // Skipped, or refused partway: the next stream of it may come whole.
+        anyhow::ensure!(!shared.cancelled() && shared.error().is_none(), "its download stopped");
+        let started = std::time::Instant::now();
+        let wave = tokio::task::spawn_blocking(move || crate::waveform::measure(shared)).await??;
+        log::debug!("waveform {video_id}: measured in {:.1?}", started.elapsed());
+        Ok(wave)
+    }
+
     async fn hook_preview(&self, track: Track, seq: u64) {
         const LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
         let status = self.audio.status.clone();

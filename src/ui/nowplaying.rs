@@ -1871,6 +1871,9 @@ fn song_times(app: &App, track: &crate::model::Track) -> (f32, f32) {
     (app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0)), total)
 }
 
+/// How tall a song's shape is on those.
+const WAVE_H: f32 = 24.0;
+
 /// A seek bar on dark, its line through the middle of `hit`, filled in `fill`, thickening
 /// with a knob and the time under the pointer above it while pointed at or dragged.
 fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): (f32, f32), fill: Color32) -> egui::Response {
@@ -1882,10 +1885,20 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     let lit = theme::anim_bool(ui.ctx(), id.with("h"), seek.hovered() || seek.dragged(), 0.15);
     let thick = 3.0 + 2.0 * lit;
     let track_r = Rect::from_center_size(pos2(hit.center().x, line_y), vec2(hit.width(), thick));
-    ui.painter().rect_filled(track_r, thick / 2.0, theme::with_alpha(Color32::WHITE, 0.25));
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(track_r.min, vec2(track_r.width() * frac, thick));
-    ui.painter().rect_filled(filled, thick / 2.0, fill);
+    let rest = theme::with_alpha(Color32::WHITE, 0.25);
+    // The song's shape grows out of the line once it's known, and takes its place.
+    let wave = app.waveform(total);
+    let grown = if wave.is_some() { theme::anim_bool(ui.ctx(), id.with("wave"), true, 0.4) } else { theme::anim_bool(ui.ctx(), id.with("wave"), false, 0.0) };
+    if grown < 1.0 {
+        ui.painter().rect_filled(track_r, thick / 2.0, rest.gamma_multiply(1.0 - grown));
+        ui.painter().rect_filled(filled, thick / 2.0, fill.gamma_multiply(1.0 - grown));
+    }
+    if let Some(wave) = wave {
+        let tall = Rect::from_center_size(track_r.center(), vec2(track_r.width(), WAVE_H * grown));
+        widgets::paint_wave(ui.painter(), wave, tall, egui::Align::Center, filled.right(), (fill, theme::with_alpha(Color32::WHITE, 0.35)), grown);
+    }
     super::ab_loop::paint_loop(app, ui, track_r, total, pos, thick / 2.0, Color32::WHITE);
     super::ab_loop::loop_menu(app, ui, &seek, track_r, total, pos);
     if lit > 0.0 && total > 0.0 {

@@ -1083,6 +1083,25 @@ impl App {
         self.heatmaps.get(self.playing_id()?)?.as_ref().filter(|h| h.fits(secs))
     }
 
+    /// Have what plays measured for its seek bars, once a run, if they show that.
+    pub(super) fn request_waveform(&mut self) {
+        if !self.waveform_seek_bar || self.waveform_asked == Some(self.generation) || self.song_lookup() || !self.audio.status.started(self.generation) {
+            return;
+        }
+        let Some(id) = self.playing_id().filter(|id| !self.waveforms.contains_key(*id)).map(str::to_owned) else { return };
+        // A few kB each.
+        if self.waveforms.len() >= 500 {
+            self.waveforms.clear();
+        }
+        self.waveform_asked = Some(self.generation);
+        self.backend.request(Req::Waveform { video_id: id });
+    }
+
+    /// The shape of what plays, when it's been measured for `secs` of it.
+    pub(super) fn waveform(&self, secs: f32) -> Option<&crate::waveform::Waveform> {
+        self.waveforms.get(self.playing_id()?)?.as_ref().filter(|w| self.waveform_seek_bar && w.fits(secs))
+    }
+
     /// How many people like what plays on YouTube, once known and when not hidden.
     pub(crate) fn playing_likes(&self) -> Option<u64> {
         *self.likes.get(self.playing_id()?)?

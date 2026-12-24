@@ -995,6 +995,8 @@ pub struct App {
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
+    /// Seek bars show the song's shape (see `waveform`).
+    waveform_seek_bar: bool,
     /// The quality pill beside the playing song's name, rather than only in Now playing's
     /// header.
     quality_badge: bool,
@@ -1050,6 +1052,10 @@ pub struct App {
     /// YouTube's "Most replayed" graphs this run, by video id: `None` while one is on its
     /// way, or when the video has none.
     heatmaps: HashMap<String, Option<crate::heatmap::Heatmap>>,
+    /// The shapes of the songs played this run, by video id (`None`: the song has none), and
+    /// the play one was last asked for in: one that didn't come is asked for again in the next.
+    waveforms: HashMap<String, Option<crate::waveform::Waveform>>,
+    waveform_asked: Option<u64>,
     /// The same videos' public like counts, from the same answers: `None` while on their
     /// way, or when they're hidden.
     likes: HashMap<String, Option<u64>>,
@@ -1758,6 +1764,7 @@ impl App {
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
+            waveform_seek_bar: get("waveform_seek_bar").is_some_and(|v| v == "1"),
             quality_badge: get("quality_badge").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             artist_column: artist_column(get("artist_column").as_deref()),
@@ -1788,6 +1795,8 @@ impl App {
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
+            waveforms: HashMap::new(),
+            waveform_asked: None,
             likes: HashMap::new(),
             segment_skipped: None,
             ab_loop: None,
@@ -2858,6 +2867,7 @@ impl eframe::App for App {
         }
         recognize::tick(self, ctx);
         hook_preview::tick(self, ctx);
+        self.request_waveform();
         // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a
         // page with something moving (the playing row's bars, a drifting background) run at
         // ~30 fps so the seekbar glides; a still page at 10. The synced lyrics ask for 60 while they
@@ -3618,6 +3628,7 @@ impl App {
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
+        storage.set_string("waveform_seek_bar", b(self.waveform_seek_bar));
         storage.set_string("quality_badge", b(self.quality_badge));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("artist_column", b(self.artist_column));

@@ -72,6 +72,8 @@ const QUIET: Duration = Duration::from_secs(20);
 const GONE: Duration = Duration::from_secs(45);
 /// How long the phone may take to take what's sent to it.
 const SENDING: Duration = Duration::from_secs(30);
+/// How long the network may take to be told that this computer is gone.
+const GOODBYE: Duration = Duration::from_millis(500);
 /// How often the position goes out while a song plays. The phone counts on in between.
 const TICK: Duration = Duration::from_secs(5);
 /// The state goes out this often at most, however fast it changes (a dragged volume).
@@ -398,7 +400,7 @@ impl Shared {
 
 /// The app's hold on it.
 pub struct Link {
-    running: Option<(Arc<Shared>, oneshot::Sender<()>)>,
+    running: Option<(Arc<Shared>, oneshot::Sender<()>, std::thread::JoinHandle<()>)>,
     events: Receiver<Event>,
     event_tx: Sender<Event>,
 }
@@ -442,23 +444,37 @@ impl Link {
             Err(e) => log::warn!("link: {e}"),
         });
         match spawned {
-            Ok(_) => self.running = Some((shared, stop)),
+            Ok(thread) => self.running = Some((shared, stop, thread)),
             Err(e) => log::warn!("link: {e}"),
         }
     }
 
     /// Every connection ends, nothing listens and nothing is advertised any more.
     pub fn stop(&mut self) {
-        if let Some((shared, _stop)) = self.running.take() {
-            lock(&shared.code).take();
-            for session in std::mem::take(&mut *lock(&shared.sessions)) {
-                shared.seen(&session.phone, None);
-            }
+        let _ = self.end();
+    }
+
+    /// The same as the app closes: it waits a little for the thread, which has the network told
+    /// that this computer is gone, and saves when the phones were last here.
+    pub fn quit(&mut self) {
+        let Some(thread) = self.end() else { return };
+        let until = Instant::now() + GOODBYE * 2;
+        while !thread.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
+    fn end(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        let (shared, _stop, thread) = self.running.take()?;
+        lock(&shared.code).take();
+        for session in std::mem::take(&mut *lock(&shared.sessions)) {
+            shared.seen(&session.phone, None);
+        }
+        Some(thread)
+    }
+
     fn shared(&self) -> Option<&Shared> {
-        self.running.as_ref().map(|(shared, _)| &**shared)
+        self.running.as_ref().map(|(shared, ..)| &**shared)
     }
 
     pub fn drain(&self) -> Vec<Event> {
@@ -667,7 +683,11 @@ impl Advert {
 
 impl Drop for Advert {
     fn drop(&mut self) {
-        let _ = self.0.shutdown();
+        // Without its goodbye, which goes out before the answer, phones would list this computer
+        // for more than an hour.
+        if let Ok(gone) = self.0.shutdown() {
+            let _ = gone.recv_timeout(GOODBYE);
+        }
     }
 }
 

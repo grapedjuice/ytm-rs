@@ -151,9 +151,10 @@ impl Phones {
         Self { stamp, ..Self::default() }
     }
 
-    /// The app closes, and its settings are being saved. When each thing here last changed is
-    /// kept, once those are on the disk.
+    /// The app closes, and its settings are being saved. It's gone from the network, and when
+    /// each thing here last changed is kept, once those are on the disk.
     pub(super) fn quit(&mut self, data_dir: &Path) {
+        self.link.quit();
         let Some(ledger) = &mut self.ledger else { return };
         let until = Instant::now() + SAVED_IN;
         while let Some(wait) = ledger.settle(data_dir).filter(|_| Instant::now() < until) {

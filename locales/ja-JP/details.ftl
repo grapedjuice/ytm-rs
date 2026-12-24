@@ -26,6 +26,8 @@ backend-tool-failed = { $name } をダウンロードできませんでした
 backend-proxy-region = プロキシの接続先地域では YouTube Music を利用できません。別のプロキシまたはサーバーをお試しください（設定 › ネットワーク）
 backend-region = 接続元の国では YouTube Music を利用できません
 backend-bot-check = Google が接続元にボットではないことの確認を求めているため、現在 YouTube Music からアプリへの応答がありません。時間をおくか、別のネットワークでお試しください
+backend-connection-refused = YouTube がこの接続を拒否しています。VPN を使用している場合は、オフにしてお試しください。
+backend-connection-refused-signed-out = YouTube がこの接続を拒否しています。VPN を使用している場合は、オフにしてお試しください。サインインすると解決する場合もあります。
 backend-signed-out = YouTube Music からログアウトされました。もう一度ログインしてください
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music が HTTP { $status } を返しました

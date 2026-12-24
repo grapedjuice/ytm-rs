@@ -22,6 +22,15 @@ dialog-theme-link-install = テーマをインストール
 dialog-theme-switch-title = テーマを切り替えますか？
 dialog-theme-switch-body = 内蔵テーマ { $name } に切り替えますか？
 dialog-theme-switch = 切り替える
+dialog-theme-update-title = { $name } を更新しますか？
+dialog-theme-update-body = このテーマの新しいバージョンがあります。設定はそのまま維持されます。
+dialog-theme-update-changelog = 新機能: { $text }
+dialog-theme-updates-title = テーマの更新
+dialog-theme-update = 更新
+dialog-theme-update-all = すべて更新
+dialog-theme-updates-later = 今はしない
+dialog-theme-updating = 更新中…
+dialog-theme-updated = 更新済み
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name }（{ $host }）には、再生する曲と再生待ちの曲の曲名・アーティスト名が送信されます。「追加した取得元からダウンロード」をオンにすると、ダウンロードする曲の情報も送信されます。また、接続元の IP アドレス（プロキシを使用している場合はその IP アドレス）も取得元に伝わります。Aeri は取得元の提供や検証を行っていません。信頼でき、利用する権利のある取得元のみを追加してください。
 dialog-name = 名前

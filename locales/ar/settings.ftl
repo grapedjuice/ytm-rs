@@ -62,6 +62,8 @@ settings-no-channel = { $name } (بدون قناة)
 settings-another-channel = قناة أخرى
 settings-channel-not-during-transfer = غير متاح أثناء إجراء عملية نقل
 settings-switching = جارٍ التبديل…
+settings-music-premium = حسابي لديه YouTube Music Premium
+settings-music-premium-desc = فعّل هذا الخيار إذا كانت الأغاني تتأخر في البدء أثناء تسجيل الدخول بحساب Music Premium. ستبدأ عبر المشغّل المدمج الأسرع، وإذا رفض YouTube إحداها، فستعمل بالطريقة المعتادة.
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = النقر المزدوج لتشغيل الأغان
 settings-double-click-play-desc = النقر مرة واحدة على أغنية في قائمة يحدّدها بدل تشغيلها؛ انقر مرتين للتشغيل.
 settings-hide-explicit-songs = إخفاء الأغاني الصريحة
 settings-hide-explicit-songs-desc = استبعاد الأغاني المميّزة بالرمز E من القوائم والبحث وقائمة الانتظار والتشغيل التلقائي. وتُكمل الأغاني قيد التشغيل حاليًا حتى نهايتها.
+settings-hidden-artists = الفنانون المخفيون
+settings-hidden-artists-none = لا يوجد فنانون مخفيون. لإخفاء فنان، استخدم «إخفاء الفنان» في صفحته أو في قائمة أغنية.
+settings-hidden-songs = الأغاني المخفية
+settings-hidden-songs-none = لا توجد أغانٍ مخفية. لإخفاء أغنية، استخدم «إخفاء الأغنية» في قائمتها.
 settings-playlist-suggestions = أغانٍ مقترحة في قوائم التشغيل
 settings-playlist-suggestions-desc = تحت قوائم تشغيلك، تظهر الأغاني التي يقترحها YouTube Music لها، ولكل منها زر لإضافتها.
 settings-show-podcasts = إظهار البودكاست
@@ -197,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = السرعة والتأثيرات
-settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها Aeri.
+settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها Aeri، باستثناء الأغاني التي طلبت منه تذكّرها.
 settings-speed = السرعة
+settings-podcast-speed = سرعة البودكاست
+settings-podcast-speed-desc = تُشغَّل حلقات البودكاست بهذه السرعة بدلاً من ذلك، وتبقى محفوظة عند تشغيل Aeri مجدداً. يغيّرها التحكم في السرعة بشريط المشغّل أثناء تشغيل الحلقة.
 settings-keep-pitch = الحفاظ على طبقة الصوت
 settings-keep-pitch-desc = أسرع أو أبطأ دون أن يصبح الصوت أعلى أو أخفض طبقةً. عند إيقافه، تتغير الطبقة مع السرعة، مثل الأسطوانة.
 settings-transpose = تغيير الطبقة
@@ -210,6 +218,19 @@ settings-reverb-room = غرفة
 settings-reverb-hall = قاعة
 settings-reverb-big-hall = قاعة كبيرة
 settings-playback-speed-jam-note = تعود إلى الوضع الطبيعي أثناء وجودك في جلسة مشتركة، حتى يسمع الجميع الأغنية نفسها.
+settings-remembered-songs = الأغاني المحفوظة
+settings-remembered-eq = المعادل الصوتي: { $preset }
+settings-remembered-forget = نسيان
+settings-remembered-forget-all = نسيان الكل
+settings-remembered-count =
+    { $count ->
+        [zero] { $count } أغنية
+        [one] أغنية واحدة
+        [two] أغنيتان
+        [few] { $count } أغانٍ
+        [many] { $count } أغنية
+       *[other] { $count } أغنية
+    }
 settings-sources = المصادر
 settings-sources-empty = أضف مصدر صوت خاصاً بك، فتُشغَّل الأغاني منه عندما تكون لديه. لا يوفّر Aeri أي مصادر.
 settings-sources-note = تُسأل بهذا الترتيب، قبل YouTube Music. تسري التغييرات بدءاً من الأغنية التالية.
@@ -230,6 +251,7 @@ settings-source-no-search = لا يستطيع ذلك المصدر البحث ع�
 settings-source-declined = لا يقبل هذا المصدر الطلبات من Aeri.
 settings-source-already-added = ذلك المصدر موجود مسبقاً في قائمتك.
 settings-source-save-failed = تعذّر حفظ مصادرك: { $error }
+settings-source-answered = استجاب هذا المصدر.
 
 ## Music videos
 
@@ -262,10 +284,13 @@ settings-roman-only-desc = إظهار الكتابة بالحروف اللاتي
 settings-translation = الترجمة
 settings-translation-desc = تُترجم بواسطة Unison، أو Google عندما يتعذّر ذلك. وتُستخدم الترجمة المرفقة مع الكلمات إن وُجدت.
 settings-translate-into = الترجمة إلى
+settings-translate-fallback = لغة الترجمة الاحتياطية
+settings-translate-fallback-desc = تُستخدم عندما تكون كلمات الأغنية بلغة الترجمة الرئيسية بالفعل.
+settings-translate-fallback-none = بلا
 settings-skip-translation = عدم ترجمة هذه اللغات
 settings-skip-translation-desc = الإبقاء على الكلمات الأصلية عندما يحدّد المصدر إحدى هذه اللغات. تبقى الكتابة بالحروف اللاتينية تعمل.
 settings-lyrics-look = نمط كلمات الأغنية
-settings-lyrics-look-desc = كلمات من سمة أخرى، مثل Spicy، بينما يبقى باقي التطبيق على سمتك.
+settings-lyrics-look-desc = كلمات سمة مثبّتة أخرى، بينما يحتفظ باقي التطبيق بسمتك.
 settings-text-size = حجم النص
 settings-text-size-desc = يجعل الكلمات أكبر أو أصغر. يعمل فوق الحجم الخاص بالسمة نفسها.
 settings-larger = أكبر
@@ -324,10 +349,14 @@ settings-accent-coloured-controls = عناصر تحكم باللون الممي�
 settings-accent-coloured-controls-desc = زر التشغيل وشريط مستوى الصوت باللون المميّز، مثل خط التقدّم.
 settings-always-show-seek-knob = إظهار مقبض التقديم دائمًا
 settings-always-show-seek-knob-desc = يبقى المقبض على خط التقدّم ظاهرًا، وليس فقط عند الإشارة إليه بالمؤشر، في السمات التي تتضمنه.
+settings-quality-badge = الجودة بجانب اسم الأغنية
+settings-quality-badge-desc = اعرض شارة جودة الصوت بجانب عنوان الأغنية بدلاً من ترويسة قيد التشغيل الآن.
 settings-centered-search-bar = شريط بحث في المنتصف
 settings-centered-search-bar-desc = يضع مربع البحث في منتصف الشريط العلوي بدلاً من بجانب أزرار التنقل.
 settings-artist-column = عمود الفنان في قوائم الأغاني
 settings-artist-column-desc = إظهار الفنانين في عمود خاص بهم في قوائم الأغاني العريضة بدل وضعهم تحت العنوان.
+settings-hide-covers = إخفاء أغلفة الألبومات
+settings-hide-covers-desc = اترك كل غلاف كبطاقة محايدة ولا تجلب أي أغلفة، لتأتي ألوان الخلفية والتمييز من السمة بدلاً من الأغنية.
 settings-animated-background = خلفية متحركة
 settings-animated-background-desc = ينجرف غلاف الألبوم ببطء خلف كل شيء, في السمات ذات الخلفية المتحركة.
 settings-background-speed = سرعة الخلفية
@@ -360,6 +389,7 @@ settings-dim-bright-covers-desc = يغمّق الخلفية عندما يكون 
 settings-font = الخط
 settings-font-desc = للتطبيق بأكمله والكلمات. يعمل أي خط مثبّت على هذا الجهاز، مثل خط مخصّص للغتك.
 settings-themes = السمات
+settings-themes-included-note = تعيد كل سمة تصميم الخلفية والكلمات والغلاف وشريط المشغّل وبقية التطبيق، وتعمل كل الإعدادات أعلاه معها جميعاً. يأتي Aeri بهاتين السمتين، ويمكنك تثبيت المزيد أدناه.
 settings-zoom = التكبير
 settings-zoom-desc = يجعل كل شيء أكبر أو أصغر. يؤدي الاختصار Ctrl + plus و Ctrl + minus إلى النتيجة نفسها، ويعيد الاختصار Ctrl + 0 الحجم إلى 100%.
 settings-window-material-desc = خامة Windows 11 خلف الصفحات بدلًا من خلفية السمة.
@@ -382,10 +412,14 @@ settings-mini-autohide = إخفاء عناصر التحكم تلقائياً
 settings-mini-swipe = السحب إلى زاوية
 settings-mini-swipe-desc = سحب بإصبعين على لوحة اللمس فوق المشغّل المصغّر يرسله إلى زاوية الشاشة، بدل تغيير مستوى الصوت.
 settings-mini-autohide-desc = في وضع الكلمات يختفي الشريط العلوي وعناصر تحكم المشغّل، وتبقى الكلمات فقط. تعود عندما تشير إلى المشغّل المصغّر.
+settings-mini-next-line = إظهار سطر الكلمات التالي
+settings-mini-next-line-desc = اعرض السطر التالي أسفل السطر الحالي بلون أخفت عندما يتسع المكان للسطرين.
 settings-mini-translation = إظهار ترجمات الكلمات
 settings-mini-translation-desc = عندما تكون الترجمة مفعّلة في الكلمات، أظهر الترجمة تحت كل سطر على البطاقة أو مكانه على الكبسولة.
 settings-mini-pill-extended = إبقاء الكبسولة ممتدة في وضع الكلمات
 settings-mini-pill-extended-desc = يبقى المشغّل المصغّر بعرض المرور عليه بينما تظهر الكلمات، فيتسع السطر. الإشارة إليه ما زالت تُظهر عناصر التحكم.
+settings-mini-pill-snap = الالتصاق بالموضع بعد السحب
+settings-mini-pill-snap-desc = عند إفلات الكبسولة قرب زاوية الشاشة أو قرب منتصف حافتها العلوية أو السفلية، تنزلق إلى ذلك الموضع. وعند إفلاتها في أي مكان آخر، تبقى حيث وضعتها.
 settings-mini-cover-bg = خلفية بصورة الغلاف
 settings-mini-cover-bg-desc = غلاف الأغنية يملأ بطاقة المشغّل المصغّر، خافتاً خلف الكلمات وعناصر التحكم.
 settings-mini-cover-blur = مؤشر ضبابية الغلاف
@@ -721,7 +755,7 @@ settings-version-copied = تم نسخ الإصدار
 settings-log-files = ملفات السجل
 settings-log-files-desc = ملف aeri.log لهذا التشغيل وملف aeri.prev.log للتشغيل السابق، لإرفاقهما بتقرير خطأ.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB وQQ وKuGou وBetter Lyrics TTML
-settings-about-themes-credit = مقتبس من متجر سمات Better Lyrics؛ وتنسب كل بطاقة الفضل إلى منشئيها
+settings-about-themes-credit = من صنع المجتمع، وكثير منها مقتبس من متجر سمات Better Lyrics؛ كل بطاقة تذكر مبتكريها
 settings-background = الخلفية
 settings-about-background-credit = منفذ منقول من Kawarp، رخصة MIT © Better Lyrics
 settings-fonts-and-icons = الخطوط والأيقونات

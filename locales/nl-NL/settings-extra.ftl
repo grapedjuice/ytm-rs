@@ -25,6 +25,7 @@ extra-shortcuts-focused = Alleen als dit venster vooraan staat
 extra-shortcuts-focused-desc = Als een andere app vooraan staat, krijgt die deze toetsen. Venster tonen of verbergen blijft werken.
 themes-installed = Geïnstalleerd
 themes-remove = Verwijderen
+themes-update-available = Update beschikbaar
 themes-import = Themabestand importeren
 themes-top = Topthema’s van de community
 themes-browse = Alle thema’s bekijken
@@ -37,6 +38,18 @@ themes-by-and-downloads = door { $name } · { $downloads }
 themes-link-install = Dit thema installeren
 themes-applied = Thema { $name } toegepast
 themes-installed-toast = { $name } geïnstalleerd
+themes-updated = { $name } is up-to-date
+themes-updated-several =
+    { $count ->
+        [one] { $count } thema is up-to-date
+       *[other] { $count } thema’s zijn up-to-date
+    }
+themes-update-failed = Kan { $name } niet bijwerken. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] Kan { $count } thema niet bijwerken. { $reason }
+       *[other] Kan { $count } thema’s niet bijwerken. { $reason }
+    }
 themes-removed = { $name } verwijderd
 themes-remove-failed = Kan { $name } niet verwijderen
 themes-already-included = { $name } is al inbegrepen

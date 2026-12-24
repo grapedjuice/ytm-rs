@@ -18,6 +18,7 @@ status-removed-playlists = { $count ->
     [one] प्लेलिस्ट से हटाया गया
    *[other] { $count } प्लेलिस्ट से हटाया गया
     }
+status-saved-to = { $playlist } में सहेजा गया
 status-playlist-updated = प्लेलिस्ट अपडेट की गई
 status-playlists-updated = प्लेलिस्ट अपडेट की गईं
 status-picture-unreadable = वह चित्र पढ़ा नहीं जा सका। JPEG, PNG या WebP आज़माएँ।
@@ -28,6 +29,7 @@ status-library-saved = पुस्तकालय में सहेजा ग
 status-library-removed = लाइब्रेरी से हटा दिया गया
 status-speed-dial-pinned = फिर से सुनो में पिन किया गया
 status-speed-dial-unpinned = फिर से सुनो से पिन हटाया गया
+status-artist-hidden = { $name } को छिपा दिया गया है। उन्हें सेटिंग › सामग्री और रेटिंग में वापस लाएँ।
 status-hidden-from-sidebar = साइडबार से छिपाया गया। लाइब्रेरी › प्लेलिस्ट में इसके मेनू से फिर दिखाएँ।
 status-unsubscribed = सदस्यता समाप्त
 status-subscribe-failed = सदस्यता नहीं ले सका

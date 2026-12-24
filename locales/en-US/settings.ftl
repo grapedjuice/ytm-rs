@@ -326,7 +326,7 @@ settings-earlier = Earlier
 
 settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
-settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the toolbar under the lyrics picks a different one for a single song.
+settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the ⋯ menu in Now playing picks a different one for a single song.
 settings-lower = Lower
 settings-higher = Higher
 
@@ -375,7 +375,7 @@ settings-flat-background-colour = Background color
 settings-frosted-glass = Frosted glass
 settings-frosted-glass-desc = Menus and floating bars blur what's behind them, in themes that use it. Off, they're a little more solid.
 settings-classic-title-bar = Classic title bar
-settings-classic-title-bar-desc = The window buttons as they were before 2.0.2: square along the top right, instead of in a notch. Now playing's buttons and the account button go back beside them.
+settings-classic-title-bar-desc = Square window buttons along the top right, instead of in a notch. Now playing's buttons and the account button sit beside them.
 settings-pulse-with-the-music = Pulse with the music
 settings-pulse-with-the-music-desc = The background swells with the beat, in themes whose background moves.
 settings-visualizer = Visualizer

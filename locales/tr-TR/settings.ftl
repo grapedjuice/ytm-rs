@@ -299,7 +299,7 @@ settings-earlier = Daha önce
 
 settings-netease-source-desc = Şarkıyı başlık, sanatçı ve süreye göre NetEase Cloud Music’te bulur. Çince şarkılarda güçlüdür ve genellikle Çince çeviri ile romanizasyon içerir.
 settings-lyrics-sources = Şarkı sözü kaynakları
-settings-lyrics-sources-note = Bu sırayla denendi. Atlamak için birini kapatın; şarkı sözlerinin altındaki araç çubuğu tek bir şarkı için farklı bir şarkı seçer.
+settings-lyrics-sources-note = Kaynaklar bu sırayla denenir. Atlamak için birini kapatın; Şimdi oynatılıyor ekranındaki ⋯ menüsünden tek bir şarkı için başka bir kaynak seçilebilir.
 settings-lower = Daha düşük
 settings-higher = Daha Yüksek
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = Arka plan rengi
 settings-frosted-glass = Buzlu cam
 settings-frosted-glass-desc = Menüler ve kayan çubuklar, onları kullanan temalarda arkalarında olanı bulanıklaştırıyor. Kapalı, biraz daha sağlamlar.
 settings-classic-title-bar = Klasik başlık çubuğu
-settings-classic-title-bar-desc = Pencere düğmeleri 2.0.2 öncesindeki gibi: sağ üstte kare, bir çentik içinde değil. Şimdi oynatılıyor düğmeleri ve hesap düğmesi yine yanlarına döner.
+settings-classic-title-bar-desc = Bir çentik içinde değil, sağ üstte kare pencere düğmeleri. Şimdi oynatılıyor düğmeleri ve hesap düğmesi yanlarında durur.
 settings-pulse-with-the-music = Müzikle nabız atın
 settings-pulse-with-the-music-desc = Arka planı hareket eden temalarda arka plan ritimle birlikte şişer.
 settings-visualizer = Görselleştirici

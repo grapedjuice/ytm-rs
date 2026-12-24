@@ -299,7 +299,7 @@ settings-earlier = 早一點
 
 settings-netease-source-desc = 用歌名、藝人和長度去網易雲音樂找。中文歌很齊，常有中文翻譯和拼音。
 settings-lyrics-sources = 歌詞來源
-settings-lyrics-sources-note = 照這個順序試。關掉一個就跳過它；歌詞下的工具列可以幫單首歌換來源。
+settings-lyrics-sources-note = 照這個順序試。關掉一個就跳過它；在正在播放的 ⋯ 選單裡可以幫單首歌換來源。
 settings-lower = 往下
 settings-higher = 往上
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = 背景顏色
 settings-frosted-glass = 毛玻璃
 settings-frosted-glass-desc = 選單和浮動列把後面糊掉，有在用的主題才有效。關掉就實一點。
 settings-classic-title-bar = 經典標題列
-settings-classic-title-bar-desc = 視窗按鈕回到 2.0.2 之前的樣子：方形排在右上角，而不是嵌在凹槽裡。正在播放的按鈕和帳戶按鈕回到它們旁邊。
+settings-classic-title-bar-desc = 方形視窗按鈕排在右上角，而不是嵌在凹槽裡。正在播放的按鈕和帳戶按鈕在它們旁邊。
 settings-pulse-with-the-music = 跟著音樂跳
 settings-pulse-with-the-music-desc = 背景跟著節拍脹大，背景會動的主題才有效。
 settings-visualizer = 視覺化

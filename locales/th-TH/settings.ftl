@@ -299,7 +299,7 @@ settings-earlier = ก่อนหน้านี้
 
 settings-netease-source-desc = ค้นหาเพลงบน NetEase Cloud Music ตามชื่อ ศิลปิน และความยาว เด่นเรื่องเพลงจีน และมักมีคำแปลภาษาจีนกับคำอ่านอักษรโรมัน
 settings-lyrics-sources = แหล่งเนื้อเพลง
-settings-lyrics-sources-note = พยายามตามลำดับนี้ ปิดอันหนึ่งเพื่อข้ามไป แถบเครื่องมือใต้เนื้อเพลงจะเลือกอันอื่นสำหรับเพลงเดียว
+settings-lyrics-sources-note = ลองตามลำดับนี้ ปิดแหล่งใดแหล่งหนึ่งเพื่อข้ามไป เมนู ⋯ ในกำลังเล่นอยู่ใช้เลือกแหล่งอื่นสำหรับเพลงเดียวได้
 settings-lower = ต่ำลง
 settings-higher = สูงขึ้น
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = สีพื้นหลัง
 settings-frosted-glass = กระจกฝ้า
 settings-frosted-glass-desc = เมนูและแถบลอยทำให้สิ่งที่อยู่ด้านหลังเบลอในธีมที่ใช้ ปิดแล้ว พวกมันแข็งแกร่งขึ้นอีกหน่อย
 settings-classic-title-bar = แถบชื่อแบบคลาสสิก
-settings-classic-title-bar-desc = ปุ่มหน้าต่างแบบก่อน 2.0.2: สี่เหลี่ยมมุมขวาบน แทนที่จะอยู่ในร่อง ปุ่มของกำลังเล่นอยู่และปุ่มบัญชีกลับไปอยู่ข้างกัน
+settings-classic-title-bar-desc = ปุ่มหน้าต่างสี่เหลี่ยมที่มุมขวาบน แทนที่จะอยู่ในร่อง ปุ่มของกำลังเล่นอยู่และปุ่มบัญชีจะอยู่ข้างกัน
 settings-pulse-with-the-music = ชีพจรไปกับเสียงเพลง
 settings-pulse-with-the-music-desc = พื้นหลังจะขยายตามจังหวะ ในธีมที่พื้นหลังมีการเคลื่อนไหว
 settings-visualizer = วิชวลไลเซอร์

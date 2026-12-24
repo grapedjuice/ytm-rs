@@ -299,7 +299,7 @@ settings-earlier = Wcześniej
 
 settings-netease-source-desc = Wyszukuje utwór w NetEase Cloud Music według tytułu, wykonawcy i czasu trwania. Świetne dla chińskich utworów, często z chińskim tłumaczeniem i latynizacją.
 settings-lyrics-sources = Źródła tekstów
-settings-lyrics-sources-note = Źródła są sprawdzane w tej kolejności. Wyłącz źródło, aby je pominąć. Pasek pod tekstem pozwala wybrać inne źródło dla danego utworu.
+settings-lyrics-sources-note = Źródła są sprawdzane w tej kolejności. Wyłącz źródło, aby je pominąć. Menu ⋯ w Teraz odtwarzane pozwala wybrać inne źródło dla danego utworu.
 settings-lower = Niżej
 settings-higher = Wyżej
 
@@ -344,7 +344,7 @@ settings-flat-background-colour = Kolor tła
 settings-frosted-glass = Matowe szkło
 settings-frosted-glass-desc = W obsługiwanych motywach menu i pływające paski rozmywają tło. Po wyłączeniu efektu są nieco mniej przezroczyste.
 settings-classic-title-bar = Klasyczny pasek tytułu
-settings-classic-title-bar-desc = Przyciski okna jak przed 2.0.2: kwadratowe w prawym górnym rogu, zamiast we wcięciu. Przyciski Teraz odtwarzane i przycisk konta wracają obok.
+settings-classic-title-bar-desc = Kwadratowe przyciski okna w prawym górnym rogu, zamiast we wcięciu. Przyciski Teraz odtwarzane i przycisk konta są obok.
 settings-pulse-with-the-music = Pulsuj w rytm muzyki
 settings-pulse-with-the-music-desc = W motywach z animowanym tłem tło powiększa się w rytm muzyki.
 settings-visualizer = Wizualizer

@@ -605,9 +605,11 @@ impl App {
         self.look_for_changes(kind);
         let now = crate::unix_ms();
         let Some(ledger) = &self.phones.ledger else { return };
-        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now) {
+        let mut coming = 0;
+        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now, coming) {
             Some(at) => {
                 item.at = at;
+                coming += 1;
                 true
             }
             None => false,
@@ -802,7 +804,7 @@ impl App {
         for (id, at, answer) in answered.sources {
             match answer {
                 // It changed here while it was asked.
-                _ if ledger.accepts(Kind::Sources, &id, at, false, now).is_none() => continue,
+                _ if ledger.accepts(Kind::Sources, &id, at, false, now, 0).is_none() => continue,
                 // Not marked: asked for again the next time the phone connects.
                 Err(AddError::Unreachable) => continue,
                 Ok(_) if list.len() >= SOURCES => log::info!("link: a source not added, there are {SOURCES} already"),
@@ -816,7 +818,7 @@ impl App {
             }
             taken.push((id, at, true));
         }
-        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now).is_some()) {
+        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, 0).is_some()) {
             put_in_order(&mut list, &ids);
             taken.push((ORDER.to_owned(), at, true));
         }

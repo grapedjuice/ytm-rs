@@ -285,15 +285,16 @@ impl Ledger {
     }
 
     /// When an item a phone sent changed, if that's to be taken: it's later than ours, or
-    /// isn't here. One from a clock that runs ahead changed now.
-    pub fn accepts(&self, kind: Kind, id: &str, at: u64, del: bool, now: u64) -> Option<u64> {
+    /// isn't here and there's room for it with the `coming` ones that are taken along with it.
+    /// One from a clock that runs ahead changed now.
+    pub fn accepts(&self, kind: Kind, id: &str, at: u64, del: bool, now: u64, coming: usize) -> Option<u64> {
         let at = if at > now + AHEAD { now } else { at };
         if del && !kind.deletes() {
             return None;
         }
         match self.kinds.get(&kind).and_then(|m| m.get(id)) {
             Some(mine) => (at > mine.at).then_some(at),
-            None => (!del && self.kinds.get(&kind).map_or(0, BTreeMap::len) < MAX_ITEMS).then_some(at),
+            None => (!del && self.kinds.get(&kind).map_or(0, BTreeMap::len) + coming < MAX_ITEMS).then_some(at),
         }
     }
 
@@ -354,7 +355,7 @@ mod tests {
         let ids = to.wanted(kind, &told(from, kind));
         for id in &ids {
             let m = &from.kinds[&kind][id];
-            let at = to.accepts(kind, id, m.at, m.del, now).expect("wanted, so taken");
+            let at = to.accepts(kind, id, m.at, m.del, now, 0).expect("wanted, so taken");
             to.taken(kind, id, (!m.del).then_some(m.h.as_str()), at, false);
         }
         ids
@@ -423,7 +424,7 @@ mod tests {
         assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", now), ("s:b", -now), ("s:c", ahead as i64)]));
         // So what a phone changes next wins, rather than waiting for that time to come.
         assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", now + 1), ("s:b", now + 1)])), ["s:a", "s:b"]);
-        assert_eq!(l.accepts(Kind::Hidden, "s:a", NOW + 1, false, NOW + 1), Some(NOW + 1));
+        assert_eq!(l.accepts(Kind::Hidden, "s:a", NOW + 1, false, NOW + 1, 0), Some(NOW + 1));
     }
 
     #[test]
@@ -471,10 +472,10 @@ mod tests {
         let mut l = Ledger::default();
         l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
         assert!(l.wanted(Kind::Themes, &times(&[("midnight", 0)])).is_empty());
-        assert_eq!(l.accepts(Kind::Themes, "midnight", 0, false, NOW), None);
+        assert_eq!(l.accepts(Kind::Themes, "midnight", 0, false, NOW, 0), None);
         // It settled on one, whichever it was, and stamped it.
         assert_eq!(l.wanted(Kind::Themes, &times(&[("midnight", 5)])), ["midnight"]);
-        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, false, NOW), Some(5));
+        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, false, NOW, 0), Some(5));
     }
 
     #[test]
@@ -484,9 +485,9 @@ mod tests {
         l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
         // Nothing here to delete, or a kind that keeps its own.
         assert!(l.wanted(Kind::Hidden, &times(&[("s:x", -5)])).is_empty());
-        assert_eq!(l.accepts(Kind::Hidden, "s:x", 5, true, NOW), None);
+        assert_eq!(l.accepts(Kind::Hidden, "s:x", 5, true, NOW, 0), None);
         assert!(l.wanted(Kind::Themes, &times(&[("midnight", -5)])).is_empty());
-        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, true, NOW), None);
+        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, true, NOW, 0), None);
         assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", -5)])), ["s:a"]);
         // Even i64's own lowest, which has no positive of its own.
         assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", i64::MIN)])), ["s:a"]);
@@ -528,15 +529,15 @@ mod tests {
         assert!(l.walk(Kind::Hidden, &items(&[]), NOW + 400 * DAY).is_empty());
         // The phone still has both as they were: not asked for, nor taken if they come.
         assert!(l.wanted(Kind::Hidden, &times(&[("s:first", 0), ("s:old", OLD as i64)])).is_empty());
-        assert_eq!(l.accepts(Kind::Hidden, "s:first", 0, false, NOW), None);
-        assert_eq!(l.accepts(Kind::Hidden, "s:old", OLD, false, NOW), None);
+        assert_eq!(l.accepts(Kind::Hidden, "s:first", 0, false, NOW, 0), None);
+        assert_eq!(l.accepts(Kind::Hidden, "s:old", OLD, false, NOW, 0), None);
         // No phone hears that they were deleted. The one that was is forgotten by now.
         assert!(told(&l, Kind::Hidden).is_empty());
         assert_eq!((l.deleted(Kind::Hidden, "s:first"), l.deleted(Kind::Hidden, "s:old")), (None, None));
         assert_eq!(l.kinds[&Kind::Hidden].keys().collect::<Vec<_>>(), ["s:first", "s:old"]);
         // Changed on the phone since, it may be of use after all.
         assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:first", 1), ("s:old", OLD as i64 + 1)])), ["s:first", "s:old"]);
-        assert_eq!(l.accepts(Kind::Hidden, "s:first", 1, false, NOW), Some(1));
+        assert_eq!(l.accepts(Kind::Hidden, "s:first", 1, false, NOW, 0), Some(1));
         l.taken(Kind::Hidden, "s:first", Some(&hash("Song")), 1, false);
         assert_eq!(told(&l, Kind::Hidden), times(&[("s:first", 1)]));
         // And of the sources, where it's what an address with no source at it comes to.
@@ -596,9 +597,9 @@ mod tests {
     fn a_time_from_a_clock_running_ahead_is_now() {
         let mut l = Ledger::default();
         l.walk(Kind::Sound, &items(&[("eq", "1")]), NOW);
-        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 5 * 60_000, false, NOW), Some(NOW + 5 * 60_000));
-        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 11 * 60_000, false, NOW), Some(NOW));
-        assert_eq!(l.accepts(Kind::Sound, "eq", u64::MAX, false, NOW), Some(NOW));
+        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 5 * 60_000, false, NOW, 0), Some(NOW + 5 * 60_000));
+        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 11 * 60_000, false, NOW, 0), Some(NOW));
+        assert_eq!(l.accepts(Kind::Sound, "eq", u64::MAX, false, NOW, 0), Some(NOW));
     }
 
     #[test]
@@ -608,12 +609,15 @@ mod tests {
         let many: BTreeMap<String, i64> = (0..MAX_ITEMS + 500).map(|i| (format!("s:{i}"), 1)).collect();
         let ids = l.wanted(Kind::Hidden, &many);
         assert_eq!(ids.len(), MAX_ITEMS - 1);
+        // Those that come in one message share the room there is.
+        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW, MAX_ITEMS - 2), Some(1));
+        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW, MAX_ITEMS - 1), None);
         for id in &ids {
             l.taken(Kind::Hidden, id, Some(&hash(id)), 1, false);
         }
-        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW), None);
+        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW, 0), None);
         // What's here already still changes.
-        assert_eq!(l.accepts(Kind::Hidden, "s:a", 1, false, NOW), Some(1));
+        assert_eq!(l.accepts(Kind::Hidden, "s:a", 1, false, NOW, 0), Some(1));
     }
 
     #[test]

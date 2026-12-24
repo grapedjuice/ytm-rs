@@ -316,7 +316,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     let bg = app.bg.as_ref().filter(|_| art);
     theme::set_behind(match (&bg, mode) {
         // Where the lists start, under little of the shade below.
-        (Some(_), _) => Color32::from_gray((app.art_brightness * dim * (1.0 - PAGE_SHADE_TOP) * 255.0) as u8),
+        (Some(bg), _) => Color32::from_gray((bg.light() * dim * (1.0 - PAGE_SHADE_TOP) * 255.0) as u8),
         (None, BgMode::Solid) => base_color(app),
         _ => theme::over(theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid()),
     });

@@ -6537,7 +6537,7 @@ fn installed_themes(app: &mut App, ui: &mut Ui) {
             let by = if p.creators.is_empty() { String::new() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
             let tip = if p.source.is_empty() { String::new() } else { tr!("extra-theme-source", source = p.source.as_str()) };
             let update = app.themes.updates.offered(&p.id);
-            let card = ThemeCard { name: &p.name, by: &by, tip: &tip, image: image.as_deref(), badge: update.then(|| tr!("themes-update-available")) };
+            let card = ThemeCard { name: &p.name, by: &by, tip: &tip, image: image.map(Into::into), badge: update.then(|| tr!("themes-update-available")) };
             let resp = theme_card_of(ui, card, w, app.theme_id == p.id, app.accent_color());
             if resp.clicked() {
                 picked = Some(p.id.clone());
@@ -6607,7 +6607,7 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
                 let image = c.image.as_deref().and_then(crate::themes_site::image_url);
                 let downloads = tr!("themes-downloads", count = c.downloads);
                 let by = if c.owner.is_empty() { downloads } else { tr!("themes-by-and-downloads", name = c.owner.as_str(), downloads = downloads) };
-                let card = ThemeCard { name: &c.name, by: &by, tip: "", image: image.as_deref(), badge: None };
+                let card = ThemeCard { name: &c.name, by: &by, tip: "", image: image.map(Into::into), badge: None };
                 if theme_card_of(ui, card, w, app.theme_id == c.slug, app.accent_color()).clicked() {
                     wanted = Some(c.slug.clone());
                 }
@@ -6647,8 +6647,9 @@ struct ThemeCard<'a> {
     by: &'a str,
     /// Said when pointed at, if anything.
     tip: &'a str,
-    /// Its picture where themes are shared, if it has one there.
-    image: Option<&'a str>,
+    /// Its picture: the app's own for a built-in theme, else the one where themes are
+    /// shared, if it has one there.
+    image: Option<egui::ImageSource<'static>>,
     /// Said over its picture, if anything.
     badge: Option<&'a str>,
 }
@@ -6657,7 +6658,16 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
     let by = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
     // Just where it comes from, on one small line: the card already has its name and maker.
     let tip = tr!("extra-theme-source", source = p.source.as_str());
-    theme_card_of(ui, ThemeCard { name: &p.name, by: &by, tip: &tip, image: None, badge: None }, w, selected, accent)
+    theme_card_of(ui, ThemeCard { name: &p.name, by: &by, tip: &tip, image: built_in_picture(&p.id), badge: None }, w, selected, accent)
+}
+
+/// A built-in theme's picture: the player with it on, the same song and line in each.
+fn built_in_picture(id: &str) -> Option<egui::ImageSource<'static>> {
+    match id {
+        "aeri" => Some(("bytes://theme/aeri.webp", include_bytes!("../../assets/themes/previews/aeri.webp")).into()),
+        "classic" => Some(("bytes://theme/classic.webp", include_bytes!("../../assets/themes/previews/classic.webp")).into()),
+        _ => None,
+    }
 }
 
 fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: Color32) -> egui::Response {
@@ -6684,8 +6694,8 @@ fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: C
         painter.rect_filled(Rect::from_min_size(pos2(c.x - w * 0.02, y), vec2(w * len, img_h * 0.07)), 4.0, theme::with_alpha(Color32::WHITE, a));
     }
     // Over it once it's loaded, cropped to the card: until then, or without one, the abstract.
-    if let Some(url) = card.image
-        && let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), img.size())
+    if let Some(image) = card.image
+        && let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(image).load_for_size(ui.ctx(), img.size())
     {
         let (have, want) = (texture.size.x / texture.size.y.max(1.0), img.width() / img.height());
         let part = if have > want { vec2(want / have, 1.0) } else { vec2(1.0, have / want.max(f32::EPSILON)) };
@@ -6721,6 +6731,17 @@ fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: C
 #[cfg(test)]
 mod settings_search_tests {
     use super::*;
+
+    #[test]
+    fn every_built_in_theme_has_its_own_picture() {
+        let mut seen = Vec::new();
+        for p in crate::preset::all() {
+            let Some(egui::ImageSource::Bytes { bytes, .. }) = built_in_picture(&p.id) else { panic!("no picture for {}", p.id) };
+            assert!(image::load_from_memory(&bytes).is_ok(), "{}", p.id);
+            assert!(!seen.contains(&bytes.to_vec()), "{}", p.id);
+            seen.push(bytes.to_vec());
+        }
+    }
 
     #[test]
     fn lyrics_language_search_ignores_accents_and_accepts_codes() {

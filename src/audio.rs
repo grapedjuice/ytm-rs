@@ -168,6 +168,8 @@ pub struct AudioStatus {
     /// The visualizer's bars (see `spectrum`), measured only while it's on.
     spectrum: spectrum::Bars,
     spectrum_on: AtomicBool,
+    /// Set once when the mixer is made, also for songs prepared on other threads.
+    mixer_rate: std::sync::OnceLock<rodio::SampleRate>,
     /// How far the output device runs behind the decoder (its buffer), in ms.
     latency_ms: AtomicU32,
     /// Cast runs a burst ahead, so the published position already allows for its buffer.
@@ -209,6 +211,12 @@ pub struct AudioStatus {
 }
 
 impl AudioStatus {
+    /// A song at the mixer's rate, including one prepared ahead for gapless playback.
+    pub(crate) fn tempo<S: rodio::Source>(&self, decoder: S, speed: Arc<tempo::Speed>, at: Duration, pos: Arc<AtomicU64>) -> tempo::Tempo<S> {
+        let rate = self.mixer_rate.get().copied().unwrap_or_else(|| decoder.sample_rate());
+        tempo::Tempo::new(decoder, speed, at, pos, rate)
+    }
+
     /// Not connecting to the speakers, nor playing on them, any more: the menu says neither.
     /// Why they failed, if they did, still holds.
     fn remote_gone(&self) {
@@ -907,8 +915,8 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
 }
 
 /// A hook preview's sound: fades in, and out after `hook::PREVIEW_SECS` or once `stop` is set.
-struct PreviewSource {
-    inner: TrackDecoder,
+struct PreviewSource<S> {
+    inner: S,
     stop: Arc<AtomicBool>,
     /// Its normalization, `f32` bits: the setting can change while it plays.
     gain: Arc<AtomicU32>,
@@ -922,15 +930,15 @@ struct PreviewSource {
 
 const PREVIEW_FADE: Duration = Duration::from_millis(250);
 
-impl PreviewSource {
-    fn new(inner: TrackDecoder, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>) -> Self {
-        let per_sec = rodio::Source::sample_rate(&inner).get() as u64 * rodio::Source::channels(&inner).get() as u64;
+impl<S: rodio::Source> PreviewSource<S> {
+    fn new(inner: S, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>) -> Self {
+        let per_sec = inner.sample_rate().get() as u64 * inner.channels().get() as u64;
         let fade = per_sec * PREVIEW_FADE.as_millis() as u64 / 1000;
         Self { inner, stop, gain, at: 0, fade, end: per_sec * crate::hook::PREVIEW_SECS as u64, out_at: None }
     }
 }
 
-impl Iterator for PreviewSource {
+impl<S: rodio::Source> Iterator for PreviewSource<S> {
     type Item = rodio::Sample;
 
     fn next(&mut self) -> Option<rodio::Sample> {
@@ -948,7 +956,7 @@ impl Iterator for PreviewSource {
     }
 }
 
-impl rodio::Source for PreviewSource {
+impl<S: rodio::Source> rodio::Source for PreviewSource<S> {
     fn current_span_len(&self) -> Option<usize> {
         self.inner.current_span_len()
     }
@@ -1331,7 +1339,7 @@ fn output_channels(default: u16) -> u16 {
 
 impl Output {
     /// Doesn't open the device: the first song does. Also whether there's one to open.
-    fn new(destination: Destination) -> (Self, bool) {
+    fn new(destination: Destination, status: &AudioStatus) -> (Self, bool) {
         // Mix at the device's own format, so the usual case needs no conversion.
         let device = target(card(&destination));
         let found = device.is_some();
@@ -1339,6 +1347,7 @@ impl Output {
         let channels = config.as_ref().and_then(|c| std::num::NonZero::new(output_channels(c.channels()))).unwrap_or(std::num::NonZero::new(2).unwrap());
         let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
         let (mixer, source) = rodio::mixer::mixer(channels, rate);
+        status.mixer_rate.set(rate).unwrap();
         let lost = Arc::new(AtomicBool::new(false));
         if destination.is_remote() {
             destination::discover();
@@ -2099,7 +2108,7 @@ fn run(
 ) {
     // An open device costs CPU even while silent, and keeps Windows awake: it waits for
     // the first song, as after `IDLE_CLOSE`.
-    let (mut output, found) = Output::new(device);
+    let (mut output, found) = Output::new(device, &status);
     if !found {
         let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
         wake();
@@ -2240,7 +2249,9 @@ fn run(
                     wake();
                 }
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                clear(&mut player, &output);
+                // The song in before the mixer gets it: the mixer takes the format it starts with.
+                let (fresh, queue) = Player::new();
+                player = fresh;
                 // A song asked for while paused plays. What was fading out under the paused
                 // one goes, rather than come back up.
                 pause_at = None;
@@ -2253,7 +2264,6 @@ fn run(
                 }
                 let gain = norm_gain(&status, Some(&s));
                 show_norm(&status, Some(&s));
-                log::info!("audio: loudness {:?} dB, normalization gain {gain:.3}", s.loudness());
                 // The timer's fade carries on across songs; one started after it went off
                 // plays at full volume.
                 if sleep_hush && sleep.is_none() {
@@ -2288,11 +2298,12 @@ fn run(
                 song_ms = Arc::new(AtomicU64::new(0));
                 speed = its_speed;
                 position_start = at + lead;
-                // The decoder's own rate, before the device's resampling.
                 let rate = rodio::Source::sample_rate(&decoder).get();
+                log::info!("audio: song at {rate} Hz, loudness {:?} dB, normalization gain {gain:.3}", s.loudness());
                 // Sing: started on the song's vocals from where it opened, the skipped lead included.
                 let decoder = crate::sing::Sing::new(decoder, Some(s.clone()), at, lead);
-                player.append(Meter::new(tempo::Tempo::new(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                player.append(Meter::new(status.tempo(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                output.mixer.add(queue);
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
                     cast.track_ready();
@@ -2345,7 +2356,7 @@ fn run(
                 let (next_fade_out, next_norm) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(gain.to_bits())));
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
-                let rate = rodio::Source::sample_rate(&*next_tempo).get();
+                let rate = next_tempo.song_rate().get();
                 let next_speed = next_tempo.speed().clone();
                 player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
@@ -2424,7 +2435,7 @@ fn run(
                 }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
-                let song = tempo::Tempo::new(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), speed.clone(), at, song_ms.clone());
+                let song = status.tempo(crate::sing::Sing::new(decoder, shared.clone(), at, Duration::ZERO), speed.clone(), at, song_ms.clone());
                 if casting {
                     output.flush();
                 }
@@ -2487,9 +2498,11 @@ fn run(
                 }
                 let stop = Arc::new(AtomicBool::new(false));
                 let gain = Arc::new(AtomicU32::new(norm_gain(&status, Some(&s)).to_bits()));
-                let p = Player::connect_new(&output.mixer);
+                let (p, queue) = Player::new();
                 p.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))));
-                p.append(PreviewSource::new(decoder, stop.clone(), gain.clone()));
+                let song = status.tempo(decoder, Arc::default(), Duration::ZERO, Arc::default());
+                p.append(PreviewSource::new(song, stop.clone(), gain.clone()));
+                output.mixer.add(queue);
                 p.play();
                 log::info!("audio: hook preview {seq}");
                 preview = Some(Preview { player: p, stop, gain, shared: s, paused_song });
@@ -2984,7 +2997,7 @@ fn run(
                     improving = None;
                 }
                 improve::Step::Switch(song, ms) => {
-                    let rate = rodio::Source::sample_rate(&*song).get();
+                    let rate = song.song_rate().get();
                     // The same play goes on: its generation, history and gain stay as they are,
                     // and nothing is told that a song started.
                     let new = improving.take().unwrap().took_over(shared.as_ref());
@@ -4097,8 +4110,9 @@ mod tests {
         let wave = (0..88_200).flat_map(|_| [0.5, -0.5]).collect::<Vec<f32>>();
         let buf = rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(44_100).unwrap(), wave);
         // Through `Tempo`, as songs play: its seek starts the new spot on the left.
-        let t = tempo::Tempo::new(buf, Arc::new(tempo::Speed::default()), Duration::ZERO, Arc::new(AtomicU64::new(0)));
-        let mut m = Meter::new(t, Arc::new(AudioStatus::default()), 0, Arc::new(AtomicU32::new(0)));
+        let status = Arc::new(AudioStatus::default());
+        let t = status.tempo(buf, Arc::new(tempo::Speed::default()), Duration::ZERO, Arc::new(AtomicU64::new(0)));
+        let mut m = Meter::new(t, status, 0, Arc::new(AtomicU32::new(0)));
         let mut out: Vec<f32> = m.by_ref().take(441).collect();
         rodio::Source::try_seek(&mut m, Duration::from_millis(500)).unwrap();
         out.extend(m.by_ref().take(4_410));
@@ -4142,3 +4156,6 @@ mod tests {
         assert!(fading.iter().all(|f| f.player.empty()));
     }
 }
+
+#[cfg(test)]
+mod resample_tests;

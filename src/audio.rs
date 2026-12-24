@@ -48,6 +48,8 @@ pub enum AudioCmd {
     Pause,
     Resume,
     Stop,
+    /// `Stop`, for a song that waits to start from there: the position stays at it.
+    StopAt(Duration),
     /// Another song is on its way: with crossfade on, fade this one out instead of
     /// stopping it, and fade the next one in when it starts.
     Handoff,
@@ -2609,7 +2611,7 @@ fn run(
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
             }
-            Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
+            Ok(cmd @ (AudioCmd::Stop | AudioCmd::StopAt(_) | AudioCmd::Handoff)) => {
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 let cast = match &output.remote {
                     Some(destination::Stream::Chromecast(cast)) => Some(cast),
@@ -2654,7 +2656,7 @@ fn run(
                     old.cancel();
                 }
                 status.playing.store(false, Ordering::Relaxed);
-                status.set_position(0);
+                status.set_position(if let AudioCmd::StopAt(at) = cmd { at.as_millis() as u64 } else { 0 });
             }
             Ok(cmd @ (AudioCmd::Seek(_) | AudioCmd::SeekLive { .. })) => {
                 let (pos, live) = match cmd {

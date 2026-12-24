@@ -686,7 +686,7 @@ impl App {
     fn call_off_loading(&mut self, at: Duration) {
         self.generation = self.alloc_generation();
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
-        self.audio.send(AudioCmd::Stop);
+        self.audio.send(AudioCmd::StopAt(at));
         self.seek_drag = None;
         self.resume_counts = at.is_zero();
         self.hold_interrupted_track(at);
@@ -737,7 +737,7 @@ impl App {
         }
         let Some(track) = self.current().cloned() else { return };
         self.clear_staged();
-        self.call_off_loading(Duration::ZERO);
+        self.call_off_loading(g.pos);
         self.hold_at_start(&track);
         self.resume_counts = g.pos.is_zero();
         self.seek_to(g.pos);

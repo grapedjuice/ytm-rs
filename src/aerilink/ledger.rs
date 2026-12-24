@@ -197,10 +197,11 @@ impl Ledger {
             }
         }
         // One that isn't told about is kept for good: without it, a theme removed here would
-        // come back from the phone, which still has it.
+        // come back from the phone, which still has it, and something that's no use here would
+        // be asked for again each time a phone connects.
         if kind.deletes() {
             let before = marks.len();
-            marks.retain(|_, m| !m.del || now.saturating_sub(m.at) < DELETED_FOR);
+            marks.retain(|_, m| !m.del || m.unfit || now.saturating_sub(m.at) < DELETED_FOR);
             touched |= marks.len() != before;
         }
         if touched || !tell.is_empty() {
@@ -448,6 +449,46 @@ mod tests {
         assert_eq!((l.at(Kind::Sources, "fedcba9876543210"), l.at(Kind::Sources, "order")), (None, Some(0)));
         // Added here by hand after all, it's a change like any other.
         assert_eq!(l.walk(Kind::Sources, &items(&[("order", "[]"), ("0123456789abcdef", "X")]), NOW + 1), ["0123456789abcdef"]);
+    }
+
+    #[test]
+    fn something_unfit_stays_known_however_old_it_is() {
+        const OLD: u64 = NOW - 200 * DAY;
+        let dir = std::env::temp_dir().join(format!("ytm-aerilink-unfit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut l = Ledger::load(&dir);
+        l.walk(Kind::Hidden, &items(&[]), NOW);
+        // One from before the phone kept times, one from long ago, and one deleted back then.
+        l.taken(Kind::Hidden, "s:first", None, 0, true);
+        l.taken(Kind::Hidden, "s:old", None, OLD, true);
+        l.taken(Kind::Hidden, "s:gone", None, OLD, false);
+        // Looked at again and again, and after a restart.
+        for day in 0..3 {
+            assert!(l.walk(Kind::Hidden, &items(&[]), NOW + day * DAY).is_empty());
+        }
+        l.save(&dir);
+        let mut l = Ledger::load(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(l.walk(Kind::Hidden, &items(&[]), NOW + 400 * DAY).is_empty());
+        // The phone still has both as they were: not asked for, nor taken if they come.
+        assert!(l.wanted(Kind::Hidden, &times(&[("s:first", 0), ("s:old", OLD as i64)])).is_empty());
+        assert_eq!(l.accepts(Kind::Hidden, "s:first", 0, false, NOW), None);
+        assert_eq!(l.accepts(Kind::Hidden, "s:old", OLD, false, NOW), None);
+        // No phone hears that they were deleted. The one that was is forgotten by now.
+        assert!(told(&l, Kind::Hidden).is_empty());
+        assert_eq!((l.deleted(Kind::Hidden, "s:first"), l.deleted(Kind::Hidden, "s:old")), (None, None));
+        assert_eq!(l.kinds[&Kind::Hidden].keys().collect::<Vec<_>>(), ["s:first", "s:old"]);
+        // Changed on the phone since, it may be of use after all.
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:first", 1), ("s:old", OLD as i64 + 1)])), ["s:first", "s:old"]);
+        assert_eq!(l.accepts(Kind::Hidden, "s:first", 1, false, NOW), Some(1));
+        l.taken(Kind::Hidden, "s:first", Some(&hash("Song")), 1, false);
+        assert_eq!(told(&l, Kind::Hidden), times(&[("s:first", 1)]));
+        // And of the sources, where it's what an address with no source at it comes to.
+        let mut l = Ledger::default();
+        l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW);
+        l.taken(Kind::Sources, "0123456789abcdef", None, 0, true);
+        l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW + 1);
+        assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 0), ("order", 0)])).is_empty());
     }
 
     #[test]

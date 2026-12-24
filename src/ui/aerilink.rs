@@ -745,13 +745,14 @@ impl App {
                 _ if ledger.accepts(Kind::Sources, &id, at, false, now).is_none() => continue,
                 // Not marked: asked for again the next time the phone connects.
                 Err(AddError::Unreachable) => continue,
-                Ok(_) if list.len() >= SOURCES => continue,
+                Ok(_) if list.len() >= SOURCES => log::info!("link: a source not added, there are {SOURCES} already"),
                 Ok(source) if hash(&source.url) == id && list.iter().all(|s| s.url != source.url) => {
                     list.push(UserSource { enabled: true, allow_downloads: false, ..source });
                     added += 1;
                 }
                 Ok(_) => {}
-                Err(e) => log::info!("link: source {id} not added: {e:?}"),
+                // Without its id: that's a hash of an address that may hold a token.
+                Err(e) => log::info!("link: a source not added: {e:?}"),
             }
             taken.push((id, at, true));
         }

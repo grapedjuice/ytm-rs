@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, Playlist, SeekDirection, TrackListEntry, TrackListId};
+use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, Playlist, SeekDirection, TrackListId};
 
 use crate::model::{Card, Target};
 use crate::ui::Repeat;
@@ -343,42 +343,44 @@ impl Media {
             return;
         }
 
+        self.track_list_current = current;
+
         if list_changed {
-            self.publish_track_list(entries, current);
+            self.publish_track_list(entries);
         } else {
-            let current = current.map(|id| TrackListId(id.get()));
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
             if let Some(controls) = &mut self.controls {
-                let _ = controls.set_track_list_current(current);
+                let _ = controls.set_track_list_current(current.map(|id| TrackListId(id.get())));
             }
         }
-        self.track_list_current = current;
     }
 
-    fn publish_track_list(&mut self, entries: &[Entry], current: Option<EntryId>) {
-        let artists: Vec<String> = entries.iter().map(|entry| entry.track.artist_line()).collect();
-        let covers: Vec<Option<String>> = entries.iter().map(|entry| crate::backend::art_url(&entry.track)).collect();
-        let listed: Vec<TrackListEntry> = entries
-            .iter()
-            .zip(artists.iter().zip(covers.iter()))
-            .map(|(entry, (artist, cover))| {
-                TrackListEntry::new(
-                    TrackListId(entry.id.get()),
-                    MediaMetadata {
-                        track_id: None,
-                        title: Some(entry.track.title.as_str()),
-                        artist: Some(artist.as_str()),
-                        album: entry.track.album.as_ref().map(|album| album.name.as_str()),
-                        cover_url: cover.as_deref(),
-                        duration: entry.track.duration.map(|secs| Duration::from_secs(secs as u64)),
-                    },
-                )
-            })
-            .collect();
-
+    fn publish_track_list(&mut self, entries: &[Entry]) {
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-        if let Some(controls) = &mut self.controls {
-            let _ = controls.set_track_list(&listed, current.map(|id| TrackListId(id.get())));
+        {
+            let artists: Vec<String> = entries.iter().map(|entry| entry.track.artist_line()).collect();
+            let covers: Vec<Option<String>> = entries.iter().map(|entry| crate::backend::art_url(&entry.track)).collect();
+            let listed: Vec<souvlaki::TrackListEntry> = entries
+                .iter()
+                .zip(artists.iter().zip(covers.iter()))
+                .map(|(entry, (artist, cover))| {
+                    souvlaki::TrackListEntry::new(
+                        TrackListId(entry.id.get()),
+                        MediaMetadata {
+                            track_id: None,
+                            title: Some(entry.track.title.as_str()),
+                            artist: Some(artist.as_str()),
+                            album: entry.track.album.as_ref().map(|album| album.name.as_str()),
+                            cover_url: cover.as_deref(),
+                            duration: entry.track.duration.map(|secs| Duration::from_secs(secs as u64)),
+                        },
+                    )
+                })
+                .collect();
+
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_track_list(&listed, self.track_list_current.map(|id| TrackListId(id.get())));
+            }
         }
 
         self.track_list = Some(entries.iter().map(|entry| PublishedEntry { id: entry.id, track: entry.track.clone() }).collect());

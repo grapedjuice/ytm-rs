@@ -163,6 +163,7 @@ async fn desk() -> Desk {
         saving: Mutex::default(),
         code: Mutex::default(),
         sessions: Mutex::default(),
+        sums: Arc::new(Semaphore::new(1)),
         state: watch::Sender::default(),
         events,
         wake: Box::new(|| {}),
@@ -256,7 +257,7 @@ impl Desk {
     async fn dial(&self, id: &str, key: &[u8; 32]) -> Result<Fake, String> {
         let mut c = self.plain().await;
         let r = random().unwrap();
-        let ours = Start { n: random().unwrap().to_vec(), e: half(&r) };
+        let ours = Start { n: random().unwrap(), e: half(&r) };
         c.say(json!({ "t": "open", "v": 1, "id": id, "n": BASE64.encode(&ours.n), "e": BASE64.encode(&ours.e) })).await;
         let said = c.hear().await.ok_or("hung up")?;
         if said["t"] == "no" {
@@ -462,6 +463,10 @@ async fn pairing_wants_every_field_as_it_should_be() {
         ("B", json!(7)),
         ("t", json!("cmd")),
         ("t", json!(null)),
+        // Another version's, or none.
+        ("v", json!(2)),
+        ("v", json!("1")),
+        ("v", json!(null)),
     ] {
         let mut asked = good.clone();
         asked[field] = bad;
@@ -470,6 +475,21 @@ async fn pairing_wants_every_field_as_it_should_be() {
         assert_eq!(c.hear().await, None, "{field}");
     }
     assert_eq!(desk.tries(), Some(0));
+}
+
+#[tokio::test]
+async fn another_versions_handshake_is_hung_up_on() {
+    let desk = desk().await;
+    desk.knows(PHONE, [1; 32], false);
+    for v in [json!(0), json!(2), json!("1"), json!(null)] {
+        let mut c = desk.plain().await;
+        c.say(json!({ "t": "open", "v": v, "id": PHONE, "n": BASE64.encode([1; 32]), "e": BASE64.encode([2; 384]) })).await;
+        assert_eq!(c.hear().await, None);
+    }
+    // The same in the one that's spoken here.
+    let mut c = desk.plain().await;
+    c.say(json!({ "t": "open", "v": 1, "id": PHONE, "n": BASE64.encode([1; 32]), "e": BASE64.encode([2; 384]) })).await;
+    assert_eq!(c.hear().await.unwrap()["t"], "open");
 }
 
 #[tokio::test]

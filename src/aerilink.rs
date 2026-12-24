@@ -273,6 +273,8 @@ struct Shared {
     saving: Mutex<()>,
     code: Mutex<Option<Code>>,
     sessions: Mutex<Vec<Session>>,
+    /// One long sum at a time (`compute`).
+    sums: Arc<Semaphore>,
     state: watch::Sender<State>,
     events: Sender<Event>,
     wake: Box<dyn Fn() + Send + Sync>,
@@ -427,6 +429,7 @@ impl Link {
             saving: Mutex::default(),
             code: Mutex::default(),
             sessions: Mutex::default(),
+            sums: Arc::new(Semaphore::new(1)),
             state: watch::Sender::default(),
             events: self.event_tx.clone(),
             wake: Box::new(wake),
@@ -845,6 +848,12 @@ fn bytes(said: &Said, key: &str, len: std::ops::RangeInclusive<usize>) -> Result
     said.get(key).and_then(Value::as_str).and_then(|s| BASE64.decode(s).ok()).filter(|b| len.contains(&b.len())).ok_or(End::Garbled)
 }
 
+/// Whether a handshake is of the version that's spoken here. Another may mean something else
+/// by the same fields.
+fn same_version(said: &Said) -> Result<(), End> {
+    if said.get("v").and_then(Value::as_u64) == Some(1) { Ok(()) } else { Err(End::NotAeri) }
+}
+
 fn phone_id(said: &Said) -> Result<String, End> {
     said.get("id").and_then(Value::as_str).filter(|id| valid_id(id)).map(str::to_owned).ok_or(End::Garbled)
 }
@@ -862,8 +871,9 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     std::hint::black_box(a.iter().zip(&b).fold(0, |d, (x, y)| d | (x ^ y))) == 0
 }
 
-fn random() -> Result<[u8; 32], End> {
-    let mut out = [0; 32];
+/// 32 random bytes. Not in an array: moved, that would leave a copy behind that isn't wiped.
+fn random() -> Result<Vec<u8>, End> {
+    let mut out = vec![0; 32];
     getrandom::fill(&mut out).map_err(|_| End::Failed("no randomness"))?;
     Ok(out)
 }
@@ -874,9 +884,17 @@ fn wipe(secret: &mut [u8]) {
     std::hint::black_box(secret);
 }
 
-/// The long sums, off the thread the other connections are served on.
-async fn compute<T: Send + 'static>(sum: impl FnOnce() -> T + Send + 'static) -> Result<T, End> {
-    tokio::task::spawn_blocking(sum).await.map_err(|_| End::Failed("a computation failed"))
+/// The long sums, off the thread the other connections are served on. One at a time: who has
+/// seen a phone's id go by can have them done over and over, and that shouldn't take more
+/// than one processor.
+async fn compute<T: Send + 'static>(shared: &Shared, sum: impl FnOnce() -> T + Send + 'static) -> Result<T, End> {
+    let turn = shared.sums.clone().acquire_owned().await.map_err(|_| End::Closed)?;
+    let done = tokio::task::spawn_blocking(move || {
+        // Over when the sum is, even if nobody waits for it any more.
+        let _turn = turn;
+        sum()
+    });
+    done.await.map_err(|_| End::Failed("a computation failed"))
 }
 
 /// The key two devices keep: `srp_key` is what the pairing came to.
@@ -885,6 +903,7 @@ fn pair_key(srp_key: &[u8], phone: &str, desktop: &str) -> [u8; 32] {
 }
 
 async fn pair_phone(first: &Said, read: &mut OwnedReadHalf, write: &mut OwnedWriteHalf, shared: &Shared) -> Result<(), End> {
+    same_version(first)?;
     let (id, name) = (phone_id(first)?, phone_name(first));
     let (salt, b_pub) = (bytes(first, "salt", 16..=16)?, bytes(first, "B", 1..=384)?);
     let (code, digits) = match shared.code() {
@@ -892,7 +911,7 @@ async fn pair_phone(first: &Said, read: &mut OwnedReadHalf, write: &mut OwnedWri
         Err(why) => return Err(refuse(write, why).await),
     };
     let mut secret = random()?;
-    let proofs = compute(move || {
+    let proofs = compute(shared, move || {
         let proofs = pair::srp_client(USER, digits.as_bytes(), &salt, &b_pub, &secret);
         wipe(&mut secret);
         proofs
@@ -1038,12 +1057,13 @@ struct Proven {
 }
 
 async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shared: &Shared) -> Result<Proven, End> {
+    same_version(first)?;
     let id = phone_id(first)?;
     let theirs = Start { n: bytes(first, "n", 32..=32)?, e: bytes(first, "e", 384..=384)? };
     let Some(known) = shared.known(&id) else { return Err(refuse(&mut write, "unpaired").await) };
-    let (mut r, n) = (random()?, random()?.to_vec());
+    let (mut r, n) = (random()?, random()?);
     let mut key = known.0.clone();
-    let (ours, keys) = compute(move || {
+    let (ours, keys) = compute(shared, move || {
         let ours = Start { n, e: half(&r) };
         let keys = meet(&r, &theirs.e).map(|mut dh| {
             let keys = session_keys(&key, &dh, &theirs, &ours);

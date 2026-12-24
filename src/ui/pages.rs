@@ -1,5 +1,6 @@
 //! Page bodies. Every page fades and slides in when navigated to.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -360,8 +361,8 @@ struct ListCtx<'a> {
     movable: bool,
     page: &'a Page,
     own: bool,
-    /// The album the rows are of: rows by just its own artists leave their artist line
-    /// out, and the rest link their credits through the album's own songs.
+    /// The album or podcast show the rows are of: rows by just its own artists (or the show)
+    /// leave their artist line out, and the rest link their credits through its own songs.
     album: Option<&'a Collection>,
 }
 
@@ -374,6 +375,12 @@ fn by_album_artists(song: &[Link], album: &[Link]) -> bool {
         _ => a.name.to_lowercase() == b.name.to_lowercase(),
     };
     !album.is_empty() && song.len() == album.len() && song.iter().all(|a| album.iter().any(|b| same(a, b)))
+}
+
+/// Who the rows on an album's or podcast show's page needn't name: the album's artists, or
+/// the show itself (the page's own `artists` are its channel).
+fn page_artists(c: &Collection) -> Cow<'_, [Link]> {
+    c.show().map_or(Cow::Borrowed(&c.artists), |show| Cow::Owned(vec![show]))
 }
 
 /// A row's artists: whether they're just the album's own (`album_artists`), and whether
@@ -401,6 +408,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
     let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
     let g = arrive::group(ui, ("list", page));
+    let own_artists = album.map(page_artists);
     widgets::visible_rows(ui, n, |ui, k| {
         let i = shown.as_ref().map_or(k, |s| s[k]);
         let t = &tracks[i];
@@ -409,7 +417,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
         ui.push_id(&t.id, |ui| {
             // Any song can be dragged onto a playlist in the sidebar.
             row_drag::grip(ui, drag, drag_list, k, t);
-            let (album_artists, artist_col) = row_artists(&t.artists, album.map(|c| c.artists.as_slice()), rows.artist_column);
+            let (album_artists, artist_col) = row_artists(&t.artists, own_artists.as_deref(), rows.artist_column);
             let o = RowOpts {
                 selected: selecting.then(|| sel.rows.contains(&i)),
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
@@ -1936,7 +1944,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // And in the custom order, not one of YouTube Music's sorts.
     let suggest = own && o.complete && !matches!(id, "LM" | "SE");
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
+    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: (is_album || c.is_show()).then_some(c) }, acts);
     if more {
         widgets::skeleton_rows(ui, now, 3);
     }
@@ -5896,8 +5904,19 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
             use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
             divider(ui);
             setting_row_wide(ui, tr!("settings-speed"), None, SLIDER_W, |ui| {
-                step_slider(ui, &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), Some(1.0), times, tr!("settings-speed"));
+                // An episode plays at the podcast speed, in the row below: this one stays the songs'.
+                let aside = if crate::ytm::podcasts() { app.song_sound.songs_speed_aside() } else { None };
+                step_slider(ui, aside.unwrap_or(&mut app.speed), (MIN_SPEED, MAX_SPEED, 0.05), Some(1.0), times, tr!("settings-speed"));
             });
+            if crate::ytm::podcasts() {
+                divider(ui);
+                setting_row_wide(ui, tr!("settings-podcast-speed"), Some(tr!("settings-podcast-speed-desc")), SLIDER_W, |ui| {
+                    let mut speed = app.podcast_speed();
+                    if step_slider(ui, &mut speed, (MIN_SPEED, MAX_SPEED, 0.05), Some(1.0), times, tr!("settings-podcast-speed")).changed() {
+                        app.set_podcast_speed(speed);
+                    }
+                });
+            }
             divider(ui);
             setting_row(ui, tr!("settings-keep-pitch"), Some(tr!("settings-keep-pitch-desc")), |ui| {
                 toggle(ui, &mut app.keep_pitch, tr!("settings-keep-pitch"));
@@ -6846,7 +6865,8 @@ mod settings_search_tests {
 
 #[cfg(test)]
 mod album_artist_tests {
-    use super::{by_album_artists, row_artists};
+    use super::{by_album_artists, page_artists, row_artists};
+    use crate::backend::Collection;
     use crate::model::Link;
 
     fn names(n: &[&str]) -> Vec<Link> {
@@ -6880,6 +6900,35 @@ mod album_artist_tests {
         assert_eq!(row_artists(&names(&["Someone"]), Some(&names(&["Various Artists"])), true), (false, false));
         assert_eq!(row_artists(&names(&["Lead", "Guest"]), None, true), (false, true));
         assert_eq!(row_artists(&names(&["Lead", "Guest"]), None, false), (false, false));
+    }
+
+    /// Every episode on a show's page is by the show, so its rows don't repeat it; the
+    /// page's own artists are the channel it's from. An album's are still its own.
+    #[test]
+    fn a_shows_rows_dont_repeat_the_show() {
+        let page = |id: &str, is_album: bool| Collection {
+            id: id.to_owned(),
+            is_album,
+            save_id: None,
+            mix: None,
+            title: "Radiolab".to_owned(),
+            subtitle: String::new(),
+            artists: names(&["WNYC Studios"]),
+            description: None,
+            thumbs: Vec::new(),
+            tracks: Vec::new(),
+            album_credit_videos: Vec::new(),
+            set_ids: Vec::new(),
+            count: None,
+            owned: false,
+            sorts: Vec::new(),
+            suggestions_token: None,
+        };
+        let episode = [Link { name: "Radiolab".to_owned(), id: Some("MPSPPL1".to_owned()) }];
+        let show = page("MPSPPL1", false);
+        assert_eq!(row_artists(&episode, Some(&page_artists(&show)), true), (true, false));
+        assert_eq!(row_artists(&names(&["Someone"]), Some(&page_artists(&show)), true), (false, false));
+        assert_eq!(*page_artists(&page("MPREb_1", true)), names(&["WNYC Studios"]));
     }
 }
 

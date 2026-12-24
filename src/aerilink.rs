@@ -64,6 +64,8 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How many connections there may be, and how many of them that haven't proven themselves.
 const CONNECTIONS: usize = 8;
 const UNPROVEN: usize = 4;
+/// How long one that's too many has to hear so.
+const AWAY: Duration = Duration::from_secs(1);
 /// After this long without sending anything, a word that it's still here.
 const QUIET: Duration = Duration::from_secs(20);
 /// After this long without hearing anything, the phone is gone.
@@ -328,17 +330,23 @@ impl Shared {
         lock(&self.code).take_if(|c| c.serial == serial).is_some()
     }
 
-    /// Keep a phone that paired, in place of one with its id.
+    /// Keep a phone that paired, in place of one with its id. Not saved, it's as it was: the
+    /// phone isn't told that it paired, and goes on with the key it had.
     fn add_phone(&self, phone: Phone) -> anyhow::Result<()> {
         let id = phone.id.clone();
         // One connected with the key from before isn't it any more.
         lock(&self.sessions).retain(|s| s.phone != id);
-        {
+        let before = {
+            let mut phones = lock(&self.phones);
+            let before = phones.iter().position(|p| p.id == id).map(|at| phones.remove(at));
+            phones.push(phone);
+            before
+        };
+        self.save_phones().inspect_err(|_| {
             let mut phones = lock(&self.phones);
             phones.retain(|p| p.id != id);
-            phones.push(phone);
-        }
-        self.save_phones().inspect_err(|_| lock(&self.phones).retain(|p| p.id != id))
+            phones.extend(before);
+        })
     }
 
     /// The key a phone paired with, and whether sources are shared with it.
@@ -660,25 +668,43 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             },
             Some(_) = open.join_next() => continue,
         };
+        // Anyone on the network can cause these, as often as they like, and nothing keeps the
+        // log short: they're only in one made more talkative.
         if !crate::sources::nearby(peer.ip()) {
-            log::info!("link: refused a connection from outside the network");
+            log::debug!("link: refused a connection from outside the network");
             continue;
         }
         let Some((place, trial)) = all.clone().try_acquire_owned().ok().zip(unproven.clone().try_acquire_owned().ok()) else {
-            log::info!("link: refused a connection, too many already");
-            let mut busy = PREAMBLE.to_vec();
-            busy.extend_from_slice(&frame(&json!({ "t": "no", "code": "busy" }).to_string()));
-            let _ = stream.try_write(&busy);
+            log::debug!("link: refused a connection, too many already");
+            // Only so many are told: the rest find it closed.
+            if open.len() < 2 * CONNECTIONS {
+                open.spawn(turn_away(stream));
+            }
             continue;
         };
         let shared = shared.clone();
         open.spawn(async move {
             if let Err(e) = serve(stream, shared, trial).await {
-                log::info!("link: connection closed: {e}");
+                log::debug!("link: connection closed: {e}");
             }
             drop(place);
         });
     }
+}
+
+/// Tells one that's too many so. What it says is read until it hangs up: closing with some of
+/// it unread would take back the answer.
+async fn turn_away(mut stream: TcpStream) {
+    let mut busy = PREAMBLE.to_vec();
+    busy.extend_from_slice(&frame(&json!({ "t": "no", "code": "busy" }).to_string()));
+    let told = async {
+        stream.write_all(&busy).await?;
+        stream.shutdown().await?;
+        let mut said = [0u8; 1024];
+        while stream.read(&mut said).await? > 0 {}
+        Ok::<(), std::io::Error>(())
+    };
+    let _ = timeout(AWAY, told).await;
 }
 
 /// Why a connection ended.
@@ -1049,6 +1075,7 @@ async fn talk(link: Proven, shared: &Arc<Shared>) -> Result<(), End> {
         end = speak(&mut mouth, (&mut to_send, &waiting), &mut state, &caps, serial, shared) => end,
         _ = closed => End::Closed,
     };
+    log::info!("link: phone {id} left: {end}");
     lock(&shared.sessions).retain(|s| s.serial != serial);
     shared.seen(&id, None);
     keep_phones(shared);

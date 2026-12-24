@@ -671,6 +671,14 @@ async fn too_many_are_turned_away() {
     let mut busy = PREAMBLE.to_vec();
     busy.extend(frame(r#"{"code":"busy","t":"no"}"#));
     assert_eq!((got.len(), &got[..9]), (busy.len(), &busy[..9]));
+    drop(stream);
+    // A phone hears so whatever it said meanwhile, all of it or not.
+    assert_eq!(desk.dial(PHONE, &[1; 32]).await.err().unwrap(), "busy");
+    let mut c = desk.plain().await;
+    c.0.write_all(&[0, 0, 16, 0, b'{']).await.unwrap();
+    assert_eq!(c.hear().await, Some(json!({ "t": "no", "code": "busy" })));
+    assert_eq!(c.hear().await, None);
+    drop(c);
     // One less, and there's room again.
     waiting.pop();
     for _ in 0..200 {

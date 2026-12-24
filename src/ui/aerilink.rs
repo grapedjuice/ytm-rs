@@ -7,10 +7,11 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
-use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, NAMED, ORDER, State, can_share, hash, valid_artist};
+use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, State, can_share, hash, saved_sources, valid_artist};
 use crate::audio::Normalize;
 use crate::preset;
 use crate::remote::RepeatMode;
@@ -79,6 +80,15 @@ struct Order {
     at: u64,
 }
 
+/// When the sources here changed, as saved: read once there's a phone they're shared with.
+#[derive(Default)]
+enum SourceTimes {
+    #[default]
+    Unread,
+    Reading(Receiver<Option<Marks>>),
+    Read,
+}
+
 /// A theme's file as it was last read: its time and size, and its hash.
 type ThemeFile = (Option<SystemTime>, u64, String);
 
@@ -94,6 +104,7 @@ pub(super) struct Phones {
     looked: Option<Instant>,
     themes: HashMap<String, ThemeFile>,
     answered: Arc<Mutex<Vec<Answered>>>,
+    source_times: SourceTimes,
     /// What phones said about their sources before this computer's own were read.
     held: Vec<Event>,
     /// This computer's own couldn't be read, so they're left out of it all for now.
@@ -250,6 +261,8 @@ impl App {
             && let Some(ledger) = &mut self.phones.ledger
         {
             ledger.forget(self.backend.data_dir());
+            // Nothing's left to read, and what's being read now is of no use either.
+            self.phones.source_times = SourceTimes::Read;
             self.phones.looked = None;
             // Its connection ended with it. Nothing more is looked at for it.
             self.phones.connected.clear();
@@ -495,24 +508,49 @@ impl App {
     /// with them. `None`: not yet, they're still being read. Taken for none until then, or when
     /// they can't be read, they would go from the phone too, or be saved over with its own.
     fn sources_known(&mut self) -> Option<bool> {
-        if !crate::sources::loaded() {
+        if !crate::sources::loaded() || !self.source_times_read() {
             return None;
         }
         if !self.phones.sources_lost
             && !crate::sources::as_saved()
             && let Some(ledger) = &mut self.phones.ledger
+            && ledger.has_sources()
         {
-            let dir = self.backend.data_dir();
-            ledger.load_sources(dir);
-            if ledger.has_sources() {
-                log::warn!("link: the saved sources couldn't be read, so they aren't kept the same with a phone until the next start");
-                // By then it's not known what became of them: that starts anew, so nothing
-                // that's missing counts as removed.
-                ledger.forget_sources(dir);
-                self.phones.sources_lost = true;
-            }
+            log::warn!("link: the saved sources couldn't be read, so they aren't kept the same with a phone until the next start");
+            // By then it's not known what became of them: that starts anew, so nothing that's
+            // missing counts as removed.
+            ledger.forget_sources(self.backend.data_dir());
+            self.phones.sources_lost = true;
         }
         Some(!self.phones.sources_lost)
+    }
+
+    /// Whether what was saved of when the sources changed is in the ledger. It's read off this
+    /// thread, as the sources are: macOS may ask first whether the app may, and the window
+    /// doesn't wait for that.
+    fn source_times_read(&mut self) -> bool {
+        let Some(ledger) = &mut self.phones.ledger else { return false };
+        match &self.phones.source_times {
+            SourceTimes::Read => return true,
+            SourceTimes::Reading(saved) => match saved.try_recv() {
+                Ok(saved) => ledger.put_sources(saved),
+                Err(TryRecvError::Empty) => return false,
+                // As if there was nothing saved.
+                Err(TryRecvError::Disconnected) => {}
+            },
+            SourceTimes::Unread => {
+                let (tx, saved) = bounded(1);
+                let b = self.backend.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(saved_sources(b.data_dir()));
+                    b.wake();
+                });
+                self.phones.source_times = SourceTimes::Reading(saved);
+                return false;
+            }
+        }
+        self.phones.source_times = SourceTimes::Read;
+        true
     }
 
     /// Look at `kind` for what changed here since the last time, and tell the phones.
@@ -524,9 +562,6 @@ impl App {
         let here = self.hashes(kind);
         let dir = self.backend.data_dir();
         let Some(ledger) = &mut self.phones.ledger else { return };
-        if kind == Kind::Sources {
-            ledger.load_sources(dir);
-        }
         let changed = ledger.walk(kind, &here, crate::unix_ms());
         ledger.save(dir);
         if !changed.is_empty() {

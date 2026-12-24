@@ -62,7 +62,7 @@ impl Kind {
 /// One item: the hash of its value, and when it last changed (ms since 1970). 0 is "before
 /// this was kept", which any change since comes after.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Mark {
+pub struct Mark {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     h: String,
     at: u64,
@@ -85,7 +85,7 @@ impl Mark {
     }
 }
 
-type Marks = BTreeMap<String, Mark>;
+pub type Marks = BTreeMap<String, Mark>;
 
 /// When something that was as `was` says changed, if that's `now`. What it takes the place of
 /// may have a later time: from a phone whose clock is a little ahead, or from before this
@@ -106,6 +106,12 @@ pub fn hash(value: &str) -> String {
     sha2::Sha256::digest(value.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
+/// When the sources changed, as `Ledger::save` left it. `None`: they were never looked at, or
+/// it can't be read. For a thread of its own: the system may ask first whether the app may.
+pub fn saved_sources(data_dir: &Path) -> Option<Marks> {
+    serde_json::from_slice(&crate::vault::get(VAULT, data_dir)?).ok()
+}
+
 #[derive(Default)]
 pub struct Ledger {
     /// This computer's id, made once: what a phone knows it by.
@@ -118,7 +124,7 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// The saved one, all but the sources' part (`load_sources`). A missing or damaged file
+    /// The saved one, all but the sources' part (`put_sources`). A missing or damaged file
     /// starts a new one, under a new id.
     pub fn load(data_dir: &Path) -> Self {
         let mut ledger = Self::default();
@@ -143,12 +149,10 @@ impl Ledger {
         ledger
     }
 
-    /// The sources' part, read once it's needed.
-    pub fn load_sources(&mut self, data_dir: &Path) {
-        if !self.kinds.contains_key(&Kind::Sources)
-            && let Some(marks) = crate::vault::get(VAULT, data_dir).and_then(|b| serde_json::from_slice(&b).ok())
-        {
-            self.kinds.insert(Kind::Sources, marks);
+    /// The sources' part, read once it's needed (`saved_sources`).
+    pub fn put_sources(&mut self, saved: Option<Marks>) {
+        if let Some(marks) = saved {
+            self.kinds.entry(Kind::Sources).or_insert(marks);
         }
     }
 
@@ -558,10 +562,11 @@ mod tests {
         l.walk(Kind::Hidden, &items(&[("s:a", "A2")]), NOW + 1);
         l.walk(Kind::Sources, &items(&[("0123456789abcdef", "Mine")]), NOW);
         l.save(&dir);
+        assert!(saved_sources(&dir).is_some_and(|marks| marks.contains_key("0123456789abcdef")));
         l.forget(&dir);
         assert!(l.kinds.is_empty() && l.id == id);
         let mut l = Ledger::load(&dir);
-        l.load_sources(&dir);
+        l.put_sources(saved_sources(&dir));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(l.kinds.is_empty() && l.id == id);
         // What was changed or deleted before is no news to the next one.

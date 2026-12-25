@@ -41,6 +41,8 @@ const BEFORE: usize = 50;
 const AFTER: usize = 500;
 /// How long a command has to show in the player before a phone is told how things are.
 const SETTLE: Duration = Duration::from_millis(400);
+/// How long a phone has to take over what plays, once it was asked to.
+const COMES_IN: Duration = Duration::from_secs(15);
 /// This far (ms) from where playing on would have brought it, the position was moved.
 const MOVED: u64 = 1000;
 /// The most themes and sources there can be with a phone's among them.
@@ -61,6 +63,42 @@ struct Phone {
     done: u64,
     /// It counts by the speed it's told: an older one always counts as at 1x.
     speed: bool,
+    /// It can be asked to take over what plays.
+    comes: bool,
+}
+
+/// The phone that was asked to take over what plays: its connection, its name, and until when
+/// it has to ask for it.
+#[derive(Default)]
+struct Called(Option<(u64, String, Instant)>);
+
+impl Called {
+    /// Whether it's to be asked, which it isn't again while it's on its way.
+    fn call(&mut self, serial: u64, name: &str, now: Instant) -> bool {
+        let new = self.0.as_ref().is_none_or(|(s, ..)| *s != serial);
+        if new {
+            self.0 = Some((serial, name.to_owned(), now + COMES_IN));
+        }
+        new
+    }
+
+    /// It won't come: its name.
+    fn stays(&mut self, serial: u64) -> Option<String> {
+        self.0.take_if(|(s, ..)| *s == serial).map(|(_, name, _)| name)
+    }
+
+    /// It didn't come in time: its name.
+    fn late(&mut self, now: Instant) -> Option<String> {
+        self.0.take_if(|(.., until)| now >= *until).map(|(_, name, _)| name)
+    }
+}
+
+/// A paired phone, for "Play on".
+pub(super) struct PhonePlace {
+    pub(super) name: String,
+    pub(super) here: bool,
+    /// Its connection, if what plays can be moved there now.
+    pub(super) to: Option<u64>,
 }
 
 /// What the phones were told is playing, but for the position, and where it was when.
@@ -161,6 +199,7 @@ pub(super) struct Phones {
     /// A command was done since: they're told again, even if nothing changed.
     due: bool,
     settling: Option<Settling>,
+    called: Called,
     looked: Option<Instant>,
     seen: Option<Seen>,
     /// The kinds that changed here and weren't looked at yet: when (ms since 1970), and since then.
@@ -381,9 +420,37 @@ impl App {
 
     /// Every frame: note what was changed here since the last one, and when.
     fn notice_changes(&mut self) {
+        if let Some(name) = self.phones.called.late(Instant::now()) {
+            self.didnt_come(&name);
+        }
+        if let Some((.., until)) = &self.phones.called.0 {
+            ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
+        }
         let now = Seen {
             themes: preset::changes(),
             sound: (self.usual_sound().eq, self.eq_no_clip, self.normalize),
+    /// The paired phones, for "Play on". None while Aeri Link is off.
+    pub(super) fn phone_places(&self) -> Vec<PhonePlace> {
+        // As for a phone that takes over by itself (`give_to_phone`).
+        let plays = self.queue.index.is_some() && !self.jam.active();
+        let comes = |serial: &u64| plays && self.phones.connected.iter().any(|p| p.serial == *serial && p.comes);
+        self.phones.link.phones().into_iter().map(|p| PhonePlace { name: p.name, here: p.here.is_some(), to: p.here.filter(comes) }).collect()
+    }
+
+    /// Have the phone at `serial` take over what plays, as if it was tapped there. It plays
+    /// on here until it does.
+    pub(super) fn move_to_phone(&mut self, serial: u64, name: &str) {
+        if self.phones.called.call(serial, name, Instant::now()) {
+            log::info!("link: asking a phone to take over");
+            self.phones.link.send(serial, &json!({ "t": "come" }));
+        }
+    }
+
+    fn didnt_come(&mut self, name: &str) {
+        log::info!("link: the phone didn't take over");
+        self.toast(tr!("settings-link-not-moved", name = name));
+    }
+
             hidden: Arc::clone(&self.hiding),
             sources: crate::sources::changes(),
         };
@@ -451,8 +518,8 @@ impl App {
                 Event::Closed { serial } => self.phones.connected.retain(|p| p.serial != serial),
                 // Not of one that was forgotten or replaced by now.
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
-                Event::Open { serial, name, kinds, since, speed } => {
-                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, since, done: 0, speed });
+                Event::Open { serial, name, kinds, since, speed, comes } => {
+                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes });
                     self.phones.due = true;
                 }
                 Event::Asked { serial, ask, room } if ask.kind() == Some(Kind::Sources) => match self.sources_known() {
@@ -470,7 +537,19 @@ impl App {
         let (n, done) = match ask {
             Ask::Cmd { n, cmd } => (n, self.on_phone_cmd(cmd).map(|()| None)),
             Ask::Give { n, give } => (n, self.take_from_phone(*give).map(|()| None)),
-            Ask::Take { n } => (n, self.give_to_phone(n).map(Some)),
+            Ask::Take { n } => {
+                let give = self.give_to_phone(n);
+                if give.is_ok() {
+                    self.phones.called = Called::default();
+                }
+                (n, give.map(Some))
+            }
+            Ask::Stay => {
+                if let Some(name) = self.phones.called.stays(serial) {
+                    self.didnt_come(&name);
+                }
+                return;
+            }
             Ask::Bad { n } => (n, Err("bad")),
             Ask::Queue => return self.phones.link.send(serial, &self.queue_for_phones()),
             Ask::List { kind, times } => return self.on_times(serial, kind, &times),
@@ -1166,7 +1245,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         for phone in app.phones.link.phones() {
             ui.push_id(&phone.id, |ui| {
                 divider(ui);
-                let here = if phone.here { tr!("settings-link-here-now").to_owned() } else { last_here(phone.last_seen, crate::unix_secs()) };
+                let here = if phone.here.is_some() { tr!("settings-link-here-now").to_owned() } else { last_here(phone.last_seen, crate::unix_secs()) };
                 let mut forget = false;
                 setting_row(ui, &phone.name, Some(&here), |ui| {
                     forget = pill(ui, tr!("settings-link-forget"), None, false).clicked();
@@ -1237,6 +1316,25 @@ mod tests {
     fn times_told(counted: f64, looks: u64, at: impl Fn(u64) -> u64) -> usize {
         let (start, mut got, mut told, mut times) = (Instant::now(), Got::default(), None::<Told>, 0);
         for n in 0..looks {
+    #[test]
+    fn a_phone_thats_called_comes_or_doesnt() {
+        let (mut called, now) = (Called::default(), Instant::now());
+        assert!(called.call(1, "Pocket", now));
+        // Clicked again, it's on its way already.
+        assert!(!called.call(1, "Pocket", now + COMES_IN / 2));
+        // Another's answer isn't its own.
+        assert_eq!(called.stays(2), None);
+        assert_eq!(called.late(now + COMES_IN / 2), None);
+        assert_eq!(called.late(now + COMES_IN), Some("Pocket".to_owned()));
+        assert_eq!(called.late(now + COMES_IN * 2), None);
+        assert!(called.call(1, "Pocket", now));
+        assert_eq!(called.stays(1), Some("Pocket".to_owned()));
+        assert_eq!(called.late(now + COMES_IN), None);
+        // Another phone, after all.
+        assert!(called.call(1, "Pocket", now) && called.call(2, "Purse", now));
+        assert_eq!(called.late(now + COMES_IN), Some("Purse".to_owned()));
+    }
+
             let (now, pos) = (start + Duration::from_millis(n * 100), at(n));
             let since = got.to(pos, true, now);
             let body = Map::from_iter([("loading".to_owned(), since.is_none().into())]);

@@ -23,7 +23,7 @@ mod ledger;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -138,8 +138,8 @@ pub struct PhoneInfo {
     pub name: String,
     pub last_seen: u64,
     pub share_sources: bool,
-    /// It's connected now.
-    pub here: bool,
+    /// The connection it has now.
+    pub here: Option<u64>,
 }
 
 /// The code on show.
@@ -261,6 +261,8 @@ pub enum Ask {
     Get { kind: Kind, ids: Vec<String> },
     Put { kind: Kind, items: Vec<Item> },
 }
+    /// It was asked to come and take over what plays, and won't.
+    Stay,
 
 impl Ask {
     /// The kind of thing it's about, of those kept the same on both.
@@ -278,8 +280,8 @@ pub enum Event {
     /// A phone is forgotten, but that couldn't be saved: it's back at the next start.
     NotForgotten { name: String },
     /// A phone connected. `kinds`: what both sides keep the same, and since when. `speed`: it
-    /// counts by the speed it's told.
-    Open { serial: u64, name: String, kinds: Vec<Kind>, since: Since, speed: bool },
+    /// counts by the speed it's told. `comes`: it can be asked to take over what plays.
+    Open { serial: u64, name: String, kinds: Vec<Kind>, since: Since, speed: bool, comes: bool },
     Closed { serial: u64 },
     /// `room`: until it's dropped, this counts as one of the messages that wait for the app.
     Asked { serial: u64, ask: Ask, room: OwnedSemaphorePermit },
@@ -590,10 +592,10 @@ impl Link {
     /// The paired phones, the one added first in front.
     pub fn phones(&self) -> Vec<PhoneInfo> {
         let Some(shared) = self.shared() else { return Vec::new() };
-        let here: HashSet<String> = lock(&shared.sessions).iter().map(|s| s.phone.clone()).collect();
+        let here: HashMap<String, u64> = lock(&shared.sessions).iter().map(|s| (s.phone.clone(), s.serial)).collect();
         lock(&shared.phones)
             .iter()
-            .map(|p| PhoneInfo { id: p.id.clone(), name: p.name.clone(), last_seen: p.last_seen, share_sources: p.share_sources, here: here.contains(&p.id) })
+            .map(|p| PhoneInfo { id: p.id.clone(), name: p.name.clone(), last_seen: p.last_seen, share_sources: p.share_sources, here: here.get(&p.id).copied() })
             .collect()
     }
 
@@ -1197,7 +1199,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     // Each way has a count of its own, so two of them, each used one way, are one.
     let mut mouth = Mouth { write, cipher: Cipher::with(d2p, p2d), last: Instant::now() };
     let mut ear = Ear { read, cipher: Cipher::with(d2p, p2d), raw: Vec::new(), plain: Vec::new() };
-    let mut caps = vec!["remote", "play", "speed"];
+    let mut caps = vec!["remote", "play", "speed", "come"];
     caps.extend(Kind::ALL.into_iter().filter(|k| *k != Kind::Sources || known.1).map(Kind::key));
     let hello = json!({ "t": "hello", "app": "desktop", "ver": env!("CARGO_PKG_VERSION"), "name": shared.name, "now": crate::unix_ms(), "caps": caps });
     mouth.say(&hello.to_string()).await?;
@@ -1212,7 +1214,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let both = |cap: &str| caps.contains(&cap) && theirs.contains(&cap);
     let clock = hello.get("now").and_then(Value::as_i64).unwrap_or_default();
     let ahead = clock.saturating_sub_unsigned(crate::unix_ms());
-    let caps = Caps { remote: both("remote"), play: both("play"), speed: both("speed"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
+    let caps = Caps { remote: both("remote"), play: both("play"), speed: both("speed"), come: both("play") && both("come"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
     let name = phone_name(&hello);
     Ok(Proven { ear, mouth, id, name, known, caps })
 }
@@ -1225,7 +1227,7 @@ async fn talk(link: Proven, shared: &Arc<Shared>) -> Result<(), End> {
     drop(known);
     log::info!("link: phone {id} connected ({} kinds shared)", caps.kinds.len());
     keep_phones(shared);
-    shared.emit(Event::Open { serial, name, kinds: caps.kinds.clone(), since, speed: caps.speed });
+    shared.emit(Event::Open { serial, name, kinds: caps.kinds.clone(), since, speed: caps.speed, comes: caps.come });
     let end = tokio::select! {
         end = listen(&mut ear, &caps, serial, shared) => end,
         end = speak(&mut mouth, (&mut to_send, &waiting), &mut state, &caps, serial, shared) => end,
@@ -1268,6 +1270,8 @@ async fn listen(ear: &mut Ear, caps: &Caps, serial: u64, shared: &Shared) -> End
 async fn speak(mouth: &mut Mouth, (to_send, waiting): (&mut mpsc::UnboundedReceiver<String>, &AtomicUsize), state: &mut watch::Receiver<State>, caps: &Caps, serial: u64, shared: &Shared) -> End {
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    /// The phone takes over what plays when it's asked to.
+    come: bool,
     // When the state changed and isn't sent yet, when it's due.
     let mut due = Some(Instant::now());
     let mut stated: Option<Instant> = None;
@@ -1452,3 +1456,4 @@ fn give(mut said: Said) -> Option<Give> {
     };
     Some(Give { index: at?, items, pos, playing, repeat, order })
 }
+        "stay" if caps.come => Some(Ask::Stay),

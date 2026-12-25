@@ -372,7 +372,7 @@ impl Fake {
     }
 }
 
-const ALL: [&str; 7] = ["remote", "play", "speed", "themes", "sound", "hidden", "sources"];
+const ALL: [&str; 8] = ["remote", "play", "speed", "come", "themes", "sound", "hidden", "sources"];
 
 #[tokio::test]
 async fn a_phone_pairs_and_connects() {
@@ -644,7 +644,7 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     assert_eq!(caps, json!(ALL));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
-    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..6]).await;
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
     let (mut kinds, mut closed) = (None, false);
     while kinds.is_none() || !closed {
         match desk.event().await {
@@ -712,7 +712,7 @@ async fn sources_are_kept_the_same_since_both_share_them() {
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.since().await, first);
     // Until one of them doesn't: then it starts anew.
-    let _phone = desk.session(PHONE, &[1; 32], &ALL[..6]).await;
+    let _phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
     assert_eq!(desk.since().await.sources, 0);
     std::thread::sleep(Duration::from_millis(20));
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
@@ -829,21 +829,36 @@ async fn it_tells_whats_playing_as_it_changes_and_where_it_is() {
 }
 
 #[tokio::test]
-async fn a_phone_says_whether_it_counts_by_the_speed() {
-    let desk = desk();
+async fn a_phone_says_whether_it_counts_by_the_speed_and_comes() {
+    let desk = desk().await;
     desk.knows(PHONE, [1; 32], false);
-    for (caps, counts) in [(&["remote", "play"][..], false), (&ALL[..], true)] {
+    // One that can't take over what plays can't come for it either.
+    for (caps, does) in [(&["remote", "play"][..], (false, false)), (&["come"], (false, false)), (&ALL[..], (true, true))] {
         let _phone = desk.session(PHONE, &[1; 32], caps).await;
-        let speed = loop {
-            if let Event::Open { speed, .. } = desk.event().await {
-                break speed;
+        let said = loop {
+            if let Event::Open { speed, comes, .. } = desk.event().await {
+                break (speed, comes);
             }
         };
-        assert_eq!(speed, counts);
+        assert_eq!(said, does);
     }
 }
 
 #[tokio::test]
+#[tokio::test]
+async fn a_phone_thats_asked_to_come_takes_over_or_stays() {
+    let desk = desk().await;
+    desk.knows(PHONE, [1; 32], false);
+    let mut phone = desk.session(PHONE, &[1; 32], &["play", "come"]).await;
+    let (serial, _) = desk.opened().await;
+    lock(&desk.shared.sessions).iter().find(|s| s.serial == serial).unwrap().send(json!({ "t": "come" }).to_string());
+    assert_eq!(phone.hear().await.unwrap(), json!({ "t": "come" }));
+    phone.say(json!({ "t": "take", "n": 1 })).await;
+    assert_eq!(desk.asked().await, Ask::Take { n: 1 });
+    phone.say(json!({ "t": "stay" })).await;
+    assert_eq!(desk.asked().await, Ask::Stay);
+}
+
 async fn a_phone_without_the_remote_isnt_told_whats_playing() {
     let desk = desk().await;
     desk.knows(PHONE, [1; 32], false);
@@ -894,7 +909,7 @@ async fn one_that_asks_faster_than_its_done_waits() {
 // ---- what's asked ----
 
 fn all() -> Caps {
-    Caps { remote: true, play: true, speed: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
+    Caps { remote: true, play: true, speed: true, come: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
 }
 
 fn read(v: Value) -> Option<Ask> {
@@ -993,6 +1008,7 @@ fn commands_are_read() {
         json!({}),
         json!({ "k": 1 }),
         json!({ "k": "seek" }),
+    assert_eq!(heard(r#"{"t":"stay"}"#), Some(Ask::Stay));
         json!({ "k": "seek", "pos": -1 }),
         json!({ "k": "volume", "value": 1.5 }),
         json!({ "k": "volume", "value": "loud" }),

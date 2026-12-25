@@ -5606,8 +5606,10 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         app.speakers_wanted = Some(std::time::Instant::now());
         widgets::menu_body(ui, width);
         // As tall as what's in it: it scrolls only past what the window has room for.
-        let room = ui.ctx().content_rect().height() - 140.0;
-        dropdown_list(ui, room.max(200.0), |ui| {
+        let room = (ui.ctx().content_rect().height() - 140.0).max(200.0);
+        // A popup has 400 points otherwise.
+        ui.set_max_height(room);
+        dropdown_list(ui, room, |ui| {
             super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
             // A sound card plays at once: nothing to watch, so the menu closes as it did.
@@ -5619,6 +5621,19 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
                 if option_row_marked(ui, &d.name, speaker, app.destination == Destination::Local(Some(d.id.clone()))).clicked() {
                     pick = Some((Destination::Local(Some(d.id.clone())), d.name.clone()));
                     ui.close();
+                }
+            }
+            let phones = app.phone_places();
+            if !phones.is_empty() {
+                widgets::menu_divider(ui);
+                super::nowplaying::menu_caption(ui, tr!("settings-link-your-phone"));
+                for phone in &phones {
+                    if phone_row(ui, phone).clicked()
+                        && let Some(to) = phone.to
+                    {
+                        app.move_to_phone(to, &phone.name);
+                        ui.close();
+                    }
                 }
             }
             widgets::menu_divider(ui);
@@ -5782,6 +5797,39 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
         widgets::text_at_elided(ui, pos2(x, y + 10.0), why, theme::regular(12.0), theme::text_dim(), rect.right() - 16.0 - x);
     }
     resp
+}
+
+/// A paired phone in "Play on": as the other rows, or dimmed when what plays can't be moved
+/// there now, with what to do about it under it if it isn't connected.
+fn phone_row(ui: &mut Ui, phone: &super::aerilink::PhonePlace) -> egui::Response {
+    let on = phone.to.is_some();
+    let sense = if on { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if phone.here { 34.0 } else { 52.0 }), sense);
+    let mut resp = widgets::named(resp, &phone.name);
+    if on {
+        resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        if h > 0.0 {
+            ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
+        }
+    }
+    let (icon, text) = if on { (theme::text_dim(), theme::text()) } else { (theme::text_faint(), theme::text_faint()) };
+    let y = rect.top() + 17.0;
+    let x = rect.left() + 38.0;
+    phone_icon(ui, pos2(rect.left() + 20.0, y), icon);
+    widgets::text_at_elided(ui, pos2(x, y - 9.0), &phone.name, theme::regular(14.0), text, rect.right() - 16.0 - x);
+    if !phone.here {
+        widgets::text_at_elided(ui, pos2(x, y + 10.0), tr!("settings-link-open-there"), theme::regular(12.0), theme::text_faint(), rect.right() - 16.0 - x);
+    }
+    resp
+}
+
+/// Lucide's "smartphone", which isn't in the font's subset, as large as the icons beside it.
+fn phone_icon(ui: &Ui, center: egui::Pos2, color: Color32) {
+    const UNIT: f32 = 15.0 / 24.0;
+    let body = Rect::from_center_size(center, vec2(14.0, 20.0) * UNIT);
+    ui.painter().rect_stroke(body, 2.0 * UNIT, egui::Stroke::new(2.0 * UNIT, color), egui::StrokeKind::Middle);
+    ui.painter().circle_filled(center + vec2(0.0, 6.0 * UNIT), 1.2 * UNIT, color);
 }
 
 /// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it

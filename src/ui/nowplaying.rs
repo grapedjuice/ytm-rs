@@ -46,7 +46,6 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
     let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
-    let look = app.look();
     let video_only = app.fullscreen && app.video_full;
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
     egui::Area::new(layer().id)

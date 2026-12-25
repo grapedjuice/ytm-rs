@@ -2152,6 +2152,8 @@ impl Backend {
                                 crate::tr!("backend-error", operation = what, error = e.to_string())
                             } else if crate::proxy::in_use() {
                                 crate::tr!("backend-offline-proxy").to_owned()
+                            } else if crate::proxy::dns_active() {
+                                crate::tr!("backend-offline-dns").to_owned()
                             } else {
                                 crate::tr!("backend-offline").to_owned()
                             })

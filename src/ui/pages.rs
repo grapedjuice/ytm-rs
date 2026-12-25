@@ -217,7 +217,7 @@ fn offline(app: &mut App, ui: &mut Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         super::vector::lucide(ui, super::vector::WIFI_OFF, rect.center(), 56.0, theme::text_dim());
         ui.add_space(18.0);
-        let heading = if crate::proxy::in_use() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
+        let heading = if crate::proxy::in_use() || crate::proxy::dns_active() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
         ui.label(RichText::new(heading).font(theme::bold(20.0)).color(theme::text()));
         ui.add_space(8.0);
         ui.add(egui::Label::new(RichText::new(super::offline_text(false)).color(theme::text_dim())).wrap());
@@ -2890,6 +2890,9 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if app.proxy_saved != *crate::proxy::active() {
         why.push(tr!("settings-proxy-restart-desc"));
     }
+    if app.dns_saved != *crate::dns::active() {
+        why.push(tr!("settings-dns-restart-desc"));
+    }
     why
 }
 
@@ -5408,6 +5411,61 @@ fn network(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
     }
     divider(ui);
+    let same_dns = |a: &crate::dns::Setting, b: &crate::dns::Setting| std::mem::discriminant(a) == std::mem::discriminant(b);
+    let mut pick_dns = None;
+    let dns_desc = if cfg!(target_os = "macos") { tr!("settings-dns-desc-macos") } else { tr!("settings-dns-desc") };
+    setting_row(ui, tr!("settings-dns"), Some(dns_desc), |ui| {
+        let btn = dropdown_button(ui, app.dns_mode.label(), 220.0, tr!("settings-dns"));
+        widgets::menu_popup(&btn).show(|ui| {
+            widgets::menu_body(ui, 220.0);
+            for s in crate::dns::Setting::choices() {
+                if option_row(ui, s.label(), same_dns(&s, &app.dns_mode)).clicked() {
+                    pick_dns = Some(s);
+                    ui.close();
+                }
+            }
+        });
+    });
+    if let Some(s) = pick_dns {
+        app.dns_error = None;
+        *app.proxy_test.lock().unwrap() = None;
+        app.dns_mode = s.clone();
+        if !matches!(s, crate::dns::Setting::Custom(_)) {
+            match crate::dns::save(app.backend.data_dir(), &s) {
+                Ok(()) => app.dns_saved = s,
+                Err(e) => app.dns_error = Some(format!("{e:#}")),
+            }
+        }
+    }
+    if matches!(app.dns_mode, crate::dns::Setting::Custom(_)) && filter_hit(tr!("settings-dns-address")) {
+        divider(ui);
+        ui.add_space(12.0);
+        super::text_field(ui, tr!("settings-dns-address"), &mut app.dns_url, false, "https://cloudflare-dns.com/dns-query");
+        ui.add_space(10.0);
+        let custom = crate::dns::Setting::Custom(app.dns_url.trim().to_owned());
+        let saved = app.dns_saved == custom;
+        let mut save = false;
+        ui.horizontal(|ui| {
+            save = pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, !saved).clicked() && !saved;
+            ui.add_space(8.0);
+            widgets::note(ui, tr!("settings-dns-custom-note"), theme::regular(12.5), theme::text_dim());
+        });
+        if save {
+            match crate::dns::save(app.backend.data_dir(), &custom) {
+                Ok(()) => {
+                    app.dns_saved = custom;
+                    app.dns_error = None;
+                }
+                Err(e) => app.dns_error = Some(format!("{e:#}")),
+            }
+        }
+        ui.add_space(12.0);
+    }
+    if let Some(e) = &app.dns_error {
+        ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
+        ui.add_space(8.0);
+    }
+    divider(ui);
     let result = app.proxy_test.lock().unwrap().clone();
     let desc = match &result {
         Some(Some((_, msg))) => msg.clone(),
@@ -5422,10 +5480,14 @@ fn network(app: &mut App, ui: &mut Ui) {
                 Setting::Custom(_) => Setting::Custom(app.proxy_url.trim().to_owned()),
                 other => other.clone(),
             };
+            let d = match &app.dns_mode {
+                crate::dns::Setting::Custom(_) => crate::dns::Setting::Custom(app.dns_url.trim().to_owned()),
+                other => other.clone(),
+            };
             let (slot, b) = (app.proxy_test.clone(), app.backend.clone());
             *slot.lock().unwrap() = Some(None);
             app.backend.spawn(async move {
-                let out = match proxy::test(&s).await {
+                let out = match proxy::test(&s, &d).await {
                     Ok(t) => (true, tr!("settings-test-working", ms = t.as_millis() as u64)),
                     Err(e) => (false, tr!("settings-test-failed", error = format!("{e:#}"))),
                 };

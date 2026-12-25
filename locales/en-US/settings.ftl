@@ -645,6 +645,19 @@ settings-proxy-timed-out = the proxy didn't answer in time.
 settings-proxy-sign-in-refused = the proxy didn't accept the username or password.
 settings-proxy-not-found = couldn't find that proxy's address.
 settings-proxy-restart-desc = The new proxy setting is used from the next start.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Look up server addresses over HTTPS instead of the system DNS. Ignored when a proxy is active.
+settings-dns-desc-macos = Look up server addresses over HTTPS instead of the system DNS. Ignored when a proxy is active; sign-in windows still use the system DNS on macOS.
+settings-dns-system = Use system DNS
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = Any RFC 8484 DNS-over-HTTPS server address (https://).
+# Under the DNS URL, when it isn't a valid DoH address.
+settings-dns-not-an-address = that isn't a DNS-over-HTTPS URL, like https://1.1.1.1/dns-query
+settings-dns-scheme = use an https:// address
+settings-dns-no-host = the address needs a host
+settings-dns-restart-desc = The new DNS setting is used from the next start.
 
 ## Storage
 

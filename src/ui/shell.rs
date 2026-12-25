@@ -1983,6 +1983,8 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             let now = app.sound().tempo;
             for pair in Vibe::ALL.chunks(2) {
                 card_chips(ui, pair, |v| (v.label(), v.tempo(now) == now), |v| app.set_tempo(v.tempo(now)));
+                // As far apart as the chips beside each other.
+                ui.add_space(4.0);
             }
             ui.add_space(4.0);
             tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);

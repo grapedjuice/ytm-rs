@@ -287,7 +287,7 @@ pub struct Card {
 impl Card {
     /// The card's icon thumbnail, at least 120 pixels wide.
     pub fn icon_url(&self) -> Option<&str> {
-        pick_thumb(&self.thumbs, 120).map(|t| t.url.as_str())
+        pick(&self.thumbs, 120)
     }
 }
 

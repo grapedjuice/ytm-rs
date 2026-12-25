@@ -46,6 +46,9 @@ enum InternalEvent {
     Kill,
 }
 
+/// What the object path of an entry of the queue starts with; its id follows.
+const TRACK_PATH: &str = "/org/mpris/MediaPlayer2/TrackList/t";
+
 #[derive(Debug)]
 pub struct ServiceState {
     pub metadata: OwnedMetadata,
@@ -205,19 +208,13 @@ impl ServiceState {
 
     /// The identity whose object path is `path`, when that path is one of the list's.
     pub fn track_id_for_path(&self, path: &Path) -> Option<TrackListId> {
-        let target: &str = path;
-        self.tracks
-            .iter()
-            .find(|track| {
-                let candidate = Self::track_path(track.id);
-                &*candidate == target
-            })
-            .map(|track| track.id)
+        let id = path.strip_prefix(TRACK_PATH)?.parse().ok()?;
+        self.track(TrackListId(id)).map(|track| track.id)
     }
 
     /// The object path of `id` in the track list.
     pub fn track_path(id: TrackListId) -> Path<'static> {
-        Path::from(format!("/org/mpris/MediaPlayer2/TrackList/t{}", id.0))
+        Path::from(format!("{TRACK_PATH}{}", id.0))
     }
 
     /// The current entry's path, or `/` when no listed entry is current.

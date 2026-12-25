@@ -803,22 +803,39 @@ fn cards_shelf_buttons(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Acti
     clicked
 }
 
+fn speed_dial_songs(cards: &[&Card]) -> Vec<Track> {
+    cards
+        .iter()
+        .filter_map(|c| match &c.target {
+            Target::Song(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
-/// columns scroll sideways as one shelf; its History opens Library › History and its More
-/// Listen again's own page. Its ⋮ hides the section like any other Home shelf. On a page
-/// too wide for two rows to reach its edge the cards go in one row instead. With widescreen
-/// video cards on, a column holds two videos or two square cards, so both rows share one
-/// scroll position and every page stop is a whole column.
+/// columns scroll sideways as one shelf; its Shuffle plays the shelf's songs in random
+/// order, its History opens Library › History and its More Listen again's own page. Its ⋮
+/// hides the section like any other Home shelf. On a page too wide for two rows to reach
+/// its edge the cards go in one row instead. With widescreen video cards on, a column
+/// holds two videos or two square cards, so both rows share one scroll position and every
+/// page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
 fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], more_params: Option<&str>, widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
-    let buttons = [HeaderButton::new(crate::tr!("nav-history")), HeaderButton::new(crate::tr!("player-more"))];
+    let buttons = [
+        HeaderButton { glyph: Some(icon::SHUFFLE), ..HeaderButton::new(crate::tr!("ui-shuffle")) },
+        HeaderButton::new(crate::tr!("nav-history")),
+        HeaderButton::new(crate::tr!("player-more")),
+    ];
+    let start = usize::from(!cards.iter().any(|c| matches!(c.target, Target::Song(_))));
     let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| {
-        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons, hide)
+        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons[start..], hide)
     });
-    match clicked {
-        Some(0) => acts.push(Action::Go(Page::Library(LibTab::History))),
-        Some(1) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
+    match clicked.map(|i| i + start) {
+        Some(0) => acts.push(Action::Shuffle(speed_dial_songs(cards))),
+        Some(1) => acts.push(Action::Go(Page::Library(LibTab::History))),
+        Some(2) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
         _ => {}
     }
     let nudge = r as i32 - l as i32;
@@ -6966,7 +6983,7 @@ mod eq_preset_tests {
 
 #[cfg(test)]
 mod speed_dial_tests {
-    use super::{CARD, CARD_WIDE, Card, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
+    use super::{CARD, CARD_WIDE, Card, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_songs, speed_dial_two_rows, speed_dial_wide};
 
     fn item(video: bool) -> Card {
         Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None }
@@ -7046,6 +7063,16 @@ mod speed_dial_tests {
         assert!(speed_dial_two_rows(&widths, row, 18.0));
         assert!(!speed_dial_two_rows(&widths, shelf_width(9), 18.0));
         assert!(!speed_dial_two_rows(&[CARD_WIDE], shelf_width(6), 18.0));
+    }
+
+    /// Shuffle plays the shelf's songs, not its artists, albums and playlists.
+    #[test]
+    fn shuffle_takes_only_the_songs() {
+        let song = |id: &str| Card { target: Target::Song(Track { id: id.into(), ..Default::default() }), ..item(false) };
+        let (a, artist, b) = (song("a"), Card { target: Target::Artist("UC1".into()), ..item(false) }, song("b"));
+        let ids: Vec<String> = speed_dial_songs(&[&a, &artist, &b]).into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(speed_dial_songs(&[&artist]).is_empty());
     }
 }
 

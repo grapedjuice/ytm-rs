@@ -22,6 +22,15 @@ dialog-theme-link-install = 테마 설치
 dialog-theme-switch-title = 테마를 바꿀까요?
 dialog-theme-switch-body = 기본 제공 테마 { $name }(으)로 바꿀까요?
 dialog-theme-switch = 바꾸기
+dialog-theme-update-title = { $name }을(를) 업데이트할까요?
+dialog-theme-update-body = 이 테마의 새 버전이 나왔습니다. 기존 설정은 그대로 유지됩니다.
+dialog-theme-update-changelog = 새로운 내용: { $text }
+dialog-theme-updates-title = 테마 업데이트
+dialog-theme-update = 업데이트
+dialog-theme-update-all = 모두 업데이트
+dialog-theme-updates-later = 나중에
+dialog-theme-updating = 업데이트 중…
+dialog-theme-updated = 업데이트됨
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name }({ $host })에는 재생하는 곡과 다음에 재생할 곡의 제목과 아티스트가 전달되며, 출처에서 다운로드를 켜면 다운로드하는 곡의 정보도 전달됩니다. 또한 IP 주소, 프록시를 쓰면 프록시의 IP 주소를 볼 수 있습니다. Aeri는 출처를 제공하거나 검사하지 않습니다. 신뢰하고 사용할 권리가 있는 출처만 추가하세요.
 dialog-name = 이름

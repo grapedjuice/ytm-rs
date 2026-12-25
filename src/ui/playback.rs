@@ -22,6 +22,8 @@ enum Start {
     Usual,
     Swap,
     Kept,
+    /// The song the hook preview plays goes on as the player's, from about here.
+    Carry(Duration),
 }
 
 /// Whether a play shows video: the Song/Video switch's choice for it, or the "Show music
@@ -409,8 +411,17 @@ impl App {
         self.play_list_filling(tracks, start, None);
     }
 
+    /// `tracks`, whose first song the hook preview is playing, at `at`: it goes on without a break.
+    pub(super) fn play_list_carrying(&mut self, tracks: Vec<Track>, at: Duration) {
+        self.play_list_as(tracks, 0, None, Start::Carry(at));
+    }
+
     /// `fill`: the queue is a playlist still coming in, and its other songs follow.
     pub(super) fn play_list_filling(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>) {
+        self.play_list_as(tracks, start, fill, Start::Usual);
+    }
+
+    fn play_list_as(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>, how: Start) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
@@ -431,7 +442,7 @@ impl App {
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
-        self.start_queue(played, Start::Usual);
+        self.start_queue(played, how);
         if played {
             self.smart_mix();
         }
@@ -536,7 +547,20 @@ impl App {
         // Its first song starts from the setting, not the switch's choice of before.
         self.video_choice = None;
         self.video_pref = None;
-        self.start_current(Duration::ZERO, true, start);
+        let at = match start {
+            Start::Carry(at) => {
+                // What the queue before played as another version of itself doesn't matter now.
+                self.playing_as = None;
+                at
+            }
+            _ => Duration::ZERO,
+        };
+        self.start_current(at, true, start);
+    }
+
+    /// Something the listener asked for is still being looked up, and plays once it's found.
+    pub(super) fn play_on_its_way(&self) -> bool {
+        self.play_pending.is_some() || self.offline_play_pending.is_some() || self.link_pending.as_ref().is_some_and(plays)
     }
 
     /// Whatever was about to play doesn't: something else does.
@@ -979,7 +1003,14 @@ impl App {
         // song where the host is in it, a little past its start, and a song's music video
         // starts where the song does in it.
         let handoff = self.handoff && (from_start || self.jam.guest());
-        self.audio.send(if handoff { AudioCmd::Handoff } else { AudioCmd::Stop });
+        // `Stop` would end the preview, which is to play on till its song has loaded.
+        let carry = matches!(start, Start::Carry(_));
+        let carried_before = self.audio.status.carry_gen.swap(if carry { self.generation } else { 0 }, Ordering::AcqRel) != 0;
+        if carried_before && !carry {
+            // Skipped before it took over: nothing else would end the preview if this one fails.
+            self.audio.send(AudioCmd::EndPreview);
+        }
+        self.audio.send(if handoff || carry { AudioCmd::Handoff } else { AudioCmd::Stop });
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
@@ -1181,8 +1212,8 @@ impl App {
     }
 
     /// Every frame: a jam starting or ending changes it too. Normal in a jam, where
-    /// everyone hears the same song at the same moment (and no reverb, which is only
-    /// for here: downloads don't get it either). What's shown is what's heard, so a
+    /// everyone hears the same song at the same moment (and no reverb or bass, which are only
+    /// for here: downloads don't get them either). What's shown is what's heard, so a
     /// transpose that can't go as low is held where it can (`Tempo::heard`).
     pub(super) fn sync_tempo(&mut self) {
         // Sing stays on in a jam: it's only what this computer hears.
@@ -1191,6 +1222,10 @@ impl App {
         let tempo = self.sound().tempo.heard(in_use);
         if in_use {
             self.transpose = tempo.transpose;
+        }
+        // With all of it back to normal by hand, "Keep the pitch" holds again.
+        if !self.tempo_changed() {
+            self.pitch_follows = false;
         }
         tempo.put_in(&self.audio.status.speed_arc());
         if self.sound_waits() {
@@ -1204,12 +1239,13 @@ impl App {
         if std::mem::take(&mut self.song_sound.eq_due) || anew {
             self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, over);
         }
+        self.audio.set_bass(tempo.bass, over, anew);
         self.audio.set_reverb(tempo.reverb, tempo.room, over, anew);
     }
 
-    /// Speed, transpose or reverb moved off normal.
+    /// Speed, transpose, reverb or bass moved off normal.
     pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
+        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0 || self.bass > 0
     }
 
     pub(crate) fn set_crossfade(&mut self) {
@@ -1257,7 +1293,7 @@ impl App {
         // The song playing may have changed since the last frame.
         self.sync_song_sound();
         let speed = Arc::<crate::audio::tempo::Speed>::default();
-        self.staged_tempo(&track.id, video.as_ref().map(|v| v.id.as_str())).put_in(&speed);
+        self.staged_tempo(&track, video.as_ref()).put_in(&speed);
         let song_of = self.song_of(&track);
         let generation = self.alloc_generation();
         let plays = video.as_ref().unwrap_or(&track).clone();
@@ -1290,7 +1326,7 @@ impl App {
             && staged.repeat_one == repeat_one
             && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song && self.video_ahead(t).is_some() == staged.want_video);
         if matches {
-            self.staged_tempo(&staged.track.id, staged.song.as_ref().map(|s| s.id.as_str())).put_in(&staged.speed);
+            self.staged_tempo(&staged.track, staged.song.as_ref()).put_in(&staged.speed);
         } else {
             self.clear_staged();
         }
@@ -1426,7 +1462,10 @@ impl App {
             self.listening.retag(song);
         }
         match note {
-            Some(crate::history::Note::Cleared) => self.toast(crate::tr!("settings-history-cleared")),
+            Some(crate::history::Note::Cleared) => {
+                self.recap.forget();
+                self.toast(crate::tr!("settings-history-cleared"));
+            }
             Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}

@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] Retiré de la playlist
        *[other] Retiré de { $count } playlists
     }
+status-saved-to = Enregistré dans { $playlist }
 status-playlist-updated = Playlist mise à jour
 status-playlists-updated = Playlists mises à jour
 status-picture-unreadable = Impossible de lire cette image. Essayez un JPEG, PNG ou WebP.
@@ -30,6 +31,7 @@ status-library-saved = Enregistré dans la bibliothèque
 status-library-removed = Retiré de la bibliothèque
 status-speed-dial-pinned = Épinglé dans Réécouter
 status-speed-dial-unpinned = Désépinglé de Réécouter
+status-artist-hidden = { $name } est masqué. Réaffichez-le dans Paramètres › Contenu & classifications.
 status-hidden-from-sidebar = Masqué de la barre latérale. Réaffichez-le depuis son menu dans Bibliothèque › Playlists.
 status-unsubscribed = Abonnement annulé
 status-subscribe-failed = Impossible de s’abonner

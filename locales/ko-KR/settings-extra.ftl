@@ -25,6 +25,7 @@ extra-shortcuts-focused = 이 창이 앞에 있을 때만
 extra-shortcuts-focused-desc = 다른 앱이 앞에 있으면 그 앱이 이 키를 받습니다. 창 표시/숨기기는 그대로 동작합니다.
 themes-installed = 설치됨
 themes-remove = 제거
+themes-update-available = 업데이트 가능
 themes-import = 테마 파일 가져오기
 themes-top = 커뮤니티 인기 테마
 themes-browse = 모든 테마 둘러보기
@@ -37,6 +38,18 @@ themes-by-and-downloads = { $name } 제작 · { $downloads }
 themes-link-install = 이 테마 설치
 themes-applied = 테마 { $name }을(를) 적용했습니다
 themes-installed-toast = { $name }을(를) 설치했습니다
+themes-updated = { $name }이(가) 최신 상태입니다
+themes-updated-several =
+    { $count ->
+        [one] 테마 { $count }개가 최신 상태입니다
+       *[other] 테마 { $count }개가 최신 상태입니다
+    }
+themes-update-failed = { $name }을(를) 업데이트하지 못했습니다. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] 테마 { $count }개를 업데이트하지 못했습니다. { $reason }
+       *[other] 테마 { $count }개를 업데이트하지 못했습니다. { $reason }
+    }
 themes-removed = { $name }을(를) 제거했습니다
 themes-remove-failed = { $name }을(를) 제거하지 못했습니다
 themes-already-included = { $name }은(는) 이미 포함되어 있습니다

@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Potrivește la ecran
 player-fill-video = Umple ecranul
 player-comments = Comentarii
+player-likes = Aprecieri · { $shown }
 player-most-replayed = Cel mai redat fragment
 player-most-replayed-at = Cel mai redat fragment · { $time }
 player-related = Similare
@@ -62,6 +63,8 @@ player-pitch-semitones = { RO_PLURAL($count) ->
    *[other] { $pitch } de semitonuri
 }
 player-reverb-amount = Reverberație { $percent }%
+player-sound-saved = Salvat pentru această piesă
+player-remember-song = Memorează pentru această piesă
 player-playing-playlist = Se redă din playlist
 player-playing-album = Se redă de pe album
 player-playing-artist = Se redă de la artist

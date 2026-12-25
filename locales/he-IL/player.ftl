@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = התאמה למסך
 player-fill-video = מילוי המסך
 player-comments = תגובות
+player-likes = לייקים · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = הכי הרבה חזרות
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -65,6 +66,8 @@ player-pitch-semitones =
        *[other] { $pitch } חצאי טון
     }
 player-reverb-amount = הדהוד { $percent }%
+player-sound-saved = נשמר לשיר הזה
+player-remember-song = זכור לשיר הזה
 player-playing-playlist = מתנגן מפלייליסט
 player-playing-album = מתנגן מאלבום
 player-playing-artist = מתנגן מאומן

@@ -25,6 +25,7 @@ extra-shortcuts-focused = Chỉ khi cửa sổ này ở phía trước
 extra-shortcuts-focused-desc = Khi ứng dụng khác ở phía trước, ứng dụng đó nhận các phím này. Hiện hoặc ẩn cửa sổ vẫn hoạt động.
 themes-installed = Đã cài
 themes-remove = Gỡ
+themes-update-available = Có bản cập nhật
 themes-import = Nhập tệp chủ đề
 themes-top = Chủ đề hàng đầu từ cộng đồng
 themes-browse = Duyệt tất cả chủ đề
@@ -36,6 +37,16 @@ themes-by-and-downloads = bởi { $name } · { $downloads }
 themes-link-install = Cài chủ đề này
 themes-applied = Đã áp dụng chủ đề { $name }
 themes-installed-toast = Đã cài { $name }
+themes-updated = { $name } đã là bản mới nhất
+themes-updated-several =
+    { $count ->
+       *[other] { $count } giao diện đã là bản mới nhất
+    }
+themes-update-failed = Không thể cập nhật { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+       *[other] Không thể cập nhật { $count } giao diện. { $reason }
+    }
 themes-removed = Đã gỡ { $name }
 themes-remove-failed = Không gỡ được { $name }
 themes-already-included = { $name } đã có sẵn

@@ -33,6 +33,11 @@ status-export-repeated-page = YouTube Music hat dieselbe Seite dieser Playlist z
 status-deleted = „{ $title }“ gelöscht
 status-playlist-loading = Diese Playlist wird noch geladen. Versuche es gleich erneut.
 status-playlist-reload = YouTube Music hat die Position der Titel nicht geliefert. Lade die Playlist neu und versuche es erneut.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Eigenen Klang dieses Titels vergessen
+       *[other] Eigenen Klang von { $count } Titeln vergessen
+    }
 status-queue-changed = Die Warteschlange hat sich geändert. Rückgängig machen ist nicht möglich.
 status-video-unavailable = Dieses Video kann nicht angezeigt werden
 status-upload-deleted = Aus Uploads gelöscht

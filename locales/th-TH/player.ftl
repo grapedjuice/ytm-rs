@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = พอดีกับหน้าจอ
 player-fill-video = เติมเต็มหน้าจอ
 player-comments = ความคิดเห็น
+player-likes = ถูกใจ · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = เล่นซ้ำมากที่สุด
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,6 +61,8 @@ player-volume-level = ปริมาณ { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } ครึ่งเสียง
 player-reverb-amount = รีเวิร์บ { $percent }%
+player-sound-saved = บันทึกไว้สำหรับเพลงนี้แล้ว
+player-remember-song = จดจำสำหรับเพลงนี้
 player-playing-playlist = กำลังเล่นจากเพลย์ลิสต์
 player-playing-album = กำลังเล่นจากอัลบั้ม
 player-playing-artist = การเล่นจากศิลปิน

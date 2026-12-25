@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::audio::eq::{Gains, MAX_DB};
 use crate::audio::reverb::RoomSize;
 use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED, Speed, lowest_semitones};
+use crate::model::Track;
 
 use super::App;
 use super::undo::Undo;
@@ -33,11 +34,17 @@ pub struct Tempo {
     pub reverb: u8,
     #[serde(with = "room")]
     pub room: RoomSize,
+    #[serde(default)]
+    pub bass: u8,
+    /// The pitch goes with the speed whatever `keep_pitch` says, which is the listener's
+    /// setting: put in by a `Vibe` that needs it to sound right.
+    #[serde(default)]
+    pub pitch_follows: bool,
 }
 
 impl Default for Tempo {
     fn default() -> Self {
-        Self { speed: 1.0, keep_pitch: true, transpose: 0, reverb: 0, room: RoomSize::default() }
+        Self { speed: 1.0, keep_pitch: true, transpose: 0, reverb: 0, room: RoomSize::default(), bass: 0, pitch_follows: false }
     }
 }
 
@@ -47,17 +54,59 @@ impl Tempo {
     /// can only go so low.
     pub fn heard(self, in_use: bool) -> Self {
         if in_use {
-            Self { transpose: self.transpose.max(lowest_semitones(self.speed, self.keep_pitch)), ..self }
+            Self { transpose: self.transpose.max(lowest_semitones(self.speed, self.keeps_pitch())), ..self }
         } else {
-            Self { speed: 1.0, transpose: 0, reverb: 0, ..self }
+            self.normal()
         }
+    }
+
+    /// With nothing changed. The room and "Keep the pitch" are tastes, and stay.
+    pub fn normal(self) -> Self {
+        Self { speed: 1.0, transpose: 0, reverb: 0, bass: 0, pitch_follows: false, ..self }
+    }
+
+    pub fn keeps_pitch(&self) -> bool {
+        self.keep_pitch && !self.pitch_follows
     }
 
     /// Puts its speed and pitch in for the song that plays at `speed`.
     pub fn put_in(&self, speed: &Speed) {
         speed.set(self.speed);
-        speed.set_keep_pitch(self.keep_pitch);
+        speed.set_keep_pitch(self.keeps_pitch());
         speed.set_pitch(self.transpose);
+    }
+}
+
+/// A ready-made sound, picked in the speed button's card.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Vibe {
+    Slowed,
+    Daycore,
+    Nightcore,
+    SpedUp,
+}
+
+impl Vibe {
+    pub const ALL: [Self; 4] = [Self::Slowed, Self::Daycore, Self::Nightcore, Self::SpedUp];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Slowed => crate::tr!("player-vibe-slowed"),
+            Self::Daycore => crate::tr!("player-vibe-daycore"),
+            Self::Nightcore => crate::tr!("player-vibe-nightcore"),
+            Self::SpedUp => crate::tr!("player-vibe-sped-up"),
+        }
+    }
+
+    /// `now` with this put in.
+    pub fn tempo(self, now: Tempo) -> Tempo {
+        let now = now.normal();
+        match self {
+            Self::Slowed => Tempo { speed: 0.85, pitch_follows: true, reverb: 55, room: RoomSize::Hall, bass: 30, ..now },
+            Self::Daycore => Tempo { speed: 0.75, pitch_follows: true, reverb: 65, room: RoomSize::BigHall, bass: 20, ..now },
+            Self::Nightcore => Tempo { speed: 1.25, pitch_follows: true, bass: 10, ..now },
+            Self::SpedUp => Tempo { speed: 1.15, reverb: 10, room: RoomSize::Room, bass: 15, ..now },
+        }
     }
 }
 
@@ -103,6 +152,7 @@ impl Saved {
             t.speed = within(t.speed, MIN_SPEED, MAX_SPEED, 1.0);
             t.transpose = t.transpose.clamp(-MAX_SEMITONES, MAX_SEMITONES);
             t.reverb = t.reverb.min(100);
+            t.bass = t.bass.min(100);
         }
         self
     }
@@ -218,7 +268,6 @@ impl Store {
 }
 
 /// The remembered songs, and which one's sound is in now.
-#[derive(Default)]
 pub struct SongSound {
     store: Store,
     /// The song playing, as listed.
@@ -234,11 +283,24 @@ pub struct SongSound {
     pub(super) starting: bool,
     /// The equalizer was swapped, and the engine hasn't been told yet.
     pub(super) eq_due: bool,
+    /// The usual sound, in or waiting aside, is podcast episodes' (#1143): they have a usual
+    /// speed of their own.
+    episodes: bool,
+    /// The usual speed of the other kind: songs' while it's episodes', episodes' otherwise.
+    away_speed: f32,
+    /// `Tempo::pitch_follows` of that speed: a song's `Vibe` leaves an episode's voices alone.
+    away_follows: bool,
+}
+
+impl Default for SongSound {
+    fn default() -> Self {
+        Self { store: Store::default(), song: None, came_in: Sound::default(), own: None, crossfading_into: None, starting: false, eq_due: false, episodes: false, away_speed: 1.0, away_follows: false }
+    }
 }
 
 impl SongSound {
-    pub fn load(data_dir: &Path) -> Self {
-        Self { store: Store::load(data_dir), ..Self::default() }
+    pub fn load(data_dir: &Path, podcast_speed: f32) -> Self {
+        Self { store: Store::load(data_dir), away_speed: podcast_speed, ..Self::default() }
     }
 
     /// The song playing has a sound of its own.
@@ -261,17 +323,27 @@ impl SongSound {
     }
 
     /// Every frame: `live` is the sound in now, `ids` the song playing, as listed and as the
-    /// version standing in for it. Notes a change to a remembered song's sound, and swaps
-    /// sounds when the song changed (or was remembered or forgotten): the one to put in, if any.
-    fn sync(&mut self, ids: &[&str], live: Sound) -> Option<Sound> {
+    /// version standing in for it, and `episode` whether it's a podcast episode. Notes a change
+    /// to a remembered song's sound, and swaps sounds when the song changed (or was remembered
+    /// or forgotten), or from a song to an episode or back: the one to put in, if any.
+    fn sync(&mut self, ids: &[&str], episode: bool, live: Sound) -> Option<Sound> {
         // First, as the last change may have come just before the song did.
         self.note(live);
         let mut now = live;
         let next = self.store.find(ids);
-        if self.own.as_ref().map(|(id, _)| id) != next.map(|s| &s.id) {
+        if self.own.as_ref().map(|(id, _)| id) != next.map(|s| &s.id) || episode != self.episodes {
             let next = next.cloned();
             if let Some((_, usual)) = self.own.take() {
                 now = usual;
+            }
+            if episode != self.episodes {
+                std::mem::swap(&mut now.tempo.speed, &mut self.away_speed);
+                std::mem::swap(&mut now.tempo.pitch_follows, &mut self.away_follows);
+                self.episodes = episode;
+                // The same id can change kind (listed without its show, then with it), which
+                // `come_in` doesn't see: `remember` would bring back the other kind's speed.
+                self.came_in.tempo.speed = now.tempo.speed;
+                self.came_in.tempo.pitch_follows = now.tempo.pitch_follows;
             }
             // The song's usual sound, not the one put in for it.
             self.come_in(ids, now);
@@ -315,10 +387,38 @@ impl SongSound {
         self.store.add(song);
     }
 
-    /// The sound another song (its `ids`, as for `sync`) will play with.
-    fn sound_for(&self, ids: &[&str], live: Sound) -> Sound {
-        let usual = self.usual(live);
+    /// The sound another song (its `ids` and kind, as for `sync`) will play with.
+    fn sound_for(&self, ids: &[&str], episode: bool, live: Sound) -> Sound {
+        let mut usual = self.usual(live);
+        if episode != self.episodes {
+            usual.tempo.speed = self.away_speed;
+            usual.tempo.pitch_follows = self.away_follows;
+        }
         self.store.find(ids).map_or(usual, |s| s.sound(usual))
+    }
+
+    /// Settings › Podcast speed.
+    fn podcast_speed(&self, live: Sound) -> f32 {
+        if self.episodes { self.usual(live).tempo.speed } else { self.away_speed }
+    }
+
+    /// Sets it where it's kept: true when it's the speed heard now too, for the caller to set.
+    fn set_podcast_speed(&mut self, speed: f32) -> bool {
+        if !self.episodes {
+            self.away_speed = speed;
+            return false;
+        }
+        // For every episode, not just this one: remembering this one brings the usual back.
+        self.came_in.tempo.speed = speed;
+        let Some((id, usual)) = &mut self.own else { return true };
+        usual.tempo.speed = speed;
+        // Remembered without a speed of its own, it plays at this one.
+        self.store.find(&[id.as_str()]).is_some_and(|s| s.tempo.is_none())
+    }
+
+    /// The songs' usual speed, while it waits aside for an episode at the podcast speed.
+    pub(super) fn songs_speed_aside(&mut self) -> Option<&mut f32> {
+        (self.episodes && self.own.is_none()).then_some(&mut self.away_speed)
     }
 }
 
@@ -327,8 +427,22 @@ impl App {
     pub(super) fn sound(&self) -> Sound {
         Sound {
             eq: Eq { on: self.eq_on, gains: self.eq_gains },
-            tempo: Tempo { speed: self.speed, keep_pitch: self.keep_pitch, transpose: self.transpose, reverb: self.reverb, room: self.reverb_room },
+            tempo: Tempo {
+                speed: self.speed,
+                keep_pitch: self.keep_pitch,
+                transpose: self.transpose,
+                reverb: self.reverb,
+                room: self.reverb_room,
+                bass: self.bass,
+                pitch_follows: self.pitch_follows,
+            },
         }
+    }
+
+    pub(super) fn set_tempo(&mut self, tempo: Tempo) {
+        (self.speed, self.keep_pitch, self.transpose) = (tempo.speed, tempo.keep_pitch, tempo.transpose);
+        (self.reverb, self.reverb_room) = (tempo.reverb, tempo.room);
+        (self.bass, self.pitch_follows) = (tempo.bass, tempo.pitch_follows);
     }
 
     /// The sound of songs without one of their own.
@@ -342,15 +456,15 @@ impl App {
         let live = self.sound();
         // Out of the way of the ids, which borrow from the rest.
         let mut songs = std::mem::take(&mut self.song_sound);
+        let episode = self.heard_song().is_some_and(crate::ytm::is_episode);
         let sound = match (self.current_id(), self.playing_as()) {
-            (Some(id), Some(stand_in)) => songs.sync(&[id, &stand_in.id], live),
-            (Some(id), None) => songs.sync(&[id], live),
-            (None, _) => songs.sync(&[], live),
+            (Some(id), Some(stand_in)) => songs.sync(&[id, &stand_in.id], episode, live),
+            (Some(id), None) => songs.sync(&[id], episode, live),
+            (None, _) => songs.sync(&[], episode, live),
         };
         self.song_sound = songs;
         let Some(Sound { eq, tempo }) = sound else { return };
-        (self.speed, self.keep_pitch, self.transpose) = (tempo.speed, tempo.keep_pitch, tempo.transpose);
-        (self.reverb, self.reverb_room) = (tempo.reverb, tempo.room);
+        self.set_tempo(tempo);
         if eq != live.eq {
             (self.eq_on, self.eq_gains) = (eq.on, eq.gains);
             self.song_sound.eq_due = true;
@@ -371,8 +485,21 @@ impl App {
     }
 
     /// What the staged `song` will be heard at.
-    pub(super) fn staged_tempo(&self, song: &str, stand_in: Option<&str>) -> Tempo {
-        self.song_sound.sound_for(&[song, stand_in.unwrap_or(song)], self.sound()).tempo.heard(self.tempo_in_use())
+    pub(super) fn staged_tempo(&self, song: &Track, stand_in: Option<&Track>) -> Tempo {
+        let episode = crate::ytm::is_episode(stand_in.filter(|t| !t.has_video()).unwrap_or(song));
+        let ids = [song.id.as_str(), stand_in.map_or(song.id.as_str(), |t| t.id.as_str())];
+        self.song_sound.sound_for(&ids, episode, self.sound()).tempo.heard(self.tempo_in_use())
+    }
+
+    /// The speed podcast episodes play at, unless one has its own (#1143).
+    pub(super) fn podcast_speed(&self) -> f32 {
+        self.song_sound.podcast_speed(self.sound())
+    }
+
+    pub(super) fn set_podcast_speed(&mut self, speed: f32) {
+        if self.song_sound.set_podcast_speed(speed) {
+            self.speed = speed;
+        }
     }
 
     /// "Remember for this song" switched on or off, for the song playing.
@@ -430,22 +557,54 @@ mod tests {
         Saved { id: id.to_owned(), title: format!("Song {id}"), artist: "Someone".to_owned(), eq: sound.eq, tempo: Some(sound.tempo) }
     }
 
+    /// A ready-made sound takes the pitch along without switching "Keep the pitch" off, and
+    /// going back to normal leaves that and the room as the listener has them.
+    #[test]
+    fn a_vibe_leaves_the_listeners_settings_alone() {
+        let listener = Tempo { transpose: 3, reverb: 20, room: RoomSize::BigHall, ..Tempo::default() };
+        let slowed = Vibe::Slowed.tempo(listener);
+        assert!(slowed.keep_pitch && !slowed.keeps_pitch());
+        assert_eq!((slowed.speed, slowed.transpose), (0.85, 0));
+        let nightcore = Vibe::Nightcore.tempo(listener);
+        assert_eq!((nightcore.reverb, nightcore.room), (0, RoomSize::BigHall));
+        assert_eq!(nightcore.normal(), Tempo { room: RoomSize::BigHall, ..Tempo::default() });
+        // The one picked shows as picked, and only that one.
+        for v in Vibe::ALL {
+            let now = v.tempo(listener);
+            assert!(Vibe::ALL.into_iter().all(|other| (other.tempo(now) == now) == (other == v)));
+        }
+    }
+
+    /// Songs remembered before the bass boost still read.
+    #[test]
+    fn a_song_saved_without_bass_reads() {
+        let old = r#"{"speed":1.25,"keep_pitch":false,"transpose":2,"reverb":40,"room":"hall"}"#;
+        let want = Tempo { speed: 1.25, keep_pitch: false, transpose: 2, reverb: 40, room: RoomSize::Hall, ..Tempo::default() };
+        assert_eq!(serde_json::from_str::<Tempo>(old).unwrap(), want);
+    }
+
     /// A player with songs, as `App` drives it: the sound in, and the song playing.
     #[derive(Default)]
     struct Player {
         songs: SongSound,
         live: Sound,
         playing: Vec<&'static str>,
+        episode: bool,
     }
 
     impl Player {
         fn play(&mut self, ids: &[&'static str]) {
-            self.playing = ids.to_vec();
+            (self.playing, self.episode) = (ids.to_vec(), false);
+            self.frame();
+        }
+
+        fn play_episode(&mut self, ids: &[&'static str]) {
+            (self.playing, self.episode) = (ids.to_vec(), true);
             self.frame();
         }
 
         fn frame(&mut self) {
-            if let Some(s) = self.songs.sync(&self.playing, self.live) {
+            if let Some(s) = self.songs.sync(&self.playing, self.episode, self.live) {
                 self.live = s;
             }
         }
@@ -457,6 +616,13 @@ mod tests {
 
         fn usual(&self) -> Sound {
             self.songs.usual(self.live)
+        }
+
+        /// Moved in Settings.
+        fn set_podcast_speed(&mut self, speed: f32) {
+            if self.songs.set_podcast_speed(speed) {
+                self.live.tempo.speed = speed;
+            }
         }
     }
 
@@ -599,15 +765,144 @@ mod tests {
         p.play(&["plain"]);
         p.live = at_speed(0.9);
         p.frame();
-        assert_eq!(p.songs.sound_for(&["other"], p.live), at_speed(0.9));
-        assert_eq!(p.songs.sound_for(&["reverb"], p.live), reverb);
-        assert_eq!(p.songs.sound_for(&["video", "fast"], p.live), at_speed(1.25));
+        assert_eq!(p.songs.sound_for(&["other"], false, p.live), at_speed(0.9));
+        assert_eq!(p.songs.sound_for(&["reverb"], false, p.live), reverb);
+        assert_eq!(p.songs.sound_for(&["video", "fast"], false, p.live), at_speed(1.25));
         p.play(&["fast"]);
-        assert_eq!(p.songs.sound_for(&["other"], p.live), at_speed(0.9), "back to the usual speed");
+        assert_eq!(p.songs.sound_for(&["other"], false, p.live), at_speed(0.9), "back to the usual speed");
         p.live.tempo.speed = 1.5;
         p.frame();
-        assert_eq!(p.songs.sound_for(&["fast"], p.live), at_speed(1.5), "on repeat, as it is now");
-        assert_eq!(p.songs.sound_for(&["other"], p.live), at_speed(0.9));
+        assert_eq!(p.songs.sound_for(&["fast"], false, p.live), at_speed(1.5), "on repeat, as it is now");
+        assert_eq!(p.songs.sound_for(&["other"], false, p.live), at_speed(0.9));
+    }
+
+    #[test]
+    fn episodes_play_at_the_podcast_speed_and_songs_at_the_usual_one() {
+        let mut p = Player { songs: SongSound { away_speed: 1.5, ..SongSound::default() }, ..Player::default() };
+        p.play(&["song"]);
+        assert_eq!(p.live, Sound::default());
+        assert_eq!(p.songs.sound_for(&["next"], true, p.live), at_speed(1.5), "an episode staged next");
+        p.play_episode(&["ep"]);
+        assert_eq!(p.live, at_speed(1.5));
+        assert_eq!(p.songs.sound_for(&["next"], false, p.live), Sound::default(), "a song staged next");
+        // Changed while an episode plays, it's the podcast speed.
+        p.live.tempo.speed = 1.75;
+        p.play(&["song"]);
+        assert_eq!((p.live, p.songs.podcast_speed(p.live)), (Sound::default(), 1.75));
+        // One remembered plays at its own, and the podcast speed waits aside.
+        p.songs.store.add(saved("slow", at_speed(0.8)));
+        p.play_episode(&["slow"]);
+        assert_eq!((p.live, p.songs.podcast_speed(p.live)), (at_speed(0.8), 1.75));
+        assert!(!p.songs.set_podcast_speed(2.0));
+        p.play_episode(&["ep"]);
+        assert_eq!(p.live, at_speed(2.0));
+        assert!(p.songs.set_podcast_speed(1.25), "the speed heard now, which the caller sets");
+        p.play(&["song"]);
+        assert!(!p.songs.set_podcast_speed(1.1));
+        p.play_episode(&["ep"]);
+        assert_eq!(p.live, at_speed(1.1));
+    }
+
+    /// Nightcore picked for songs, and episodes sped up with the pitch kept.
+    #[test]
+    fn a_songs_vibe_leaves_an_episodes_pitch_alone() {
+        let mut p = Player { songs: SongSound { away_speed: 1.5, ..SongSound::default() }, ..Player::default() };
+        p.play(&["song"]);
+        p.live.tempo = Vibe::Nightcore.tempo(p.live.tempo);
+        let nightcore = p.live.tempo;
+        assert!(!nightcore.keeps_pitch());
+        assert!(p.songs.sound_for(&["ep"], true, p.live).tempo.keeps_pitch(), "an episode staged next");
+        p.play_episode(&["ep"]);
+        assert!(p.live.tempo.keeps_pitch());
+        assert_eq!(p.live.tempo.speed, 1.5);
+        assert_eq!(p.songs.sound_for(&["next"], false, p.live).tempo, nightcore, "a song staged next");
+        p.play(&["next"]);
+        assert_eq!(p.live.tempo, nightcore);
+    }
+
+    #[test]
+    fn a_podcast_speed_set_in_settings_stays_when_the_episode_is_remembered() {
+        let mut p = Player::default();
+        p.play_episode(&["ep"]);
+        p.set_podcast_speed(1.5);
+        p.remember();
+        assert_eq!((p.live, p.usual()), (at_speed(1.5), at_speed(1.5)));
+        // Changed while it's remembered: it keeps its own, until it's forgotten.
+        p.set_podcast_speed(1.75);
+        p.frame();
+        assert_eq!((p.live, p.usual()), (at_speed(1.5), at_speed(1.75)));
+        p.songs.store.remove("ep");
+        p.frame();
+        assert_eq!(p.live, at_speed(1.75));
+        p.remember();
+        assert_eq!(p.usual(), at_speed(1.75));
+        p.play_episode(&["next"]);
+        assert_eq!(p.live, at_speed(1.75));
+        // From the player bar it's this episode's, as a song's is.
+        p.live = at_speed(2.0);
+        p.remember();
+        assert_eq!((p.live, p.usual()), (at_speed(2.0), at_speed(1.75)));
+        p.play(&["song"]);
+        assert_eq!(p.live, Sound::default());
+    }
+
+    /// The same id, listed without its show and then with it: a saved session's episode,
+    /// played again from its show's page.
+    #[test]
+    fn a_song_that_turns_out_an_episode_leaves_the_podcast_speed_when_remembered() {
+        let mut p = Player { songs: SongSound { away_speed: 1.5, ..SongSound::default() }, live: at_speed(1.1), ..Player::default() };
+        p.play(&["ep"]);
+        p.live.tempo.reverb = 40;
+        p.play_episode(&["ep"]);
+        assert_eq!(p.live.tempo, Tempo { reverb: 40, ..at_speed(1.5).tempo });
+        p.remember();
+        // Only the speed goes by the kind: the reverb set meanwhile was for this one.
+        assert_eq!((p.usual(), p.songs.podcast_speed(p.live)), (at_speed(1.5), 1.5));
+        p.play(&["song"]);
+        assert_eq!((p.live, p.songs.podcast_speed(p.live)), (at_speed(1.1), 1.5));
+    }
+
+    #[test]
+    fn an_episode_that_turns_out_a_song_leaves_the_songs_speed_when_remembered() {
+        let mut p = Player { songs: SongSound { away_speed: 1.5, ..SongSound::default() }, live: at_speed(1.1), ..Player::default() };
+        p.play_episode(&["a"]);
+        assert_eq!(p.live, at_speed(1.5));
+        p.play(&["a"]);
+        assert_eq!(p.live, at_speed(1.1));
+        p.remember();
+        assert_eq!((p.usual(), p.songs.podcast_speed(p.live)), (at_speed(1.1), 1.5));
+        p.play(&["song"]);
+        assert_eq!((p.live, p.songs.podcast_speed(p.live)), (at_speed(1.1), 1.5));
+    }
+
+    #[test]
+    fn an_episode_saved_without_the_speed_follows_the_podcast_speed() {
+        let mut p = Player::default();
+        p.songs.store.add(Saved { tempo: None, ..saved("ep", Sound { eq: Eq { on: true, ..Eq::default() }, ..Sound::default() }) });
+        p.play_episode(&["ep"]);
+        p.set_podcast_speed(1.5);
+        p.frame();
+        assert_eq!((p.live.tempo, p.live.eq.on), (at_speed(1.5).tempo, true));
+        assert_eq!(p.songs.store.songs[0].tempo, None, "still at the usual speed, not pinned to the old one");
+        p.play_episode(&["next"]);
+        assert_eq!(p.live, at_speed(1.5));
+    }
+
+    #[test]
+    fn the_songs_speed_can_be_set_while_an_episode_plays() {
+        let mut p = Player { live: at_speed(1.1), ..Player::default() };
+        p.play(&["song"]);
+        assert_eq!(p.songs.songs_speed_aside(), None, "it's the speed heard");
+        p.play_episode(&["ep"]);
+        let aside = p.songs.songs_speed_aside().unwrap();
+        assert_eq!(*aside, 1.1);
+        *aside = 1.2;
+        p.frame();
+        assert_eq!(p.live, Sound::default(), "the episode plays on as it was");
+        p.remember();
+        assert_eq!(p.songs.songs_speed_aside(), None, "the speed heard is this episode's own");
+        p.play(&["song"]);
+        assert_eq!(p.live, at_speed(1.2));
     }
 
     #[test]

@@ -991,7 +991,7 @@ pub struct App {
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
     smooth_scroll: bool,
-    /// Target 120 fps for playback and UI animations on high-refresh displays.
+    /// Playback and animations run at the screen's refresh rate, not 10 to 60 fps.
     high_refresh: bool,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
     rubber_band: bool,
@@ -2867,7 +2867,7 @@ impl eframe::App for App {
         // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
-        // "High refresh rate" replaces the 30 and 10 with 120.
+        // With "High refresh rate" on, whatever plays runs at the screen's rate instead.
         let playing = self.playing();
         let np_progress = theme::anim_bool_timed(
             ctx,
@@ -3680,9 +3680,9 @@ const SESSION_KEY: &str = "session";
 const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
-/// asks for more: frames wait for 60 or 120 fps unless the listener is doing something that wants
+/// asks for more: frames wait for 60 fps unless the listener is doing something that wants
 /// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
-/// run at the screen's rate.
+/// run at the screen's rate, or "High refresh rate" is on.
 fn frame_pace(raw: &egui::RawInput, full_rate: bool, high_refresh: bool) {
     use egui::Event as E;
     struct State {
@@ -3697,8 +3697,7 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool, high_refresh: bool) {
         || geometry_changed
         || mini::moving()
         || raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
-    let gap = pace::animation_gap(high_refresh);
-    if !acting && let Some(wait) = state.last.and_then(|l| gap.checked_sub(l.elapsed())) {
+    if let Some(wait) = state.last.and_then(|l| pace::hold(high_refresh, acting, l.elapsed())) {
         std::thread::sleep(wait);
     }
     state.last = Some(std::time::Instant::now());

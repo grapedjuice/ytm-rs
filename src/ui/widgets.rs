@@ -784,6 +784,12 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let (on_fill, on_fg) = match style {
         ChipStyle::Accent => (accent, theme::on_fill(accent)),
+        // On a light page the fill is darker than the page the accent was made to read on, and
+        // the cover's tint darkens it further: 7 leaves about 5 there.
+        ChipStyle::Tonal if theme::light() => {
+            let fill = theme::glass(0.2);
+            (fill, theme::deepen(accent, theme::over(fill, theme::bg()), 7.0))
+        }
         ChipStyle::Tonal => (theme::glass(0.2), accent),
         ChipStyle::Ghost => (theme::glass(0.2), theme::text()),
         _ => (theme::text(), theme::on_text()),

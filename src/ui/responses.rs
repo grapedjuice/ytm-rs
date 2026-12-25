@@ -1071,7 +1071,8 @@ impl App {
     fn on_offline(&mut self, load: Option<u64>, browsing: bool) {
         let on_downloads = self.page == Page::Library(LibTab::Downloads);
         self.end_waits(load, true);
-        if let Some(msg) = super::offline_toast(on_downloads, browsing) {
+        let played = std::mem::take(&mut self.play_failed);
+        if let Some(msg) = super::offline_toast(on_downloads, browsing && !played) {
             self.toast(msg);
         }
     }
@@ -1443,6 +1444,7 @@ impl App {
     /// A request failed: what waited for it stops waiting, and the error shows.
     fn on_error(&mut self, e: String, load: Option<u64>) {
         self.end_waits(load, false);
+        self.play_failed = false;
         self.toast(e);
     }
 

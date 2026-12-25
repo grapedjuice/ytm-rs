@@ -623,6 +623,9 @@ pub struct App {
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
     play_pending: Option<(Target, bool)>,
+    /// The playlist asked to play didn't load. The error that follows shows, though a
+    /// playlist's load is otherwise only something to show (`Req::browses`).
+    play_failed: bool,
     /// Albums and playlists asked to go next (`true`) or into the queue before their songs
     /// are here (`Req::PlayCollection`), in the order asked.
     queue_pending: Vec<(Target, bool)>,
@@ -1493,6 +1496,7 @@ impl App {
             queue_list: None,
             played_title: None,
             play_pending: None,
+            play_failed: false,
             queue_pending: Vec::new(),
             link_pending: None,
             link_asks: 0,

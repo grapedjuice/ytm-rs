@@ -44,7 +44,7 @@ pub(super) fn row(ui: &egui::Ui, t: &Track, pointed: bool) -> bool {
 /// Once a frame, before the rows are drawn: starts or stops the preview for the row the
 /// last frame had Alt over. Not in a jam, where pausing would pause everyone.
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
-    let row = ctx.data_mut(|d| d.remove_temp::<Track>(row_id())).filter(|_| !app.jam.active());
+    let row = ctx.data_mut(|d| d.remove_temp::<Track>(row_id())).filter(|_| !app.jam.active() && !app.phone_plays());
     let now = ctx.input(|i| i.time);
     let alt = super::shell::alt_alone(ctx);
     let st = &mut app.hook_preview;

@@ -499,8 +499,18 @@ settings-link-not-forgotten = Couldn't forget { $name } for good, so it will be 
 settings-link-your-phone = Your phone
 # There, under the name of a phone that isn't connected. "It" is the phone.
 settings-link-open-there = Open Aeri on it to connect
+# There, under the name of the phone that plays, while the connection to it is lost.
+settings-link-reconnecting = Reconnecting…
+# The player bar's "Play on" button then. { $name } is the phone's name.
+settings-link-reconnecting-to = Reconnecting to { $name }…
 # A notice when the phone { $name } didn't take over the music: it plays on here.
 settings-link-not-moved = Couldn't move the music to { $name }
+# A notice when the music, which plays on the phone { $name }, didn't come back to this computer.
+settings-link-not-back = Couldn't bring the music back from { $name }
+# A notice when a song that's a file on this computer was to play on the phone { $name }.
+settings-link-cant-play = { $name } can't play files from this computer
+# In place of its title, a song that only exists on the phone { $name }, which plays it.
+settings-link-their-song = A song on { $name }
 # The sources are the ones added under Playback › Sources. { $name } is the phone's name.
 settings-link-share-sources = Share my sources with { $name }
 settings-link-share-sources-desc = Sends your sources' addresses, with any key in them, to { $name } over the encrypted connection.

@@ -639,6 +639,8 @@ impl App {
         let Some(undo) = self.undo.take() else { return };
         match undo {
             Undo::Queue(_) if self.jam.guest() => self.toast(crate::tr!("jam-host-only-queue")),
+            // It was the queue here, not the phone's.
+            Undo::Queue(_) if self.queue_is_phones() => self.toast(crate::tr!("status-queue-changed")),
             Undo::Queue(saved) => {
                 let source = &self.queue_source;
                 let Some(go_on) = self.queue.restore(saved, |id| matches!(source, Some(Target::Playlist(p)) if p == id)) else {

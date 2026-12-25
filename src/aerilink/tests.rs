@@ -373,7 +373,7 @@ impl Fake {
     }
 }
 
-const ALL: [&str; 8] = ["remote", "play", "speed", "come", "themes", "sound", "hidden", "sources"];
+const ALL: [&str; 9] = ["remote", "play", "speed", "come", "control", "themes", "sound", "hidden", "sources"];
 
 #[tokio::test]
 async fn a_phone_pairs_and_connects() {
@@ -390,7 +390,7 @@ async fn a_phone_pairs_and_connects() {
     // Sources aren't switched on for it here.
     assert_eq!(kinds, [Kind::Themes, Kind::Sound, Kind::Hidden]);
     phone.say(json!({ "t": "cmd", "n": 1, "k": "pause" })).await;
-    assert_eq!(desk.asked().await, Ask::Cmd { n: 1, cmd: Cmd::Pause });
+    assert_eq!(desk.asked().await, Ask::Cmd { n: 1, cmd: Cmd::Pause { moved: false } });
     {
         let sessions = lock(&desk.shared.sessions);
         assert_eq!((sessions.len(), sessions[0].serial), (1, serial));
@@ -645,7 +645,7 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     assert_eq!(caps, json!(ALL));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
-    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..8]).await;
     let (mut kinds, mut closed) = (None, false);
     while kinds.is_none() || !closed {
         match desk.event().await {
@@ -713,7 +713,7 @@ async fn sources_are_kept_the_same_since_both_share_them() {
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.since().await, first);
     // Until one of them doesn't: then it starts anew.
-    let _phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
+    let _phone = desk.session(PHONE, &[1; 32], &ALL[..8]).await;
     assert_eq!(desk.since().await.sources, 0);
     std::thread::sleep(Duration::from_millis(20));
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
@@ -830,15 +830,24 @@ async fn it_tells_whats_playing_as_it_changes_and_where_it_is() {
 }
 
 #[tokio::test]
-async fn a_phone_says_whether_it_counts_by_the_speed_and_comes() {
+async fn a_phone_says_whether_it_counts_by_the_speed_comes_and_is_controlled() {
     let desk = desk().await;
     desk.knows(PHONE, [1; 32], false);
-    // One that can't take over what plays can't come for it either.
-    for (caps, does) in [(&["remote", "play"][..], (false, false)), (&["come"], (false, false)), (&ALL[..], (true, true))] {
+    // One that can't take over what plays can't come for it either, and one that's controlled
+    // does all that it asks for.
+    for (caps, does) in [
+        (&["remote", "play"][..], (false, false, false)),
+        (&["come"], (false, false, false)),
+        (&["remote", "control"], (false, false, false)),
+        (&["play", "control"], (false, false, false)),
+        (&["remote", "play", "control"], (false, false, true)),
+        (&ALL[..], (true, true, true)),
+    ] {
         let _phone = desk.session(PHONE, &[1; 32], caps).await;
         let said = loop {
-            if let Event::Open { speed, comes, .. } = desk.event().await {
-                break (speed, comes);
+            if let Event::Open { id, speed, comes, control, .. } = desk.event().await {
+                assert_eq!(id, PHONE);
+                break (speed, comes, control);
             }
         };
         assert_eq!(said, does);
@@ -907,6 +916,34 @@ async fn one_that_asks_faster_than_its_done_waits() {
     assert_eq!(desk.asked().await, Ask::Cmd { n: WAITING as u64 + 1, cmd: Cmd::Next });
 }
 
+#[tokio::test]
+async fn what_a_phone_plays_waits_like_the_rest() {
+    let desk = desk().await;
+    desk.knows(PHONE, [1; 32], false);
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    desk.opened().await;
+    for n in 0..WAITING as u64 + 10 {
+        phone.say(json!({ "t": "state", "playing": true, "pos": n })).await;
+        // Something wrong in one is no reason to hang up, and it takes no room.
+        phone.say(json!({ "t": "state", "playing": true, "pos": "far" })).await;
+    }
+    phone.say(json!({ "t": "cmd", "n": 1, "k": "next" })).await;
+    let mut held = Vec::new();
+    while held.len() < WAITING {
+        let Event::Asked { ask: Ask::There(there), room, .. } = desk.event().await else { panic!("something else happened") };
+        assert_eq!(there.pos, Duration::from_millis(held.len() as u64));
+        held.push(room);
+    }
+    sleep(Duration::from_millis(100)).await;
+    assert!(desk.events.is_empty());
+    // The rest is there once there's room, in the order it was said.
+    drop(held);
+    for n in WAITING as u64..WAITING as u64 + 10 {
+        assert!(matches!(desk.asked().await, Ask::There(there) if there.pos == Duration::from_millis(n)));
+    }
+    assert_eq!(desk.asked().await, Ask::Cmd { n: 1, cmd: Cmd::Next });
+}
+
 // ---- where it's found ----
 
 #[test]
@@ -959,7 +996,7 @@ fn the_log_has_a_few_lines_a_minute_about_those_turned_away() {
 // ---- what's asked ----
 
 fn all() -> Caps {
-    Caps { remote: true, play: true, speed: true, come: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
+    Caps { remote: true, play: true, speed: true, come: true, control: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
 }
 
 fn read(v: Value) -> Option<Ask> {
@@ -997,7 +1034,8 @@ fn what_the_phone_writes_is_what_is_read() {
     let id = "dQw4w9WgXcQ".to_owned();
     let rick = track(serde_json::from_str(RICK).unwrap()).unwrap();
     for (text, cmd) in [
-        (r#"{"t":"cmd","n":4,"k":"pause"}"#.to_owned(), Cmd::Pause),
+        (r#"{"t":"cmd","n":4,"k":"pause"}"#.to_owned(), Cmd::Pause { moved: false }),
+        (r#"{"t":"cmd","n":4,"k":"pause","moved":true}"#.to_owned(), Cmd::Pause { moved: true }),
         (r#"{"t":"cmd","n":4,"k":"seek","pos":0}"#.to_owned(), Cmd::Seek(Duration::ZERO)),
         (r#"{"t":"cmd","n":4,"k":"volume","value":0.35}"#.to_owned(), Cmd::Volume(0.35)),
         (r#"{"t":"cmd","n":4,"k":"like","value":true}"#.to_owned(), Cmd::Like(true)),
@@ -1074,6 +1112,207 @@ fn commands_are_read() {
     }
     // Without a number there's nobody to answer.
     assert_eq!(read(json!({ "t": "cmd", "k": "next" })), None);
+}
+
+/// One side's output is the other's input.
+#[test]
+fn a_command_goes_out_as_one_is_read() {
+    let song = track(song(A)).unwrap();
+    for cmd in [
+        Cmd::Play,
+        Cmd::Pause { moved: false },
+        Cmd::Pause { moved: true },
+        Cmd::Next,
+        Cmd::Prev,
+        Cmd::Shuffle,
+        Cmd::Seek(Duration::from_millis(61_250)),
+        Cmd::Volume(0.0),
+        Cmd::Volume(0.35),
+        Cmd::Volume(1.0),
+        Cmd::Like(true),
+        Cmd::Like(false),
+        Cmd::Dislike(true),
+        Cmd::Dislike(false),
+        Cmd::Repeat(RepeatMode::Off),
+        Cmd::Repeat(RepeatMode::All),
+        Cmd::Repeat(RepeatMode::One),
+        Cmd::Jump { index: 3, id: A.into() },
+        Cmd::Remove { index: 3, id: A.into() },
+        Cmd::Move { from: 3, to: 1, id: A.into() },
+        Cmd::Add { track: Box::new(song.clone()), next: true },
+        Cmd::Add { track: Box::new(song), next: false },
+    ] {
+        // As text, as it goes over the wire.
+        let text = cmd_message(9, &cmd).to_string();
+        assert_eq!(ask(object(text.as_bytes()).unwrap(), &all()), Some(Ask::Cmd { n: 9, cmd }), "{text}");
+    }
+    assert_eq!(cmd_message(4, &Cmd::Volume(0.35)), json!({ "t": "cmd", "n": 4, "k": "volume", "value": 0.35 }));
+    assert_eq!(cmd_message(4, &Cmd::Pause { moved: false }), json!({ "t": "cmd", "n": 4, "k": "pause" }));
+    assert_eq!(read(take_message(5)), Some(Ask::Take { n: 5 }));
+    assert_eq!(watch_message(true), json!({ "t": "watch", "on": true }));
+    assert_eq!(watch_message(false), json!({ "t": "watch", "on": false }));
+}
+
+#[test]
+fn what_a_phone_plays_is_read() {
+    let there = |v: Value| match read(v) {
+        Some(Ask::There(there)) => Some(*there),
+        None => None,
+        other => panic!("{other:?}"),
+    };
+    let sent = json!({
+        "t": "state", "track": song(A), "index": 7, "count": 60, "playing": true, "loading": false, "pos": 61250, "dur": 200000, "liked": true, "disliked": false,
+        "repeat": "all", "shuffle": true, "volume": 0.42, "jam": "guest", "queue": 9007199254740991u64, "speed": 1.5, "cmd": 12, "mood": "good",
+    });
+    let full = There {
+        track: track(song(A)),
+        index: 7,
+        count: 60,
+        playing: true,
+        loading: false,
+        pos: Duration::from_millis(61_250),
+        dur: Duration::from_secs(200),
+        liked: true,
+        disliked: false,
+        repeat: RepeatMode::All,
+        shuffle: true,
+        volume: 0.42,
+        jam: true,
+        queue: 9_007_199_254_740_991,
+        speed: 1.5,
+        cmd: 12,
+    };
+    assert!(full.track.is_some());
+    assert_eq!(there(sent.clone()), Some(full));
+    // Nothing plays, and that's all it says.
+    let nothing = There {
+        track: None,
+        index: 0,
+        count: 0,
+        playing: false,
+        loading: false,
+        pos: Duration::ZERO,
+        dur: Duration::ZERO,
+        liked: false,
+        disliked: false,
+        repeat: RepeatMode::Off,
+        shuffle: false,
+        volume: 1.0,
+        jam: false,
+        queue: 0,
+        speed: 1.0,
+        cmd: 0,
+    };
+    assert_eq!(there(json!({ "t": "state", "track": null, "playing": false, "jam": null })), Some(nothing));
+    // A jam's host has its own queue.
+    let mut host = sent.clone();
+    host["jam"] = "host".into();
+    assert!(!there(host).unwrap().jam);
+    for (field, bad) in [
+        ("track", json!(song("../../../evil"))),
+        ("track", json!({ "id": A })),
+        ("track", json!(A)),
+        ("index", json!(60)),
+        ("index", json!(-1)),
+        ("count", json!(0)),
+        ("count", json!(QUEUE + 1)),
+        ("count", json!(u64::MAX)),
+        ("playing", json!(1)),
+        ("playing", json!(null)),
+        ("loading", json!("no")),
+        ("pos", json!(-1)),
+        ("pos", json!("1")),
+        ("dur", json!(-1)),
+        ("liked", json!(1)),
+        ("disliked", json!([])),
+        ("repeat", json!("some")),
+        ("shuffle", json!({})),
+        ("volume", json!(1.01)),
+        ("volume", json!(-0.1)),
+        ("volume", json!("loud")),
+        ("jam", json!(true)),
+        ("queue", json!(-1)),
+        ("queue", json!(0.5)),
+        ("speed", json!(0)),
+        ("speed", json!(0.49)),
+        ("speed", json!(2.01)),
+        ("speed", json!(1e300)),
+        ("speed", json!("fast")),
+        ("cmd", json!(-1)),
+    ] {
+        let mut v = sent.clone();
+        v[field] = bad.clone();
+        assert_eq!(there(v), None, "{field}: {bad}");
+    }
+    // Not in a queue that has nothing.
+    assert_eq!(there(json!({ "t": "state", "playing": false, "index": 1 })), None);
+    assert_eq!(read(json!({ "t": "tick", "pos": 4321 })), Some(Ask::At(Duration::from_millis(4321))));
+    for bad in [json!({ "t": "tick" }), json!({ "t": "tick", "pos": -1 }), json!({ "t": "tick", "pos": "1" })] {
+        assert_eq!(read(bad.clone()), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_phones_songs_keep_their_places() {
+    let sent = json!({ "t": "queue", "queue": 77, "first": 40, "items": [song(A), song("local:/sdcard/x.mp3"), 7, song(B)] });
+    let Some(Ask::Songs { number: 77, items }) = read(sent.clone()) else { panic!("not read") };
+    assert_eq!(items.iter().map(|(at, t)| (*at, t.id.as_str())).collect::<Vec<_>>(), [(40, A), (43, B)]);
+    assert_eq!(read(json!({ "t": "queue", "queue": 0, "first": 0, "items": [] })), Some(Ask::Songs { number: 0, items: Vec::new() }));
+    for (field, bad) in [("queue", json!(-1)), ("queue", json!(null)), ("first", json!(-1)), ("first", json!(null)), ("first", json!(u64::MAX)), ("items", json!({})), ("items", json!(null)), ("items", Value::Array(vec![song(A); SONGS + 1]))] {
+        let mut v = sent.clone();
+        v[field] = bad;
+        assert_eq!(read(v), None, "{field}");
+    }
+    // Without any it asks for the ones here.
+    assert_eq!(read(json!({ "t": "queue" })), Some(Ask::Queue));
+}
+
+#[test]
+fn a_phones_answers_are_read() {
+    assert_eq!(read(json!({ "t": "ok", "n": 3 })), Some(Ask::Done { n: 3 }));
+    assert_eq!(read(json!({ "t": "ok" })), None);
+    assert_eq!(read(json!({ "t": "no", "n": 3, "code": "moved" })), Some(Ask::Refused { n: Some(3), code: "moved".into() }));
+    assert_eq!(read(json!({ "t": "no" })), Some(Ask::Refused { n: None, code: String::new() }));
+    // Fit to be shown or logged, whatever it is.
+    let Some(Ask::Refused { n: Some(3), code }) = read(json!({ "t": "no", "n": 3, "code": format!("a\n\u{202e}{}", "b".repeat(5000)) })) else { panic!("not read") };
+    assert!(code.starts_with("ab") && code.len() == 40, "{code}");
+
+    let sent = json!({ "t": "give", "re": 8, "items": [song(A), song(B)], "index": 1, "pos": 61000, "playing": true, "repeat": "off" });
+    let give = Give { items: vec![track(song(A)).unwrap(), track(song(B)).unwrap()], index: 1, pos: Duration::from_secs(61), playing: true, repeat: RepeatMode::Off, order: None };
+    assert_eq!(read(sent.clone()), Some(Ask::Given { re: 8, give: Box::new(give.clone()) }));
+    // One that can't be read is answered for, so nobody waits for it.
+    let mut bad = sent.clone();
+    bad["index"] = 2.into();
+    assert_eq!(read(bad), Some(Ask::Refused { n: Some(8), code: "bad".into() }));
+    // With a number of its own it's the phone handing it over.
+    let mut own = sent.clone();
+    own["n"] = 4.into();
+    assert_eq!(read(own), Some(Ask::Give { n: 4, give: Box::new(give) }));
+    let mut neither = sent;
+    neither.as_object_mut().unwrap().remove("re");
+    assert_eq!(read(neither), None);
+}
+
+#[test]
+fn a_phone_thats_not_controlled_only_asks() {
+    let before = Caps { control: false, ..all() };
+    let heard = |v: Value| match v {
+        Value::Object(said) => ask(said, &before),
+        _ => None,
+    };
+    for v in [
+        json!({ "t": "state", "track": song(A), "index": 0, "count": 1, "playing": true }),
+        json!({ "t": "tick", "pos": 1 }),
+        json!({ "t": "ok", "n": 1 }),
+        json!({ "t": "no", "n": 1, "code": "empty" }),
+        json!({ "t": "give", "re": 1, "items": [song(A)], "index": 0, "pos": 0, "playing": true, "repeat": "off" }),
+    ] {
+        assert!(read(v.clone()).is_some(), "{v}");
+        assert_eq!(heard(v.clone()), None, "{v}");
+    }
+    // What it asked for before means what it did.
+    assert_eq!(heard(json!({ "t": "queue", "queue": 1, "first": 0, "items": [] })), Some(Ask::Queue));
+    assert_eq!(heard(json!({ "t": "cmd", "n": 1, "k": "pause", "moved": true })), Some(Ask::Cmd { n: 1, cmd: Cmd::Pause { moved: false } }));
 }
 
 #[test]

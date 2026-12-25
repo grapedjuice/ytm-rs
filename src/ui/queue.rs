@@ -437,6 +437,28 @@ impl Queue {
         self.drop_explicit();
     }
 
+    /// The queue shown is another device's, and is shuffled there or isn't: the order it had
+    /// before is known there only.
+    pub fn show_shuffled(&mut self, on: bool) {
+        self.unshuffled = on.then(|| self.entries.iter().map(|e| e.track.id.clone()).collect());
+    }
+
+    /// The queue shown is another device's, with nothing in it.
+    pub fn show_nothing(&mut self) {
+        self.adopt(Vec::new(), 0, None);
+        self.index = None;
+    }
+
+    /// A song only another device has can't stay as its queue does. Whether it was the current
+    /// one: the next is then, or the last.
+    pub fn drop_unnamed(&mut self) -> bool {
+        let Some(i) = self.entries.iter().position(|e| e.track.id.is_empty()) else { return false };
+        self.entries.remove(i);
+        let current = self.index == Some(i);
+        self.index = self.index.map(|c| c - usize::from(c > i)).map(|c| c.min(self.entries.len().saturating_sub(1))).filter(|_| !self.entries.is_empty());
+        current
+    }
+
     /// With explicit songs hidden, take them out, all but the one playing.
     pub fn drop_explicit(&mut self) {
         if !self.hide_explicit {
@@ -982,12 +1004,12 @@ impl Queue {
 
     /// Shuffled, the order to go back to of the songs a saved session keeps (`saved`).
     pub fn saved_order(&self) -> Option<Vec<String>> {
-        self.order_of(self.saved_entries()?.0)
+        self.order_of(self.saved_entries()?.0.iter().map(|e| &e.track))
     }
 
     /// Shuffled, the order to go back to of `part`, some of the queue's songs.
-    pub fn order_of(&self, part: &[Entry]) -> Option<Vec<String>> {
-        let ids: std::collections::HashSet<&str> = part.iter().map(|e| e.track.id.as_str()).collect();
+    pub fn order_of<'a>(&self, part: impl Iterator<Item = &'a Track>) -> Option<Vec<String>> {
+        let ids: std::collections::HashSet<&str> = part.map(|t| t.id.as_str()).collect();
         Some(self.unshuffled.as_ref()?.iter().filter(|id| ids.contains(id.as_str())).cloned().collect())
     }
 

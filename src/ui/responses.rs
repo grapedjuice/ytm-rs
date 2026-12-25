@@ -88,6 +88,9 @@ impl App {
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
+                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {
+                    self.set_playing(matches!(ev, MediaControlEvent::Play));
+                }
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
@@ -135,10 +138,10 @@ impl App {
         }
         self.on_phones();
         // Playing here (not at a jam host's position): where it's left is noted.
-        if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
+        if self.left_from.is_none() && !self.jam.guest() && !self.phone_plays() && self.audio.status.started(self.generation) {
             self.left_from = self.current().map(|t| t.id.clone());
         }
-        if self.buffering && self.audio.status.started(self.generation) {
+        if self.buffering && !self.phone_plays() && self.audio.status.started(self.generation) {
             self.buffering = false;
             self.skip_streak = 0;
             self.prefetch_next();
@@ -204,7 +207,7 @@ impl App {
             }
             Cmd::Dislike(v) => {
                 let Some(track) = self.playing_track().cloned() else { return };
-                let disliked = self.ratings.get(&track.id) == Some(crate::ytm::SongRating::Dislike);
+                let disliked = self.heard_disliked();
                 let want = v.unwrap_or(!disliked);
                 if want && !disliked {
                     self.apply(Action::Dislike(track));
@@ -248,7 +251,12 @@ impl App {
                 }
             }
             Cmd::Move { from, to, id } => {
-                if remote_move(&mut self.queue, from, to, id.as_deref(), self.jam.guest()) {
+                if self.phone_plays() {
+                    if let Some(e) = self.queue.entries.get(from).filter(|e| to < self.queue.entries.len() && id.as_deref().is_none_or(|id| id == e.track.id)) {
+                        let id = e.track.id.clone();
+                        self.apply(Action::QueueMove { from, gap: remote_move_gap(from, to), id, entry: None });
+                    }
+                } else if remote_move(&mut self.queue, from, to, id.as_deref(), self.jam.guest()) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -1316,6 +1324,7 @@ impl App {
     /// A song couldn't play: skip it, or stop when skipping can't help.
     fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>, without_premium: bool) {
         if generation == self.generation {
+            self.phones_song_failed();
             if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
                 return;
             }

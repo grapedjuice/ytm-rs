@@ -111,7 +111,7 @@ impl Rows {
     pub(super) fn new(app: &App, now: f64) -> Self {
         Self {
             current: app.playing_song(),
-            playing: app.audio.status.playing.load(Ordering::Relaxed),
+            playing: app.playing(),
             accent: app.accent_color(),
             now,
             hide_explicit: app.hide_explicit,
@@ -5544,10 +5544,13 @@ fn system_default() -> &'static str {
     if cfg!(windows) { tr!("settings-windows-default") } else { tr!("settings-system-default") }
 }
 
-/// Where the music plays, by name: the sound card's or the speakers', saying so if
-/// they're not there. Speakers are found in the background, so this is read afresh.
+/// Where the music plays, by name: the phone's, the sound card's or the speakers', saying so
+/// if they're not there. Speakers are found in the background, so this is read afresh.
 pub(super) fn destination_label(app: &App) -> String {
     use crate::destination::{self, Destination};
+    if let Some(phone) = app.phone_place() {
+        return phone.name;
+    }
     match &app.destination {
         Destination::Local(None) => system_default().to_owned(),
         Destination::Local(Some(id)) => card_label(id, &app.destination_name, &app.output_devices).unwrap_or_else(|missing| missing),
@@ -5579,9 +5582,10 @@ fn play_on_picker(app: &mut App, ui: &mut Ui) {
     play_on_menu(app, btn.clicked(), popup, 340.0);
 }
 
-/// "Play on", in `popup` (`opened` this frame): this computer's sound cards, then speakers
-/// on the network. For Settings › Playback and the player bar's button.
+/// "Play on", in `popup` (`opened` this frame): this computer's sound cards, the paired
+/// phones, then speakers on the network. For Settings › Playback and the player bar's button.
 pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, width: f32) {
+    use super::aerilink::PhoneIs;
     use crate::destination::{self, Destination};
     // Listed when opened, so a device that just connected shows up. Only then: the player
     // bar draws this every frame, and listing asks the system each time.
@@ -5599,7 +5603,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         popup.ctx().data_mut(|d| d.insert_temp(since, now));
     }
     let mut pick: Option<(Destination, String)> = None;
-    // It stays open on a pick, to watch the speaker connect or pick again.
+    // It stays open on a pick, to watch the speaker or phone connect or pick again.
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Speakers turn up as they answer, and connect a while after they're picked.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
@@ -5610,29 +5614,33 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         // A popup has 400 points otherwise.
         ui.set_max_height(room);
         dropdown_list(ui, room, |ui| {
+            let phones = app.phone_places();
+            // The music's on a phone, or on its way there: the destination is only what it comes
+            // back to, so nothing else is picked meanwhile.
+            let here = phones.iter().all(|p| matches!(p.is, PhoneIs::NotIt));
             super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
             // A sound card plays at once: nothing to watch, so the menu closes as it did.
-            if option_row_marked(ui, system_default(), speaker, app.destination == Destination::Local(None)).clicked() {
+            if option_row_marked(ui, system_default(), speaker, here && app.destination == Destination::Local(None)).clicked() {
                 pick = Some((Destination::Local(None), String::new()));
                 ui.close();
             }
             for d in &app.output_devices {
-                if option_row_marked(ui, &d.name, speaker, app.destination == Destination::Local(Some(d.id.clone()))).clicked() {
+                if option_row_marked(ui, &d.name, speaker, here && app.destination == Destination::Local(Some(d.id.clone()))).clicked() {
                     pick = Some((Destination::Local(Some(d.id.clone())), d.name.clone()));
                     ui.close();
                 }
             }
-            let phones = app.phone_places();
             if !phones.is_empty() {
                 widgets::menu_divider(ui);
                 super::nowplaying::menu_caption(ui, tr!("settings-link-your-phone"));
                 for phone in &phones {
+                    // Nothing to do on the one that's picked.
                     if phone_row(ui, phone).clicked()
+                        && matches!(phone.is, PhoneIs::NotIt)
                         && let Some(to) = phone.to
                     {
                         app.move_to_phone(to, &phone.name);
-                        ui.close();
                     }
                 }
             }
@@ -5655,7 +5663,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             let found = destination::receivers();
             let state = app.audio.remote_state();
             for r in &found {
-                if speaker_row(ui, r, app.destination.has(&r.id), &state).clicked() {
+                if speaker_row(ui, r, here && app.destination.has(&r.id), &state).clicked() {
                     pick = Some((Destination::speaker(r), r.name.clone()));
                 }
             }
@@ -5761,6 +5769,15 @@ fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
 }
 
+/// On the row picked in "Play on": a check, or a spinner while it's still `coming`.
+fn picked_mark(ui: &Ui, center: egui::Pos2, coming: bool) {
+    if coming {
+        spinner(ui, center, 6.0, theme::text());
+    } else {
+        widgets::icon_at(ui, center, theme::icon::CHECK, 15.0, theme::text());
+    }
+}
+
 /// A speaker on the network in "Play on": its kind's icon, its name and kind, and on the
 /// one picked a check, a spinner while it connects, or why it isn't playing under it.
 fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
@@ -5786,12 +5803,7 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     let font = if selected { theme::semibold(14.0) } else { theme::regular(14.0) };
     widgets::text_at_elided(ui, pos2(x, y - 9.0), &r.name, font, theme::text(), label_x - 10.0 - x);
     if selected {
-        let mark = pos2(rect.right() - 16.0, y);
-        if *state == RemoteState::Connecting {
-            spinner(ui, mark, 6.0, theme::text());
-        } else {
-            widgets::icon_at(ui, mark, theme::icon::CHECK, 15.0, theme::text());
-        }
+        picked_mark(ui, pos2(rect.right() - 16.0, y), *state == RemoteState::Connecting);
     }
     if let Some(why) = why {
         widgets::text_at_elided(ui, pos2(x, y + 10.0), why, theme::regular(12.0), theme::text_dim(), rect.right() - 16.0 - x);
@@ -5799,37 +5811,50 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     resp
 }
 
-/// A paired phone in "Play on": as the other rows, or dimmed when what plays can't be moved
-/// there now, with what to do about it under it if it isn't connected.
+/// A paired phone in "Play on": as the other rows, and on the one picked a check, or a spinner
+/// while the music is on its way there or its connection is lost. Dimmed when it can't be
+/// picked now, with what to do about it under it if it isn't connected.
 fn phone_row(ui: &mut Ui, phone: &super::aerilink::PhonePlace) -> egui::Response {
-    let on = phone.to.is_some();
+    use super::aerilink::PhoneIs;
+    let selected = !matches!(phone.is, PhoneIs::NotIt);
+    let on = selected || phone.to.is_some();
+    let note = match phone.is {
+        PhoneIs::Reconnecting => Some(tr!("settings-link-reconnecting")),
+        PhoneIs::NotIt if !phone.here => Some(tr!("settings-link-open-there")),
+        _ => None,
+    };
     let sense = if on { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if phone.here { 34.0 } else { 52.0 }), sense);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if note.is_some() { 52.0 } else { 34.0 }), sense);
     let mut resp = widgets::named(resp, &phone.name);
     if on {
         resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-        if h > 0.0 {
-            ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
+        if h > 0.0 || selected {
+            ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * selected as u8 as f32 + 0.08 * h));
         }
     }
     let (icon, text) = if on { (theme::text_dim(), theme::text()) } else { (theme::text_faint(), theme::text_faint()) };
     let y = rect.top() + 17.0;
     let x = rect.left() + 38.0;
-    phone_icon(ui, pos2(rect.left() + 20.0, y), icon);
-    widgets::text_at_elided(ui, pos2(x, y - 9.0), &phone.name, theme::regular(14.0), text, rect.right() - 16.0 - x);
-    if !phone.here {
-        widgets::text_at_elided(ui, pos2(x, y + 10.0), tr!("settings-link-open-there"), theme::regular(12.0), theme::text_faint(), rect.right() - 16.0 - x);
+    phone_icon(ui, pos2(rect.left() + 20.0, y), 15.0, icon);
+    let font = if selected { theme::semibold(14.0) } else { theme::regular(14.0) };
+    widgets::text_at_elided(ui, pos2(x, y - 9.0), &phone.name, font, text, rect.right() - if selected { 36.0 } else { 16.0 } - x);
+    if selected {
+        picked_mark(ui, pos2(rect.right() - 16.0, y), !matches!(phone.is, PhoneIs::Place));
+    }
+    if let Some(note) = note {
+        widgets::text_at_elided(ui, pos2(x, y + 10.0), note, theme::regular(12.0), theme::text_faint(), rect.right() - 16.0 - x);
     }
     resp
 }
 
-/// Lucide's "smartphone", which isn't in the font's subset, as large as the icons beside it.
-fn phone_icon(ui: &Ui, center: egui::Pos2, color: Color32) {
-    const UNIT: f32 = 15.0 / 24.0;
-    let body = Rect::from_center_size(center, vec2(14.0, 20.0) * UNIT);
-    ui.painter().rect_stroke(body, 2.0 * UNIT, egui::Stroke::new(2.0 * UNIT, color), egui::StrokeKind::Middle);
-    ui.painter().circle_filled(center + vec2(0.0, 6.0 * UNIT), 1.2 * UNIT, color);
+/// Lucide's "smartphone", which isn't in the font's subset, as large as one of the font's
+/// icons at `size`.
+pub(super) fn phone_icon(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
+    let unit = size / 24.0;
+    let body = Rect::from_center_size(center, vec2(14.0, 20.0) * unit);
+    ui.painter().rect_stroke(body, 2.0 * unit, egui::Stroke::new(2.0 * unit, color), egui::StrokeKind::Middle);
+    ui.painter().circle_filled(center + vec2(0.0, 6.0 * unit), 1.2 * unit, color);
 }
 
 /// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it

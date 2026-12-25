@@ -156,7 +156,7 @@ impl App {
 /// A seek bar's right-click menu: a loop from or to the point clicked on `line`. Not for a
 /// jam's guests, whose playback is the host's.
 pub(super) fn loop_menu(app: &mut App, ui: &Ui, resp: &Response, line: Rect, total: f32, pos: f32) {
-    if total <= 0.0 || app.jam.guest() {
+    if total <= 0.0 || app.jam.guest() || app.phone_plays() {
         return;
     }
     // The point clicked, kept for the song it was clicked on.

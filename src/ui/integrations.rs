@@ -29,7 +29,7 @@ impl App {
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
-        let dur = (self.audio.status.duration_ms.load(Ordering::Relaxed) as f64 / speed) as i64;
+        let dur = (self.audio.status.duration().map_or(0.0, |d| d.as_millis() as f64) / speed) as i64;
         Some(crate::discord::Presence {
             video_id: t.id.clone(),
             title: t.title.clone(),
@@ -189,7 +189,7 @@ impl App {
             cover_url: track.and_then(backend::art_url),
             playing: self.playing(),
             liked: self.heard_liked(),
-            disliked: track.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
+            disliked: self.heard_disliked(),
             repeat: match self.queue.repeat {
                 super::Repeat::Off => crate::remote::RepeatMode::Off,
                 super::Repeat::All => crate::remote::RepeatMode::All,
@@ -249,7 +249,7 @@ impl App {
             return;
         }
         // A song's music video picked on its switch is still that song.
-        let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
+        let Some(t) = self.heard_song().filter(|_| counts_here(self.playing(), self.buffering, self.phone_plays())) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
         let now = crate::unix_secs() as i64;
@@ -301,7 +301,7 @@ impl App {
     /// How long until the playing song has played enough to scrobble, while it hasn't yet:
     /// the hidden window wakes for it then (`sync_scrobbles`).
     pub(super) fn scrobble_wait(&self) -> Option<Duration> {
-        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !self.playing() || self.buffering {
+        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !counts_here(self.playing(), self.buffering, self.phone_plays()) {
             return None;
         }
         let (generation, done) = self.scrobble?;
@@ -809,9 +809,22 @@ fn to_announce(state: &crate::update::State, announced: bool, seen: Option<&str>
     }
 }
 
+/// Whether what plays is this computer's to scrobble. What a phone plays is shown here as if
+/// it were, but the phone tells Last.fm and ListenBrainz of it.
+fn counts_here(playing: bool, buffering: bool, on_phone: bool) -> bool {
+    playing && !buffering && !on_phone
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_phone_plays_isnt_scrobbled_here() {
+        assert!(counts_here(true, false, false));
+        assert!(!counts_here(true, false, true));
+        assert!(!counts_here(false, false, false) && !counts_here(true, true, false));
+    }
 
     /// The repaint delays egui asks the window for after the tray's wake, once an idle app
     /// (paused, in the tray) runs `pass` in the pass that sees the click and the ones after.

@@ -1,9 +1,14 @@
 //! Aeri Link: a direct, encrypted connection with Aeri on a phone on the same network, for
-//! remote control from the phone, moving the music between the two, and keeping a few things
-//! the same on both (`ledger.rs`). Opt-in: off, nothing here listens, is advertised or runs.
+//! controlling either from the other, moving the music between the two, and keeping a few
+//! things the same on both (`ledger.rs`). Opt-in: off, nothing here listens, is advertised
+//! or runs.
 //!
-//! This computer listens and is found by mDNS; the phone connects, and all the buttons are
-//! there. The app's side of it, what a command does and what's sent, is in `ui/aerilink.rs`.
+//! This computer listens and is found by mDNS; the phone connects. From then on both can ask
+//! the same of each other, in the same messages: what plays (`state`, `tick`, `queue`), a
+//! command (`cmd`), and to hand the music over (`give`) or have it (`take`). Each counts what
+//! it asks for itself, and is answered by that number. A phone from before that only asks
+//! (`Caps::control`). The app's side of it, what a command does and what's sent, is in
+//! `ui/aerilink.rs`.
 //!
 //! What anyone on the network gets to see: that Aeri runs here, and the computer's name
 //! and local addresses.
@@ -16,7 +21,8 @@
 //! - Only addresses on this computer or its own network are answered, a few at a time, and
 //!   what they may send is kept short until they've proven to be a paired phone.
 //! - A paired phone can do what's below and no more. It names no files, and no address but a
-//!   source's, which `sources.rs` holds to the same as one typed in.
+//!   source's, which `sources.rs` holds to the same as one typed in. What it says it plays is
+//!   held to the same as what it asks for.
 //!
 //! The log has ids, kinds and counts, never a title, an address, a code or a key.
 
@@ -43,6 +49,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use crate::airplay::pair::{self, Cipher};
+use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
 use crate::model::Track;
 use crate::remote::RepeatMode;
 
@@ -85,7 +92,8 @@ const LINES: u32 = 6;
 const TICK: Duration = Duration::from_secs(5);
 /// The state goes out this often at most, however fast it changes (a dragged volume).
 const STATE_EVERY: Duration = Duration::from_millis(100);
-/// How many messages of one phone may wait for the app.
+/// How many messages of one phone may wait for the app, what it plays among them: that's a few
+/// seconds of a state as busy as this computer's may be. What comes after isn't read until then.
 const WAITING: usize = 32;
 /// How much may wait to go out to a phone (bytes). One that takes this long to take what it
 /// asked for is cut off; it asks again for what didn't come.
@@ -95,6 +103,8 @@ const TRIES: u8 = 5;
 const CODE_FOR: Duration = Duration::from_secs(120);
 /// The most songs taken in one go. A phone sends 551 at most.
 const SONGS: usize = 1000;
+/// The most songs a phone's whole queue is taken to have.
+const QUEUE: usize = 100_000;
 /// The most items named in one message.
 pub const NAMED: usize = 5000;
 /// The settings of the `Sound` kind, by the names they're saved under.
@@ -214,10 +224,12 @@ impl State {
     }
 }
 
+/// A command, a phone's to this computer or this computer's to a phone (`cmd_message`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     Play,
-    Pause,
+    /// `moved`: the music plays on at the one that says so, which is to be shown as the place.
+    Pause { moved: bool },
     Next,
     Prev,
     Shuffle,
@@ -246,6 +258,36 @@ pub struct Give {
     pub order: Option<Vec<String>>,
 }
 
+/// What a phone plays, as this computer's `State` is for the phones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct There {
+    /// `None`: nothing.
+    pub track: Option<Track>,
+    /// The song's place in the phone's whole queue, and how many songs that has.
+    pub index: usize,
+    pub count: usize,
+    pub playing: bool,
+    pub loading: bool,
+    /// Where it was as this was sent.
+    pub pos: Duration,
+    /// Zero: not known.
+    pub dur: Duration,
+    pub liked: bool,
+    pub disliked: bool,
+    pub repeat: RepeatMode,
+    pub shuffle: bool,
+    /// The phone's own, 0 to 1.
+    pub volume: f32,
+    /// It's a guest in a jam, where the queue is the host's.
+    pub jam: bool,
+    /// Another number whenever the queue is another.
+    pub queue: u64,
+    /// What `pos` is counted on by.
+    pub speed: f64,
+    /// The last command of this computer's that's in it.
+    pub cmd: u64,
+}
+
 /// Something kept the same on both, as a phone sent it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -255,7 +297,8 @@ pub struct Item {
     pub data: Option<Value>,
 }
 
-/// What a phone asks for. `n` is its own number for it, which the answer names.
+/// What a phone asks for, and with `Caps::control` what it plays and answers. `n` is its own
+/// number for what it asks, which the answer names; in an answer, this computer's.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Cmd { n: u64, cmd: Cmd },
@@ -265,7 +308,21 @@ pub enum Ask {
     Stay,
     /// One of these with something wrong in it.
     Bad { n: u64 },
+    /// To be told this computer's queue.
     Queue,
+    /// What it plays, whenever that changes.
+    There(Box<There>),
+    /// Where the song it plays is, now and then in between.
+    At(Duration),
+    /// Its queue, or the part around what plays, as it was asked for: each song with its place
+    /// in the whole of it. `number`: the one the state had for it.
+    Songs { number: u64, items: Vec<(usize, Track)> },
+    /// It did what it was asked.
+    Done { n: u64 },
+    /// It didn't, and why.
+    Refused { n: Option<u64>, code: String },
+    /// What it played, as `take` number `re` asked.
+    Given { re: u64, give: Box<Give> },
     List { kind: Kind, times: BTreeMap<String, i64> },
     Get { kind: Kind, ids: Vec<String> },
     Put { kind: Kind, items: Vec<Item> },
@@ -286,9 +343,10 @@ pub enum Event {
     Paired { name: String },
     /// A phone is forgotten, but that couldn't be saved: it's back at the next start.
     NotForgotten { name: String },
-    /// A phone connected. `kinds`: what both sides keep the same, and since when. `speed`: it
-    /// counts by the speed it's told. `comes`: it can be asked to take over what plays.
-    Open { serial: u64, name: String, kinds: Vec<Kind>, since: Since, speed: bool, comes: bool },
+    /// A phone connected, `id` being its own. `kinds`: what both sides keep the same, and since
+    /// when. `speed`: it counts by the speed it's told. `comes`: it can be asked to take over
+    /// what plays. `control`: it says what it plays, and can be asked all that it asks for.
+    Open { serial: u64, id: String, name: String, kinds: Vec<Kind>, since: Since, speed: bool, comes: bool, control: bool },
     Closed { serial: u64 },
     /// `room`: until it's dropped, this counts as one of the messages that wait for the app.
     Asked { serial: u64, ask: Ask, room: OwnedSemaphorePermit },
@@ -1272,6 +1330,8 @@ struct Caps {
     speed: bool,
     /// The phone takes over what plays when it's asked to.
     come: bool,
+    /// Each controls the other, not only the phone this computer. Only with `remote` and `play`.
+    control: bool,
     kinds: Vec<Kind>,
     /// How far the phone's clock is ahead of this computer's (ms).
     ahead: i64,
@@ -1311,7 +1371,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     // Each way has a count of its own, so two of them, each used one way, are one.
     let mut mouth = Mouth { write, cipher: Cipher::with(d2p, p2d), last: Instant::now() };
     let mut ear = Ear { read, cipher: Cipher::with(d2p, p2d), raw: Vec::new(), plain: Vec::new() };
-    let mut caps = vec!["remote", "play", "speed", "come"];
+    let mut caps = vec!["remote", "play", "speed", "come", "control"];
     caps.extend(Kind::ALL.into_iter().filter(|k| *k != Kind::Sources || known.1).map(Kind::key));
     let hello = json!({ "t": "hello", "app": "desktop", "ver": env!("CARGO_PKG_VERSION"), "name": shared.name, "now": crate::unix_ms(), "caps": caps });
     mouth.say(&hello.to_string()).await?;
@@ -1326,7 +1386,8 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let both = |cap: &str| caps.contains(&cap) && theirs.contains(&cap);
     let clock = hello.get("now").and_then(Value::as_i64).unwrap_or_default();
     let ahead = clock.saturating_sub_unsigned(crate::unix_ms());
-    let caps = Caps { remote: both("remote"), play: both("play"), speed: both("speed"), come: both("play") && both("come"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
+    let (remote, play) = (both("remote"), both("play"));
+    let caps = Caps { remote, play, speed: both("speed"), come: play && both("come"), control: remote && play && both("control"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
     let name = phone_name(&hello);
     Ok(Proven { ear, mouth, id, name, known, caps })
 }
@@ -1339,7 +1400,7 @@ async fn talk(link: Proven, shared: &Arc<Shared>) -> Result<(), End> {
     drop(known);
     log::info!("link: phone {id} connected ({} kinds shared)", caps.kinds.len());
     keep_phones(shared);
-    shared.emit(Event::Open { serial, name, kinds: caps.kinds.clone(), since, speed: caps.speed, comes: caps.come });
+    shared.emit(Event::Open { serial, id: id.clone(), name, kinds: caps.kinds.clone(), since, speed: caps.speed, comes: caps.come, control: caps.control });
     let end = tokio::select! {
         end = listen(&mut ear, &caps, serial, shared) => end,
         end = speak(&mut mouth, (&mut to_send, &waiting), &mut state, &caps, serial, shared) => end,
@@ -1420,7 +1481,45 @@ async fn speak(mouth: &mut Mouth, (to_send, waiting): (&mut mpsc::UnboundedRecei
     }
 }
 
-// ---- what a phone may ask ----
+// ---- what this computer asks of a phone ----
+
+/// A command to a phone, as `cmd` reads one of a phone's. `n`: this computer's number for it.
+pub fn cmd_message(n: u64, cmd: &Cmd) -> Value {
+    let mut message = match cmd {
+        Cmd::Play => json!({ "k": "play" }),
+        Cmd::Pause { moved: false } => json!({ "k": "pause" }),
+        Cmd::Pause { moved: true } => json!({ "k": "pause", "moved": true }),
+        Cmd::Next => json!({ "k": "next" }),
+        Cmd::Prev => json!({ "k": "prev" }),
+        Cmd::Shuffle => json!({ "k": "shuffle" }),
+        Cmd::Seek(at) => json!({ "k": "seek", "pos": at.as_millis() as u64 }),
+        // To a hundredth: the digits of an `f32` would go on past it.
+        Cmd::Volume(v) => json!({ "k": "volume", "value": (f64::from(*v).clamp(0.0, 1.0) * 100.0).round() / 100.0 }),
+        Cmd::Like(on) => json!({ "k": "like", "value": on }),
+        Cmd::Dislike(on) => json!({ "k": "dislike", "value": on }),
+        Cmd::Repeat(mode) => json!({ "k": "repeat", "value": mode }),
+        Cmd::Jump { index, id } => json!({ "k": "jump", "index": index, "id": id }),
+        Cmd::Remove { index, id } => json!({ "k": "remove", "index": index, "id": id }),
+        Cmd::Move { from, to, id } => json!({ "k": "move", "from": from, "to": to, "id": id }),
+        Cmd::Add { track, next } => json!({ "k": "add", "track": track, "next": next }),
+    };
+    message["t"] = "cmd".into();
+    message["n"] = n.into();
+    message
+}
+
+/// Tells a phone whether this computer shows and controls what it plays: while it does, the
+/// phone stays connected and says where the song is.
+pub fn watch_message(on: bool) -> Value {
+    json!({ "t": "watch", "on": on })
+}
+
+/// Asks a phone for what it plays, to play on here. It answers with a `give`, or a `no`.
+pub fn take_message(n: u64) -> Value {
+    json!({ "t": "take", "n": n })
+}
+
+// ---- what a phone may ask and say ----
 
 /// Whether an item of `kind` can have this id.
 fn valid_item(kind: Kind, id: &str) -> bool {
@@ -1446,15 +1545,23 @@ pub fn can_share(kind: Kind, id: &str) -> bool {
     valid_item(kind, id)
 }
 
-/// What a message asks for. `None`: nothing (a ping), something this version doesn't know,
-/// something the two haven't agreed on, or something wrong that has no number to answer by.
+/// What a message asks for or says. `None`: nothing (a ping), something this version doesn't
+/// know, something the two haven't agreed on, or something wrong that has no number to answer by.
 fn ask(mut said: Said, caps: &Caps) -> Option<Ask> {
     let t = said.remove("t")?;
     let n = said.get("n").and_then(Value::as_u64);
     match t.as_str()? {
         "cmd" if caps.remote => {
             let n = n?;
-            Some(cmd(said).map_or(Ask::Bad { n }, |cmd| Ask::Cmd { n, cmd }))
+            Some(cmd(said, caps.control).map_or(Ask::Bad { n }, |cmd| Ask::Cmd { n, cmd }))
+        }
+        // An answer. One that can't be read is as good as none, and whoever waits is told so.
+        "give" if caps.control && n.is_none() => {
+            let re = number(&said, "re")?;
+            Some(match give(said) {
+                Some(give) => Ask::Given { re, give: Box::new(give) },
+                None => Ask::Refused { n: Some(re), code: "bad".to_owned() },
+            })
         }
         "give" if caps.play => {
             let n = n?;
@@ -1462,7 +1569,12 @@ fn ask(mut said: Said, caps: &Caps) -> Option<Ask> {
         }
         "take" if caps.play => Some(Ask::Take { n: n? }),
         "stay" if caps.come => Some(Ask::Stay),
+        "queue" if caps.control && said.contains_key("items") => songs(said),
         "queue" if caps.remote => Some(Ask::Queue),
+        "state" if caps.control => Some(Ask::There(Box::new(there(said)?))),
+        "tick" if caps.control => Some(Ask::At(position(&said, "pos")?)),
+        "ok" if caps.control => Some(Ask::Done { n: n? }),
+        "no" if caps.control => Some(Ask::Refused { n, code: crate::sources::shown(said.get("code").and_then(Value::as_str).unwrap_or_default(), 40) }),
         t @ ("list" | "get" | "put") => {
             let kind = said.get("kind").and_then(Value::as_str).and_then(Kind::from_key).filter(|k| caps.kinds.contains(k))?;
             match (t, said.remove("items"), said.remove("ids")) {
@@ -1500,10 +1612,26 @@ fn index(said: &Said, key: &str) -> Option<usize> {
     said.get(key)?.as_u64()?.try_into().ok()
 }
 
+fn number(said: &Said, key: &str) -> Option<u64> {
+    said.get(key)?.as_u64()
+}
+
+fn flag(said: &Said, key: &str) -> Option<bool> {
+    said.get(key)?.as_bool()
+}
+
 /// A place in a song. The longest there is ends well within a week.
-fn position(said: &Said) -> Option<Duration> {
-    let ms = said.get("pos")?.as_f64().filter(|ms| *ms >= 0.0)?;
+fn position(said: &Said, key: &str) -> Option<Duration> {
+    let ms = said.get(key)?.as_f64().filter(|ms| *ms >= 0.0)?;
     Some(Duration::from_millis(ms.min(7.0 * 24.0 * 3600.0 * 1000.0) as u64))
+}
+
+fn volume(said: &Said, key: &str) -> Option<f32> {
+    said.get(key)?.as_f64().filter(|v| (0.0..=1.0).contains(v)).map(|v| v as f32)
+}
+
+fn speed(said: &Said, key: &str) -> Option<f64> {
+    said.get(key)?.as_f64().filter(|v| (f64::from(MIN_SPEED)..=f64::from(MAX_SPEED)).contains(v))
 }
 
 fn repeat(said: &Said, key: &str) -> Option<RepeatMode> {
@@ -1520,18 +1648,66 @@ fn track(v: Value) -> Option<Track> {
     crate::jam::peer_track(serde_json::from_value(v).ok()?)
 }
 
-fn cmd(mut said: Said) -> Option<Cmd> {
+/// Field `key` as `read` has it, or `none` if it isn't there. `None`: there's something wrong in it.
+fn or<T>(said: &Said, key: &str, none: T, read: impl Fn(&Said, &str) -> Option<T>) -> Option<T> {
+    if said.get(key).is_none_or(Value::is_null) { Some(none) } else { read(said, key) }
+}
+
+/// What a phone plays. With anything wrong in it there's no telling what it does.
+fn there(mut said: Said) -> Option<There> {
+    let track = match said.remove("track") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(track(v)?),
+    };
+    let (index, count) = (or(&said, "index", 0, index)?, or(&said, "count", 0, index)?);
+    if count > QUEUE || (index >= count && (index > 0 || track.is_some())) {
+        return None;
+    }
+    Some(There {
+        track,
+        index,
+        count,
+        playing: flag(&said, "playing")?,
+        loading: or(&said, "loading", false, flag)?,
+        pos: or(&said, "pos", Duration::ZERO, position)?,
+        dur: or(&said, "dur", Duration::ZERO, position)?,
+        liked: or(&said, "liked", false, flag)?,
+        disliked: or(&said, "disliked", false, flag)?,
+        repeat: or(&said, "repeat", RepeatMode::Off, repeat)?,
+        shuffle: or(&said, "shuffle", false, flag)?,
+        volume: or(&said, "volume", 1.0, volume)?,
+        jam: or(&said, "jam", false, |said, key| Some(said.get(key)?.as_str()? == "guest"))?,
+        queue: or(&said, "queue", 0, number)?,
+        speed: or(&said, "speed", 1.0, speed)?,
+        cmd: or(&said, "cmd", 0, number)?,
+    })
+}
+
+/// A phone's queue, or a part of it. Something that isn't a song here is left out, and the
+/// others keep their places: a command names those.
+fn songs(mut said: Said) -> Option<Ask> {
+    let (number, first) = (number(&said, "queue")?, index(&said, "first")?);
+    let Value::Array(all) = said.remove("items")? else { return None };
+    if all.len() > SONGS || first > QUEUE {
+        return None;
+    }
+    let items = all.into_iter().enumerate().filter_map(|(i, v)| Some((first + i, track(v)?))).collect();
+    Some(Ask::Songs { number, items })
+}
+
+/// `control`: the two control each other, and the music can be said to have moved.
+fn cmd(mut said: Said, control: bool) -> Option<Cmd> {
     let id = |said: &Said| said.get("id")?.as_str().map(str::to_owned);
     Some(match said.get("k")?.as_str()? {
         "play" => Cmd::Play,
-        "pause" => Cmd::Pause,
+        "pause" => Cmd::Pause { moved: control && flag(&said, "moved").unwrap_or(false) },
         "next" => Cmd::Next,
         "prev" => Cmd::Prev,
         "shuffle" => Cmd::Shuffle,
-        "seek" => Cmd::Seek(position(&said)?),
-        "volume" => Cmd::Volume(said.get("value")?.as_f64().filter(|v| (0.0..=1.0).contains(v))? as f32),
-        "like" => Cmd::Like(said.get("value")?.as_bool()?),
-        "dislike" => Cmd::Dislike(said.get("value")?.as_bool()?),
+        "seek" => Cmd::Seek(position(&said, "pos")?),
+        "volume" => Cmd::Volume(volume(&said, "value")?),
+        "like" => Cmd::Like(flag(&said, "value")?),
+        "dislike" => Cmd::Dislike(flag(&said, "value")?),
         "repeat" => Cmd::Repeat(repeat(&said, "value")?),
         "jump" => Cmd::Jump { index: index(&said, "index")?, id: id(&said)? },
         "remove" => Cmd::Remove { index: index(&said, "index")?, id: id(&said)? },
@@ -1542,7 +1718,7 @@ fn cmd(mut said: Said) -> Option<Cmd> {
 }
 
 fn give(mut said: Said) -> Option<Give> {
-    let (index, pos, playing, repeat) = (index(&said, "index")?, position(&said)?, said.get("playing")?.as_bool()?, repeat(&said, "repeat")?);
+    let (index, pos, playing, repeat) = (index(&said, "index")?, position(&said, "pos")?, flag(&said, "playing")?, repeat(&said, "repeat")?);
     let Value::Array(all) = said.remove("items")? else { return None };
     if all.len() > SONGS || index >= all.len() {
         return None;

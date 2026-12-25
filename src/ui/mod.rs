@@ -595,6 +595,9 @@ pub struct App {
     scrobble: Option<(u64, bool)>,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
+    /// The next play goes on from a phone: since when it's been where that starts from, and at
+    /// what speed.
+    joining: Option<(std::time::Instant, f32)>,
     /// That song came from another device's queue, so playing it here is a new play.
     resume_counts: bool,
     /// Song picked on a music video's switch while it was paused: Play starts its song
@@ -1366,6 +1369,7 @@ impl App {
             && self.np_open
             && self.current().is_some()
             && self.visualizer
+            && !self.phone_plays()
             && self.shown_video().is_none();
         if running != self.spectrum_running || self.visualizer != self.spectrum_setting {
             self.audio.set_spectrum(running);
@@ -1481,6 +1485,7 @@ impl App {
             lastfm_result: Default::default(),
             scrobble: None,
             resume_at: None,
+            joining: None,
             resume_counts: false,
             resume_as_song: false,
             listened_at: 0,
@@ -2693,7 +2698,8 @@ impl eframe::App for App {
                 m.sync_length(self.audio.status.stream_duration(self.generation));
             }
             // A song not loaded yet is at its start point; the player may still be stopping.
-            m.sync(playing, self.buffering, self.resume_at.unwrap_or_else(|| self.audio.status.position()));
+            let at = if self.phones.on() { None } else { self.resume_at };
+            m.sync(playing, self.buffering, at.unwrap_or_else(|| self.audio.status.position()));
             if let Some(wait) = m.sync_volume(self.audio.volume()) {
                 ctx.request_repaint_after(wait);
             }
@@ -2706,7 +2712,8 @@ impl eframe::App for App {
             self.video.as_ref().is_some_and(|(id, p, _)| *id == t.id && p.as_ref().is_some_and(|p| !p.failed()))
         });
         if let Some(a) = &mut self.awake {
-            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
+            // This computer may sleep while a phone plays.
+            a.set(crate::awake::Keep::of(playing && !self.phones.on(), video, self.keep_screen_on));
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.

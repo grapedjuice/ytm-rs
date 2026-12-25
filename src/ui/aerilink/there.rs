@@ -1,0 +1,966 @@
+//! Where the music plays when that may be a paired phone: whose turn it is, and what's shown
+//! of the phone meanwhile. Only the deciding: what comes of it for the player, the queue and
+//! the connection is in `place.rs`.
+
+use std::time::{Duration, Instant};
+
+use crate::aerilink::{Cmd, There};
+use crate::jam::is_video_id;
+use crate::model::Track;
+use crate::remote::RepeatMode;
+
+/// How long a phone has to take over what plays, once it was asked to.
+pub(super) const COMES_IN: Duration = Duration::from_secs(15);
+/// How long a phone that's gone stays the place: it may be back in a moment.
+pub(super) const BACK_IN: Duration = Duration::from_secs(15);
+/// How long it has to hand the music back.
+pub(super) const GIVES_IN: Duration = Duration::from_secs(5);
+/// How long it may be until the phone can be told to stop, once the music is back.
+const STOPS_IN: Duration = Duration::from_secs(5 * 60);
+/// How long something asked of it is shown before it says that it's so.
+const PATIENCE: Duration = Duration::from_secs(4);
+/// A new queue may take it longer: the message is a large one.
+const NEW_QUEUE: Duration = Duration::from_secs(10);
+/// How long a queue waits for a radio's songs, or a playlist's, before it goes without them.
+const RADIO_IN: Duration = Duration::from_secs(3);
+const REST_IN: Duration = Duration::from_millis(1200);
+/// A volume being dragged is sent this often.
+const VOLUME_EVERY: Duration = Duration::from_millis(100);
+/// How long before its queue is asked for again, when what came doesn't have the song in it.
+const ASK_AGAIN: Duration = Duration::from_secs(5);
+
+/// The phone that was asked to take over what plays.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Call {
+    serial: u64,
+    id: String,
+    pub(super) name: String,
+    until: Instant,
+    /// It says when it plays, and is shown as the place from the click on.
+    pub(super) shown: bool,
+}
+
+/// What a phone plays, as it's shown here.
+pub(super) struct View {
+    /// What it last said, and when.
+    said: There,
+    said_at: Instant,
+    /// What's shown: that, or what was asked for since would make of it. `pos` was so at `at`.
+    pub(super) shown: There,
+    pub(super) at: Instant,
+    /// The last command that isn't in what it said yet, and how long it's waited for.
+    waiting: u64,
+    until: Instant,
+    /// A volume that isn't sent yet.
+    turning: Option<f32>,
+    turned: Option<Instant>,
+}
+
+impl Call {
+    pub(super) fn is(&self, serial: u64) -> bool {
+        self.serial == serial
+    }
+}
+
+impl View {
+    pub(super) fn new(said: There, at: Instant) -> Self {
+        Self { shown: said.clone(), said, said_at: at, at, waiting: 0, until: at, turning: None, turned: None }
+    }
+
+    /// Where the song is by `now`.
+    pub(super) fn pos(&self, now: Instant) -> Duration {
+        counted(&self.shown, self.at, now)
+    }
+
+    /// What it plays now, as it says. What was asked of it after that stays as it's shown.
+    pub(super) fn hear(&mut self, said: There, now: Instant) {
+        let news = said.cmd >= self.waiting || now >= self.until;
+        (self.said, self.said_at) = (said, now);
+        if news {
+            self.take_word();
+        }
+    }
+
+    /// Its song is at `pos`.
+    pub(super) fn tick(&mut self, pos: Duration, now: Instant) {
+        (self.said.pos, self.said_at) = (pos, now);
+        if self.waiting == 0 {
+            (self.shown.pos, self.at) = (pos, now);
+        }
+    }
+
+    fn take_word(&mut self) {
+        self.waiting = 0;
+        (self.shown, self.at) = (self.said.clone(), self.said_at);
+        if let Some(v) = self.turning {
+            self.shown.volume = v;
+        }
+    }
+
+    /// `cmd` was asked of it as number `n`: it's shown as done.
+    fn ask(&mut self, n: u64, cmd: &Cmd, now: Instant) {
+        let (pos, s) = (self.pos(now), &mut self.shown);
+        s.pos = pos;
+        match cmd {
+            Cmd::Play => s.playing = true,
+            Cmd::Pause { .. } => (s.playing, s.loading) = (false, false),
+            Cmd::Seek(at) => s.pos = *at,
+            Cmd::Volume(v) => s.volume = *v,
+            Cmd::Like(on) => (s.liked, s.disliked) = (*on, s.disliked && !on),
+            Cmd::Dislike(on) => (s.disliked, s.liked) = (*on, s.liked && !on),
+            Cmd::Repeat(mode) => s.repeat = *mode,
+            Cmd::Shuffle => s.shuffle = !s.shuffle,
+            // Which song that is, it knows best. The queue's own are `Away::command`'s.
+            Cmd::Next | Cmd::Prev | Cmd::Jump { .. } | Cmd::Remove { .. } | Cmd::Move { .. } | Cmd::Add { .. } => {}
+        }
+        self.at = now;
+        self.wait(n, now + PATIENCE);
+    }
+
+    fn wait(&mut self, n: u64, until: Instant) {
+        self.waiting = n;
+        self.until = until;
+    }
+
+    /// Another song is asked for: it loads there.
+    fn load(&mut self, track: Option<Track>, index: usize, pos: Duration, now: Instant) {
+        let s = &mut self.shown;
+        s.dur = track.as_ref().and_then(|t| t.duration).map_or(Duration::ZERO, |d| Duration::from_secs(d.into()));
+        (s.track, s.index, s.pos, s.playing, s.loading) = (track, index, pos, false, true);
+        (s.liked, s.disliked) = (false, false);
+        self.at = now;
+    }
+
+    /// It won't do number `n`: what it said last is so again.
+    fn refused(&mut self, n: u64) {
+        if self.waiting == n {
+            self.take_word();
+        }
+    }
+
+    /// What it never said to be so isn't shown any longer.
+    pub(super) fn settle(&mut self, now: Instant) {
+        if self.waiting > 0 && now >= self.until {
+            self.take_word();
+        }
+    }
+
+    /// The volume was turned here.
+    pub(super) fn turn(&mut self, v: f32) {
+        self.shown.volume = v;
+        self.turning = Some(v);
+    }
+
+    /// The volume to send now, if one is due.
+    pub(super) fn volume_due(&mut self, now: Instant) -> Option<f32> {
+        if self.turned.is_some_and(|t| now < t + VOLUME_EVERY) {
+            return None;
+        }
+        let v = self.turning.take()?;
+        self.turned = Some(now);
+        Some(v)
+    }
+}
+
+fn counted(there: &There, at: Instant, now: Instant) -> Duration {
+    let on = if there.playing && !there.loading { now.saturating_duration_since(at).mul_f64(there.speed.max(0.0)) } else { Duration::ZERO };
+    let pos = there.pos + on;
+    if there.dur.is_zero() { pos } else { pos.min(there.dur) }
+}
+
+/// Whether there's a song at all. One that only exists on the phone comes without its name.
+pub(super) fn has_song(there: &There) -> bool {
+    there.track.is_some() || there.playing || there.loading || there.count > 0
+}
+
+/// A phone's queue as far as it's known here: each song with its place in the whole of it.
+#[derive(Clone, Default)]
+pub(super) struct Songs {
+    /// The queue's number there. 0: it isn't known, as it was changed here since.
+    pub(super) number: u64,
+    pub(super) items: Vec<(usize, Track)>,
+}
+
+impl Songs {
+    fn at(&self, place: usize) -> Option<&Track> {
+        self.items.iter().find(|(p, _)| *p == place).map(|(_, t)| t)
+    }
+
+    /// The song at `from` goes, and those after it move up.
+    fn remove(&mut self, from: usize) -> Option<Track> {
+        let i = self.items.iter().position(|(p, _)| *p == from)?;
+        let (_, track) = self.items.remove(i);
+        for (p, _) in &mut self.items {
+            *p -= usize::from(*p > from);
+        }
+        Some(track)
+    }
+
+    fn insert(&mut self, to: usize, track: Track) {
+        for (p, _) in &mut self.items {
+            *p += usize::from(*p >= to);
+        }
+        let i = self.items.partition_point(|(p, _)| *p < to);
+        self.items.insert(i, (to, track));
+    }
+}
+
+/// A queue to be played on the phone, not sent yet.
+pub(super) struct Giving {
+    pub(super) at: Duration,
+    since: Instant,
+}
+
+impl Giving {
+    /// Whether it goes out now, while a radio's or a playlist's songs may still be coming.
+    pub(super) fn ready(&self, radio: bool, rest: bool, now: Instant) -> bool {
+        let wait = if radio { RADIO_IN } else if rest { REST_IN } else { Duration::ZERO };
+        now >= self.since + wait
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Reach {
+    On(u64),
+    Lost { until: Instant },
+}
+
+/// The phone the music plays on: it's shown and controlled here.
+pub(super) struct Away {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) reach: Reach,
+    pub(super) view: View,
+    pub(super) songs: Songs,
+    /// `songs` changed since they were last put in the queue here.
+    pub(super) fresh: bool,
+    /// The queue's number it was last asked for by, and when. None: no answer is awaited, or
+    /// what was asked is of no use any more.
+    asked: Option<(u64, Instant)>,
+    answered: bool,
+    /// The last command that changes the queue there.
+    changed: u64,
+    /// The music is wanted back: the number it was asked for by, and how long that may take.
+    pub(super) taking: Option<(u64, Instant)>,
+    pub(super) giving: Option<Giving>,
+    /// What was there before the queue sent as this number, in case it isn't taken.
+    before: Option<(u64, Songs)>,
+}
+
+impl Away {
+    pub(super) fn new(id: String, name: String, serial: u64, view: View, songs: Songs) -> Self {
+        Self { id, name, reach: Reach::On(serial), view, songs, fresh: true, asked: None, answered: false, changed: 0, taking: None, giving: None, before: None }
+    }
+
+    pub(super) fn serial(&self) -> Option<u64> {
+        match self.reach {
+            Reach::On(serial) => Some(serial),
+            Reach::Lost { .. } => None,
+        }
+    }
+
+    /// Where `cmd`, about to be sent as number `n`, can be: not while the phone is gone, nor
+    /// while a new queue is on its way to it.
+    pub(super) fn takes_commands(&self) -> Option<u64> {
+        self.serial().filter(|_| self.giving.is_none())
+    }
+
+    /// `cmd` is sent as number `n`: it shows here at once.
+    pub(super) fn command(&mut self, n: u64, cmd: &Cmd, now: Instant) {
+        self.view.ask(n, cmd, now);
+        match cmd {
+            Cmd::Jump { index, .. } => {
+                let track = self.songs.at(*index).cloned();
+                self.view.load(track, *index, Duration::ZERO, now);
+                return;
+            }
+            Cmd::Remove { index, .. } => {
+                self.songs.remove(*index);
+                let s = &mut self.view.shown;
+                s.index -= usize::from(s.index > *index);
+                s.count = s.count.saturating_sub(1);
+            }
+            Cmd::Move { from, to, .. } => {
+                if let Some(track) = self.songs.remove(*from) {
+                    self.songs.insert(*to, track);
+                }
+                let index = &mut self.view.shown.index;
+                *index = match *index {
+                    i if i == *from => *to,
+                    i if *from < i && *to >= i => i - 1,
+                    i if *from > i && *to <= i => i + 1,
+                    i => i,
+                };
+            }
+            // Where it goes, the phone knows.
+            Cmd::Add { .. } | Cmd::Shuffle => {}
+            _ => return,
+        }
+        self.changed = n;
+        self.songs.number = 0;
+        self.fresh = true;
+    }
+
+    /// A new queue, `songs`, was sent as number `n`, to start with the one at `index`.
+    pub(super) fn gave(&mut self, n: u64, songs: Vec<Track>, index: usize, pos: Duration, now: Instant) {
+        self.giving = None;
+        let count = songs.len();
+        let songs = Songs { number: 0, items: songs.into_iter().enumerate().collect() };
+        let track = songs.at(index).cloned();
+        let old = std::mem::replace(&mut self.songs, songs);
+        // The first one that was, if that wasn't taken either.
+        self.before = Some((n, self.before.take().map_or(old, |(_, first)| first)));
+        self.view.load(track, index, pos, now);
+        self.view.shown.count = count;
+        self.view.wait(n, now + NEW_QUEUE);
+        self.changed = n;
+        self.fresh = true;
+    }
+
+    /// Something else is to play there, from `at`, once it's known what comes after it.
+    pub(super) fn give(&mut self, track: Track, at: Duration, now: Instant) {
+        self.giving = Some(Giving { at, since: now });
+        self.view.load(Some(track), 0, at, now);
+        // Nothing it says until then is about this.
+        self.view.wait(u64::MAX, now + RADIO_IN + NEW_QUEUE);
+    }
+
+    pub(super) fn hear(&mut self, said: There, now: Instant) {
+        if self.before.as_ref().is_some_and(|(n, _)| said.cmd >= *n) {
+            self.before = None;
+        }
+        self.view.hear(said, now);
+    }
+
+    /// Its queue came. Not taken if it was changed from here since: it's asked for again.
+    pub(super) fn songs(&mut self, number: u64, items: Vec<(usize, Track)>) {
+        self.answered = true;
+        if self.view.said.cmd < self.changed || self.giving.is_some() {
+            self.asked = None;
+            return;
+        }
+        self.songs = Songs { number, items };
+        self.fresh = true;
+    }
+
+    /// Whether its queue is to be asked for now.
+    pub(super) fn wants_songs(&mut self, now: Instant) -> bool {
+        if self.serial().is_none() || self.giving.is_some() || self.view.said.cmd < self.changed || self.view.waiting > 0 {
+            return false;
+        }
+        let said = &self.view.said;
+        let here = self.songs.number == said.queue && said.track.as_ref().is_none_or(|t| self.songs.at(said.index).is_some_and(|s| s.id == t.id));
+        // Another question once there's an answer, and one that didn't help isn't asked over and over.
+        let wait = match self.asked {
+            Some((number, at)) if number == said.queue || !self.answered => now < at + ASK_AGAIN,
+            _ => false,
+        };
+        if here || wait || !has_song(said) {
+            return false;
+        }
+        self.asked = Some((said.queue, now));
+        self.answered = false;
+        true
+    }
+
+    /// It did number `n`, or not (`refused`). True if that was a whole queue it didn't take.
+    pub(super) fn refused(&mut self, n: u64) -> bool {
+        if n == self.changed {
+            // Whatever it has now is asked for.
+            self.changed = 0;
+            self.songs.number = 0;
+            self.asked = None;
+        }
+        let queue = self.before.take_if(|(sent, _)| *sent == n).map(|(_, songs)| songs);
+        let lost = queue.is_some();
+        if let Some(songs) = queue {
+            self.songs = songs;
+            self.fresh = true;
+        }
+        self.view.refused(n);
+        lost
+    }
+
+    /// The songs to show, each with its place there, and which of them plays. The one playing
+    /// is always among them, as `unnamed` if it only exists on the phone, and it's the only one
+    /// while the rest aren't known. `None`: nothing plays there.
+    pub(super) fn arranged(&self, hide_explicit: bool, unnamed: impl FnOnce() -> Track) -> Option<(Vec<(usize, Track)>, usize)> {
+        let s = &self.view.shown;
+        if !has_song(s) {
+            return None;
+        }
+        let current = s.track.clone().unwrap_or_else(unnamed);
+        let known = self.songs.at(s.index).map_or(self.songs.number != 0 && self.songs.number == s.queue, |t| t.id == current.id);
+        let mut items: Vec<(usize, Track)> = if known {
+            self.songs.items.iter().filter(|(p, t)| *p != s.index && !(hide_explicit && t.explicit)).cloned().collect()
+        } else {
+            Vec::new()
+        };
+        let i = items.partition_point(|(p, _)| *p < s.index);
+        items.insert(i, (s.index, current));
+        Some((items, i))
+    }
+
+    /// When something here is due by itself.
+    pub(super) fn wake(&self) -> Option<Instant> {
+        let v = &self.view;
+        [
+            match self.reach {
+                Reach::Lost { until } => Some(until),
+                Reach::On(_) => None,
+            },
+            self.taking.map(|(_, until)| until),
+            (v.waiting > 0).then_some(v.until),
+            v.turning.and(v.turned).map(|t| t + VOLUME_EVERY),
+            // Looked at again and again while it waits for its songs.
+            self.giving.as_ref().map(|g| g.since),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+}
+
+/// The music came back, and still plays on the phone until it does here: then it's told to
+/// stop, also if that's after its connection was lost for a while.
+#[derive(Debug)]
+pub(super) struct Handing {
+    id: String,
+    serial: Option<u64>,
+    until: Instant,
+    /// It couldn't be played here: the phone goes on, until something does play here.
+    pub(super) failed: bool,
+    /// It isn't shown here any more, and knows.
+    unwatched: bool,
+    /// It's to stop: that's for its next connection, if it has none.
+    here: bool,
+}
+
+/// What a phone that handed the music back is to be told.
+#[derive(Debug, PartialEq)]
+pub(super) enum Hand {
+    Nothing,
+    /// The phone at that connection plays on, unwatched.
+    GoOn(u64),
+    /// It's to stop, the music being here.
+    Stop(u64),
+    /// It's been too long: that's its own by now.
+    Over,
+}
+
+impl Handing {
+    pub(super) fn new(id: String, serial: u64, now: Instant) -> Self {
+        Self { id, serial: Some(serial), until: now + STOPS_IN, failed: false, unwatched: false, here: false }
+    }
+
+    /// `started`: something plays here. `waits`: a song does, for Play.
+    pub(super) fn step(&mut self, started: bool, waits: bool, now: Instant) -> Hand {
+        self.here |= started || (waits && !self.failed);
+        match self.serial {
+            _ if now >= self.until => Hand::Over,
+            Some(serial) if self.here => Hand::Stop(serial),
+            Some(serial) if self.failed && !self.unwatched => {
+                self.unwatched = true;
+                Hand::GoOn(serial)
+            }
+            _ => Hand::Nothing,
+        }
+    }
+}
+
+/// What becomes of the place when one on this computer, or a speaker, is picked.
+#[derive(Debug, PartialEq)]
+pub(super) enum Picked {
+    /// It is already.
+    Here,
+    /// A phone was asked to take over: it isn't to any more.
+    CalledOff,
+    /// The phone at `serial` is to be asked for the music.
+    Ask { serial: u64 },
+    /// There's no phone to ask.
+    Gone,
+}
+
+/// Where the music plays. Only one is ever the place: here, unless there's an `away`.
+#[derive(Default)]
+pub(super) struct Where {
+    pub(super) called: Option<Call>,
+    /// It was called off: until then, that phone doesn't get the music by having been called.
+    off: Option<(u64, Instant)>,
+    pub(super) away: Option<Away>,
+    pub(super) handing: Option<Handing>,
+    /// The phone whose music waits here since its connection was lost, and the play that is.
+    pub(super) left: Option<(String, u64)>,
+}
+
+impl Where {
+    /// Whether the phone at `serial` is to be asked, which it isn't again while it's on its way.
+    pub(super) fn call(&mut self, serial: u64, id: &str, name: &str, shown: bool, now: Instant) -> bool {
+        let new = self.called.as_ref().is_none_or(|c| c.serial != serial);
+        if new {
+            self.called = Some(Call { serial, id: id.to_owned(), name: name.to_owned(), until: now + COMES_IN, shown });
+            self.off = None;
+        }
+        new
+    }
+
+    /// It won't come: its name.
+    pub(super) fn stays(&mut self, serial: u64) -> Option<String> {
+        self.called.take_if(|c| c.serial == serial).map(|c| c.name)
+    }
+
+    /// It didn't come in time: its name.
+    pub(super) fn late(&mut self, now: Instant) -> Option<String> {
+        self.called.take_if(|c| now >= c.until).map(|c| c.name)
+    }
+
+    /// A phone asks for the music. `false`: it doesn't get it.
+    pub(super) fn may_take(&self, serial: u64, now: Instant) -> bool {
+        self.away.is_none() && !self.is_off(serial, now)
+    }
+
+    /// It got it. One that says when it plays is still on its way until then.
+    pub(super) fn took(&mut self) {
+        self.called.take_if(|c| !c.shown);
+    }
+
+    fn is_off(&self, serial: u64, now: Instant) -> bool {
+        self.off.is_some_and(|(s, until)| s == serial && now < until)
+    }
+
+    /// The phone at `serial` says the music plays there now. `false`: it's not to, as a place
+    /// here was picked meanwhile, and is told so.
+    pub(super) fn moved(&mut self, serial: u64, now: Instant) -> bool {
+        if self.is_off(serial, now) {
+            self.off = None;
+            return false;
+        }
+        self.called = None;
+        self.handing = None;
+        true
+    }
+
+    /// What `serial`'s phone does isn't shown any more, and the place is here: the one it was.
+    pub(super) fn here(&mut self) -> Option<Away> {
+        self.called = None;
+        self.away.take()
+    }
+
+    /// A place on this computer, or a speaker, was picked.
+    pub(super) fn picked(&mut self, now: Instant) -> Picked {
+        if let Some(c) = self.called.take() {
+            if c.shown {
+                self.off = Some((c.serial, now + COMES_IN));
+                return Picked::CalledOff;
+            }
+            // It comes all the same, as it always did.
+            self.called = Some(c);
+        }
+        match &self.away {
+            None => Picked::Here,
+            Some(a) if a.taking.is_some() => Picked::Here,
+            Some(a) => match a.reach {
+                // A queue that hasn't gone out yet doesn't need to come back.
+                Reach::On(serial) if a.giving.is_none() => Picked::Ask { serial },
+                _ => Picked::Gone,
+            },
+        }
+    }
+
+    /// The connection `serial` ended. `forgotten`: the phone isn't paired any more. Whether
+    /// it's to be the place no longer.
+    pub(super) fn closed(&mut self, serial: u64, forgotten: bool, now: Instant) -> bool {
+        if let Some(h) = self.handing.as_mut().filter(|h| h.serial == Some(serial)) {
+            h.serial = None;
+        }
+        let Some(away) = self.away.as_mut().filter(|a| a.reach == Reach::On(serial)) else { return false };
+        away.reach = Reach::Lost { until: now + BACK_IN };
+        // It may never have been asked.
+        forgotten || away.taking.take().is_some()
+    }
+
+    /// The phone `id` connected as `serial`. Whether it's the place, and is to be told so.
+    pub(super) fn opened(&mut self, id: &str, serial: u64) -> bool {
+        if let Some(c) = self.called.as_mut().filter(|c| c.id == id) {
+            c.serial = serial;
+        }
+        if let Some(h) = self.handing.as_mut().filter(|h| h.id == id) {
+            h.serial = Some(serial);
+        }
+        let Some(away) = self.away.as_mut().filter(|a| a.id == id) else { return false };
+        away.reach = Reach::On(serial);
+        // What was asked of it before is numbered apart from what will be.
+        (away.taking, away.asked, away.answered, away.changed, away.before) = (None, None, false, 0, None);
+        away.songs.number = 0;
+        if away.giving.is_none() {
+            away.view.take_word();
+        }
+        true
+    }
+
+    /// The phone has been gone, or silent about handing the music back, for too long: whether
+    /// the place is here again without it.
+    pub(super) fn given_up(&self, now: Instant) -> bool {
+        self.away.as_ref().is_some_and(|a| {
+            let lost = matches!(a.reach, Reach::Lost { until } if now >= until);
+            lost || a.taking.is_some_and(|(_, until)| now >= until)
+        })
+    }
+
+    /// When something here is due by itself.
+    pub(super) fn wake(&self) -> Option<Instant> {
+        [self.called.as_ref().map(|c| c.until), self.away.as_ref().and_then(Away::wake)].into_iter().flatten().min()
+    }
+}
+
+/// `songs` as a phone can play them, and the place of the one at `index` among those.
+/// `None`: that one it can't, as it's a file on this computer.
+pub(super) fn playable(songs: Vec<Track>, index: usize) -> Option<(Vec<Track>, usize)> {
+    if !songs.get(index).is_some_and(|t| is_video_id(&t.id)) {
+        return None;
+    }
+    let before = songs[..index].iter().filter(|t| is_video_id(&t.id)).count();
+    Some((songs.into_iter().filter(|t| is_video_id(&t.id)).collect(), before))
+}
+
+/// What's shown of a phone that just took over a song from here, until it says so itself.
+pub(super) fn as_here(track: Option<Track>, (index, count): (usize, usize), playing: bool, pos: Duration, dur: Duration, volume: f32) -> There {
+    There {
+        track,
+        index,
+        count,
+        playing,
+        loading: false,
+        pos,
+        dur,
+        liked: false,
+        disliked: false,
+        repeat: RepeatMode::Off,
+        shuffle: false,
+        volume,
+        jam: false,
+        queue: 0,
+        speed: 1.0,
+        cmd: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: Duration = Duration::from_secs(1);
+
+    fn song(n: usize) -> Track {
+        Track { id: format!("{n:011}"), title: format!("Song {n}"), duration: Some(200), ..Default::default() }
+    }
+
+    /// A phone playing song `index` of 10, at 0:30, its queue being number 7.
+    fn state(index: usize, cmd: u64) -> There {
+        There { queue: 7, cmd, ..as_here(Some(song(index)), (index, 10), true, S * 30, S * 200, 0.5) }
+    }
+
+    fn away(now: Instant) -> Away {
+        let songs = Songs { number: 7, items: (0..10).map(|i| (i, song(i))).collect() };
+        Away::new("aa".into(), "Pocket".into(), 1, View::new(state(3, 0), now), songs)
+    }
+
+    fn at(now: Instant) -> Where {
+        Where { away: Some(away(now)), ..Where::default() }
+    }
+
+    fn unnamed() -> Track {
+        Track { title: "A song".into(), ..Default::default() }
+    }
+
+    /// The numbers of the songs shown, and which plays.
+    fn shown(a: &Away) -> (Vec<usize>, usize) {
+        let (items, i) = a.arranged(false, unnamed).unwrap();
+        (items.iter().map(|(_, t)| t.id.parse().unwrap()).collect(), i)
+    }
+
+    #[test]
+    fn a_phone_thats_called_comes_or_doesnt() {
+        let (mut w, now) = (Where::default(), Instant::now());
+        assert!(w.call(1, "aa", "Pocket", true, now));
+        // Clicked again, it's on its way already.
+        assert!(!w.call(1, "aa", "Pocket", true, now + COMES_IN / 2));
+        // Another's answer isn't its own.
+        assert_eq!(w.stays(2), None);
+        assert_eq!(w.late(now + COMES_IN / 2), None);
+        assert_eq!(w.late(now + COMES_IN), Some("Pocket".to_owned()));
+        assert_eq!(w.late(now + COMES_IN * 2), None);
+        assert!(w.call(1, "aa", "Pocket", true, now));
+        assert_eq!(w.stays(1), Some("Pocket".to_owned()));
+        assert_eq!(w.late(now + COMES_IN), None);
+        // Another phone, after all.
+        assert!(w.call(1, "aa", "Pocket", true, now) && w.call(2, "bb", "Purse", true, now));
+        assert_eq!(w.late(now + COMES_IN), Some("Purse".to_owned()));
+        // One from before takes the music, and that's all that's heard of it.
+        assert!(w.call(1, "aa", "Pocket", false, now) && w.may_take(1, now));
+        w.took();
+        assert_eq!(w.called, None);
+    }
+
+    #[test]
+    fn a_phone_is_on_its_way_until_it_plays() {
+        let (mut w, now) = (Where::default(), Instant::now());
+        w.call(1, "aa", "Pocket", true, now);
+        assert!(w.may_take(1, now));
+        w.took();
+        assert!(w.called.is_some());
+        assert!(w.moved(1, now) && w.called.is_none());
+        // It connected anew in between.
+        w.call(1, "aa", "Pocket", true, now);
+        assert!(!w.opened("aa", 2));
+        assert_eq!(w.stays(2), Some("Pocket".to_owned()));
+    }
+
+    #[test]
+    fn a_place_here_picked_meanwhile_calls_it_off() {
+        let (mut w, now) = (Where::default(), Instant::now());
+        // Before it asked for the music, and after it got it.
+        for got in [false, true] {
+            w.call(1, "aa", "Pocket", true, now);
+            if got {
+                assert!(w.may_take(1, now));
+                w.took();
+            }
+            assert_eq!(w.picked(now), Picked::CalledOff);
+            assert!(!w.may_take(1, now) && w.may_take(2, now));
+            assert!(!w.moved(1, now));
+            // Taken over on the phone later, it's as ever.
+            assert!(w.may_take(1, now) && w.moved(1, now));
+        }
+        w.call(1, "aa", "Pocket", true, now);
+        w.picked(now);
+        assert!(w.may_take(1, now + COMES_IN));
+        // Clicked again, it's to come.
+        w.call(1, "aa", "Pocket", true, now);
+        assert!(w.may_take(1, now) && w.moved(1, now));
+        assert_eq!(w.picked(now), Picked::Here);
+    }
+
+    #[test]
+    fn the_music_is_asked_back_once() {
+        let now = Instant::now();
+        let mut w = at(now);
+        // Nobody gets it from here while it isn't.
+        assert!(!w.may_take(1, now) && !w.may_take(2, now));
+        assert_eq!(w.picked(now), Picked::Ask { serial: 1 });
+        w.away.as_mut().unwrap().taking = Some((4, now + GIVES_IN));
+        assert_eq!(w.picked(now), Picked::Here);
+        assert!(!w.given_up(now) && w.given_up(now + GIVES_IN));
+        assert!(w.here().is_some() && w.away.is_none() && !w.given_up(now + GIVES_IN));
+    }
+
+    #[test]
+    fn a_phone_stops_once_the_music_is_here() {
+        let now = Instant::now();
+        let handing = || Where { handing: Some(Handing::new("aa".into(), 1, now)), ..Where::default() };
+        let step = |w: &mut Where, started, waits| w.handing.as_mut().unwrap().step(started, waits, now);
+        let mut w = handing();
+        assert_eq!(step(&mut w, false, false), Hand::Nothing);
+        assert_eq!(step(&mut w, true, false), Hand::Stop(1));
+        // Paused before it had loaded, or paused there already.
+        assert_eq!(step(&mut handing(), false, true), Hand::Stop(1));
+        // It wouldn't play, and waits: the phone goes on, until something does.
+        let mut w = handing();
+        w.handing.as_mut().unwrap().failed = true;
+        assert_eq!(step(&mut w, false, true), Hand::GoOn(1));
+        assert_eq!(step(&mut w, false, true), Hand::Nothing);
+        assert_eq!(step(&mut w, true, false), Hand::Stop(1));
+        // Gone as the music was loading here: it's told when it's back.
+        let mut w = handing();
+        assert!(!w.closed(1, false, now));
+        assert_eq!(step(&mut w, true, false), Hand::Nothing);
+        assert!(!w.opened("bb", 2));
+        assert_eq!(step(&mut w, false, false), Hand::Nothing);
+        assert!(!w.opened("aa", 3));
+        assert_eq!(step(&mut w, false, false), Hand::Stop(3));
+        assert_eq!(w.handing.as_mut().unwrap().step(true, false, now + STOPS_IN), Hand::Over);
+        // It took it over again itself.
+        assert!(w.moved(3, now) && w.handing.is_none());
+    }
+
+    #[test]
+    fn a_lost_phone_is_the_place_for_a_while() {
+        let now = Instant::now();
+        let mut w = at(now);
+        // Not its connection.
+        assert!(!w.closed(9, false, now));
+        assert_eq!(w.away.as_ref().unwrap().serial(), Some(1));
+        assert!(!w.closed(1, false, now));
+        assert_eq!(w.away.as_ref().unwrap().takes_commands(), None);
+        assert!(!w.given_up(now + BACK_IN / 2));
+        // Another phone isn't it, and it's back.
+        assert!(!w.opened("bb", 2) && w.opened("aa", 3));
+        assert!(!w.given_up(now + BACK_IN) && w.away.as_ref().unwrap().serial() == Some(3));
+        // The new connection may come before the end of the old one.
+        assert!(w.opened("aa", 4) && !w.closed(3, false, now));
+        assert_eq!(w.away.as_ref().unwrap().serial(), Some(4));
+        assert!(!w.closed(4, false, now) && w.given_up(now + BACK_IN));
+        // With nobody to ask, it's here at once.
+        assert_eq!(w.picked(now), Picked::Gone);
+        // Forgotten, or lost as the music was to come back.
+        assert!(at(now).closed(1, true, now));
+        let mut w = at(now);
+        w.away.as_mut().unwrap().taking = Some((4, now + GIVES_IN));
+        assert!(w.closed(1, false, now));
+    }
+
+    #[test]
+    fn a_tap_isnt_taken_back() {
+        let now = Instant::now();
+        let mut v = View::new(state(3, 0), now);
+        assert_eq!(v.pos(now + S * 10), S * 40);
+        v.ask(1, &Cmd::Pause { moved: false }, now + S);
+        assert!(!v.shown.playing && v.pos(now + S * 5) == S * 31);
+        // From before it, and a place that is too.
+        v.hear(state(3, 0), now + S);
+        v.tick(S * 32, now + S);
+        assert!(!v.shown.playing && v.pos(now + S * 5) == S * 31);
+        // Two at once: the first one's isn't the word on both.
+        v.ask(2, &Cmd::Like(true), now + S);
+        v.hear(There { playing: false, ..state(3, 1) }, now + S);
+        assert!(v.shown.liked && !v.shown.playing);
+        v.hear(There { playing: false, liked: true, ..state(3, 2) }, now + S);
+        assert!(v.shown.liked && v.waiting == 0);
+        // Said no to, or never answered, it's as the phone says.
+        v.ask(3, &Cmd::Seek(S * 100), now + S);
+        assert_eq!(v.pos(now + S), S * 100);
+        v.refused(2);
+        assert_eq!(v.pos(now + S), S * 100);
+        v.refused(3);
+        assert_eq!(v.pos(now + S), S * 30);
+        v.ask(4, &Cmd::Dislike(true), now + S);
+        assert!(v.shown.disliked && !v.shown.liked);
+        v.settle(now + S + PATIENCE / 2);
+        assert!(v.shown.disliked);
+        v.settle(now + S + PATIENCE);
+        assert!(!v.shown.disliked && v.shown.liked);
+    }
+
+    #[test]
+    fn a_songs_place_is_counted_at_its_speed_to_its_end() {
+        let now = Instant::now();
+        let fast = View::new(There { speed: 1.5, ..state(3, 0) }, now);
+        assert_eq!((fast.pos(now + S * 10), fast.pos(now + S * 1000)), (S * 45, S * 200));
+        let loading = View::new(There { loading: true, ..state(3, 0) }, now);
+        assert_eq!(loading.pos(now + S * 10), S * 30);
+        let no_length = View::new(There { dur: Duration::ZERO, ..state(3, 0) }, now);
+        assert_eq!(no_length.pos(now + S * 1000), S * 1030);
+    }
+
+    #[test]
+    fn a_dragged_volume_goes_out_now_and_then_and_the_last_always() {
+        let now = Instant::now();
+        let mut v = View::new(state(3, 0), now);
+        v.turn(0.6);
+        assert_eq!(v.volume_due(now), Some(0.6));
+        v.turn(0.7);
+        v.turn(0.8);
+        assert_eq!(v.volume_due(now + VOLUME_EVERY / 2), None);
+        // One on its way out isn't taken back either.
+        v.hear(state(3, 0), now);
+        assert_eq!(v.shown.volume, 0.8);
+        assert_eq!(v.volume_due(now + VOLUME_EVERY), Some(0.8));
+        assert_eq!(v.volume_due(now + S), None);
+    }
+
+    #[test]
+    fn the_queue_changes_here_as_it_will_there() {
+        let now = Instant::now();
+        let mut a = away(now);
+        assert_eq!(shown(&a), ((0..10).collect(), 3));
+        a.command(1, &Cmd::Remove { index: 1, id: song(1).id }, now);
+        assert_eq!(shown(&a), (vec![0, 2, 3, 4, 5, 6, 7, 8, 9], 2));
+        a.command(2, &Cmd::Move { from: 8, to: 3, id: song(9).id }, now);
+        assert_eq!(shown(&a), (vec![0, 2, 3, 9, 4, 5, 6, 7, 8], 2));
+        a.command(3, &Cmd::Move { from: 0, to: 4, id: song(0).id }, now);
+        assert_eq!(shown(&a), (vec![2, 3, 9, 4, 0, 5, 6, 7, 8], 1));
+        a.command(4, &Cmd::Jump { index: 4, id: song(0).id }, now);
+        assert_eq!(shown(&a), (vec![2, 3, 9, 4, 0, 5, 6, 7, 8], 4));
+        assert!(a.view.shown.loading && a.view.pos(now + S * 5).is_zero());
+        // Its queue as it was asked for before that isn't taken, and it's asked for once it's done.
+        a.songs(7, vec![(0, song(0))]);
+        assert_eq!(shown(&a).0.len(), 9);
+        assert!(!a.wants_songs(now));
+        a.hear(There { queue: 8, ..state(4, 4) }, now);
+        assert!(a.wants_songs(now) && !a.wants_songs(now));
+    }
+
+    #[test]
+    fn its_queue_is_asked_for_when_its_another() {
+        let now = Instant::now();
+        let mut a = away(now);
+        assert!(!a.wants_songs(now));
+        a.hear(There { queue: 8, ..state(4, 0) }, now);
+        assert!(a.wants_songs(now) && !a.wants_songs(now + S));
+        // One at a time, but not for ever.
+        a.hear(There { queue: 9, ..state(4, 0) }, now);
+        assert!(!a.wants_songs(now + S));
+        a.songs(8, vec![(4, song(4))]);
+        assert!(a.wants_songs(now + S));
+        a.songs(9, vec![(3, song(3))]);
+        // The song isn't in it: that's asked again, though not at once.
+        assert!(!a.wants_songs(now + S * 2) && a.wants_songs(now + S + ASK_AGAIN));
+        a.hear(as_here(None, (0, 0), false, Duration::ZERO, Duration::ZERO, 1.0), now);
+        assert!(!a.wants_songs(now + S * 60) && a.arranged(false, unnamed).is_none());
+    }
+
+    #[test]
+    fn the_song_playing_is_always_shown() {
+        let now = Instant::now();
+        let mut a = away(now);
+        // Another than its queue has there: just that one, until the queue comes.
+        a.hear(There { track: Some(song(42)), queue: 8, ..state(5, 0) }, now);
+        assert_eq!(shown(&a), (vec![42], 0));
+        // One that's only on the phone, in a queue that leaves it out.
+        a.hear(There { track: None, queue: 9, ..state(1, 0) }, now);
+        a.songs(9, vec![(0, song(0)), (2, song(2))]);
+        let (items, i) = a.arranged(false, unnamed).unwrap();
+        assert_eq!((i, items.len(), items[1].0, items[1].1.title.as_str()), (1, 3, 1, "A song"));
+        // Explicit ones hidden here aren't shown, but for the one playing.
+        let explicit = |n| Track { explicit: true, ..song(n) };
+        a.hear(There { track: Some(explicit(1)), queue: 9, ..state(1, 0) }, now);
+        a.songs(9, vec![(0, explicit(0)), (1, explicit(1)), (2, song(2))]);
+        let (items, i) = a.arranged(true, unnamed).unwrap();
+        assert_eq!((i, items.iter().map(|(p, _)| *p).collect::<Vec<_>>()), (0, vec![1, 2]));
+    }
+
+    #[test]
+    fn a_new_queue_plays_there_or_the_old_one_is_back() {
+        let now = Instant::now();
+        let mut a = away(now);
+        a.give(song(20), Duration::ZERO, now);
+        assert!(a.takes_commands().is_none() && a.view.shown.loading);
+        let g = a.giving.as_ref().unwrap();
+        assert!(g.ready(false, false, now) && !g.ready(true, false, now) && g.ready(true, true, now + RADIO_IN));
+        assert!(!g.ready(false, true, now) && g.ready(false, true, now + REST_IN));
+        a.hear(state(3, 0), now);
+        assert_eq!(a.view.shown.track, Some(song(20)));
+        a.gave(1, vec![song(20), song(21)], 0, Duration::ZERO, now);
+        assert_eq!(shown(&a), (vec![20, 21], 0));
+        // Said before it was there.
+        a.hear(state(4, 0), now);
+        assert_eq!(shown(&a), (vec![20, 21], 0));
+        assert!(a.refused(1));
+        assert_eq!(shown(&a), ((0..10).collect(), 4));
+        // Taken, a no to something later leaves it be.
+        a.gave(2, vec![song(20), song(21)], 1, Duration::ZERO, now);
+        a.hear(There { track: Some(song(21)), queue: 8, count: 2, ..state(1, 2) }, now);
+        assert!(!a.refused(3));
+        assert_eq!(shown(&a), (vec![20, 21], 1));
+    }
+
+    #[test]
+    fn a_file_here_isnt_for_a_phone() {
+        let file = || Track { id: "file:C:/a.flac".into(), ..Default::default() };
+        let queue = || vec![file(), song(1), file(), song(2)];
+        assert_eq!(playable(queue(), 3), Some((vec![song(1), song(2)], 1)));
+        assert_eq!(playable(queue(), 1), Some((vec![song(1), song(2)], 0)));
+        assert_eq!(playable(queue(), 0), None);
+        assert_eq!(playable(queue(), 9), None);
+    }
+}

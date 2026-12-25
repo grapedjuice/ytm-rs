@@ -1,6 +1,6 @@
 //! Aeri Link's side of the app (`crate::aerilink` has the connection): what a paired phone is
-//! told, what its commands do, moving the music between the two, what's kept the same on
-//! both, and its part of Settings › Connections.
+//! told, what its commands do, moving the music between the two (`there.rs` and `place.rs` have
+//! what's on the phone), what's kept the same on both, and its part of Settings › Connections.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -12,8 +12,9 @@ use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
-use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, When, can_share, hash, saved_sources, valid_artist};
+use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, saved_sources, valid_artist};
 use crate::audio::Normalize;
+use crate::model::Track;
 use crate::preset;
 use crate::remote::RepeatMode;
 use crate::sources::{AddError, UserSource, shown};
@@ -26,6 +27,9 @@ use super::responses::remote_move;
 use super::song_sound::Eq;
 use super::widgets::pill;
 use super::{Action, App, Dialog, Repeat};
+
+mod place;
+mod there;
 
 /// How long a change made here rests before it's looked at: a slider may still be moving.
 const REST: Duration = Duration::from_millis(1500);
@@ -41,8 +45,6 @@ const BEFORE: usize = 50;
 const AFTER: usize = 500;
 /// How long a command has to show in the player before a phone is told how things are.
 const SETTLE: Duration = Duration::from_millis(400);
-/// How long a phone has to take over what plays, once it was asked to.
-const COMES_IN: Duration = Duration::from_secs(15);
 /// This far (ms) from where playing on would have brought it, the position was moved.
 const MOVED: u64 = 1000;
 /// The most themes and sources there can be with a phone's among them.
@@ -54,6 +56,8 @@ const ITEMS: usize = LARGE - 64 * 1024;
 /// A connected phone.
 struct Phone {
     serial: u64,
+    /// The phone's own, the same at each connection.
+    id: String,
     name: String,
     /// What's kept the same with it, and what of that it hasn't been told of yet.
     kinds: Vec<Kind>,
@@ -65,40 +69,40 @@ struct Phone {
     speed: bool,
     /// It can be asked to take over what plays.
     comes: bool,
+    /// It says what it plays, and is controlled from here while the music is there.
+    control: bool,
+    /// What it last said it plays, and when.
+    last: Option<(There, Instant)>,
+    /// The number of the last thing asked of it.
+    asked: u64,
 }
 
-/// The phone that was asked to take over what plays: its connection, its name, and until when
-/// it has to ask for it.
-#[derive(Default)]
-struct Called(Option<(u64, String, Instant)>);
+/// The number for the next thing asked of the phone at `serial`, if it's connected.
+fn next_number(connected: &mut [Phone], serial: u64) -> Option<u64> {
+    let p = connected.iter_mut().find(|p| p.serial == serial)?;
+    p.asked += 1;
+    Some(p.asked)
+}
 
-impl Called {
-    /// Whether it's to be asked, which it isn't again while it's on its way.
-    fn call(&mut self, serial: u64, name: &str, now: Instant) -> bool {
-        let new = self.0.as_ref().is_none_or(|(s, ..)| *s != serial);
-        if new {
-            self.0 = Some((serial, name.to_owned(), now + COMES_IN));
-        }
-        new
-    }
-
-    /// It won't come: its name.
-    fn stays(&mut self, serial: u64) -> Option<String> {
-        self.0.take_if(|(s, ..)| *s == serial).map(|(_, name, _)| name)
-    }
-
-    /// It didn't come in time: its name.
-    fn late(&mut self, now: Instant) -> Option<String> {
-        self.0.take_if(|(.., until)| now >= *until).map(|(_, name, _)| name)
-    }
+/// Whether a phone is where the music plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PhoneIs {
+    NotIt,
+    /// It was asked to take over, and doesn't play yet.
+    Coming,
+    Place,
+    /// It's the place, but its connection is lost for the moment.
+    Reconnecting,
 }
 
 /// A paired phone, for "Play on".
 pub(super) struct PhonePlace {
     pub(super) name: String,
     pub(super) here: bool,
-    /// Its connection, if what plays can be moved there now.
+    /// Its connection, if it can be picked now: what plays moves there, or with nothing here,
+    /// what it plays is shown.
     pub(super) to: Option<u64>,
+    pub(super) is: PhoneIs,
 }
 
 /// What the phones were told is playing, but for the position, and where it was when.
@@ -199,7 +203,11 @@ pub(super) struct Phones {
     /// A command was done since: they're told again, even if nothing changed.
     due: bool,
     settling: Option<Settling>,
-    called: Called,
+    place: there::Where,
+    /// What was last put in the app for the phone that plays.
+    put: place::Put,
+    /// The volume Mute goes back to on this computer, while a phone plays.
+    unmute_kept: Option<Option<f32>>,
     looked: Option<Instant>,
     seen: Option<Seen>,
     /// The kinds that changed here and weren't looked at yet: when (ms since 1970), and since then.
@@ -231,6 +239,33 @@ impl Phones {
             std::thread::sleep(wait.min(Duration::from_millis(50)));
         }
         crate::aerilink::saved(STORED_IN);
+    }
+
+    /// One of them plays the music (`App::phone_plays`).
+    pub(super) fn on(&self) -> bool {
+        self.place.away.is_some()
+    }
+
+    /// Number `n` of the phone at `serial` was done, or it was said why not: the next state says so.
+    fn answered(&mut self, serial: u64, n: u64) {
+        if let Some(p) = self.connected.iter_mut().find(|p| p.serial == serial) {
+            p.done = p.done.max(n);
+        }
+        self.due = true;
+    }
+
+    /// What's to go to the phones: `body` with the song at `pos` (see `Told::holds`), unless
+    /// they know.
+    fn news(&mut self, body: Map<String, Value>, pos: u64, since: Option<Instant>, counted: f64) -> Option<State> {
+        if !self.due && self.told.as_ref().is_some_and(|t| t.holds(&body, pos, since, counted)) {
+            return None;
+        }
+        let mut whole = body.clone();
+        whole.insert("pos".into(), pos.into());
+        let handled = self.connected.iter().map(|p| (p.serial, p.done)).collect();
+        self.told = Some(Told { body, pos, at: Instant::now() });
+        self.due = false;
+        Some(State { body: Arc::new(whole), handled })
     }
 
     /// The code on show in the pairing dialog; `None` once a phone has used it.
@@ -345,16 +380,35 @@ fn queue_number(entries: &[Entry], index: Option<usize>) -> u64 {
     h.finish() >> 11
 }
 
+/// What the phones are told while the music is on one of them.
+fn nothing_plays(volume: f32) -> Map<String, Value> {
+    let body = json!({
+        "track": null,
+        "index": 0,
+        "count": 0,
+        "playing": false,
+        "loading": false,
+        "dur": 0,
+        "liked": false,
+        "disliked": false,
+        "repeat": "off",
+        "shuffle": false,
+        "volume": (f64::from(volume) * 100.0).round() / 100.0,
+        "jam": null,
+        "queue": 0,
+    });
+    if let Value::Object(body) = body { body } else { Map::new() }
+}
+
 /// The songs of `part` as a phone is sent them, up to where they'd be too much for a message.
-fn songs(part: &[Entry]) -> Vec<Value> {
+fn songs<'a>(part: impl Iterator<Item = &'a Track>) -> Vec<Value> {
     let mut room = ITEMS;
-    part.iter()
-        .map_while(|e| {
-            let song = serde_json::to_value(&e.track).ok()?;
-            room = room.checked_sub(song.to_string().len() + 1)?;
-            Some(song)
-        })
-        .collect()
+    part.map_while(|t| {
+        let song = serde_json::to_value(t).ok()?;
+        room = room.checked_sub(song.to_string().len() + 1)?;
+        Some(song)
+    })
+    .collect()
 }
 
 impl App {
@@ -364,6 +418,8 @@ impl App {
         let fixed = fixed_code();
         if !self.link_enabled && fixed.is_none() {
             if self.phones.link.is_running() {
+                self.phone_left();
+                self.swap_unmute(ctx);
                 // Switched on again, they're still what couldn't be read. When things changed may
                 // not be saved yet.
                 let ledger = self.phones.ledger.take();
@@ -420,12 +476,10 @@ impl App {
         if waiting && !crate::sources::loaded() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        if let Some(name) = self.phones.called.late(Instant::now()) {
+        if let Some(name) = self.phones.place.late(Instant::now()) {
             self.didnt_come(&name);
         }
-        if let Some((.., until)) = &self.phones.called.0 {
-            ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
-        }
+        self.sync_place(ctx);
         self.tell_state(ctx);
     }
 
@@ -433,14 +487,69 @@ impl App {
     pub(super) fn phone_places(&self) -> Vec<PhonePlace> {
         // As for a phone that takes over by itself (`give_to_phone`).
         let plays = self.queue.index.is_some() && !self.jam.active();
-        let comes = |serial: &u64| plays && self.phones.connected.iter().any(|p| p.serial == *serial && p.comes);
-        self.phones.link.phones().into_iter().map(|p| PhonePlace { name: p.name, here: p.here.is_some(), to: p.here.filter(comes) }).collect()
+        let place = &self.phones.place;
+        let to = |serial: &u64| {
+            let Some(p) = self.phones.connected.iter().find(|p| p.serial == *serial) else { return false };
+            match &place.away {
+                // Another one's music has to come back first.
+                Some(a) => a.id == p.id,
+                None => (plays && p.comes) || (!self.jam.active() && self.shows_as_it_is(p)),
+            }
+        };
+        let is = |id: &str, here: Option<u64>| match (&place.away, &place.called) {
+            (Some(a), _) if a.id == id => self.away_is(a),
+            (None, Some(c)) if c.shown && here.is_some_and(|s| c.is(s)) => PhoneIs::Coming,
+            _ => PhoneIs::NotIt,
+        };
+        let phones = self.phones.link.phones().into_iter();
+        phones.map(|p| PhonePlace { is: is(&p.id, p.here), name: p.name, here: p.here.is_some(), to: p.here.filter(to) }).collect()
+    }
+
+    /// The phone the music plays on, or is on its way to. The same as `phone_places` says.
+    pub(super) fn phone_place(&self) -> Option<PhonePlace> {
+        // Asked for by everything that's drawn: without a look at the paired ones, mostly.
+        let place = &self.phones.place;
+        if place.away.is_none() && place.called.is_none() {
+            return None;
+        }
+        self.phone_places().into_iter().find(|p| p.is != PhoneIs::NotIt)
+    }
+
+    fn away_is(&self, away: &there::Away) -> PhoneIs {
+        match away.reach {
+            // The music is on its way back, to the place that was picked.
+            _ if away.taking.is_some() => PhoneIs::NotIt,
+            there::Reach::On(_) => PhoneIs::Place,
+            there::Reach::Lost { .. } => PhoneIs::Reconnecting,
+        }
+    }
+
+    /// Picked, `p` is shown with what it plays, rather than given what's here: there's nothing
+    /// here, or it's only what `p` played as its connection was lost.
+    fn shows_as_it_is(&self, p: &Phone) -> bool {
+        let stale = || self.resume_at.is_some() && self.phones.place.left.as_ref().is_some_and(|(id, play)| *id == p.id && *play == self.generation);
+        p.control && p.last.as_ref().is_some_and(|(there, _)| there::has_song(there)) && (self.queue.index.is_none() || stale())
     }
 
     /// Have the phone at `serial` take over what plays, as if it was tapped there. It plays
     /// on here until it does.
     pub(super) fn move_to_phone(&mut self, serial: u64, name: &str) {
-        if self.phones.called.call(serial, name, Instant::now()) {
+        let Some(p) = self.phones.connected.iter().find(|p| p.serial == serial) else { return };
+        let (id, control) = (p.id.clone(), p.control);
+        if let Some(away) = &mut self.phones.place.away {
+            // It was to come back here, and isn't after all.
+            if away.id == id {
+                away.taking = None;
+            }
+            return;
+        }
+        if self.shows_as_it_is(p) {
+            return self.go_to_phone(serial, false);
+        }
+        if control && self.current().is_some_and(|t| !crate::jam::is_video_id(&t.id)) {
+            return self.phone_cant(name);
+        }
+        if self.phones.place.call(serial, &id, name, control, Instant::now()) {
             log::info!("link: asking a phone to take over");
             self.phones.link.send(serial, &json!({ "t": "come" }));
         }
@@ -520,12 +629,19 @@ impl App {
                     self.toast(tr!("settings-link-paired", name = name.as_str()));
                 }
                 Event::NotForgotten { name } => self.toast(tr!("settings-link-not-forgotten", name = name.as_str())),
-                Event::Closed { serial } => self.phones.connected.retain(|p| p.serial != serial),
+                Event::Closed { serial } => self.on_closed(serial),
                 // Not of one that was forgotten or replaced by now.
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
-                Event::Open { serial, name, kinds, since, speed, comes } => {
-                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes });
+                Event::Open { serial, id, name, kinds, since, speed, comes, control } => {
+                    let place = self.phones.place.opened(&id, serial);
+                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0 });
                     self.phones.due = true;
+                    match place {
+                        true if control => self.phones.link.send(serial, &crate::aerilink::watch_message(true)),
+                        // It's an older version of itself.
+                        true => self.phone_left(),
+                        false => {}
+                    }
                 }
                 Event::Asked { serial, ask, room } if ask.kind() == Some(Kind::Sources) => match self.sources_known() {
                     Some(true) => self.on_phone(serial, ask),
@@ -538,19 +654,69 @@ impl App {
         }
     }
 
+    fn on_closed(&mut self, serial: u64) {
+        self.phones.connected.retain(|p| p.serial != serial);
+        let forgotten = self.phones.place.away.as_ref().is_some_and(|a| self.phones.link.phones().iter().all(|p| p.id != a.id));
+        if self.phones.place.closed(serial, forgotten, Instant::now()) {
+            self.phone_left();
+        }
+    }
+
+    /// The phone at `serial`, if it's where the music plays.
+    fn away_at(&mut self, serial: u64) -> Option<&mut there::Away> {
+        self.phones.place.away.as_mut().filter(|a| a.serial() == Some(serial))
+    }
+
     fn on_phone(&mut self, serial: u64, ask: Ask) {
+        let now = Instant::now();
         let (n, done) = match ask {
+            Ask::There(there) => {
+                if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
+                    p.last = Some(((*there).clone(), now));
+                }
+                // What was turned here a moment ago isn't in it yet.
+                self.phone_knobs();
+                if let Some(away) = self.away_at(serial) {
+                    away.hear(*there, now);
+                    self.show_phone();
+                }
+                return;
+            }
+            Ask::At(pos) => {
+                if let Some((there, at)) = self.phones.connected.iter_mut().find(|p| p.serial == serial).and_then(|p| p.last.as_mut()) {
+                    (there.pos, *at) = (pos, now);
+                }
+                if let Some(away) = self.away_at(serial) {
+                    away.view.tick(pos, now);
+                }
+                return;
+            }
+            Ask::Songs { number, items } => {
+                if let Some(away) = self.away_at(serial) {
+                    away.songs(number, items);
+                }
+                return;
+            }
+            // Its state says what came of it.
+            Ask::Done { .. } => return,
+            Ask::Refused { n: Some(n), code } => return self.on_phone_refused(serial, n, &code),
+            Ask::Refused { n: None, .. } => return,
+            Ask::Given { re, give } => return self.on_given(serial, re, *give),
+            Ask::Cmd { n, cmd: Cmd::Pause { moved: true } } => (n, self.on_moved(serial).map(|()| None)),
+            // There's nothing here for it to control.
+            Ask::Cmd { n, cmd } if self.phone_plays() => (n, if matches!(cmd, Cmd::Pause { .. }) { Ok(None) } else { Err("empty") }),
             Ask::Cmd { n, cmd } => (n, self.on_phone_cmd(cmd).map(|()| None)),
-            Ask::Give { n, give } => (n, self.take_from_phone(*give).map(|()| None)),
+            Ask::Give { n, give } => (n, self.take_from_phone(serial, *give).map(|()| None)),
+            Ask::Take { n } if !self.phones.place.may_take(serial, now) => (n, Err("empty")),
             Ask::Take { n } => {
                 let give = self.give_to_phone(n);
                 if give.is_ok() {
-                    self.phones.called = Called::default();
+                    self.phones.place.took();
                 }
                 (n, give.map(Some))
             }
             Ask::Stay => {
-                if let Some(name) = self.phones.called.stays(serial) {
+                if let Some(name) = self.phones.place.stays(serial) {
                     self.didnt_come(&name);
                 }
                 return;
@@ -567,10 +733,25 @@ impl App {
             Err(code) => json!({ "t": "no", "n": n, "code": code }),
         };
         self.phones.link.send(serial, &answer);
-        if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
-            p.done = p.done.max(n);
+        self.phones.answered(serial, n);
+    }
+
+    /// The phone at `serial` plays the music now, as it says: it's shown here as the place, and
+    /// the player here stops.
+    fn on_moved(&mut self, serial: u64) -> Result<(), &'static str> {
+        if self.jam.active() {
+            return Err("jam");
         }
-        self.phones.due = true;
+        if self.away_at(serial).is_some() {
+            return Ok(());
+        }
+        if self.phones.place.moved(serial, Instant::now()) {
+            self.go_to_phone(serial, true);
+        } else {
+            // A place here was picked while it loaded: it plays on here.
+            self.pause_phone(serial);
+        }
+        Ok(())
     }
 
     /// Most of it is what a remote client's do (`on_remote`), but that a phone is told when
@@ -579,7 +760,7 @@ impl App {
         let guest = self.jam.guest();
         let there = |app: &App, index: usize, id: &str| app.queue.entries.get(index).is_some_and(|e| e.track.id == id);
         match cmd {
-            Cmd::Play | Cmd::Pause => {
+            Cmd::Play | Cmd::Pause { .. } => {
                 let on = cmd == Cmd::Play;
                 self.set_playing(on);
                 if !guest && self.queue.index.is_some() {
@@ -618,7 +799,7 @@ impl App {
             }
             Cmd::Dislike(on) => {
                 let track = self.playing_track().cloned().ok_or("empty")?;
-                if (self.ratings.get(&track.id) == Some(crate::ytm::SongRating::Dislike)) != on {
+                if self.heard_disliked() != on {
                     self.apply(if on { Action::Dislike(track) } else { Action::RemoveDislike(track.id) });
                 }
             }
@@ -651,8 +832,8 @@ impl App {
         Ok(())
     }
 
-    /// Play here what a phone was playing, from where it was.
-    fn take_from_phone(&mut self, give: Give) -> Result<(), &'static str> {
+    /// Play here what the phone at `serial` was playing, from where it was.
+    fn take_from_phone(&mut self, serial: u64, give: Give) -> Result<(), &'static str> {
         if self.jam.active() {
             return Err("jam");
         }
@@ -661,6 +842,7 @@ impl App {
             return Err("empty");
         }
         log::info!("link: taking over a queue of {} songs", give.items.len());
+        self.phone_gives_way(serial);
         self.phones.settle(Some(give.playing), None);
         self.take_over(give);
         Ok(())
@@ -668,34 +850,48 @@ impl App {
 
     /// What plays here, for a phone to play on. It goes on here until the phone does.
     fn give_to_phone(&self, n: u64) -> Result<Value, &'static str> {
+        let pos = super::playback::shifted(self.current_at(), -self.video_offset());
+        self.queue_to_give("re", n, pos, self.playing() || self.buffering).map(|(message, ..)| message)
+    }
+
+    /// The queue for a phone to play from `pos`, in answer to its number `n` (`key`: "re"), or
+    /// as this computer's own.
+    fn queue_to_give(&self, key: &str, n: u64, pos: Duration, playing: bool) -> place::Given {
         if self.jam.active() {
             return Err("jam");
         }
         let (first, part) = self.queue.around(BEFORE, AFTER + 1).ok_or("empty")?;
-        let items = songs(part);
-        let index = self.queue.index.map(|i| i - first).filter(|i| *i < items.len()).ok_or("empty")?;
-        let pos = super::playback::shifted(self.current_at(), -self.video_offset());
+        let tracks = part.iter().map(|e| e.track.clone()).collect();
+        let (mut tracks, index) = there::playable(tracks, self.queue.index.map_or(0, |i| i - first)).ok_or("empty")?;
+        let items = songs(tracks.iter());
+        tracks.truncate(items.len());
+        if index >= items.len() {
+            return Err("empty");
+        }
         let mut give = json!({
             "t": "give",
-            "re": n,
             "index": index,
             "pos": millis(pos),
-            "playing": self.playing() || self.buffering,
+            "playing": playing,
             "repeat": repeat_name(self.queue.repeat),
         });
-        if let Some(order) = self.queue.order_of(&part[..items.len()]) {
+        give[key] = n.into();
+        if let Some(order) = self.queue.order_of(tracks.iter()) {
             give["order"] = order.into();
         }
         if let Some((_, name)) = self.queue_source.as_ref().and_then(|s| self.source_label_and_name(s)) {
             give["title"] = shown(&name, 200).into();
         }
         give["items"] = items.into();
-        Ok(give)
+        Ok((give, tracks, index))
     }
 
     fn queue_for_phones(&self) -> Value {
+        if self.phone_plays() {
+            return json!({ "t": "queue", "queue": 0, "first": 0, "items": [] });
+        }
         let (first, part) = self.queue.around(BEFORE, AFTER + 1).unwrap_or((0, &[]));
-        json!({ "t": "queue", "queue": queue_number(&self.queue.entries, self.queue.index), "first": first, "items": songs(part) })
+        json!({ "t": "queue", "queue": queue_number(&self.queue.entries, self.queue.index), "first": first, "items": songs(part.iter().map(|e| &e.track)) })
     }
 
     /// Tell the phones what's playing, when that changed, or a command of theirs was done.
@@ -705,6 +901,9 @@ impl App {
             self.phones.got = Got::default();
             self.phones.settling = None;
             return;
+        }
+        if self.phone_plays() {
+            return self.tell_nothing_plays();
         }
         let playing = self.playing() && !self.buffering;
         let at = self.current_at();
@@ -724,7 +923,6 @@ impl App {
             }
             self.phones.settling = None;
         }
-        let heard = self.playing_track();
         let track = self.current();
         let Value::Object(mut body) = json!({
             "track": track,
@@ -734,7 +932,7 @@ impl App {
             "loading": self.buffering || stalled,
             "dur": self.audio.status.duration().map(millis).or(track.and_then(|t| t.duration).map(|s| u64::from(s) * 1000)).unwrap_or(0),
             "liked": self.heard_liked(),
-            "disliked": heard.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
+            "disliked": self.heard_disliked(),
             "repeat": repeat_name(self.queue.repeat),
             "shuffle": self.queue.shuffled(),
             "volume": (f64::from(self.audio.volume()) * 100.0).round() / 100.0,
@@ -748,16 +946,17 @@ impl App {
             body.insert("speed".into(), speed.into());
         }
         let counted = if self.phones.connected.iter().all(|p| p.speed) { speed } else { 1.0 };
-        let pos = millis(at);
-        if !self.phones.due && self.phones.told.as_ref().is_some_and(|t| t.holds(&body, pos, since, counted)) {
-            return;
+        if let Some(news) = self.phones.news(body, millis(at), since, counted) {
+            self.phones.link.publish(news);
         }
-        let mut whole = body.clone();
-        whole.insert("pos".into(), pos.into());
-        let handled = self.phones.connected.iter().map(|p| (p.serial, p.done)).collect();
-        self.phones.link.publish(State { body: Arc::new(whole), handled });
-        self.phones.told = Some(Told { body, pos, at: Instant::now() });
-        self.phones.due = false;
+    }
+
+    /// The music is on a phone: there's nothing here.
+    fn tell_nothing_plays(&mut self) {
+        self.phones.settling = None;
+        if let Some(news) = self.phones.news(nothing_plays(self.audio.own_volume()), 0, None, 1.0) {
+            self.phones.link.publish(news);
+        }
     }
 
     // ---- kept the same on both ----
@@ -1316,23 +1515,30 @@ mod tests {
         assert_eq!(changed(&before, &all), Kind::ALL);
     }
 
+    fn phone(serial: u64) -> Phone {
+        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0 }
+    }
+
+    /// A phone that says the music plays there now hears that it stopped here, with that
+    /// number: until then it doesn't know that it did.
     #[test]
-    fn a_phone_thats_called_comes_or_doesnt() {
-        let (mut called, now) = (Called::default(), Instant::now());
-        assert!(called.call(1, "Pocket", now));
-        // Clicked again, it's on its way already.
-        assert!(!called.call(1, "Pocket", now + COMES_IN / 2));
-        // Another's answer isn't its own.
-        assert_eq!(called.stays(2), None);
-        assert_eq!(called.late(now + COMES_IN / 2), None);
-        assert_eq!(called.late(now + COMES_IN), Some("Pocket".to_owned()));
-        assert_eq!(called.late(now + COMES_IN * 2), None);
-        assert!(called.call(1, "Pocket", now));
-        assert_eq!(called.stays(1), Some("Pocket".to_owned()));
-        assert_eq!(called.late(now + COMES_IN), None);
-        // Another phone, after all.
-        assert!(called.call(1, "Pocket", now) && called.call(2, "Purse", now));
-        assert_eq!(called.late(now + COMES_IN), Some("Purse".to_owned()));
+    fn a_phone_that_took_the_music_is_told_it_stopped_here() {
+        let mut phones = Phones { connected: vec![phone(3)], ..Phones::default() };
+        assert!(phones.news(nothing_plays(0.5), 0, None, 1.0).is_some());
+        assert!(phones.news(nothing_plays(0.5), 0, None, 1.0).is_none());
+        // Even if it was told the same before.
+        phones.answered(3, 7);
+        let news = phones.news(nothing_plays(0.5), 0, None, 1.0).unwrap();
+        assert_eq!((&news.body["track"], &news.body["playing"], &news.body["loading"]), (&Value::Null, &json!(false), &json!(false)));
+        assert_eq!(news.handled.iter().map(|(serial, n)| (*serial, *n)).collect::<Vec<_>>(), [(3, 7)]);
+        assert!(phones.news(nothing_plays(0.5), 0, None, 1.0).is_none());
+    }
+
+    /// 0 is no number to a phone, and each connection has its own.
+    #[test]
+    fn what_a_phone_is_asked_is_numbered_from_one() {
+        let mut connected = vec![phone(3), phone(4)];
+        assert_eq!([3, 3, 4, 5].map(|serial| next_number(&mut connected, serial)), [Some(1), Some(2), Some(1), None]);
     }
 
     /// How many times a phone that counts at `counted` is told of a song, with a look every
@@ -1390,6 +1596,7 @@ mod tests {
 
     #[test]
     fn the_songs_sent_fit_in_a_message() {
+        let songs = |of: &[Entry]| songs(of.iter().map(|e| &e.track));
         assert_eq!(songs(&entries(551)).len(), 551);
         let mut long = entries(20);
         for e in &mut long {
@@ -1405,7 +1612,7 @@ mod tests {
     #[test]
     fn a_song_sent_is_one_a_phone_could_send_back() {
         let song = Track { id: "dQw4w9WgXcQ".into(), title: "Song".into(), duration: Some(200), ..Default::default() };
-        let back: Track = serde_json::from_value(songs(&[Entry::new(song.clone(), None)]).remove(0)).unwrap();
+        let back: Track = serde_json::from_value(songs([&song].into_iter()).remove(0)).unwrap();
         assert_eq!((back.id, back.title, back.duration), (song.id, song.title, song.duration));
     }
 

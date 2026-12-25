@@ -117,9 +117,9 @@ fn segments_for(sponsorblock: bool, song_lookup: bool, playing: Option<&Track>) 
 }
 
 /// The audio's details where they're this app's: not while a speaker of its own plays it
-/// (Cast, AirPlay), nor for a Jam guest, who hears the host's song.
-fn shown_stream_info(info: Option<crate::quality::StreamInfo>, destination: &crate::destination::Destination, jam_guest: bool) -> Option<crate::quality::StreamInfo> {
-    info.filter(|_| !destination.is_remote() && !jam_guest)
+/// (Cast, AirPlay) or a phone does, nor for a Jam guest, who hears the host's song.
+fn shown_stream_info(info: Option<crate::quality::StreamInfo>, destination: &crate::destination::Destination, elsewhere: bool) -> Option<crate::quality::StreamInfo> {
+    info.filter(|_| !destination.is_remote() && !elsewhere)
 }
 
 fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
@@ -233,6 +233,9 @@ impl App {
     /// The heart for what's playing. YouTube Music keeps a music video's like and its
     /// song's apart, so a liked music video keeps its heart while its song version plays.
     pub(super) fn heard_liked(&self) -> bool {
+        if let Some(liked) = self.phone_liked() {
+            return liked;
+        }
         [self.playing_as(), self.current()].into_iter().flatten().any(|t| self.ratings.is_liked(&t.id, &self.liked))
     }
 
@@ -244,7 +247,7 @@ impl App {
     /// has started; for `id` only when that's the song playing (as listed, or standing in).
     pub(super) fn stream_info_for(&self, id: &str) -> Option<crate::quality::StreamInfo> {
         let playing = [self.current_id(), self.playing_id()].contains(&Some(id));
-        playing.then(|| shown_stream_info(self.audio.status.stream_info(self.generation), &self.destination, self.jam.guest())).flatten()
+        playing.then(|| shown_stream_info(self.audio.status.stream_info(self.generation), &self.destination, self.jam.guest() || self.phone_plays())).flatten()
     }
 
     /// The ids a song's row or card lights up for, and a click on it pauses rather than
@@ -357,7 +360,7 @@ impl App {
     }
 
     pub(super) fn playing(&self) -> bool {
-        self.audio.status.playing.load(Ordering::Relaxed)
+        self.audio.status.is_playing()
     }
 
     /// Ask for the album of the song starting when its listing named none: a card's text
@@ -458,7 +461,8 @@ impl App {
         // Radio from the song playing: it goes on playing, and the radio replaces what
         // was to come, as YouTube Music's Start radio does. Clicking its card (which
         // starts a song's radio) does the same rather than starting it over.
-        let seed = if self.playing_song().is(&t.id) {
+        // (Not on a phone, which is given a whole queue, or one song at a time.)
+        let seed = if self.playing_song().is(&t.id) && !self.phone_plays() {
             let Some(cur) = self.queue.keep_current() else { return };
             super::jam::queue_replaced(self);
             self.queue_source = None;
@@ -511,7 +515,7 @@ impl App {
     /// Smart shuffle: with shuffle on, a radio from the song playing, to mix into the
     /// queue (see `Queue::mix_in`) when it comes.
     pub(super) fn smart_mix(&mut self) {
-        if !self.smart_shuffle || !self.queue.shuffled() || self.jam.guest() {
+        if !self.smart_shuffle || !self.queue.shuffled() || self.jam.guest() || self.phone_plays() {
             return;
         }
         let Some(t) = self.current().cloned() else { return };
@@ -597,7 +601,7 @@ impl App {
         if self.playing() {
             self.listened_at = crate::unix_secs();
         }
-        let idle = !self.playing() && !self.buffering && !self.jam.active() && self.smoke.is_none();
+        let idle = !self.playing() && !self.buffering && !self.jam.active() && !self.phone_plays() && self.smoke.is_none();
         let due = self.queue_checked.is_none_or(|t| refocused && now - t > 60.0);
         if self.pick_up_queue && self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
             self.queue_checked = Some(now);
@@ -609,7 +613,7 @@ impl App {
     /// session, when it played there after anything played here.
     pub(super) fn adopt_server_queue(&mut self, q: crate::ytm::ServerQueue) {
         let Some(track) = q.tracks.get(q.index).cloned() else { return };
-        let idle = !self.playing() && !self.buffering && !self.jam.active();
+        let idle = !self.playing() && !self.buffering && !self.jam.active() && !self.phone_plays();
         // A minute's slack: this app's own plays reach that queue too.
         let hidden = self.hide_explicit && track.explicit;
         if !self.pick_up_queue || !idle || hidden ||q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str()) {
@@ -670,8 +674,15 @@ impl App {
     pub(super) fn sync_sleep(&mut self) {
         match self.sleep {
             Some(_) if self.jam.active() => self.set_sleep(None),
+            // The song ends there, and the next one starts.
+            Some(Sleep::SongEnd) if self.phone_plays() => self.set_sleep(None),
+            // Not told yet, a phone would play on: once it can be, or the music is here.
+            Some(Sleep::At(_)) if self.phone_plays() && !self.phone_hears() => {}
             Some(Sleep::At(at)) if at <= std::time::Instant::now() => {
                 self.sleep = None;
+                if self.to_phone(crate::aerilink::Cmd::Pause { moved: false }) {
+                    return;
+                }
                 // The audio thread's pause doesn't hold back a song still loading: it would
                 // start once it came. Call it off, to wait where it was for Play.
                 if self.buffering {
@@ -693,8 +704,12 @@ impl App {
     }
 
     /// Playing, or paused, whichever it is now: a paired phone's Play and Pause, which may come
-    /// late or twice.
+    /// late or twice, and the media controls' while one plays.
     pub(super) fn set_playing(&mut self, on: bool) {
+        use crate::aerilink::Cmd;
+        if self.to_phone(if on { Cmd::Play } else { Cmd::Pause { moved: false } }) {
+            return;
+        }
         if self.queue.index.is_none() || self.jam.guest() {
             // The host's to do, and its answer takes a moment: asked for only if it's a change.
             if self.playing() != on {
@@ -737,10 +752,15 @@ impl App {
         }
         let Some(track) = self.current().cloned() else { return };
         self.clear_staged();
-        self.call_off_loading(g.pos);
-        self.hold_at_start(&track);
-        self.resume_counts = g.pos.is_zero();
-        self.seek_to(g.pos);
+        self.hold_at(&track, g.pos);
+    }
+
+    /// `track` (the current one), which plays on another device or did, waits at `at`, paused.
+    pub(super) fn hold_at(&mut self, track: &Track, at: Duration) {
+        self.call_off_loading(at);
+        self.hold_at_start(track);
+        self.resume_counts = at.is_zero();
+        self.seek_to(at);
         self.prefetch_restored();
     }
 
@@ -759,6 +779,10 @@ impl App {
     }
 
     pub(super) fn session_json(&self) -> Option<String> {
+        // A song that's only on the phone it plays on.
+        if self.current_id() == Some("") {
+            return None;
+        }
         let (queue, index) = self.queue.saved()?;
         serde_json::to_string(&Session {
             queue,
@@ -767,7 +791,7 @@ impl App {
             mixed: self.queue.saved_mixed(),
             hidden_asked: self.queue.hidden_asked,
             position_ms: self.audio.status.position().as_millis() as u64,
-            duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
+            duration_ms: self.audio.status.duration().map_or(0, |d| d.as_millis() as u64),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },
             playing_as: self.playing_as().cloned(),
             list: self.queue_list.clone(),
@@ -834,7 +858,7 @@ impl App {
     /// The video on show, when one is: the music video playing, or the one picked on a
     /// song's switch. Lyrics are timed to the song, so they don't go with it.
     pub(super) fn shown_video(&self) -> Option<&Track> {
-        let t = self.playing_track().filter(|t| t.has_video() && !self.jam.active())?;
+        let t = self.playing_track().filter(|t| t.has_video() && !self.jam.active() && !self.phone_plays())?;
         (self.video_on() || self.playing_as().is_some()).then_some(t)
     }
 
@@ -910,6 +934,9 @@ impl App {
     /// Where the current track is: where it's to start from when it's waiting to (a
     /// switch made while paused) or still loading, or the player's position.
     pub(super) fn current_at(&self) -> Duration {
+        if self.phone_plays() {
+            return self.audio.status.position();
+        }
         self.resume_at.unwrap_or_else(|| if self.buffering { self.starting_at } else { self.audio.status.position() })
     }
 
@@ -976,13 +1003,18 @@ impl App {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
-        self.note_list_place(&track.id);
+        if !self.phone_plays() {
+            self.note_list_place(&track.id);
+        }
         // A link's time goes before where it was left (#597).
         let linked = if at.is_zero() && !swap && !kept { self.link_start(&track.id, track.duration) } else { None };
         // A long track picked again picks up where it was left (not in a jam, which plays
         // at the host's position). Come to by Next, the queue or radio, it starts over.
         let resumed = (linked.is_none() && picked && at.is_zero() && report && !swap && !self.jam.active()).then(|| self.resume.at(&track.id)).flatten();
         let at = resumed.unwrap_or(at);
+        if self.phone_plays() && !self.phone_stays_behind() {
+            return self.play_on_phone(linked.unwrap_or(at));
+        }
         // Picking up mid-song (a resume, a download that broke off): the position is the
         // song version's when one was playing, so that goes on; a music video stays one.
         // Likewise a song's music video.
@@ -1014,6 +1046,9 @@ impl App {
         let before = self.generation;
         self.generation = self.alloc_generation();
         self.queue.expect_playback(self.generation);
+        if let Some((at, speed)) = self.joining.take() {
+            self.audio.status.join(crate::audio::Joining { generation: self.generation, at, speed });
+        }
         // The same play going on (a download that broke off, a video swapped for its song):
         // Last.fm and ListenBrainz have heard of it, and it may have been scrobbled.
         if !report
@@ -1147,7 +1182,7 @@ impl App {
     /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
     /// song again keeps what it has, loaded or on its way; an empty answer (no lyrics, or
     /// a lookup that failed offline) is asked for again.
-    fn want_lyrics(&mut self, playing: Track) {
+    pub(super) fn want_lyrics(&mut self, playing: Track) {
         use super::lyrics_ask::Held;
         self.lyric_view.reset();
         let held = match &self.lyrics {
@@ -1210,7 +1245,7 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
+        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && !self.phone_plays() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);
@@ -1277,7 +1312,7 @@ impl App {
         self.audio.set_gapless(self.gapless);
     }
 
-    fn alloc_generation(&mut self) -> u64 {
+    pub(super) fn alloc_generation(&mut self) -> u64 {
         self.gen_counter += 1;
         self.gen_counter
     }
@@ -1603,6 +1638,7 @@ impl App {
         self.find.hide_explicit = self.hide_explicit;
         if !self.jam.guest() {
             self.queue.drop_explicit();
+            self.phone_queue_anew();
             // What was fetched ahead may have gone.
             self.prefetch_next();
         }
@@ -1704,6 +1740,9 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Skip);
         }
+        if self.to_phone(crate::aerilink::Cmd::Next) {
+            return;
+        }
         if !self.advance_skipping_hidden() {
             return;
         }
@@ -1714,7 +1753,7 @@ impl App {
     }
 
     pub(super) fn skip_disliked(&mut self) {
-        if self.jam.guest() {
+        if self.jam.guest() || self.phone_plays() {
             return;
         }
         let generation = self.generation;
@@ -1744,6 +1783,9 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Prev);
         }
+        if self.to_phone(crate::aerilink::Cmd::Prev) {
+            return;
+        }
         if self.audio.status.position() > Duration::from_secs(3) {
             self.seek_to(Duration::ZERO);
             return;
@@ -1755,6 +1797,9 @@ impl App {
 
     pub(super) fn seek_to(&mut self, at: Duration) {
         self.seek_wheel_seeked(at.as_secs_f32());
+        if self.to_phone(crate::aerilink::Cmd::Seek(at)) {
+            return;
+        }
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
@@ -1772,6 +1817,9 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Toggle);
         }
+        if self.toggle_phone() {
+            return;
+        }
         if let Some(at) = self.resume_at {
             // Last session's song, already counted when it started then (unless it was
             // another device's).
@@ -1788,6 +1836,9 @@ impl App {
     pub(super) fn toggle_shuffle(&mut self) {
         if self.jam.guest() {
             return self.toast(crate::tr!("jam-host-only-shuffle"));
+        }
+        if self.to_phone(crate::aerilink::Cmd::Shuffle) {
+            return;
         }
         // An order of the host's own, which By listener would undo.
         self.jam.order = super::jam::Order::Added;

@@ -261,7 +261,8 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     if themed && app.ambient_light && app.shown_video().is_some() {
         paint_glow(app, ui, rect, clip);
     }
-    if app.visualizer && app.playing() && app.shown_video().is_none() {
+    // A phone's music isn't heard here: there'd be a row of flat bars.
+    if app.visualizer && app.playing() && app.shown_video().is_none() && !super::shell::on_phone(app) {
         visualizer(app, &painter, rect);
         // The bars change every ~21 ms: 30 fps, like the animated layer, without drawing
         // Now playing at the screen's full rate.
@@ -383,12 +384,15 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()
+        && !super::shell::on_phone(app)
         && !track.has_video()
         && !songs_only
         && app.video_choice().is_none()
         && app.playing_as().is_none()
         && app.song_video().is_some();
+    // Nor does a phone change sides.
     let switch = look.now_playing.show_video_switch
+        && !super::shell::on_phone(app)
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
     // Keep the switch in place. Only give up its space while the sliding controls cover it.
     let switch_at = switch.then(|| song_video_switch_at(app, ui, header).0);

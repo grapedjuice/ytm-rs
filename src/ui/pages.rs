@@ -4677,6 +4677,13 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        // winit can't keep a Wayland window above others.
+        if !crate::wayland_window() {
+            divider(ui);
+            setting_row(ui, tr!("settings-window-on-top"), Some(tr!("settings-window-on-top-desc")), |ui| {
+                toggle(ui, &mut app.window_on_top, tr!("settings-window-on-top"));
+            });
+        }
         divider(ui);
         // On some Linux desktops a click on the icon opens its menu.
         let how = if cfg!(target_os = "linux") {

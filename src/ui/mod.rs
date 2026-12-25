@@ -1224,6 +1224,8 @@ pub struct App {
     /// A left click on the tray icon plays or pauses instead of bringing the window back
     /// (on some Linux desktops a click opens the icon's menu instead).
     tray_click_plays: bool,
+    /// Settings › Window › Keep the window on top: the full window's, not the mini player's.
+    window_on_top: bool,
     /// When a tray click that plays or pauses came, while it may still turn out a double-click.
     tray_click: Option<std::time::Instant>,
     /// When a tray click last showed or hid the window, so a double-click does it only once.
@@ -1673,6 +1675,7 @@ impl App {
             start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
                 .filter(|s| crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)),
             tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
+            window_on_top: get("window_on_top").is_some_and(|v| v == "1"),
             tray_click: None,
             tray_toggled: None,
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
@@ -2785,6 +2788,9 @@ impl eframe::App for App {
             self.set_mini(ctx, on, now);
         }
         self.mini.tick(ctx, now, self.fullscreen);
+        // Not over the sign-in window, which is another process's and an ordinary one.
+        let signing_in = self.signing_in.load(Ordering::Relaxed) || self.transfer.signing_in.load(Ordering::Relaxed);
+        self.mini.sync_full_level(ctx, self.window_on_top && !signing_in);
         self.mini.snap_after_swipe(ctx, frame, now);
         #[cfg(target_os = "macos")]
         self.mini.sync_spaces(frame);
@@ -3577,6 +3583,7 @@ impl App {
         storage.set_string("auto_mini_on_focus_loss", b(self.auto_mini_on_focus_loss));
         storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
+        storage.set_string("window_on_top", b(self.window_on_top));
         storage.set_string("mini_x11", b(self.mini_x11));
         storage.set_string("song_notifications", b(self.song_notifications));
         storage.set_string("media_controls", b(self.media_controls));

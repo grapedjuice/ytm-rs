@@ -691,6 +691,8 @@ impl App {
         }
         if self.queue.drop_unnamed() {
             at = Duration::ZERO;
+        } else {
+            self.queue.note_length(dur);
         }
         let Some(track) = self.current().cloned() else {
             self.resume_at = None;

@@ -524,11 +524,21 @@ impl App {
         }
     }
 
-    /// Picked, `p` is shown with what it plays, rather than given what's here: there's nothing
-    /// here, or it's only what `p` played as its connection was lost.
+    /// Picked, `p` is shown with what it plays, rather than given what's here (`there::as_it_is`).
     fn shows_as_it_is(&self, p: &Phone) -> bool {
-        let stale = || self.resume_at.is_some() && self.phones.place.left.as_ref().is_some_and(|(id, play)| *id == p.id && *play == self.generation);
-        p.control && p.last.as_ref().is_some_and(|(there, _)| there::has_song(there)) && (self.queue.index.is_none() || stale())
+        let here = if self.queue.index.is_none() {
+            there::Waits::Nothing
+        } else if self.resume_at.is_none() {
+            there::Waits::Own
+        } else if self.phones.place.left.as_ref().is_some_and(|(id, play)| *id == p.id && *play == self.generation) {
+            there::Waits::Theirs
+        } else if self.generation == 0 && !self.queue.has_added() && !self.play_on_its_way() {
+            // No play has been numbered yet.
+            there::Waits::Restored
+        } else {
+            there::Waits::Own
+        };
+        p.control && p.last.as_ref().is_some_and(|(there, _)| there::as_it_is(there, here))
     }
 
     /// Have the phone at `serial` take over what plays, as if it was tapped there. It plays

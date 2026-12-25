@@ -180,6 +180,29 @@ pub(super) fn has_song(there: &There) -> bool {
     there.track.is_some() || there.playing || there.loading || there.count > 0
 }
 
+/// What's here as a phone is picked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Waits {
+    Nothing,
+    /// What that phone played as its connection was lost, paused.
+    Theirs,
+    /// Last session's queue, paused: nothing was played or added here since the app started.
+    Restored,
+    /// What was played here.
+    Own,
+}
+
+/// Whether a phone that's picked is shown with what it has, rather than given what's here.
+/// Last session's queue doesn't stop what it plays, but goes to one that plays nothing.
+pub(super) fn as_it_is(there: &There, here: Waits) -> bool {
+    has_song(there)
+        && match here {
+            Waits::Nothing | Waits::Theirs => true,
+            Waits::Restored => there.playing || there.loading,
+            Waits::Own => false,
+        }
+}
+
 /// A phone's queue as far as it's known here: each song with its place in the whole of it.
 #[derive(Clone, Default)]
 pub(super) struct Songs {
@@ -743,6 +766,20 @@ mod tests {
     fn shown(a: &Away) -> (Vec<usize>, usize) {
         let (items, i) = a.arranged(false, unnamed).unwrap();
         (items.iter().map(|(_, t)| t.id.parse().unwrap()).collect(), i)
+    }
+
+    #[test]
+    fn a_phone_that_plays_isnt_stopped_by_last_sessions_queue() {
+        let plays = state(3, 0);
+        assert!(as_it_is(&plays, Waits::Restored));
+        assert!(as_it_is(&There { playing: false, loading: true, ..plays.clone() }, Waits::Restored));
+        assert!(!as_it_is(&plays, Waits::Own), "what was played here goes to it");
+        // Paused there, it's given what's here, unless that's its own or nothing.
+        let paused = There { playing: false, ..plays };
+        assert!(!as_it_is(&paused, Waits::Restored) && !as_it_is(&paused, Waits::Own));
+        assert!(as_it_is(&paused, Waits::Theirs) && as_it_is(&paused, Waits::Nothing));
+        let empty = as_here(None, (0, 0), false, Duration::ZERO, Duration::ZERO, 0.5);
+        assert!(!as_it_is(&empty, Waits::Restored) && !as_it_is(&empty, Waits::Nothing));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::hidden::Hidden;
 use crate::jam::QueueEntry as JamEntry;
@@ -329,6 +330,11 @@ impl Queue {
         self.current().is_some_and(|t| self.elsewhere.contains(&t.id))
     }
 
+    /// Songs joined since the queue started, or was taken up (`adopt`).
+    pub fn has_added(&self) -> bool {
+        !self.elsewhere.is_empty()
+    }
+
     fn note_added(&mut self, id: &str) {
         if !self.entries.iter().any(|e| e.track.id == id) {
             self.elsewhere.insert(id.to_owned());
@@ -457,6 +463,17 @@ impl Queue {
         let current = self.index == Some(i);
         self.index = self.index.map(|c| c - usize::from(c > i)).map(|c| c.min(self.entries.len().saturating_sub(1))).filter(|_| !self.entries.is_empty());
         current
+    }
+
+    /// The current song is `length` long, by the device that played it: kept if the song
+    /// doesn't say itself.
+    pub fn note_length(&mut self, length: Duration) {
+        let secs = length.as_secs_f64().round() as u32;
+        if secs > 0
+            && let Some(e) = self.index.and_then(|i| self.entries.get_mut(i))
+        {
+            e.track.duration = e.track.duration.filter(|d| *d > 0).or(Some(secs));
+        }
     }
 
     /// With explicit songs hidden, take them out, all but the one playing.
@@ -1030,7 +1047,7 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, JamEntry, Queue, QueueFill, QueueList, Repeat, Track, pauses_in};
+    use super::{Duration, Entry, JamEntry, Queue, QueueFill, QueueList, Repeat, Track, pauses_in};
 
     #[test]
     fn pauses_in_matches_list_and_elsewhere() {
@@ -1273,6 +1290,26 @@ mod tests {
 
     fn track(id: &str) -> Track {
         Track { id: id.into(), title: id.into(), artists: vec![], ..Default::default() }
+    }
+
+    #[test]
+    fn a_song_without_a_length_takes_the_one_it_played_with() {
+        let mut q = queue(&["a", "b"], 1, Repeat::Off);
+        q.note_length(Duration::ZERO);
+        assert_eq!(q.entries[1].track.duration, None, "not known there either");
+        q.note_length(Duration::from_millis(212_600));
+        assert_eq!((q.entries[0].track.duration, q.entries[1].track.duration), (None, Some(213)));
+        q.note_length(Duration::from_secs(100));
+        assert_eq!(q.entries[1].track.duration, Some(213), "its own stays");
+    }
+
+    #[test]
+    fn a_queue_taken_up_has_nothing_added_until_something_is() {
+        let mut q = Queue::new(Repeat::Off);
+        q.adopt(vec![track("a"), track("b")], 0, None);
+        assert!(!q.has_added());
+        q.insert_at(1, track("c"));
+        assert!(q.has_added());
     }
 
     #[test]

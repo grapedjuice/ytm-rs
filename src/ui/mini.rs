@@ -1022,6 +1022,15 @@ impl Mini {
         ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
     }
 
+    /// While macOS leaves the other app in front, a click can't be the reason
+    /// focus came back. It shouldn't keep the window small on the next Cmd+Tab.
+    pub(super) fn clicks_activate(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.full_prevents_activation.is_none();
+        #[cfg(not(target_os = "macos"))]
+        true
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn sync_click_activation(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         use objc2::runtime::NSObjectProtocol;

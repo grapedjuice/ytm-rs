@@ -2691,7 +2691,7 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         let wall = clock();
         let focused = ctx.input(|i| i.focused);
-        let pointer_over = ctx.input(|i| i.pointer.hover_pos()).is_some();
+        let pointer_over = self.mini.clicks_activate() && ctx.input(|i| i.pointer.hover_pos()).is_some();
         let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
         let hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
@@ -3428,6 +3428,7 @@ impl eframe::App for App {
         self.zoom = ctx.zoom_factor();
         dev::dev_script(ctx, raw);
         if self.focus_mini_active
+            && self.mini.clicks_activate()
             && raw.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
         {
             self.focus_mini_interacted = true;

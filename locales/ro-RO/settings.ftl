@@ -22,6 +22,12 @@ settings-group-listening = Ascultare
 settings-group-look = Aspect
 settings-group-accounts = Conturi
 settings-group-app = Aplicație
+settings-group-more = Altele
+settings-section-text = Text și dimensiune
+settings-section-layout = Aranjare
+settings-section-motion = Mișcare
+settings-section-between-songs = Între melodii
+settings-section-translation = Traducere și transliterare
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Rezultatele căutării
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -147,7 +153,8 @@ settings-couldnt-play-on = Redarea pe { $name } a eșuat. Se redă pe acest comp
 settings-windows-default = Implicit în Windows
 settings-system-default = Implicit în sistem
 settings-not-connected = { $name } (neconectat)
-settings-normalization-off-desc = Piesele se redau la volumul original. Modul Normal le aduce pe toate la același nivel, iar modul Încet la un nivel comun mai scăzut.
+settings-normalization-off-desc = Piesele se redau la volumul original. Modul Normal le aduce pe toate la același nivel, modul Tare la un nivel comun mai ridicat, iar modul Încet la un nivel comun mai scăzut.
+settings-normalization-loud-desc = Piesele se redau la același nivel, mai ridicat, cu 3 dB peste Normal: volumul pieselor puternice scade mai puțin, iar al celor mai slabe crește cu până la 6 dB.
 settings-normalization-normal-desc = Piesele se redau la același nivel. Volumul pieselor puternice scade ca pe YouTube Music, iar al celor mai slabe crește cu până la 6 dB.
 settings-normalization-quiet-desc = Piesele se redau la același nivel mai scăzut. Volumul pieselor puternice scade mai mult, astfel încât rareori trebuie mărit cel al pieselor mai slabe.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -203,6 +210,24 @@ settings-reverb-room = Cameră
 settings-reverb-hall = Sală
 settings-reverb-big-hall = Sală mare
 settings-playback-speed-jam-note = În timpul unei sesiuni se revine la redarea normală, ca toată lumea să audă aceeași piesă.
+settings-sources = Surse
+settings-sources-empty = Adaugă propria sursă audio. Piesele disponibile acolo se vor reda din acea sursă. Aeri nu oferă surse.
+settings-sources-note = Sursele sunt verificate în această ordine, înainte de YouTube Music. Modificările se aplică de la următoarea piesă.
+settings-sources-downloads = Descarcă din surse
+settings-sources-downloads-desc = Piesele se descarcă din sursele tale dacă sunt disponibile acolo. Se păstrează fișierul original, cu excepția cazului în care ai ales formatul MP3. Fișierele audio fără pierderi pot ocupa de cel puțin zece ori mai mult spațiu, inclusiv la descărcările automate.
+settings-source-address = Adresa sursei
+settings-source-add = Adaugă
+settings-source-kept-note = Adresa se păstrează în Managerul de acreditări Windows sau, dacă acesta nu poate fi folosit, într-un fișier pe care doar tu îl poți citi.
+settings-source-kept-note-system = Adresa se păstrează în depozitul de chei al sistemului sau, dacă acesta nu poate fi folosit, într-un fișier pe care doar tu îl poți citi.
+settings-source-added = S-a adăugat sursa { $name } ({ $host }).
+settings-source-bad-address = Adresa nu este validă pentru o sursă audio.
+settings-source-insecure = Folosește o adresă care începe cu https://. Adresele care încep cu http:// funcționează doar pe acest computer sau în rețeaua de acasă.
+settings-source-unreachable = Nu s-a putut stabili conexiunea la această adresă. Este posibil ca sursa să fie indisponibilă sau ca rețeaua ori furnizorul de internet să blocheze conexiunea.
+settings-source-not-a-source = Răspunsul primit de la această adresă nu corespunde unei surse audio.
+settings-source-no-search = Sursa nu poate căuta piese, așa că nu poate fi folosită.
+settings-source-declined = Sursa nu acceptă cereri de la Aeri.
+settings-source-already-added = Această sursă este deja în listă.
+settings-source-save-failed = Nu s-au putut salva sursele: { $error }
 
 ## Music videos
 
@@ -278,7 +303,7 @@ settings-earlier = Mai devreme
 
 settings-netease-source-desc = Caută piesa pe NetEase Cloud Music după titlu, artist și durată. O sursă bună pentru piese chinezești, care oferă adesea traduceri în chineză și transliterări.
 settings-lyrics-sources = Surse de versuri
-settings-lyrics-sources-note = Sursele sunt încercate în această ordine. Dezactivează o sursă pentru a o omite. Din bara de sub versuri poți alege altă sursă pentru o singură piesă.
+settings-lyrics-sources-note = Sursele sunt încercate în această ordine. Dezactivează o sursă pentru a o omite. Din meniul ⋯ al ecranului de redare poți alege altă sursă pentru o singură piesă.
 settings-lower = Mai jos
 settings-higher = Mai sus
 
@@ -323,7 +348,7 @@ settings-flat-background-colour = Culoare de fundal
 settings-frosted-glass = Sticlă mată
 settings-frosted-glass-desc = Meniurile și barele plutitoare estompează fundalul în temele compatibile. Dacă dezactivezi opțiunea, devin puțin mai opace.
 settings-classic-title-bar = Bară de titlu clasică
-settings-classic-title-bar-desc = Butoanele ferestrei revin la aspectul de dinainte de versiunea 2.0.2, pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului revin lângă ele.
+settings-classic-title-bar-desc = Butoane de fereastră pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului stau lângă ele.
 settings-pulse-with-the-music = Pulsează în ritmul muzicii
 settings-pulse-with-the-music-desc = Fundalul se dilată în ritmul muzicii în temele cu fundal animat.
 settings-visualizer = Vizualizator
@@ -333,7 +358,6 @@ settings-dim-bright-covers-desc = Întunecă fundalul când coperta este luminoa
 settings-font = Font
 settings-font-desc = Pentru toată aplicația, inclusiv versurile. Poți folosi orice font instalat pe computer, de exemplu unul creat pentru limba ta.
 settings-themes = Teme
-settings-themes-note = Adaptate din temele comunității Better Lyrics. Fiecare schimbă fundalul, versurile, coperta, bara de redare și restul aplicației. Toate setările de mai sus funcționează cu orice temă.
 settings-zoom = Zoom
 settings-zoom-desc = Mărește sau micșorează întreaga interfață. Poți folosi și Ctrl + plus sau Ctrl + minus. Ctrl + 0 revine la 100%.
 settings-window-material-desc = Folosește materialul din Windows 11 în locul fundalului temei.
@@ -350,12 +374,16 @@ settings-pill-mini-player-desc = Experimental. O bară compactă în formă de c
 settings-pill-mini-player-desc-needs-opengl = Experimental. O bară compactă în formă de capsulă care afișează comenzile când treci cu mouse-ul peste ea. Necesită OpenGL și nu funcționează cu Vulkan.
 settings-mini-player = Miniplayer
 settings-auto-mini-player = Activează miniplayerul când fereastra devine inactivă
-settings-auto-mini-player-desc = Când treci la altă aplicație, fereastra devine miniplayer. Când revii la ytm-rs, se restabilește fereastra completă. Un clic pe miniplayer îl păstrează deschis.
+settings-auto-mini-player-desc = Când treci la altă aplicație, fereastra devine miniplayer. Când revii la Aeri, se restabilește fereastra completă. Un clic pe miniplayer îl păstrează deschis.
 settings-pill-mini-player = Miniplayer în formă de capsulă
 settings-mini-autohide = Ascunde automat comenzile
 settings-mini-swipe = Glisează spre un colț
 settings-mini-swipe-desc = Glisează cu două degete pe touchpad deasupra miniplayerului pentru a-l muta într-un colț al ecranului în loc să modifici volumul.
 settings-mini-autohide-desc = În modul versuri, bara de sus și comenzile de redare se retrag. Rămân doar versurile. Comenzile reapar când treci cu mouse-ul peste miniplayer.
+settings-mini-next-line = Afișează versul următor
+settings-mini-next-line-desc = Dacă încap ambele versuri, următorul apare sub cel curent într-o nuanță mai estompată.
+settings-mini-translation = Afișează traducerea versurilor
+settings-mini-translation-desc = Dacă ai activat traducerea în secțiunea Versuri, aceasta apare sub fiecare vers pe card sau în locul lui în capsulă.
 settings-mini-pill-extended = Păstrează capsula extinsă în modul versuri
 settings-mini-pill-extended-desc = Când afișează versuri, miniplayerul rămâne la lățimea maximă pentru a lăsa mai mult loc textului. Comenzile apar când treci cu mouse-ul peste el.
 settings-mini-cover-bg = Copertă ca fundal
@@ -377,7 +405,7 @@ settings-keep-on-top-wayland-restart-desc = Fereastra se schimbă la următoarea
 
 settings-app-icon-note-linux = Schimbă pictograma din meniul de aplicații, din fereastră și din zona de notificare
 settings-app-icon-note = Schimbă pictograma din fereastră, bara de activități, zona de notificare și meniul Start
-settings-app-icon-note-desktop = Comanda rapidă de pe desktop a fost instalată pentru toți utilizatorii, așa că păstrează pictograma clasică
+settings-app-icon-note-desktop = Comanda rapidă de pe desktop a fost instalată pentru toți utilizatorii, așa că păstrează pictograma cu care a fost instalată
 settings-app-icon = Pictograma aplicației
 settings-preview = Previzualizare
 settings-preview-desc = Cum arată în bara de activități și în zona de notificare.
@@ -397,12 +425,12 @@ settings-app-icon-warp = Distorsiune
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Permite unui modul Stream Deck de pe acest computer să controleze redarea.
 settings-lastfm-connected = Piesele ascultate se înregistrează pe profilul { $name }.
-settings-lastfm-allow = Autorizează ytm-rs pe pagina Last.fm deschisă în browser.
+settings-lastfm-allow = Autorizează Aeri pe pagina Last.fm deschisă în browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Autorizarea Last.fm nu s-a încheiat la timp
 settings-lastfm-desc = Înregistrează piesele ascultate pe profilul tău Last.fm.
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = Last.fm nu este disponibil în această versiune ytm-rs.
+# When this copy of Aeri was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm nu este disponibil în această versiune Aeri.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm te-a deconectat. Reconectează-te din Setări pentru a continua înregistrarea pieselor ascultate.
 settings-disconnect = Deconectează
@@ -455,8 +483,8 @@ settings-window = Fereastră
 settings-open-on = Pagina de pornire
 settings-open-on-desc = Pagina care se deschide la pornire. Filele bibliotecii, cu excepția descărcărilor, necesită conectare. Dacă nu te-ai conectat, se deschide pagina principală.
 settings-home = Acasă
-settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Din meniul pictogramei poți afișa sau ascunde fereastra ori închide aplicația. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
-settings-close-to-tray-desc = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a readuce fereastra sau clic dreapta pentru a o ascunde, a o afișa ori a închide aplicația.
+settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra, ori folosește meniul pentru a o afișa, a o ascunde ori a închide aplicația. Pe unele desktopuri, cum ar fi GNOME, un clic deschide meniul. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
+settings-close-to-tray-desc = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra ori clic dreapta pentru a o ascunde, a o afișa ori a închide aplicația.
 settings-close-to-tray = Închide în zona de notificare
 settings-autostart = Pornește la conectare
 settings-autostart-desc = Pornește aplicația când te conectezi la computer. Opțiunea „În zona de notificare” activează și „Închide în zona de notificare”.
@@ -466,10 +494,9 @@ settings-autostart-minimized = Minimizat
 settings-autostart-tray = În zona de notificare
 settings-autostart-failed = Nu s-a putut modifica pornirea automată: { $error }
 settings-tray-click-plays = Clic pe pictograma din zona de notificare pentru redare sau pauză
-settings-tray-click-plays-desc = Un clic pe pictogramă pornește sau întrerupe redarea după o scurtă întârziere. Un dublu clic readuce fereastra, la fel ca un singur clic când nu e nimic de redat.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = Pictograma din zona de notificare necesită GTK, care nu a putut porni ({ $error }).
-settings-tray-no-appindicator = Pentru pictograma din zona de notificare lipsește biblioteca AppIndicator. Instalează libayatana-appindicator3-1 pe Debian și Ubuntu, libayatana-appindicator-gtk3 pe Fedora (pe Bazzite, Silverblue și alte sisteme atomice, rulează rpm-ostree install libayatana-appindicator-gtk3 și repornește computerul) sau libayatana-appindicator pe Arch.
+settings-tray-click-plays-desc = Un clic pe pictogramă pornește sau întrerupe redarea după o scurtă întârziere, în loc să afișeze sau să ascundă fereastra. Un dublu clic afișează sau ascunde fereastra, la fel ca un singur clic când nu e nimic de redat.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = Acest desktop nu are o zonă de notificare pentru pictogramă. Pe GNOME, extensia AppIndicator adaugă una.
 settings-song-notifications-desc = Când începe o piesă nouă și fereastra este minimizată, în zona de notificare sau în spatele altor ferestre, arată o notificare cu titlul, artistul și coperta.
 settings-song-notifications-unavailable = Necesită instalarea aplicației. Windows afișează notificări doar pentru aplicațiile din meniul Start.
 settings-song-notifications = Notificări despre piese
@@ -477,7 +504,7 @@ settings-media-controls = Comenzi multimedia
 settings-media-controls-desc = Arată piesa în comenzile multimedia ale sistemului, de exemplu în panoul afișat de Windows la apăsarea tastelor multimedia și de volum. Dacă dezactivezi opțiunea, tastele multimedia nu mai controlează aplicația.
 settings-close-to-tray-restart-desc = Pe Wayland, ascunderea în zona de notificare și restabilirea ferestrei sunt disponibile după repornire. Până atunci, × minimizează fereastra.
 settings-title-bar = Bară de titlu
-settings-title-bar-desc = Alege cine desenează bara de titlu și butoanele ferestrei. Modul Automat le folosește pe cele din ytm-rs când mediul desktop nu le oferă (GNOME pe Wayland).
+settings-title-bar-desc = Alege cine desenează bara de titlu și butoanele ferestrei. Modul Automat le folosește pe cele din Aeri când mediul desktop nu le oferă (GNOME pe Wayland).
 settings-title-bar-restart-desc = Bara de titlu se schimbă la următoarea pornire.
 settings-collapse-sidebar = Restrânge bara laterală
 settings-collapse-sidebar-desc = Arată doar pictogramele în bara laterală pentru ferestre înguste. Butonul de meniu de sus face același lucru.
@@ -519,6 +546,8 @@ settings-file-format = Formatul fișierului
 settings-file-format-desc = Pentru piesele descărcate de acum înainte. AAC funcționează aproape peste tot. Opus sună puțin mai bine la aceeași dimensiune, dar unele playere și dispozitive nu îl acceptă.
 settings-file-format-aac = AAC (.m4a)
 settings-file-format-opus = Opus (.opus)
+settings-file-format-mp3 = MP3 (convertit)
+settings-file-format-mp3-desc = Pentru piesele descărcate de acum înainte. Formatul MP3 funcționează pe orice dispozitiv sau player. Din cauza conversiei din fluxul YouTube, sunetul este puțin mai slab decât în format AAC sau Opus, iar fișierele sunt mai mari.
 settings-no-opus = Când o piesă nu e disponibilă în format Opus
 settings-no-opus-desc = Unele piese sunt disponibile doar în format AAC.
 settings-no-opus-aac = Salvează în format AAC
@@ -544,11 +573,11 @@ settings-proxy = Proxy
 settings-proxy-use-system = Folosește setările Windows
 settings-proxy-use-system-system = Folosește setările sistemului
 settings-proxy-off = Fără proxy
-settings-proxy-desc = Trimite printr-un proxy toate solicitările ytm-rs, inclusiv cele pentru piese, versuri, conectare și „Ascultați împreună”.
+settings-proxy-desc = Trimite printr-un proxy toate solicitările Aeri, inclusiv cele pentru piese, versuri, conectare și „Ascultați împreună”.
 settings-proxy-windows-uses = Windows este configurat să folosească { $proxy }.
-settings-proxy-windows-none = Windows nu are un proxy configurat, așa că ytm-rs se conectează direct.
+settings-proxy-windows-none = Windows nu are un proxy configurat, așa că Aeri se conectează direct.
 settings-proxy-environment-sets = Variabilele de mediu indică { $proxy }.
-settings-proxy-environment-none = Nici HTTPS_PROXY, nici ALL_PROXY nu sunt definite, așa că ytm-rs se conectează direct.
+settings-proxy-environment-none = Nici HTTPS_PROXY, nici ALL_PROXY nu sunt definite, așa că Aeri se conectează direct.
 settings-windows-proxy = Proxy Windows
 settings-system-proxy = Proxy de sistem
 settings-proxy-address = Adresă proxy
@@ -587,6 +616,22 @@ settings-clearing = Se golește…
 settings-measuring = Se calculează…
 settings-cache = Memorie cache
 settings-clear-cache = Golește memoria cache
+settings-audio-cache = Păstrează pe disc piesele redate
+settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu fie descărcate din nou când le reasculți. Piesele descărcate au în continuare prioritate. Dacă dezactivezi opțiunea, piesele rămân pe disc până când golești memoria cache.
+settings-audio-cache-limit = Spațiu pentru piesele redate
+settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
+settings-history = Păstrează istoricul de ascultare
+settings-history-desc = Notează ce asculți și cât auzi, pentru statisticile tale. Rămâne pe acest computer și nu este trimis nicăieri. Dacă e oprit, nu se mai notează nimic nou.
+settings-history-data = Istoric de ascultare
+settings-clear-history = Golește istoricul
+settings-export-history = Exportă istoricul
+settings-history-cleared = Istoricul de ascultare a fost golit
+# { $count } is how many plays were written to the file.
+settings-history-exported = { RO_PLURAL($count) ->
+    [one] S-a exportat { $count } redare
+    [few] S-au exportat { $count } redări
+   *[other] S-au exportat { $count } de redări
+    }
 
 ## Keyboard shortcuts
 
@@ -596,6 +641,8 @@ settings-next-previous-song = Piesa următoare / anterioară
 settings-ctrl = Ctrl
 settings-volume-up-down = Mărește / redu volumul
 settings-shortcut-seek = Derulează 5 secunde înapoi / înainte
+settings-shortcut-jump = Salt la 0%, 10% … 90% din durata piesei
+settings-shortcut-now-playing = Deschide sau închide ecranul de redare
 settings-shortcut-device = Comută între cele două dispozitive de ieșire fixate
 settings-shortcut-like = Apreciază piesa curentă sau retrage aprecierea
 settings-shortcut-command-palette = Paletă de comenzi: pagini, setări, playlisturi și acțiuni
@@ -630,7 +677,7 @@ settings-updates-dev-build = Actualizările sunt disponibile doar în aplicația
 settings-checking-for-updates = Se caută actualizări…
 settings-up-to-date = Folosești cea mai recentă versiune ({ $version }).
 settings-update-downloading = Se descarcă { $version }… { $percent }%
-settings-update-ready = Versiunea { $version } este pregătită. Se va instala când închizi ytm-rs.
+settings-update-ready = Versiunea { $version } este pregătită. Se va instala când închizi Aeri.
 settings-update-available = A apărut versiunea { $version }. { $step }
 settings-update-failed = Nu s-au putut căuta actualizări: { $error }
 settings-update-rate-limited = { RO_PLURAL($minutes) ->
@@ -650,7 +697,7 @@ settings-restart-to-update = Repornește pentru actualizare
 settings-download = Descarcă
 settings-check-now = Verifică acum
 settings-another-copy = Altă instalare
-settings-another-copy-desc = ytm-rs este instalat și din { $kind }. Pentru a elimina acea copie, rulează { $cmd }
+settings-another-copy-desc = Aeri este instalat și din { $kind }. Pentru a elimina acea copie, rulează { $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = pachetul .deb
 settings-another-copy-arch = pachetul Arch
@@ -665,7 +712,7 @@ settings-copy = Copiază
 settings-copy-version-tip = Dublu clic pentru a copia versiunea
 settings-version-copied = Versiune copiată
 settings-log-files = Fișiere jurnal
-settings-log-files-desc = Fișierele ytm-rs.log din sesiunea curentă și ytm-rs.prev.log din cea anterioară, pe care le poți atașa la raportarea unei erori.
+settings-log-files-desc = Fișierele aeri.log din sesiunea curentă și aeri.prev.log din cea anterioară, pe care le poți atașa la raportarea unei erori.
 settings-about-lyrics-sources = API Better Lyrics: LRCLIB, QQ, KuGou și Better Lyrics TTML
 settings-about-themes-credit = Adaptate din magazinul de teme Better Lyrics. Fiecare card menționează creatorii temei.
 settings-background = Fundal
@@ -679,3 +726,8 @@ settings-downloads-and-counting = { RO_PLURAL($count) ->
    *[other] { $shown } de descărcări până acum
 }
 settings-counting-downloads = Se numără descărcările…
+settings-sing-desc = Fișiere descărcate pentru modul „Cântă”: { $size }
+settings-sing-none = Fișierele nu au fost descărcate
+settings-sing-remove = Elimină
+settings-sing-removed = S-au eliminat fișierele descărcate pentru modul „Cântă”
+settings-sing-remove-failed = Nu s-au putut elimina toate fișierele descărcate pentru modul „Cântă”: { $error }

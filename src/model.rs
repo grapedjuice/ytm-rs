@@ -100,8 +100,14 @@ impl Track {
     }
 }
 
-/// Smallest thumbnail at least `min_px` wide (falls back to the largest).
+/// Smallest thumbnail at least `min_px` wide (falls back to the largest). `None` while covers
+/// are hidden, so every caller draws the tile it already keeps under a cover and fetches
+/// nothing.
 pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
+    if crate::covers::hidden() { None } else { best_thumb(thumbs, min_px) }
+}
+
+fn best_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
     let square_side = |t: &&Thumb| square_crop_px(t.width, t.height).map_or(t.width, |(_, _, side)| side);
     thumbs.iter().filter(|t| square_side(t) >= min_px).min_by_key(square_side).or_else(|| thumbs.iter().max_by_key(square_side))
 }
@@ -125,8 +131,10 @@ pub fn square_crop_px(w: u32, h: u32) -> Option<(u32, u32, u32)> {
     Some(((w - side) / 2, (h - side) / 2, side.max(1)))
 }
 
+/// The URL of the thumbnail [`pick_thumb`] picks, hidden covers' too: for what's saved or
+/// sent elsewhere. Anything that shows it in the app asks `covers::hidden` first.
 pub fn pick(thumbs: &[Thumb], min_px: u32) -> Option<&str> {
-    pick_thumb(thumbs, min_px).map(|t| t.url.as_str())
+    best_thumb(thumbs, min_px).map(|t| t.url.as_str())
 }
 
 /// A YouTube video thumbnail's largest size (1280×720), for one listed smaller. Not every
@@ -276,6 +284,15 @@ pub enum ShelfKind {
     },
 }
 
+/// A YouTube Music browse page: its id and the params that pick its part, as a shelf's
+/// More button carries them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BrowseLink {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Shelf {
     pub title: String,
@@ -291,6 +308,9 @@ pub struct Shelf {
     /// not the title, which comes translated. Drawn in two rows when it arrives as cards.
     #[serde(default)]
     pub speed_dial: bool,
+    /// The page the header's More button opens. Listen again's is its longer list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<BrowseLink>,
     pub kind: ShelfKind,
 }
 
@@ -310,7 +330,7 @@ mod quick_picks_tests {
 
     fn shelf(title: &str, songs: bool) -> Shelf {
         let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4, episodes: false } } else { ShelfKind::Cards(vec![]) };
-        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, kind }
+        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, kind }
     }
 
     #[test]
@@ -327,6 +347,7 @@ mod quick_picks_tests {
         let json = r#"{"title":"Song mixes","strapline":null,"strap_thumb":null,"kind":{"Songs":{"tracks":[],"rows":4}}}"#;
         let parsed: Shelf = serde_json::from_str(json).unwrap();
         assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: false, rows: 4, .. }));
+        assert!(parsed.more.is_none());
     }
 }
 

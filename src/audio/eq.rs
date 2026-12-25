@@ -215,17 +215,25 @@ pub struct EqParams {
     gains: [AtomicU32; 10],
     /// Turn everything down by the curve's highest boost.
     no_clip: AtomicBool,
+    /// How long to take getting there, in ms: 0 is as quick as goes unheard.
+    over: AtomicU32,
     /// Bumped after the rest is written, for the device's thread to notice.
     version: AtomicU32,
 }
 
 impl EqParams {
+    #[cfg(test)]
     pub fn set(&self, on: bool, gains: &Gains, no_clip: bool) {
+        self.set_over(on, gains, no_clip, 0);
+    }
+
+    pub fn set_over(&self, on: bool, gains: &Gains, no_clip: bool, over: u32) {
         self.on.store(on, Ordering::Relaxed);
         for (a, g) in self.gains.iter().zip(gains) {
             a.store(g.clamp(-MAX_DB, MAX_DB).to_bits(), Ordering::Relaxed);
         }
         self.no_clip.store(no_clip, Ordering::Relaxed);
+        self.over.store(over, Ordering::Relaxed);
         self.version.fetch_add(1, Ordering::Release);
     }
 }
@@ -259,6 +267,10 @@ pub struct Eq {
     moving: u32,
     step: u32,
     steps: u32,
+    /// A long glide: the level goes along with the filters instead, through these, evenly
+    /// apart.
+    along: bool,
+    levels: [f32; 9],
     gains: Gains,
     pre: f32,
     /// `pre` as a factor, which it ramps to by `pre_ramp` a frame over a block: a step
@@ -289,6 +301,8 @@ impl Eq {
             moving: 0,
             step: 0,
             steps: 0,
+            along: false,
+            levels: [0.0; 9],
             gains: [0.0; 10],
             pre: 0.0,
             pre_gain: 1.0,
@@ -323,6 +337,7 @@ impl Eq {
         self.from_pre = self.pre;
         let far = (0..BANDS.len()).map(|i| (self.target[i] - self.from[i]).abs()).fold(0.0, f32::max);
         self.floor = self.from_pre.min(self.target_pre);
+        self.levels = std::array::from_fn(|k| lerp(self.from_pre, self.target_pre, k as f32 / 8.0));
         if no_clip {
             // Partway, the curve can peak higher than at either end, so the level makes
             // room for the loudest of a few points along the way (finer found under 0.05 dB
@@ -330,8 +345,13 @@ impl Eq {
             // move throw a low tone past it: ~0.55 dB lifting a big cut off sub-bass. Under
             // 20 Hz, where music hardly goes, a full-scale tone can still go ~0.5 dB over
             // for a moment; making room for that too would dip the level on every drag.
-            let partway = (1..8).map(|k| headroom_db(&std::array::from_fn(|i| lerp(self.from[i], self.target[i], k as f32 / 8.0)), self.rate));
-            let room = partway.fold(self.target_pre, f32::min) - (far * 0.06).min(1.0);
+            let mut room = self.target_pre;
+            for k in 1..8 {
+                let partway = headroom_db(&std::array::from_fn(|i| lerp(self.from[i], self.target[i], k as f32 / 8.0)), self.rate);
+                self.levels[k] = self.levels[k].min(partway);
+                room = room.min(partway);
+            }
+            let room = room - (far * 0.06).min(1.0);
             // Taken from what's needed, not from where the level is, so a drag restarting
             // this every few blocks doesn't sink it further each time.
             self.floor = self.floor.min(room);
@@ -340,6 +360,13 @@ impl Eq {
         (self.down, self.moving) = (steps(self.from_pre - self.floor), (far / MOVE_DB).ceil() as u32);
         self.step = 0;
         self.steps = self.down + self.moving + SETTLE + steps(self.target_pre - self.floor);
+        // From one song's to the next's, over their crossfade. Slow enough that nothing is
+        // thrown past the curve, and making room first would dip the song fading out.
+        let over = (p.over.load(Ordering::Relaxed) as f64 * BLOCKS_PER_SEC / 1000.0) as u32;
+        self.along = over > self.steps;
+        if self.along {
+            (self.down, self.moving, self.steps) = (0, over, over);
+        }
     }
 
     /// Once a block: take new settings, and move everything a step towards them.
@@ -366,7 +393,10 @@ impl Eq {
             }
             // The level is down to the floor before the filters move and stays there until
             // they're done and rung out, so there's room for the curve all the way.
-            let pre = if self.step <= self.down {
+            let pre = if self.along {
+                let k = ((t * 8.0) as usize).min(7);
+                lerp(self.levels[k], self.levels[k + 1], t * 8.0 - k as f32)
+            } else if self.step <= self.down {
                 lerp(self.from_pre, self.floor, along(0, self.down))
             } else {
                 lerp(self.floor, self.target_pre, along(self.down + self.moving + SETTLE, self.steps - self.down - self.moving - SETTLE))
@@ -593,6 +623,38 @@ mod tests {
             }
             let to = fit(&to, 48_000.0);
             assert_eq!((e.gains, e.pre), (to, headroom_db(&to, 48_000.0)));
+        }
+    }
+
+    /// Into a song with another equalizer, it goes along with the crossfade: no jump in the
+    /// song fading out, and room for the curve all the way.
+    #[test]
+    fn over_a_crossfade_it_glides_evenly_from_one_songs_to_the_nexts() {
+        // Partway to this one, the boost is more than either end's.
+        let mut peak = [0.0; 10];
+        (peak[3], peak[4], peak[5]) = (-12.0, 12.0, -12.0);
+        for (from, to) in [([0.0; 10], PRESETS[1].1), (PRESETS[1].1, [0.0; 10]), (PRESETS[1].1, PRESETS[2].1), (PRESETS[4].1, PRESETS[3].1), ([0.0; 10], peak)] {
+            let (mut e, p) = eq(true, from, true, 48_000);
+            let (start, start_pre) = (e.gains, e.pre);
+            p.set_over(true, &to, true, 4000);
+            let end = fit(&to, 48_000.0);
+            let end_pre = headroom_db(&end, 48_000.0);
+            for k in 1..=4 * 48_000 {
+                e.process(0.0, 0);
+                if k % 4800 == 0 {
+                    let t = k as f32 / (4.0 * 48_000.0);
+                    for i in 0..10 {
+                        assert!((e.gains[i] - lerp(start[i], end[i], t)).abs() < 0.02, "{k}");
+                    }
+                    assert!(e.pre <= lerp(start_pre, end_pre, t) + 0.02, "{k}");
+                    assert!(e.pre <= headroom_db(&e.gains, 48_000.0) + 0.1, "{k}: {} {}", e.pre, headroom_db(&e.gains, 48_000.0));
+                }
+            }
+            assert_eq!((e.gains, e.pre), (end, end_pre));
+            // A slider moved is heard right away again.
+            p.set(true, &from, true);
+            (0..24_000).for_each(|_| _ = e.process(0.0, 0));
+            assert_eq!(e.gains, fit(&from, 48_000.0));
         }
     }
 

@@ -1273,6 +1273,10 @@ impl App {
     /// Ask for `track`'s lyrics now, outside the usual wait (Settings, as a source is
     /// switched on): it isn't asked for a second time when it's due or wanted again.
     pub(super) fn ask_lyrics_now(&mut self, track: Track) {
+        // Nobody has any for a song that's only on a phone.
+        if !super::integrations::can_be_named(&track) {
+            return;
+        }
         self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
         let edit = self.lyric_edits.of(&track.id);
         self.backend.request(Req::Lyrics { track, edit });

@@ -210,7 +210,7 @@ impl Presence {
     fn url(&self, page: Page) -> Option<String> {
         match page {
             Page::None => None,
-            Page::Song => Some(format!("https://music.youtube.com/watch?v={}", self.video_id)),
+            Page::Song => (!self.video_id.is_empty()).then(|| format!("https://music.youtube.com/watch?v={}", self.video_id)),
             Page::Artist => self.artist_id.as_ref().map(|id| format!("https://music.youtube.com/channel/{id}")),
             Page::Album => self.album_id.as_ref().map(|id| format!("https://music.youtube.com/browse/{id}")),
             Page::Jam => self.jam.clone(),
@@ -695,6 +695,15 @@ mod tests {
         assert_eq!(c.lines[1].as_ref().and_then(|l| l.url.as_deref()), Some(ARTIST_URL));
         assert_eq!(c.art_url.as_deref(), Some(SONG_URL));
         assert_eq!(c.buttons, vec![("View artist", ARTIST_URL.to_owned())]);
+    }
+
+    #[test]
+    fn a_song_without_an_id_has_no_link() {
+        let prefs = Prefs { links: [true, true], art_link: true, buttons: [Page::Song, Page::None], ..Prefs::default() };
+        let c = Card::new(&Presence { video_id: String::new(), ..song() }, &prefs);
+        assert_eq!(c.lines[0], Some(Line { text: "Believer".into(), url: None }));
+        assert_eq!(c.art_url, None);
+        assert!(c.buttons.is_empty());
     }
 
     #[test]

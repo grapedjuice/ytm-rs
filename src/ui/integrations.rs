@@ -22,9 +22,10 @@ impl App {
         }
     }
 
-    /// What's playing, as Discord would get it, paused or not.
+    /// What's playing, as Discord would get it, paused or not. Nothing for a song that only
+    /// exists on a paired phone (`can_be_named`).
     pub(super) fn discord_presence(&self) -> Option<crate::discord::Presence> {
-        let t = self.playing_track()?;
+        let t = self.playing_track().filter(|t| can_be_named(t))?;
         let now = crate::unix_ms() as i64;
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
@@ -815,9 +816,22 @@ fn counts_here(playing: bool, buffering: bool, on_phone: bool) -> bool {
     playing && !buffering && !on_phone
 }
 
+/// Whether other services may be told of `t`. A song that only exists on a paired phone comes
+/// without an id, and is shown here under the phone's name, which is nobody else's business.
+pub(super) fn can_be_named(t: &crate::model::Track) -> bool {
+    !t.id.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_only_on_the_phone_isnt_told_to_other_services() {
+        let song = |id: &str| crate::model::Track { id: id.into(), title: "A song on Pocket".into(), ..Default::default() };
+        assert!(!can_be_named(&song("")));
+        assert!(can_be_named(&song("dQw4w9WgXcQ")), "whatever its title is");
+    }
 
     #[test]
     fn what_a_phone_plays_isnt_scrobbled_here() {

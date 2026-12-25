@@ -1462,7 +1462,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             edit.request_focus();
         }
         app.search_focused = edit.has_focus();
-        if edit.gained_focus() && app.search_text.trim().is_empty() && app.logged_in {
+        if edit.gained_focus() && app.search_text.trim().is_empty() {
             app.suggest_due = Some(ui.input(|i| i.time));
         }
         // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
@@ -1667,7 +1667,8 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                             icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
                             let room = if s.forget.is_some() { 88.0 } else { 52.0 };
                             suggestion_text(ui, pos2(r.left() + 42.0, r.center().y - 9.0), &term, &app.suggestions.0, r.width() - room);
-                            // A past search can be removed from the account's history.
+                            // A past search can be removed from the account's history, or
+                            // signed out from this computer's.
                             if let Some(token) = s.forget {
                                 let x = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(30.0));
                                 let xr = named(ui.interact(x, resp.id.with("forget"), Sense::click()), crate::tr!("nav-remove-recent-search"))
@@ -1688,10 +1689,14 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     }
                                     app.forgetting = Some((token.clone(), now));
                                     app.suggest_sel = None;
-                                    app.suggest_round += 1;
-                                    app.forgets_pending += 1;
                                     app.search_refocus = true;
-                                    app.backend.request(crate::backend::Req::ForgetSearch(token));
+                                    if app.logged_in {
+                                        app.suggest_round += 1;
+                                        app.forgets_pending += 1;
+                                        app.backend.request(crate::backend::Req::ForgetSearch(token));
+                                    } else {
+                                        app.recent_searches.retain(|q| *q != token);
+                                    }
                                 }
                             }
                             if pick(&resp) {

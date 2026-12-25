@@ -673,6 +673,8 @@ pub struct App {
     /// How long until the check after that, doubling each time up to [`ONLINE_WAIT_MOST`].
     online_wait: f64,
     search_text: String,
+    /// Searches made signed out, the last one first. Signed in, the account keeps its own.
+    recent_searches: Vec<String>,
     /// What was typed, the search terms for it, and the songs, artists and albums it
     /// most likely means.
     suggestions: (String, Vec<crate::ytm::Suggestion>, Vec<Card>),
@@ -1342,6 +1344,40 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
     parts.next().is_none().then_some(out)
 }
 
+/// How many searches made signed out are kept: as many as the account's list shows.
+const RECENT_SEARCHES: usize = 8;
+
+/// Notes a search made signed out, the last one first.
+fn remember_search(searches: &mut Vec<String>, query: &str) {
+    let query = query.trim();
+    if query.is_empty() {
+        return;
+    }
+    searches.retain(|q| q != query);
+    searches.insert(0, query.to_owned());
+    searches.truncate(RECENT_SEARCHES);
+}
+
+#[cfg(test)]
+mod recent_search_tests {
+    use super::{RECENT_SEARCHES, remember_search};
+
+    #[test]
+    fn a_search_made_again_moves_up_and_the_oldest_go() {
+        let mut searches = Vec::new();
+        for q in ["  first ", "second", " first", "   "] {
+            remember_search(&mut searches, q);
+        }
+        assert_eq!(searches, ["first", "second"]);
+        for n in 0..RECENT_SEARCHES {
+            remember_search(&mut searches, &n.to_string());
+        }
+        assert_eq!(searches.len(), RECENT_SEARCHES);
+        assert_eq!(searches[0], (RECENT_SEARCHES - 1).to_string());
+        assert!(!searches.contains(&"first".to_owned()));
+    }
+}
+
 impl App {
     /// While the window is hidden, when the next thing that goes by the clock is due.
     /// `None`: nothing is, and only an event (the audio thread's, a click on the tray)
@@ -1529,6 +1565,7 @@ impl App {
             online_check: None,
             online_wait: ONLINE_WAIT_FIRST,
             search_text: String::new(),
+            recent_searches: get("recent_searches").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             suggestions: Default::default(),
             suggest_sel: None,
             suggest_round: 0,
@@ -2037,6 +2074,13 @@ impl App {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, page: Page) {
+        // Not the one the Spotify import makes for a song.
+        if let Page::Search(q) = &page
+            && !self.logged_in
+            && self.xfer.signed_out_query.as_ref() != Some(q)
+        {
+            remember_search(&mut self.recent_searches, q);
+        }
         // An episode's show stands where a song's artist does; it opens as the playlist it is.
         let page = match page {
             Page::Artist(id) if crate::ytm::list_id(&id) != id => Page::Playlist(id),
@@ -3504,6 +3548,7 @@ impl App {
             playlists: self.library.as_ref().map(|l| l.playlists.clone()).or_else(|| self.sidebar_cache.clone()).unwrap_or_default(),
         });
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
+        storage.set_string("recent_searches", serde_json::to_string(&self.recent_searches).unwrap_or_default());
         storage.set_string("normalize", self.normalize.key().to_owned());
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("volume_step", self.volume_step.to_string());

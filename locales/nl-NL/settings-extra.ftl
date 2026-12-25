@@ -19,3 +19,43 @@ extra-shortcuts-blocked = Het systeem liet Aeri geen sneltoetsen instellen.
 extra-unavailable-here = Hier niet beschikbaar
 extra-shortcut-app-conflict = Mogelijk in gebruik door een andere app
 extra-reset = Herstellen
+extra-shortcut-clear = Wissen
+extra-shortcuts-on = Systeembrede sneltoetsen gebruiken
+extra-shortcuts-focused = Alleen als dit venster vooraan staat
+extra-shortcuts-focused-desc = Als een andere app vooraan staat, krijgt die deze toetsen. Venster tonen of verbergen blijft werken.
+themes-installed = Geïnstalleerd
+themes-remove = Verwijderen
+themes-update-available = Update beschikbaar
+themes-import = Themabestand importeren
+themes-top = Topthema’s van de community
+themes-browse = Alle thema’s bekijken
+themes-downloads =
+    { $count ->
+        [one] 1 download
+       *[other] { $count } downloads
+    }
+themes-by-and-downloads = door { $name } · { $downloads }
+themes-link-install = Dit thema installeren
+themes-applied = Thema { $name } toegepast
+themes-installed-toast = { $name } geïnstalleerd
+themes-updated = { $name } is up-to-date
+themes-updated-several =
+    { $count ->
+        [one] { $count } thema is up-to-date
+       *[other] { $count } thema’s zijn up-to-date
+    }
+themes-update-failed = Kan { $name } niet bijwerken. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] Kan { $count } thema niet bijwerken. { $reason }
+       *[other] Kan { $count } thema’s niet bijwerken. { $reason }
+    }
+themes-removed = { $name } verwijderd
+themes-remove-failed = Kan { $name } niet verwijderen
+themes-already-included = { $name } is al inbegrepen
+themes-failed-unreachable = De themasite was niet bereikbaar. Controleer je verbinding en probeer het opnieuw.
+themes-failed-no-site = Thema’s van de site installeren is nog niet beschikbaar.
+themes-failed-not-found = Dat thema is niet gevonden. Het is mogelijk verwijderd.
+themes-failed-newer = Dit thema vereist een nieuwere versie van Aeri.
+themes-failed-invalid = Dat is geen geldig themabestand.
+themes-failed-save = Kan het thema niet opslaan.

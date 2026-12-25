@@ -195,7 +195,8 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         return;
     };
     let Some(listed) = app.lists.get(id) else { return };
-    let shown = ready.shown(&listed.c.tracks, app.hide_explicit);
+    let mut shown = ready.shown(&listed.c.tracks, app.hide_explicit);
+    shown.retain(|t| rows.shows(t));
     let (can_refresh, refreshing) = (ready.next.is_some() && !ready.refreshing, ready.refreshing);
     // None on offer, and no other batch to ask for: no section at all.
     if shown.is_empty() && !can_refresh && !refreshing {

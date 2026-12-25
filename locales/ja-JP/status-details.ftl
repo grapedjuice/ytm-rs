@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] プレイリストから削除しました
        *[other] { $count } 件のプレイリストから削除しました
     }
+status-saved-to = { $playlist } に保存しました
 status-playlist-updated = プレイリストを更新しました
 status-playlists-updated = プレイリストを更新しました
 status-picture-unreadable = 画像を読み込めませんでした。JPEG、PNG、WebP のいずれかをお試しください。
@@ -30,6 +31,7 @@ status-library-saved = ライブラリに保存しました
 status-library-removed = ライブラリから削除しました
 status-speed-dial-pinned = 「もう一度聴く」にピン留めしました
 status-speed-dial-unpinned = 「もう一度聴く」のピン留めを解除しました
+status-artist-hidden = { $name } を非表示にしました。設定 › コンテンツとレーティングから元に戻せます。
 status-hidden-from-sidebar = サイドバーから非表示にしました。再表示するには「ライブラリ › プレイリスト」の該当プレイリストのメニューを使用してください。
 status-unsubscribed = 登録を解除しました
 status-subscribe-failed = 登録できませんでした
@@ -49,6 +51,7 @@ status-download-fail-count = { $count } 件をダウンロードできません�
 status-play-premium = 「{ $title }」の再生には YouTube Music Premium が必要です
 status-play-sign-in = 「{ $title }」を再生するにはログインしてください
 status-age-restricted = 年齢制限があります
+status-upload-premium = アップロードした曲の再生には、このアプリでは当面 YouTube Music Premium が必要です
 status-songs = { $count } 曲
 status-episodes = { $count } エピソード
 # { $shown } is { $count } written short: "1.2M".

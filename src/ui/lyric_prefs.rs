@@ -11,6 +11,8 @@ use crate::preset::{LyricStyle, Preset, Weight};
 pub struct Prefs {
     pub order: Vec<(Provider, bool)>,
     pub target: String,
+    /// Used when the lyrics are already in `target`.
+    pub fallback_target: Option<String>,
     pub skip_translation: BTreeSet<&'static str>,
     pub global_offset: f32,
     pub word_trim: f32,
@@ -56,6 +58,9 @@ impl Prefs {
             }
             let at = if *p == Provider::OriginalRetimed {
                 order.iter().position(|(q, _)| q.sync() == SyncKind::Unsynced).unwrap_or(order.len())
+            } else if *p == Provider::YoutubeSynced {
+                // After every other timed source, wherever those are.
+                order.iter().rposition(|(q, _)| q.sync() != SyncKind::Unsynced).map_or(0, |i| i + 1)
             } else {
                 Provider::ALL[..di]
                     .iter()
@@ -63,6 +68,12 @@ impl Prefs {
                     .find_map(|prev| order.iter().position(|(q, _)| q == prev).map(|i| i + 1))
                     .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                     .unwrap_or(order.len())
+            };
+            // Whoever moved YouTube Music's plain lyrics up wants its lyrics first: the timed
+            // ones go in ahead of them.
+            let at = match order.iter().position(|s| *s == (Provider::YoutubePlain, true)) {
+                Some(plain) if *p == Provider::YoutubeSynced => at.min(plain),
+                _ => at,
             };
             order.insert(at, (*p, !p.is_netease()));
         }
@@ -72,6 +83,7 @@ impl Prefs {
         Self {
             order,
             target: get("lyric_lang").filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into()),
+            fallback_target: get("lyric_fallback_lang").filter(|l| !l.is_empty()),
             skip_translation: source_languages().map(|(base, _)| base).filter(|base| skipped.contains(base)).collect(),
             global_offset: num("lyric_offset"),
             word_trim: num("lyric_trim_word"),
@@ -79,8 +91,8 @@ impl Prefs {
             text_scale: get("lyric_scale").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0).clamp(TEXT_SCALE.0, TEXT_SCALE.1),
             weight: get("lyric_weight").and_then(|v| Weight::from_key(&v)),
             deco_scale: super::shell::load_factor(get("lyric_deco_scale"), DECO_SCALE),
-            // A theme since removed: the one in use.
-            look: get("lyric_look").map(|id| crate::preset::current_id(&id).to_owned()).filter(|id| crate::preset::all().iter().any(|p| p.id == *id)),
+            // Kept when it isn't here (`look_here`): it may be on its way (`theme_restored`).
+            look: get("lyric_look").map(|id| crate::preset::current_id(&id).to_owned()).filter(|id| crate::preset::valid_id(id)),
             song_offsets: get("lyric_song_offsets")
                 .and_then(|s| serde_json::from_str::<HashMap<String, f32>>(&s).ok())
                 .map(|m| m.into_iter().map(|(k, v)| (saved_offset_key(k), v)).collect())
@@ -100,10 +112,23 @@ impl Prefs {
         })
     }
 
+    /// Translation language for lyrics in `language`: uses `fallback_target` when the source
+    /// identifies the same base language as `target`, otherwise `target`.
+    pub fn target_for(&self, language: Option<&str>) -> &str {
+        if let (Some(fallback), Some(tag)) = (self.fallback_target.as_deref(), language)
+            && base_language(tag).eq_ignore_ascii_case(base_language(&self.target))
+            && !base_language(fallback).eq_ignore_ascii_case(base_language(&self.target))
+        {
+            return fallback;
+        }
+        &self.target
+    }
+
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         let order: Vec<String> = self.order.iter().map(|(p, on)| if *on { p.key().to_owned() } else { format!("d_{}", p.key()) }).collect();
         storage.set_string("lyric_providers", order.join(","));
         storage.set_string("lyric_lang", self.target.clone());
+        storage.set_string("lyric_fallback_lang", self.fallback_target.clone().unwrap_or_default());
         storage.set_string("lyric_skip_languages", self.skip_translation.iter().copied().collect::<Vec<_>>().join(","));
         storage.set_string("lyric_offset", format!("{:.1}", self.global_offset));
         storage.set_string("lyric_trim_word", format!("{:.1}", self.word_trim));
@@ -120,9 +145,14 @@ impl Prefs {
         storage.set_string("lyric_pins", serde_json::to_string(&pins).unwrap_or_default());
     }
 
+    /// The theme picked for the lyrics look, if one is and it's here.
+    pub fn look_here(&self) -> Option<&'static Preset> {
+        self.look.as_deref().and_then(crate::preset::find)
+    }
+
     /// The lyrics look: the picked theme's, else `theme`'s own.
     pub fn style(&self, theme: &'static Preset) -> &'static LyricStyle {
-        self.look.as_deref().map_or(&theme.lyrics, |id| &crate::preset::get(id).lyrics)
+        &self.look_here().unwrap_or(theme).lyrics
     }
 
     /// Sources that have lyrics for this song, in the listener's order (switched-off ones
@@ -280,6 +310,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fallback_target_switches_only_when_lyrics_match_primary_and_survives_restart() {
+        let mut p = Prefs::load(&|_| None);
+        assert_eq!(p.fallback_target, None);
+        p.target = "tr".into();
+        assert_eq!(p.target_for(Some("tr")), "tr");
+
+        p.fallback_target = Some("en".into());
+        assert_eq!(p.target_for(Some("tr")), "en");
+        assert_eq!(p.target_for(Some("TR-TR")), "en");
+        assert_eq!(p.target_for(Some("en")), "tr");
+        assert_eq!(p.target_for(Some("ja")), "tr");
+        assert_eq!(p.target_for(None), "tr");
+
+        let mut storage = Strings::default();
+        p.save(&mut storage);
+        let back = Prefs::load(&|k| storage.0.get(k).cloned());
+        assert_eq!(back.fallback_target.as_deref(), Some("en"));
+        assert_eq!(back.target_for(Some("tr")), "en");
+
+        // Same base language between primary and fallback keeps the primary target.
+        p.target = "en".into();
+        p.fallback_target = Some("en-US".into());
+        assert_eq!(p.target_for(Some("en-GB")), "en");
+
+        // Older YouTube code for Hebrew matches `he`.
+        p.target = "he".into();
+        p.fallback_target = Some("en".into());
+        assert_eq!(p.target_for(Some("iw-IL")), "en");
+
+        // Clearing fallback saves and restores as None.
+        p.fallback_target = None;
+        p.save(&mut storage);
+        let cleared = Prefs::load(&|k| storage.0.get(k).cloned());
+        assert_eq!(cleared.fallback_target, None);
+    }
+
     /// The same picks and offsets save as the same text, however they were put in, and
     /// load back as they were.
     #[test]
@@ -304,22 +371,36 @@ mod tests {
         assert_eq!(back.song_offsets.len(), ids.len());
     }
 
-    /// The lyrics look follows the theme until another theme's is picked, and one that's
-    /// no longer there is the theme's again.
+    /// The lyrics look follows the theme until another theme's is picked. One that isn't
+    /// here looks like the theme's, and is still the one picked when it's saved again.
     #[test]
     fn the_lyrics_look_is_the_themes_unless_another_is_picked() {
+        let dir = std::env::temp_dir().join(format!("ytm-lyric-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let theme = crate::preset::get("classic");
-        let spicy = crate::preset::get("spicy-for-ytm");
-        assert_eq!(spicy.id, "spicy-for-ytm");
+        let other = crate::preset::install(&dir, r#"{"id": "test-lyric-look", "name": "Look", "lyrics": {"font_rem": [[0, 3]]}}"#).unwrap();
         let p = Prefs::load(&|_| None);
         assert!(p.look.is_none() && std::ptr::eq(p.style(theme), &theme.lyrics));
-        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "spicy-for-ytm".to_owned()));
-        assert!(std::ptr::eq(p.style(theme), &spicy.lyrics));
-        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "gone".to_owned()));
-        assert!(p.look.is_none());
+        let p = Prefs::load(&|k| (k == "lyric_look").then(|| "test-lyric-look".to_owned()));
+        assert!(std::ptr::eq(p.style(theme), &other.lyrics));
+        assert!(crate::preset::remove(&dir, "test-lyric-look"));
+        assert!(p.look_here().is_none() && std::ptr::eq(p.style(theme), &theme.lyrics));
+        // One the app came with once, and one it never heard of.
+        for id in ["spicy-for-ytm", "gone"] {
+            let p = Prefs::load(&|k| (k == "lyric_look").then(|| id.to_owned()));
+            assert!(p.look_here().is_none() && std::ptr::eq(p.style(theme), &theme.lyrics));
+            let mut saved = Strings::default();
+            p.save(&mut saved);
+            assert_eq!(saved.0["lyric_look"], id);
+        }
+        // None, as it's saved, and what can't be a theme's id.
+        for none in ["", "../x"] {
+            assert!(Prefs::load(&|k| (k == "lyric_look").then(|| none.to_owned())).look.is_none());
+        }
         // The app's own theme, picked before the app was renamed.
         let p = Prefs::load(&|k| (k == "lyric_look").then(|| "ytm-rs".to_owned()));
         assert_eq!(p.look.as_deref(), Some("aeri"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Unsaved, or saved as anything unreadable, the weight and translation size are the theme's own.
@@ -381,10 +462,22 @@ mod tests {
             let i = p.order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap();
             assert!(p.order[i].1);
             assert!(p.order[..i].iter().all(|(q, _)| q.sync() != SyncKind::Unsynced));
-            assert!(p.order[i + 1..].iter().all(|(q, _)| q.sync() == SyncKind::Unsynced));
+            // YouTube Music's times come next: for a speed edit they can be the original's.
+            assert_eq!(p.order[i + 1], (Provider::YoutubeSynced, true));
+            assert!(p.order[i + 2..].iter().all(|(q, _)| q.sync() == SyncKind::Unsynced));
         }
         let get = |k: &str| (k == "lyric_providers").then(|| "d_original-retimed".to_owned());
         assert!(Prefs::load(&get).order.contains(&(Provider::OriginalRetimed, false)));
+    }
+
+    #[test]
+    fn youtube_music_moved_up_takes_its_timed_lyrics_along() {
+        let s = set(&[Provider::BLyricsRich, Provider::YoutubeSynced, Provider::YoutubePlain]);
+        let shown = |order: &str| Prefs::load(&|k: &str| (k == "lyric_providers").then(|| order.to_owned())).choose("v", &s);
+        assert_eq!(shown("yt-lyrics,bLyrics-richsynced,lrclib-synced"), Some(Provider::YoutubeSynced));
+        // Never moved, or moved but switched off: they go in after the other synced sources.
+        assert_eq!(shown("bLyrics-richsynced,lrclib-synced,yt-lyrics"), Some(Provider::BLyricsRich));
+        assert_eq!(shown("d_yt-lyrics,bLyrics-richsynced,lrclib-synced"), Some(Provider::BLyricsRich));
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

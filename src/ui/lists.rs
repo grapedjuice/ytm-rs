@@ -170,6 +170,11 @@ impl Lists {
         self.opened.iter_mut().find(|o| o.c.id == id).map(|o| &mut o.c)
     }
 
+    /// A song's length in seconds, if a kept album or playlist lists it with one.
+    pub fn duration(&self, song: &str) -> Option<u32> {
+        self.opened.iter().flat_map(|o| &o.c.tracks).filter(|t| t.id == song).find_map(|t| t.duration)
+    }
+
     /// A load of it is under way.
     pub fn loading(&self, id: &str) -> bool {
         self.running.contains_key(id)
@@ -400,6 +405,20 @@ impl Lists {
             c.set_ids.insert(i.min(c.set_ids.len()), t.set_id);
             c.count = c.count.map(|n| n + 1);
         }
+    }
+
+    /// Rows back in with others (one Undo for all) that are to go after all, `items` as
+    /// YouTube Music is told of them: out again, and until it lists them gone.
+    pub fn out_again(&mut self, list: &str, items: &[(String, String)]) {
+        if let Some(c) = self.collection_mut(list) {
+            let gone = |r: usize| {
+                let set_id = c.set_ids.get(r).and_then(|s| s.as_deref());
+                items.iter().any(|(v, s)| if s.is_empty() { *v == c.tracks[r].id } else { set_id == Some(s) })
+            };
+            let rows: Vec<usize> = (0..c.tracks.len()).filter(|&r| gone(r)).collect();
+            c.remove_rows(&rows);
+        }
+        self.edits.remove(list, items);
     }
 
     /// Likes about to be taken away here: their rows in Liked Music as kept, and their
@@ -898,6 +917,22 @@ pub(super) mod tests {
         assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "libfail01"]);
     }
 
+    #[test]
+    fn a_songs_length_comes_from_whichever_kept_list_has_it() {
+        let mut lists = Lists::default();
+        for id in ["first", "second"] {
+            let load = start(&mut lists, id);
+            lists.arrived(load, collection(id, &["a", "b"]), false, &[]);
+        }
+        // The other list has the song too, without a length.
+        for (list, song, secs) in [("first", 0, 245), ("second", 1, 180)] {
+            lists.collection_mut(list).unwrap().tracks[song].duration = Some(secs);
+        }
+        assert_eq!(lists.duration("a"), Some(245));
+        assert_eq!(lists.duration("b"), Some(180));
+        assert_eq!(lists.duration("gone"), None);
+    }
+
     /// Rows taken out of a kept playlist the way a removal does, kept to put back.
     fn take(lists: &mut Lists, id: &str, rows: &[usize]) -> Vec<super::Taken> {
         let c = lists.collection_mut(id).unwrap();
@@ -906,6 +941,27 @@ pub(super) mod tests {
         let items: Vec<(String, String)> = gone.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap())).collect();
         lists.edits.remove(id, &items);
         gone
+    }
+
+    #[test]
+    fn one_of_the_songs_taken_out_together_comes_back_without_the_others() {
+        let mut lists = Lists::default();
+        let load = start(&mut lists, "PL1");
+        lists.arrived(load, collection("PL1", &["a", "b", "c", "d"]), false, &[]);
+        let gone = take(&mut lists, "PL1", &[0, 1, 3]);
+        let others: Vec<(String, String)> = gone.iter().filter(|t| t.track.id != "b").map(|t| (t.track.id.clone(), t.set_id.clone().unwrap())).collect();
+        lists.put_back("PL1", gone);
+        lists.out_again("PL1", &others);
+        let c = &lists.get("PL1").unwrap().c;
+        assert_eq!(c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+        assert_eq!(c.set_ids.len(), 2);
+        // YouTube Music still listing all three: only the others are held out.
+        let mut ids = HashSet::from(["PL1".to_owned()]);
+        lists.correct_playlists_with("a", &mut ids);
+        assert!(ids.is_empty());
+        let mut ids = HashSet::from(["PL1".to_owned()]);
+        lists.correct_playlists_with("b", &mut ids);
+        assert!(ids.contains("PL1"));
     }
 
     #[test]

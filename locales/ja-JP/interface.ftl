@@ -45,14 +45,6 @@ ui-duration-minutes = { $minutes } 分
 ui-duration-minutes-seconds = { $minutes } 分 { $seconds } 秒
 ui-duration-hours = { $hours } 時間
 ui-duration-hours-minutes = { $hours } 時間 { $minutes } 分
-ui-duration-days = { $days ->
-    [one] 1 日
-   *[other] { $days } 日
-}
-ui-duration-days-hours = { $days ->
-    [one] 1 日
-   *[other] { $days } 日
-} { $hours } 時間
 ui-now-playing = 再生中
 ui-open-now-playing = 再生中画面を開く
 ui-close-now-playing = 再生中画面を閉じる
@@ -65,6 +57,7 @@ ui-empty-queue = 再生キューに曲がありません
 ui-auto-similar = 似た曲を自動再生
 ui-add-queue = 再生キューに追加
 ui-remove-queue = 再生キューから削除
+ui-quick-add-hint = { $key }+クリックで { $playlist } に追加
 ui-add-playlist = プレイリストに追加
 ui-suggested-songs = おすすめの曲
 ui-suggested-refresh = 更新
@@ -77,9 +70,12 @@ ui-like-song = 曲に高評価を付ける
 ui-dislike-song = 曲に低評価を付ける
 ui-hide-song = 曲を非表示
 ui-unhide-song = 曲の非表示を解除
+ui-hide-artist = アーティストを非表示
+ui-unhide-artist = アーティストの非表示を解除
 ui-unlike = 高評価を取り消す
 ui-remove-dislike = 低評価を取り消す
 ui-undo = 元に戻す
+ui-change = 変更
 ui-undo-shortcut = 元に戻す（Ctrl+Z）
 ui-done = 完了
 ui-select = 選択

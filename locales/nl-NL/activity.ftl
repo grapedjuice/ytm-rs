@@ -28,9 +28,16 @@ status-uploading = Nummers uploaden: { $count }…
 status-liking = Nummers liken: { $count }…
 status-downloading = ‘{ $title }’ downloaden
 status-downloaded = ‘{ $title }’ gedownload
+status-playlist-exported = ‘{ $title }’ geëxporteerd
+status-export-repeated-page = YouTube Music stuurde dezelfde pagina van deze afspeellijst twee keer, dus is die niet geëxporteerd. Probeer het later opnieuw.
 status-deleted = ‘{ $title }’ verwijderd
 status-playlist-loading = Deze afspeellijst wordt nog geladen. Probeer het zo opnieuw.
 status-playlist-reload = YouTube Music gaf de posities van de nummers niet door. Herlaad de afspeellijst en probeer het opnieuw.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Eigen geluid van dit nummer vergeten
+       *[other] Eigen geluid van { $count } nummers vergeten
+    }
 status-queue-changed = De wachtrij is veranderd. Ongedaan maken kan niet meer.
 status-video-unavailable = Deze video kan niet worden getoond
 status-upload-deleted = Uit je uploads verwijderd

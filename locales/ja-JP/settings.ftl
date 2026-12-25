@@ -22,6 +22,12 @@ settings-group-listening = リスニング
 settings-group-look = 外観
 settings-group-accounts = アカウント
 settings-group-app = アプリ
+settings-group-more = その他
+settings-section-text = 文字とサイズ
+settings-section-layout = レイアウト
+settings-section-motion = 動き
+settings-section-between-songs = 曲間
+settings-section-translation = 翻訳とローマ字表記
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = 検索結果
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -56,6 +62,8 @@ settings-no-channel = { $name }（チャンネルなし）
 settings-another-channel = 別のチャンネル
 settings-channel-not-during-transfer = 移行中は利用できません
 settings-switching = 切り替え中…
+settings-music-premium = 自分のアカウントは YouTube Music Premium です
+settings-music-premium-desc = Music Premium でログインしていると曲の開始が遅い場合にオンにしてください。高速な内蔵プレイヤーで開始し、YouTube に拒否された場合は通常の方法で再生します。
 
 ## Playback
 
@@ -89,6 +97,10 @@ settings-double-click-play = ダブルクリックで曲を再生
 settings-double-click-play-desc = 曲一覧の曲をシングルクリックすると選択し、ダブルクリックすると再生します。
 settings-hide-explicit-songs = 露骨な表現を含む曲を非表示
 settings-hide-explicit-songs-desc = E マークの付いた曲を一覧、検索、再生キュー、自動再生から除外します。再生中の曲は最後まで流れます。
+settings-hidden-artists = 非表示のアーティスト
+settings-hidden-artists-none = 非表示のアーティストはいません。非表示にするには、アーティストページまたは曲のメニューから「アーティストを非表示」を選択します。
+settings-hidden-songs = 非表示の曲
+settings-hidden-songs-none = 非表示の曲はありません。非表示にするには、曲のメニューから「曲を非表示」を選択します。
 settings-playlist-suggestions = プレイリストのおすすめ曲
 settings-playlist-suggestions-desc = 自分のプレイリストの下に、YouTube Music がおすすめする曲を追加ボタン付きで表示します。
 settings-show-podcasts = ポッドキャストを表示
@@ -147,7 +159,8 @@ settings-couldnt-play-on = { $name } で再生できなかったため、この�
 settings-windows-default = Windows の既定
 settings-system-default = システムの既定
 settings-not-connected = { $name }（未接続）
-settings-normalization-off-desc = 曲を元の音量で再生します。「ノーマル」は曲ごとの音量をそろえ、「静か」はさらに低い音量でそろえます。
+settings-normalization-off-desc = 曲を元の音量で再生します。「ノーマル」は曲ごとの音量をそろえ、「ラウド」はさらに高い音量でそろえ、「静か」はさらに低い音量でそろえます。
+settings-normalization-loud-desc = 曲ごとの音量を高めにそろえます。ノーマルより 3 dB 大きく、音量の大きい曲は控えめに抑え、音量の小さい曲は最大 6 dB 増幅します。
 settings-normalization-normal-desc = 曲ごとの音量をそろえます。YouTube Music と同様に音量の大きい曲は抑え、音量の小さい曲は最大 6 dB 増幅します。
 settings-normalization-quiet-desc = 曲ごとの音量を低めにそろえます。音量の大きい曲をさらに抑えるため、音量の小さい曲を増幅する必要がほとんどありません。
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -190,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = 再生速度とエフェクト
-settings-playback-speed-desc = 再生速度や音程を変更したり、リバーブをかけたりできます。プレーヤーバーのボタンからも操作できます。歌詞は引き続き同期されます。Aeri を起動するたびに初期状態に戻ります。
+settings-playback-speed-desc = 再生速度や音程を変更したり、リバーブをかけたりできます。プレーヤーバーのボタンからも操作できます。歌詞は引き続き同期されます。曲ごとに記憶させたものを除き、Aeri を起動するたびに初期状態に戻ります。
 settings-speed = 速度
+settings-podcast-speed = ポッドキャストの再生速度
+settings-podcast-speed-desc = ポッドキャストのエピソードはこの速度で再生され、Aeri を再起動しても維持されます。エピソード再生中にプレーヤーバーの速度を変えると更新されます。
 settings-keep-pitch = 音程を維持
 settings-keep-pitch-desc = 音程を維持したまま再生速度を変更します。オフにすると、レコードのように再生速度に応じて音程も変わります。
 settings-transpose = キー変更（トランスポーズ）
@@ -203,6 +218,15 @@ settings-reverb-room = 部屋
 settings-reverb-hall = ホール
 settings-reverb-big-hall = 大きなホール
 settings-playback-speed-jam-note = 「一緒に聴く」セッション中は通常の再生速度に戻り、全員が同じ曲を聴けるようにします。
+settings-remembered-songs = 設定を記憶した曲
+settings-remembered-eq = イコライザー: { $preset }
+settings-remembered-forget = 解除
+settings-remembered-forget-all = すべて解除
+settings-remembered-count =
+    { $count ->
+        [one] { $count } 曲
+       *[other] { $count } 曲
+    }
 
 ## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
 
@@ -226,6 +250,7 @@ settings-source-no-search = この取得元は曲の検索に対応していな�
 settings-source-declined = この取得元は Aeri からのリクエストを受け付けていません。
 settings-source-already-added = この取得元はすでに追加されています。
 settings-source-save-failed = 音源の取得元を保存できませんでした：{ $error }
+settings-source-answered = この取得元は応答しました。
 
 ## Music videos
 
@@ -258,10 +283,13 @@ settings-roman-only-desc = 各歌詞の行をローマ字表記に置き換え�
 settings-translation = 翻訳
 settings-translation-desc = 歌詞に付属する翻訳を優先します。それ以外は Unison で翻訳し、利用できない場合は Google を使います。
 settings-translate-into = 翻訳先の言語
+settings-translate-fallback = 代替の翻訳言語
+settings-translate-fallback-desc = 歌詞がすでにメインの翻訳言語である場合に使用されます。
+settings-translate-fallback-none = なし
 settings-skip-translation = 翻訳しない言語
 settings-skip-translation-desc = 配信元がこれらの言語と判定した歌詞は翻訳せず、原文を表示します。ローマ字表記は引き続き利用できます。
 settings-lyrics-look = 歌詞のスタイル
-settings-lyrics-look-desc = アプリ全体のテーマを変えずに、歌詞だけ別のテーマ（Spicy など）のスタイルで表示します。
+settings-lyrics-look-desc = アプリ全体のテーマを変えずに、歌詞だけインストール済みの別テーマのスタイルで表示します。
 settings-text-size = 文字サイズ
 settings-text-size-desc = テーマで指定されたサイズを基準に、歌詞を大きくしたり小さくしたりします。
 settings-larger = 大きく
@@ -301,7 +329,7 @@ settings-earlier = 早める
 
 settings-netease-source-desc = 曲名、アーティスト名、再生時間をもとに NetEase Cloud Music で検索します。中国語の曲に強く、中国語訳やローマ字表記が含まれていることも多いです。
 settings-lyrics-sources = 歌詞の配信元
-settings-lyrics-sources-note = 上から順に配信元を確認します。使わない配信元はオフにできます。曲ごとに別の配信元を選ぶには、歌詞の下のツールバーを使用します。
+settings-lyrics-sources-note = 上から順に配信元を確認します。使わない配信元はオフにできます。曲ごとに別の配信元を選ぶには、再生中の画面の ⋯ メニューを使用します。
 settings-lower = 下へ
 settings-higher = 上へ
 
@@ -320,10 +348,14 @@ settings-accent-coloured-controls = コントロールにアクセントカラ�
 settings-accent-coloured-controls-desc = 再生ボタンと音量スライダーを、シークバーと同じアクセントカラーで表示します。
 settings-always-show-seek-knob = シークバーのつまみを常に表示
 settings-always-show-seek-knob-desc = シークバーにつまみがあるテーマで、ポインターを合わせていなくてもつまみを表示します。
+settings-quality-badge = 曲名の横に音質を表示
+settings-quality-badge-desc = 再生中画面のヘッダーではなく、曲名の横に音質バッジを表示します。
 settings-centered-search-bar = 検索バーを中央に配置
 settings-centered-search-bar-desc = 検索ボックスをナビゲーションボタンの横ではなく、上部バーの中央に配置します。
 settings-artist-column = 曲一覧にアーティスト列を表示
 settings-artist-column-desc = 幅の広い曲一覧では、曲名の下ではなく独立した列にアーティスト名を表示します。
+settings-hide-covers = ジャケット画像を非表示
+settings-hide-covers-desc = すべてのジャケットを無地のタイルにし、画像を取得しません。背景色とアクセントカラーは曲ではなくテーマの色が使われます。
 settings-animated-background = アニメーション背景
 settings-animated-background-desc = 動く背景に対応したテーマでは、アルバムカバーが背景でゆっくり移動します。
 settings-background-speed = 背景の動く速さ
@@ -346,7 +378,7 @@ settings-flat-background-colour = 背景色
 settings-frosted-glass = すりガラス効果
 settings-frosted-glass-desc = 対応テーマではメニューやフローティングバーの背後をぼかします。オフにすると背景が少し不透明になります。
 settings-classic-title-bar = クラシックタイトルバー
-settings-classic-title-bar-desc = 2.0.2 より前のウィンドウボタンの配置に戻します。切り欠きの中ではなく、右上に四角いボタンが並びます。再生中の画面のボタンとアカウントボタンもその隣に戻ります。
+settings-classic-title-bar-desc = 切り欠きの中ではなく、右上に四角いウィンドウボタンが並びます。再生中の画面のボタンとアカウントボタンもその隣に並びます。
 settings-pulse-with-the-music = 背景をビートに合わせて動かす
 settings-pulse-with-the-music-desc = 動く背景に対応したテーマでは、音楽のビートに合わせて背景が膨らむように動きます。
 settings-visualizer = ビジュアライザー
@@ -356,7 +388,7 @@ settings-dim-bright-covers-desc = アルバムカバーが明るい場合は背�
 settings-font = フォント
 settings-font-desc = アプリ全体と歌詞に適用します。使用する言語に合ったフォントなど、パソコンにインストールされているフォントを選べます。
 settings-themes = テーマ
-settings-themes-note = Better Lyrics コミュニティのテーマを移植しました。各テーマは背景、歌詞、カバー、プレーヤーバーなどアプリ全体のスタイルを変えます。上の設定はどのテーマでも使えます。
+settings-themes-included-note = 各テーマは背景・歌詞・ジャケット・プレーヤーバーなどアプリ全体の見た目を変更し、上の設定はすべてどのテーマでも機能します。Aeri にはこの 2 つが含まれており、下からさらにインストールできます。
 settings-zoom = 拡大率
 settings-zoom-desc = 全体を拡大・縮小します。Ctrl + プラス、Ctrl + マイナスでも操作できます。Ctrl + 0 で 100% に戻ります。
 settings-window-material-desc = テーマの背景を Windows 11 のマテリアルに置き換えます。
@@ -379,10 +411,14 @@ settings-mini-autohide = 操作ボタンを自動で隠す
 settings-mini-swipe = スワイプで画面の隅へ移動
 settings-mini-swipe-desc = ミニプレーヤーの上でタッチパッドを2本指でスワイプすると、音量調整の代わりに画面の隅へ移動します。
 settings-mini-autohide-desc = 歌詞モードでは上部バーと操作ボタンが隠れ、歌詞だけが表示されます。ミニプレーヤーにポインターを合わせると再表示されます。
+settings-mini-next-line = 次の歌詞行を表示
+settings-mini-next-line-desc = 2 行収まる場合、現在の行の下に次の行を控えめな色で表示します。
 settings-mini-translation = 歌詞の翻訳を表示
 settings-mini-translation-desc = 歌詞設定で翻訳がオンの場合、カード型では各行の下に翻訳を表示し、カプセル型では歌詞の代わりに翻訳を表示します。
 settings-mini-pill-extended = 歌詞モードでカプセルを広げたままにする
 settings-mini-pill-extended-desc = 歌詞を表示している間、ミニプレーヤーの幅をポインターを合わせたときの広さに保ち、歌詞を表示するスペースを確保します。ポインターを合わせると操作ボタンも表示されます。
+settings-mini-pill-snap = ドラッグ後に端へスナップ
+settings-mini-pill-snap-desc = 画面の角や上下端の中央付近にピルをドロップすると、その位置に吸い付きます。それ以外の場所では置いた位置にとどまります。
 settings-mini-cover-bg = カバー画像を背景にする
 settings-mini-cover-bg-desc = 曲のカバー画像をカード型ミニプレーヤーの背景全体に表示し、歌詞や操作ボタンが見やすいように暗くします。
 settings-mini-cover-blur = カバー画像のぼかし
@@ -480,8 +516,8 @@ settings-window = ウィンドウ
 settings-open-on = 起動時のページ
 settings-open-on-desc = 起動時に開くページです。「ダウンロード」以外のライブラリタブにはログインが必要です。未ログイン時はホームを開きます。
 settings-home = ホーム
-settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンのメニューで表示、非表示、終了を選べます。システムのメディアコントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
-settings-close-to-tray-desc = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックするとウィンドウが戻ります。右クリックで表示、非表示、終了を選べます。
+settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックすると表示と非表示を切り替え、メニューから表示、非表示、終了を選べます。GNOME など一部のデスクトップでは、クリックでメニューが開きます。システムのメディアコントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
+settings-close-to-tray-desc = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックするとウィンドウの表示と非表示を切り替えます。右クリックで表示、非表示、終了を選べます。
 settings-close-to-tray = 閉じると通知領域に格納
 settings-autostart = サインイン時に開く
 settings-autostart-desc = パソコンにサインインするとアプリを起動します。「通知領域に格納」を選ぶと、「閉じると通知領域に格納」もオンになります。
@@ -491,7 +527,9 @@ settings-autostart-minimized = 最小化
 settings-autostart-tray = 通知領域に格納
 settings-autostart-failed = 自動起動の設定を変更できませんでした：{ $error }
 settings-tray-click-plays = 通知領域のアイコンで再生 / 一時停止
-settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウを表示する代わりに、少し遅れて再生または一時停止します。ダブルクリックするか、再生できる曲がない状態でクリックするとウィンドウが表示されます。
+settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウの表示を切り替える代わりに、少し遅れて再生または一時停止します。ダブルクリックするか、再生できる曲がない状態でクリックすると、ウィンドウの表示が切り替わります。
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = このデスクトップにはアイコンを置く通知領域がありません。GNOME では AppIndicator 拡張機能が追加します。
 settings-song-notifications-desc = ウィンドウが最小化されている、通知領域に格納されている、または他のウィンドウの背後にあるときに新しい曲が始まると、曲名、アーティスト名、カバー画像を通知します。
 settings-song-notifications-unavailable = インストール版が必要です。Windows はスタートメニューに登録されたアプリの通知のみ表示します。
 settings-song-notifications = 曲の切り替え通知
@@ -616,6 +654,17 @@ settings-audio-cache-desc = 再生した曲をキャッシュに保存し、再�
 settings-audio-cache-limit = 再生した曲のキャッシュ上限
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } / { $limit } 使用済み
+settings-history = 再生履歴を残す
+settings-history-desc = 再生した曲と、どれだけ聴いたかを記録し、再生統計に使います。このパソコンにだけ残り、どこにも送信されません。オフにすると、新しい記録は残りません。
+settings-history-data = 再生履歴
+settings-clear-history = 履歴を消去
+settings-export-history = 履歴をエクスポート
+settings-history-cleared = 再生履歴を消去しました
+# { $count } is how many plays were written to the file.
+settings-history-exported = { $count ->
+    [one] 再生を { $count } 件エクスポートしました
+   *[other] 再生を { $count } 件エクスポートしました
+    }
 
 ## Keyboard shortcuts
 
@@ -694,7 +743,7 @@ settings-version-copied = バージョンをコピーしました
 settings-log-files = ログファイル
 settings-log-files-desc = バグ報告に添付できるログファイルです。今回の起動時の aeri.log と、前回の aeri.prev.log が含まれます。
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB、QQ、KuGou、Better Lyrics TTML
-settings-about-themes-credit = Better Lyrics のテーマストアから移植。各カードに作者を記載しています。
+settings-about-themes-credit = コミュニティによって作成（多くは Better Lyrics のテーマストアから移植）。各カードに作者を記載しています
 settings-background = 背景
 settings-about-background-credit = Kawarp の移植版、MIT © Better Lyrics
 settings-fonts-and-icons = フォントとアイコン

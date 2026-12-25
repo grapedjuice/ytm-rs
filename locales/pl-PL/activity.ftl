@@ -30,9 +30,18 @@ status-uploading = Przesyłanie utworów: { $count }…
 status-liking = Dodawanie polubień: { $count }…
 status-downloading = Pobieranie „{ $title }”
 status-downloaded = Pobrano „{ $title }”
+status-playlist-exported = Wyeksportowano „{ $title }”
+status-export-repeated-page = YouTube Music wysłał tę samą stronę tej playlisty dwa razy, więc jej nie wyeksportowano. Spróbuj później.
 status-deleted = Usunięto „{ $title }”
 status-playlist-loading = Playlista wciąż się wczytuje. Spróbuj ponownie za chwilę.
 status-playlist-reload = YouTube Music nie przekazał pozycji utworów. Wczytaj playlistę ponownie i spróbuj jeszcze raz.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Zapomniano własny dźwięk tego utworu
+        [few] Zapomniano własny dźwięk { $count } utworów
+        [many] Zapomniano własny dźwięk { $count } utworów
+       *[other] Zapomniano własny dźwięk { $count } utworów
+    }
 status-queue-changed = Kolejka się zmieniła. Tej czynności nie można cofnąć.
 status-video-unavailable = Nie można wyświetlić tego filmu
 status-upload-deleted = Usunięto z przesłanych plików

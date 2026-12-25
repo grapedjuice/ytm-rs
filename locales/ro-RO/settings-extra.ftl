@@ -25,6 +25,7 @@ extra-shortcuts-focused = Doar când fereastra este în prim-plan
 extra-shortcuts-focused-desc = Când altă aplicație este în prim-plan, aceasta primește comenzile. Comanda de afișare sau ascundere a ferestrei funcționează în continuare.
 themes-installed = Instalate
 themes-remove = Elimină
+themes-update-available = Actualizare disponibilă
 themes-import = Importă o temă din fișier
 themes-top = Cele mai populare teme ale comunității
 themes-browse = Vezi toate temele
@@ -37,6 +38,20 @@ themes-by-and-downloads = de { $name } · { $downloads }
 themes-link-install = Instalează această temă
 themes-applied = S-a aplicat tema „{ $name }”
 themes-installed-toast = S-a instalat tema „{ $name }”
+themes-updated = { $name } este la zi
+themes-updated-several =
+    { RO_PLURAL($count) ->
+        [one] { $count } temă este la zi
+        [few] { $count } teme sunt la zi
+       *[other] { $count } de teme sunt la zi
+    }
+themes-update-failed = Nu s-a putut actualiza { $name }. { $reason }
+themes-update-failed-several =
+    { RO_PLURAL($count) ->
+        [one] Nu s-a putut actualiza { $count } temă. { $reason }
+        [few] Nu s-au putut actualiza { $count } teme. { $reason }
+       *[other] Nu s-au putut actualiza { $count } de teme. { $reason }
+    }
 themes-removed = S-a eliminat tema „{ $name }”
 themes-remove-failed = Nu s-a putut elimina tema „{ $name }”
 themes-already-included = Tema „{ $name }” este deja inclusă

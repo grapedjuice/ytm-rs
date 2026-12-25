@@ -19,3 +19,43 @@ extra-shortcuts-blocked = Das System hat Aeri das Einrichten von Kürzeln verwei
 extra-unavailable-here = Hier nicht verfügbar
 extra-shortcut-app-conflict = Möglicherweise von einer anderen App belegt
 extra-reset = Zurücksetzen
+extra-shortcut-clear = Leeren
+extra-shortcuts-on = Systemweite Tastenkürzel verwenden
+extra-shortcuts-focused = Nur wenn dieses Fenster im Vordergrund ist
+extra-shortcuts-focused-desc = Ist eine andere App im Vordergrund, erhält sie diese Tasten. Fenster anzeigen oder ausblenden funktioniert weiterhin.
+themes-installed = Installiert
+themes-remove = Entfernen
+themes-update-available = Update verfügbar
+themes-import = Designdatei importieren
+themes-top = Top-Designs aus der Community
+themes-browse = Alle Designs durchsuchen
+themes-downloads =
+    { $count ->
+        [one] 1 Download
+       *[other] { $count } Downloads
+    }
+themes-by-and-downloads = von { $name } · { $downloads }
+themes-link-install = Dieses Design installieren
+themes-applied = Design { $name } angewendet
+themes-installed-toast = { $name } installiert
+themes-updated = { $name } ist aktuell
+themes-updated-several =
+    { $count ->
+        [one] { $count } Design ist aktuell
+       *[other] { $count } Designs sind aktuell
+    }
+themes-update-failed = { $name } konnte nicht aktualisiert werden. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] { $count } Design konnte nicht aktualisiert werden. { $reason }
+       *[other] { $count } Designs konnten nicht aktualisiert werden. { $reason }
+    }
+themes-removed = { $name } entfernt
+themes-remove-failed = { $name } konnte nicht entfernt werden
+themes-already-included = { $name } ist bereits enthalten
+themes-failed-unreachable = Die Design-Website war nicht erreichbar. Prüfe deine Verbindung und versuch es erneut.
+themes-failed-no-site = Designs von der Website zu installieren ist noch nicht verfügbar.
+themes-failed-not-found = Dieses Design wurde nicht gefunden. Es wurde möglicherweise entfernt.
+themes-failed-newer = Dieses Design benötigt eine neuere Version von Aeri.
+themes-failed-invalid = Das ist keine gültige Designdatei.
+themes-failed-save = Das Design konnte nicht gespeichert werden.

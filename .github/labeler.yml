@@ -61,10 +61,11 @@
 "area: integrations":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{deeplink,discord,elsewhere,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
+          - "src/{aerilink,deeplink,discord,elsewhere,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
+          - src/aerilink/**
           - src/scrobble_*.rs
           - src/recognize/**
-          - "src/ui/{account,integrations,jam,presence,recognize}.rs"
+          - "src/ui/{account,aerilink,integrations,jam,presence,recognize}.rs"
 
 "area: packaging":
   - changed-files:

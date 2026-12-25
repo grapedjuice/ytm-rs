@@ -649,7 +649,7 @@ impl App {
                     }
                 }
             }
-            Resp::Radio { seed, mut tracks, smart: false, ask } => {
+            Resp::Radio { seed, mut tracks, chips, mix, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
                 if self.radio_pending != Some(ask) {
                     return;
@@ -659,10 +659,17 @@ impl App {
                 if !self.autoplay && self.radio_top_up == Some(ask) {
                     return;
                 }
+                let picked = self.radio_chip.take_if(|(chip, _)| *chip == ask).is_some();
                 // For a queue since replaced: the one playing now gets its own.
-                if !self.queue.entries.iter().any(|e| e.track.id == seed) {
+                if !self.queue.entries.iter().any(|e| e.track.id == seed) || (picked && self.queue.chips.is_empty()) {
                     self.top_up();
                     return;
+                }
+                if picked {
+                    // Its answer's own chips have All selected, whichever it was.
+                    self.queue.take_mix(mix.as_deref());
+                } else {
+                    self.queue.chips = chips;
                 }
                 let had = self.queue.entries.len();
                 tracks.retain(|t| !self.hiding.hides(t));

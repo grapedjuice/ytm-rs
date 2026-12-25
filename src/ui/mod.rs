@@ -2972,14 +2972,16 @@ impl eframe::App for App {
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         // With "High refresh rate" on, whatever plays runs at the screen's rate instead.
         let playing = self.playing();
+        // Not with nothing to show (a jam's empty room): it would be opening forever.
+        let np_shown = self.np_open && self.current().is_some();
         let np_progress = theme::anim_bool_timed(
             ctx,
             "np-open",
-            self.np_open && self.current().is_some(),
+            np_shown,
             self.look().app.np_open_secs,
         )
         .min(1.0);
-        let np_transition = (self.np_open && np_progress < 1.0) || (!self.np_open && np_progress > 0.0);
+        let np_transition = (np_shown && np_progress < 1.0) || (!np_shown && np_progress > 0.0);
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks

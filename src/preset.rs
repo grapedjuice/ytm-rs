@@ -2607,6 +2607,7 @@ mod tests {
         let style: Result<LyricStyle, _> = serde_json::from_str(include_str!("../assets/themes/pill-lyrics.json"));
         assert!(style.is_ok(), "{:?}", style.err());
         let l = pill_lyrics();
+        assert!(matches!(l.agent_align, AgentAlign::Same));
         assert_eq!((l.font.as_str(), l.dim_alpha, l.rest_scale, l.long_glow_alpha, l.early_scroll), ("SF Pro Display", 0.2, 0.95, 1.0, 0.67));
         assert_eq!(l.upcoming.len(), 6);
         assert!(find("lucid").is_none() && !is_builtin("lucid"));

@@ -25,6 +25,7 @@ extra-shortcuts-focused = فقط عندما تكون هذه النافذة في 
 extra-shortcuts-focused-desc = عندما يكون تطبيق آخر في المقدمة، تصل إليه هذه المفاتيح بدلاً من ذلك. يبقى إظهار النافذة أو إخفاؤها يعمل.
 themes-installed = مثبّتة
 themes-remove = إزالة
+themes-update-available = يتوفر تحديث
 themes-import = استيراد ملف سمة
 themes-top = أبرز سمات المجتمع
 themes-browse = تصفّح كل السمات
@@ -40,6 +41,26 @@ themes-by-and-downloads = بواسطة { $name } · { $downloads }
 themes-link-install = تثبيت هذه السمة
 themes-applied = طُبّقت السمة { $name }
 themes-installed-toast = تم تثبيت { $name }
+themes-updated = { $name } محدّث
+themes-updated-several =
+    { $count ->
+        [zero] { $count } سمة محدّثة
+        [one] سمة واحدة محدّثة
+        [two] سمتان محدّثتان
+        [few] { $count } سمات محدّثة
+        [many] { $count } سمة محدّثة
+       *[other] { $count } سمة محدّثة
+    }
+themes-update-failed = تعذّر تحديث { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [zero] تعذّر تحديث { $count } سمة. { $reason }
+        [one] تعذّر تحديث سمة واحدة. { $reason }
+        [two] تعذّر تحديث سمتين. { $reason }
+        [few] تعذّر تحديث { $count } سمات. { $reason }
+        [many] تعذّر تحديث { $count } سمة. { $reason }
+       *[other] تعذّر تحديث { $count } سمة. { $reason }
+    }
 themes-removed = تمت إزالة { $name }
 themes-remove-failed = تعذّرت إزالة { $name }
 themes-already-included = { $name } مضمّنة مسبقاً

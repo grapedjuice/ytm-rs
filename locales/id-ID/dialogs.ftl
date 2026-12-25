@@ -22,6 +22,15 @@ dialog-theme-link-install = Pasang tema
 dialog-theme-switch-title = Ganti tema?
 dialog-theme-switch-body = Beralih ke tema bawaan { $name }?
 dialog-theme-switch = Ganti
+dialog-theme-update-title = Perbarui { $name }?
+dialog-theme-update-body = Versi baru tema ini sudah tersedia. Pengaturan Anda tetap sama.
+dialog-theme-update-changelog = Yang baru: { $text }
+dialog-theme-updates-title = Pembaruan tema
+dialog-theme-update = Perbarui
+dialog-theme-update-all = Perbarui semua
+dialog-theme-updates-later = Nanti saja
+dialog-theme-updating = Memperbarui…
+dialog-theme-updated = Diperbarui
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) akan menerima judul dan artis lagu yang Anda putar dan yang berikutnya, serta lagu yang Anda unduh jika Unduh dari sumber diaktifkan, dan dapat melihat alamat IP Anda, atau IP proxy jika Anda menggunakannya. Aeri tidak menyediakan atau memeriksa sumber. Tambahkan hanya sumber yang Anda percayai dan berhak Anda gunakan.
 dialog-name = Nama

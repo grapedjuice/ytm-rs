@@ -25,6 +25,7 @@ extra-shortcuts-focused = רק כשהחלון הזה בחזית
 extra-shortcuts-focused-desc = כשאפליקציה אחרת בחזית, היא מקבלת את המקשים האלה במקום. הצגה או הסתרה של החלון עדיין עובדת.
 themes-installed = מותקנות
 themes-remove = הסרה
+themes-update-available = עדכון זמין
 themes-import = ייבוא קובץ ערכת נושא
 themes-top = ערכות נושא מובילות מהקהילה
 themes-browse = עיון בכל ערכות הנושא
@@ -37,6 +38,20 @@ themes-by-and-downloads = מאת { $name } · { $downloads }
 themes-link-install = התקנת ערכת הנושא הזו
 themes-applied = ערכת הנושא { $name } הוחלה
 themes-installed-toast = { $name } הותקנה
+themes-updated = { $name } מעודכן
+themes-updated-several =
+    { $count ->
+        [one] ערכת עיצוב אחת מעודכנת
+        [two] שתי ערכות עיצוב מעודכנות
+       *[other] { $count } ערכות עיצוב מעודכנות
+    }
+themes-update-failed = לא ניתן לעדכן את { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] לא ניתן לעדכן ערכת עיצוב אחת. { $reason }
+        [two] לא ניתן לעדכן שתי ערכות עיצוב. { $reason }
+       *[other] לא ניתן לעדכן { $count } ערכות עיצוב. { $reason }
+    }
 themes-removed = { $name } הוסרה
 themes-remove-failed = לא ניתן להסיר את { $name }
 themes-already-included = { $name } כבר כלולה

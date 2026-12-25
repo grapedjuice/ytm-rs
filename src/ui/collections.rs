@@ -419,6 +419,7 @@ impl App {
             Done::NotKept => {
                 if matches!(&self.play_pending, Some((Target::Playlist(p), _)) if p == id) {
                     self.play_pending = None;
+                    self.play_failed = true;
                 }
                 if self.page_list() == Some(id) {
                     self.loading = false;

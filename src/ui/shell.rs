@@ -888,7 +888,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0 * (1.0 - t)), Sense::hover());
         if a > 0.0 {
             let label = match item.playlists_label.as_str() {
-                "" | "PLAYLISTS" => crate::tr!("nav-playlists").to_uppercase(),
+                "" | "PLAYLISTS" => crate::i18n::upper(crate::tr!("nav-playlists")),
                 "Playlists" => crate::tr!("nav-playlists").to_owned(),
                 custom => custom.to_owned(),
             };
@@ -3257,7 +3257,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let label = crate::tr!("ui-up-next");
-                let (label, size) = if q.queue_upper { (label.to_uppercase(), 13.0) } else { (label.to_owned(), 20.0) };
+                let (label, size) = if q.queue_upper { (crate::i18n::upper(label), 13.0) } else { (label.to_owned(), 20.0) };
                 let font = theme::bold(size);
                 // Cut at its end, which in Arabic is its left: egui's own truncation keeps the end.
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ui.fonts_mut(|f| f.row_height(&font))), Sense::hover());

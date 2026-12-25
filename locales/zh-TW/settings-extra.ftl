@@ -25,6 +25,7 @@ extra-shortcuts-focused = 只有這個視窗在前面時
 extra-shortcuts-focused-desc = 別的應用程式在前面時，這些鍵會給那個程式。顯示或隱藏視窗還是能用。
 themes-installed = 已安裝
 themes-remove = 移除
+themes-update-available = 有可用更新
 themes-import = 匯入主題檔
 themes-top = 社群熱門主題
 themes-browse = 瀏覽全部主題
@@ -37,6 +38,18 @@ themes-by-and-downloads = 作者 { $name } · { $downloads }
 themes-link-install = 安裝這個主題
 themes-applied = 已套用主題 { $name }
 themes-installed-toast = 已安裝 { $name }
+themes-updated = { $name } 已是最新
+themes-updated-several =
+    { $count ->
+        [one] { $count } 個主題已是最新
+       *[other] { $count } 個主題已是最新
+    }
+themes-update-failed = 無法更新 { $name }。{ $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] 無法更新 { $count } 個主題。{ $reason }
+       *[other] 無法更新 { $count } 個主題。{ $reason }
+    }
 themes-removed = 已移除 { $name }
 themes-remove-failed = 無法移除 { $name }
 themes-already-included = { $name } 本來就有了

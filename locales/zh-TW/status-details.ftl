@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] 已從播放清單移除
        *[other] 已從 { $count } 個播放清單移除
     }
+status-saved-to = 已儲存到 { $playlist }
 status-playlist-updated = 已更新播放清單
 status-playlists-updated = 已更新播放清單
 status-picture-unreadable = 讀不到這張圖片。請用 JPEG、PNG 或 WebP。
@@ -30,6 +31,7 @@ status-library-saved = 已儲存到媒體庫
 status-library-removed = 已從媒體庫移除
 status-speed-dial-pinned = 已釘選到再聽一次
 status-speed-dial-unpinned = 已從再聽一次取消釘選
+status-artist-hidden = 已隱藏 { $name }。可在 設定 › 內容與評分 中恢復顯示。
 status-hidden-from-sidebar = 已從側邊欄隱藏。到媒體庫 › 播放清單的選單就能再顯示。
 status-unsubscribed = 已取消訂閱
 status-subscribe-failed = 無法訂閱

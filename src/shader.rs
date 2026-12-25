@@ -530,7 +530,10 @@ impl Background {
     /// Queue new art, to crossfade to from what shows now: `blend` (0..1) of the way from
     /// the previous art to the current. It is uploaded on the GL thread at the next paint.
     pub fn set_art(&self, art: Art, blend: f32) {
-        let prev = self.shown.lock().unwrap().hand_over(&art, blend);
+        let mut shown = self.shown.lock().unwrap();
+        let prev = shown.hand_over(&art, blend);
+        shown.light = art.light();
+        drop(shown);
         *self.pending.lock().unwrap() = Some((prev, art));
     }
 
@@ -541,9 +544,17 @@ impl Background {
         self.shown.lock().unwrap().dims = (dim_prev, dim);
     }
 
+    /// How bright the current art's lighter parts are, before any dimming (see [`Art::light`]).
+    pub fn light(&self) -> f32 {
+        self.shown.lock().unwrap().light
+    }
+
     /// Show this in place of the current art right away (a video's picture).
     pub fn set_live(&self, art: Art) {
-        self.shown.lock().unwrap().cur = art.clone();
+        let mut shown = self.shown.lock().unwrap();
+        shown.cur = art.clone();
+        shown.light = art.light();
+        drop(shown);
         *self.live.lock().unwrap() = Some(art);
     }
 
@@ -616,13 +627,15 @@ struct Shown {
     cur: Art,
     /// What they were last drawn dimmed by (see [`Background::note_dims`]).
     dims: (f32, f32),
+    /// `cur`'s [`Art::light`], worked out once.
+    light: f32,
 }
 
 impl Default for Shown {
     /// Both slots start with the idle backdrop.
     fn default() -> Self {
         let idle = crate::art::idle();
-        Self { prev: idle.clone(), cur: idle, dims: (1.0, 1.0) }
+        Self { prev: idle.clone(), light: idle.light(), cur: idle, dims: (1.0, 1.0) }
     }
 }
 
@@ -1217,15 +1230,15 @@ mod tests {
     /// previous art, and over one partway the mix on screen, brightness and all.
     #[test]
     fn hand_over_starts_from_what_shows() {
-        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0), light: 0.0 };
         let out = s.hand_over(&flat(100, 0.4), 1.0);
         assert_eq!((out.rgba[0], out.brightness), (200, 0.8));
         assert_eq!(s.cur.rgba[0], 100);
 
-        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0), light: 0.0 };
         assert_eq!(s.hand_over(&flat(100, 0.4), 0.0).rgba[0], 0);
 
-        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0), light: 0.0 };
         let out = s.hand_over(&flat(100, 0.4), 0.25);
         assert_eq!(out.rgba[0], 50);
         assert!((out.brightness - 0.2).abs() < 1e-6);
@@ -1236,7 +1249,7 @@ mod tests {
     /// picture fading out is always the one that was on screen.
     #[test]
     fn rapid_skips_hand_over_in_turn() {
-        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0) };
+        let mut s = Shown { prev: flat(0, 0.0), cur: flat(200, 0.8), dims: (1.0, 1.0), light: 0.0 };
         s.hand_over(&flat(100, 0.4), 0.5);
         assert_eq!(s.prev.rgba[0], 100);
         // Again before anything was drawn: blend still 0, so what fades out stays the same.
@@ -1258,7 +1271,7 @@ mod tests {
         prev.rgba[4] = 40;
         let mut cur = flat(30, 0.1);
         cur.rgba[4] = 200;
-        let mut s = Shown { prev: prev.clone(), cur: cur.clone(), dims: (dim_prev, dim) };
+        let mut s = Shown { prev: prev.clone(), cur: cur.clone(), dims: (dim_prev, dim), light: 0.0 };
         let out = s.hand_over(&flat(0, 0.0), t);
         let after_dim = (1.0 - t) * dim_prev + t * dim;
         for i in [0, 4] {

@@ -20,6 +20,7 @@ status-removed-playlists = { RO_PLURAL($count) ->
     [few] S-a eliminat din { $count } playlisturi
    *[other] S-a eliminat din { $count } de playlisturi
 }
+status-saved-to = Salvat în { $playlist }
 status-playlist-updated = Playlist actualizat
 status-playlists-updated = Playlisturi actualizate
 status-picture-unreadable = Nu s-a putut citi imaginea. Încearcă un fișier JPEG, PNG sau WebP.
@@ -30,6 +31,7 @@ status-library-saved = S-a salvat în bibliotecă
 status-library-removed = S-a eliminat din bibliotecă
 status-speed-dial-pinned = S-a fixat în „Ascultă din nou”
 status-speed-dial-unpinned = S-a anulat fixarea în „Ascultă din nou”
+status-artist-hidden = { $name } este ascuns. Îl poți readuce din Setări › Conținut și evaluări.
 status-hidden-from-sidebar = S-a ascuns din bara laterală. Poți reactiva afișarea din meniul playlistului din Bibliotecă › Playlisturi.
 status-unsubscribed = Te-ai dezabonat
 status-subscribe-failed = Abonarea a eșuat

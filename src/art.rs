@@ -48,6 +48,23 @@ pub struct Art {
     pub brightness: f32,
 }
 
+impl Art {
+    /// How bright the lighter parts of the backdrop are, 0..1, as the grey that reads the same:
+    /// what text over it has to stand out from. The cover's own `brightness` falls short of it,
+    /// as an average and from before the tint, which lights up dark covers.
+    pub fn light(&self) -> f32 {
+        let mut lum: Vec<f32> = self.rgba.as_chunks::<4>().0.iter().map(|p| {
+            let [r, g, b] = [p[0], p[1], p[2]].map(|c| srgb_to_linear(f32::from(c) / 255.0));
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }).collect();
+        if lum.is_empty() {
+            return 0.0;
+        }
+        let at = (lum.len() - 1) * 9 / 10;
+        f32::from(linear_to_srgb(*lum.select_nth_unstable_by(at, f32::total_cmp).1)) / 255.0
+    }
+}
+
 /// A picture as a playlist cover: its middle square (covers are square, and the sleeve
 /// would crop it anyway), at most `COVER_PX` across, as a JPEG. Turned the way the camera
 /// says (EXIF), and see-through parts on black: kept as stored, they could be any colour.
@@ -514,6 +531,19 @@ pub fn readable_dim(shown: f32) -> f32 {
 mod tests {
     use super::{READABLE_CAP, READABLE_KNEE, from_cover_frame, process_rgb, readable_dim};
     use super::*;
+
+    /// A mostly dark backdrop is as bright as its lighter parts, and a colour as the grey
+    /// that reads the same.
+    #[test]
+    fn a_backdrop_s_light_is_its_lighter_parts() {
+        let art = |px: Vec<[u8; 4]>| Art { rgba: px.concat(), accent: Color32::WHITE, brightness: 0.0 };
+        let mut px = vec![[20, 20, 20, 255]; 80];
+        px.extend([[90, 90, 90, 255]; 20]);
+        assert!((art(px).light() - 90.0 / 255.0).abs() < 0.005);
+        let teal = art(vec![[17, 78, 102, 255]; 100]).light() * 255.0;
+        assert!((70.0..76.0).contains(&teal), "{teal}");
+        assert_eq!(art(Vec::new()).light(), 0.0);
+    }
 
     /// A wide picture becomes its middle square, scaled down to the cover size, as a JPEG.
     #[test]

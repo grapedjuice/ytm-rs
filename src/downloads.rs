@@ -832,6 +832,21 @@ pub fn has_list_folder(id: &str) -> bool {
     st.index.iter().any(|(song, e)| e.list.as_deref() == Some(id) && !st.gone.contains(song))
 }
 
+/// A downloaded song of the album or playlist `id` whose file is here, so its cover can
+/// stand in for the list's when that can't be fetched, as offline.
+pub fn song_of_list(id: &str) -> Option<String> {
+    let st = STATE.read().unwrap();
+    list_song(&st.index, &st.gone, id).map(str::to_owned)
+}
+
+/// [`song_of_list`] from `index`: one saved in the list's folder, kept for it, or on the
+/// album. The same one each time, so the cover doesn't change from frame to frame.
+fn list_song<'a>(index: &'a HashMap<String, Entry>, gone: &HashSet<String>, id: &str) -> Option<&'a str> {
+    let on_album = |e: &Entry| e.track.as_ref().or(e.song.as_ref()).and_then(|t| t.album.as_ref()).and_then(|a| a.id.as_deref()) == Some(id);
+    let of_list = |e: &Entry| e.list.as_deref() == Some(id) || e.kept_for.iter().any(|l| l == id) || on_album(e);
+    index.iter().filter(|(song, e)| !gone.contains(*song) && of_list(e)).map(|(song, _)| song.as_str()).min()
+}
+
 /// The music videos whose song versions are downloaded, when there are any among `tracks`.
 fn song_versions<'a>(st: &'a State, tracks: &[Track]) -> HashSet<&'a str> {
     match tracks.iter().any(|t| t.music_video) {
@@ -1384,7 +1399,7 @@ fn sync_tag_locked(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&s
 }
 
 /// The source `video_id`'s file's lyrics tag is written from, by the listener's choice.
-fn chosen_source(video_id: &str, set: &LyricsSet) -> Option<Provider> {
+pub fn chosen_source(video_id: &str, set: &LyricsSet) -> Option<Provider> {
     let c = CHOICE.read().unwrap();
     crate::lyrics::choose(&c.order, &c.pins, video_id, set)
 }
@@ -2610,6 +2625,32 @@ mod tests {
 
     fn entry(path: PathBuf, list: Option<&str>) -> Entry {
         Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned), kept_for: Vec::new() }
+    }
+
+    /// An album's or playlist's cover stands in from one of its downloaded songs: saved in
+    /// its folder, kept for it, or on the album, never one whose file is gone, and the same
+    /// one every time.
+    #[test]
+    fn a_lists_cover_comes_from_a_downloaded_song_of_it() {
+        let on_album = |album: &str| {
+            let t = Track { album: Some(crate::model::Link { name: "Album".into(), id: Some(album.into()) }), ..Default::default() };
+            Entry { track: Some(t), ..entry(PathBuf::from("x.m4a"), None) }
+        };
+        let kept = Entry { kept_for: vec!["PLkept".into()], ..entry(PathBuf::from("k.m4a"), None) };
+        let index = HashMap::from([
+            ("b_in_folder".to_owned(), entry(PathBuf::from("b.m4a"), Some("PLmix"))),
+            ("a_in_folder".to_owned(), entry(PathBuf::from("a.m4a"), Some("PLmix"))),
+            ("loose".to_owned(), entry(PathBuf::from("l.m4a"), None)),
+            ("kept".to_owned(), kept),
+            ("on_album".to_owned(), on_album("MPREb_album")),
+            ("gone_on_album".to_owned(), on_album("MPREb_gone")),
+        ]);
+        let gone = HashSet::from(["gone_on_album".to_owned()]);
+        assert_eq!(list_song(&index, &gone, "PLmix"), Some("a_in_folder"));
+        assert_eq!(list_song(&index, &gone, "PLkept"), Some("kept"));
+        assert_eq!(list_song(&index, &gone, "MPREb_album"), Some("on_album"));
+        assert_eq!(list_song(&index, &gone, "MPREb_gone"), None);
+        assert_eq!(list_song(&index, &gone, "PLother"), None);
     }
 
     #[test]

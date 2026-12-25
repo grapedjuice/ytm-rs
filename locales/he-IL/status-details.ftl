@@ -20,6 +20,7 @@ status-removed-playlists = { $count ->
     [two] הוסר משני פלייליסטים
    *[other] הוסר מ-{ $count } פלייליסטים
     }
+status-saved-to = נשמר אל { $playlist }
 status-playlist-updated = הפלייליסט עודכן
 status-playlists-updated = הפלייליסטים עודכנו
 status-picture-unreadable = לא ניתן לקרוא את התמונה. אפשר לנסות JPEG, PNG או WebP.
@@ -30,6 +31,7 @@ status-library-saved = נשמר בספרייה
 status-library-removed = הוסר מהספרייה
 status-speed-dial-pinned = הוצמד אל להאזנה חוזרת
 status-speed-dial-unpinned = ההצמדה אל להאזנה חוזרת בוטלה
+status-artist-hidden = { $name } מוסתר. אפשר להחזיר אותו בהגדרות › תוכן ודירוגים.
 status-hidden-from-sidebar = הוסתר מסרגל הצד. אפשר להציג אותו שוב מהתפריט שלו בספרייה › פלייליסטים.
 status-unsubscribed = ההרשמה בוטלה
 status-subscribe-failed = לא ניתן להירשם

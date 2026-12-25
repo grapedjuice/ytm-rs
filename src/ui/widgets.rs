@@ -1703,6 +1703,21 @@ pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
         .at_pointer_fixed()
 }
 
+/// [`right_click_menu`] on a row of a `Foreground` area of its own, such as the search
+/// box's dropdown, kept over that area. Both are on `Foreground`, and egui keeps a closed
+/// menu's place in the order: once a press or a reopen had brought the area above it, a
+/// two-finger tap, which presses and lets go in one frame, opened the menu under it (#1342).
+pub fn right_click_menu_above<R>(resp: &Response, close: egui::PopupCloseBehavior, content: impl FnOnce(&mut Ui) -> R) -> Option<egui::InnerResponse<R>> {
+    let menu = right_click_menu(resp).close_behavior(close);
+    let layer = egui::LayerId::new(egui::Order::Foreground, menu.get_id());
+    let shown = menu.show(content);
+    // Set each frame it shows: egui forgets sublayers at the end of every frame.
+    if shown.is_some() && resp.layer_id.order == layer.order {
+        resp.ctx.set_sublayer(resp.layer_id, layer);
+    }
+    shown
+}
+
 /// A right-click menu, in the theme's look.
 pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     let id = egui::Popup::default_response_id(resp);
@@ -4221,6 +4236,72 @@ mod pointer_on_tests {
         // would have moved it to keep it on screen.
         for y in [470.0, 531.0] {
             assert!(card_with_pointer_at(y).1, "at {y}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod menu_above_tests {
+    use egui::{Area, Event, Id, LayerId, Modifiers, Order, PointerButton, PopupCloseBehavior, Pos2, RawInput, Rect, Sense, pos2, vec2};
+
+    /// A row in a `Foreground` area of its own, as in the search box's dropdown, with its
+    /// right-click menu, and a frame for each list of events. Returns the layer on top in the
+    /// middle of the menu, open after the last frame, and the menu's own.
+    fn on_top_of_menu(frames: &[Vec<Event>]) -> (Option<LayerId>, LayerId) {
+        let ctx = egui::Context::default();
+        let mut menu = Id::NULL;
+        for (i, events) in frames.iter().enumerate() {
+            // Half a second a frame: a press and a release in two frames are still a click.
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(i as f64 * 0.5), events: events.clone(), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                Area::new(Id::unique("drop")).order(Order::Foreground).fixed_pos(Pos2::ZERO).show(ui.ctx(), |ui| {
+                    let (_, row) = ui.allocate_exact_size(vec2(600.0, 400.0), Sense::click());
+                    menu = egui::Popup::default_response_id(&row);
+                    super::right_click_menu_above(&row, PopupCloseBehavior::CloseOnClickOutside, |ui| ui.label("Play next"));
+                });
+            });
+            out.textures_delta.clear();
+        }
+        assert!(egui::Popup::is_id_open(&ctx, menu), "the menu is open");
+        let rect = ctx.memory(|m| m.area_rect(menu)).unwrap();
+        (ctx.layer_id_at(rect.center()), LayerId::new(Order::Foreground, menu))
+    }
+
+    /// A click of `button` at `at`. A `tap` presses and lets go in one frame, as a two-finger
+    /// tap on a touchpad does.
+    fn click(button: PointerButton, at: Pos2, tap: bool) -> Vec<Vec<Event>> {
+        let press = |pressed| Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::NONE };
+        if tap {
+            vec![vec![Event::PointerMoved(at), press(true), press(false)], vec![]]
+        } else {
+            vec![vec![Event::PointerMoved(at), press(true)], vec![press(false)], vec![]]
+        }
+    }
+
+    /// The area takes its first frame to be placed: nothing in it can be clicked yet.
+    fn placed() -> Vec<Vec<Event>> {
+        vec![vec![], vec![]]
+    }
+
+    #[test]
+    fn a_rows_menu_opens_over_its_area() {
+        for tap in [false, true] {
+            let frames = [placed(), click(PointerButton::Secondary, pos2(100.0, 100.0), tap)].concat();
+            let (top, menu) = on_top_of_menu(&frames);
+            assert_eq!(top, Some(menu), "tap: {tap}");
+        }
+    }
+
+    /// A click on the area, away from the menu, closes it and brings the area to the top.
+    /// The menu opened again with a tap asks to be on top in the same frame as the area does,
+    /// and egui kept the order they had: the menu under the area.
+    #[test]
+    fn a_rows_menu_opened_again_opens_over_its_area() {
+        let at = pos2(100.0, 100.0);
+        for tap in [false, true] {
+            let frames = [placed(), click(PointerButton::Secondary, at, true), click(PointerButton::Primary, pos2(500.0, 350.0), false), click(PointerButton::Secondary, at, tap)].concat();
+            let (top, menu) = on_top_of_menu(&frames);
+            assert_eq!(top, Some(menu), "tap: {tap}");
         }
     }
 }

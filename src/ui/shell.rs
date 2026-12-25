@@ -1830,7 +1830,7 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
         let liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
         let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
         let before = app.actions.len();
-        app.search_menu |= widgets::right_click_menu(&resp).close_behavior(behavior).show(|ui| widgets::card_menu_contents(ui, &c, liked, None, &mut app.actions)).is_some();
+        app.search_menu |= widgets::right_click_menu_above(&resp, behavior, |ui| widgets::card_menu_contents(ui, &c, liked, None, &mut app.actions)).is_some();
         if app.actions.len() > before {
             acted = Some(app.actions[before..].iter().any(|a| matches!(a, Action::Open(_) | Action::Go(_) | Action::AddToPlaylist(_))));
         }

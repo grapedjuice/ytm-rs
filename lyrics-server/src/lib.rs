@@ -117,8 +117,8 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     let key = cache_key(video_id, &details);
     let mem_max = mem_ttl_var(env);
     let edge_max = edge_ttl_var(env);
-    let slot = slot_name(video_id, &key);
-    let edge_key = edge_url(&slot);
+    let slot = slot_name(video_id, &key, BUCKET_SLOTS);
+    let edge_key = edge_url(&slot_name(video_id, &key, EDGE_SLOTS));
     let gzip_ok = takes_gzip(req);
     // Taken before any lookup: if an `/invalidate` lands in this isolate while this request is
     // looking things up, what it found may be what was invalidated, so it is not kept.
@@ -300,21 +300,26 @@ const OLD_KV_BINDING: &str = "LYRICS";
 const EXPIRES_META: &str = "expires";
 /// Custom metadata of a stored object: the cache key it answers, since several keys share a slot.
 const KEY_META: &str = "key";
-/// How many names a video's answers can be stored under. They are fixed so `/invalidate` can delete
-/// all of them without listing the bucket first: R2 bills a list like a write, a delete is free. Two
-/// sets of details that land in the same slot replace each other, which only costs a miss.
-const SLOTS: u32 = 8;
+/// How many names a video's answers can be stored under in the bucket (at most 256, see `slot_name`).
+/// They are fixed so `/invalidate` can delete all of them without listing the bucket first: R2 bills a
+/// list like a write, a delete is free. Two sets of details that land in the same slot replace each
+/// other, and every time that costs an API call and a write, so there are far more slots than a video
+/// usually has sets of details.
+const BUCKET_SLOTS: u32 = 64;
+/// The same for a location's edge cache. Fewer, because `/invalidate` deletes these one call each and
+/// Cloudflare allows 1000 Cache API calls per invocation. Sharing one only costs a bucket read.
+const EDGE_SLOTS: u32 = 8;
 
-/// The slot a cache key is stored in, in the bucket and the edge cache: `v2:{videoId}:{0-7}`, from
-/// the last digit of the key's digest.
-fn slot_name(video_id: &str, key: &str) -> String {
-    let digit = key.chars().next_back().and_then(|c| c.to_digit(16)).unwrap_or(0);
-    format!("v2:{video_id}:{}", digit % SLOTS)
+/// The slot a cache key is stored in, out of `slots`: `v2:{videoId}:{n}`, from the last two digits of
+/// the key's digest.
+fn slot_name(video_id: &str, key: &str, slots: u32) -> String {
+    let end = key.len().checked_sub(2).and_then(|at| key.get(at..)).and_then(|hex| u32::from_str_radix(hex, 16).ok()).unwrap_or(0);
+    format!("v2:{video_id}:{}", end % slots)
 }
 
-/// Every slot of these videos.
-fn slots_of(ids: &[String]) -> Vec<String> {
-    ids.iter().flat_map(|id| (0..SLOTS).map(move |n| format!("v2:{id}:{n}"))).collect()
+/// Every slot of these videos, `slots` for each.
+fn slots_of(ids: &[String], slots: u32) -> Vec<String> {
+    ids.iter().flat_map(|id| (0..slots).map(move |n| format!("v2:{id}:{n}"))).collect()
 }
 
 /// Whether objects named by their whole cache key (`v1:...`), as they were stored before slots, are
@@ -596,7 +601,7 @@ impl MemCache {
 
 // ------------------------------------------------------------------------- edge cache
 
-/// The made-up GET URL a slot is kept under in the edge cache. Slots are `v2:{videoId}:{0-7}`,
+/// The made-up GET URL a slot is kept under in the edge cache. Its slots are `v2:{videoId}:{0-7}`,
 /// all URL-safe, so the colons become path separators and nothing needs escaping.
 fn edge_url(slot: &str) -> String {
     format!("{EDGE_CACHE_ORIGIN}/{}", slot.replace(':', "/"))
@@ -998,9 +1003,8 @@ async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
     // after the edge deletes, so a request that read an edge copy before it was gone can't put
     // it back. Other isolates keep theirs until `MEM_TTL_SECS` runs out.
     let mut forgotten = forget_videos(&ids);
-    let slots = slots_of(&ids);
     let (mut done, mut complete) = (ids.len(), true);
-    for batch in slots.chunks(R2_DELETE_MAX) {
+    for batch in slots_of(&ids, BUCKET_SLOTS).chunks(R2_DELETE_MAX) {
         if bucket.delete_multiple(batch.to_vec()).await.is_err() {
             (done, complete) = (0, false);
         }
@@ -1020,7 +1024,7 @@ async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
     console_log!("invalidate: {forgotten} memory copies dropped");
     // The edge copies, in this location only, awaited before the answer: the edge cache has no
     // worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS` runs out.
-    edge_delete(slots.iter().map(|slot| edge_url(slot)).collect()).await;
+    edge_delete(slots_of(&ids, EDGE_SLOTS).iter().map(|slot| edge_url(slot)).collect()).await;
     forget_videos(&ids);
     if complete {
         Ok(Response::from_json(&serde_json::json!({ "success": true, "invalidated": ids.len() }))?)
@@ -1448,13 +1452,17 @@ mod tests {
 
     #[test]
     fn a_key_is_stored_in_one_of_its_videos_slots() {
-        let slots = slots_of(&["a_b-C".to_owned(), "x".to_owned()]);
-        assert_eq!(slots.len(), 16);
-        assert_eq!((slots[0].as_str(), slots[7].as_str(), slots[8].as_str()), ("v2:a_b-C:0", "v2:a_b-C:7", "v2:x:0"));
-        // Whatever the details, `/invalidate` deletes the slot they went to.
-        let used: HashSet<String> = (1..200).map(|n| slot_name("a_b-C", &key("a_b-C", "s", "a", "", &n.to_string()))).collect();
-        assert_eq!(used, slots[..8].iter().cloned().collect());
-        assert_eq!(slot_name("abc", "v1:abc:0f"), "v2:abc:7");
+        let ids = ["a_b-C".to_owned(), "x".to_owned()];
+        let edge = slots_of(&ids, EDGE_SLOTS);
+        assert_eq!(edge.len(), 16);
+        assert_eq!((edge[0].as_str(), edge[7].as_str(), edge[8].as_str()), ("v2:a_b-C:0", "v2:a_b-C:7", "v2:x:0"));
+        // Whatever the details, `/invalidate` deletes the slot they went to, in the bucket and at the edge.
+        for slots in [BUCKET_SLOTS, EDGE_SLOTS] {
+            let used: HashSet<String> = (1..2000).map(|n| slot_name("a_b-C", &key("a_b-C", "s", "a", "", &n.to_string()), slots)).collect();
+            assert_eq!(used, slots_of(&ids[..1], slots).into_iter().collect());
+        }
+        assert_eq!(slot_name("abc", "v1:abc:002f", BUCKET_SLOTS), "v2:abc:47");
+        assert_eq!(slot_name("abc", "v1:abc:002f", EDGE_SLOTS), "v2:abc:7");
     }
 
     #[test]

@@ -77,7 +77,7 @@ strings, joined by U+001F (which canonical text never contains). The API picks l
 those fields, not by video id, and its own cache is keyed by them too. If our key were the
 video alone, one client's wrong details for a video would be served to everybody else. A
 request is a hit only when its canonical details match an entry (so `Song` and `song` are two
-entries). The bucket and the edge cache keep the answer under one of the video's 8 slots (see
+entries). The bucket and the edge cache keep the answer under one of the video's slots (see
 "Storage").
 
 A clean answer with lyrics is kept in the bucket for `CACHE_TTL_SECS`. A clean answer with no lyrics at
@@ -134,13 +134,14 @@ check them; there is no such check.)
 Found lyrics are objects in an R2 bucket (`LYRICS_BUCKET` in `wrangler.jsonc`).
 R2 bills stored data at a small fraction of KV's price, which is why the cache moved there.
 
-**Slots.** An object's name is `v2:{videoId}:{0-7}`: the last digit of the cache key's digest picks
-one of 8 slots (`slot_name` in `src/lib.rs`). The names of a video are therefore known in advance, and
-`/invalidate` deletes all 8 without listing the bucket first (R2 bills a list like a write, while a
+**Slots.** An object's name is `v2:{videoId}:{0-63}`: the last two digits of the cache key's digest pick
+one of 64 slots (`slot_name` in `src/lib.rs`). The names of a video are therefore known in advance, and
+`/invalidate` deletes all 64 without listing the bucket first (R2 bills a list like a write, while a
 delete is free). The object's custom metadata `key` holds the whole cache key, and an object with
 another key is a miss, so one set of song details is never answered with another's lyrics. If
-two sets of details of a video share a slot, the last one fetched replaces the other, which only
-costs a miss.
+two sets of details of a video share a slot, the last one fetched replaces the other, and each time
+that costs an API call and a write. With 64 slots that is rare: about a 5% chance for a video with 3
+sets of details. The edge cache has only 8 slots per video (see "Edge cache").
 
 R2 has no expiry per object, so each object carries its own: custom metadata `expires`, the Unix
 time in seconds after which it is no longer served (`CACHE_TTL_SECS` after the write, less for
@@ -191,7 +192,9 @@ Between the memory cache and the bucket sits Cloudflare's free Cache API (`cache
 on its own. It holds only GET URLs, so each slot `v2:{videoId}:{0-7}` gets a made-up URL,
 `https://lyrics-cache.internal/v2/{videoId}/{0-7}` (`edge_url` in `src/lib.rs`; `.internal`
 never resolves, so it can't clash with a real site). The copy is the gzipped answer, with its cache
-key and its expiry in the headers `x-lyrics-key` and `x-lyrics-expires-at`.
+key and its expiry in the headers `x-lyrics-key` and `x-lyrics-expires-at`. There are 8 slots here and
+not 64 because `/invalidate` deletes edge copies one call at a time. Two sets of details that share
+one replace each other's copy, which only costs a bucket read.
 
 - A request looks there after a memory miss. A copy is served (`x-cache: edge-hit`) only if it is for
   the same cache key and hasn't expired; otherwise the request goes on to the bucket, and what is
@@ -257,11 +260,11 @@ Content-Type: application/json
 - Answer: 200 `{"success": true, "invalidated": N}`, where N is the number of distinct valid
   ids in the request (as in the API: it doesn't say whether anything was cached). A video with
   nothing cached counts as done. The answer is a 2xx only when every id was handled.
-- Every entry of a video is deleted: the worker deletes all 8 slots of each id from the bucket, up
+- Every entry of a video is deleted: the worker deletes all 64 slots of each id from the bucket, up
   to 1000 names per call, without listing anything. Every
   memory entry of the videos (keys starting `v1:{videoId}:`, "no lyrics" answers that never were
   in the bucket included) is dropped too, but only in the isolate the call landed on. Before the answer,
-  the edge copies of the same slots are deleted, but only in the location the call landed on.
+  the edge copies of the same videos are deleted, but only in the location the call landed on.
   Until `V1_KEYS_UNTIL` the bucket's keys with the prefix `v1:{videoId}:` are listed (following the
   list cursor to the end) and deleted too, and while the old KV namespace is bound, so are the same
   keys there.
@@ -272,7 +275,7 @@ Content-Type: application/json
   `{"success": false, "invalidated": <ids fully done>}`. Resend the whole batch: deletes are
   idempotent, so a retry gets further.
 
-Deleting the slots takes one bucket call for up to 125 ids. The rest is only for the two older stores
+Deleting the slots takes 7 bucket calls for a full 100-id batch. The rest is only for the two older stores
 (until `V1_KEYS_UNTIL`, and while the KV namespace is bound). There the worker stops at 1000 storage
 operations (every list page and every delete) per invocation. That is KV's own cap, on the Workers
 Paid plan too, and it is kept for both stores together. A full 100-id batch costs 100 list calls plus

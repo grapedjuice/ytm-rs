@@ -7,6 +7,8 @@ use crate::lyrics::{Line, LyricsSet, Sync};
 
 /// How long a preview plays.
 pub const PREVIEW_SECS: u32 = 15;
+/// How much of the song is left to play at least where the Recap's story starts it.
+const STORY_SECS: u32 = 60;
 /// Started this long before the line, so its first word isn't clipped.
 const LEAD_MS: i32 = 800;
 
@@ -41,6 +43,11 @@ pub fn start(lyrics: Option<&LyricsSet>, heat: Option<&Heatmap>, title: &str, se
 fn fit(at: i32, secs: u32) -> u32 {
     let last = secs.saturating_sub(PREVIEW_SECS) as i32 * 1000;
     at.min(last).max(0) as u32
+}
+
+/// A preview's start `at` moved back for the Recap's story, which plays on from it.
+pub fn for_story(at: u32, secs: u32) -> u32 {
+    at.min(secs.saturating_sub(STORY_SECS) * 1000)
 }
 
 /// The first line labeled the chorus. A file that labels nothing so (some call every part
@@ -163,5 +170,12 @@ mod tests {
         assert_eq!(fit(195_000, 200), 185_000);
         assert_eq!(fit(5_000, 10), 0);
         assert_eq!(fit(-300, 200), 0);
+    }
+
+    #[test]
+    fn the_story_has_a_minute_of_the_song_to_play() {
+        assert_eq!(for_story(49_200, 200), 49_200);
+        assert_eq!(for_story(159_200, 200), 140_000);
+        assert_eq!(for_story(9_000, 40), 0);
     }
 }

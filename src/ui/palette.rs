@@ -281,6 +281,7 @@ fn entries(app: &App) -> Vec<Entry> {
         }
     }
     add(Group::Pages, Command::Go(Page::Jam), crate::tr!("nav-listen-together"), "", icon::USERS);
+    add(Group::Pages, Command::Go(Page::Recap), crate::tr!("nav-recap"), "", icon::CHART);
     add(Group::Pages, Command::Go(Page::Transfer), crate::tr!("transfer-title"), "", icon::UPLOAD);
     add(Group::Pages, Command::Go(Page::Settings), crate::tr!("settings-title"), "", icon::SETTINGS);
     let song = app.current().is_some();
@@ -679,7 +680,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
 
 fn heading(ui: &mut Ui, label: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, label.to_uppercase(), theme::semibold(11.0), theme::text_faint());
+    ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, crate::i18n::upper(label), theme::semibold(11.0), theme::text_faint());
 }
 
 fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_pressed: Option<bool>) -> (egui::Response, bool) {

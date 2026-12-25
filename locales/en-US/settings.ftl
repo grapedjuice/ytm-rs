@@ -204,7 +204,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
+settings-playback-speed-desc = Play songs faster or slower, in another key, with reverb or more bass, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
 settings-podcast-speed = Podcast speed
 settings-podcast-speed-desc = Podcast episodes play at this speed instead, and it stays set when Aeri starts again. The player bar's speed changes it while an episode plays.
@@ -218,6 +218,7 @@ settings-reverb-room-size = Room size
 settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
+settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
 
 ## Remembered songs: those with an equalizer, speed and effects of their own.
@@ -519,6 +520,8 @@ settings-hidden-home-show = Show
 ## Window
 
 settings-window = Window
+settings-window-on-top = Keep the window on top
+settings-window-on-top-desc = The full window stays above other windows. The mini player has its own setting.
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home

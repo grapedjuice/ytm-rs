@@ -256,8 +256,12 @@ impl History {
         let _ = self.tx.send(Msg::Clear);
     }
 
-    pub fn export(&self, path: PathBuf) {
-        let _ = self.tx.send(Msg::Export(path));
+    /// Writes every play kept to a file, asked from any thread (a file picker's).
+    pub fn exporter(&self) -> impl FnOnce(PathBuf) + Send + 'static {
+        let tx = self.tx.clone();
+        move |path| {
+            let _ = tx.send(Msg::Export(path));
+        }
     }
 
     /// The app closes: the play going on ends `Quit`, and the writer finishes (waited for
@@ -441,6 +445,32 @@ fn open_at(path: &Path) -> anyhow::Result<Connection> {
     // Plays still going on when the app last stopped: it crashed (or lost power).
     db.execute("UPDATE plays SET ended = 'crash' WHERE ended = 'open'", [])?;
     Ok(db)
+}
+
+/// The history on a connection of its own, for reading stats while the writer goes on
+/// (it's in WAL mode, so neither waits for the other). None while there's no history yet.
+pub fn open_read(dir: &Path) -> anyhow::Result<Option<Connection>> {
+    let path = dir.join(FILE);
+    if !path.exists() {
+        return Ok(None);
+    }
+    // Not opened read-only: a reader of a WAL file may need to make its shared-memory index.
+    // Nothing is written all the same.
+    let db = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    db.busy_timeout(Duration::from_secs(2))?;
+    db.pragma_update(None, "query_only", true)?;
+    match schema(&db)? {
+        // The writer hasn't made its tables yet.
+        0 => Ok(None),
+        SCHEMA => Ok(Some(db)),
+        v => anyhow::bail!("made by another version of the app (schema {v})"),
+    }
+}
+
+/// A history file with its tables, for other modules' tests to fill.
+#[cfg(test)]
+pub(crate) fn open_for_tests(dir: &Path) -> Connection {
+    open(dir).unwrap()
 }
 
 fn schema(db: &Connection) -> rusqlite::Result<i32> {

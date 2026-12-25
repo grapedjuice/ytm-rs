@@ -22,6 +22,7 @@ status-removed-playlists = { $count ->
     [many] Вилучено з { $count } списків відтворення
    *[other] Вилучено з { $count } списку відтворення
     }
+status-saved-to = Збережено в «{ $playlist }»
 status-playlist-updated = Список оновлено
 status-playlists-updated = Списки відтворення оновлено
 status-picture-unreadable = Не вдалося прочитати це зображення. Спробуйте JPEG, PNG або WebP.
@@ -32,6 +33,7 @@ status-library-saved = Збережено в бібліотеці
 status-library-removed = Вилучено з бібліотеки
 status-speed-dial-pinned = Закріплено в «Послухати знову»
 status-speed-dial-unpinned = Відкріплено з «Послухати знову»
+status-artist-hidden = Виконавця { $name } приховано. Повернути його можна в Налаштування › Вміст і рейтинги.
 status-hidden-from-sidebar = Приховано з бічної панелі. Показати знову можна з меню в Бібліотека › Списки відтворення.
 status-unsubscribed = Підписку скасовано
 status-subscribe-failed = Не вдалося підписатися

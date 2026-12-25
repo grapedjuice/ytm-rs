@@ -62,6 +62,8 @@ settings-no-channel = { $name }（沒有頻道）
 settings-another-channel = 另一個頻道
 settings-channel-not-during-transfer = 轉移執行時不能切換
 settings-switching = 切換中…
+settings-music-premium = 我的帳號有 YouTube Music Premium
+settings-music-premium-desc = 如果在登入 Music Premium 時歌曲開始播放偏慢，請開啟此項。歌曲會透過更快的內建播放器啟動；若 YouTube 拒絕某首歌，就會照平常方式播放。
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = 按兩下播放歌曲
 settings-double-click-play-desc = 在清單裡按一下歌曲只會選取、不會播；按兩下才會播。
 settings-hide-explicit-songs = 隱藏兒童不宜歌曲
 settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待播清單和自動播放。已經在播的會播完。
+settings-hidden-artists = 已隱藏的藝人
+settings-hidden-artists-none = 沒有已隱藏的藝人。要隱藏藝人，請在其頁面或歌曲選單中使用「隱藏藝人」。
+settings-hidden-songs = 已隱藏的歌曲
+settings-hidden-songs-none = 沒有已隱藏的歌曲。要隱藏歌曲，請在其選單中使用「隱藏歌曲」。
 settings-playlist-suggestions = 播放清單裡的推薦歌曲
 settings-playlist-suggestions-desc = 在你自己的播放清單下面，顯示 YouTube Music 幫它們推薦的歌，每首都有加入按鈕。
 settings-show-podcasts = 顯示 Podcast
@@ -197,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = 速度與效果
-settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響，也能從播放器列上的按鈕調。歌詞會跟著走。每次重開 Aeri 就回到正常。
+settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響，也能從播放器列上的按鈕調。歌詞會跟著走。除了你要求記住的歌以外，每次重開 Aeri 就回到正常。
 settings-speed = 速度
+settings-podcast-speed = Podcast 播放速度
+settings-podcast-speed-desc = Podcast 單集改以這個速度播放，重開 Aeri 後也會保留。播放單集時，播放器列的速度會跟著調整這個值。
 settings-keep-pitch = 保持音高
 settings-keep-pitch-desc = 播快播慢不變高變低。關掉的話，音高跟著速度變，像黑膠唱片一樣。
 settings-transpose = 移調
@@ -210,6 +218,15 @@ settings-reverb-room = 房間
 settings-reverb-hall = 大廳
 settings-reverb-big-hall = 大禮堂
 settings-playback-speed-jam-note = 在一起聽裡會回到正常，這樣大家聽到的才一樣。
+settings-remembered-songs = 已記住的歌曲
+settings-remembered-eq = 等化器：{ $preset }
+settings-remembered-forget = 忘記
+settings-remembered-forget-all = 全部忘記
+settings-remembered-count =
+    { $count ->
+        [one] { $count } 首歌
+       *[other] { $count } 首歌
+    }
 settings-sources = 來源
 settings-sources-empty = 加上你自己的音訊來源後，來源裡有的歌就從那裡播。Aeri 不提供任何來源。
 settings-sources-note = 照這個順序問，而且比 YouTube Music 先問。變更從下一首開始生效。
@@ -230,6 +247,7 @@ settings-source-no-search = 那個來源不能查歌，所以不能用。
 settings-source-declined = 這個來源不接受 Aeri 的請求。
 settings-source-already-added = 那個來源已經在你的清單裡。
 settings-source-save-failed = 存不了你的來源：{ $error }
+settings-source-answered = 這個來源已回應。
 
 ## Music videos
 
@@ -262,10 +280,13 @@ settings-roman-only-desc = 用拼音取代每一行。沒有拼音的地方留�
 settings-translation = 翻譯
 settings-translation-desc = 有自帶譯文的歌詞優先用它。其餘由 Unison 翻，失敗改用 Google。
 settings-translate-into = 翻成
+settings-translate-fallback = 備用翻譯語言
+settings-translate-fallback-desc = 當歌詞本來就是主要翻譯語言時使用。
+settings-translate-fallback-none = 無
 settings-skip-translation = 這些語言不要翻譯
 settings-skip-translation-desc = 來源判定是這些語言之一時，留下原歌詞。拼音還是能用。
 settings-lyrics-look = 歌詞樣式
-settings-lyrics-look-desc = 用別的主題的歌詞，例如 Spicy 的，應用程式其他部分還是用你的主題。
+settings-lyrics-look-desc = 使用另一個已安裝主題的歌詞樣式，應用程式其餘部分則維持你原本的主題。
 settings-text-size = 文字大小
 settings-text-size-desc = 把歌詞放大或縮小。在主題自己的大小上面再調。
 settings-larger = 更大
@@ -324,10 +345,14 @@ settings-accent-coloured-controls = 強調色控制項
 settings-accent-coloured-controls-desc = 播放鍵和音量滑桿用強調色，和進度線一樣。
 settings-always-show-seek-knob = 永遠顯示進度把手
 settings-always-show-seek-knob-desc = 進度線上的圓點一直留著，不只停在上面時才出現（有把手的主題才有效）。
+settings-quality-badge = 歌名旁顯示音質
+settings-quality-badge-desc = 把音質標籤顯示在歌名旁，而不是「正在播放」的標頭裡。
 settings-centered-search-bar = 置中搜尋列
 settings-centered-search-bar-desc = 把搜尋框放到頂端列中間，而不是導覽按鈕旁邊。
 settings-artist-column = 歌曲清單裡的藝人欄
 settings-artist-column-desc = 比較寬的歌曲清單裡，把藝人放在自己一欄，不要放在標題下面。
+settings-hide-covers = 隱藏封面圖
+settings-hide-covers-desc = 把每張封面保留為中性色塊且不抓圖，讓背景與強調色都來自主題而非歌曲。
 settings-animated-background = 動態背景
 settings-animated-background-desc = 專輯封面在背後慢慢漂，背景會動的主題才有效。
 settings-background-speed = 背景速度
@@ -360,6 +385,7 @@ settings-dim-bright-covers-desc = 專輯封面太亮就把背景壓暗，歌詞�
 settings-font = 字型
 settings-font-desc = 整個應用程式和歌詞都用它。這部電腦上裝的字型都能用，例如為你的語言做的字型。
 settings-themes = 主題
+settings-themes-included-note = 每個主題都會重新設計背景、歌詞、封面、播放器列和應用程式其餘部分，上面所有設定在每個主題裡都能用。Aeri 內建這兩個主題，下方還可以安裝更多。
 settings-zoom = 縮放
 settings-zoom-desc = 把全部東西放大或縮小。Ctrl + 加號和 Ctrl + 減號一樣，Ctrl + 0 回到 100%。
 settings-window-material-desc = Windows 11 藏在頁面後面的材質，取代主題的背景。
@@ -382,10 +408,14 @@ settings-mini-autohide = 自動隱藏控制項
 settings-mini-swipe = 滑到角落
 settings-mini-swipe-desc = 在迷你播放器上用觸控板兩指滑，會把它送到螢幕角落，而不是調音量。
 settings-mini-autohide-desc = 歌詞模式下，頂端列和播放控制項滑開，只留歌詞。停在迷你播放器上它們就回來。
+settings-mini-next-line = 顯示下一行歌詞
+settings-mini-next-line-desc = 兩行都放得下時，在目前這行下方以較淡的顏色顯示下一行。
 settings-mini-translation = 顯示歌詞譯文
 settings-mini-translation-desc = 歌詞裡打開翻譯後，卡片上會在每行下面顯示譯文，膠囊上則用譯文取代那一行。
 settings-mini-pill-extended = 歌詞模式下保持膠囊展開
 settings-mini-pill-extended-desc = 顯示歌詞時，迷你播放器保持停在上面時的寬度，一行比較多字。停在上面還是會顯示控制項。
+settings-mini-pill-snap = 拖曳後自動貼齊
+settings-mini-pill-snap-desc = 把膠囊放在螢幕角落或上下邊緣中點附近時，會自動滑進那個位置；放在其他地方就會停在你放下的位置。
 settings-mini-cover-bg = 封面背景
 settings-mini-cover-bg-desc = 歌曲封面鋪滿迷你播放器卡片，在歌詞和控制項後面調暗。
 settings-mini-cover-blur = 封面模糊程度
@@ -707,7 +737,7 @@ settings-version-copied = 已複製版本
 settings-log-files = 記錄檔
 settings-log-files-desc = 這次跑的 aeri.log 和上次跑的 aeri.prev.log，回報問題時可以附上。
 settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、酷狗和 Better Lyrics TTML
-settings-about-themes-credit = 改編自 Better Lyrics 主題商店；每張卡都有標原作者
+settings-about-themes-credit = 由社群製作，許多改編自 Better Lyrics 主題商店；每張卡片都有標註創作者
 settings-background = 背景
 settings-about-background-credit = 移植 Kawarp，MIT © Better Lyrics
 settings-fonts-and-icons = 字型和圖示

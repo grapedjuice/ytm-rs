@@ -188,9 +188,16 @@ impl App {
                         self.backend.request(Req::Link { link, to: LinkUse::Preview });
                     }
                 }
-                // An empty box signed in shows the account's recent searches.
+                // An empty box shows the recent searches: the account's, or signed out those
+                // kept on this computer.
                 None if !q.is_empty() || self.logged_in => self.backend.request(Req::Suggest { query: q, round: self.suggest_round }),
-                None => {}
+                None => {
+                    let recent = self.recent_searches.iter().map(|q| crate::ytm::Suggestion { text: q.clone(), forget: Some(q.clone()) });
+                    self.suggestions = (q, recent.collect(), Vec::new());
+                    // One removed, then searched again, is back to stay.
+                    self.forgetting = None;
+                    self.suggest_sel = None;
+                }
             }
         }
     }
@@ -950,7 +957,7 @@ impl App {
                 if self.lists.get(&id).is_some() {
                     self.load_list(&id, false, true);
                 }
-                self.on_error(e, None, false);
+                self.on_error(e, None);
             }
             Resp::PlaylistMoved { id, move_id, ok } => {
                 // Not for moves of an account or channel left since.
@@ -1049,10 +1056,10 @@ impl App {
                 }
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
-            Resp::Error(e) => self.on_error(e, None, false),
+            Resp::Error(e) => self.on_error(e, None),
             Resp::LoadFailed { load, failed } => match *failed {
-                Resp::Offline => self.on_offline(Some(load)),
-                Resp::Error(e) => self.on_error(e, Some(load), false),
+                Resp::Offline { browsing } => self.on_offline(Some(load), browsing),
+                Resp::Error(e) => self.on_error(e, Some(load)),
                 other => self.on_resp(other, now),
             },
             // Back: the page that couldn't load loads, as Try again would. Should it still
@@ -1063,7 +1070,7 @@ impl App {
                 self.online_wait = wait;
             }
             Resp::Reachable(_) => {}
-            Resp::Offline => self.on_offline(None),
+            Resp::Offline { browsing } => self.on_offline(None, browsing),
         }
     }
 
@@ -1076,10 +1083,13 @@ impl App {
         self.uploads = Some(t);
     }
 
-    fn on_offline(&mut self, load: Option<u64>) {
-        // On Downloads already, it doesn't point there.
-        let here = self.page == super::Page::Library(super::LibTab::Downloads);
-        self.on_error(super::offline_text(here).to_owned(), load, true);
+    fn on_offline(&mut self, load: Option<u64>, browsing: bool) {
+        let on_downloads = self.page == Page::Library(LibTab::Downloads);
+        self.end_waits(load, true);
+        let played = std::mem::take(&mut self.play_failed);
+        if let Some(msg) = super::offline_toast(on_downloads, browsing && !played) {
+            self.toast(msg);
+        }
     }
 
     /// A search's next page: only into the results it was asked for, and only if that
@@ -1323,6 +1333,10 @@ impl App {
     /// A song couldn't play: skip it, or stop when skipping can't help.
     fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>, without_premium: bool) {
         if generation == self.generation {
+            // A preview it was to take over doesn't play on without it.
+            if self.audio.status.carried_at(generation).is_some() {
+                self.audio.send(crate::audio::AudioCmd::EndPreview);
+            }
             if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
                 return;
             }
@@ -1446,10 +1460,17 @@ impl App {
         self.loading || (self.page == Page::Home && self.home_loading)
     }
 
-    /// A request failed: what waited for it stops waiting, and the error shows. `load`: the
-    /// load it was for (`Backend::request_load`), if a page's: a slow one for a page left
-    /// meanwhile doesn't fail the page shown.
-    fn on_error(&mut self, e: String, load: Option<u64>, offline: bool) {
+    /// A request failed: what waited for it stops waiting, and the error shows.
+    fn on_error(&mut self, e: String, load: Option<u64>) {
+        self.end_waits(load, false);
+        self.play_failed = false;
+        self.toast(e);
+    }
+
+    /// What waited for a failed request stops waiting. `load`: the load it was for
+    /// (`Backend::request_load`), if a page's: a slow one for a page left meanwhile doesn't
+    /// fail the page shown.
+    fn end_waits(&mut self, load: Option<u64>, offline: bool) {
         if let Some(Dialog::Collaborate { info, busy, .. }) = &mut self.dialog {
             *busy = false;
             // Nothing to show if it never loaded.
@@ -1473,7 +1494,6 @@ impl App {
             h.loading_more = None;
             h.picks_loading = false;
         }
-        self.toast(e);
     }
 }
 

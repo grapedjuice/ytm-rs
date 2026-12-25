@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Ajustar a la pantalla
 player-fill-video = Llenar la pantalla
 player-comments = Comentarios
+player-likes = Me gusta · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Más repetidos
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -63,6 +64,8 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } semitonos
 }
 player-reverb-amount = Reverberación { $percent }%
+player-sound-saved = Guardado para esta canción
+player-remember-song = Recordar para esta canción
 player-playing-playlist = Reproduciendo desde la lista
 player-playing-album = Reproduciendo desde el álbum
 player-playing-artist = Reproduciendo desde la página del artista

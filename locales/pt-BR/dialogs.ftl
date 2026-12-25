@@ -22,6 +22,15 @@ dialog-theme-link-install = Instalar tema
 dialog-theme-switch-title = Mudar de tema?
 dialog-theme-switch-body = Mudar para o tema incluído { $name }?
 dialog-theme-switch = Mudar
+dialog-theme-update-title = Atualizar { $name }?
+dialog-theme-update-body = Há uma nova versão deste tema. Suas configurações continuam como estão.
+dialog-theme-update-changelog = Novidades: { $text }
+dialog-theme-updates-title = Atualizações de temas
+dialog-theme-update = Atualizar
+dialog-theme-update-all = Atualizar tudo
+dialog-theme-updates-later = Agora não
+dialog-theme-updating = Atualizando…
+dialog-theme-updated = Atualizado
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) vai receber o título e o artista das músicas que você toca e das próximas, e das que você baixar se ligar Baixar das fontes, e pode ver seu IP, ou o do proxy se você usar um. O Aeri não oferece nem verifica fontes. Adicione só as que você confia e tem o direito de usar.
 dialog-name = Nome

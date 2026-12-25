@@ -32,6 +32,10 @@ status-export-repeated-page = YouTube Music đã gửi cùng một trang của d
 status-deleted = Đã xóa “{ $title }”
 status-playlist-loading = Danh sách phát này vẫn đang tải. Hãy thử lại sau giây lát.
 status-playlist-reload = YouTube Music không cho biết những bài hát này nằm ở đâu trong danh sách phát. Hãy tải lại và thử lại.
+status-song-sound-forgotten =
+    { $count ->
+       *[other] Đã quên cài đặt âm thanh riêng của { $count } bài hát
+    }
 status-queue-changed = Hàng đợi đã thay đổi kể từ đó nên không thể hoàn tác được
 status-video-unavailable = Không thể hiển thị video này
 status-upload-deleted = Đã xóa khỏi nội dung tải lên của bạn

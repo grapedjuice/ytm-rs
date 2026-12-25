@@ -26,6 +26,8 @@ backend-tool-failed = tidak dapat mengunduh { $name }
 backend-proxy-region = YouTube Music tidak tersedia di lokasi koneksi proxy Anda. Coba proxy atau server lain (Pengaturan › Jaringan)
 backend-region = YouTube Music tidak tersedia di negara asal koneksi ini
 backend-bot-check = Google meminta koneksi ini membuktikan bahwa ini bukan bot, jadi YouTube Music tidak akan menjawab aplikasi untuk saat ini. Coba lagi nanti atau dari jaringan lain
+backend-connection-refused = YouTube menolak koneksi ini. Jika Anda memakai VPN, coba matikan.
+backend-connection-refused-signed-out = YouTube menolak koneksi ini. Jika Anda memakai VPN, coba matikan. Masuk ke akun juga bisa membantu.
 backend-signed-out = Sesi YouTube Music ini telah dikeluarkan; masuk kembali
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music mengembalikan kode HTTP { $status }

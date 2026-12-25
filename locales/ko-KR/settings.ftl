@@ -62,6 +62,8 @@ settings-no-channel = { $name }(채널 없음)
 settings-another-channel = 다른 채널
 settings-channel-not-during-transfer = 전송이 실행되는 동안은 아님
 settings-switching = 전환 중…
+settings-music-premium = 내 계정에 YouTube Music Premium이 있음
+settings-music-premium-desc = Music Premium으로 로그인한 상태에서 곡 시작이 느릴 때 켜세요. 더 빠른 내장 플레이어로 시작하며, YouTube가 거부하는 곡은 평소대로 재생됩니다.
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = 두 번 클릭해서 곡 재생
 settings-double-click-play-desc = 목록의 곡을 한 번 클릭하면 재생하지 않고 선택만 하며, 두 번 클릭하면 재생합니다.
 settings-hide-explicit-songs = 노골적인 노래 숨기기
 settings-hide-explicit-songs-desc = E로 표시된 노래를 목록, 검색, 대기열 및 자동 재생에서 제외하세요. 이미 플레이 중인 게임은 종료됩니다.
+settings-hidden-artists = 숨긴 아티스트
+settings-hidden-artists-none = 숨긴 아티스트가 없습니다. 아티스트 페이지나 곡 메뉴에서 아티스트 숨기기를 사용해 숨길 수 있습니다.
+settings-hidden-songs = 숨긴 곡
+settings-hidden-songs-none = 숨긴 곡이 없습니다. 곡 메뉴에서 곡 숨기기를 사용해 숨길 수 있습니다.
 settings-playlist-suggestions = 재생목록의 추천 곡
 settings-playlist-suggestions-desc = 내 재생목록 아래에 YouTube Music이 추천하는 곡을 보여 주며, 각 곡마다 추가 버튼이 있습니다.
 settings-show-podcasts = 팟캐스트 표시
@@ -197,8 +203,10 @@ settings-0-db = 0dB
 ## Speed and effects
 
 settings-playback-speed = 속도 및 효과
-settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 또는 리버브와 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. Aeri를 시작할 때마다 기본값으로 돌아갑니다.
+settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 또는 리버브와 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. 기억하도록 지정한 곡을 제외하고, Aeri를 시작할 때마다 기본값으로 돌아갑니다.
 settings-speed = 속도
+settings-podcast-speed = 팟캐스트 재생 속도
+settings-podcast-speed-desc = 팟캐스트 에피소드는 대신 이 속도로 재생되며 Aeri를 다시 시작해도 유지됩니다. 에피소드 재생 중에 플레이어 바의 속도를 바꾸면 이 설정도 변경됩니다.
 settings-keep-pitch = 음정 유지
 settings-keep-pitch-desc = 더 높거나 낮아지지 않고 빠르게 또는 느리게 재생합니다. 끄면 레코드처럼 속도에 따라 음정이 바뀝니다.
 settings-transpose = 조옮김
@@ -210,6 +218,15 @@ settings-reverb-room = 방
 settings-reverb-hall = 홀
 settings-reverb-big-hall = 큰 홀
 settings-playback-speed-jam-note = 잼 중에도 정상으로 돌아가서 모두가 같은 노래를 듣게 됩니다.
+settings-remembered-songs = 기억된 곡
+settings-remembered-eq = 평형 장치: { $preset }
+settings-remembered-forget = 잊기
+settings-remembered-forget-all = 모두 잊기
+settings-remembered-count =
+    { $count ->
+        [one] { $count }곡
+       *[other] { $count }곡
+    }
 settings-sources = 출처
 settings-sources-empty = 직접 오디오 출처를 추가하면, 그 출처에 있는 곡은 거기서 재생됩니다. Aeri는 출처를 제공하지 않습니다.
 settings-sources-note = YouTube Music보다 먼저, 이 순서대로 요청합니다. 변경은 다음 곡부터 적용됩니다.
@@ -230,6 +247,7 @@ settings-source-no-search = 그 출처는 곡을 찾을 수 없어 사용할 수
 settings-source-declined = 이 출처는 Aeri의 요청을 받지 않습니다.
 settings-source-already-added = 그 출처는 이미 목록에 있습니다.
 settings-source-save-failed = 출처를 저장하지 못했습니다: { $error }
+settings-source-answered = 이 소스가 응답했습니다.
 
 ## Music videos
 
@@ -262,10 +280,13 @@ settings-roman-only-desc = 각 줄 대신 로마자 표기를 보여 줍니다. 
 settings-translation = 번역
 settings-translation-desc = 가사에 번역이 포함되어 있으면 해당 번역을 표시합니다. 그 외에는 Unison으로 번역하고, 불가능하면 Google을 사용합니다.
 settings-translate-into = 번역 언어
+settings-translate-fallback = 보조 번역 언어
+settings-translate-fallback-desc = 곡의 가사가 이미 기본 번역 언어일 때 사용됩니다.
+settings-translate-fallback-none = 없음
 settings-skip-translation = 이 언어는 번역하지 않기
 settings-skip-translation-desc = 출처가 이 언어 중 하나로 표시한 가사는 원문을 유지합니다. 로마자 표기는 그대로 됩니다.
 settings-lyrics-look = 가사 스타일
-settings-lyrics-look-desc = Spicy처럼 다른 테마의 가사를 쓰고, 앱의 나머지는 지금 테마를 유지합니다.
+settings-lyrics-look-desc = 앱의 나머지는 내 테마를 유지하면서 설치된 다른 테마의 가사 스타일을 사용합니다.
 settings-text-size = 텍스트 크기
 settings-text-size-desc = 가사를 더 크게 또는 더 작게 만드세요. 테마 자체 크기에 맞춰 작동합니다.
 settings-larger = 더 크게
@@ -324,10 +345,14 @@ settings-accent-coloured-controls = 악센트 색상의 컨트롤
 settings-accent-coloured-controls-desc = 진행 라인과 같은 강조 색상의 재생 버튼과 볼륨 슬라이더.
 settings-always-show-seek-knob = 항상 탐색 노브 표시
 settings-always-show-seek-knob-desc = 진행률 표시줄의 손잡이는 포인터를 가리킬 때뿐만 아니라 진행률 표시줄이 있는 테마에서도 계속 켜져 있습니다.
+settings-quality-badge = 곡 이름 옆에 음질 표시
+settings-quality-badge-desc = 지금 재생 중 헤더 대신 곡 제목 옆에 음질 배지를 표시합니다.
 settings-centered-search-bar = 가운데 정렬된 검색창
 settings-centered-search-bar-desc = 검색 상자를 탐색 버튼 옆이 아닌 상단 표시줄 가운데에 배치합니다.
 settings-artist-column = 곡 목록의 아티스트 열
 settings-artist-column-desc = 넓은 곡 목록에서 아티스트를 제목 아래가 아니라 별도 열에 보여 줍니다.
+settings-hide-covers = 앨범 아트 숨기기
+settings-hide-covers-desc = 모든 커버를 중립 타일로 두고 이미지를 불러오지 않으므로 배경과 강조 색상이 곡 대신 테마에서 결정됩니다.
 settings-animated-background = 애니메이션 배경
 settings-animated-background-desc = 앨범 아트는 배경이 움직이는 테마로 모든 것의 뒤를 천천히 표류합니다.
 settings-background-speed = 배경 속도
@@ -360,6 +385,7 @@ settings-dim-bright-covers-desc = 앨범 아트가 밝을 때 배경을 어둡�
 settings-font = 세례반
 settings-font-desc = 전체 앱과 가사에 사용됩니다. 이 PC에 설치된 모든 글꼴이 작동합니다. 귀하의 언어로 만들어진 것입니다.
 settings-themes = 테마
+settings-themes-included-note = 각 테마는 배경, 가사, 커버, 플레이어 바 및 앱 전체 스타일을 바꾸며 위의 모든 설정이 함께 작동합니다. Aeri에는 이 두 가지가 기본 포함되어 있으며 아래에서 더 설치할 수 있습니다.
 settings-zoom = 줌
 settings-zoom-desc = 모든 것을 더 크게 또는 더 작게 만듭니다. Ctrl + 더하기와 Ctrl + 빼기는 동일한 작업을 수행하며 Ctrl + 0은 100%로 돌아갑니다.
 settings-window-material-desc = Windows 11의 자료는 테마 배경 대신 페이지 뒤에 있습니다.
@@ -382,10 +408,14 @@ settings-mini-autohide = 컨트롤 자동 숨기기
 settings-mini-swipe = 쓸어서 모서리로 보내기
 settings-mini-swipe-desc = 미니 플레이어 위에서 터치패드를 두 손가락으로 쓸면 음량을 바꾸는 대신 화면 모서리로 보냅니다.
 settings-mini-autohide-desc = 가사 모드에서는 위 막대와 플레이어 컨트롤이 들어가고 가사만 남습니다. 미니 플레이어를 가리키면 돌아옵니다.
+settings-mini-next-line = 다음 가사 줄 표시
+settings-mini-next-line-desc = 두 줄이 모두 들어갈 때 현재 줄 아래에 다음 줄을 더 흐리게 표시합니다.
 settings-mini-translation = 가사 번역 표시
 settings-mini-translation-desc = 가사에서 번역이 켜져 있으면, 카드에서는 각 줄 아래에 번역을, 알약에서는 가사 자리에 번역을 보여 줍니다.
 settings-mini-pill-extended = 가사 모드에서 알약을 펼친 채로 두기
 settings-mini-pill-extended-desc = 가사가 보이는 동안 미니 플레이어는 가리켰을 때의 너비를 유지해 줄에 자리가 넓어집니다. 가리키면 컨트롤은 그대로 나옵니다.
+settings-mini-pill-snap = 드래그 후 제자리에 맞추기
+settings-mini-pill-snap-desc = 화면 모서리나 위·아래 가장자리 중앙 근처에 알약을 놓으면 그 위치로 부드럽게 붙습니다. 다른 곳에 놓으면 놓은 자리에 머뭅니다.
 settings-mini-cover-bg = 표지 배경
 settings-mini-cover-bg-desc = 곡 표지가 미니 플레이어 카드를 채우고, 가사와 컨트롤 뒤에서 어두워집니다.
 settings-mini-cover-blur = 표지 흐림 지수
@@ -707,7 +737,7 @@ settings-version-copied = 버전이 복사되었습니다
 settings-log-files = 로그 파일
 settings-log-files-desc = 버그 신고에 첨부할 이번 실행의 aeri.log와 이전 실행의 aeri.prev.log입니다.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou 및 Better Lyrics TTML
-settings-about-themes-credit = Better Lyrics 테마 스토어에서 채택되었습니다. 각 카드는 제작자에게 크레딧을 제공합니다.
+settings-about-themes-credit = 커뮤니티 제작, 다수는 Better Lyrics 테마 스토어에서 이식됨. 각 카드에 제작자가 표기되어 있습니다
 settings-background = 배경
 settings-about-background-credit = Kawarp 포트, MIT © Better Lyrics
 settings-fonts-and-icons = 글꼴 및 아이콘

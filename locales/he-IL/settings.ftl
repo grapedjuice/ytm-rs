@@ -62,6 +62,8 @@ settings-no-channel = { $name } (ללא ערוץ)
 settings-another-channel = ערוץ אחר
 settings-channel-not-during-transfer = לא בזמן העברה
 settings-switching = מחליף…
+settings-music-premium = לחשבון שלי יש YouTube Music Premium
+settings-music-premium-desc = הפעילו אם שירים מתחילים לאט כשמחוברים עם Music Premium. הם מתחילים דרך הנגן המובנה המהיר יותר, ואם YouTube דוחה שיר, הוא מתנגן כרגיל.
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = לחיצה כפולה להפעלת שירים
 settings-double-click-play-desc = לחיצה אחת על שיר ברשימה בוחרת אותו במקום להפעיל; לחיצה כפולה מפעילה.
 settings-hide-explicit-songs = הסתרת שירים עם תוכן בוטה
 settings-hide-explicit-songs-desc = שירים המסומנים ב-E לא יופיעו ברשימות, בחיפוש, בתור ובהפעלה אוטומטית. שירים שכבר מתנגנים יסתיימו.
+settings-hidden-artists = אמנים מוסתרים
+settings-hidden-artists-none = אין אמנים מוסתרים. כדי להסתיר אמן, השתמשו ב"הסתרת האמן" בדף שלו או בתפריט של שיר.
+settings-hidden-songs = שירים מוסתרים
+settings-hidden-songs-none = אין שירים מוסתרים. כדי להסתיר שיר, השתמשו ב"הסתרת השיר" בתפריט שלו.
 settings-playlist-suggestions = שירים מוצעים בפלייליסטים
 settings-playlist-suggestions-desc = מתחת לפלייליסטים שלכם, שירים ש-YouTube Music מציע להם, ולכל אחד כפתור להוספה.
 settings-show-podcasts = הצגת פודקאסטים
@@ -197,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = מהירות ואפקטים
-settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של Aeri.
+settings-playback-speed-desc = משמיע שירים מהר או לאט יותר, בטונליות אחרת או עם הדהוד, וגם מכפתור בסרגל הנגן. המילים נשארות מסונכרנות. חוזר לרגיל בכל הפעלה של Aeri, מלבד שירים שבחרת לזכור.
 settings-speed = מהירות
+settings-podcast-speed = מהירות פודקאסטים
+settings-podcast-speed-desc = פרקי פודקאסט מתנגנים במהירות הזו במקום, והיא נשמרת גם בהפעלה הבאה של Aeri. שינוי המהירות בסרגל הנגן מעדכן אותה בזמן שפרק מתנגן.
 settings-keep-pitch = שמירה על גובה הצליל
 settings-keep-pitch-desc = מהר או לאט יותר בלי להישמע גבוה או נמוך יותר. כשהאפשרות כבויה, גובה הצליל משתנה עם המהירות, כמו באקדח תקליטים.
 settings-transpose = שינוי טונליות
@@ -210,6 +218,16 @@ settings-reverb-room = חדר
 settings-reverb-hall = אולם
 settings-reverb-big-hall = אולם גדול
 settings-playback-speed-jam-note = חוזר לרגיל בזמן האזנה משותפת, כך שכולם שומעים את אותו שיר.
+settings-remembered-songs = שירים שנשמרו
+settings-remembered-eq = אקולייזר: { $preset }
+settings-remembered-forget = שכח
+settings-remembered-forget-all = שכח הכול
+settings-remembered-count =
+    { $count ->
+        [one] שיר אחד
+        [two] שני שירים
+       *[other] { $count } שירים
+    }
 settings-sources = מקורות
 settings-sources-empty = אפשר להוסיף מקור שמע משלכם, ושירים יתנגנו ממנו כשיש לו אותם. Aeri לא מספק מקורות.
 settings-sources-note = נשאלים בסדר הזה, לפני YouTube Music. השינויים חלים מהשיר הבא.
@@ -230,6 +248,7 @@ settings-source-no-search = המקור הזה לא יכול לחפש שירים,
 settings-source-declined = המקור הזה לא מקבל בקשות מ-Aeri.
 settings-source-already-added = המקור הזה כבר ברשימה שלכם.
 settings-source-save-failed = לא ניתן לשמור את המקורות: { $error }
+settings-source-answered = המקור הזה ענה.
 
 ## Music videos
 
@@ -262,10 +281,13 @@ settings-roman-only-desc = להציג את התעתיק במקום כל שורה
 settings-translation = תרגום
 settings-translation-desc = מתורגם על ידי Unison, או Google כשזה לא אפשרי. מילים שמגיעות עם תרגום משלהן משתמשות בו.
 settings-translate-into = תרגום ל
+settings-translate-fallback = שפת תרגום חלופית
+settings-translate-fallback-desc = משמשת כשמילות השיר כבר כתובות בשפת התרגום הראשית.
+settings-translate-fallback-none = ללא
 settings-skip-translation = לא לתרגם את השפות האלה
 settings-skip-translation-desc = להשאיר את המילים המקוריות כשהמקור מזהה אחת מהשפות האלה. התעתיק עדיין עובד.
 settings-lyrics-look = סגנון מילים
-settings-lyrics-look-desc = המילים של ערכת נושא אחרת, כמו של Spicy, בזמן שהשאר באפליקציה נשאר בערכה שלך.
+settings-lyrics-look-desc = מילות השיר של ערכת עיצוב מותקנת אחרת, בעוד ששאר האפליקציה שומרת על שלך.
 settings-text-size = גודל טקסט
 settings-text-size-desc = הגדלה או הקטנה של המילים. פועל מעל הגודל של ערכת הנושא.
 settings-larger = גדול יותר
@@ -324,10 +346,14 @@ settings-accent-coloured-controls = בקרים בצבע ההדגשה
 settings-accent-coloured-controls-desc = כפתור ההפעלה ומחוון עוצמת השמע בצבע ההדגשה, כמו קו ההתקדמות.
 settings-always-show-seek-knob = הצגת ידית הניווט תמיד
 settings-always-show-seek-knob-desc = הידית בקו ההתקדמות נשארת גלויה, לא רק כשמצביעים עליה, בערכות נושא שיש בהן ידית כזו.
+settings-quality-badge = איכות ליד שם השיר
+settings-quality-badge-desc = מציג את תג איכות השמע ליד שם השיר במקום בכותרת של מתנגן עכשיו.
 settings-centered-search-bar = שורת חיפוש במרכז
 settings-centered-search-bar-desc = מציב את תיבת החיפוש באמצע הסרגל העליון, במקום לצד כפתורי הניווט.
 settings-artist-column = עמודת אומן ברשימות שירים
 settings-artist-column-desc = להציג אומנים בעמודה משלהם ברשימות שירים רחבות במקום מתחת לכותרת.
+settings-hide-covers = הסתרת עטיפות אלבומים
+settings-hide-covers-desc = משאיר כל עטיפה כאריח ניטרלי ולא טוען תמונות, כך שצבעי הרקע וההדגשה מגיעים מערכת העיצוב במקום מהשיר.
 settings-animated-background = רקע מונפש
 settings-animated-background-desc = עטיפת האלבום נעה לאט מאחורי הכול, בערכות נושא שהרקע שלהן זז.
 settings-background-speed = מהירות הרקע
@@ -360,6 +386,7 @@ settings-dim-bright-covers-desc = מחשיך את הרקע כשעטיפת האל
 settings-font = גופן
 settings-font-desc = לכל האפליקציה ולמילים. כל גופן שמותקן במחשב הזה יעבוד, למשל כזה שנועד לשפה שלך.
 settings-themes = ערכות נושא
+settings-themes-included-note = כל ערכת עיצוב מעצבת מחדש את הרקע, המילים, העטיפה, סרגל הנגן ושאר האפליקציה, וכל ההגדרות למעלה עובדות בכולן. Aeri מגיעה עם שתי אלה, וניתן להתקין עוד למטה.
 settings-zoom = זום
 settings-zoom-desc = מגדיל או מקטין הכול. Ctrl + plus ו-Ctrl + minus עושים אותו דבר, ו-Ctrl + 0 חוזר ל-100%.
 settings-window-material-desc = החומר של Windows 11 מאחורי הדפים, במקום הרקע של ערכת הנושא.
@@ -382,10 +409,14 @@ settings-mini-autohide = הסתרת בקרים אוטומטית
 settings-mini-swipe = החלקה לפינה
 settings-mini-swipe-desc = החלקה בשתי אצבעות על משטח המגע מעל הנגן המוקטן שולחת אותו לפינת המסך, במקום לשנות את עוצמת השמע.
 settings-mini-autohide-desc = במצב מילים, הסרגל העליון ובקרי הנגן מחליקים החוצה ונשארות רק המילים. הם חוזרים כשמצביעים על הנגן המוקטן.
+settings-mini-next-line = הצגת שורת המילים הבאה
+settings-mini-next-line-desc = מציג את השורה הבאה מתחת לנוכחית בצבע עמום יותר כששתי השורות נכנסות.
 settings-mini-translation = הצגת תרגומי מילים
 settings-mini-translation-desc = כשהתרגום פועל במילים, להציג את התרגום מתחת לכל שורה בכרטיס או במקומה בכמוסה.
 settings-mini-pill-extended = השארת הכמוסה מורחבת במצב מילים
 settings-mini-pill-extended-desc = הנגן המוקטן נשאר ברוחב של מעבר עכבר בזמן שמוצגות מילים, ונותן לשורה יותר מקום. הצבעה עליו עדיין מציגה את הבקרים.
+settings-mini-pill-snap = הצמדה למקום לאחר גרירה
+settings-mini-pill-snap-desc = גלולה שמשחררים ליד פינת המסך או ליד אמצע הקצה העליון או התחתון מחליקה לאותה נקודה. בכל מקום אחר היא נשארת היכן שהנחתם אותה.
 settings-mini-cover-bg = רקע מעטיפת האלבום
 settings-mini-cover-bg-desc = עטיפת השיר ממלאת את כרטיס הנגן המוקטן, מעומעמת מאחורי המילים והבקרים.
 settings-mini-cover-blur = רמת טשטוש העטיפה
@@ -715,7 +746,7 @@ settings-version-copied = הגרסה הועתקה
 settings-log-files = קובצי יומן
 settings-log-files-desc = aeri.log של ההפעלה הזו ו-aeri.prev.log של ההפעלה הקודמת, לצירוף לדיווח על באג.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ו-Better Lyrics TTML
-settings-about-themes-credit = הותאם מחנות ערכות הנושא של Better Lyrics; כל כרטיס נותן קרדיט ליוצריו
+settings-about-themes-credit = נוצרו בידי הקהילה, רבות מהן הותאמו מחנות ערכות העיצוב של Better Lyrics; כל כרטיס נותן קרדיט ליוצרים
 settings-background = רקע
 settings-about-background-credit = פורט של Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = גופנים וסמלים

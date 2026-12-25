@@ -62,6 +62,8 @@ settings-no-channel = { $name } (Không có kênh)
 settings-another-channel = Một kênh khác
 settings-channel-not-during-transfer = Không trong khi quá trình truyền đang diễn ra
 settings-switching = Đang chuyển đổi…
+settings-music-premium = Tài khoản của tôi có YouTube Music Premium
+settings-music-premium-desc = Bật nếu bài hát bắt đầu phát chậm khi đăng nhập bằng Music Premium. Bài hát sẽ phát qua trình phát tích hợp nhanh hơn, và nếu YouTube từ chối bài nào thì sẽ phát theo cách thông thường.
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = Nhấp đúp để phát bài hát
 settings-double-click-play-desc = Nhấp một lần vào bài hát trong danh sách sẽ chọn bài đó thay vì phát; nhấp đúp để phát.
 settings-hide-explicit-songs = Ẩn bài hát tục tĩu
 settings-hide-explicit-songs-desc = Loại bỏ các bài hát được đánh dấu E khỏi danh sách, tìm kiếm, hàng đợi và tự động phát. Những người đã chơi xong.
+settings-hidden-artists = Nghệ sĩ đã ẩn
+settings-hidden-artists-none = Chưa có nghệ sĩ nào bị ẩn. Để ẩn một nghệ sĩ, hãy chọn Ẩn nghệ sĩ trên trang của họ hoặc trong menu bài hát.
+settings-hidden-songs = Bài hát đã ẩn
+settings-hidden-songs-none = Chưa có bài hát nào bị ẩn. Để ẩn một bài hát, hãy chọn Ẩn bài hát trong menu của bài đó.
 settings-playlist-suggestions = Bài hát được đề xuất trong danh sách phát
 settings-playlist-suggestions-desc = Dưới danh sách phát của bạn, các bài YouTube Music đề xuất cho chúng, mỗi bài có nút để thêm.
 settings-show-podcasts = Hiển thị podcast
@@ -197,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Tốc độ và hiệu ứng
-settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở Aeri.
+settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở Aeri, trừ những bài hát bạn đã chọn ghi nhớ.
 settings-speed = Tốc độ
+settings-podcast-speed = Tốc độ podcast
+settings-podcast-speed-desc = Các tập podcast sẽ phát ở tốc độ này và được giữ nguyên khi mở lại Aeri. Chỉnh tốc độ trên thanh phát nhạc sẽ thay đổi mức này trong khi phát một tập.
 settings-keep-pitch = Giữ cao độ
 settings-keep-pitch-desc = Nhanh hơn hoặc chậm hơn mà không cao giọng hay trầm hơn. Tắt thì cao độ đổi theo tốc độ, như đĩa than.
 settings-transpose = Chuyển tông
@@ -210,6 +218,14 @@ settings-reverb-room = Phòng
 settings-reverb-hall = Hội trường
 settings-reverb-big-hall = Hội trường lớn
 settings-playback-speed-jam-note = Trở lại bình thường khi bạn đang gặp khó khăn, nên mọi người đều nghe cùng một bài hát.
+settings-remembered-songs = Bài hát đã ghi nhớ
+settings-remembered-eq = Bộ chỉnh âm: { $preset }
+settings-remembered-forget = Quên
+settings-remembered-forget-all = Quên tất cả
+settings-remembered-count =
+    { $count ->
+       *[other] { $count } bài hát
+    }
 settings-sources = Nguồn
 settings-sources-empty = Thêm nguồn âm thanh của riêng bạn, và bài hát sẽ phát từ nguồn đó khi nguồn có bài. Aeri không cung cấp nguồn nào.
 settings-sources-note = Được hỏi theo thứ tự này, trước YouTube Music. Thay đổi áp dụng từ bài hát tiếp theo.
@@ -230,6 +246,7 @@ settings-source-no-search = Nguồn đó không tìm được bài hát, nên kh
 settings-source-declined = Nguồn này không chấp nhận yêu cầu từ Aeri.
 settings-source-already-added = Nguồn đó đã có trong danh sách của bạn.
 settings-source-save-failed = Không lưu được nguồn của bạn: { $error }
+settings-source-answered = Nguồn này đã phản hồi.
 
 ## Music videos
 
@@ -262,10 +279,13 @@ settings-roman-only-desc = Hiện phiên âm thay cho từng dòng. Giữ bản 
 settings-translation = Bản dịch
 settings-translation-desc = Dùng bản dịch đi kèm lời bài hát nếu có. Trong các trường hợp khác, Unison sẽ dịch và Google sẽ thay thế khi Unison không dịch được.
 settings-translate-into = Ngôn ngữ bản dịch
+settings-translate-fallback = Ngôn ngữ dịch dự phòng
+settings-translate-fallback-desc = Được dùng khi lời bài hát vốn đã ở ngôn ngữ dịch chính.
+settings-translate-fallback-none = Không có
 settings-skip-translation = Không dịch các ngôn ngữ này
 settings-skip-translation-desc = Giữ lời bài hát gốc khi nguồn xác định một trong các ngôn ngữ này. Phiên âm vẫn hoạt động.
 settings-lyrics-look = Kiểu lời bài hát
-settings-lyrics-look-desc = Lời theo giao diện khác, chẳng hạn Spicy, còn phần còn lại của ứng dụng giữ giao diện của bạn.
+settings-lyrics-look-desc = Lời bài hát của một giao diện đã cài đặt khác, trong khi phần còn lại của ứng dụng vẫn giữ giao diện của bạn.
 settings-text-size = Kích thước văn bản
 settings-text-size-desc = Làm cho lời bài hát lớn hơn hoặc nhỏ hơn. Hoạt động dựa trên kích thước riêng của chủ đề.
 settings-larger = Lớn hơn
@@ -324,10 +344,14 @@ settings-accent-coloured-controls = Điều khiển màu nhấn
 settings-accent-coloured-controls-desc = Nút phát và thanh trượt âm lượng có màu nhấn, giống như dòng tiến trình.
 settings-always-show-seek-knob = Luôn hiển thị núm tìm kiếm
 settings-always-show-seek-knob-desc = Núm trên dòng tiến trình vẫn giữ nguyên, không chỉ khi bạn trỏ vào nó, trong các chủ đề có một nút này.
+settings-quality-badge = Chất lượng bên cạnh tên bài hát
+settings-quality-badge-desc = Hiển thị nhãn chất lượng âm thanh bên cạnh tên bài hát thay vì trên tiêu đề Đang phát.
 settings-centered-search-bar = Thanh tìm kiếm căn giữa
 settings-centered-search-bar-desc = Đặt ô tìm kiếm ở giữa thanh trên cùng thay vì bên cạnh các nút điều hướng.
 settings-artist-column = Cột nghệ sĩ trong danh sách bài hát
 settings-artist-column-desc = Hiện nghệ sĩ ở cột riêng trên danh sách bài hát rộng thay vì dưới tiêu đề.
+settings-hide-covers = Ẩn ảnh bìa
+settings-hide-covers-desc = Giữ mỗi ảnh bìa là ô màu trung tính và không tải ảnh, để nền và màu nhấn lấy từ giao diện thay vì từ bài hát.
 settings-animated-background = Nền hoạt hình
 settings-animated-background-desc = Hình ảnh album dần dần trôi về phía sau mọi thứ, trong các chủ đề có nền chuyển động.
 settings-background-speed = Tốc độ nền
@@ -360,6 +384,7 @@ settings-dim-bright-covers-desc = Làm tối nền khi ảnh bìa album sáng, �
 settings-font = Phông chữ
 settings-font-desc = Dành cho toàn bộ ứng dụng và lời bài hát. Mọi phông chữ được cài đặt trên PC này đều hoạt động, ví dụ: một cái được tạo cho ngôn ngữ của bạn.
 settings-themes = Chủ đề
+settings-themes-included-note = Mỗi giao diện thay đổi phong cách nền, lời bài hát, ảnh bìa, thanh phát nhạc và phần còn lại của ứng dụng, và mọi cài đặt ở trên đều hoạt động với tất cả. Aeri đi kèm hai giao diện này và bạn có thể cài thêm bên dưới.
 settings-zoom = Thu phóng
 settings-zoom-desc = Làm cho mọi thứ lớn hơn hoặc nhỏ hơn. Ctrl + plus và Ctrl + trừ làm tương tự và Ctrl + 0 quay lại 100%.
 settings-window-material-desc = Tài liệu của Windows 11 phía sau các trang, thay cho nền của chủ đề.
@@ -382,10 +407,14 @@ settings-mini-autohide = Tự ẩn điều khiển
 settings-mini-swipe = Vuốt vào góc
 settings-mini-swipe-desc = Vuốt hai ngón trên touchpad phía trên máy nghe nhạc mini sẽ đưa nó vào góc màn hình, thay vì đổi âm lượng.
 settings-mini-autohide-desc = Ở chế độ lời, thanh trên và điều khiển trình phát trượt đi, chỉ còn lời. Chúng trở lại khi bạn chỉ vào máy nghe mini.
+settings-mini-next-line = Hiện dòng lời bài hát tiếp theo
+settings-mini-next-line-desc = Hiện dòng tiếp theo bên dưới dòng hiện tại với màu dịu hơn khi cả hai dòng đều vừa khung.
 settings-mini-translation = Hiện bản dịch lời bài hát
 settings-mini-translation-desc = Khi bản dịch đang bật trong Lời bài hát, hiện bản dịch dưới mỗi dòng trên thẻ hoặc thay chỗ dòng đó trên viên thuốc.
 settings-mini-pill-extended = Giữ viên thuốc mở rộng ở chế độ lời
 settings-mini-pill-extended-desc = Máy nghe mini giữ độ rộng lúc trỏ trong khi lời đang hiện, nên dòng có thêm chỗ. Chỉ vào nó vẫn hiện điều khiển.
+settings-mini-pill-snap = Hít vào vị trí sau khi kéo
+settings-mini-pill-snap-desc = Thanh thu gọn được thả gần góc màn hình hoặc gần giữa cạnh trên hay dưới sẽ trượt vào vị trí đó. Thả ở nơi khác thì sẽ giữ nguyên chỗ bạn đặt.
 settings-mini-cover-bg = Nền ảnh bìa
 settings-mini-cover-bg-desc = Ảnh bìa bài hát phủ thẻ máy nghe mini, mờ phía sau lời và điều khiển.
 settings-mini-cover-blur = Chỉ số làm mờ ảnh bìa
@@ -706,7 +735,7 @@ settings-version-copied = Đã sao chép phiên bản
 settings-log-files = Tệp nhật ký
 settings-log-files-desc = aeri.log của lần chạy này và aeri.prev.log của lần chạy trước, để đính kèm vào báo cáo lỗi.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou và Better Lyrics TTML
-settings-about-themes-credit = Được chuyển thể từ kho chủ đề Better Lyrics; mỗi thẻ ghi công cho người tạo ra nó
+settings-about-themes-credit = Do cộng đồng tạo ra, nhiều giao diện được chuyển thể từ cửa hàng giao diện Better Lyrics; mỗi thẻ đều ghi nhận tác giả
 settings-background = Nền
 settings-about-background-credit = Một cổng của Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Phông chữ và biểu tượng

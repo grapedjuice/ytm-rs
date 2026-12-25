@@ -2818,8 +2818,18 @@ impl Backend {
             if !shared.cancelled() && shared.error().is_none() {
                 break;
             }
-            // Gone over to another stream of it partway (one of the user's own sources): that one's.
-            shared = playing().filter(|now| !Arc::ptr_eq(now, &shared)).ok_or_else(|| anyhow::anyhow!("its download stopped"))?;
+            // The song goes over to another stream of it (one refused partway, or to one of the
+            // user's own sources), but only once that one is ready: that one's, then.
+            let next = async {
+                loop {
+                    match playing() {
+                        Some(now) if Arc::ptr_eq(&now, &shared) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+                        now => return now,
+                    }
+                }
+            };
+            let next = tokio::time::timeout(std::time::Duration::from_secs(120), next).await;
+            shared = next.ok().flatten().ok_or_else(|| anyhow::anyhow!("its download stopped"))?;
         }
         let started = std::time::Instant::now();
         let wave = tokio::task::spawn_blocking(move || crate::waveform::measure(shared)).await??;

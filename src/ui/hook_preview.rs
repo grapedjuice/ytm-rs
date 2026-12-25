@@ -1,5 +1,6 @@
 //! Alt held over a song row plays a bit of its hook (`hook::start`), the song playing
 //! paused meanwhile and playing on after. Let go of Alt, or point elsewhere, and it stops.
+//! The Recap's story plays its top song the same way, on to the end.
 
 use std::sync::atomic::Ordering;
 
@@ -28,8 +29,8 @@ pub(super) struct HookPreview {
     /// The row the pointer is on with Alt down, and since when.
     resting: Option<(String, f64)>,
     /// The song previewed (or on its way), till the pointer or Alt leaves it: one that
-    /// ran its course doesn't start again meanwhile.
-    on: Option<String>,
+    /// ran its course doesn't start again meanwhile. And whether it's the story's.
+    on: Option<(String, bool)>,
 }
 
 /// From a song row: `pointed` with Alt down, it asks for `t`'s preview. Whether its
@@ -54,20 +55,21 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         None => st.resting = None,
     }
     let rested = st.resting.as_ref().map_or(0.0, |(_, since)| now - since);
-    let want = row.filter(|_| alt && rested >= REST);
-    if want.as_ref().map(|t| &t.id) != st.on.as_ref() {
+    let story = if app.jam.active() { None } else { app.recap.story_song() };
+    let want = story.map(|t| (t, true)).or_else(|| row.filter(|_| alt && rested >= REST).map(|t| (t, false)));
+    if want.as_ref().map(|(t, whole)| (&t.id, whole)) != st.on.as_ref().map(|(id, whole)| (id, whole)) {
         if st.on.take().is_some() {
             app.audio.status.preview_seq.fetch_add(1, Ordering::Relaxed);
             app.audio.send(AudioCmd::EndPreview);
         }
-        if let Some(t) = want {
+        if let Some((t, whole)) = want {
             let seq = app.audio.status.preview_seq.fetch_add(1, Ordering::Relaxed) + 1;
             log::info!("hook preview of {} asked for", t.id);
-            st.on = Some(t.id.clone());
-            app.backend.request(Req::HookPreview { track: t, seq });
+            st.on = Some((t.id.clone(), whole));
+            app.backend.request(Req::HookPreview { track: t, seq, whole });
         }
     }
-    let playing = st.on.clone().filter(|_| app.audio.status.previewing.load(Ordering::Relaxed));
+    let playing = st.on.as_ref().map(|(id, _)| id.clone()).filter(|_| app.audio.status.previewing.load(Ordering::Relaxed));
     ctx.data_mut(|d| match playing {
         Some(id) => {
             d.insert_temp(playing_id(), id);

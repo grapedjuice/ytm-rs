@@ -117,7 +117,7 @@ pub enum Req {
     Heatmap { video_id: String },
     /// Alt over a song row: play its hook over the song playing, paused meanwhile (see
     /// `AudioCmd::Preview`). Moot once `seq` isn't the audio's `preview_seq`.
-    HookPreview { track: Track, seq: u64 },
+    HookPreview { track: Track, seq: u64, whole: bool },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `generation` comes
@@ -2045,8 +2045,8 @@ impl Backend {
                     let info = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));
                     Resp::Heatmap { video_id, info }
                 }
-                Req::HookPreview { track, seq } => {
-                    self.hook_preview(track, seq).await;
+                Req::HookPreview { track, seq, whole } => {
+                    self.hook_preview(track, seq, whole).await;
                     return Ok(None);
                 }
                 Req::ArtistPicture { id, name } => {
@@ -2770,7 +2770,8 @@ impl Backend {
     /// Opens `track`'s stream at its hook (`hook::start`) and hands it to the audio to play.
     /// Its lyrics and replay graph are waited for only so long: the preview should start
     /// about when the stream can, and they're for next time (kept) when they're late.
-    async fn hook_preview(&self, track: Track, seq: u64) {
+    /// `whole`: it plays on to the song's end.
+    async fn hook_preview(&self, track: Track, seq: u64, whole: bool) {
         const LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
         let status = self.audio.status.clone();
         let moot = move || status.preview_seq.load(Ordering::Relaxed) != seq;
@@ -2797,8 +2798,8 @@ impl Backend {
             Ok(s) => return s.cancel(),
             Err(e) => return log::info!("hook preview of {}: {e:#}", track.id),
         };
+        let secs = track.duration.filter(|&d| d > 0).unwrap_or((shared.duration_ms / 1000) as u32);
         let at = known.unwrap_or_else(|| {
-            let secs = track.duration.filter(|&d| d > 0).unwrap_or((shared.duration_ms / 1000) as u32);
             let (at, found) = crate::hook::start(lyrics.as_ref(), heat.as_ref(), &track.title, secs);
             log::info!("hook preview of {}: {found:?} at {:.1} s", track.id, at as f32 / 1000.0);
             // A guess for want of lyrics that came late is made again next time.
@@ -2807,6 +2808,7 @@ impl Backend {
             }
             at
         });
+        let at = if whole { crate::hook::for_story(at, secs) } else { at };
         // Readying it can wait for much of the download (an AAC stream's index): called off
         // meanwhile, the download stops.
         let watch = tokio::spawn({
@@ -2826,7 +2828,7 @@ impl Backend {
                 Ok(d)
             };
             match open() {
-                Ok(decoder) if !moot() => audio.send(AudioCmd::Preview { seq, decoder, shared }),
+                Ok(decoder) if !moot() => audio.send(AudioCmd::Preview { seq, decoder, shared, whole }),
                 Ok(_) => shared.cancel(),
                 Err(e) => {
                     log::info!("hook preview of {}: {e:#}", track.id);

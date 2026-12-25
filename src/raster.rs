@@ -72,7 +72,19 @@ impl Canvas {
         let edges = [owns(b, c), owns(c, a), owns(a, b)];
         let colors = v.map(|v| rgba(v.color));
         for y in y0..y1 {
-            for x in x0..x1 {
+            // Only the stretch of the row that's inside: a circle is slivers right across it,
+            // each a sliver of its own bounds. A pixel more at each end, for rounding.
+            let (mut from, mut to) = (x0 as f32, x1 as f32);
+            for (p, q) in [(b, c), (c, a), (a, b)] {
+                let row = egui::pos2(0.5, y as f32 + 0.5);
+                let (w, step) = (edge(p, q, row) * inv, (p.y - q.y) * inv);
+                if step > 0.0 {
+                    from = from.max(-w / step - 1.0);
+                } else if step < 0.0 {
+                    to = to.min(-w / step + 2.0);
+                }
+            }
+            for x in from as usize..to.max(0.0) as usize {
                 let p = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
                 let w = [edge(b, c, p) * inv, edge(c, a, p) * inv, edge(a, b, p) * inv];
                 if w.iter().zip(edges).any(|(&w, owned)| w < 0.0 || (w == 0.0 && !owned)) {

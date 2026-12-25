@@ -20,8 +20,6 @@ const HOUR_MS: i64 = 3_600_000;
 const MAX_OFFSET_MS: i64 = 14 * HOUR_MS;
 /// How many songs, artists and albums the ranked lists keep.
 const TOP: usize = 50;
-/// A song played this many times (counted) is one you keep coming back to.
-pub const LOYAL_PLAYS: u32 = 5;
 /// "Heard through, every time" wants at least this many plays.
 pub const THROUGH_PLAYS: u32 = 3;
 
@@ -239,6 +237,20 @@ pub fn range(period: Period, today: i64, first_play: Option<i64>) -> (i64, i64) 
     (first, today)
 }
 
+/// The stretch a period is compared with: as many days right before it, or the same dates
+/// a year earlier. All time has none.
+pub fn before(period: Period, today: i64) -> Option<(i64, i64)> {
+    let (first, last) = range(period, today, None);
+    match period {
+        Period::Week | Period::Month => Some((first - (last - first + 1), first - 1)),
+        Period::Year => {
+            let (y, m, d) = civil_from_days(today);
+            Some((days_from_civil(y - 1, 1, 1), days_from_civil(y - 1, m, d)))
+        }
+        Period::All => None,
+    }
+}
+
 pub fn ratio(part: u64, whole: u64) -> f32 {
     if whole == 0 { 0.0 } else { (part as f64 / whole as f64) as f32 }
 }
@@ -328,6 +340,16 @@ pub struct Bucket {
     pub heard_ms: u64,
 }
 
+/// What a ribbon bar's days had most of: an album, or a song that isn't on one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lead {
+    pub name: String,
+    pub artist: String,
+    pub album_id: Option<String>,
+    pub art: Option<String>,
+    pub heard_ms: u64,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cell {
     pub plays: u32,
@@ -354,6 +376,11 @@ pub struct Stats {
     pub current: u32,
     pub grain: Grain,
     pub ribbon: Vec<Bucket>,
+    /// One for each bar of `ribbon`, None where nothing was heard.
+    pub leads: Vec<Option<Lead>>,
+    /// Heard time over the stretch before this one (see [`before`]). None when the history
+    /// doesn't reach back over all of it, as a comparison would only show that.
+    pub before_ms: Option<u64>,
     /// Monday first, by the hour each play started.
     pub heat: [[Cell; 24]; 7],
     /// Heard time by the hour each play started.
@@ -365,8 +392,6 @@ pub struct Stats {
     pub top_albums: Vec<AlbumStat>,
     /// Played at least three times, to the end every time; most played first.
     pub heard_through: Vec<SongStat>,
-    /// Heard time on songs with [`LOYAL_PLAYS`] counted plays or more.
-    pub loyal_ms: u64,
 }
 
 impl Stats {
@@ -384,12 +409,6 @@ impl Stats {
 
     pub fn skip_rate(&self) -> f32 {
         ratio(u64::from(self.skipped), u64::from(self.total.ended))
-    }
-
-    /// Moved on after the first 30 seconds, or stopped: the plays neither finished nor skipped.
-    pub fn moved_on_rate(&self) -> f32 {
-        let rest = self.total.ended.saturating_sub(self.total.done).saturating_sub(self.skipped);
-        ratio(u64::from(rest), u64::from(self.total.ended))
     }
 
     pub fn daily_average_ms(&self) -> u64 {
@@ -428,23 +447,8 @@ impl Stats {
         self.hours_share(8..18)
     }
 
-    /// 0 to 100: how much of what you heard was songs you keep coming back to.
-    pub fn loyalty(&self) -> u32 {
-        (ratio(self.loyal_ms, self.total.heard_ms) * 100.0).round() as u32
-    }
-
     pub fn top_artist_share(&self) -> f32 {
         self.top_artists.first().map_or(0.0, |a| ratio(a.tally.heard_ms, self.total.heard_ms))
-    }
-
-    pub fn source_share(&self, source: Source) -> f32 {
-        let n = self.sources.iter().find(|s| s.0 == source).map_or(0, |s| s.1);
-        ratio(u64::from(n), u64::from(self.total.plays))
-    }
-
-    /// The top five songs' lengths together.
-    pub fn top5_length_ms(&self) -> u64 {
-        self.top_songs.iter().take(5).filter_map(|s| s.song.length_ms).sum()
     }
 
     pub fn heat_max(&self) -> u64 {
@@ -457,6 +461,9 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
     let first_play = plays.iter().map(Play::day).min();
     let (first_day, last_day) = range(period, today, first_play);
     let span = (last_day - first_day + 1).max(1) as usize;
+    let before_ms = before(period, today)
+        .filter(|(from, _)| first_play.is_some_and(|f| f <= *from))
+        .map(|(from, to)| plays.iter().filter(|p| (from..=to).contains(&p.day())).map(|p| p.heard_ms).sum());
     let plays: Vec<&Play> = plays.iter().filter(|p| (first_day..=last_day).contains(&p.day()) && p.song < songs.len()).collect();
 
     let mut total = Tally::default();
@@ -500,7 +507,6 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
     heard_through.sort_by(|a, b| b.tally.plays.cmp(&a.tally.plays).then_with(|| b.tally.heard_ms.cmp(&a.tally.heard_ms)));
     heard_through.truncate(TOP);
 
-    let loyal_ms = song_stats.iter().filter(|s| s.tally.counted >= LOYAL_PLAYS).map(|s| s.tally.heard_ms).sum();
     let songs_through = song_stats.iter().filter(|s| s.tally.done > 0).count() as u32;
 
     let top_artists = artists(&song_stats);
@@ -511,6 +517,7 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
 
     let (longest, current) = streaks(&active, first_day);
     let (grain, ribbon) = ribbon(&daily, first_day);
+    let leads = leads(songs, &plays, &ribbon);
     let songs_played = song_stats.len() as u32;
     song_stats.truncate(TOP);
     Stats {
@@ -528,6 +535,8 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
         current,
         grain,
         ribbon,
+        leads,
+        before_ms,
         heat,
         hours,
         sources,
@@ -535,7 +544,6 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
         top_artists,
         top_albums,
         heard_through,
-        loyal_ms,
     }
 }
 
@@ -594,6 +602,40 @@ pub fn ribbon(daily: &[u64], first_day: i64) -> (Grain, Vec<Bucket>) {
         }
     }
     (grain, out)
+}
+
+/// What each of `buckets` had the most heard time of. Its cover is the one of the song
+/// heard most from it there.
+fn leads(songs: &[SongInfo], plays: &[&Play], buckets: &[Bucket]) -> Vec<Option<Lead>> {
+    let mut heard: Vec<HashMap<usize, u64>> = vec![HashMap::new(); buckets.len()];
+    for p in plays.iter().filter(|p| p.heard_ms > 0) {
+        let i = buckets.partition_point(|b| b.end < p.day());
+        if let Some(h) = heard.get_mut(i) {
+            *h.entry(p.song).or_default() += p.heard_ms;
+        }
+    }
+    let lead = |h: HashMap<usize, u64>| {
+        let mut by_time: Vec<(usize, u64)> = h.into_iter().collect();
+        by_time.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| songs[a.0].id.cmp(&songs[b.0].id)));
+        let mut found: Vec<(String, Lead)> = Vec::new();
+        for (i, ms) in by_time {
+            let song = &songs[i];
+            let (key, name, album_id) = match &song.album {
+                Some((id, name)) => (artist_key(id, name), name, id.clone()),
+                None => (format!("song {}", song.id), &song.title, None),
+            };
+            match found.iter_mut().find(|f| f.0 == key) {
+                Some((_, l)) => l.heard_ms += ms,
+                None => {
+                    let artist = song.artists.first().map(|a| a.1.clone()).unwrap_or_default();
+                    found.push((key, Lead { name: name.clone(), artist, album_id, art: song.art.clone(), heard_ms: ms }));
+                }
+            }
+        }
+        // The first of equals: the one with the song heard most.
+        found.into_iter().map(|f| f.1).reduce(|a, b| if b.heard_ms > a.heard_ms { b } else { a })
+    };
+    heard.into_iter().map(lead).collect()
 }
 
 fn artist_key(id: &Option<String>, name: &str) -> String {
@@ -673,11 +715,23 @@ pub fn load(dir: &Path, req: &Request, today: i64) -> anyhow::Result<Stats> {
     let Some(db) = crate::history::open_read(dir)? else {
         return Ok(compute(&[], &[], req.period, req.scope, today));
     };
-    let (first, _) = range(req.period, today, None);
-    // A play is on a day where it was heard: the earliest one on `first` started this much
-    // before it in UTC.
-    let since = if req.period == Period::All { i64::MIN } else { first * DAY_MS - MAX_OFFSET_MS };
+    // Back over the stretch before too, to compare with it, and a play on or before its
+    // first day, which says the history covers it.
+    let first = before(req.period, today).map_or(i64::MIN, |b| b.0);
     let every_account = req.scope == Scope::Computer;
+    let since = if req.period == Period::All {
+        i64::MIN
+    } else {
+        // A play is on a day where it was heard: the earliest one on `first` started this
+        // much before it in UTC.
+        let start = first * DAY_MS - MAX_OFFSET_MS;
+        let earlier: Option<i64> = db.query_row(
+            "SELECT max(started_ms) FROM plays WHERE started_ms < ?1 AND (?2 OR account IS ?3)",
+            rusqlite::params![start, every_account, req.account],
+            |r| r.get(0),
+        )?;
+        earlier.unwrap_or(start)
+    };
 
     let mut q = db.prepare(
         "SELECT p.song_id, p.started_ms, p.utc_offset_min, p.heard_ms, coalesce(p.length_ms, s.length_ms), p.ended, p.context
@@ -875,9 +929,9 @@ mod tests {
         let s = compute(&[], &[], Period::Month, Scope::Account, 20_000);
         assert!(s.is_empty());
         assert_eq!(s.days(), 30);
-        assert_eq!((s.finish_rate(), s.skip_rate(), s.moved_on_rate()), (0.0, 0.0, 0.0));
+        assert_eq!((s.finish_rate(), s.skip_rate()), (0.0, 0.0));
         assert_eq!((s.late_share(), s.day_share(), s.top_artist_share()), (0.0, 0.0, 0.0));
-        assert_eq!((s.loyalty(), s.daily_average_ms(), s.heat_max()), (0, 0, 0));
+        assert_eq!((s.daily_average_ms(), s.heat_max()), (0, 0));
         assert_eq!((s.peak_hour(), s.peak_window(), s.busiest_day()), (None, None, None));
         assert_eq!((s.longest, s.current), (Streak::default(), 0));
         assert_eq!(s.ribbon.len(), 30);
@@ -912,7 +966,6 @@ mod tests {
         assert_eq!((s.total.done, s.total.ended, s.skipped), (3, 6, 1));
         assert_eq!(s.finish_rate(), 0.5);
         assert!((s.skip_rate() - 1.0 / 6.0).abs() < 1e-6);
-        assert!((s.moved_on_rate() - 2.0 / 6.0).abs() < 1e-6);
         assert_eq!((s.songs, s.songs_through), (3, 2));
 
         assert_eq!(s.top_songs[0].song.id, "a");
@@ -930,8 +983,6 @@ mod tests {
 
         assert_eq!(s.sources[0], (Source::Album, 2));
         assert_eq!(s.sources.iter().map(|x| x.1).sum::<u32>(), 7);
-        assert!((s.source_share(Source::Queue) - 2.0 / 7.0).abs() < 1e-6);
-        assert_eq!(s.top5_length_ms(), (200 + 300 + 20) * 1000);
     }
 
     #[test]
@@ -983,6 +1034,41 @@ mod tests {
     }
 
     #[test]
+    fn a_period_is_compared_with_the_stretch_before_it() {
+        let today = days_from_civil(2026, 3, 10);
+        assert_eq!(before(Period::Week, today), Some((today - 13, today - 7)));
+        assert_eq!(before(Period::Month, today), Some((today - 59, today - 30)));
+        assert_eq!(before(Period::Year, today), Some((days_from_civil(2025, 1, 1), days_from_civil(2025, 3, 10))));
+        assert_eq!(before(Period::All, today), None);
+
+        let songs = vec![info("a", &["A"], None, 200)];
+        let on = |d: i64, s: u64| play(0, (d, 12, 0), s, 200, Ended::Done, Source::Album);
+        let mut plays = vec![on(today - 7, 50), on(today - 12, 30), on(today, 100)];
+        // Nothing from the stretch's first day or before: the history may start inside it.
+        assert_eq!(compute(&songs, &plays, Period::Week, Scope::Account, today).before_ms, None);
+        plays.push(on(today - 40, 200));
+        let s = compute(&songs, &plays, Period::Week, Scope::Account, today);
+        assert_eq!((s.before_ms, s.total.heard_ms), (Some(80_000), 100_000));
+    }
+
+    #[test]
+    fn each_bar_leads_with_its_most_heard_album() {
+        let today = 20_000;
+        let songs = vec![info("a", &["A"], Some("One"), 200), info("b", &["A"], Some("One"), 200), info("c", &["C"], Some("Two"), 300), info("d", &["D"], None, 300)];
+        let on = |song: usize, d: i64, s: u64| play(song, (d, 12, 0), s, 300, Ended::Done, Source::Album);
+        // One's two songs together beat Two's longer one.
+        let plays = vec![on(0, today, 120), on(1, today, 150), on(2, today, 200), on(3, today - 1, 90)];
+        let s = compute(&songs, &plays, Period::Week, Scope::Account, today);
+        assert_eq!(s.leads.len(), s.ribbon.len());
+        let last = s.leads[6].as_ref().unwrap();
+        assert_eq!((last.name.as_str(), last.heard_ms), ("One", 270_000));
+        assert_eq!(last.art, songs[1].art);
+        let single = s.leads[5].as_ref().unwrap();
+        assert_eq!((single.name.as_str(), single.album_id.as_ref()), ("Song d", None));
+        assert!(s.leads[..5].iter().all(Option::is_none));
+    }
+
+    #[test]
     fn the_ribbon_fits_its_period() {
         let (g, b) = ribbon(&[1; 30], 1000);
         assert_eq!((g, b.len()), (Grain::Day, 30));
@@ -1000,13 +1086,12 @@ mod tests {
     }
 
     #[test]
-    fn loyalty_is_the_share_heard_on_songs_played_five_times() {
+    fn the_top_artists_share_is_of_the_time_heard() {
         let today = 20_000;
         let songs = vec![info("a", &["A"], None, 200), info("b", &["B"], None, 200)];
         let mut plays: Vec<Play> = (0..5).map(|d| play(0, (today - d, 10, 0), 150, 200, Ended::Done, Source::Album)).collect();
         plays.push(play(1, (today, 10, 0), 250, 200, Ended::Done, Source::Album));
         let s = compute(&songs, &plays, Period::Week, Scope::Account, today);
-        assert_eq!(s.loyalty(), 75);
         assert!((s.top_artist_share() - 0.75).abs() < 1e-6);
     }
 
@@ -1018,7 +1103,6 @@ mod tests {
         let plays = vec![play(0, (today, 10, 0), 240, 240, Ended::Done, Source::Album), play(1, (today, 11, 0), 100, 100, Ended::Done, Source::Album)];
         let s = compute(&songs, &plays, Period::Week, Scope::Account, today);
         assert_eq!(s.top_songs[0].song.length_ms, Some(240_000));
-        assert_eq!(s.top5_length_ms(), 340_000);
     }
 
     #[test]

@@ -683,7 +683,12 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
-    pill_button(ui, label, glyph, primary, true, None).0
+    pill_button(ui, label, glyph, primary, true, None, 0.0).0
+}
+
+/// A [`pill`] at least `width` wide, its label in the middle.
+pub fn pill_at_least(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, width: f32) -> Response {
+    pill_button(ui, label, glyph, primary, true, None, width).0
 }
 
 /// How wide `pill` draws this label, for centering a row of them.
@@ -693,14 +698,15 @@ pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
 }
 
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
-    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target)).1
+    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target), 0.0).1
 }
 
-fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>) -> (Response, bool) {
+fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
     // Laid out once; the colour is given when it's painted.
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
     let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let width = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let content = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let width = content.max(least);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
@@ -727,7 +733,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, r, 19.0);
-    let mut x = r.left() + 18.0;
+    let mut x = r.left() + 18.0 + (width - content) / 2.0;
     if let Some(gesture) = &gesture {
         let center = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
         super::ratings::unlike_heart(ui, center, 17.0, 1.0, fg, fg, gesture.progress);
@@ -1245,6 +1251,12 @@ fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint:
     } else if let (Some(t), Some(url)) = (thumb, url) {
         paint_remote(ui, &url, rect, 0.0, fill_uv(t.square_uv(), rect.size()), tint);
     }
+}
+
+/// The middle of the cover at `url` filling `rect`, whatever its shape, fetched `px` wide:
+/// rects of different sizes showing one cover share the picture.
+pub fn paint_cover_slice(ui: &Ui, url: &str, rect: Rect, radius: f32, px: u32, tint: Color32) {
+    remote_shown_with(ui, &sized(url, px), rect, radius, tint, |size| fill_uv(file_cover_uv(size), rect.size()));
 }
 
 /// The middle of a cover's square `uv` that fills a rect of `size`, whatever its shape.
@@ -2990,7 +3002,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                 // Left of the arrows, so they and the menu line up with every other shelf's.
                 for (i, b) in buttons.iter().enumerate().rev() {
                     let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None).0).inner;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None, 0.0).0).inner;
                     if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
                         resp = resp.on_hover_text(hint);
                     }

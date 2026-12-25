@@ -72,8 +72,9 @@ pub enum AudioCmd {
     /// a speaker's own volume alone.
     Refresh,
     /// Play a song's hook over the paused song, `decoder` placed at it, for `hook::PREVIEW_SECS`
-    /// at most; the song plays on afterwards. Dropped unless `seq` is `preview_seq`.
-    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared> },
+    /// at most, or to its end (`whole`); the song plays on afterwards. Dropped unless `seq` is
+    /// `preview_seq`.
+    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared>, whole: bool },
     /// Stop the hook preview, and play the song it paused again.
     EndPreview,
     /// Connecting to network speakers (`key`, called `name`) is done, on a thread of its
@@ -906,7 +907,8 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
     }
 }
 
-/// A hook preview's sound: fades in, and out after `hook::PREVIEW_SECS` or once `stop` is set.
+/// A hook preview's sound: fades in, and out after `hook::PREVIEW_SECS` (unless `whole`) or
+/// once `stop` is set.
 struct PreviewSource {
     inner: TrackDecoder,
     stop: Arc<AtomicBool>,
@@ -923,10 +925,11 @@ struct PreviewSource {
 const PREVIEW_FADE: Duration = Duration::from_millis(250);
 
 impl PreviewSource {
-    fn new(inner: TrackDecoder, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>) -> Self {
+    fn new(inner: TrackDecoder, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>, whole: bool) -> Self {
         let per_sec = rodio::Source::sample_rate(&inner).get() as u64 * rodio::Source::channels(&inner).get() as u64;
         let fade = per_sec * PREVIEW_FADE.as_millis() as u64 / 1000;
-        Self { inner, stop, gain, at: 0, fade, end: per_sec * crate::hook::PREVIEW_SECS as u64, out_at: None }
+        let end = if whole { u64::MAX } else { per_sec * crate::hook::PREVIEW_SECS as u64 };
+        Self { inner, stop, gain, at: 0, fade, end, out_at: None }
     }
 }
 
@@ -2456,7 +2459,7 @@ fn run(
                 }
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
-            Ok(AudioCmd::Preview { seq, decoder, shared: s }) => {
+            Ok(AudioCmd::Preview { seq, decoder, shared: s, whole }) => {
                 if seq != status.preview_seq.load(Ordering::Relaxed) {
                     s.cancel();
                     continue;
@@ -2489,7 +2492,7 @@ fn run(
                 let gain = Arc::new(AtomicU32::new(norm_gain(&status, Some(&s)).to_bits()));
                 let p = Player::connect_new(&output.mixer);
                 p.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))));
-                p.append(PreviewSource::new(decoder, stop.clone(), gain.clone()));
+                p.append(PreviewSource::new(decoder, stop.clone(), gain.clone(), whole));
                 p.play();
                 log::info!("audio: hook preview {seq}");
                 preview = Some(Preview { player: p, stop, gain, shared: s, paused_song });

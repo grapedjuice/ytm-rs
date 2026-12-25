@@ -12,10 +12,7 @@ recap-30-days = 30 days
 recap-this-year = This year
 recap-all-time = All time
 recap-this-account = This account
-recap-this-computer = All on this PC
-recap-this-computer-tip = Every account's plays on this computer, and the ones signed out
-recap-overview = Overview
-recap-listening-stats = Listening stats
+recap-this-computer = Everyone on this PC
 recap-play-story = Play the story
 recap-share-card = Share card
 recap-error = Couldn't read the listening history
@@ -24,54 +21,71 @@ recap-empty-all = Nothing played yet
 recap-empty-desc = Your Recap fills in as you listen: every song you play on this computer counts once it's played for 30 seconds or to its end.
 recap-empty-go = Find something to play
 
-# $period: "Last 30 days", "2026" or "All time".
-recap-number-one-album = Your #1 album · { $period }
-# $plays: how many times its songs were played.
-recap-album-by = { $artist } · { $plays ->
-        [one] 1 play
-       *[other] { $plays } plays
+# The page opens with the time heard in large type ("135 hours"); this reads on from it.
+recap-minutes = { $n ->
+        [one] 1 minute
+       *[other] { $n } minutes
     }
-recap-counted-plays = Counted plays
-recap-counted-plays-tip = Plays that went on for 30 seconds or to the song's end
-recap-hours-heard = Hours heard
-recap-hours-heard-tip = Time spent listening, not the songs' full lengths
-recap-songs-through = Songs heard through
-recap-songs-through-tip = Different songs you listened to the end at least once
-recap-on-repeat = On repeat
-recap-on-repeat-note = Your most-played songs
-recap-heard-through = Heard through, every time
-recap-heard-through-note = Songs you never cut short, played { $plays } times or more
-recap-heard-through-none = No song yet that you've played to the end three times or more without ever skipping it.
-recap-times-through = { $n ->
-        [one] 1 time
-       *[other] { $n } times
-    }
-recap-where-plays-started = Where plays started
-recap-where-plays-started-note = What you were listening from when a song began
-
-## Listening stats.
-
+recap-led-by = of music, led by { $artist }.
+recap-of-music = of music.
+# The song played more than any other. $plays is 2 or more; $shown is it as written: "1,204".
+recap-most-played = You came back to { $song } { $plays ->
+        [one] once
+       *[other] { $shown } times
+    }.
 recap-a-day = { $time } a day
-recap-of-started = of { $n } started
-recap-finish-rate = Finish rate
-recap-finish-rate-sub = { $n ->
-        [one] 1 song played to the end
-       *[other] { $n } songs played to the end
+# After "4 h 30 m a day, ". $share: "12%"; $period: "week", "month" or "year".
+recap-more-than = { $share } more than { $period ->
+        [week] the 7 days before
+        [month] the 30 days before
+       *[year] this time last year
     }
-recap-finish-rate-tip = Plays that reached the song's end
-recap-skip-rate = Skip rate
-recap-skip-rate-sub = { $n ->
-        [one] 1 skip
-       *[other] { $n } skips
+recap-less-than = { $share } less than { $period ->
+        [week] the 7 days before
+        [month] the 30 days before
+       *[year] this time last year
     }
-recap-skip-rate-tip = Plays you moved on from within 30 seconds
+# $times: 2, 3 or 4.
+recap-times-as-much = about { $times ->
+        [2] twice
+       *[other] { $times } times
+    } as much as { $period ->
+        [week] the 7 days before
+        [month] the 30 days before
+       *[year] this time last year
+    }
+recap-same-as = about the same as { $period ->
+        [week] the 7 days before
+        [month] the 30 days before
+       *[year] this time last year
+    }
+recap-active-days = music on { $active } of { $days ->
+        [one] 1 day
+       *[other] { $days } days
+    }
+# $plays: "1,204 plays".
+recap-album-by = { $artist } · { $plays }
+recap-by-day = Day by day
+recap-by-week = Week by week
+recap-by-month = Month by month
+# $name: the album (or song) heard most on a day, and its artist.
+recap-mostly = Mostly { $name }
+recap-nothing = Nothing played
+recap-heard-through = Never skipped
+recap-heard-through-note = Played { $plays } times or more, to the end every time
+recap-when = When you listen
+recap-peak-hours = Peak hours
+recap-biggest-day = Biggest day
 recap-longest-streak = Longest streak
 recap-longest-streak-tip = Days in a row with something played. Right now: { $n ->
         [one] 1 day
        *[other] { $n } days
     }
-recap-when = When you listen
-recap-when-note = By weekday and hour, in the time where you were
+recap-finish-rate = Played to the end
+recap-finish-rate-tip = Plays that reached the song's end
+recap-skip-rate = Skipped
+recap-skip-rate-tip = Plays you moved on from within 30 seconds
+recap-started-from = Mostly started from
 recap-monday = Monday
 recap-tuesday = Tuesday
 recap-wednesday = Wednesday
@@ -89,18 +103,15 @@ recap-sun = Sun
 # $day: "Monday"; $from and $to: "9 PM"; $time: "1 h 20 m".
 recap-heat-tip = { $day }, { $from } – { $to }
     { $plays ->
-        [one] 1 play
-       *[other] { $plays } plays
-    } · { $time }
-# $share: the part of all listening heard from 10 PM to 4 AM.
-recap-peak-window = You listen most from { $from } to { $to }. { $share } of your listening is late at night.
-recap-busiest-day = Your biggest day was { $day }, with { $time } of music.
-recap-ranked-note = By time heard
+        [0] Nothing played
+        [one] 1 play · { $time }
+       *[other] { $plays } plays · { $time }
+    }
+# $shown in these: the count as written, "1,204".
 recap-songs = { $n ->
         [one] 1 song
-       *[other] { $n } songs
+       *[other] { $shown } songs
     }
-recap-artist-top-song = Most played: { $song }
 
 ## Numbers, dates and times, on the page and the pictures.
 
@@ -109,7 +120,7 @@ recap-hours-minutes-short = { $h } h { $m } m
 recap-percent = { $n }%
 recap-plays = { $n ->
         [one] 1 play
-       *[other] { $n } plays
+       *[other] { $shown } plays
     }
 recap-days = { $n ->
         [one] 1 day
@@ -147,75 +158,39 @@ recap-source-other = Elsewhere
 ## Share cards. $period in these is "Last 30 days", "2026" or "All time"; in the ones
 ## with a $period select it is "week", "month", "year" or "all", with $year for "year".
 
-recap-format = Format
 recap-look = Look
 recap-format-discord = Discord
-recap-format-cassette = Cassette J-card
-recap-format-poster = Editorial poster
-recap-format-mosaic = Glass mosaic
-recap-format-fingerprint = Audio fingerprint
-recap-format-cassette-ratio = J-card
+recap-format-cassette = Cassette
+recap-format-poster = Festival
+recap-format-mosaic = Cover map
+recap-format-fingerprint = Record
 recap-look-cover = From the cover
 recap-look-paper = Warm paper
 recap-look-obsidian = Obsidian mono
 recap-look-emerald = Deep emerald
-recap-card-on-aeri = { $period } on Aeri
-recap-card-hours-led-by = { $hours ->
-        [one] 1 hour
-       *[other] { $hours } hours
-    }, led by { $artist }
 recap-card-hours = { $hours ->
         [one] 1 hour
-       *[other] { $hours } hours
+       *[other] { $shown } hours
     }
 recap-card-hours-short = { $hours }h
-recap-card-a-day = a day
-recap-card-longest-run = longest run
-recap-card-finished = heard to the end
 recap-card-side-a = Side A
 recap-card-side-b = Side B
-recap-card-tape = { $minutes } min · { $range }
 recap-card-heard-in = { $time } heard · { $period }
 recap-card-blank-tape = Nothing on this tape yet
-recap-card-side-a-length = Side A · { $length }
-recap-card-spine = AERI · { $period } · { $plays } PLAYS
-recap-card-carried-none = { $period ->
-        [week] Nothing played this week yet.
-        [month] Nothing played this month yet.
-        [year] Nothing played in { $year } yet.
-       *[all] Nothing played yet.
-    }
-recap-card-carried-1 = { $a } carried { $period ->
-        [week] my week
-        [month] my month
-        [year] my { $year }
-       *[all] my listening
-    }, mostly around { $hour }.
-recap-card-carried-2 = { $a } and { $b } carried { $period ->
-        [week] my week
-        [month] my month
-        [year] my { $year }
-       *[all] my listening
-    }, mostly around { $hour }.
-recap-card-carried-3 = { $a }, { $b } and { $c } carried { $period ->
-        [week] my week
-        [month] my month
-        [year] my { $year }
-       *[all] my listening
-    }, mostly around { $hour }.
-recap-card-heard = heard
 recap-top-artists = Top artists
 recap-top-songs = Top songs
-recap-card-hour-by-hour = { $period ->
-        [week] My week, hour by hour
-        [month] My month, hour by hour
-        [year] My { $year }, hour by hour
-       *[all] My listening, hour by hour
+recap-card-led-by = led by { $artist }
+recap-card-record = A groove for every weekday, thicker where you listened
+recap-card-loudest = Loudest at { $hour }
+recap-hours-unit = { $n ->
+        [one] hour
+       *[other] hours
     }
-recap-card-busiest-at = busiest at
-recap-card-loyalist = loyalty score: time on songs played 5 times or more
+recap-minutes-unit = { $n ->
+        [one] minute
+       *[other] minutes
+    }
 recap-card-heard-to-end = of plays heard to the end
-recap-card-started-from = of plays started from { $source }
 
 ## The story.
 
@@ -240,12 +215,6 @@ recap-story-time-line = That's { $daily } a day, with music on { $active } of { 
         [one] 1 day
        *[other] { $days } days
     }.
-recap-story-longest-run = Longest run: { $days ->
-        [one] 1 day
-       *[other] { $days } days in a row
-    }, { $range }
-recap-story-no-run = Play something on two days in a row to start a run.
-recap-story-number-one = Your #1 artist
 recap-story-no-artist = No artist stood out yet. Keep listening.
 recap-story-artist-share = That's { $share } of everything you heard { $period ->
         [week] this week
@@ -253,27 +222,22 @@ recap-story-artist-share = That's { $share } of everything you heard { $period -
         [year] in { $year }
        *[all] so far
     }.
-recap-story-heard = Heard
-recap-story-top-song = Top song
-recap-story-top-song-plays = { $plays ->
+recap-story-top-song = Mostly { $title }: { $plays ->
         [one] 1 play
        *[other] { $plays } plays
     }
-recap-story-to-the-end = To the end
-recap-story-stride = You hit your stride around { $hour }.
+recap-story-stride = You're loudest at
 recap-story-no-rhythm = Your rhythm shows once you've listened a little more.
 recap-story-late = late at night, 10 PM to 4 AM
 recap-story-daytime = in the daytime, 8 AM to 6 PM
-recap-story-how-songs-end = How songs end
-recap-story-finished = Finished
-recap-story-moved-on = Moved on
-recap-story-skipped = Skipped
 recap-story-in-full = { $period ->
         [week] Your week in full
         [month] Your month in full
         [year] Your { $year } in full
        *[all] Your listening in full
     }
+recap-story-with-2 = Led by { $a } and { $b }.
+recap-story-with-3 = Led by { $a }, { $b } and { $c }.
 recap-story-total = { $time } · { $songs } songs · { $plays } plays
 recap-story-back = Previous slide
 recap-story-next = Next slide

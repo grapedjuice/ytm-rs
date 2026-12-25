@@ -13,7 +13,6 @@
   gsettings-desktop-schemas,
   gst_all_1,
   gtk3,
-  libayatana-appindicator,
   libGL,
   libx11,
   libxkbcommon,
@@ -22,6 +21,7 @@
   libxrandr,
   openssl,
   pulseaudio,
+  sqlite,
   vulkan-loader,
   wayland,
   webkitgtk_4_1,
@@ -57,7 +57,6 @@ rustPlatform.buildRustPackage {
     gst_all_1.gst-plugins-base
     gst_all_1.gst-plugins-good
     gtk3
-    libayatana-appindicator
     libGL
     libx11
     libxkbcommon
@@ -65,6 +64,7 @@ rustPlatform.buildRustPackage {
     libxi
     libxrandr
     openssl
+    sqlite
     vulkan-loader
     wayland
     webkitgtk_4_1
@@ -76,7 +76,6 @@ rustPlatform.buildRustPackage {
     gappsWrapperArgs+=(
       --prefix LD_LIBRARY_PATH : "${
         lib.makeLibraryPath [
-          libayatana-appindicator
           libGL
           libx11
           libxkbcommon
@@ -101,8 +100,13 @@ rustPlatform.buildRustPackage {
     install -Dm644 LICENSE $out/share/licenses/ytm-rs/LICENSE
   '';
 
+  checkFlags = [
+    # requires network
+    "--skip=sources::tests::the_proxys_own_name_may_lead_home"
+  ];
+
   meta = {
-    description = "Native YouTube Music client";
+    description = "Aeri, a native YouTube Music client";
     homepage = "https://github.com/grapedjuice/ytm-rs";
     license = lib.licenses.gpl3Only;
     mainProgram = "ytm-rs";

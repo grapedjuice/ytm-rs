@@ -4,6 +4,8 @@ status-link-copied = Ссылка скопирована
 status-starting-playback = Запуск воспроизведения…
 status-playing-next = Будет играть следующим
 status-added-queue = Добавлено в очередь
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = Воспроизведение музыки
 status-removed-queue = Удалено из очереди
 status-cleared-queue = Очередь очищена
 status-removed-playlist = Удалено из плейлиста
@@ -28,8 +30,18 @@ status-uploading = Загрузка треков: { $count }…
 status-liking = Добавление лайков: { $count }…
 status-downloading = Скачивается «{ $title }»
 status-downloaded = Скачано: «{ $title }»
+status-playlist-exported = Экспортирован «{ $title }»
+status-export-repeated-page = YouTube Music дважды прислал одну и ту же страницу этого плейлиста, поэтому он не экспортирован. Повторите попытку позже.
+status-deleted = «{ $title }» удалено
 status-playlist-loading = Плейлист ещё загружается. Попробуйте через несколько секунд.
 status-playlist-reload = YouTube Music не передал позиции треков. Обновите плейлист и повторите попытку.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Настройки звука этого трека забыты
+        [few] Настройки звука { $count } треков забыты
+        [many] Настройки звука { $count } треков забыты
+       *[other] Настройки звука { $count } треков забыты
+    }
 status-queue-changed = Очередь изменилась, поэтому отменить действие нельзя
 status-video-unavailable = Не удалось показать видео
 status-upload-deleted = Удалено из загруженного

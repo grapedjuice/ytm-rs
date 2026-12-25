@@ -4,6 +4,8 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }. عرض الوقت المتبقي
 player-time-show-length = { $time }. عرض مدة الأغنية
+# For screen readers, a song marked E: { $title } is its title.
+player-song-explicit = { $title }، محتوى صريح
 
 # From the interface-wide catalog (#228).
 player-full-screen = ملء الشاشة
@@ -13,11 +15,25 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = ملاءمة الشاشة
 player-fill-video = ملء مساحة الشاشة
 player-comments = التعليقات
+player-likes = الإعجابات · { $shown }
+# YouTube's graph of the parts of a song people play again, shown over the progress line.
+player-most-replayed = الأكثر إعادة
+# The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
+player-most-replayed-at = الأكثر إعادة · { $time }
+player-related = ذات صلة
+player-loading-related = جارٍ تحميل المحتوى ذي الصلة…
+player-no-related = لا يوجد محتوى ذو صلة لهذه الأغنية
+player-related-load-failed = تعذّر تحميل الموسيقى ذات الصلة
 player-no-lyrics = لا تتوفّر كلمات لهذه الأغنية
 player-video-lyrics = الكلمات متزامنة مع الأغنية: بدّل إلى «أغنية»
 player-loading-lyrics = جارٍ تحميل الكلمات…
 player-resume-autoscroll = استئناف التمرير التلقائي
 player-lyrics-unsynced = هذه الكلمات غير متزامنة
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = نسخ السطر
+player-copy-lyrics = نسخ الكلمات
+player-lyric-line-copied = تم نسخ السطر
+player-lyrics-copied = تم نسخ الكلمات
 player-sync-syllable = متزامنة بالمقاطع
 player-sync-word = متزامنة بالكلمات
 player-sync-line = متزامنة بالأسطر
@@ -25,8 +41,13 @@ player-sync-none = غير متزامنة
 player-lyrics-source = مصدر الكلمات
 player-only-lyrics-source = مصدر الكلمات · تم العثور على مصدر واحد فقط
 player-lyrics-source-name = مصدر الكلمات: { $name }
+player-lyrics-original-retimed = مضبوط التوقيت من النسخة الأصلية
 player-lyrics-from-unison = كلمات من Unison
 player-lyrics-submitted-by = أرسلها { $name }
+# Under the lyrics, who wrote the song.
+player-lyrics-written-by = كلمات { $name }
+# { $names } is all but the last of them, between commas.
+player-lyrics-written-by-several = كلمات { $names } و{ $last }
 player-timing = التوقيت
 player-lyrics-later = تأخير الكلمات (+0.1 ث)
 player-lyrics-earlier = تقديم الكلمات (−0.1 ث)
@@ -37,6 +58,18 @@ player-full-window = ملء النافذة
 player-more = المزيد
 player-less = أقل
 player-volume-level = مستوى الصوت { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [zero] { $pitch } نصف درجة
+    [one] { $pitch } نصف درجة
+    [two] { $pitch } نصف درجة
+    [few] { $pitch } أنصاف درجات
+    [many] { $pitch } نصف درجة
+   *[other] { $pitch } نصف درجة
+}
+player-reverb-amount = الصدى { $percent }%
+player-sound-saved = محفوظ لهذه الأغنية
+player-remember-song = تذكّر لهذه الأغنية
 player-playing-playlist = التشغيل من قائمة التشغيل
 player-playing-album = التشغيل من الألبوم
 player-playing-artist = التشغيل من الفنّان
@@ -61,3 +94,32 @@ player-sleep-timer = مؤقت النوم
 player-sleep-off = متوقف
 player-sleep-minutes = { $minutes } د
 player-sleep-song-end = نهاية الأغنية
+player-search-lyrics = البحث عن الكلمات…
+player-reset-lyrics = إعادة الكلمات التلقائية
+# Sing: turns the singer down so you can sing along
+sing = غنِّ
+sing-tip = غنِّ مع الأغنية: اخفض صوت المغنّي
+sing-unavailable = الغناء غير متاح للبودكاست أو البث المباشر أو المقاطع ذات المدة غير المعروفة
+sing-intro = يخفض الغناء صوت المغنّي حتى تغنّي مع أي أغنية.
+sing-download = يحتاج إلى تنزيل لمرة واحدة بحجم { $size }.
+sing-local = يعمل على هذا الجهاز: لا يُرسل شيء إلى أي مكان.
+sing-off-idle = لا يعمل شيء أثناء إيقافه.
+sing-install = تنزيل
+sing-downloading = جارٍ تنزيل { $done } من { $total }
+sing-cancel = إلغاء
+sing-install-failed = لم يكتمل التنزيل: { $error }
+sing-damaged = تلف بعض ملفات الغناء. نزّلها مرة أخرى لإصلاحها.
+sing-turn-on = تشغيل
+sing-turn-off = إيقاف
+sing-reset = إعادة ضبط
+sing-vocals = الأصوات
+sing-preparing = جارٍ تجهيز الأصوات…
+sing-full = الأصوات كاملة: لا يعمل شيء.
+sing-failed = توقّف الغناء: { $error }
+sing-out-of-step = لم تتوافق الأصوات مع هذه الأغنية، لذا تُشغَّل كما هي.
+sing-jam = تسمع هذا أنت فقط، وليس الآخرون في الجلسة.
+sing-model = أي أصوات
+sing-model-all = كل الأصوات
+sing-model-lead = الصوت الرئيسي فقط
+sing-model-all-desc = يزيل كل صوت، بما في ذلك الأصوات المساندة.
+sing-model-lead-desc = يبقي الأصوات المساندة والتناغمات. قد يبقى صوت رئيسي مضاعف أو متعدد الطبقات.

@@ -2,13 +2,40 @@
 
 dialog-clear-cache-title = Önbellek temizlensin mi?
 dialog-cache-freed-size = Bu, { $size }'de yer açar.
+dialog-clear-history-title = Dinleme geçmişi silinsin mi?
+dialog-clear-history-body = Bu bilgisayarda kaydedilen her çalma, tüm hesaplar için silinir. Bu işlem geri alınamaz.
 dialog-cache-frees-space = Bu, alanı boşaltır.
 dialog-delete-playlist-title = Çalma listesi silinsin mi?
 dialog-delete-playlist = Çalma listesini sil
 dialog-delete-upload-title = Yükleme silinsin mi?
 dialog-delete-upload = Yüklemeyi sil
+# Before each of the listener's own audio sources is added.
+dialog-add-source-title = Bu kaynak eklensin mi?
+dialog-add-source = Kaynak ekle
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = Bu tema yüklensin mi?
+dialog-theme-link-body = Aeri, tema galerisinden { $id } temasını indirip ona geçecek.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = Aynı kimliğe sahip yüklü tema { $name } temasının yerini alır.
+dialog-theme-link-install = Temayı yükle
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = Tema değiştirilsin mi?
+dialog-theme-switch-body = Yerleşik tema { $name } temasına geçilsin mi?
+dialog-theme-switch = Değiştir
+dialog-theme-update-title = { $name } güncellensin mi?
+dialog-theme-update-body = Bu temanın yeni bir sürümü çıktı. Ayarlarınız olduğu gibi kalır.
+dialog-theme-update-changelog = Yenilikler: { $text }
+dialog-theme-updates-title = Tema güncellemeleri
+dialog-theme-update = Güncelle
+dialog-theme-update-all = Tümünü güncelle
+dialog-theme-updates-later = Şimdi değil
+dialog-theme-updating = Güncelleniyor…
+dialog-theme-updated = Güncellendi
+# { $name }: what the source calls itself. { $host }: the host name in its address.
+dialog-add-source-body = { $name } ({ $host }) kaynağına çaldığınız şarkıların ve sıradakilerin, Kaynaklardan indir açıksa indirdiklerinizin de başlığı ve sanatçısı gönderilir; IP adresinizi veya kullanıyorsanız vekilinizin adresini görebilir. Aeri kaynak sağlamaz veya denetlemez. Yalnızca güvendiğiniz ve kullanma hakkınız olan kaynakları ekleyin.
 dialog-name = Ad
 dialog-my-playlist = Çalma listem
+dialog-search-playlists = Çalma listelerinizde arayın
 dialog-private-desc = Özel · yalnızca siz görebilirsiniz
 dialog-playlist-name = Oynatma listesi adı
 dialog-description = Açıklama
@@ -31,10 +58,15 @@ dialog-invite-instructions = Bağlantıyı eklemek istediğiniz kişilere gönde
 dialog-invites-off = Yeni ortak çalışanlar katılamaz. Davet bağlantısı için Yeni ortak çalışanlara izin ver seçeneğini açın.
 dialog-collaborators = Ortak Çalışanlar
 dialog-no-collaborators = Henüz kimse katılmadı.
+dialog-no-credits = YouTube Music’te bunun için kredi yok. Yalnızca şarkılarda vardır, videolarda değil.
+dialog-credits-failed = Krediler yüklenemedi.
 dialog-delete-playlist-body = “{ $title }”, YouTube Music kitaplığınızdan kaldırılacak. Bu geri alınamaz.
 dialog-delete-upload-body = “{ $title }”, YouTube Music yüklemelerinizden silindi. Bu geri alınamaz.
 dialog-download-count = İndir ({ $count })
 dialog-edit-playlist = Çalma listesini düzenle
+dialog-picture = Resim
+dialog-change-picture = Resmi değiştir
+dialog-remove-picture = Kaldır
 dialog-download-body = İndirilecek parçalar kaldı: { $count }. İndirmeler arka planda çalışır ve geçerli parçayla başlar.
 dialog-download-collection-body = “{ $title }”den indirilebilecek parçalar kaldı: { $count }. İndirmeler arka planda çalışır ve geçerli parçayla başlar.
 dialog-add-duplicates-title = Zaten çalma listesinde
@@ -49,3 +81,40 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Yine de ekle
 dialog-skip-duplicates = Yinelenenleri atla
+dialog-lyrics-title = Şarkı sözü ara
+dialog-lyrics-field-title = Başlık
+dialog-lyrics-hint-title = Şarkı başlığı
+dialog-lyrics-field-artist = Sanatçı
+dialog-lyrics-hint-artist = Sanatçı adı
+dialog-lyrics-field-album = Albüm
+dialog-lyrics-hint-album = İsteğe bağlı
+dialog-lyrics-field-duration = Süre
+dialog-lyrics-hint-duration = ör. 3:45
+dialog-lyrics-search = Ara
+dialog-lyrics-import = Dosya içe aktar…
+dialog-lyrics-searching = Aranıyor…
+dialog-lyrics-no-results = Şarkı sözü bulunamadı. Başlığı veya sanatçıyı değiştirmeyi deneyin ya da bir dosya içe aktarın.
+dialog-lyrics-import-empty = Bu dosyada kullanılabilir şarkı sözü yok.
+dialog-lyrics-import-failed = Dosya okunamadı: { $error }
+dialog-lyrics-import-too-large = Bu dosya şarkı sözleri için çok büyük ({ $limit } MB üzeri).
+dialog-lyrics-import-not-utf8 = Bu dosya UTF-8 veya UTF-16 metin değil, bu yüzden şarkı sözü olarak okunamaz.
+dialog-lyrics-search-failed = Şarkı sözü hizmetlerine ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.
+dialog-lyrics-file-filter = Şarkı sözleri
+lyrics-source-local-file = Yerel dosya
+dialog-lyrics-lines =
+    { $count ->
+        [one] { $count } satır
+       *[other] { $count } satır
+    }
+dialog-export-playlist = Çalma listesini dışa aktar
+dialog-export-csv = CSV olarak kaydet…
+dialog-export-json = JSON olarak kaydet…
+dialog-export-extension = Bu biçim için .{ $extension } dosya uzantısını kullanın.
+
+dialog-move-downloads-title = ytm-rs artık Aeri
+dialog-move-downloads-body = İndirdiğiniz müzikler eski klasörde. Yeni klasöre taşınsın mı?
+dialog-move-downloads-from = Eski klasör
+dialog-move-downloads-to = Yeni klasör
+dialog-move-downloads = Aeri klasörüne taşı
+dialog-move-downloads-keep = Eski klasörü koru
+dialog-move-downloads-moving = Müzikleriniz taşınıyor…

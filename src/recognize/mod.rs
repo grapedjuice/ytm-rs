@@ -34,9 +34,9 @@ pub enum Phase {
     /// Done recording: asking about all of it, or looking the answer up on YouTube Music.
     Identifying,
     Found(Box<Track>),
-    /// Shazam knew it, YouTube Music had no sure match: worth a search. With its top hit,
-    /// shown as itself (a cover, say), not as what Shazam named.
-    Unsure(Heard, Option<Box<Track>>),
+    /// Shazam knew it, YouTube Music had no sure match: worth a search. Shown as what Shazam
+    /// named: a search hit that failed the match could be any other song.
+    Unsure(Heard),
     NoMatch,
     Failed(Problem),
 }
@@ -195,7 +195,7 @@ impl Recognizer {
                 // Not about silence, nor again about the same audio.
                 if ear.heard && ear.audio.len() > asked && (ear.audio.len() as u64) >= ear.rate as u64 * ENOUGH.as_secs() {
                     asked = ear.audio.len();
-                    asking = Some(Box::pin(ask(http, ear.audio.clone(), ear.rate, || self.closed(run))));
+                    asking = Some(Box::pin(ask(http, ear.audio.clone(), ear.rate, ear.channels, || self.closed(run))));
                 }
             }
             if !recording && !due && asking.is_none() {
@@ -215,10 +215,10 @@ impl Recognizer {
                             };
                             return match found {
                                 Ok(Ok(t)) => Phase::Found(Box::new(t)),
-                                Ok(Err(top)) => Phase::Unsure(h, top.map(Box::new)),
+                                Ok(Err(_)) => Phase::Unsure(h),
                                 Err(e) => {
                                     log::warn!("recognize: YouTube Music search: {e:#}");
-                                    Phase::Unsure(h, None)
+                                    Phase::Unsure(h)
                                 }
                             };
                         }
@@ -227,7 +227,7 @@ impl Recognizer {
                     }
                 }
                 e = rx.recv(), if recording => match e {
-                    Some(Event::Rate(r)) => ear.rate = r,
+                    Some(Event::Rate(r, c)) => (ear.rate, ear.channels) = (r, c),
                     Some(Event::Audio(a)) if start.elapsed() >= skip => {
                         if ear.hear(a) {
                             self.set(run, Phase::Listening { hearing: true });
@@ -259,18 +259,29 @@ impl Recognizer {
 }
 
 /// What Shazam makes of `audio`. Not sent should the run be closed while it's fingerprinted.
-async fn ask(http: &reqwest::Client, audio: Vec<f32>, rate: u32, closed: impl Fn() -> bool) -> Result<Option<Heard>, Problem> {
+async fn ask(http: &reqwest::Client, audio: Vec<f32>, rate: u32, channels: usize, closed: impl Fn() -> bool) -> Result<Option<Heard>, Problem> {
+    let samples = audio.len();
     let sig = tokio::task::spawn_blocking(move || Signature::from_samples(&to_16k(audio, rate))).await.map_err(|_| Problem::NoAnswer)?;
     if closed() {
         return Ok(None);
     }
-    shazam::identify(http, &sig).await
+    let answer = shazam::identify(http, &sig).await;
+    let said = match &answer {
+        Ok(Some(h)) => format!("{} – {}", h.title, h.artist),
+        Ok(None) => "no match".into(),
+        Err(p) => format!("{p:?}"),
+    };
+    let secs = samples as f64 / rate.max(1) as f64;
+    log::info!("recognize: asked about {samples} samples at {rate} Hz from {channels} channels ({secs:.1} s), {} peaks: {said}", sig.peaks());
+    answer
 }
 
 /// What it has recorded.
 #[derive(Default)]
 struct Ear {
     rate: u32,
+    /// Of the device it was folded to mono from.
+    channels: usize,
     audio: Vec<f32>,
     /// Anything but silence.
     heard: bool,
@@ -306,18 +317,30 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// Mono samples at any rate, at 16 kHz, through rodio.
+/// Mono samples at any rate, at 16 kHz. Band-limited first: the fingerprint's bands stop at
+/// 5.5 kHz, and anything above 8 kHz left in would fold down into them.
 fn to_16k(samples: Vec<f32>, rate: u32) -> Vec<f32> {
-    let Some(r) = std::num::NonZero::new(rate).filter(|r| r.get() != SAMPLE_RATE) else { return samples };
-    let src = rodio::buffer::SamplesBuffer::new(std::num::NonZero::<u16>::MIN, r, samples);
-    rodio::source::UniformSourceIterator::new(src, std::num::NonZero::<u16>::MIN, std::num::NonZero::new(SAMPLE_RATE).unwrap()).collect()
+    use rubato::Resampler;
+    if rate == 0 || rate == SAMPLE_RATE || samples.is_empty() {
+        return samples;
+    }
+    let resampled = rubato::Fft::<f32>::new(rate as usize, SAMPLE_RATE as usize, 1024, 1, rubato::FixedSync::Both).map_err(|e| e.to_string()).and_then(|mut fft| {
+        let input = rubato::audioadapter_buffers::direct::InterleavedSlice::new(&samples, 1, samples.len()).map_err(|e| e.to_string())?;
+        fft.process_all(&input, samples.len(), None).map(|out| out.take_data()).map_err(|e| e.to_string())
+    });
+    resampled.unwrap_or_else(|e| {
+        log::warn!("recognize: resampling {rate} Hz: {e}");
+        let r = std::num::NonZero::new(rate).unwrap();
+        let src = rodio::buffer::SamplesBuffer::new(std::num::NonZero::<u16>::MIN, r, samples);
+        rodio::source::UniformSourceIterator::new(src, std::num::NonZero::<u16>::MIN, std::num::NonZero::new(SAMPLE_RATE).unwrap()).collect()
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Fingerprints 12 s from the middle of a downloaded song and asks Shazam. Run alone:
+    /// Fingerprints 12 s of a downloaded song, resampled as the app does, and asks Shazam. Run alone:
     /// `cargo test --bin ytm-rs -- --ignored recognize::tests::shazam_live --exact --nocapture`
     /// (`YTM_RECOGNIZE_FILE` picks the file; else the first song in downloads.json).
     #[tokio::test]
@@ -328,13 +351,18 @@ mod tests {
             let v: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
             v.as_object().unwrap().values().next().unwrap()["path"].as_str().unwrap().to_owned()
         });
+        use rodio::Source;
+        // As the app gets it from capture: mono at the file's own rate.
         let decoder = rodio::Decoder::try_from(std::fs::File::open(&path).unwrap()).unwrap();
-        let mono: Vec<f32> = rodio::source::UniformSourceIterator::new(decoder, std::num::NonZero::<u16>::MIN, std::num::NonZero::new(SAMPLE_RATE).unwrap()).collect();
-        let mid = mono.len() / 2;
-        let clip = &mono[mid.saturating_sub(6 * 16_000)..(mid + 6 * 16_000).min(mono.len())];
-        let sig = Signature::from_samples(clip);
-        println!("{path}: {} samples, {} peaks", clip.len(), sig.peaks());
-        let heard = shazam::identify(&crate::proxy::http(), &sig).await.unwrap();
+        let rate = decoder.sample_rate().get();
+        let mono: Vec<f32> = rodio::source::UniformSourceIterator::new(decoder, std::num::NonZero::<u16>::MIN, std::num::NonZero::new(rate).unwrap()).collect();
+        // 12 s from 30 s in, as the app hears a song mid-play (the middle, for a short one).
+        let from = if mono.len() > 50 * rate as usize { 30 * rate as usize } else { (mono.len() / 2).saturating_sub(6 * rate as usize) };
+        let clip = &mono[from..(from + 12 * rate as usize).min(mono.len())];
+        let http = crate::proxy::http();
+        let sig = Signature::from_samples(&to_16k(clip.to_vec(), rate));
+        println!("{path}: {rate} Hz, {} samples, {} peaks", clip.len(), sig.peaks());
+        let heard = shazam::identify(&http, &sig).await.unwrap();
         println!("Shazam heard: {heard:?}");
         let h = heard.unwrap();
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-recognize-test"));
@@ -369,7 +397,7 @@ mod tests {
         drop(sink);
         match phase {
             Phase::Found(t2) => println!("after {:?}: YouTube Music {} {} by {}", t.elapsed(), t2.id, t2.title, t2.artist_line()),
-            Phase::Unsure(h, _) => println!("after {:?}: Shazam heard {h:?}; no sure YouTube Music song", t.elapsed()),
+            Phase::Unsure(h) => println!("after {:?}: Shazam heard {h:?}; no sure YouTube Music song", t.elapsed()),
             Phase::Failed(p) => panic!("{p:?}"),
             _ => panic!("no match"),
         }
@@ -380,5 +408,27 @@ mod tests {
         let out = to_16k(vec![0.25; 48_000], 48_000);
         assert!((out.len() as i64 - 16_000).abs() < 10, "{}", out.len());
         assert_eq!(to_16k(vec![0.5; 100], 16_000).len(), 100);
+    }
+
+    #[test]
+    fn resampling_leaves_no_alias() {
+        let rms = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+        // The middle, without the filter's start and end.
+        let mid = |s: &[f32]| s[s.len() / 4..s.len() * 3 / 4].to_vec();
+        for rate in [22_050u32, 44_100, 44_101, 48_000, 96_000] {
+            let tone = |hz: f32| -> Vec<f32> { (0..3 * rate).map(|i| 0.5 * (2.0 * std::f32::consts::PI * hz * i as f32 / rate as f32).sin()).collect() };
+            let low = tone(1000.0);
+            let out = to_16k(low.clone(), rate);
+            assert!((out.len() as i64 - 48_000).abs() <= 20, "{rate} Hz: {} samples", out.len());
+            let (a, b) = (rms(&mid(&low)), rms(&mid(&out)));
+            assert!((b / a - 1.0).abs() < 0.1, "{rate} Hz: 1 kHz kept {b} of {a}");
+            // Above what 16 kHz can hold, and still below the input's Nyquist.
+            if rate > 24_000 {
+                let high = tone(12_000.0);
+                let out = to_16k(high.clone(), rate);
+                let (a, b) = (rms(&mid(&high)), rms(&mid(&out)));
+                assert!(b < a * 0.05, "{rate} Hz: 12 kHz left {b} of {a}");
+            }
+        }
     }
 }

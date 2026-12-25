@@ -23,6 +23,8 @@ const CHALLENGE: &str = "https://lyrics.api.dacubeking.com/challenge";
 /// never arrives. Counted from the page having loaded, since a cold WebView2 start can
 /// take longer than an invisible pass does.
 const SHOW_AFTER: Duration = Duration::from_secs(15);
+/// Give Turnstile's own automatic retry time to finish after a retryable error.
+const RETRY_WAIT: Duration = Duration::from_secs(20);
 /// Give up if nothing happens (e.g. the user ignores a shown challenge).
 const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
 /// The size the window is created and shown with (and centered with). It must not
@@ -58,6 +60,11 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let mut cmd = std::process::Command::new(exe);
     crate::proxy::pass_to(&mut cmd);
     crate::login::webkit_env(&mut cmd);
+    // The player can use XWayland for window controls while verification uses native Wayland.
+    #[cfg(target_os = "linux")]
+    if let Some(display) = std::env::var_os("YTM_WAYLAND_DISPLAY") {
+        cmd.env("WAYLAND_DISPLAY", display).env("XDG_SESSION_TYPE", "wayland").env("GDK_BACKEND", "wayland");
+    }
     cmd.arg(FLAG)
         .arg(&profile_dir)
         .arg(crate::i18n::current())
@@ -86,6 +93,12 @@ pub fn child_main(profile_dir: PathBuf) {
         Ok(token) => println!("token {token}"),
         Err(e) => println!("failed {e:#}"),
     }
+}
+
+fn retryable_error(error: &serde_json::Value) -> bool {
+    let code = error.as_u64().or_else(|| error.as_str()?.parse().ok());
+    // Turnstile documents these timeouts, iframe errors, and generic failures as retryable.
+    matches!(code, Some(110600 | 110620 | 200500 | 300000..=300999 | 600000..=600999))
 }
 
 fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
@@ -163,6 +176,7 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
 
     let started = Instant::now();
     let mut loaded: Option<Instant> = None;
+    let mut retry_until = None;
     let mut result: anyhow::Result<String> = Err(anyhow::anyhow!("closed before verification finished"));
     event_loop.run_return(|event, _, flow| {
         *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(500));
@@ -178,14 +192,22 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
                         *flow = ControlFlow::Exit;
                     }
                     Some("turnstile-error") => {
-                        result = Err(anyhow::anyhow!("challenge error {}", v["error"]));
-                        *flow = ControlFlow::Exit;
+                        let error = &v["error"];
+                        result = Err(anyhow::anyhow!("challenge error {error}"));
+                        if retryable_error(error) {
+                            retry_until.get_or_insert_with(|| Instant::now() + RETRY_WAIT);
+                        } else {
+                            *flow = ControlFlow::Exit;
+                        }
                     }
                     Some("turnstile-timeout") => {
                         result = Err(anyhow::anyhow!("challenge timed out"));
                         *flow = ControlFlow::Exit;
                     }
-                    Some("turnstile-interactive") => show(&window),
+                    Some("turnstile-interactive") => {
+                        retry_until = None;
+                        show(&window);
+                    }
                     Some("loaded") => {
                         loaded.get_or_insert_with(Instant::now);
                     }
@@ -200,6 +222,8 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
                 let waited = started.elapsed();
                 if waited > GIVE_UP_AFTER {
                     result = Err(anyhow::anyhow!("timed out waiting for verification"));
+                    *flow = ControlFlow::Exit;
+                } else if retry_until.is_some_and(|until| Instant::now() >= until) {
                     *flow = ControlFlow::Exit;
                 } else if loaded.is_some_and(|t| t.elapsed() > SHOW_AFTER) {
                     show(&window);
@@ -224,5 +248,21 @@ fn show(window: &tao::window::Window) {
         window.set_visible(true);
         window.set_always_on_top(true);
         window.set_focusable(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retryable_error;
+    use serde_json::json;
+
+    #[test]
+    fn only_documented_retryable_codes_keep_the_widget_running() {
+        for error in [json!("600010"), json!(600999), json!(300001), json!(110600), json!(110620), json!(200500)] {
+            assert!(retryable_error(&error), "{error}");
+        }
+        for error in [json!("110100"), json!(200100), json!(400070), json!(601000), json!("error"), json!(null)] {
+            assert!(!retryable_error(&error), "{error}");
+        }
     }
 }

@@ -54,7 +54,7 @@ impl Drop for Profile {
 
 // Expand inside each service so the tests can exercise private session and transport boundaries.
 macro_rules! service_tests {
-    ($send:ident, $secret:ident, $file:literal, $revoked:literal, $ok:expr, $drops_400:literal, $item:ident { $($extra:tt)* }) => {
+    ($send:ident, $secret:ident, $file:literal, $revoked:literal, $ok:expr, $drops_400:literal, $item:ident { $($extra:tt)* } $(, Session { $($session:tt)* })?) => {
         use super::*;
         use crate::scrobble_tests::{MemoryCredentials, Profile};
         use std::{fs, future::ready, task::{Context, Waker}};
@@ -64,7 +64,7 @@ macro_rules! service_tests {
         }
 
         fn login(st: &mut State, name: &str) {
-            let session = Session { name: name.into(), $secret: "secret".into() };
+            let session = Session { name: name.into(), $secret: "secret".into(), $($($session)*)? };
             let queue = save_session(&st.data_dir, st.credentials.as_ref(), &session).unwrap();
             use_session(st, session, queue);
         }

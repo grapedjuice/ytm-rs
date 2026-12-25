@@ -1,0 +1,33 @@
+### Additional app features.
+
+comment-more = הצגת עוד תגובות
+comment-more-replies = הצגת עוד תשובות
+comment-sort-failed = לא ניתן היה למיין את התגובות.
+comment-like-failed = לא ניתן היה לתת לייק לתגובה הזו.
+comment-post-failed = לא ניתן היה לפרסם את התגובה. הטיוטה נשארה בשדה.
+comment-reply-failed = לא ניתן היה לפרסם את התשובה. הטיוטה נשארה בשדה.
+comment-posted = התגובה פורסמה.
+comment-reply-posted = התשובה פורסמה.
+comment-loading = התגובות נטענות…
+comment-loading-replies = התשובות נטענות…
+comment-disabled = התגובות כבויות עבור השיר הזה.
+comment-load-failed = לא ניתן היה לטעון את התגובות.
+comment-retry = לא ניתן היה לטעון אותן. יש לנסות שוב
+comment-posting = התגובה מתפרסמת…
+comment-posting-reply = התשובה מתפרסמת…
+comment-replies-unavailable = YouTube לא מאפשר להשיב לתגובה הזו.
+comment-unavailable = YouTube לא מאפשר תגובות כאן.
+comment-sign-in-like = יש להתחבר כדי לתת לייק לתגובות.
+comment-like-unavailable = YouTube לא מאפשר לתת לייק לתגובה הזו.
+comment-newest = החדשות ביותר
+comment-top = המובילות
+comment-empty = עדיין אין תגובות.
+comment-sign-in = התחברות כדי להגיב
+comment-new = הוספת תגובה…
+comment-compose-disabled = אי אפשר להגיב כאן
+comment-reply = תשובה
+comment-hide-replies = הסתרת תשובות
+comment-reply-count = תשובות ({ $count })
+comment-new-reply = הוספת תשובה…
+comment-sign-in-reply = התחברות כדי להשיב
+comment-post = פרסום

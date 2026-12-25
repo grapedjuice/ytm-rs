@@ -2,10 +2,12 @@
 //! them (translation.ts): Unison's translate endpoint first, which answers both at once,
 //! then Google Translate's keyless `gtx` endpoint for whatever is still missing. Lyrics
 //! that ship their own (Apple-style TTML) use those instead; see the renderer.
-//! Results are cached on disk per song, source and target language.
+//! Results are cached on disk per song, source and target language, in `translations/`:
+//! the least recently used go when the folder passes `CAP`, and any left unused for `TTL`.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,25 +27,66 @@ const BATCH_SEPARATOR: &str = "\n\n;\n\n";
 pub struct Extras {
     pub roman: Vec<Option<String>>,
     pub trans: Vec<Option<String>>,
+    /// Fingerprint of the lines these were made from. The same song can be shown from a
+    /// different source (a custom pick) with the same number of lines, and that source's
+    /// translation must not be served in its place.
+    #[serde(default)]
+    pub lines_hash: u64,
 }
+
+/// The folder's size, past which the least recently used entries go.
+const CAP: u64 = 25 * 1024 * 1024;
+/// An entry unused this long goes (seconds).
+const TTL: u64 = 28 * 24 * 60 * 60;
+/// The folder is trimmed after this many writes, and when the app starts.
+const SWEEP_EVERY: u32 = 25;
 
 pub struct Client {
     http: reqwest::Client,
     dir: PathBuf,
+    writes: AtomicU32,
 }
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
-        Self { http, dir: data_dir.join("translations") }
+        let dir = data_dir.join("translations");
+        let startup = dir.clone();
+        std::thread::spawn(move || sweep(&startup, SystemTime::now(), CAP));
+        Self { http, dir, writes: AtomicU32::new(0) }
+    }
+
+    /// The kept extras in `file` if they were made from these lines, marking it as used.
+    /// One unused for `TTL` is deleted instead.
+    fn load(&self, file: &Path, hash: u64, len: usize, now: SystemTime) -> Option<Extras> {
+        if expired(&std::fs::metadata(file).ok()?, now) {
+            let _ = std::fs::remove_file(file);
+            return None;
+        }
+        let e = serde_json::from_slice::<Extras>(&std::fs::read(file).ok()?).ok()?;
+        if e.roman.len() != len || e.lines_hash != hash {
+            return None;
+        }
+        crate::cache::touch(file);
+        Some(e)
+    }
+
+    fn store(&self, file: &Path, e: &Extras, now: SystemTime) {
+        if let Err(err) = crate::cache::write_atomic(file, &serde_json::to_vec(e).unwrap_or_default()) {
+            log::warn!("translations: couldn't write {}: {err}", file.display());
+        }
+        if self.writes.fetch_add(1, Ordering::Relaxed) % SWEEP_EVERY == SWEEP_EVERY - 1 {
+            sweep(&self.dir, now, CAP);
+        }
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
-        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
-        if let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
-            && e.roman.len() == lines.len()
-        {
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, translate: bool) -> Option<Extras> {
+        // A romanization-only result must not satisfy a later request for translations.
+        let suffix = if translate { "" } else { "_roman_only" };
+        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}{suffix}"))));
+        let hash = lines_hash(lines);
+        if let Some(e) = self.load(&file, hash, lines.len(), SystemTime::now()) {
             return Some(e);
         }
         // Distinct non-empty lines only; choruses repeat.
@@ -92,7 +135,7 @@ impl Client {
             }
         }
         let need_trans: Vec<usize> = (0..uniq.len()).filter(|&i| trans[i].is_none()).collect();
-        if !need_trans.is_empty() && lang.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
+        if translate && !need_trans.is_empty() && lang.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
             // Non-Latin lines first, like the extension, so one language leads detection.
             let mut order = need_trans.clone();
             order.sort_by_key(|&i| !non_latin(uniq[i]));
@@ -111,10 +154,13 @@ impl Client {
         }
 
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
-        let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect() };
+        let e = Extras {
+            roman: lines.iter().map(|l| pick(&roman, l)).collect(),
+            trans: lines.iter().map(|l| pick(&trans, l)).collect(),
+            lines_hash: hash,
+        };
         if complete {
-            let _ = std::fs::create_dir_all(&self.dir);
-            let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());
+            self.store(&file, &e, SystemTime::now());
         }
         Some(e)
     }
@@ -192,8 +238,33 @@ impl Client {
     }
 }
 
+/// Whether an entry last used at its modified time has gone unused for `TTL`.
+fn expired(meta: &std::fs::Metadata, now: SystemTime) -> bool {
+    meta.modified().ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age.as_secs() >= TTL)
+}
+
+/// Delete entries unused for `TTL`, then the least recently used until the folder is within `cap`.
+fn sweep(dir: &Path, now: SystemTime, cap: u64) {
+    let (evicted, total) = crate::cache::trim(dir, ".json", cap, |_, meta| expired(meta, now));
+    if evicted > 0 {
+        log::info!("translations: evicted {evicted} least recently used entries, {total} bytes left");
+    }
+}
+
 fn safe_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect()
+}
+
+/// A fingerprint of the exact lines extras were made from, so a cached set is only ever
+/// reused for the same lyrics.
+fn lines_hash(lines: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lines.len().hash(&mut h);
+    for l in lines {
+        l.hash(&mut h);
+    }
+    h.finish()
 }
 
 fn same_lang(a: &str, b: &str) -> bool {
@@ -255,4 +326,109 @@ pub fn script_language(s: &str) -> Option<&'static str> {
 /// Whether a line has letters outside the Latin script (kana, hangul, Cyrillic, ...).
 pub fn non_latin(s: &str) -> bool {
     s.chars().any(|c| c.is_alphabetic() && !matches!(c as u32, 0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xFF21..=0xFF5A))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client(name: &str) -> Client {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-translations-test-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        Client { http: reqwest::Client::new(), dir, writes: AtomicU32::new(0) }
+    }
+
+    fn extras(lines: &[String]) -> Extras {
+        Extras { roman: vec![None; lines.len()], trans: lines.iter().map(|l| Some(format!("{l}!"))).collect(), lines_hash: lines_hash(lines) }
+    }
+
+    fn used_at(path: &Path, secs_ago: u64) {
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(secs_ago)).unwrap();
+    }
+
+    #[test]
+    fn a_write_lands_whole_and_leaves_no_spare() {
+        let c = client("atomic");
+        let lines = vec!["la".to_owned()];
+        let file = c.dir.join("song.json");
+        c.store(&file, &extras(&lines), SystemTime::now());
+        // A leftover of a write that never finished goes at the next sweep, once it's old.
+        let spare = c.dir.join("old.json.123.4.tmp");
+        std::fs::write(&spare, b"half").unwrap();
+        used_at(&spare, 10 * 60);
+        sweep(&c.dir, SystemTime::now(), CAP);
+        let names: Vec<String> = std::fs::read_dir(&c.dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["song.json"]);
+        assert_eq!(c.load(&file, lines_hash(&lines), 1, SystemTime::now()).unwrap().trans[0].as_deref(), Some("la!"));
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn entries_unused_for_the_ttl_go() {
+        let c = client("ttl");
+        let lines = vec!["la".to_owned()];
+        let (old, fresh) = (c.dir.join("old.json"), c.dir.join("fresh.json"));
+        c.store(&old, &extras(&lines), SystemTime::now());
+        c.store(&fresh, &extras(&lines), SystemTime::now());
+        used_at(&old, TTL + 60);
+        used_at(&fresh, TTL - 60);
+        sweep(&c.dir, SystemTime::now(), CAP);
+        assert!(!old.exists() && fresh.exists());
+        // Met on a read before a sweep, an expired one is a miss and is deleted.
+        used_at(&fresh, TTL + 60);
+        assert!(c.load(&fresh, lines_hash(&lines), 1, SystemTime::now()).is_none());
+        assert!(!fresh.exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn a_read_keeps_an_entry_from_being_evicted() {
+        let c = client("lru");
+        let lines = vec!["la".repeat(500)];
+        let files: Vec<PathBuf> = ["a", "b", "c"].iter().map(|n| c.dir.join(format!("{n}.json"))).collect();
+        for (i, f) in files.iter().enumerate() {
+            c.store(f, &extras(&lines), SystemTime::now());
+            // Used an hour apart: a first, c last.
+            used_at(f, 3600 * (3 - i as u64));
+        }
+        // Reading a makes it the most recently used.
+        assert!(c.load(&files[0], lines_hash(&lines), 1, SystemTime::now()).is_some());
+        let one = std::fs::metadata(&files[0]).unwrap().len();
+        // Room for two: b, now the least recently used, goes.
+        sweep(&c.dir, SystemTime::now(), 2 * one);
+        assert!(files[0].exists() && !files[1].exists() && files[2].exists());
+        // Room for one: then c.
+        sweep(&c.dir, SystemTime::now(), one);
+        assert!(files[0].exists() && !files[2].exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn writes_trim_the_folder_every_so_often() {
+        let c = client("every");
+        let lines = vec!["la".to_owned()];
+        let stale = c.dir.join("stale.json");
+        c.store(&stale, &extras(&lines), SystemTime::now());
+        used_at(&stale, TTL + 60);
+        for i in 1..SWEEP_EVERY - 1 {
+            c.store(&c.dir.join(format!("{i}.json")), &extras(&lines), SystemTime::now());
+        }
+        assert!(stale.exists());
+        c.store(&c.dir.join("last.json"), &extras(&lines), SystemTime::now());
+        assert!(!stale.exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn a_cache_entry_only_matches_the_lines_it_was_made_from() {
+        let a = vec!["one".to_owned(), "two".to_owned()];
+        let b = vec!["một".to_owned(), "hai".to_owned()];
+        assert_eq!(lines_hash(&a), lines_hash(&a.clone()));
+        // Same line count, different lyrics (another source for the same song): not the same.
+        assert_ne!(lines_hash(&a), lines_hash(&b));
+        // Same lyrics with one line moved: not the same either.
+        let swapped = vec!["two".to_owned(), "one".to_owned()];
+        assert_ne!(lines_hash(&a), lines_hash(&swapped));
+    }
 }

@@ -20,8 +20,21 @@ transfer-start = 전송 시작
 transfer-sign-in-liked = 좋아요 표시한 노래를 복사하려면 Spotify에 로그인하세요.
 transfer-estimate = { $count } 트랙 검색 시간: 약 { $time }. 계속 들을 수 있습니다.
 transfer-listen-while-running = 실행되는 동안 계속해서 들을 수 있습니다.
-transfer-pick-playlist = 복사할 재생목록을 선택하세요.
+transfer-pick-playlist = 복사할 재생목록을 선택하거나 Spotify 재생목록 링크를 붙여넣으세요.
+transfer-start-batch = 전송 { $count }개 시작
+transfer-batch-destination = 각 재생목록은 별도의 비공개 재생목록이 됩니다. Spotify 좋아요 표시한 곡은 YouTube Music 좋아하는 음악으로 갑니다.
+transfer-batch-sequence = 전송은 한 번에 하나씩 진행되며, 확인이 필요한 일치 항목이 있으면 일시정지합니다.
+transfer-batch-pending = { $count ->
+    [one] 전송 1개가 대기 중
+   *[other] 전송 { $count }개가 대기 중
+    }
 transfer-playlist = 재생목록
+# Spotify's list of the songs you liked, as it shows among your playlists.
+transfer-liked-songs = 좋아요 표시한 곡
+# The steps' headings, shown in capitals after their number.
+transfer-step-what = 복사할 항목
+transfer-step-where = 어디로 보낼까요?
+transfer-step-new-playlist = 새 YouTube Music 재생목록
 transfer-spotify-account = Spotify 계정
 transfer-signed-in-plan = 로그인됨 · 무료 및 프리미엄에서 작동
 transfer-signed-in-as = { $name }로 로그인되었습니다
@@ -30,6 +43,10 @@ transfer-credential-storage-system = 로그인은 시스템 키링에 저장됩�
 transfer-checking-sign-in = 로그인 확인 중…
 transfer-private-sign-in = 좋아요 표시한 노래 및 비공개 재생목록에 필요합니다. 공개 재생목록은 없어도 작동합니다.
 transfer-sign-in-spotify = Spotify에 로그인
+transfer-sp-dc-desc = 브라우저에서 open.spotify.com의 sp_dc 쿠키를 붙여넣으세요.
+transfer-paste-sp-dc = sp_dc 쿠키 붙여넣기
+transfer-sp-dc-instructions = 브라우저에서 open.spotify.com을 열고 개발자 도구(F12, Mac에서는 ⌥⌘I)를 여세요. Application(Firefox에서는 Storage) › Cookies에서 sp_dc 값을 복사하세요.
+transfer-sp-dc-hint = sp_dc 쿠키 값
 transfer-dest-liked = 좋아하는 음악에 추가
 transfer-dest-liked-desc = YouTube Music의 각 노래를 Spotify 순서대로 좋아합니다. 이미 좋아하는 노래는 그대로 유지됩니다.
 transfer-dest-new = 새 재생목록 만들기
@@ -73,10 +90,12 @@ transfer-use-selected = 선택 사용
 transfer-keep-current = 현재 선택 유지
 transfer-leave-out = 내버려둬
 transfer-pick-or-play = 사용하려면 노래를 클릭하세요. 표지를 클릭하면 재생됩니다.
+transfer-pick-song = 사용할 곡을 클릭하세요.
 transfer-back = 이전으로 돌아가기
 transfer-another = 다른 곳으로 이전
 transfer-open-liked = 좋아요 표시한 음악 열기
 transfer-open-playlist = 재생목록 열기
+transfer-open-playlist-part = { $part }부 열기
 transfer-liked = 좋아요를 했습니다
 transfer-added = 추가됨
 transfer-already-liked = 이미 좋아요를 표시했습니다
@@ -103,6 +122,10 @@ transfer-progress-of = { $count } · { $state }의
 transfer-remaining = { $time }에 대해 남음
 transfer-readding = 다시 추가
 transfer-readding-reason = 다시 좋아요 표시: YouTube Music가 좋아요 표시를 삭제했습니다.
+# Beside the progress while it looks over Liked Music for likes YouTube Music dropped.
+transfer-checking-liked = 좋아요 표시한 음악 확인 중
+# In place of the progress, while likes or unlikes made in the app are still being sent.
+transfer-waiting-for-likes = 앱에서 변경 중인 좋아요가 완료되기를 기다리는 중
 transfer-adding = 첨가
 transfer-local-file = 로컬 파일
 transfer-on-spotify-index = Spotify · { $total }의 { $current }에서
@@ -110,6 +133,7 @@ transfer-pick-youtube-match = YouTube Music에서 올바른 것을 선택하세�
 transfer-choosing-for = 일치 항목 선택
 transfer-views = 조회수: { $count }
 transfer-complete = 전송 완료
+transfer-batch-complete = 일괄 전송이 끝났습니다
 transfer-finished-time = { $time }로 완성됨
 transfer-not-added = 추가되지 않음
 transfer-sidebar-status = Spotify 전송: { $status }
@@ -123,3 +147,86 @@ transfer-progress-searching = 검색됨
 transfer-reviewing-doubtful = 의심스러운 것 확인하기
 transfer-review-picked = 선택됨
 transfer-review-kept = 유지된
+
+## Why a transfer stopped, or a playlist link wasn't taken.
+
+# { $error } is what went wrong, as the app or Spotify said it.
+transfer-error-save-sign-in = Spotify 로그인을 저장할 수 없습니다: { $error }
+transfer-error-read-library = Spotify 라이브러리를 읽을 수 없습니다: { $error }
+transfer-error-progress-saved = { $error }. 진행 상황이 저장되었습니다. 다시 시도하면 멈춘 곳부터 이어집니다.
+transfer-error-account-changed = 중지됨: YouTube Music 계정 또는 채널이 변경되었습니다
+transfer-error-liked-signed-out = 좋아요 표시한 곡을 복사하려면 Spotify에 로그인하세요
+transfer-error-not-searched = { $count }곡을 검색할 수 없습니다(연결 없음 또는 YouTube Music 요청 제한)
+transfer-error-none-found = YouTube Music에서 곡을 찾지 못했습니다
+transfer-error-signed-out = YouTube Music에서 로그아웃되었습니다. 다시 로그인한 후 재시도하세요
+transfer-error-create = 재생목록을 만들지 못했습니다
+transfer-error-add = 재생목록에 곡을 추가하지 못했습니다
+transfer-error-read-liked = 좋아요 표시한 음악을 읽지 못했습니다
+transfer-error-not-answering = 곡 좋아요 실패: YouTube Music이 응답을 멈췄습니다
+transfer-error-like = 곡에 좋아요를 표시하지 못했습니다
+transfer-error-not-spotify-link = open.spotify.com 링크가 아닙니다
+transfer-error-not-playlist-link = 재생목록 링크가 아닙니다
+transfer-error-not-spotify-playlist = Spotify 재생목록 링크가 아닙니다
+transfer-error-playlist-not-found = Spotify에서 해당 재생목록을 찾을 수 없습니다. 비공개인 경우 먼저 Spotify에 로그인하세요
+transfer-error-no-songs = 해당 Spotify 재생목록에 곡이 없습니다
+transfer-error-library-sign-in = Spotify가 라이브러리를 반환하지 않았습니다. Spotify에 다시 로그인하세요
+transfer-error-liked-sign-in = Spotify가 좋아요 표시한 곡을 반환하지 않았습니다. Spotify에 다시 로그인하세요
+transfer-error-expired = Spotify 로그인이 만료되었습니다. Spotify에 다시 로그인하세요
+## Playlists kept in sync with Spotify
+sync-title = 동기화한 재생목록
+sync-keep = 동기화 유지
+sync-keep-desc = 나중에 Spotify에 추가된 곡도 여기에 추가됩니다.
+sync-check-now = 지금 확인
+sync-open-playlist = 재생목록 열기
+sync-stop = 동기화 중지
+sync-review = 확인
+sync-use-sign-in = 이 로그인 사용
+sync-other-sign-in = 다른 YouTube Music 로그인으로 만들어짐
+sync-checking = Spotify 확인 중…
+sync-up-to-date = 최신 상태
+sync-never-checked = 아직 확인하지 않음
+sync-checked-now = 방금 확인함
+sync-checked-minutes = { $count }분 전에 확인함
+sync-checked-hours = { $count ->
+    [one] 1시간 전에 확인함
+   *[other] { $count }시간 전에 확인함
+    }
+sync-checked-days = { $count ->
+    [one] 어제 확인함
+   *[other] { $count }일 전에 확인함
+    }
+sync-added = { $count ->
+    [one] 곡 1곡을 추가했습니다
+   *[other] 곡 { $count }곡을 추가했습니다
+    }
+sync-to-review = { $count ->
+    [one] 새 곡 1곡을 확인해야 합니다
+   *[other] 새 곡 { $count }곡을 확인해야 합니다
+    }
+sync-nothing-to-review = 확인할 곡이 없습니다
+sync-error-other-account = 이 재생목록은 다른 YouTube Music 로그인으로 동기화되었습니다
+sync-paused-sign-in = 일시중지됨 · Spotify에 다시 로그인하세요
+sync-unreadable = 읽을 수 없습니다. Spotify 재생목록이 삭제되었거나 비공개가 되었습니다
+sync-playlist-gone = YouTube Music 재생목록이 삭제되었습니다
+sync-needs-you = 확인 필요
+sync-notice = { $count ->
+    [one] { $name }에 곡 1곡을 추가했습니다
+   *[other] { $name }에 곡 { $count }곡을 추가했습니다
+    }
+sync-auto = 동기화한 재생목록 확인
+sync-auto-desc = 앱이 열려 있는 동안 Spotify에서 새 곡을 찾습니다.
+sync-auto-off = 끄기
+sync-auto-start = 앱을 시작할 때
+sync-auto-hours = 6시간마다
+sync-remove = Spotify에서 삭제된 곡 제거
+sync-removed = { $count ->
+    [one] 곡 1곡을 제거했습니다
+   *[other] 곡 { $count }곡을 제거했습니다
+    }
+sync-notice-removed = { $count ->
+    [one] { $name }에서 곡 1곡을 제거했습니다
+   *[other] { $name }에서 곡 { $count }곡을 제거했습니다
+    }
+sync-error-empty = Spotify가 빈 재생목록을 돌려줘서 아무것도 제거하지 않았습니다
+sync-error-remove = YouTube Music 재생목록에서 곡을 제거하지 못했습니다
+sync-tag = Spotify에서 동기화됨

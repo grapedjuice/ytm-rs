@@ -17,6 +17,7 @@ use crate::stream::{self, Shared};
 
 pub use crate::stream::TrackDecoder;
 
+pub mod bass;
 pub mod eq;
 mod improve;
 pub mod limiter;
@@ -212,7 +213,8 @@ pub struct AudioStatus {
     eq: Arc<eq::EqParams>,
     /// Crossfeed, mono and balance, after the equalizer.
     stereo: Arc<stereo::StereoParams>,
-    /// The reverb, between the equalizer and those.
+    /// The bass boost, then the reverb, between the equalizer and those.
+    bass: Arc<bass::BassParams>,
     reverb: Arc<reverb::ReverbParams>,
     /// The speed and pitch of the song the app is on. Another song comes with its own
     /// (`AudioHandle::use_speed`); one still fading out keeps the one it had.
@@ -857,6 +859,12 @@ impl AudioHandle {
     /// Takes effect at once, gliding there.
     pub fn set_stereo(&self, s: stereo::Settings) {
         self.status.stereo.set(s);
+    }
+
+    /// The bass boost, 0 (off) to 100. Takes effect at once, gliding there over `over` ms
+    /// (see `set_eq`).
+    pub fn set_bass(&self, amount: u8, over: u32, anew: bool) {
+        self.status.bass.set_over(amount, over, anew);
     }
 
     /// The reverb's amount, 0 (off) to 100, and its room. Takes effect at once, gliding
@@ -2040,6 +2048,7 @@ struct Bridge {
     /// Here, after the mixer, so one equalizer covers both songs in a crossfade and a
     /// new song or a seek doesn't restart it.
     eq: eq::Eq,
+    bass: bass::Bass,
     /// Likewise: the last song's tail rings on into the next, or past a seek.
     reverb: reverb::Reverb,
     /// None on a mono device.
@@ -2053,10 +2062,11 @@ impl Bridge {
         let channels = rodio::Source::channels(&source).get();
         let rate = rodio::Source::sample_rate(&source).get();
         let eq = eq::Eq::new(status.eq.clone(), rate, channels);
+        let bass = bass::Bass::new(status.bass.clone(), rate, channels);
         let reverb = reverb::Reverb::new(status.reverb.clone(), rate);
         let stereo = stereo.then(|| stereo::Stereo::new(status.stereo.clone(), rate));
         let limiter = limiter::Limiter::new(status.limit.clone(), rate, channels);
-        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, reverb, stereo, limiter }
+        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, bass, reverb, stereo, limiter }
     }
 }
 
@@ -2069,8 +2079,8 @@ impl Iterator for Bridge {
             for (c, s) in self.frame.iter_mut().enumerate() {
                 *s = self.eq.process(self.inner.as_mut().and_then(Iterator::next).unwrap_or(0.0), c);
             }
-            // The room adds to the music's peaks.
-            if self.reverb.process(&mut self.frame) {
+            // Both add to the music's peaks.
+            if self.bass.process(&mut self.frame) | self.reverb.process(&mut self.frame) {
                 self.limiter.boost();
             }
             if let Some(st) = &mut self.stereo {
@@ -3978,8 +3988,8 @@ mod tests {
         mixer.add(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), samples.clone()));
         let slot = Arc::new(std::sync::Mutex::new(None));
         let (eq, stereo, limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), Some(stereo::Stereo::new(status.stereo.clone(), 48_000)), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
-        let reverb = reverb::Reverb::new(status.reverb.clone(), 48_000);
-        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, reverb, stereo, limiter };
+        let (bass, reverb) = (bass::Bass::new(status.bass.clone(), 48_000, 2), reverb::Reverb::new(status.reverb.clone(), 48_000));
+        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, bass, reverb, stereo, limiter };
         let (mut eq, mut limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let want = samples.iter().enumerate().map(|(n, s)| limiter.process(eq.process(*s, n % 2), n % 2));
         assert!(bridge.take(samples.len()).map(f32::to_bits).eq(want.map(f32::to_bits)));

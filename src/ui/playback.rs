@@ -1207,8 +1207,8 @@ impl App {
     }
 
     /// Every frame: a jam starting or ending changes it too. Normal in a jam, where
-    /// everyone hears the same song at the same moment (and no reverb, which is only
-    /// for here: downloads don't get it either). What's shown is what's heard, so a
+    /// everyone hears the same song at the same moment (and no reverb or bass, which are only
+    /// for here: downloads don't get them either). What's shown is what's heard, so a
     /// transpose that can't go as low is held where it can (`Tempo::heard`).
     pub(super) fn sync_tempo(&mut self) {
         // Sing stays on in a jam: it's only what this computer hears.
@@ -1217,6 +1217,10 @@ impl App {
         let tempo = self.sound().tempo.heard(in_use);
         if in_use {
             self.transpose = tempo.transpose;
+        }
+        // With all of it back to normal by hand, "Keep the pitch" holds again.
+        if !self.tempo_changed() {
+            self.pitch_follows = false;
         }
         tempo.put_in(&self.audio.status.speed_arc());
         if self.sound_waits() {
@@ -1230,12 +1234,13 @@ impl App {
         if std::mem::take(&mut self.song_sound.eq_due) || anew {
             self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, over);
         }
+        self.audio.set_bass(tempo.bass, over, anew);
         self.audio.set_reverb(tempo.reverb, tempo.room, over, anew);
     }
 
-    /// Speed, transpose or reverb moved off normal.
+    /// Speed, transpose, reverb or bass moved off normal.
     pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
+        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0 || self.bass > 0
     }
 
     pub(crate) fn set_crossfade(&mut self) {

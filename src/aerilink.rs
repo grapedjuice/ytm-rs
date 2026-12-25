@@ -539,6 +539,10 @@ impl Shared {
         Some(Begun { serial, since, to_send, waiting, closed })
     }
 
+    fn hang_up(&self, serial: u64) {
+        lock(&self.sessions).retain(|s| s.serial != serial);
+    }
+
     /// Note that a phone is, or just was, here.
     fn seen(&self, id: &str, name: Option<&str>) {
         if let Some(p) = lock(&self.phones).iter_mut().find(|p| p.id == id) {
@@ -655,6 +659,13 @@ impl Link {
             return;
         }
         lock(&shared.sessions).retain(|s| s.serial != serial || s.send(text.clone()));
+    }
+
+    /// End the connection `serial`, as its phone is gone though the network didn't say so.
+    pub fn hang_up(&self, serial: u64) {
+        if let Some(shared) = self.shared() {
+            shared.hang_up(serial);
+        }
     }
 
     /// The paired phones, the one added first in front.
@@ -1506,6 +1517,12 @@ pub fn cmd_message(n: u64, cmd: &Cmd) -> Value {
     message["t"] = "cmd".into();
     message["n"] = n.into();
     message
+}
+
+/// Asks a phone whether it's still there: a command it doesn't know, which it says with a `no`,
+/// as it answers every one at once, whatever it's doing.
+pub fn probe_message(n: u64) -> Value {
+    json!({ "t": "cmd", "n": n, "k": "here" })
 }
 
 /// Tells a phone whether this computer shows and controls what it plays: while it does, the

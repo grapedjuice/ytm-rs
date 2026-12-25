@@ -26,6 +26,13 @@ const RADIO_IN: Duration = Duration::from_secs(3);
 const REST_IN: Duration = Duration::from_millis(1200);
 /// A volume being dragged is sent this often.
 const VOLUME_EVERY: Duration = Duration::from_millis(100);
+/// How long the phone may take to answer: longer, and its connection is as good as gone, which
+/// the network itself may not say for most of a minute. A new queue is a large message.
+const ANSWERS_IN: Duration = Duration::from_secs(3);
+const QUEUE_ANSWERED_IN: Duration = Duration::from_secs(5);
+/// While it plays it says where the song is every ten seconds. Quiet for this long, it's asked
+/// whether it's there, so that takes ten at most to be noticed.
+const QUIET: Duration = Duration::from_secs(7);
 /// How long before its queue is asked for again, when what came doesn't have the song in it.
 const ASK_AGAIN: Duration = Duration::from_secs(5);
 
@@ -245,11 +252,65 @@ pub(super) struct Away {
     pub(super) giving: Option<Giving>,
     /// What was there before the queue sent as this number, in case it isn't taken.
     before: Option<(u64, Songs)>,
+    /// When it last said anything.
+    heard: Instant,
+    /// Something was asked of it since, and is to be answered by then.
+    answer_by: Option<Instant>,
+    /// The number it was last asked by whether it's there.
+    probe: u64,
+}
+
+/// Whether the phone that's shown is still there.
+#[derive(Debug, PartialEq)]
+pub(super) enum Pulse {
+    Fine,
+    /// It's to be asked, at this connection.
+    Ask(u64),
+    /// It isn't: this connection is dead.
+    Gone(u64),
 }
 
 impl Away {
-    pub(super) fn new(id: String, name: String, serial: u64, view: View, songs: Songs) -> Self {
-        Self { id, name, reach: Reach::On(serial), view, songs, fresh: true, asked: None, answered: false, changed: 0, taking: None, giving: None, before: None }
+    pub(super) fn new(id: String, name: String, serial: u64, view: View, songs: Songs, now: Instant) -> Self {
+        Self { id, name, reach: Reach::On(serial), view, songs, fresh: true, asked: None, answered: false, changed: 0, taking: None, giving: None, before: None, heard: now, answer_by: None, probe: 0 }
+    }
+
+    /// It said something, whatever it was.
+    pub(super) fn heard(&mut self, now: Instant) {
+        (self.heard, self.answer_by) = (now, None);
+    }
+
+    fn expect(&mut self, by: Instant) {
+        self.answer_by = Some(self.answer_by.map_or(by, |t| t.min(by)));
+    }
+
+    /// It's asked whether it's there, as number `n`.
+    pub(super) fn probed(&mut self, n: u64, now: Instant) {
+        self.probe = n;
+        self.expect(now + ANSWERS_IN);
+    }
+
+    pub(super) fn is_probe(&self, n: u64) -> bool {
+        self.probe == n
+    }
+
+    /// When it's to be asked whether it's there. Only while it plays: paused, it may sleep, and
+    /// it's woken by what is asked of it only.
+    fn ask_at(&self) -> Option<Instant> {
+        let s = &self.view.shown;
+        (self.answer_by.is_none() && (s.playing || s.loading)).then(|| self.heard + QUIET)
+    }
+
+    pub(super) fn pulse(&self, now: Instant) -> Pulse {
+        // The music that's wanted back has a limit of its own.
+        let Some(serial) = self.serial().filter(|_| self.taking.is_none()) else { return Pulse::Fine };
+        if self.answer_by.is_some_and(|t| now >= t) {
+            Pulse::Gone(serial)
+        } else if self.ask_at().is_some_and(|t| now >= t) {
+            Pulse::Ask(serial)
+        } else {
+            Pulse::Fine
+        }
     }
 
     pub(super) fn serial(&self) -> Option<u64> {
@@ -268,6 +329,7 @@ impl Away {
     /// `cmd` is sent as number `n`: it shows here at once.
     pub(super) fn command(&mut self, n: u64, cmd: &Cmd, now: Instant) {
         self.view.ask(n, cmd, now);
+        self.expect(now + ANSWERS_IN);
         match cmd {
             Cmd::Jump { index, .. } => {
                 let track = self.songs.at(*index).cloned();
@@ -313,6 +375,7 @@ impl Away {
         self.view.load(track, index, pos, now);
         self.view.shown.count = count;
         self.view.wait(n, now + NEW_QUEUE);
+        self.expect(now + QUEUE_ANSWERED_IN);
         self.changed = n;
         self.fresh = true;
     }
@@ -410,6 +473,7 @@ impl Away {
                 Reach::On(_) => None,
             },
             self.taking.map(|(_, until)| until),
+            self.answer_by.or_else(|| self.ask_at()).filter(|_| self.serial().is_some() && self.taking.is_none()),
             (v.waiting > 0).then_some(v.until),
             v.turning.and(v.turned).map(|t| t + VOLUME_EVERY),
             // Looked at again and again while it waits for its songs.
@@ -580,7 +644,7 @@ impl Where {
     }
 
     /// The phone `id` connected as `serial`. Whether it's the place, and is to be told so.
-    pub(super) fn opened(&mut self, id: &str, serial: u64) -> bool {
+    pub(super) fn opened(&mut self, id: &str, serial: u64, now: Instant) -> bool {
         if let Some(c) = self.called.as_mut().filter(|c| c.id == id) {
             c.serial = serial;
         }
@@ -589,6 +653,8 @@ impl Where {
         }
         let Some(away) = self.away.as_mut().filter(|a| a.id == id) else { return false };
         away.reach = Reach::On(serial);
+        away.heard(now);
+        (away.probe, away.answer_by) = (0, None);
         // What was asked of it before is numbered apart from what will be.
         (away.taking, away.asked, away.answered, away.changed, away.before) = (None, None, false, 0, None);
         away.songs.number = 0;
@@ -662,7 +728,7 @@ mod tests {
 
     fn away(now: Instant) -> Away {
         let songs = Songs { number: 7, items: (0..10).map(|i| (i, song(i))).collect() };
-        Away::new("aa".into(), "Pocket".into(), 1, View::new(state(3, 0), now), songs)
+        Away::new("aa".into(), "Pocket".into(), 1, View::new(state(3, 0), now), songs, now)
     }
 
     fn at(now: Instant) -> Where {
@@ -712,7 +778,7 @@ mod tests {
         assert!(w.moved(1, now) && w.called.is_none());
         // It connected anew in between.
         w.call(1, "aa", "Pocket", true, now);
-        assert!(!w.opened("aa", 2));
+        assert!(!w.opened("aa", 2, now));
         assert_eq!(w.stays(2), Some("Pocket".to_owned()));
     }
 
@@ -774,13 +840,53 @@ mod tests {
         let mut w = handing();
         assert!(!w.closed(1, false, now));
         assert_eq!(step(&mut w, true, false), Hand::Nothing);
-        assert!(!w.opened("bb", 2));
+        assert!(!w.opened("bb", 2, now));
         assert_eq!(step(&mut w, false, false), Hand::Nothing);
-        assert!(!w.opened("aa", 3));
+        assert!(!w.opened("aa", 3, now));
         assert_eq!(step(&mut w, false, false), Hand::Stop(3));
         assert_eq!(w.handing.as_mut().unwrap().step(true, false, now + STOPS_IN), Hand::Over);
         // It took it over again itself.
         assert!(w.moved(3, now) && w.handing.is_none());
+    }
+
+    #[test]
+    fn a_phone_that_went_without_a_word_is_noticed() {
+        let now = Instant::now();
+        // It plays, and is asked after a while, not over and over.
+        let mut a = away(now);
+        assert_eq!((a.pulse(now + S * 6), a.wake()), (Pulse::Fine, Some(now + S * 7)));
+        assert_eq!(a.pulse(now + S * 7), Pulse::Ask(1));
+        a.probed(4, now + S * 7);
+        assert!(a.is_probe(4) && !a.is_probe(3));
+        assert_eq!((a.pulse(now + S * 9), a.wake()), (Pulse::Fine, Some(now + S * 10)));
+        assert_eq!(a.pulse(now + S * 10), Pulse::Gone(1));
+        // Any word from it will do.
+        a.heard(now + S * 9);
+        assert_eq!((a.pulse(now + S * 15), a.pulse(now + S * 16)), (Pulse::Fine, Pulse::Ask(1)));
+        // Paused, it's left alone, until something is asked of it.
+        let mut a = away(now);
+        a.command(1, &Cmd::Pause { moved: false }, now);
+        a.heard(now);
+        assert_eq!((a.pulse(now + S * 40), a.ask_at()), (Pulse::Fine, None));
+        a.command(2, &Cmd::Like(true), now + S * 40);
+        a.command(3, &Cmd::Like(false), now + S * 42);
+        assert_eq!((a.pulse(now + S * 42), a.pulse(now + S * 43)), (Pulse::Fine, Pulse::Gone(1)));
+        // A whole queue takes it longer.
+        let mut a = away(now);
+        a.gave(1, vec![song(1)], 0, S, now);
+        assert_eq!((a.pulse(now + S * 4), a.pulse(now + S * 5)), (Pulse::Fine, Pulse::Gone(1)));
+        // The music wanted back has its own limit, and one that's gone can't be asked.
+        let mut a = away(now);
+        a.taking = Some((1, now + GIVES_IN));
+        assert_eq!((a.pulse(now + S * 60), a.wake()), (Pulse::Fine, Some(now + GIVES_IN)));
+        let mut w = at(now);
+        w.away.as_mut().unwrap().command(1, &Cmd::Next, now);
+        assert!(!w.closed(1, false, now + S * 3));
+        assert_eq!(w.away.as_ref().unwrap().pulse(now + S * 10), Pulse::Fine);
+        // It has all of its time to come back, and starts afresh then.
+        assert!(!w.given_up(now + S * 17) && w.given_up(now + S * 18));
+        assert!(w.opened("aa", 2, now + S * 17));
+        assert_eq!(w.away.as_ref().unwrap().pulse(now + S * 23), Pulse::Fine);
     }
 
     #[test]
@@ -794,10 +900,10 @@ mod tests {
         assert_eq!(w.away.as_ref().unwrap().takes_commands(), None);
         assert!(!w.given_up(now + BACK_IN / 2));
         // Another phone isn't it, and it's back.
-        assert!(!w.opened("bb", 2) && w.opened("aa", 3));
+        assert!(!w.opened("bb", 2, now) && w.opened("aa", 3, now));
         assert!(!w.given_up(now + BACK_IN) && w.away.as_ref().unwrap().serial() == Some(3));
         // The new connection may come before the end of the old one.
-        assert!(w.opened("aa", 4) && !w.closed(3, false, now));
+        assert!(w.opened("aa", 4, now) && !w.closed(3, false, now));
         assert_eq!(w.away.as_ref().unwrap().serial(), Some(4));
         assert!(!w.closed(4, false, now) && w.given_up(now + BACK_IN));
         // With nobody to ask, it's here at once.

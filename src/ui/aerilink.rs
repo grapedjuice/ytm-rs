@@ -633,7 +633,7 @@ impl App {
                 // Not of one that was forgotten or replaced by now.
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
                 Event::Open { serial, id, name, kinds, since, speed, comes, control } => {
-                    let place = self.phones.place.opened(&id, serial);
+                    let place = self.phones.place.opened(&id, serial, Instant::now());
                     self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0 });
                     self.phones.due = true;
                     match place {
@@ -669,6 +669,13 @@ impl App {
 
     fn on_phone(&mut self, serial: u64, ask: Ask) {
         let now = Instant::now();
+        if let Some(away) = self.away_at(serial) {
+            away.heard(now);
+            // That it answers is all that was asked.
+            if matches!(ask, Ask::Refused { n: Some(n), .. } if away.is_probe(n)) {
+                return;
+            }
+        }
         let (n, done) = match ask {
             Ask::There(there) => {
                 if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {

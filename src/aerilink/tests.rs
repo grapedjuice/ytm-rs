@@ -1151,6 +1151,28 @@ fn a_command_goes_out_as_one_is_read() {
     assert_eq!(read(take_message(5)), Some(Ask::Take { n: 5 }));
     assert_eq!(watch_message(true), json!({ "t": "watch", "on": true }));
     assert_eq!(watch_message(false), json!({ "t": "watch", "on": false }));
+    // No command either side knows, so that it's answered and nothing is done.
+    assert_eq!(read(probe_message(6)), Some(Ask::Bad { n: 6 }));
+}
+
+/// The app found a phone gone: only that connection ends, and the phone can have another.
+#[tokio::test]
+async fn a_connection_can_be_ended_from_here() {
+    let desk = desk().await;
+    let (a, b) = ("00112233445566aa", "00112233445566bb");
+    desk.knows(a, [7; 32], false);
+    desk.knows(b, [8; 32], false);
+    let mut gone = desk.session(a, &[7; 32], &["remote", "play", "control"]).await;
+    let (first, _) = desk.opened().await;
+    let _other = desk.session(b, &[8; 32], &["remote"]).await;
+    let (second, _) = desk.opened().await;
+    desk.shared.hang_up(first);
+    assert!(matches!(desk.event().await, Event::Closed { serial } if serial == first));
+    while gone.hear().await.is_some() {}
+    let _again = desk.session(a, &[7; 32], &["remote", "play", "control"]).await;
+    let (third, _) = desk.opened().await;
+    let open: Vec<u64> = lock(&desk.shared.sessions).iter().map(|s| s.serial).collect();
+    assert_eq!(open, [second, third]);
 }
 
 #[test]

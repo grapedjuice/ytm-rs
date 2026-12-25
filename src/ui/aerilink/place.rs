@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::aerilink::{Cmd, Give, cmd_message, take_message, watch_message};
+use crate::aerilink::{Cmd, Give, cmd_message, probe_message, take_message, watch_message};
 use crate::audio::{AudioCmd, Elsewhere};
 use crate::jam::is_video_id;
 use crate::model::{Target, Track};
@@ -18,7 +18,7 @@ use crate::ui::queue::QueueList;
 use crate::ui::{Action, App, Repeat, Sleep};
 
 use super::repeat_from;
-use super::there::{Away, GIVES_IN, Hand, Handing, Picked, Reach, Songs, View, as_here, has_song, playable};
+use super::there::{Away, GIVES_IN, Hand, Handing, Picked, Pulse, Reach, Songs, View, as_here, has_song, playable};
 
 /// What's put in the app for the phone, to see what changed since: there, or here by hand.
 #[derive(Default)]
@@ -358,7 +358,7 @@ impl App {
         let songs = Songs { number: 0, items: songs.into_iter().enumerate().collect() };
         self.phones.put = Put { from: (self.queue_source.clone(), self.queue_list.clone()), ..Default::default() };
         self.phones.place.left = None;
-        self.phones.place.away = Some(Away::new(id, name, serial, View::new(said.0, said.1), songs));
+        self.phones.place.away = Some(Away::new(id, name, serial, View::new(said.0, said.1), songs, now));
         self.phones.link.send(serial, &watch_message(true));
         self.show_phone();
     }
@@ -488,6 +488,7 @@ impl App {
                 self.toggle();
             }
         }
+        self.feel_pulse(now);
         if self.phones.place.given_up(now) {
             self.phone_left_with_notice();
         }
@@ -504,6 +505,27 @@ impl App {
         self.swap_unmute(ctx);
         if let Some(at) = self.phones.place.wake() {
             ctx.request_repaint_after(at.saturating_duration_since(now).max(Duration::from_millis(30)));
+        }
+    }
+
+    /// A phone that's gone without a word (out of the network's reach) is noticed soon while it's
+    /// shown here. Its connection ends then, and a new one takes its place once it's back.
+    fn feel_pulse(&mut self, now: Instant) {
+        let phones = &mut self.phones;
+        let Some(away) = &mut phones.place.away else { return };
+        match away.pulse(now) {
+            Pulse::Fine => {}
+            Pulse::Ask(serial) => {
+                let Some(n) = super::next_number(&mut phones.connected, serial) else { return };
+                away.probed(n, now);
+                phones.link.send(serial, &probe_message(n));
+            }
+            Pulse::Gone(serial) => {
+                log::info!("link: the phone doesn't answer any more");
+                phones.link.hang_up(serial);
+                // Its end is told a moment later as well, which changes nothing then.
+                self.on_closed(serial);
+            }
         }
     }
 

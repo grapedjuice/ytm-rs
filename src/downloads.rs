@@ -1399,7 +1399,7 @@ fn sync_tag_locked(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&s
 }
 
 /// The source `video_id`'s file's lyrics tag is written from, by the listener's choice.
-fn chosen_source(video_id: &str, set: &LyricsSet) -> Option<Provider> {
+pub fn chosen_source(video_id: &str, set: &LyricsSet) -> Option<Provider> {
     let c = CHOICE.read().unwrap();
     crate::lyrics::choose(&c.order, &c.pins, video_id, set)
 }

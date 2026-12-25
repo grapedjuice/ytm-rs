@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = स्क्रीन पर फिट
 player-fill-video = स्क्रीन भरें
 player-comments = टिप्पणियाँ
+player-likes = लाइक · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = सबसे ज़्यादा दोहराया गया
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -63,6 +64,8 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } सेमीटोन
 }
 player-reverb-amount = रिवर्ब { $percent }%
+player-sound-saved = इस गाने के लिए सहेजा गया
+player-remember-song = इस गाने के लिए याद रखें
 player-playing-playlist = प्लेलिस्ट से चलाया जा रहा है
 player-playing-album = एल्बम से चलाया जा रहा है
 player-playing-artist = कलाकार से बजाना

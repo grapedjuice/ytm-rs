@@ -110,6 +110,34 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
         .await?)
 }
 
+/// A song's Lyrics tab (`MPLY…`) as the Android app gets it: each line with its time, which
+/// the web player's page leaves out. A music video's lines mostly come without theirs.
+/// Needs no sign-in. `Null`: YouTube no longer answers this version of the app (400, as
+/// 5.28 gets). That's an answer too, so the song's other lyrics are still kept on disk.
+pub async fn timed_lyrics(http: &reqwest::Client, browse_id: &str) -> anyhow::Result<Value> {
+    const VERSION: &str = "9.50.51";
+    // Only the lines: the whole answer is over 600 KB, nearly all of it the tab's layout.
+    const LINES: &str = "contents/elementRenderer/newElement/type/componentType/model/timedLyricsModel/lyricsData/timedLyricsData(lyricLine,cueRange)";
+    let body = json!({
+        "context": {"client": {"clientName": "ANDROID_MUSIC", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}},
+        "browseId": browse_id,
+    });
+    let answer = http
+        .post("https://music.youtube.com/youtubei/v1/browse")
+        .query(&[("prettyPrint", "false"), ("fields", LINES)])
+        .header("User-Agent", format!("com.google.android.apps.youtube.music/{VERSION} (Linux; U; Android 14) gzip"))
+        .header("X-YouTube-Client-Name", "21")
+        .header("X-YouTube-Client-Version", VERSION)
+        .timeout(std::time::Duration::from_secs(8))
+        .json(&body)
+        .send()
+        .await?;
+    if answer.status() == reqwest::StatusCode::BAD_REQUEST {
+        return Ok(Value::Null);
+    }
+    Ok(answer.error_for_status()?.json().await?)
+}
+
 /// Opus (itag 251, about 130-160 kbps) when the song has it and `want` takes it, else AAC.
 pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, want: Want) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &VISIONOS).await?;

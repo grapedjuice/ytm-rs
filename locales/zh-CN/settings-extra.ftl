@@ -25,6 +25,7 @@ extra-shortcuts-focused = 仅当此窗口在最前时
 extra-shortcuts-focused-desc = 其他应用在最前时，这些按键会交给那个应用。显示或隐藏窗口仍然有效。
 themes-installed = 已安装
 themes-remove = 移除
+themes-update-available = 有可用更新
 themes-import = 导入主题文件
 themes-top = 社区热门主题
 themes-browse = 浏览全部主题
@@ -37,6 +38,18 @@ themes-by-and-downloads = 作者 { $name } · { $downloads }
 themes-link-install = 安装此主题
 themes-applied = 已应用主题 { $name }
 themes-installed-toast = 已安装 { $name }
+themes-updated = { $name } 已是最新
+themes-updated-several =
+    { $count ->
+        [one] { $count } 个主题已是最新
+       *[other] { $count } 个主题已是最新
+    }
+themes-update-failed = 无法更新 { $name }。{ $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] 无法更新 { $count } 个主题。{ $reason }
+       *[other] 无法更新 { $count } 个主题。{ $reason }
+    }
 themes-removed = 已移除 { $name }
 themes-remove-failed = 无法移除 { $name }
 themes-already-included = { $name } 已经包含在内

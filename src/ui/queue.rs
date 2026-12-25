@@ -17,13 +17,10 @@ pub struct Entry {
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
-<<<<<<< HEAD
-    /// Explicitly added by the user via Play next or Add to queue (up-next mode).
-    pub queued: bool,
-=======
     /// A radio put it here (`Queue::add_radio`), so another of its mixes takes it out.
     pub radio: bool,
->>>>>>> origin/main
+    /// Explicitly added by the user via Play next or Add to queue (up-next mode).
+    pub queued: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -78,22 +75,14 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-<<<<<<< HEAD
-        Self { track, jam: jam.map(Arc::new), row: None, queued: false }
-=======
-        Self { track, jam: jam.map(Arc::new), row: None, radio: false }
->>>>>>> origin/main
+        Self { track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-<<<<<<< HEAD
-        Self { track, jam: None, row, queued: false }
-=======
-        Self { track, jam: None, row, radio: false }
->>>>>>> origin/main
+        Self { track, jam: None, row, radio: false, queued: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {

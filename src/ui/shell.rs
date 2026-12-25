@@ -1992,15 +1992,14 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             let max = MAX_SEMITONES as f32;
             tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
             app.transpose = transpose.round() as i32;
+            let mut bass = app.bass as f32;
+            tempo_slider(ui, crate::tr!("settings-eq-bass-boost"), &p::effect_amount(app.bass), &mut bass, (0.0, 100.0, 5.0), 0.0);
+            app.bass = bass.round() as u8;
             let mut reverb = app.reverb as f32;
             tempo_slider(ui, crate::tr!("settings-reverb"), &p::effect_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
             app.reverb = reverb.round() as u8;
             let now = app.reverb_room;
             card_chips(ui, &crate::audio::reverb::RoomSize::ALL, |room| (room.label(), room == now), |room| app.reverb_room = room);
-            ui.add_space(4.0);
-            let mut bass = app.bass as f32;
-            tempo_slider(ui, crate::tr!("settings-eq-bass-boost"), &p::effect_amount(app.bass), &mut bass, (0.0, 100.0, 5.0), 0.0);
-            app.bass = bass.round() as u8;
             widgets::menu_divider(ui);
             ui.add_enabled_ui(app.current().is_some(), |ui| {
                 let mut on = own;

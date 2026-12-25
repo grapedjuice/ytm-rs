@@ -5934,6 +5934,12 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
                 app.transpose = v.round() as i32;
             });
             divider(ui);
+            setting_row_wide(ui, tr!("settings-eq-bass-boost"), Some(tr!("settings-bass-desc")), SLIDER_W, |ui| {
+                let mut v = app.bass as f32;
+                step_slider(ui, &mut v, (0.0, 100.0, 5.0), Some(0.0), |v| effect_amount(v.round() as u8), tr!("settings-eq-bass-boost"));
+                app.bass = v.round() as u8;
+            });
+            divider(ui);
             setting_row_wide(ui, tr!("settings-reverb"), Some(tr!("settings-reverb-desc")), SLIDER_W, |ui| {
                 let mut v = app.reverb as f32;
                 step_slider(ui, &mut v, (0.0, 100.0, 5.0), Some(0.0), |v| effect_amount(v.round() as u8), tr!("settings-reverb"));
@@ -5951,12 +5957,6 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
                         }
                     }
                 });
-            });
-            divider(ui);
-            setting_row_wide(ui, tr!("settings-eq-bass-boost"), Some(tr!("settings-bass-desc")), SLIDER_W, |ui| {
-                let mut v = app.bass as f32;
-                step_slider(ui, &mut v, (0.0, 100.0, 5.0), Some(0.0), |v| effect_amount(v.round() as u8), tr!("settings-eq-bass-boost"));
-                app.bass = v.round() as u8;
             });
             divider(ui);
             remember_song_row(app, ui);

@@ -218,7 +218,7 @@ settings-reverb-room-size = Room size
 settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
-settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it, like the reverb.
+settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
 
 ## Remembered songs: those with an equalizer, speed and effects of their own.

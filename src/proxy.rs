@@ -866,9 +866,11 @@ pub async fn connect(host: &str, port: u16) -> anyhow::Result<TcpStream> {
             }
             let mut last_err = None;
             for ip in ips {
-                match TcpStream::connect(std::net::SocketAddr::new(ip, port)).await {
-                    Ok(s) => return Ok(s),
-                    Err(e) => last_err = Some(e),
+                // One that never answers leaves time for the next.
+                match tokio::time::timeout(Duration::from_secs(4), TcpStream::connect(SocketAddr::new(ip, port))).await {
+                    Ok(Ok(s)) => return Ok(s),
+                    Ok(Err(e)) => last_err = Some(e),
+                    Err(_) => last_err = Some(std::io::ErrorKind::TimedOut.into()),
                 }
             }
             return Err(last_err.map(anyhow::Error::from).unwrap_or_else(|| anyhow::anyhow!("no reachable address for {host}")));

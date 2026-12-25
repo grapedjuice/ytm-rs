@@ -283,7 +283,9 @@ impl Resolver {
             .no_proxy()
             .connect_timeout(DOH_CONNECT_TIMEOUT)
             .timeout(DOH_TIMEOUT)
-            .pool_idle_timeout(Duration::from_secs(60))
+            // A connection kept for later stops answering once the thread that made it does
+            // something else (`proxy::http_alone`), and lookups come from all of them.
+            .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
                     attempt.error("DoH server redirected too many times")

@@ -15,6 +15,11 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Ajustar ao ecrã
 player-fill-video = Preencher o ecrã
 player-comments = Comentários
+player-likes = Gostos · { $shown }
+# YouTube's graph of the parts of a song people play again, shown over the progress line.
+player-most-replayed = Mais repetidos
+# The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
+player-most-replayed-at = Mais repetidos · { $time }
 player-related = Relacionadas
 player-loading-related = A carregar relacionadas…
 player-no-related = Nada relacionado para esta música
@@ -59,6 +64,8 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } meios-tons
 }
 player-reverb-amount = Reverb { $percent }%
+player-sound-saved = Guardado para esta música
+player-remember-song = Memorizar para esta música
 player-playing-playlist = A tocar da lista de reprodução
 player-playing-album = A tocar do álbum
 player-playing-artist = A tocar da página do artista
@@ -83,3 +90,32 @@ player-sleep-timer = Timer de sono
 player-sleep-off = Desativado
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = Fim da faixa
+player-search-lyrics = Pesquisar letras…
+player-reset-lyrics = Repor as letras automáticas
+# Sing: turns the singer down so you can sing along
+sing = Cantar
+sing-tip = Cantar: baixar o cantor
+sing-unavailable = O Cantar não está disponível para podcasts, transmissões em direto ou faixas sem duração conhecida
+sing-intro = O Cantar baixa o cantor para poder cantar consigo, em qualquer música.
+sing-download = Precisa de uma transferência única de { $size }.
+sing-local = Corre neste computador: nada é enviado para lado nenhum.
+sing-off-idle = Nada corre enquanto estiver desligado.
+sing-install = Transferir
+sing-downloading = A transferir { $done } de { $total }
+sing-cancel = Cancelar
+sing-install-failed = A transferência não terminou: { $error }
+sing-damaged = Alguns ficheiros do Cantar ficaram danificados. Transfira-os novamente para os reparar.
+sing-turn-on = Ligar
+sing-turn-off = Desligar
+sing-reset = Repor
+sing-vocals = Vozes
+sing-preparing = A preparar as vozes…
+sing-full = Vozes completas: nada está em execução.
+sing-failed = O Cantar parou: { $error }
+sing-out-of-step = As vozes não coincidiram com esta música, pelo que toca tal como está.
+sing-jam = Só você ouve isto, não as outras pessoas na sessão.
+sing-model = Que vozes
+sing-model-all = Todas as vozes
+sing-model-lead = Apenas a voz principal
+sing-model-all-desc = Retira todas as vozes, incluindo os coros.
+sing-model-lead-desc = Mantém coros e harmonias. Uma voz principal duplicada ou em camadas pode ficar.

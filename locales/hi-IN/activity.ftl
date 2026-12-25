@@ -28,9 +28,16 @@ status-uploading = ट्रैक अपलोड हो रहा है: { $c
 status-liking = पसंदीदा ट्रैक: { $count }…
 status-downloading = “{ $title }” डाउनलोड हो रहा है
 status-downloaded = डाउनलोड किया गया “{ $title }”
+status-playlist-exported = “{ $title }” निर्यात की गई
+status-export-repeated-page = YouTube Music ने इस प्लेलिस्ट का वही पेज दो बार भेजा, इसलिए यह निर्यात नहीं हुई। बाद में फिर कोशिश करें।
 status-deleted = “{ $title }” हटाया गया
 status-playlist-loading = यह प्लेलिस्ट अभी भी लोड हो रही है। थोड़ी देर में पुनः प्रयास करें.
 status-playlist-reload = YouTube Music ने यह नहीं बताया कि ये गाने प्लेलिस्ट में कहां हैं। इसे पुनः लोड करें और पुनः प्रयास करें।
+status-song-sound-forgotten =
+    { $count ->
+        [one] इस गाने की सहेजी गई ध्वनि भुला दी गई
+       *[other] { $count } गानों की सहेजी गई ध्वनि भुला दी गई
+    }
 status-queue-changed = तब से कतार बदल गई है, इसलिए इसे पूर्ववत नहीं किया जा सकता है
 status-video-unavailable = यह वीडियो दिखाया नहीं जा सकता
 status-upload-deleted = आपके अपलोड से हटा दिया गया

@@ -8,10 +8,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lyrics::LyricsSet;
+use crate::lyrics::{LyricsSet, Provider, SyncKind};
 
-/// Bumped when what an entry holds changes, so old entries read as misses.
-const VERSION: u32 = 1;
+/// Bumped when what an entry holds changes, so old entries read as misses (`Entry::current`).
+const VERSION: u32 = 2;
 /// Custom lyrics are the user's own data, not a disposable cache: they get their own
 /// version, so bumping the cache's never touches them.
 const CUSTOM_VERSION: u32 = 1;
@@ -31,6 +31,15 @@ struct Entry {
     netease: bool,
     /// No sources: Better Lyrics answered and nobody had lyrics.
     set: LyricsSet,
+}
+
+impl Entry {
+    /// Version 1 is from before YouTube Music's own lyrics came with times. Only a song that
+    /// shows no synced lyrics (`shown` says which source does) is looked up again for them,
+    /// to spare the lyrics service.
+    fn current(&self, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> bool {
+        self.version == VERSION || self.version == 1 && shown(&self.video_id, &self.set).is_some_and(|p| p.sync() != SyncKind::Unsynced)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -126,7 +135,7 @@ impl DiskCache {
         let path = self.file(video_id, netease)?;
         let bytes = std::fs::read(&path).ok()?;
         let entry = match decode::<Entry>(&bytes) {
-            Some(e) if e.version == VERSION && e.video_id == video_id && e.netease == netease => e,
+            Some(e) if e.current(crate::downloads::chosen_source) && e.video_id == video_id && e.netease == netease => e,
             // A file of another version or that doesn't read is no use to anyone.
             _ => {
                 log::debug!("lyrics cache: {video_id} unreadable or old, dropped");
@@ -170,7 +179,7 @@ impl DiskCache {
         let (evicted, total) = crate::cache::trim(&self.dir, ".json.gz", cap, |path, _| {
             std::fs::read(path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
                 let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
-                en.version != VERSION || now.saturating_sub(en.saved) >= ttl
+                !en.current(crate::downloads::chosen_source) || now.saturating_sub(en.saved) >= ttl
             })
         });
         if evicted > 0 {
@@ -195,7 +204,7 @@ fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lyrics::{Line, Lyrics, Provider, Sync};
+    use crate::lyrics::{Line, Lyrics, Sync};
     use std::time::SystemTime;
 
     const FOUND: u64 = 1000;
@@ -278,6 +287,30 @@ mod tests {
         let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, set: set("x") };
         std::fs::write(c.file("v", false).unwrap(), encode(&old).unwrap()).unwrap();
         assert!(c.load("v", false, 1).is_none());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    /// Version 1 is from before YouTube Music's own lyrics came with times.
+    #[test]
+    fn version_1_is_a_miss_for_a_song_that_shows_no_synced_lyrics() {
+        let c = cache("version-1");
+        std::fs::create_dir_all(&c.dir).unwrap();
+        let entry = |id: &str, source: Provider| {
+            let mut set = set("x");
+            set.sources[0].provider = source;
+            Entry { version: 1, saved: 0, video_id: id.to_owned(), netease: false, set }
+        };
+        let keep = |id: &str, source: Provider| std::fs::write(c.file(id, false).unwrap(), encode(&entry(id, source)).unwrap()).unwrap();
+        keep("synced", Provider::BLyricsSynced);
+        keep("plain", Provider::YoutubePlain);
+        assert!(c.load("synced", false, 1).is_some());
+        assert!(c.load("plain", false, 1).is_none());
+        // The sweep goes by the same.
+        keep("plain", Provider::YoutubePlain);
+        c.sweep_to(1, u64::MAX);
+        assert!(c.file("synced", false).unwrap().exists() && !c.file("plain", false).unwrap().exists());
+        // Synced lyrics the listener puts after plain ones aren't what shows.
+        assert!(!entry("both", Provider::BLyricsSynced).current(|_, _| Some(Provider::YoutubePlain)));
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 

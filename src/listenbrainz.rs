@@ -183,7 +183,7 @@ pub async fn connect(http: &reqwest::Client, server: &str, token: &str) -> anyho
     };
     let queue = save_session(&data_dir, credentials.as_ref(), &session)?;
     use_session(&mut STATE.lock().unwrap(), session, queue);
-    log::info!("listenbrainz: connected as {name}");
+    log::info!("listenbrainz: connected");
     Ok(name)
 }
 

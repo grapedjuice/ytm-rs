@@ -25,6 +25,7 @@ extra-shortcuts-focused = このウィンドウがアクティブなときのみ
 extra-shortcuts-focused-desc = 別のアプリがアクティブな場合、キー入力はそのアプリに送られます。ウィンドウの表示・非表示を切り替えるショートカットは引き続き使えます。
 themes-installed = インストール済み
 themes-remove = 削除
+themes-update-available = 更新あり
 themes-import = テーマファイルをインポート
 themes-top = コミュニティの人気テーマ
 themes-browse = すべてのテーマを見る
@@ -37,6 +38,18 @@ themes-by-and-downloads = 作者：{ $name } · { $downloads }
 themes-link-install = このテーマをインストール
 themes-applied = テーマ「{ $name }」を適用しました
 themes-installed-toast = 「{ $name }」をインストールしました
+themes-updated = { $name } は最新です
+themes-updated-several =
+    { $count ->
+        [one] { $count } 件のテーマが最新です
+       *[other] { $count } 件のテーマが最新です
+    }
+themes-update-failed = { $name } を更新できませんでした。{ $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] { $count } 件のテーマを更新できませんでした。{ $reason }
+       *[other] { $count } 件のテーマを更新できませんでした。{ $reason }
+    }
 themes-removed = 「{ $name }」を削除しました
 themes-remove-failed = 「{ $name }」を削除できませんでした
 themes-already-included = 「{ $name }」はすでに含まれています

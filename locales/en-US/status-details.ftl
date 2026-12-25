@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] Removed from playlist
        *[other] Removed from { $count } playlists
     }
+status-saved-to = Saved to { $playlist }
 status-playlist-updated = Playlist updated
 status-playlists-updated = Playlists updated
 status-picture-unreadable = Couldn't read that picture. Try a JPEG, PNG or WebP.
@@ -30,6 +31,7 @@ status-library-saved = Saved to library
 status-library-removed = Removed from library
 status-speed-dial-pinned = Pinned to Listen again
 status-speed-dial-unpinned = Unpinned from Listen again
+status-artist-hidden = { $name } is hidden. Bring them back in Settings › Content & ratings.
 status-hidden-from-sidebar = Hidden from the sidebar. Show it again from its menu in Library › Playlists.
 status-unsubscribed = Unsubscribed
 status-subscribe-failed = Couldn't subscribe

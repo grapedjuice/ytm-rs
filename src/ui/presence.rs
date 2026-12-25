@@ -370,7 +370,11 @@ fn profile_card(ui: &mut Ui, c: &Card, width: f32) {
     if let Some(art) = &c.art {
         let r = Rect::from_min_size(pos2(x, y), Vec2::splat(ART));
         ui.painter().rect_filled(r, 8.0, theme::glass(0.08));
-        widgets::paint_remote(ui, art, r, 8.0, full_uv(), Color32::WHITE);
+        if crate::covers::hidden() {
+            widgets::cover_note(ui, r);
+        } else {
+            widgets::paint_remote(ui, art, r, 8.0, full_uv(), Color32::WHITE);
+        }
         if let Some(pic) = &c.badge {
             let b = Rect::from_center_size(r.right_bottom() - vec2(3.0, 3.0), Vec2::splat(22.0));
             ui.painter().circle_filled(b.center(), 13.5, Color32::from_black_alpha(200));
@@ -378,6 +382,7 @@ fn profile_card(ui: &mut Ui, c: &Card, width: f32) {
             // The app icon's badge is in the app: the website may not serve it yet.
             match crate::appicon::Variant::by_badge_url(&pic.url) {
                 Some(v) => egui::Image::from_bytes(format!("bytes://discord-badge/{}.png", v.id), v.badge).corner_radius(11.0).paint_at(ui, b),
+                None if crate::covers::hidden() => widgets::cover_note(ui, b),
                 None => widgets::paint_remote(ui, &pic.url, b, 11.0, full_uv(), Color32::WHITE),
             }
         }

@@ -15,6 +15,8 @@ player-with-shortcut = { $action }（{ $key }）
 player-fit-video = 画面内に収める
 player-fill-video = 画面いっぱいに表示
 player-comments = コメント
+# The player bar heart's tooltip: how many people like the song on YouTube, "Likes · 69.7K". { $shown } is the count written short.
+player-likes = 高評価 · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = 最も繰り返し再生された部分
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -63,6 +65,8 @@ player-pitch-semitones =
        *[other] { $pitch } 半音
     }
 player-reverb-amount = リバーブ { $percent }%
+player-sound-saved = この曲用に保存済み
+player-remember-song = この曲用に記憶する
 player-playing-playlist = プレイリストから再生中
 player-playing-album = アルバムから再生中
 player-playing-artist = アーティストから再生中

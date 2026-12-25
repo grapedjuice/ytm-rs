@@ -19,3 +19,43 @@ extra-shortcuts-blocked = El sistema no permitió configurar los atajos de Aeri.
 extra-unavailable-here = No disponible aquí
 extra-shortcut-app-conflict = Puede que otra aplicación lo use
 extra-reset = Restablecer
+extra-shortcut-clear = Borrar
+extra-shortcuts-on = Usar atajos globales
+extra-shortcuts-focused = Solo cuando esta ventana está en primer plano
+extra-shortcuts-focused-desc = Cuando otra aplicación está en primer plano, recibe estas teclas en su lugar. Mostrar u ocultar la ventana sigue funcionando.
+themes-installed = Instalados
+themes-remove = Quitar
+themes-update-available = Actualización disponible
+themes-import = Importar archivo de tema
+themes-top = Temas destacados de la comunidad
+themes-browse = Explorar todos los temas
+themes-downloads =
+    { $count ->
+        [one] 1 descarga
+       *[other] { $count } descargas
+    }
+themes-by-and-downloads = de { $name } · { $downloads }
+themes-link-install = Instalar este tema
+themes-applied = Tema { $name } aplicado
+themes-installed-toast = Se instaló { $name }
+themes-updated = { $name } está actualizado
+themes-updated-several =
+    { $count ->
+        [one] { $count } tema está actualizado
+       *[other] { $count } temas están actualizados
+    }
+themes-update-failed = No se pudo actualizar { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] No se pudo actualizar { $count } tema. { $reason }
+       *[other] No se pudieron actualizar { $count } temas. { $reason }
+    }
+themes-removed = Se quitó { $name }
+themes-remove-failed = No se pudo quitar { $name }
+themes-already-included = { $name } ya está incluido
+themes-failed-unreachable = No se pudo conectar con el sitio de temas. Comprueba tu conexión e inténtalo de nuevo.
+themes-failed-no-site = Instalar temas desde el sitio aún no está disponible.
+themes-failed-not-found = No se encontró ese tema. Puede que haya sido eliminado.
+themes-failed-newer = Este tema necesita una versión más reciente de Aeri.
+themes-failed-invalid = Ese no es un archivo de tema válido.
+themes-failed-save = No se pudo guardar el tema.

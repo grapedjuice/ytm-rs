@@ -194,14 +194,22 @@ struct Entry {
 /// Settings' categories and sections, by their titles. One named as its category opens
 /// that; any other is looked for with Settings' own search.
 /// As Settings titles them, in this run's language: a search for one finds it there.
-fn sections() -> [(&'static str, SettingsTab); 30] {
+fn sections() -> [(&'static str, SettingsTab); 36] {
     use SettingsTab::*;
-    let mut all = [("", Account); 30];
+    let mut all = [("", General); 36];
     // Each category as itself, then the sections that aren't named as theirs.
     for (slot, tab) in all.iter_mut().zip(SettingsTab::ALL) {
         *slot = (tab.label(), tab);
     }
-    all[18..].copy_from_slice(&[
+    all[SettingsTab::ALL.len()..].copy_from_slice(&[
+        (tr!("settings-section-text"), Appearance),
+        (tr!("settings-section-layout"), Appearance),
+        (tr!("settings-background"), Appearance),
+        (tr!("settings-section-motion"), Appearance),
+        (tr!("settings-app-icon"), Appearance),
+        ("Discord", Connections),
+        (tr!("settings-section-between-songs"), Playback),
+        (tr!("settings-section-translation"), Lyrics),
         (tr!("settings-playback-speed"), Playback),
         (tr!("settings-lyrics-timing"), Lyrics),
         (tr!("settings-lyrics-sources"), Lyrics),
@@ -212,7 +220,7 @@ fn sections() -> [(&'static str, SettingsTab); 30] {
         (tr!("settings-window"), General),
         (crate::tr!("extra-system-shortcuts"), Shortcuts),
         (tr!("settings-network"), Advanced),
-        (tr!("settings-storage"), Advanced),
+        (tr!("settings-storage"), Downloads),
         (tr!("settings-updates"), About),
     ]);
     all
@@ -273,6 +281,7 @@ fn entries(app: &App) -> Vec<Entry> {
         }
     }
     add(Group::Pages, Command::Go(Page::Jam), crate::tr!("nav-listen-together"), "", icon::USERS);
+    add(Group::Pages, Command::Go(Page::Recap), crate::tr!("nav-recap"), "", icon::CHART);
     add(Group::Pages, Command::Go(Page::Transfer), crate::tr!("transfer-title"), "", icon::UPLOAD);
     add(Group::Pages, Command::Go(Page::Settings), crate::tr!("settings-title"), "", icon::SETTINGS);
     let song = app.current().is_some();
@@ -671,7 +680,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
 
 fn heading(ui: &mut Ui, label: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, label.to_uppercase(), theme::semibold(11.0), theme::text_faint());
+    ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, crate::i18n::upper(label), theme::semibold(11.0), theme::text_faint());
 }
 
 fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_pressed: Option<bool>) -> (egui::Response, bool) {
@@ -793,7 +802,7 @@ mod tests {
     #[test]
     fn sections_are_in_settings() {
         // A renamed section would else turn into a plain search for its old name.
-        let code = [include_str!("pages.rs"), include_str!("hotkeys.rs"), include_str!("transfer.rs")]
+        let code = [include_str!("pages.rs"), include_str!("hotkeys.rs"), include_str!("transfer.rs"), include_str!("presence.rs")]
             .concat()
             .replace("crate::", "");
         // A section's title, written out or by its message's id.

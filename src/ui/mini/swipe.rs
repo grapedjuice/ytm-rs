@@ -17,11 +17,26 @@ pub(super) struct Swipe {
     slide: Option<CornerSlide>,
 }
 
+/// The snapping pill's wait to stand still. Apart from `Swipe`, whose gesture state is
+/// cleared while swiping is off.
+#[derive(Default)]
+pub(super) struct Snap {
+    /// Where the window last stood still, and since when (app time, s).
+    still: Option<(Rect, f64)>,
+    /// A snapping slide has just reached its end.
+    landed_now: bool,
+    /// Where the window was left after the last such slide, and where it was sent:
+    /// a system that keeps it elsewhere isn't asked again until it moves or the place does.
+    landed: Option<(Pos2, Pos2)>,
+}
+
 struct CornerSlide {
     pos: Pos2,
     to: Pos2,
     velocity: Vec2,
     updated: f64,
+    /// Started by `snap_when_still`, not by a swipe.
+    snapping: bool,
 }
 
 impl CornerSlide {
@@ -31,7 +46,7 @@ impl CornerSlide {
         // Only the flick toward the corner launches the window. A short trip needs
         // less launch speed to brake before the edge, even with an accelerated trackpad.
         let speed = flick.dot(axis).clamp(0.0, (rate * travel.length()).min(3000.0));
-        Self { pos, to, velocity: axis * speed, updated: now }
+        Self { pos, to, velocity: axis * speed, updated: now, snapping: false }
     }
 
     fn advance(&mut self, now: f64, rate: f32) {
@@ -102,6 +117,11 @@ impl Swipe {
     }
 }
 
+/// Whether the window stays put for now: the pointer has it, or a menu is open over it.
+fn held(ctx: &egui::Context) -> bool {
+    egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_down())
+}
+
 /// The range of window origins between the four snap positions, in viewport points.
 fn corner_origins(area: Rect, size: Vec2, margin: f32) -> Rect {
     let space = (area.size() - size).max(Vec2::ZERO);
@@ -115,6 +135,23 @@ pub(super) fn pill_alignment(ctx: &egui::Context, frame: &eframe::Frame) -> f32 
     let origins = corner_origins(area, outer.size(), super::MARGIN / ctx.zoom_factor());
     // Follow the window between edges so a collapsed pill also slides smoothly across.
     egui::remap_clamp(outer.left(), origins.x_range(), 0.0..=1.0)
+}
+
+/// How close (in points) a dropped pill has to come to one of its places for
+/// `mini_pill_snap` to slide it there.
+const SNAP_REACH: f32 = 24.0;
+
+/// The snapping pill's place: of the four corners and the middles of the top and bottom
+/// edges, the one nearest to the pill `outer` if it's within `reach`, and whether that's
+/// at the bottom.
+fn nearest_place(area: Rect, outer: Rect, margin: f32, reach: f32) -> Option<(Pos2, bool)> {
+    let origins = corner_origins(area, outer.size(), margin);
+    [origins.left(), origins.center().x, origins.right()]
+        .into_iter()
+        .flat_map(|x| [egui::pos2(x, origins.top()), egui::pos2(x, origins.bottom())])
+        .filter(|place| place.distance(outer.min) <= reach)
+        .min_by(|a, b| a.distance(outer.min).total_cmp(&b.distance(outer.min)))
+        .map(|place| (place, outer.center().y >= area.center().y))
 }
 
 /// A nearly straight swipe keeps the nearer edge on the other axis. A diagonal
@@ -131,8 +168,13 @@ fn corner(area: Rect, outer: Rect, delta: Vec2, margin: f32) -> (Pos2, bool) {
 
 impl super::Mini {
     pub(in crate::ui) fn swipe_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if !self.swipe_to_corner || !self.showing() || raw.viewport().outer_rect.is_none() || egui::Popup::is_any_open(ctx) || ctx.input(|i| i.pointer.any_down()) {
+        if !self.showing() || raw.viewport().outer_rect.is_none() || held(ctx) {
             self.swipe = Swipe::default();
+            return;
+        }
+        if !self.swipe_to_corner {
+            // The snapping pill's slide goes on without swiping.
+            self.swipe = Swipe { slide: self.swipe.slide.take(), ..Swipe::default() };
             return;
         }
         let pointer = ctx.input(|i| i.pointer.hover_pos());
@@ -156,6 +198,7 @@ impl super::Mini {
         if !self.showing() || super::moving() {
             self.swipe.slide = None;
             self.swipe.flick = None;
+            self.snap.still = None;
             return;
         }
         let rate = 1.0 / theme::secs(0.025) as f32;
@@ -169,7 +212,9 @@ impl super::Mini {
             let flick = finger_direction(flick);
             // The pill goes to the corner, not the room around it in its window.
             let pad = vec2(0.0, super::pad());
-            let (to, bottom) = corner(area, Rect::from_min_max(outer.min + pad, outer.max - pad), flick, super::MARGIN / ctx.zoom_factor());
+            let pill = Rect::from_min_max(outer.min + pad, outer.max - pad);
+            let margin = super::MARGIN / ctx.zoom_factor();
+            let (to, bottom) = corner(area, pill, flick, margin);
             let to = to - pad;
             if self.card {
                 // The card stays on the screen: away from the edge the pill goes to.
@@ -181,11 +226,15 @@ impl super::Mini {
                 self.swipe.slide = Some(CornerSlide::new(outer.min, to, flick, rate, now));
             }
         }
-        let Some(slide) = &self.swipe.slide else { return };
         let half_pixel = 0.5 / ctx.pixels_per_point();
+        if self.swipe.slide.is_none() && self.pill_snap && super::pill_now() {
+            self.snap_when_still(ctx, frame, now, rate, half_pixel);
+        }
+        let Some(slide) = &self.swipe.slide else { return };
         let settled = slide.pos.distance(slide.to) <= half_pixel && slide.velocity.length() <= rate * half_pixel;
         let pos = if settled || theme::anim_off() {
             let to = slide.to;
+            self.snap.landed_now = slide.snapping;
             self.swipe.slide = None;
             to
         } else {
@@ -193,6 +242,50 @@ impl super::Mini {
             slide.pos
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+    }
+}
+
+impl super::Mini {
+    /// Once the pill has stood still for a moment (dragged, shown, or its screen changed),
+    /// it slides to the corner or edge middle it's near, if any.
+    fn snap_when_still(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64, rate: f32, half_pixel: f32) {
+        let landed_now = std::mem::take(&mut self.snap.landed_now);
+        // `swipe_input` stops a slide then: one started here would begin again every frame.
+        if held(ctx) {
+            self.snap.still = None;
+            return;
+        }
+        let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
+        let Some(area) = work_area(ctx, frame) else { return };
+        let since = match self.snap.still {
+            Some((at, since)) if at.min.distance(outer.min) < half_pixel && (at.size() - outer.size()).length() < half_pixel => since,
+            _ => {
+                self.snap.still = Some((outer, now));
+                now
+            }
+        };
+        let pad = vec2(0.0, super::pad());
+        let pill = Rect::from_min_max(outer.min + pad, outer.max - pad);
+        let margin = super::MARGIN / ctx.zoom_factor();
+        // Dropped away from every place: it stays where it was put.
+        let Some((to, bottom)) = nearest_place(area, pill, margin, SNAP_REACH / ctx.zoom_factor()) else { return };
+        let to = to - pad;
+        if landed_now {
+            self.snap.landed = Some((outer.min, to));
+        }
+        let near = |a: Pos2, b: Pos2| a.distance(b) <= half_pixel;
+        if near(outer.min, to) || self.snap.landed.is_some_and(|(at, sent)| near(at, outer.min) && near(sent, to)) {
+            return;
+        }
+        let wait = super::SNAP_AFTER - (now - since);
+        if wait > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.05)));
+            return;
+        }
+        if self.card {
+            self.up = bottom;
+        }
+        self.swipe.slide = Some(CornerSlide { snapping: true, ..CornerSlide::new(outer.min, to, Vec2::ZERO, rate, now) });
     }
 }
 
@@ -294,6 +387,21 @@ mod tests {
             assert_eq!(snap(bottom, 0.0, 40.0), bottom);
         }
         assert_eq!(corner(area, Rect::from_min_size(free, area.size() * 2.0), vec2(40.0, 30.0), 16.0).0, area.min);
+    }
+
+    #[test]
+    fn a_dropped_pill_snaps_only_near_a_corner_or_edge_middle() {
+        let area = Rect::from_min_max(pos2(-1200.0, 50.0), pos2(-200.0, 850.0));
+        let size = vec2(300.0, 120.0);
+        let place = |from| nearest_place(area, Rect::from_min_size(from, size), 16.0, 24.0);
+        let (top_left, bottom_middle, bottom_right) = (pos2(-1184.0, 66.0), pos2(-850.0, 714.0), pos2(-516.0, 714.0));
+        assert_eq!(place(pos2(-1170.0, 75.0)), Some((top_left, false)));
+        assert_eq!(place(pos2(-860.0, 700.0)), Some((bottom_middle, true)));
+        assert_eq!(place(pos2(-500.0, 730.0)), Some((bottom_right, true)), "also from past the place");
+        assert_eq!(place(bottom_right), Some((bottom_right, true)), "its own place stays put");
+        // Further away than the reach, or between places: left where it was dropped.
+        assert_eq!(place(pos2(-1150.0, 66.0)), None);
+        assert_eq!(place(pos2(-900.0, 400.0)), None);
     }
 
     fn pad(phase: TouchPhase, delta: Vec2) -> Event {

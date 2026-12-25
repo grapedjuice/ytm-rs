@@ -22,6 +22,12 @@ settings-group-listening = Ascultare
 settings-group-look = Aspect
 settings-group-accounts = Conturi
 settings-group-app = Aplicație
+settings-group-more = Altele
+settings-section-text = Text și dimensiune
+settings-section-layout = Aranjare
+settings-section-motion = Mișcare
+settings-section-between-songs = Între melodii
+settings-section-translation = Traducere și transliterare
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Rezultatele căutării
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -56,6 +62,8 @@ settings-no-channel = { $name } (fără canal)
 settings-another-channel = Alt canal
 settings-channel-not-during-transfer = Indisponibil în timpul transferului
 settings-switching = Se schimbă canalul…
+settings-music-premium = Contul meu are YouTube Music Premium
+settings-music-premium-desc = Activează dacă piesele pornesc greu când ești conectat cu Music Premium. Vor porni prin playerul integrat mai rapid, iar dacă YouTube refuză una, se va reda ca de obicei.
 
 ## Playback
 
@@ -89,6 +97,10 @@ settings-double-click-play = Dublu clic pentru a reda o piesă
 settings-double-click-play-desc = Un singur clic selectează piesa din listă. Dă dublu clic ca să o redai.
 settings-hide-explicit-songs = Ascunde piesele cu conținut explicit
 settings-hide-explicit-songs-desc = Exclude piesele marcate cu E din liste, căutări, lista de redare și redarea automată. Piesa aflată deja în redare continuă până la final.
+settings-hidden-artists = Artiști ascunși
+settings-hidden-artists-none = Niciun artist ascuns. Pentru a ascunde unul, folosește Ascunde artistul pe pagina lui sau în meniul unei piese.
+settings-hidden-songs = Piese ascunse
+settings-hidden-songs-none = Nicio piesă ascunsă. Pentru a ascunde una, folosește Ascunde piesa din meniul ei.
 settings-playlist-suggestions = Piese sugerate în playlisturi
 settings-playlist-suggestions-desc = La finalul fiecărui playlist creat de tine, afișează piesele sugerate de YouTube Music și un buton de adăugare pentru fiecare piesă.
 settings-show-podcasts = Arată podcasturile
@@ -147,7 +159,8 @@ settings-couldnt-play-on = Redarea pe { $name } a eșuat. Se redă pe acest comp
 settings-windows-default = Implicit în Windows
 settings-system-default = Implicit în sistem
 settings-not-connected = { $name } (neconectat)
-settings-normalization-off-desc = Piesele se redau la volumul original. Modul Normal le aduce pe toate la același nivel, iar modul Încet la un nivel comun mai scăzut.
+settings-normalization-off-desc = Piesele se redau la volumul original. Modul Normal le aduce pe toate la același nivel, modul Tare la un nivel comun mai ridicat, iar modul Încet la un nivel comun mai scăzut.
+settings-normalization-loud-desc = Piesele se redau la același nivel, mai ridicat, cu 3 dB peste Normal: volumul pieselor puternice scade mai puțin, iar al celor mai slabe crește cu până la 6 dB.
 settings-normalization-normal-desc = Piesele se redau la același nivel. Volumul pieselor puternice scade ca pe YouTube Music, iar al celor mai slabe crește cu până la 6 dB.
 settings-normalization-quiet-desc = Piesele se redau la același nivel mai scăzut. Volumul pieselor puternice scade mai mult, astfel încât rareori trebuie mărit cel al pieselor mai slabe.
 # After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
@@ -190,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Viteză și efecte
-settings-playback-speed-desc = Redă piesele mai repede sau mai încet, în altă tonalitate sau cu reverberație. Poți folosi și butonul din bara de redare. Versurile rămân sincronizate. Setările se resetează la fiecare pornire a aplicației.
+settings-playback-speed-desc = Redă piesele mai repede sau mai încet, în altă tonalitate sau cu reverberație. Poți folosi și butonul din bara de redare. Versurile rămân sincronizate. Setările se resetează la fiecare pornire a aplicației, cu excepția pieselor pe care i-ai spus să le memoreze.
 settings-speed = Viteză
+settings-podcast-speed = Viteză podcasturi
+settings-podcast-speed-desc = Episoadele de podcast se redau în schimb la această viteză, care rămâne salvată la repornirea Aeri. Viteza din bara de redare o modifică în timp ce rulează un episod.
 settings-keep-pitch = Păstrează tonalitatea
 settings-keep-pitch-desc = Schimbă viteza fără a modifica înălțimea sunetului. Cu opțiunea dezactivată, înălțimea se schimbă odată cu viteza, ca pe un disc de vinil.
 settings-transpose = Transpunere
@@ -203,6 +218,16 @@ settings-reverb-room = Cameră
 settings-reverb-hall = Sală
 settings-reverb-big-hall = Sală mare
 settings-playback-speed-jam-note = În timpul unei sesiuni se revine la redarea normală, ca toată lumea să audă aceeași piesă.
+settings-remembered-songs = Piese memorate
+settings-remembered-eq = Egalizator: { $preset }
+settings-remembered-forget = Uită
+settings-remembered-forget-all = Uită tot
+settings-remembered-count =
+    { RO_PLURAL($count) ->
+        [one] { $count } piesă
+        [few] { $count } piese
+       *[other] { $count } de piese
+    }
 settings-sources = Surse
 settings-sources-empty = Adaugă propria sursă audio. Piesele disponibile acolo se vor reda din acea sursă. Aeri nu oferă surse.
 settings-sources-note = Sursele sunt verificate în această ordine, înainte de YouTube Music. Modificările se aplică de la următoarea piesă.
@@ -221,6 +246,7 @@ settings-source-no-search = Sursa nu poate căuta piese, așa că nu poate fi fo
 settings-source-declined = Sursa nu acceptă cereri de la Aeri.
 settings-source-already-added = Această sursă este deja în listă.
 settings-source-save-failed = Nu s-au putut salva sursele: { $error }
+settings-source-answered = Această sursă a răspuns.
 
 ## Music videos
 
@@ -253,10 +279,13 @@ settings-roman-only-desc = Afișează fiecare vers în alfabetul latin. Dacă tr
 settings-translation = Traducere
 settings-translation-desc = Versurile sunt traduse de Unison sau, dacă nu este posibil, de Google. Dacă versurile includ deja o traducere, se folosește aceasta.
 settings-translate-into = Tradu în
+settings-translate-fallback = Limbă de traducere de rezervă
+settings-translate-fallback-desc = Folosită când versurile piesei sunt deja în limba principală de traducere.
+settings-translate-fallback-none = Niciuna
 settings-skip-translation = Nu traduce din aceste limbi
 settings-skip-translation-desc = Păstrează versurile originale când sursa indică una dintre aceste limbi. Transliterarea rămâne disponibilă.
 settings-lyrics-look = Stilul versurilor
-settings-lyrics-look-desc = Folosește stilul versurilor din altă temă, de exemplu Spicy, și păstrează tema ta pentru restul aplicației.
+settings-lyrics-look-desc = Versurile altei teme instalate, în timp ce restul aplicației o păstrează pe a ta.
 settings-text-size = Dimensiunea textului
 settings-text-size-desc = Mărește sau micșorează versurile în raport cu dimensiunea stabilită de temă.
 settings-larger = Mai mare
@@ -296,7 +325,7 @@ settings-earlier = Mai devreme
 
 settings-netease-source-desc = Caută piesa pe NetEase Cloud Music după titlu, artist și durată. O sursă bună pentru piese chinezești, care oferă adesea traduceri în chineză și transliterări.
 settings-lyrics-sources = Surse de versuri
-settings-lyrics-sources-note = Sursele sunt încercate în această ordine. Dezactivează o sursă pentru a o omite. Din bara de sub versuri poți alege altă sursă pentru o singură piesă.
+settings-lyrics-sources-note = Sursele sunt încercate în această ordine. Dezactivează o sursă pentru a o omite. Din meniul ⋯ al ecranului de redare poți alege altă sursă pentru o singură piesă.
 settings-lower = Mai jos
 settings-higher = Mai sus
 
@@ -315,10 +344,14 @@ settings-accent-coloured-controls = Comenzi în culoarea de accent
 settings-accent-coloured-controls-desc = Butonul de redare și glisorul de volum folosesc culoarea de accent, la fel ca bara de progres.
 settings-always-show-seek-knob = Arată mereu cursorul de redare
 settings-always-show-seek-knob-desc = În temele care îl includ, cursorul de pe bara de progres rămâne vizibil și când nu treci cu mouse-ul peste el.
+settings-quality-badge = Calitatea lângă numele piesei
+settings-quality-badge-desc = Afișează insigna de calitate audio lângă titlul piesei în locul antetului din În redare.
 settings-centered-search-bar = Bară de căutare centrată
 settings-centered-search-bar-desc = Mută câmpul de căutare de lângă butoanele de navigare în mijlocul barei de sus.
 settings-artist-column = Coloană pentru artiști în listele de piese
 settings-artist-column-desc = În listele de piese suficient de late, artiștii apar într-o coloană separată în loc să apară sub titlu.
+settings-hide-covers = Ascunde coperțile
+settings-hide-covers-desc = Lasă fiecare copertă ca o dală neutră și nu descarcă imagini, astfel încât fundalul și culorile de accent să vină din temă, nu din piesă.
 settings-animated-background = Fundal animat
 settings-animated-background-desc = Coperta albumului se mișcă lent în fundal în temele cu fundal animat.
 settings-background-speed = Viteza fundalului
@@ -341,7 +374,7 @@ settings-flat-background-colour = Culoare de fundal
 settings-frosted-glass = Sticlă mată
 settings-frosted-glass-desc = Meniurile și barele plutitoare estompează fundalul în temele compatibile. Dacă dezactivezi opțiunea, devin puțin mai opace.
 settings-classic-title-bar = Bară de titlu clasică
-settings-classic-title-bar-desc = Butoanele ferestrei revin la aspectul de dinainte de versiunea 2.0.2, pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului revin lângă ele.
+settings-classic-title-bar-desc = Butoane de fereastră pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului stau lângă ele.
 settings-pulse-with-the-music = Pulsează în ritmul muzicii
 settings-pulse-with-the-music-desc = Fundalul se dilată în ritmul muzicii în temele cu fundal animat.
 settings-visualizer = Vizualizator
@@ -351,7 +384,7 @@ settings-dim-bright-covers-desc = Întunecă fundalul când coperta este luminoa
 settings-font = Font
 settings-font-desc = Pentru toată aplicația, inclusiv versurile. Poți folosi orice font instalat pe computer, de exemplu unul creat pentru limba ta.
 settings-themes = Teme
-settings-themes-note = Adaptate din temele comunității Better Lyrics. Fiecare schimbă fundalul, versurile, coperta, bara de redare și restul aplicației. Toate setările de mai sus funcționează cu orice temă.
+settings-themes-included-note = Fiecare temă restilizează fundalul, versurile, coperta, bara de redare și restul aplicației, iar toate setările de mai sus funcționează în fiecare dintre ele. Aeri include aceste două teme și poți instala mai multe mai jos.
 settings-zoom = Zoom
 settings-zoom-desc = Mărește sau micșorează întreaga interfață. Poți folosi și Ctrl + plus sau Ctrl + minus. Ctrl + 0 revine la 100%.
 settings-window-material-desc = Folosește materialul din Windows 11 în locul fundalului temei.
@@ -374,10 +407,14 @@ settings-mini-autohide = Ascunde automat comenzile
 settings-mini-swipe = Glisează spre un colț
 settings-mini-swipe-desc = Glisează cu două degete pe touchpad deasupra miniplayerului pentru a-l muta într-un colț al ecranului în loc să modifici volumul.
 settings-mini-autohide-desc = În modul versuri, bara de sus și comenzile de redare se retrag. Rămân doar versurile. Comenzile reapar când treci cu mouse-ul peste miniplayer.
+settings-mini-next-line = Afișează versul următor
+settings-mini-next-line-desc = Dacă încap ambele versuri, următorul apare sub cel curent într-o nuanță mai estompată.
 settings-mini-translation = Afișează traducerea versurilor
 settings-mini-translation-desc = Dacă ai activat traducerea în secțiunea Versuri, aceasta apare sub fiecare vers pe card sau în locul lui în capsulă.
 settings-mini-pill-extended = Păstrează capsula extinsă în modul versuri
 settings-mini-pill-extended-desc = Când afișează versuri, miniplayerul rămâne la lățimea maximă pentru a lăsa mai mult loc textului. Comenzile apar când treci cu mouse-ul peste el.
+settings-mini-pill-snap = Fixează la loc după tragere
+settings-mini-pill-snap-desc = O pastilă eliberată lângă un colț al ecranului, sau lângă mijlocul marginii de sus ori de jos, alunecă în acel loc. Eliberată oriunde altundeva, rămâne unde ai pus-o.
 settings-mini-cover-bg = Copertă ca fundal
 settings-mini-cover-bg-desc = Coperta piesei umple miniplayerul și apare estompată în spatele versurilor și comenzilor.
 settings-mini-cover-blur = Gradul de estompare a copertei
@@ -475,8 +512,8 @@ settings-window = Fereastră
 settings-open-on = Pagina de pornire
 settings-open-on-desc = Pagina care se deschide la pornire. Filele bibliotecii, cu excepția descărcărilor, necesită conectare. Dacă nu te-ai conectat, se deschide pagina principală.
 settings-home = Acasă
-settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Din meniul pictogramei poți afișa sau ascunde fereastra ori închide aplicația. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
-settings-close-to-tray-desc = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a readuce fereastra sau clic dreapta pentru a o ascunde, a o afișa ori a închide aplicația.
+settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra, ori folosește meniul pentru a o afișa, a o ascunde ori a închide aplicația. Pe unele desktopuri, cum ar fi GNOME, un clic deschide meniul. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
+settings-close-to-tray-desc = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra ori clic dreapta pentru a o ascunde, a o afișa ori a închide aplicația.
 settings-close-to-tray = Închide în zona de notificare
 settings-autostart = Pornește la conectare
 settings-autostart-desc = Pornește aplicația când te conectezi la computer. Opțiunea „În zona de notificare” activează și „Închide în zona de notificare”.
@@ -486,7 +523,9 @@ settings-autostart-minimized = Minimizat
 settings-autostart-tray = În zona de notificare
 settings-autostart-failed = Nu s-a putut modifica pornirea automată: { $error }
 settings-tray-click-plays = Clic pe pictograma din zona de notificare pentru redare sau pauză
-settings-tray-click-plays-desc = Un clic pe pictogramă pornește sau întrerupe redarea după o scurtă întârziere. Un dublu clic readuce fereastra, la fel ca un singur clic când nu e nimic de redat.
+settings-tray-click-plays-desc = Un clic pe pictogramă pornește sau întrerupe redarea după o scurtă întârziere, în loc să afișeze sau să ascundă fereastra. Un dublu clic afișează sau ascunde fereastra, la fel ca un singur clic când nu e nimic de redat.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = Acest desktop nu are o zonă de notificare pentru pictogramă. Pe GNOME, extensia AppIndicator adaugă una.
 settings-song-notifications-desc = Când începe o piesă nouă și fereastra este minimizată, în zona de notificare sau în spatele altor ferestre, arată o notificare cu titlul, artistul și coperta.
 settings-song-notifications-unavailable = Necesită instalarea aplicației. Windows afișează notificări doar pentru aplicațiile din meniul Start.
 settings-song-notifications = Notificări despre piese
@@ -610,6 +649,18 @@ settings-audio-cache = Păstrează pe disc piesele redate
 settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu fie descărcate din nou când le reasculți. Piesele descărcate au în continuare prioritate. Dacă dezactivezi opțiunea, piesele rămân pe disc până când golești memoria cache.
 settings-audio-cache-limit = Spațiu pentru piesele redate
 settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
+settings-history = Păstrează istoricul de ascultare
+settings-history-desc = Notează ce asculți și cât auzi, pentru statisticile tale. Rămâne pe acest computer și nu este trimis nicăieri. Dacă e oprit, nu se mai notează nimic nou.
+settings-history-data = Istoric de ascultare
+settings-clear-history = Golește istoricul
+settings-export-history = Exportă istoricul
+settings-history-cleared = Istoricul de ascultare a fost golit
+# { $count } is how many plays were written to the file.
+settings-history-exported = { RO_PLURAL($count) ->
+    [one] S-a exportat { $count } redare
+    [few] S-au exportat { $count } redări
+   *[other] S-au exportat { $count } de redări
+    }
 
 ## Keyboard shortcuts
 
@@ -692,7 +743,7 @@ settings-version-copied = Versiune copiată
 settings-log-files = Fișiere jurnal
 settings-log-files-desc = Fișierele aeri.log din sesiunea curentă și aeri.prev.log din cea anterioară, pe care le poți atașa la raportarea unei erori.
 settings-about-lyrics-sources = API Better Lyrics: LRCLIB, QQ, KuGou și Better Lyrics TTML
-settings-about-themes-credit = Adaptate din magazinul de teme Better Lyrics. Fiecare card menționează creatorii temei.
+settings-about-themes-credit = Create de comunitate, multe adaptate din magazinul de teme Better Lyrics; fiecare card menționează creatorii
 settings-background = Fundal
 settings-about-background-credit = O adaptare a Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Fonturi și pictograme

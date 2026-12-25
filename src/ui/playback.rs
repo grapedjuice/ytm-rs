@@ -22,6 +22,8 @@ enum Start {
     Usual,
     Swap,
     Kept,
+    /// The song the hook preview plays goes on as the player's, from about here.
+    Carry(Duration),
 }
 
 /// Whether a play shows video: the Song/Video switch's choice for it, or the "Show music
@@ -404,8 +406,17 @@ impl App {
         self.play_list_filling(tracks, start, None);
     }
 
+    /// `tracks`, whose first song the hook preview is playing, at `at`: it goes on without a break.
+    pub(super) fn play_list_carrying(&mut self, tracks: Vec<Track>, at: Duration) {
+        self.play_list_as(tracks, 0, None, Start::Carry(at));
+    }
+
     /// `fill`: the queue is a playlist still coming in, and its other songs follow.
     pub(super) fn play_list_filling(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>) {
+        self.play_list_as(tracks, start, fill, Start::Usual);
+    }
+
+    fn play_list_as(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>, how: Start) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
@@ -426,7 +437,7 @@ impl App {
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
-        self.start_queue(played, Start::Usual);
+        self.start_queue(played, how);
         if played {
             self.smart_mix();
         }
@@ -531,7 +542,20 @@ impl App {
         // Its first song starts from the setting, not the switch's choice of before.
         self.video_choice = None;
         self.video_pref = None;
-        self.start_current(Duration::ZERO, true, start);
+        let at = match start {
+            Start::Carry(at) => {
+                // What the queue before played as another version of itself doesn't matter now.
+                self.playing_as = None;
+                at
+            }
+            _ => Duration::ZERO,
+        };
+        self.start_current(at, true, start);
+    }
+
+    /// Something the listener asked for is still being looked up, and plays once it's found.
+    pub(super) fn play_on_its_way(&self) -> bool {
+        self.play_pending.is_some() || self.offline_play_pending.is_some() || self.link_pending.as_ref().is_some_and(plays)
     }
 
     /// Whatever was about to play doesn't: something else does.
@@ -974,7 +998,14 @@ impl App {
         // song where the host is in it, a little past its start, and a song's music video
         // starts where the song does in it.
         let handoff = self.handoff && (from_start || self.jam.guest());
-        self.audio.send(if handoff { AudioCmd::Handoff } else { AudioCmd::Stop });
+        // `Stop` would end the preview, which is to play on till its song has loaded.
+        let carry = matches!(start, Start::Carry(_));
+        let carried_before = self.audio.status.carry_gen.swap(if carry { self.generation } else { 0 }, Ordering::AcqRel) != 0;
+        if carried_before && !carry {
+            // Skipped before it took over: nothing else would end the preview if this one fails.
+            self.audio.send(AudioCmd::EndPreview);
+        }
+        self.audio.send(if handoff || carry { AudioCmd::Handoff } else { AudioCmd::Stop });
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
@@ -1421,7 +1452,10 @@ impl App {
             self.listening.retag(song);
         }
         match note {
-            Some(crate::history::Note::Cleared) => self.toast(crate::tr!("settings-history-cleared")),
+            Some(crate::history::Note::Cleared) => {
+                self.recap.forget();
+                self.toast(crate::tr!("settings-history-cleared"));
+            }
             Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}

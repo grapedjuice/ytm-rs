@@ -534,6 +534,10 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
         return;
     }
+    if glyph == theme::icon::CHART {
+        super::vector::lucide(ui, super::vector::CHART, center, size, color);
+        return;
+    }
     // The same sharp heart a liked song shows, not the font's: menus show both (#505).
     if glyph == theme::icon::HEART {
         heart(ui, center, size, 0.0, color, color);
@@ -679,7 +683,12 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
-    pill_button(ui, label, glyph, primary, true, None).0
+    pill_button(ui, label, glyph, primary, true, None, 0.0).0
+}
+
+/// A [`pill`] at least `width` wide, its label in the middle.
+pub fn pill_at_least(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, width: f32) -> Response {
+    pill_button(ui, label, glyph, primary, true, None, width).0
 }
 
 /// How wide `pill` draws this label, for centering a row of them.
@@ -689,14 +698,15 @@ pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
 }
 
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
-    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target)).1
+    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target), 0.0).1
 }
 
-fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>) -> (Response, bool) {
+fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
     // Laid out once; the colour is given when it's painted.
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
     let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let width = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let content = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let width = content.max(least);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
@@ -723,7 +733,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, r, 19.0);
-    let mut x = r.left() + 18.0;
+    let mut x = r.left() + 18.0 + (width - content) / 2.0;
     if let Some(gesture) = &gesture {
         let center = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
         super::ratings::unlike_heart(ui, center, 17.0, 1.0, fg, fg, gesture.progress);
@@ -774,6 +784,12 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let (on_fill, on_fg) = match style {
         ChipStyle::Accent => (accent, theme::on_fill(accent)),
+        // On a light page the fill is darker than the page the accent was made to read on, and
+        // the cover's tint darkens it further: 7 leaves about 5 there.
+        ChipStyle::Tonal if theme::light() => {
+            let fill = theme::glass(0.2);
+            (fill, theme::deepen(accent, theme::over(fill, theme::bg()), 7.0))
+        }
         ChipStyle::Tonal => (theme::glass(0.2), accent),
         ChipStyle::Ghost => (theme::glass(0.2), theme::text()),
         _ => (theme::text(), theme::on_text()),
@@ -1241,6 +1257,15 @@ fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint:
     } else if let (Some(t), Some(url)) = (thumb, url) {
         paint_remote(ui, &url, rect, 0.0, fill_uv(t.square_uv(), rect.size()), tint);
     }
+}
+
+/// The middle of the cover at `url` filling `rect`, whatever its shape, fetched `px` wide:
+/// rects of different sizes showing one cover share the picture.
+pub fn paint_cover_slice(ui: &Ui, url: &str, rect: Rect, radius: f32, px: u32, tint: Color32) {
+    if crate::covers::hidden() {
+        return;
+    }
+    remote_shown_with(ui, &sized(url, px), rect, radius, tint, |size| fill_uv(file_cover_uv(size), rect.size()));
 }
 
 /// The middle of a cover's square `uv` that fills a rect of `size`, whatever its shape.
@@ -2217,6 +2242,9 @@ pub struct RowOpts {
     /// Leave room for a plays column, whether or not this song has a count: set for a
     /// whole list, so its album and plays columns line up from row to row.
     pub plays_col: bool,
+    /// A count shown in place of the song's own. For the row only: it doesn't travel with
+    /// the song to the queue or a jam, as `Track::plays` does.
+    pub plays: Option<u64>,
     /// The duration column's width, whether or not this song has one: set for a whole list
     /// (`list_dur_w`), so its album column lines up from row to row.
     pub dur_w: f32,
@@ -2596,7 +2624,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let avail = text_right - x;
     // An album's own artists are left out, so those rows keep the usual columns.
     let RowColumns { title_w, artist_x, album_x, plays_x } = row_columns(x, avail, o.show_album, o.plays_col, o.artist_col && !o.album_artists);
-    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
+    let plays = o.plays.or(t.plays).map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // The accent is deepened on light pages and lightened on dark ones, as far as it takes to
     // read on the playing row's fill: a pale one fell to 2:1 there, and a deep blue in the dark.
     let title_col = if dimmed || o.hidden {
@@ -2986,7 +3014,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                 // Left of the arrows, so they and the menu line up with every other shelf's.
                 for (i, b) in buttons.iter().enumerate().rev() {
                     let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None).0).inner;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None, 0.0).0).inner;
                     if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
                         resp = resp.on_hover_text(hint);
                     }
@@ -4753,6 +4781,7 @@ mod double_click_tests {
             number: None,
             show_album: false,
             plays_col: false,
+            plays: None,
             dur_w: 52.0,
             current: false,
             playing: false,

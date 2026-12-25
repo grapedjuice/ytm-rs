@@ -10,6 +10,8 @@ mod dash;
 mod hls;
 mod proxy;
 mod quality;
+mod raster;
+mod recap;
 mod renderer;
 mod rtss;
 mod airplay;

@@ -85,11 +85,16 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn set_allowed(on: bool) {
     ALLOWED.store(on, Ordering::Relaxed);
     if !on {
-        let mut searching = lock(&SEARCHING);
-        SEARCH.fetch_add(1, Ordering::Relaxed);
-        *searching = None;
-        lock(&SPEAKERS).clear();
+        stop();
     }
+}
+
+/// Stops looking and forgets the speakers found, until `discover` again, as for AirPlay.
+pub fn stop() {
+    let mut searching = lock(&SEARCHING);
+    SEARCH.fetch_add(1, Ordering::Relaxed);
+    *searching = None;
+    lock(&SPEAKERS).clear();
 }
 
 /// Starts looking for speakers, once, if that's allowed.
@@ -115,7 +120,7 @@ fn current(search: u64) -> bool {
     ALLOWED.load(Ordering::Relaxed) && SEARCH.load(Ordering::Relaxed) == search
 }
 
-/// Searches every `ROUND` till looking is turned off.
+/// Searches every `ROUND` till looking stops.
 fn look(search: u64) {
     while current(search) {
         let answered = ssdp_search();
@@ -376,7 +381,7 @@ fn escape(s: &str) -> String {
 /// What the speaker shows for the stream: the app's name, as a song.
 fn metadata(url: &str) -> String {
     format!(
-        r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="ytm-rs" parentID="-1" restricted="true"><dc:title>ytm-rs</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/wav:*">{}</res></item></DIDL-Lite>"#,
+        r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="aeri" parentID="-1" restricted="true"><dc:title>Aeri</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/wav:*">{}</res></item></DIDL-Lite>"#,
         escape(url)
     )
 }

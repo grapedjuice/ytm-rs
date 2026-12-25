@@ -9,6 +9,11 @@ use std::path::Path;
 
 use crate::video::{be32, be64, boxes, find};
 
+/// The most samples a chunk of the plain file has: 32 of 1024 is under a second. A
+/// fragment's run is 10 s (about 430), and players that read a chunk at a time
+/// (some bots, car and older players) stutter at each one's edge.
+const MAX_CHUNK: usize = 32;
+
 /// A run of samples that sit together in the file: one `trun`'s.
 struct Chunk {
     /// Where its first sample starts in the fragmented file.
@@ -47,6 +52,21 @@ pub fn unfragment(data: &[u8]) -> Option<Vec<u8>> {
     if chunks.is_empty() || !chunks.iter().all(|c| mdats.iter().any(|m| m.start <= c.at && c.at + len(c) <= m.end)) {
         return None;
     }
+    // Cut into short chunks; the bytes stay where they are, one after another.
+    let chunks: Vec<Chunk> = chunks
+        .into_iter()
+        .flat_map(|c| {
+            let mut at = c.at;
+            c.sizes
+                .chunks(MAX_CHUNK)
+                .map(|sizes| {
+                    let piece = Chunk { at, sizes: sizes.to_vec() };
+                    at += len(&piece);
+                    piece
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let mdat_len: usize = chunks.iter().map(len).sum();
     let media_duration: u64 = durations.iter().map(|&d| d as u64).sum();
     let ftyp = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
@@ -388,6 +408,28 @@ pub(crate) mod tests {
         out
     }
 
+    /// How many samples each of the plain file's chunks has, from `stsc` and `stco`.
+    fn chunk_samples(plain: &[u8]) -> Vec<u32> {
+        let stbl = find(plain, &["moov", "trak", "mdia", "minf", "stbl"]).unwrap();
+        let (stsc, stco) = (find(stbl, &["stsc"]).unwrap(), find(stbl, &["stco"]).unwrap());
+        let runs: Vec<(u32, u32)> = (0..be32(stsc, 4).unwrap() as usize).map(|i| (be32(stsc, 8 + 12 * i).unwrap(), be32(stsc, 12 + 12 * i).unwrap())).collect();
+        (1..=be32(stco, 4).unwrap()).map(|c| runs.iter().rev().find(|(first, _)| *first <= c).unwrap().1).collect()
+    }
+
+    #[test]
+    fn a_long_fragment_is_cut_into_chunks_of_at_most_32_samples() {
+        // As YouTube's: about 430 samples a fragment.
+        let fragments = vec![samples(431, 4), samples(430, 5), samples(100, 6)];
+        let plain = unfragment(&fragmented(&fragments)).unwrap();
+        let per = chunk_samples(&plain);
+        assert!(per.iter().all(|&n| (1..=MAX_CHUNK as u32).contains(&n)), "{per:?}");
+        assert_eq!(per.len(), 14 + 14 + 4);
+        assert_eq!(per.iter().sum::<u32>(), 961);
+        assert_eq!(read_back(&plain), fragments.concat());
+        // `mdat` is the samples in order, as before.
+        assert_eq!(find(&plain, &["mdat"]).unwrap(), fragments.concat().concat());
+    }
+
     #[test]
     fn a_fragmented_file_is_laid_out_plain_with_the_same_samples() {
         let fragments = vec![samples(40, 1), samples(40, 2), samples(13, 3)];
@@ -407,8 +449,8 @@ pub(crate) mod tests {
         let stbl = find(moov, &["trak", "mdia", "minf", "stbl"]).unwrap();
         assert_eq!(find(stbl, &["stts"]), Some(&[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 93, 0, 0, 4, 0][..]));
         assert_eq!(be32(find(moov, &["trak", "mdia", "mdhd"]).unwrap(), 16), Some(93 * 1024));
-        // Two chunks of 40, then one of 13.
-        assert_eq!(find(stbl, &["stsc"]), Some(&[0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 40, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 13, 0, 0, 0, 1][..]));
+        // Each run of 40 as chunks of 32 and 8, then one of 13.
+        assert_eq!(chunk_samples(&plain), [32, 8, 32, 8, 13]);
         // Laid out already: nothing to do.
         assert_eq!(unfragment(&plain), None);
         // Cut short (a download that stopped): not touched.
@@ -419,7 +461,7 @@ pub(crate) mod tests {
     fn a_plain_file_reads_back_through_symphonia_and_takes_tags() {
         use symphonia::core::formats::{FormatOptions, FormatReader};
         use symphonia::core::io::MediaSourceStream;
-        let fragments = vec![samples(30, 7), samples(30, 8)];
+        let fragments = vec![samples(100, 7), samples(70, 8)];
         let plain = unfragment(&fragmented(&fragments)).unwrap();
         // Tagged as a download is, with a cover that makes `moov` grow: mp4ameta moves the
         // chunk offsets along.
@@ -437,6 +479,7 @@ pub(crate) mod tests {
         assert!(is_fragmented(&path).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
 
+        assert!(chunk_samples(&tagged).iter().all(|&n| n as usize <= MAX_CHUNK));
         assert_eq!(read_back(&tagged), fragments.concat());
         let mss = MediaSourceStream::new(Box::new(std::io::Cursor::new(tagged)), Default::default());
         let mut reader = symphonia::default::formats::IsoMp4Reader::try_new(mss, &FormatOptions::default()).unwrap();

@@ -5,11 +5,10 @@ use dbus::ffidisp::stdintf::org_freedesktop_dbus::PropertiesPropertiesChanged;
 use dbus::message::SignalArgs;
 use dbus::Path;
 use std::collections::HashMap;
-use std::convert::From;
-use std::convert::TryInto;
+use std::convert::{From, TryFrom, TryInto};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::super::Error;
 use crate::{LoopStatus, MediaControlEvent, MediaMetadata, MediaPlayback, PlatformConfig};
@@ -30,7 +29,7 @@ struct ServiceThreadHandle {
 #[derive(Clone, PartialEq, Debug)]
 enum InternalEvent {
     ChangeMetadata(OwnedMetadata),
-    ChangePlayback(MediaPlayback),
+    ChangePlayback(MediaPlayback, Instant),
     ChangeVolume(f64),
     ChangeShuffle(bool),
     ChangeLoopStatus(LoopStatus),
@@ -43,6 +42,9 @@ pub struct ServiceState {
     pub metadata: OwnedMetadata,
     pub metadata_dict: HashMap<String, Variant<Box<dyn RefArg>>>,
     pub playback_status: MediaPlayback,
+    // ytm-rs: when `playback_status` was recorded, so MPRIS `Position` advances while
+    // playing instead of staying frozen at the last `set_playback` (#735).
+    pub playback_at: Instant,
     pub volume: f64,
     pub shuffle: bool,
     pub loop_status: LoopStatus,
@@ -60,6 +62,37 @@ impl ServiceState {
             MediaPlayback::Paused { .. } => "Paused",
             MediaPlayback::Stopped => "Stopped",
         }
+    }
+
+    // ytm-rs: compute the current playback position at `now`, advancing while playing
+    // (clamped to `mpris:length` per the MPRIS spec) and staying fixed while paused (#735).
+    pub fn position_at(&self, now: Instant) -> Duration {
+        match self.playback_status {
+            MediaPlayback::Playing {
+                progress: Some(progress),
+            } => {
+                let pos = progress
+                    .0
+                    .saturating_add(now.saturating_duration_since(self.playback_at));
+                match self.metadata.duration.and_then(|d| u64::try_from(d).ok()) {
+                    Some(len) => pos.min(Duration::from_micros(len)),
+                    None => pos,
+                }
+            }
+            MediaPlayback::Paused {
+                progress: Some(progress),
+            } => progress.0,
+            MediaPlayback::Playing { progress: None }
+            | MediaPlayback::Paused { progress: None }
+            | MediaPlayback::Stopped => Duration::ZERO,
+        }
+    }
+
+    pub fn position_micros_at(&self, now: Instant) -> i64 {
+        self.position_at(now)
+            .as_micros()
+            .try_into()
+            .unwrap_or(i64::MAX)
     }
 }
 
@@ -186,7 +219,7 @@ impl MediaControls {
 
     /// Set the current playback status.
     pub fn set_playback(&mut self, playback: MediaPlayback) -> Result<(), Error> {
-        self.send_internal_event(InternalEvent::ChangePlayback(playback))
+        self.send_internal_event(InternalEvent::ChangePlayback(playback, Instant::now()))
     }
 
     /// Set the metadata of the currently playing media item.
@@ -239,6 +272,7 @@ where
         metadata: Default::default(),
         metadata_dict: create_metadata_dict(&Default::default()),
         playback_status: MediaPlayback::Stopped,
+        playback_at: Instant::now(),
         volume: 1.0,
         shuffle: false,
         loop_status: LoopStatus::None,
@@ -283,8 +317,9 @@ where
                         Variant(state.metadata_dict.box_clone()),
                     );
                 }
-                InternalEvent::ChangePlayback(playback) => {
+                InternalEvent::ChangePlayback(playback, at) => {
                     state.playback_status = playback;
+                    state.playback_at = at;
                     changed_properties.insert(
                         "PlaybackStatus".to_owned(),
                         Variant(Box::new(state.get_playback_status().to_string())),
@@ -332,4 +367,122 @@ where
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MediaPosition;
+
+    fn state_with(
+        playback_status: MediaPlayback,
+        playback_at: Instant,
+        duration: Option<Duration>,
+    ) -> ServiceState {
+        let metadata = OwnedMetadata {
+            duration: duration.map(|d| d.as_micros().try_into().unwrap()),
+            ..Default::default()
+        };
+        ServiceState {
+            metadata_dict: create_metadata_dict(&metadata),
+            metadata,
+            playback_status,
+            playback_at,
+            volume: 1.0,
+            shuffle: false,
+            loop_status: LoopStatus::None,
+        }
+    }
+
+    #[test]
+    fn playing_advances_with_elapsed_time() {
+        let t = Instant::now();
+        let state = state_with(
+            MediaPlayback::Playing {
+                progress: Some(MediaPosition(Duration::from_secs(10))),
+            },
+            t,
+            Some(Duration::from_secs(180)),
+        );
+        assert_eq!(
+            state.position_at(t + Duration::from_millis(2_500)),
+            Duration::from_millis(12_500)
+        );
+        assert_eq!(
+            state.position_micros_at(t + Duration::from_millis(2_500)),
+            12_500_000
+        );
+    }
+
+    #[test]
+    fn playing_clamps_to_metadata_duration_when_set() {
+        let t = Instant::now();
+        let bounded = state_with(
+            MediaPlayback::Playing {
+                progress: Some(MediaPosition(Duration::from_secs(175))),
+            },
+            t,
+            Some(Duration::from_secs(180)),
+        );
+        assert_eq!(
+            bounded.position_at(t + Duration::from_secs(20)),
+            Duration::from_secs(180)
+        );
+
+        let unbounded = state_with(
+            MediaPlayback::Playing {
+                progress: Some(MediaPosition(Duration::from_secs(175))),
+            },
+            t,
+            None,
+        );
+        assert_eq!(
+            unbounded.position_at(t + Duration::from_secs(20)),
+            Duration::from_secs(195)
+        );
+    }
+
+    #[test]
+    fn paused_stays_fixed_as_time_passes() {
+        let t = Instant::now();
+        let state = state_with(
+            MediaPlayback::Paused {
+                progress: Some(MediaPosition(Duration::from_secs(42))),
+            },
+            t,
+            Some(Duration::from_secs(180)),
+        );
+        assert_eq!(
+            state.position_at(t + Duration::from_secs(30)),
+            Duration::from_secs(42)
+        );
+    }
+
+    #[test]
+    fn stopped_or_no_progress_returns_zero() {
+        let t = Instant::now();
+        for playback in [
+            MediaPlayback::Stopped,
+            MediaPlayback::Playing { progress: None },
+            MediaPlayback::Paused { progress: None },
+        ] {
+            let state = state_with(playback, t, Some(Duration::from_secs(180)));
+            assert_eq!(state.position_at(t + Duration::from_secs(10)), Duration::ZERO);
+            assert_eq!(state.position_micros_at(t + Duration::from_secs(10)), 0);
+        }
+    }
+
+    #[test]
+    fn now_before_playback_at_saturates_to_base_progress() {
+        let t = Instant::now();
+        let later = t + Duration::from_secs(5);
+        let state = state_with(
+            MediaPlayback::Playing {
+                progress: Some(MediaPosition(Duration::from_secs(10))),
+            },
+            later,
+            Some(Duration::from_secs(180)),
+        );
+        assert_eq!(state.position_at(t), Duration::from_secs(10));
+    }
 }

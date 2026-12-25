@@ -38,6 +38,9 @@ const PLIST: &str = "application/x-apple-binary-plist";
 /// every block, whose SSRC says what it holds.
 const ALAC: u32 = 0x40000;
 const BUFFERED: i64 = 103;
+/// How often the speaker hears from us on the RTSP connection, playing or paused: a
+/// speaker that hears nothing there for a while (a HomePod, two minutes) ends the session.
+const FEEDBACK: Duration = Duration::from_secs(2);
 
 pub struct Buffered {
     rtsp: Rtsp,
@@ -150,6 +153,9 @@ impl Buffered {
         let mut nonce: u64 = 0;
         // Paused, where the speaker had got to: nothing's sent till it plays again.
         let mut paused: Option<u32> = None;
+        let mut fed = Instant::now();
+        // Off once the speaker turns it down: it doesn't need it, and plays on.
+        let mut feedback = true;
         let gone = loop {
             if stop.load(Ordering::Relaxed) {
                 break false;
@@ -208,6 +214,21 @@ impl Buffered {
             {
                 log::warn!("airplay: the speaker didn't take the volume: {e:#}");
             }
+            // Paused too: the session lasts as long as it keeps hearing from us.
+            if feedback && fed.elapsed() >= FEEDBACK {
+                fed = Instant::now();
+                match send_feedback(&mut self.rtsp) {
+                    Ok(200) => log::trace!("airplay: feedback"),
+                    Ok(status) => {
+                        log::debug!("airplay: the speaker answers feedback with {status}, so no more is sent");
+                        feedback = false;
+                    }
+                    Err(e) => {
+                        log::warn!("airplay: {e:#}");
+                        break true;
+                    }
+                }
+            }
             if paused.is_some() {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
@@ -264,6 +285,12 @@ impl Buffered {
     }
 }
 
+/// Tells the speaker we're still here, giving back the status it answers with: an error
+/// only when the connection failed.
+fn send_feedback(rtsp: &mut Rtsp) -> anyhow::Result<u16> {
+    Ok(rtsp.exchange("POST", Some("/feedback"), &[("Content-Length", "0".into())], None).context("feedback")?.status)
+}
+
 /// One block of buffered audio: its length (counting itself), the marker and a 23-bit
 /// sequence number, the RTP time, the format as SSRC, then the ALAC frame encrypted with
 /// those last two as associated data, the tag, and the nonce's counter.
@@ -310,8 +337,8 @@ fn session_setup(local: IpAddr, uuid: &str, clock_id: i64) -> Dictionary {
         ("groupContainsGroupLeader", Value::Boolean(false)),
         ("senderSupportsRelay", Value::Boolean(false)),
         ("statsCollectionEnabled", Value::Boolean(false)),
-        ("model", Value::String("ytm-rs".into())),
-        ("name", Value::String("ytm-rs".into())),
+        ("model", Value::String("Aeri".into())),
+        ("name", Value::String("Aeri".into())),
         ("osName", Value::String(std::env::consts::OS.into())),
         ("osVersion", Value::String(env!("CARGO_PKG_VERSION").into())),
         ("osBuildVersion", Value::String("1".into())),
@@ -639,6 +666,59 @@ mod tests {
         assert!(head.starts_with("POST /command"));
         assert_eq!(&two[len..len + 3], b"GET");
         assert!(request(&two[..40]).is_none());
+    }
+
+    /// Sends feedback to a pretend speaker answering with `status`, or hanging up without
+    /// an answer when there's none: what it got, and the status handed back.
+    fn feedback_to(status: Option<&'static str>) -> (String, anyhow::Result<u16>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                match tcp.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+            let Some(status) = status else { return };
+            let _ = tcp.write_all(format!("RTSP/1.0 {status}\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n").as_bytes());
+        });
+        let speaker = Speaker { id: String::new(), name: "Test".into(), addr, pair: false, buffered: true, auth_setup: false };
+        let mut rtsp = Rtsp::open(&speaker, 1).unwrap();
+        let status = send_feedback(&mut rtsp);
+        (rx.recv_timeout(Duration::from_secs(2)).unwrap(), status)
+    }
+
+    #[test]
+    fn feedback_is_a_bodiless_post_saying_who_we_are() {
+        let (req, status) = feedback_to(Some("200 OK"));
+        assert_eq!(status.unwrap(), 200);
+        assert!(req.starts_with("POST /feedback RTSP/1.0\r\n"), "{req}");
+        for header in ["CSeq: 1\r\n", "DACP-ID: ", "Active-Remote: ", "Client-Instance: ", "Content-Length: 0\r\n"] {
+            assert!(req.contains(header), "no {header:?} in {req}");
+        }
+        assert!(req.ends_with("\r\n\r\n"), "{req}");
+    }
+
+    #[test]
+    fn feedback_turned_down_is_a_status_not_an_error() {
+        // Even the ones a request takes as pairing refused.
+        for answer in ["403 Forbidden", "404 Not Found", "501 Not Implemented"] {
+            let (_, status) = feedback_to(Some(answer));
+            assert_eq!(status.unwrap(), answer[..3].parse::<u16>().unwrap());
+        }
+    }
+
+    #[test]
+    fn feedback_unanswered_is_an_error() {
+        let (_, status) = feedback_to(None);
+        let e = status.unwrap_err();
+        assert!(format!("{e:#}").starts_with("feedback: POST"), "{e:#}");
     }
 
     #[test]

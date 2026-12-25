@@ -909,6 +909,11 @@ static THREAD_EVENT_TARGET_WINDOW_CLASS: Lazy<Vec<u16>> =
 /// When the taskbar is created, it registers a message with the "TaskbarCreated" string and then
 /// broadcasts this message to all top-level windows <https://docs.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification>
 pub(crate) static TASKBAR_CREATED: LazyMessageId = LazyMessageId::new("TaskbarCreated\0");
+// ytm-rs: Windows has no occlusion notification, so the app works it out itself (the
+// windows above it, see `src/occluded.rs`) and posts this message with WPARAM 1 (covered) or 0
+// (seen). It's delivered as `WindowEvent::Occluded`, which macOS and X11 already send, so
+// eframe skips drawing the window while it's covered. The app registers the same string.
+static OCCLUDED_MSG_ID: LazyMessageId = LazyMessageId::new("ytm-rs::Occluded\0");
 
 // ytm-rs: true while inside Windows' modal size/move loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
 // Assumes one winit window per process. Suppresses raw mouse motion events that would
@@ -2413,6 +2418,7 @@ unsafe fn public_window_callback_inner(
                 false => old_physical_inner_size,
             };
 
+            let default_physical_inner_size = new_physical_inner_size;
             let new_inner_size = Arc::new(Mutex::new(new_physical_inner_size));
             userdata.send_event(Event::WindowEvent {
                 window_id: RootWindowId(WindowId(window)),
@@ -2439,8 +2445,20 @@ unsafe fn public_window_callback_inner(
                 }
             }
 
+            let windows_11_or_later = matches!(
+                *super::dark_mode::WIN10_BUILD_VERSION,
+                Some(build) if build >= 22000
+            );
+
             let new_outer_rect: RECT;
-            {
+            // Windows 11 already supplies the correct rectangle for a DPI
+            // transition, however the window got to the other monitor (a drag,
+            // Win+Shift+arrow, a snap). Repositioning it can put it back on the
+            // old monitor and trigger repeated DPI changes.
+            // See rust-windowing/winit#4341.
+            if windows_11_or_later && new_physical_inner_size == default_physical_inner_size {
+                new_outer_rect = suggested_rect;
+            } else {
                 let suggested_ul =
                     (suggested_rect.left + margin_left, suggested_rect.top + margin_top);
 
@@ -2586,9 +2604,17 @@ unsafe fn public_window_callback_inner(
                 });
                 result = ProcResult::Value(0);
             } else if msg == TASKBAR_CREATED.get() {
-                let window_state = userdata.window_state_lock();
-                unsafe { set_skip_taskbar(window, window_state.skip_taskbar) };
+                // ytm-rs: the lock is let go before the shell call, which can deliver another
+                // TaskbarCreated to this window; taking the lock again then hangs the app.
+                let skip_taskbar = userdata.window_state_lock().skip_taskbar;
+                unsafe { set_skip_taskbar(window, skip_taskbar) };
                 result = ProcResult::DefWindowProc(wparam);
+            } else if msg == OCCLUDED_MSG_ID.get() {
+                userdata.send_event(Event::WindowEvent {
+                    window_id: RootWindowId(WindowId(window)),
+                    event: crate::event::WindowEvent::Occluded(wparam != 0),
+                });
+                result = ProcResult::Value(0);
             } else {
                 result = ProcResult::DefWindowProc(wparam);
             }

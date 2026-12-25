@@ -8,6 +8,7 @@ discord-hide-details-desc = Solo indica que suena música. No comparte detalles,
 discord-status = Estado de Discord
 discord-status-text = Texto del estado
 discord-status-text-desc = Elige la primera línea bajo tu nombre en la lista de miembros. La tarjeta siempre muestra el nombre de la aplicación.
+discord-status-both-desc = Muestra las dos líneas bajo tu nombre como «Línea 1 - Línea 2». La primera línea de la tarjeta de perfil también muestra ambas.
 discord-app-name = Nombre de la aplicación
 discord-app-name-desc = Sustituye «{ $name }» en Discord. Déjalo vacío para conservar el nombre original.
 discord-card = Tarjeta de Discord

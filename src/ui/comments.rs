@@ -7,7 +7,8 @@
 //! Comments come as entities (`frameworkUpdates`) that each thread points to by key.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -20,13 +21,47 @@ use crate::theme;
 const THUMBS_UP: char = '\u{e18a}';
 const INDENT: f32 = 44.0;
 
-#[derive(Clone)]
+struct Attachment {
+    url: String,
+    aspect: f32,
+}
+
+struct GifFrame {
+    image: Arc<egui::ColorImage>,
+    /// Cumulative end time in milliseconds from the start of the loop.
+    end_ms: u64,
+}
+
+enum Gif {
+    Loading,
+    /// One frame (a still picture, or an animation with no room for the rest) or more.
+    /// Always decoded from the capped download, never fetched again uncapped.
+    Shown {
+        frames: Vec<GifFrame>,
+        total_ms: u64,
+        /// What the frames take, against `GIF_TOTAL_BUDGET`.
+        bytes: usize,
+        texture: Option<egui::TextureHandle>,
+        shown: Option<usize>,
+        started: Option<f64>,
+    },
+    /// Too big, not a picture, or no room even for one frame: the placeholder stays.
+    Failed,
+}
+
+/// An attachment and when it was last on screen: one unseen for `GIF_KEEP` goes.
+struct GifSlot {
+    gif: Gif,
+    seen: Instant,
+}
+
 struct Comment {
     id: String,
     author: String,
     avatar: String,
     published: String,
     text: String,
+    image: Option<Attachment>,
     likes: String,
     /// The count once liked (YouTube sends both).
     likes_liked: String,
@@ -46,7 +81,6 @@ struct Comment {
     mention: usize,
 }
 
-#[derive(Clone)]
 enum Node {
     Comment(Box<Comment>, u8),
     /// "Show more": the next page of this list.
@@ -90,6 +124,8 @@ struct State {
     sending: bool,
     /// Likes clicked here, by comment id, over what YouTube sent.
     liked: HashMap<String, bool>,
+    /// Decoded WebP attachments (animated or still) for the current song, by URL.
+    gifs: HashMap<String, GifSlot>,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -128,6 +164,22 @@ fn token_of(cir: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn attachment(v: &Value) -> Option<Attachment> {
+    let sources = v["image"]["sources"].as_array()?;
+    let src = sources.iter().find(|s| s["url"].as_str().is_some_and(|u| !u.is_empty()))?;
+    let url = src["url"].as_str()?.to_owned();
+    let aspect = v["aspectRatio"]
+        .as_f64()
+        .filter(|&a| a.is_finite() && a > 0.0)
+        .or_else(|| {
+            let w = v["width"].as_f64().or_else(|| src["width"].as_f64())?;
+            let h = v["height"].as_f64().or_else(|| src["height"].as_f64())?;
+            (w > 0.0 && h > 0.0).then_some(w / h)
+        })
+        .unwrap_or(1.0) as f32;
+    Some(Attachment { url, aspect })
+}
+
 fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<Comment> {
     if vm["commentKey"].is_null() && !vm["commentViewModel"].is_null() {
         return comment(&vm["commentViewModel"], muts, replies_token);
@@ -138,6 +190,8 @@ fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<
     // Signed out, the toolbar's commands are sign-ins; signed in, Reply opens a dialog that
     // carries `createReplyParams`, and like / unlike are comment actions.
     let surface = by_key(&vm["toolbarSurfaceKey"]).map(|p| &p["engagementToolbarSurfaceEntityPayload"]);
+    let comment_surface = by_key(&vm["commentSurfaceKey"]).map(|p| &p["commentSurfaceEntityPayload"]);
+    let image = comment_surface.and_then(|p| attachment(&p["imageAttachmentViewModel"]["commentImageAttachmentViewModel"]));
     let action = |k: &str| surface.and_then(|p| p[k]["innertubeCommand"]["performCommentActionEndpoint"]["action"].as_str()).map(str::to_owned);
     Some(Comment {
         id: s(&vm["commentId"]),
@@ -145,6 +199,7 @@ fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<
         avatar: s(&e["author"]["avatarThumbnailUrl"]),
         published: s(&e["properties"]["publishedTime"]),
         text: s(&e["properties"]["content"]["content"]),
+        image,
         likes: s(&e["toolbar"]["likeCountNotliked"]),
         likes_liked: s(&e["toolbar"]["likeCountLiked"]),
         replies: s(&e["toolbar"]["replyCount"]),
@@ -219,6 +274,7 @@ fn fill(st: &mut State, v: &Value) {
     nodes(&items, &mutations(v), 0, &mut st.root);
     st.threads.clear();
     st.open.clear();
+    st.gifs.clear();
     st.reply_to = None;
     st.load = Load::Ready;
 }
@@ -227,6 +283,247 @@ fn fetch(st: &mut State, app: &App, token: String) {
     st.failed.remove(&token);
     if st.pending.insert(token.clone()) {
         app.backend.request(Req::CommentsPage { token });
+    }
+}
+
+/// Decoded frames one attachment may take: past it, it shows still.
+const GIF_BYTES_BUDGET: usize = 24 * 1024 * 1024;
+/// Decoded frames all attachments may take together. Ones not seen for a second make
+/// room; if that isn't enough, the new one shows still.
+const GIF_TOTAL_BUDGET: usize = 96 * 1024 * 1024;
+/// The largest file fetched.
+const GIF_MAX_DOWNLOAD: usize = 8 * 1024 * 1024;
+const GIF_MAX_DIM: u32 = 320;
+/// A still picture is one frame: kept sharper than an animation's.
+const STILL_MAX_DIM: u32 = 640;
+/// Attachments fetched and decoded at once: while decoding, frames aren't counted yet
+/// against `GIF_TOTAL_BUDGET`, so fast scrolling would otherwise decode many together.
+const GIF_FETCHES_AT_ONCE: usize = 2;
+static GIF_FETCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(GIF_FETCHES_AT_ONCE);
+/// Every frame is decoded at the full canvas size before it's scaled down, so a larger
+/// canvas (WebP allows 16384 x 16384, 1 GiB a frame) is turned down up front.
+const GIF_MAX_CANVAS: u32 = 2048;
+/// Tiny frames stay under the byte budget, but each one still costs a texture upload.
+const GIF_MAX_FRAMES: usize = 500;
+/// Off screen this long (scrolled away, Comments closed, the window hidden), an
+/// attachment's frames and texture go. Back on screen, it's fetched again.
+const GIF_KEEP: Duration = Duration::from_secs(10);
+
+enum Decoded {
+    /// The frames and the loop's length (0 for one frame).
+    Frames(Vec<GifFrame>, u64),
+    Bad,
+}
+
+/// `rgba` scaled down to fit in `max` x `max`.
+fn frame_image(rgba: image::RgbaImage, max: u32) -> Arc<egui::ColorImage> {
+    use image::imageops::{FilterType, resize};
+    let (w, h) = (rgba.width(), rgba.height());
+    let rgba = if w > max || h > max {
+        let scale = f64::from(max) / f64::from(w.max(h));
+        let nw = ((f64::from(w) * scale).round() as u32).max(1);
+        let nh = ((f64::from(h) * scale).round() as u32).max(1);
+        resize(&rgba, nw, nh, FilterType::Triangle)
+    } else {
+        rgba
+    };
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Arc::new(egui::ColorImage::from_rgba_unmultiplied(size, &rgba))
+}
+
+fn decode_webp_animation(bytes: &[u8]) -> Decoded {
+    use image::codecs::webp::WebPDecoder;
+    use image::{AnimationDecoder, ImageDecoder};
+
+    let Ok(decoder) = WebPDecoder::new(std::io::Cursor::new(bytes)) else { return Decoded::Bad };
+    let (cw, ch) = decoder.dimensions();
+    if cw > GIF_MAX_CANVAS || ch > GIF_MAX_CANVAS {
+        return Decoded::Bad;
+    }
+    if !decoder.has_animation() {
+        let Ok(still) = image::DynamicImage::from_decoder(decoder) else { return Decoded::Bad };
+        return Decoded::Frames(vec![GifFrame { image: frame_image(still.into_rgba8(), STILL_MAX_DIM), end_ms: 0 }], 0);
+    }
+    let mut frames = Vec::new();
+    let mut total_ms = 0u64;
+    let mut decoded_bytes = 0usize;
+    for frame in decoder.into_frames().take(GIF_MAX_FRAMES) {
+        let Ok(frame) = frame else { return Decoded::Bad };
+        let (num, den) = frame.delay().numer_denom_ms();
+        let ms = if den == 0 { 100 } else { u64::from(num) / u64::from(den) };
+        let ms = if ms < 16 { 100 } else { ms };
+        total_ms += ms;
+        let image = frame_image(frame.into_buffer(), GIF_MAX_DIM);
+        decoded_bytes = decoded_bytes.saturating_add(image.pixels.len() * 4);
+        if decoded_bytes > GIF_BYTES_BUDGET {
+            break;
+        }
+        frames.push(GifFrame { image, end_ms: total_ms });
+    }
+    // Over the budget, or one frame long: it shows still, on its first frame.
+    if decoded_bytes > GIF_BYTES_BUDGET || frames.len() < 2 || total_ms == 0 {
+        frames.truncate(1);
+        total_ms = 0;
+    }
+    if frames.is_empty() { Decoded::Bad } else { Decoded::Frames(frames, total_ms) }
+}
+
+fn frames_bytes(frames: &[GifFrame]) -> usize {
+    frames.iter().map(|f| f.image.pixels.len() * 4).sum()
+}
+
+/// Make room for `bytes` more of frames under `GIF_TOTAL_BUDGET`, dropping the attachments
+/// seen longest ago (not `keep`, nor one seen within the last second: still on screen).
+fn make_room(gifs: &mut HashMap<String, GifSlot>, keep: &str, bytes: usize, now: Instant) -> bool {
+    let size = |g: &Gif| if let Gif::Shown { bytes, .. } = g { *bytes } else { 0 };
+    let mut used: usize = gifs.iter().filter(|(u, _)| u.as_str() != keep).map(|(_, s)| size(&s.gif)).sum();
+    let mut old: Vec<(Instant, String, usize)> = gifs
+        .iter()
+        .filter(|(u, s)| u.as_str() != keep && size(&s.gif) > 0 && now.saturating_duration_since(s.seen) >= Duration::from_secs(1))
+        .map(|(u, s)| (s.seen, u.clone(), size(&s.gif)))
+        .collect();
+    old.sort();
+    for (_, url, b) in old {
+        if used + bytes <= GIF_TOTAL_BUDGET {
+            break;
+        }
+        gifs.remove(&url);
+        used -= b;
+    }
+    used + bytes <= GIF_TOTAL_BUDGET
+}
+
+/// What came back for `url`, unless the song changed (or it went unseen) since.
+fn store_gif(gifs: &mut HashMap<String, GifSlot>, url: &str, decoded: Decoded, now: Instant) {
+    if !gifs.contains_key(url) {
+        return;
+    }
+    let gif = match decoded {
+        Decoded::Frames(mut frames, mut total_ms) => {
+            // No room for an animation: its first frame, still.
+            if frames.len() > 1 && !make_room(gifs, url, frames_bytes(&frames), now) {
+                frames.truncate(1);
+                total_ms = 0;
+            }
+            let bytes = frames_bytes(&frames);
+            if make_room(gifs, url, bytes, now) {
+                Gif::Shown { frames, total_ms, bytes, texture: None, shown: None, started: None }
+            } else {
+                Gif::Failed
+            }
+        }
+        Decoded::Bad => Gif::Failed,
+    };
+    if let Some(slot) = gifs.get_mut(url) {
+        slot.gif = gif;
+    }
+}
+
+/// Drop the attachments not on screen for `GIF_KEEP`.
+fn sweep(gifs: &mut HashMap<String, GifSlot>, now: Instant) {
+    gifs.retain(|_, s| now.saturating_duration_since(s.seen) < GIF_KEEP);
+}
+
+/// Every frame: attachments no longer on screen give their frames and textures back.
+pub fn sweep_gifs() {
+    let mut st = STATE.lock().unwrap();
+    if !st.gifs.is_empty() {
+        sweep(&mut st.gifs, Instant::now());
+    }
+}
+
+/// Drop the decoded attachments (the window stays hidden: `trim_hidden`). Shown again,
+/// the ones on screen are fetched anew.
+pub fn forget_gifs() {
+    STATE.lock().unwrap().gifs.clear();
+}
+
+async fn download_capped(http: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+    let mut resp = http.get(url).send().await.ok()?.error_for_status().ok()?;
+    if resp.content_length().is_some_and(|n| n > GIF_MAX_DOWNLOAD as u64) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > GIF_MAX_DOWNLOAD {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes)
+}
+
+/// `work`, once one of the `GIF_FETCHES_AT_ONCE` turns is free.
+async fn in_turn<T>(work: impl std::future::Future<Output = T>) -> T {
+    let _turn = GIF_FETCHES.acquire().await.expect("never closed");
+    work.await
+}
+
+/// Still waiting for its frames: not gone while it waited its turn (off screen too long,
+/// the song changed), nor fetched since by another turn.
+fn wanted(gifs: &HashMap<String, GifSlot>, url: &str) -> bool {
+    gifs.get(url).is_some_and(|s| matches!(s.gif, Gif::Loading))
+}
+
+fn fetch_gif(app: &App, url: String) {
+    let http = app.backend.http();
+    let backend = app.backend.clone();
+    app.backend.spawn(async move {
+        let decoded = in_turn(async {
+            if !wanted(&STATE.lock().unwrap().gifs, &url) {
+                return None;
+            }
+            Some(match download_capped(&http, &url).await {
+                Some(bytes) => tokio::task::spawn_blocking(move || decode_webp_animation(&bytes)).await.unwrap_or(Decoded::Bad),
+                None => Decoded::Bad,
+            })
+        })
+        .await;
+        if let Some(decoded) = decoded {
+            store_gif(&mut STATE.lock().unwrap().gifs, &url, decoded, Instant::now());
+            backend.wake();
+        }
+    });
+}
+
+fn paint_attachment(ui: &Ui, gifs: &mut HashMap<String, GifSlot>, url: &str, rect: Rect, acts: &mut Vec<Act>) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let seen = Instant::now();
+    match gifs.get_mut(url) {
+        Some(slot) => slot.seen = seen,
+        None => {
+            gifs.insert(url.to_owned(), GifSlot { gif: Gif::Loading, seen });
+            acts.push(Act::FetchGif(url.to_owned()));
+        }
+    }
+    match gifs.get_mut(url).map(|s| &mut s.gif) {
+        Some(Gif::Shown { frames, total_ms, texture, shown, started, .. }) => {
+            let mut idx = 0;
+            if frames.len() > 1 {
+                let now = ui.ctx().input(|i| i.time);
+                let t0 = *started.get_or_insert(now);
+                let elapsed_ms = (((now - t0).max(0.0) * 1000.0) as u64) % (*total_ms).max(1);
+                idx = frames.partition_point(|f| f.end_ms <= elapsed_ms).min(frames.len() - 1);
+                let remain_ms = frames[idx].end_ms.saturating_sub(elapsed_ms).max(16);
+                ui.ctx().request_repaint_after(Duration::from_millis(remain_ms));
+            }
+            if *shown != Some(idx) {
+                let data = egui::ImageData::Color(frames[idx].image.clone());
+                match texture {
+                    Some(tex) => tex.set(data, egui::TextureOptions::LINEAR),
+                    None => *texture = Some(ui.ctx().load_texture(format!("comment-gif-{url}"), data, egui::TextureOptions::LINEAR)),
+                }
+                *shown = Some(idx);
+            }
+            if let Some(tex) = texture {
+                egui::Image::from_texture(&*tex).corner_radius(egui::CornerRadius::same(10)).paint_at(ui, rect);
+            }
+        }
+        Some(Gif::Loading | Gif::Failed) | None => {
+            ui.painter().rect_filled(rect, 10.0, theme::glass(0.08));
+        }
     }
 }
 
@@ -341,6 +638,7 @@ enum Act {
     Like(String, Option<String>, bool),
     SignIn,
     Retry,
+    FetchGif(String),
 }
 
 /// The panel: the count and Top / Newest, the comment box, then the comments.
@@ -436,8 +734,22 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 None => st.note = Some(crate::tr!("comment-like-unavailable").into()),
             },
             Act::SignIn => app.start_sign_in(ui.ctx()),
+            Act::FetchGif(url) => fetch_gif(app, url),
         }
     }
+}
+
+/// Only the GIFs and the reply draft change while painting. Borrow them separately
+/// so the rows can read each comment and its replies in place.
+struct RowState<'a> {
+    gifs: &'a mut HashMap<String, GifSlot>,
+    reply_draft: &'a mut String,
+    reply_to: Option<&'a str>,
+    sending: bool,
+    liked: &'a HashMap<String, bool>,
+    open: &'a HashSet<String>,
+    pending: &'a HashSet<String>,
+    failed: &'a HashSet<String>,
 }
 
 /// The loaded list: header, comment box, comments and their open replies.
@@ -470,21 +782,30 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
         if st.root.is_empty() {
             text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-empty"), theme::regular(13.0), theme::text_dim(), 240.0);
         }
-        let root = st.root.clone();
-        for (i, n) in root.iter().enumerate() {
+        let mut state = RowState {
+            gifs: &mut st.gifs,
+            reply_draft: &mut st.reply_draft,
+            reply_to: st.reply_to.as_deref(),
+            sending: st.sending,
+            liked: &st.liked,
+            open: &st.open,
+            pending: &st.pending,
+            failed: &st.failed,
+        };
+        for (i, n) in st.root.iter().enumerate() {
             match n {
                 Node::Comment(c, d) => {
-                    comment_row(ui, st, c, &c.id, *d, i > 0, signed_in, &row, accent, acts);
-                    if st.open.contains(&c.id) {
-                        for n in st.threads.get(&c.id).cloned().unwrap_or_default() {
-                            match &n {
-                                Node::Comment(r, d) => comment_row(ui, st, r, &c.id, *d, false, signed_in, &row, accent, acts),
-                                Node::More { token, label, depth } => more_row(ui, st, token, label, *depth, &row, acts),
+                    comment_row(ui, &mut state, c, &c.id, *d, i > 0, signed_in, &row, accent, acts);
+                    if st.open.contains(&c.id) && let Some(replies) = st.threads.get(&c.id) {
+                        for n in replies {
+                            match n {
+                                Node::Comment(r, d) => comment_row(ui, &mut state, r, &c.id, *d, false, signed_in, &row, accent, acts),
+                                Node::More { token, label, depth } => more_row(ui, &state, token, label, *depth, &row, acts),
                             }
                         }
                     }
                 }
-                Node::More { token, label, depth } => more_row(ui, st, token, label, *depth, &row, acts),
+                Node::More { token, label, depth } => more_row(ui, &state, token, label, *depth, &row, acts),
             }
         }
         ui.add_space(24.0);
@@ -567,7 +888,7 @@ fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, r
 }
 
 #[allow(clippy::too_many_arguments)]
-fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8, separator: bool, signed_in: bool, row: &crate::preset::RowLook, accent: Color32, acts: &mut Vec<Act>) {
+fn comment_row(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, depth: u8, separator: bool, signed_in: bool, row: &crate::preset::RowLook, accent: Color32, acts: &mut Vec<Act>) {
     let w = ui.available_width();
     let top = ui.cursor().top();
     let pad = row.pad.max(8.0);
@@ -584,8 +905,22 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     job.wrap.max_width = tw;
     job.wrap.max_rows = 6;
     let body = ui.fonts_mut(|f| f.layout_job(job));
+    let body_h = if c.text.is_empty() { 0.0 } else { body.size().y };
+    let img_size = c.image.as_ref().map(|img| {
+        let max_w = tw.min(260.0);
+        let max_h = 180.0;
+        let aspect = img.aspect.clamp(0.25, 4.0);
+        let (mut w, mut h) = (max_h * aspect, max_h);
+        if w > max_w {
+            w = max_w;
+            h = w / aspect;
+        }
+        vec2(w, h)
+    });
+    let img_gap = if !c.text.is_empty() && img_size.is_some() { 6.0 } else { 0.0 };
+    let content_h = body_h + img_gap + img_size.map_or(0.0, |s| s.y);
     let toggle = depth == 0 && c.replies_token.is_some() && !c.replies.is_empty() && c.replies != "0";
-    let h = pad + 18.0 + 4.0 + body.size().y + 8.0 + 18.0 + if toggle { 30.0 } else { 0.0 } + pad;
+    let h = pad + 18.0 + 4.0 + content_h + 8.0 + 18.0 + if toggle { 30.0 } else { 0.0 } + pad;
     let rect = Rect::from_min_size(pos2(left, top), vec2(w - indent, h));
     let resp = ui.allocate_rect(rect, Sense::hover());
     let hk = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -613,10 +948,16 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
         text_at(ui, pos2(x, y), &c.author, name_font, theme::text(), tw * 0.7)
     };
     text_at(ui, pos2(name_r.right() + 6.0, y + 1.0), &c.published, theme::regular(12.0), theme::text_dim(), tw * 0.3);
-    ui.painter().galley(pos2(x, y + 22.0), body.clone(), theme::text());
+    if !c.text.is_empty() {
+        ui.painter().galley(pos2(x, y + 22.0), body.clone(), theme::text());
+    }
+    if let (Some(img), Some(sz)) = (&c.image, img_size) {
+        let img_rect = Rect::from_min_size(pos2(x, y + 22.0 + body_h + img_gap), sz);
+        paint_attachment(ui, st.gifs, &img.url, img_rect, acts);
+    }
     // The like: the thumb and count are a button. Liked, the thumb is filled and white;
     // hover only brightens it.
-    let ty = y + 22.0 + body.size().y + 8.0;
+    let ty = y + 22.0 + content_h + 8.0;
     let liked = st.liked.get(&c.id).copied().unwrap_or(c.liked);
     let count = if liked && !c.likes_liked.is_empty() { &c.likes_liked } else { &c.likes };
     let cw = widgets::galley(ui, count, theme::regular(12.5), Color32::PLACEHOLDER, 80.0).size().x;
@@ -654,7 +995,7 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
             acts.push(Act::Toggle(c.id.clone(), c.replies_token.clone()));
         }
     }
-    if st.reply_to.as_deref() == Some(&c.id) {
+    if st.reply_to == Some(c.id.as_str()) {
         reply_box(ui, st, c, thread, x, signed_in, row, acts);
     }
 }
@@ -699,12 +1040,12 @@ fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &st
 /// Under the comment being answered: signed in, a field and Cancel / Reply; signed out, a
 /// prompt to sign in.
 #[allow(clippy::too_many_arguments)]
-fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, signed_in: bool, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
+fn reply_box(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, x: f32, signed_in: bool, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let right = ui.max_rect().right() - row.pad.max(8.0);
     let top = ui.cursor().top();
     let h = if signed_in {
         let f = Rect::from_min_max(pos2(x, top), pos2(right, top + 38.0));
-        field(ui, f, &mut st.reply_draft, crate::tr!("comment-new-reply"), &format!("reply-box-{}", c.id));
+        field(ui, f, st.reply_draft, crate::tr!("comment-new-reply"), &format!("reply-box-{}", c.id));
         let r = Rect::from_min_max(pos2(x, f.bottom() + 8.0), pos2(right, f.bottom() + 46.0));
         let b = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("comment-reply"), true, !st.reply_draft.trim().is_empty() && !st.sending)]);
         if b[0] {
@@ -730,7 +1071,7 @@ fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, sig
 }
 
 /// "Show more replies", "Loading replies…", or a retry when it failed.
-fn more_row(ui: &mut Ui, st: &State, token: &str, label: &str, depth: u8, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
+fn more_row(ui: &mut Ui, st: &RowState<'_>, token: &str, label: &str, depth: u8, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let pad = row.pad.max(8.0);
     let x = ui.max_rect().left() + INDENT * f32::from(depth.min(2)) + pad;
     let top = ui.cursor().top();
@@ -746,4 +1087,182 @@ fn more_row(ui: &mut Ui, st: &State, token: &str, label: &str, depth: u8, row: &
         acts.push(Act::Fetch(token.to_owned()));
     }
     ui.allocate_rect(Rect::from_min_size(pos2(x, top), vec2(200.0, 34.0)), Sense::hover());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comment_parses_image_attachment_from_surface_entity() {
+        let vm = json!({
+            "commentId": "c1",
+            "commentKey": "k-comment",
+            "commentSurfaceKey": "k-surface"
+        });
+        let muts = vec![
+            json!({
+                "entityKey": "k-comment",
+                "payload": {
+                    "commentEntityPayload": {
+                        "author": { "displayName": "@user" },
+                        "properties": { "content": { "content": "" }, "publishedTime": "1 day ago" },
+                        "toolbar": { "likeCountNotliked": "42" }
+                    }
+                }
+            }),
+            json!({
+                "entityKey": "k-surface",
+                "payload": {
+                    "commentSurfaceEntityPayload": {
+                        "imageAttachmentViewModel": {
+                            "commentImageAttachmentViewModel": {
+                                "width": 498,
+                                "height": 464,
+                                "aspectRatio": 1.0732758,
+                                "image": {
+                                    "sources": [{
+                                        "url": "https://i.ytimg.com/c_exp/c1/gif.webp",
+                                        "width": 498,
+                                        "height": 464
+                                    }]
+                                }
+                            }
+                        }
+                    }
+                }
+            }),
+        ];
+        let c = comment(&vm, &muts, None).expect("comment parsed");
+        assert!(c.text.is_empty());
+        let img = c.image.expect("attachment parsed");
+        assert_eq!(img.url, "https://i.ytimg.com/c_exp/c1/gif.webp");
+        assert!((img.aspect - 1.0732758).abs() < 1e-4);
+    }
+
+    #[test]
+    fn attachment_falls_back_to_source_dimensions_without_aspect_ratio() {
+        let v = json!({
+            "image": {
+                "sources": [{ "url": "https://i.ytimg.com/c_exp/c2/img.webp", "width": 320, "height": 160 }]
+            }
+        });
+        let img = attachment(&v).expect("attachment parsed");
+        assert!((img.aspect - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn decode_webp_animation_rejects_invalid_bytes() {
+        assert!(matches!(decode_webp_animation(b"not a webp"), Decoded::Bad));
+    }
+
+    fn animated(bytes: usize, seen: Instant) -> GifSlot {
+        GifSlot { gif: Gif::Shown { frames: Vec::new(), total_ms: 100, bytes, texture: None, shown: None, started: None }, seen }
+    }
+
+    fn frames(n: usize, side: usize) -> Vec<GifFrame> {
+        (0..n).map(|i| GifFrame { image: Arc::new(egui::ColorImage::filled([side, side], Color32::RED)), end_ms: 100 * (i as u64 + 1) }).collect()
+    }
+
+    #[test]
+    fn a_new_gif_makes_room_by_dropping_the_ones_seen_longest_ago() {
+        let now = Instant::now();
+        let ago = |s: u64| now.checked_sub(Duration::from_secs(s)).unwrap();
+        let mb = 1024 * 1024;
+        let mut gifs = HashMap::new();
+        gifs.insert("old".to_owned(), animated(40 * mb, ago(8)));
+        gifs.insert("older".to_owned(), animated(40 * mb, ago(9)));
+        gifs.insert("new".to_owned(), GifSlot { gif: Gif::Loading, seen: now });
+        // 40 + 40 + 20 is over 96: the one seen longest ago goes.
+        let side = 1024;
+        let f = frames(5, side);
+        assert_eq!(frames_bytes(&f), 5 * side * side * 4);
+        store_gif(&mut gifs, "new", Decoded::Frames(f, 500), now);
+        assert!(!gifs.contains_key("older"));
+        assert!(gifs.contains_key("old"));
+        assert!(matches!(&gifs["new"].gif, Gif::Shown { frames, .. } if frames.len() == 5));
+    }
+
+    #[test]
+    fn gifs_still_on_screen_are_kept_and_the_new_one_shows_still() {
+        let now = Instant::now();
+        let mb = 1024 * 1024;
+        let mut gifs = HashMap::new();
+        gifs.insert("a".to_owned(), animated(50 * mb, now));
+        gifs.insert("b".to_owned(), animated(40 * mb, now));
+        gifs.insert("new".to_owned(), GifSlot { gif: Gif::Loading, seen: now });
+        // 20 more is over 96, but its first frame (4) fits.
+        store_gif(&mut gifs, "new", Decoded::Frames(frames(5, 1024), 500), now);
+        assert!(gifs.contains_key("a") && gifs.contains_key("b"));
+        assert!(matches!(&gifs["new"].gif, Gif::Shown { frames, total_ms: 0, bytes, .. } if frames.len() == 1 && *bytes == 4 * mb));
+        // Not even that fits: the placeholder stays, and the picture isn't fetched again
+        // some other way.
+        gifs.insert("full".to_owned(), animated(4 * mb, now));
+        gifs.insert("last".to_owned(), GifSlot { gif: Gif::Loading, seen: now });
+        store_gif(&mut gifs, "last", Decoded::Frames(frames(1, 1024), 0), now);
+        assert!(matches!(gifs["last"].gif, Gif::Failed));
+    }
+
+    fn webp(w: u32, h: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        let pixels = vec![200u8; (w * h * 4) as usize];
+        image::codecs::webp::WebPEncoder::new_lossless(&mut out).encode(&pixels, w, h, image::ExtendedColorType::Rgba8).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_still_picture_is_decoded_from_the_capped_download() {
+        // Shown from the bytes fetched, scaled down: never handed to the uncapped loader.
+        let Decoded::Frames(frames, 0) = decode_webp_animation(&webp(1200, 600)) else { panic!("not one frame") };
+        assert_eq!((frames.len(), frames[0].image.size), (1, [640, 320]));
+        // Too big a canvas: the placeholder.
+        assert!(matches!(decode_webp_animation(&webp(GIF_MAX_CANVAS + 1, 8)), Decoded::Bad));
+    }
+
+    #[test]
+    fn a_fetch_waits_for_a_free_turn_and_skips_what_went_meanwhile() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+        let (now, most) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        rt.block_on(async {
+            let tasks: Vec<_> = (0..8)
+                .map(|_| {
+                    let (now, most) = (now.clone(), most.clone());
+                    tokio::spawn(in_turn(async move {
+                        let n = now.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                        most.fetch_max(n, std::sync::atomic::Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        now.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    }))
+                })
+                .collect();
+            for t in tasks {
+                t.await.unwrap();
+            }
+        });
+        assert_eq!(most.load(std::sync::atomic::Ordering::SeqCst), GIF_FETCHES_AT_ONCE);
+        let t = Instant::now();
+        let mut gifs = HashMap::new();
+        gifs.insert("waiting".to_owned(), GifSlot { gif: Gif::Loading, seen: t });
+        gifs.insert("done".to_owned(), animated(1, t));
+        assert!(wanted(&gifs, "waiting"));
+        assert!(!wanted(&gifs, "done") && !wanted(&gifs, "swept"));
+    }
+
+    #[test]
+    fn a_gif_for_a_song_left_since_is_not_stored() {
+        let mut gifs = HashMap::new();
+        store_gif(&mut gifs, "gone", Decoded::Frames(frames(2, 4), 200), Instant::now());
+        assert!(gifs.is_empty());
+    }
+
+    #[test]
+    fn gifs_off_screen_for_a_while_go() {
+        let now = Instant::now();
+        let mut gifs = HashMap::new();
+        gifs.insert("seen".to_owned(), animated(1, now));
+        gifs.insert("unseen".to_owned(), animated(1, now.checked_sub(GIF_KEEP).unwrap()));
+        gifs.insert("loading".to_owned(), GifSlot { gif: Gif::Loading, seen: now.checked_sub(GIF_KEEP + Duration::from_secs(1)).unwrap() });
+        sweep(&mut gifs, now);
+        assert_eq!(gifs.keys().collect::<Vec<_>>(), ["seen"]);
+    }
 }

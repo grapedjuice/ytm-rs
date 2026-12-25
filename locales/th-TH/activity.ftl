@@ -4,6 +4,8 @@ status-link-copied = คัดลอกลิงก์แล้ว
 status-starting-playback = กำลังเริ่มเล่น...
 status-playing-next = กำลังเล่นถัดไป
 status-added-queue = เพิ่มลงในคิวแล้ว
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = กำลังเล่นเพลง
 status-removed-queue = ลบออกจากคิว
 status-cleared-queue = ล้างคิวแล้ว
 status-removed-playlist = ลบออกจากเพลย์ลิสต์
@@ -25,8 +27,15 @@ status-uploading = กำลังอัปโหลดแทร็ก: { $count
 status-liking = เพลงที่ชอบ: { $count }…
 status-downloading = กำลังดาวน์โหลด “{ $title }”
 status-downloaded = ดาวน์โหลด “{ $title }” แล้ว
+status-playlist-exported = ส่งออก “{ $title }” แล้ว
+status-export-repeated-page = YouTube Music ส่งหน้าเดียวกันของเพลย์ลิสต์นี้มาสองครั้ง จึงไม่ได้ส่งออก ลองอีกครั้งในภายหลัง
+status-deleted = ลบ “{ $title }” แล้ว
 status-playlist-loading = เพลย์ลิสต์นี้ยังคงโหลดอยู่ โปรดลองอีกครั้งในอีกสักครู่
 status-playlist-reload = YouTube Music ไม่ได้บอกว่าเพลงเหล่านี้อยู่ที่ไหนในเพลย์ลิสต์ โหลดซ้ำแล้วลองอีกครั้ง
+status-song-sound-forgotten =
+    { $count ->
+       *[other] ลืมการตั้งค่าเสียงของ { $count } เพลงแล้ว
+    }
 status-queue-changed = คิวเปลี่ยนไปตั้งแต่นั้นมา ดังนั้นจึงไม่สามารถยกเลิกได้
 status-video-unavailable = ไม่สามารถแสดงวิดีโอนี้ได้
 status-upload-deleted = ลบออกจากการอัปโหลดของคุณ

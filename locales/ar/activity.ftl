@@ -4,6 +4,8 @@ status-link-copied = تم نسخ الرابط
 status-starting-playback = جارٍ بدء التشغيل…
 status-playing-next = التشغيل التالي
 status-added-queue = تمت الإضافة إلى قائمة الانتظار
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = تشغيل الموسيقى
 status-removed-queue = تمت إزالته من قائمة الانتظار
 status-cleared-queue = تم مسح قائمة الانتظار
 status-removed-playlist = تمت الإزالة من قائمة التشغيل
@@ -30,8 +32,20 @@ status-uploading = جارٍ رفع المقاطع: { $count }…
 status-liking = جارٍ الإعجاب بالمقاطع: { $count }…
 status-downloading = جارٍ تنزيل «{ $title }»
 status-downloaded = تم تنزيل «{ $title }»
+status-playlist-exported = تم تصدير «{ $title }»
+status-export-repeated-page = أرسل YouTube Music الصفحة نفسها من قائمة التشغيل هذه مرتين، لذلك لم تُصدَّر. حاول مرة أخرى لاحقاً.
+status-deleted = تم حذف «{ $title }»
 status-playlist-loading = لا تزال قائمة التشغيل هذه قيد التحميل. حاول مجدداً بعد قليل.
 status-playlist-reload = لم يذكر YouTube Music مكان وجود هذه الأغاني في قائمة التشغيل. أعدتحميلها وحاول مجدداً.
+status-song-sound-forgotten =
+    { $count ->
+        [zero] تم نسيان الصوت المحفوظ لـ { $count } أغنية
+        [one] تم نسيان الصوت الخاص بهذه الأغنية
+        [two] تم نسيان الصوت الخاص بأغنيتين
+        [few] تم نسيان الصوت الخاص بـ { $count } أغانٍ
+        [many] تم نسيان الصوت الخاص بـ { $count } أغنية
+       *[other] تم نسيان الصوت الخاص بـ { $count } أغنية
+    }
 status-queue-changed = تغيرت قائمة الانتظار منذ ذلك الحين، لذا لا يمكن التراجع عن ذلك
 status-video-unavailable = لا يمكن عرض هذا الفيديو
 status-upload-deleted = تم الحذف من تحميلاتك

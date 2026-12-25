@@ -167,7 +167,7 @@ pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
                 };
                 let queue = save_session(&data_dir, credentials.as_ref(), &session)?;
                 use_session(&mut STATE.lock().unwrap(), session, queue);
-                log::info!("last.fm: signed in as {name}");
+                log::info!("last.fm: signed in");
                 return Ok(name);
             }
             // 14: not allowed yet.
@@ -387,7 +387,9 @@ fn open_browser(url: &str) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = crate::open::url(url) {
+        log::warn!("Last.fm: couldn't open the browser: {e}");
+    }
 }
 
 #[cfg(test)]

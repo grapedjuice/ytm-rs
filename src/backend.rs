@@ -3193,7 +3193,10 @@ impl Backend {
         let wake = self.wake.clone();
         // Opening the decoder reads the container header, which blocks on the download.
         // Starting mid-song needs the seekable decoder (it waits for every fragment
-        // header); from the top, the non-seekable one starts sooner.
+        // header); from the top, the non-seekable one starts sooner. A live stream has no
+        // place to go back to: it's picked up where the broadcast is now.
+        let live = shared.is_live();
+        let at = if live { std::time::Duration::ZERO } else { at };
         let seek = !at.is_zero();
         let shared2 = shared.clone();
         // Refused before it started: it opens again, from the next source in line.
@@ -3204,7 +3207,7 @@ impl Backend {
             let mut d = stream::decoder(shared.clone(), seek)?;
             let mut place = |at| rodio::Source::try_seek(&mut d, at).map_err(|e| anyhow::anyhow!("seek: {e}"));
             let mut at = at;
-            if let Some(now) = status.carried_at(generation) {
+            if let Some(now) = status.carried_at(generation).filter(|_| !live) {
                 at = join_preview(now, shared.length_ms(), || status.carried_at(generation), place)?;
             } else if seek {
                 place(at)?;
@@ -5520,9 +5523,10 @@ fn right_length(want: Option<u32>, said: Option<u32>, got: Option<std::time::Dur
 
 /// Whether a buffer a song has played from may be played from again (a replay): all of
 /// it is there, and it isn't a source's that has been switched off or changed since, or
-/// turned out to be no use as it played (`StreamReader::give_up`).
+/// turned out to be no use as it played (`StreamReader::give_up`). Never a live stream's,
+/// which keeps nothing of what has played.
 fn replayable(s: &Shared) -> bool {
-    s.is_complete() && !s.retired() && s.error().is_none()
+    !s.is_live() && s.is_complete() && !s.retired() && s.error().is_none()
 }
 
 /// The playing song's buffer, for the same song lined up to follow it (repeat one), if

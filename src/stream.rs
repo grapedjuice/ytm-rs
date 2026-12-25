@@ -1131,12 +1131,10 @@ async fn run_live_hls(
                 live.push(data);
                 next_seq += 1;
             }
+            // Asked for again below.
             Err(e) => {
-                let msg = format!("live HLS initial segment failed: {e:#}");
-                live.fail(msg.clone());
-                shared.fail(msg, false, false);
-                shared.done.send_replace(true);
-                return;
+                log::warn!("live HLS segment {next_seq} failed ({e:#}); retrying on next poll");
+                break;
             }
         }
     }
@@ -1180,7 +1178,8 @@ async fn run_live_hls(
             }
             Err(e) => {
                 consecutive_playlist_failures += 1;
-                if consecutive_playlist_failures >= 2
+                // Only what comes after a refresh says whether it helped.
+                if (2..4).contains(&consecutive_playlist_failures)
                     && let Some(refresher) = &refresh
                 {
                     let refreshed = tokio::select! {
@@ -1195,8 +1194,6 @@ async fn run_live_hls(
                         target_duration_s = fresh.target_duration_s;
                         transport_stream = fresh.transport_stream;
                         http = crate::proxy::http();
-                        consecutive_playlist_failures = 0;
-                        consecutive_seg_failures = 0;
                         continue;
                     }
                 }
@@ -1240,7 +1237,7 @@ async fn run_live_hls(
                     caught_up = false;
                     consecutive_seg_failures += 1;
                     log::warn!("live HLS segment {seq} failed ({e:#}); retrying on next poll");
-                    if consecutive_seg_failures >= 3
+                    if (3..6).contains(&consecutive_seg_failures)
                         && let Some(refresher) = &refresh
                     {
                         let refreshed = tokio::select! {
@@ -1255,7 +1252,6 @@ async fn run_live_hls(
                             target_duration_s = fresh.target_duration_s;
                             transport_stream = fresh.transport_stream;
                             http = crate::proxy::http();
-                            consecutive_seg_failures = 0;
                             break;
                         }
                     }
@@ -1281,8 +1277,9 @@ async fn run_live_hls(
 /// `first`. A broadcast that restarts counts from the beginning again: its last few then.
 fn resumes_at(next: u64, first: u64, len: u64) -> u64 {
     let end = first + len;
-    // One that's only a little behind is an older copy of the same playlist.
-    if end + MAX_LIVE_SEGMENTS as u64 <= next { end - len.min(3) } else { next }
+    // One that's only a little behind is an older copy of the same playlist, and one
+    // without any says nothing.
+    if len > 0 && end + MAX_LIVE_SEGMENTS as u64 <= next { end - len.min(3) } else { next }
 }
 
 /// A server's answer (a 404, a 503), rather than none.
@@ -3662,7 +3659,7 @@ mod tests {
         // An older copy of the playlist, then one counting from the beginning again.
         assert_eq!(super::resumes_at(100, 85, 10), 100);
         assert_eq!(super::resumes_at(100, 0, 10), 7);
-        assert_eq!(super::resumes_at(100, 0, 0), 0);
+        assert_eq!(super::resumes_at(100, 0, 0), 100);
     }
 
     #[tokio::test]

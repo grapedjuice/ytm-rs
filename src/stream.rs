@@ -102,9 +102,11 @@ pub enum Media {
     LiveHls(Box<LiveHls>),
 /// The segments of a DASH stream one of the user's own sources pointed at, one block
 /// each, asked for as `Source` is.
-Fragments { urls: Vec<String>, local: bool },
+    Fragments { urls: Vec<String>, local: bool },
 }
+
 /// Parameters for [`Media::LiveHls`].
+#[derive(Clone)]
 pub struct LiveHls {
     pub media_url: String,
     pub media_sequence: u64,
@@ -112,7 +114,6 @@ pub struct LiveHls {
     pub initial_segments: Vec<String>,
     pub transport_stream: bool,
 }
-    
 
 /// Resolves fresh URLs for the same video and format.
 pub type Refresh = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = anyhow::Result<Media>> + Send>> + Send + Sync>;
@@ -186,7 +187,7 @@ impl Drop for Shared {
     }
 }
 
-/// Maximum buffered live HLS segments (~1 minute) before dropping the oldest so a paused stream stays bounded.
+/// Live HLS segments held at most (about a minute): a paused stream stops downloading there.
 const MAX_LIVE_SEGMENTS: usize = 12;
 
 /// Bounded queue of live HLS audio segments pushed by the playlist poller and consumed by `HlsSource`.
@@ -220,11 +221,13 @@ impl LiveBuffer {
         if inner.cancelled || inner.ended {
             return;
         }
-        while inner.queue.len() >= MAX_LIVE_SEGMENTS {
-            inner.queue.pop_front();
-        }
         inner.queue.push_back(data);
         self.ready.notify_all();
+    }
+
+    /// Holds all it should until some of it is played.
+    fn full(&self) -> bool {
+        self.inner.lock().unwrap().queue.len() >= MAX_LIVE_SEGMENTS
     }
 
     pub(crate) fn finish(&self) {
@@ -1148,6 +1151,10 @@ async fn run_live_hls(
             }
             _ = tokio::time::sleep(poll) => {}
         }
+        // Paused: it goes on from here, or from the oldest the playlist still has by then.
+        if live.full() {
+            continue;
+        }
         let text = tokio::select! {
             _ = shared.stopped() => {
                 live.cancel();
@@ -1187,7 +1194,6 @@ async fn run_live_hls(
                         media_url = fresh.media_url;
                         target_duration_s = fresh.target_duration_s;
                         transport_stream = fresh.transport_stream;
-                        next_seq = fresh.media_sequence;
                         http = crate::proxy::http();
                         consecutive_playlist_failures = 0;
                         consecutive_seg_failures = 0;
@@ -1205,10 +1211,16 @@ async fn run_live_hls(
         };
         let playlist = crate::innertube::hls_playlist(&text);
         target_duration_s = playlist.target_duration_s;
+        next_seq = resumes_at(next_seq, playlist.media_sequence, playlist.segments.len() as u64);
+        let mut caught_up = true;
         for (i, (_, url)) in playlist.segments.into_iter().enumerate() {
             let seq = playlist.media_sequence + i as u64;
             if seq < next_seq {
                 continue;
+            }
+            if live.full() {
+                caught_up = false;
+                break;
             }
             let res = tokio::select! {
                 _ = shared.stopped() => {
@@ -1225,6 +1237,7 @@ async fn run_live_hls(
                     next_seq = seq + 1;
                 }
                 Err(e) => {
+                    caught_up = false;
                     consecutive_seg_failures += 1;
                     log::warn!("live HLS segment {seq} failed ({e:#}); retrying on next poll");
                     if consecutive_seg_failures >= 3
@@ -1241,7 +1254,6 @@ async fn run_live_hls(
                             media_url = fresh.media_url;
                             target_duration_s = fresh.target_duration_s;
                             transport_stream = fresh.transport_stream;
-                            next_seq = fresh.media_sequence;
                             http = crate::proxy::http();
                             consecutive_seg_failures = 0;
                             break;
@@ -1257,12 +1269,20 @@ async fn run_live_hls(
                 }
             }
         }
-        if playlist.ended {
+        if playlist.ended && caught_up {
             live.finish();
             break;
         }
     }
     shared.done.send_replace(true);
+}
+
+/// The segment to go on from, `next` so far, where a live playlist now lists `len` from
+/// `first`. A broadcast that restarts counts from the beginning again: its last few then.
+fn resumes_at(next: u64, first: u64, len: u64) -> u64 {
+    let end = first + len;
+    // One that's only a little behind is an older copy of the same playlist.
+    if end + MAX_LIVE_SEGMENTS as u64 <= next { end - len.min(3) } else { next }
 }
 
 /// A server's answer (a 404, a 503), rather than none.
@@ -3574,6 +3594,77 @@ mod tests {
 
     /// A restored song's prefetch can wait hours for Play, past its URL's expiry: it asks
     /// nothing more meanwhile, and once it plays, the rest comes from a fresh URL.
+    /// Paused, a live stream stops downloading once a minute of it is here, and goes on from
+    /// there afterwards, skipping nothing.
+    #[tokio::test]
+    async fn a_paused_live_stream_stops_downloading() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        const LISTED: usize = 30;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(AtomicUsize::new(0));
+        let server = tokio::spawn({
+            let (base, asked) = (base.clone(), asked.clone());
+            async move {
+                loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        request.push(socket.read_u8().await.unwrap());
+                    }
+                    let path = String::from_utf8_lossy(&request).split(' ').nth(1).unwrap()[1..].to_owned();
+                    let body = if path == "list" {
+                        let segments: String = (0..LISTED).map(|i| format!("#EXTINF:1.0,\n{base}/{i}\n")).collect();
+                        format!("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n{segments}#EXT-X-ENDLIST\n")
+                    } else {
+                        asked.fetch_add(1, Ordering::Relaxed);
+                        path
+                    };
+                    let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = socket.write_all(answer.as_bytes()).await;
+                }
+            }
+        });
+        let shared = super::Shared::live(None);
+        let live = shared.live.clone().unwrap();
+        let media = super::Media::LiveHls(Box::new(super::LiveHls {
+            media_url: format!("{base}/list"),
+            media_sequence: 0,
+            target_duration_s: 1.0,
+            initial_segments: (0..3).map(|i| format!("{base}/{i}")).collect(),
+            transport_stream: false,
+        }));
+        let download = tokio::spawn(super::download(reqwest::Client::builder().no_proxy().build().unwrap(), media, String::new(), shared, None));
+        tokio::time::sleep(Duration::from_millis(4000)).await;
+        assert_eq!(asked.load(Ordering::Relaxed), super::MAX_LIVE_SEGMENTS, "it downloaded on while paused");
+        let played = tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            while let Some(seg) = live.pop().unwrap() {
+                out.push(String::from_utf8_lossy(&seg).into_owned());
+            }
+            out
+        });
+        let played = tokio::time::timeout(Duration::from_secs(15), played).await.expect("it didn't play through").unwrap();
+        assert_eq!(played, (0..LISTED).map(|i| i.to_string()).collect::<Vec<_>>());
+        download.await.unwrap();
+        server.abort();
+    }
+
+    #[test]
+    fn a_live_stream_that_starts_over_is_followed() {
+        // Nothing new, new ones, and ones missed while paused.
+        assert_eq!(super::resumes_at(100, 90, 10), 100);
+        assert_eq!(super::resumes_at(100, 95, 10), 100);
+        assert_eq!(super::resumes_at(100, 400, 10), 100);
+        // An older copy of the playlist, then one counting from the beginning again.
+        assert_eq!(super::resumes_at(100, 85, 10), 100);
+        assert_eq!(super::resumes_at(100, 0, 10), 7);
+        assert_eq!(super::resumes_at(100, 0, 0), 0);
+    }
+
     #[tokio::test]
     async fn a_prefetch_held_past_its_url_expiry_plays_from_a_fresh_one() {
         use std::io::Read;

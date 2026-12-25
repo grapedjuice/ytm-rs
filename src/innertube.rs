@@ -169,8 +169,23 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
                 bitrate: bitrate(f),
             })
         })
-        .ok_or_else(|| anyhow::anyhow!("no audio stream in {client_label} player response"))
+        .ok_or_else(|| {
+            // A broadcast still running has no file to it yet, only its playlist.
+            if resp["videoDetails"]["isLive"] == true { OnlyLive.into() } else { anyhow::anyhow!("no audio stream in {client_label} player response") }
+        })
 }
+
+/// It's a live stream, which `hls_audio` plays.
+#[derive(Debug)]
+pub struct OnlyLive;
+
+impl std::fmt::Display for OnlyLive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a live stream, not a file")
+    }
+}
+
+impl std::error::Error for OnlyLive {}
 
 /// Metadata for a live HLS audio stream whose media playlist keeps growing.
 #[derive(Clone, Debug, PartialEq)]

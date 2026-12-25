@@ -4246,15 +4246,10 @@ impl Backend {
                     }
                 }
             }
-            Err(e) => {
-                if !best && !self.visionos_hls.load(Ordering::Relaxed) && !self.refused(video_id, Source::VisionOsHls) {
-                    match self.resolve_from(Source::VisionOsHls, video_id, Want::Aac, cancel).await {
-                        Ok(s) => return Ok((Source::VisionOsHls, s)),
-                        Err(hls_err) => log::debug!("{video_id}: HLS fallback failed ({hls_err:#})"),
-                    }
-                }
-                Err(e)
+            Err(e) if !best && e.is::<innertube::OnlyLive>() && !self.refused(video_id, Source::VisionOsHls) => {
+                Ok((Source::VisionOsHls, self.resolve_from(Source::VisionOsHls, video_id, Want::Aac, cancel).await?))
             }
+            Err(e) => Err(e),
         }
     }
 

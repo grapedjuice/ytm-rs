@@ -422,6 +422,39 @@ mod tests {
         }
     }
 
+    /// Signed out: a live stream is told from a song, and 30 s of it plays.
+    /// `cargo test --release -- --ignored live_stream_live --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_stream_live() {
+        use rodio::Source;
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-hls-test"));
+        let vd = api.visitor_data(false).await.unwrap();
+        let http = reqwest::Client::new();
+        let e = crate::innertube::audio_stream(&http, "rFZHOHl-L8A", &vd, crate::innertube::Want::Opus).await.err().unwrap();
+        assert!(e.is::<crate::innertube::OnlyLive>(), "{e:#}");
+        let s = crate::innertube::hls_audio(&http, "rFZHOHl-L8A", &vd).await.unwrap();
+        let live = s.live.unwrap();
+        let media = crate::stream::Media::LiveHls(Box::new(crate::stream::LiveHls {
+            media_url: live.media_url,
+            media_sequence: live.media_sequence,
+            target_duration_s: live.target_duration_s,
+            initial_segments: s.segments.into_iter().map(|(_, url)| url).collect(),
+            transport_stream: live.transport_stream,
+        }));
+        let shared = crate::stream::Shared::live(s.loudness_db);
+        let download = tokio::spawn(crate::stream::download(http, media, crate::innertube::UA.to_owned(), shared.clone(), None));
+        let samples = tokio::task::spawn_blocking(move || {
+            let source = crate::stream::decoder(shared, true).unwrap();
+            let second = source.channels().get() as usize * source.sample_rate().get() as usize;
+            source.take(30 * second).filter(|s| *s != 0.0).count() as f64 / second as f64
+        });
+        let secs = tokio::time::timeout(Duration::from_secs(90), samples).await.expect("it stalled").unwrap();
+        download.abort();
+        println!("{secs:.1} s of sound");
+        assert!(secs > 25.0);
+    }
+
     /// Signed out: plays a song's HLS audio end to end, and seeks in it.
     /// `cargo test --release -- --ignored hls_stream_live --nocapture`
     #[tokio::test]

@@ -205,6 +205,7 @@ impl App {
         use crate::aerilink::CodeNow;
         use egui::vec2;
         let Some(code) = self.phones.code() else { return false };
+        let reached_at = self.phones.reached_at();
         let accent = self.accent_color();
         let id = egui::Id::unique("pair-phone");
         widgets::modal_extras(ctx, id);
@@ -234,6 +235,11 @@ impl App {
                         }
                     }
                 });
+                if !reached_at.is_empty() {
+                    ui.add_space(14.0);
+                    let line = crate::tr!("dialog-pair-phone-address", count = reached_at.len(), address = reached_at.join(", "));
+                    ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(line).font(theme::regular(12.0)).color(theme::text_faint())).wrap()));
+                }
                 ui.add_space(18.0);
                 if code == CodeNow::Out {
                     let (again, _, cancel) = dialog_buttons(ui, crate::tr!("dialog-pair-phone-new"), None, true, accent);

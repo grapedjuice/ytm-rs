@@ -166,6 +166,7 @@ fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
         saving: Mutex::default(),
         code: Mutex::default(),
         sessions: Mutex::default(),
+        reached_at: Mutex::default(),
         sums: Arc::new(Semaphore::new(1)),
         state: watch::Sender::default(),
         events,
@@ -845,7 +846,6 @@ async fn a_phone_says_whether_it_counts_by_the_speed_and_comes() {
 }
 
 #[tokio::test]
-#[tokio::test]
 async fn a_phone_thats_asked_to_come_takes_over_or_stays() {
     let desk = desk().await;
     desk.knows(PHONE, [1; 32], false);
@@ -859,6 +859,7 @@ async fn a_phone_thats_asked_to_come_takes_over_or_stays() {
     assert_eq!(desk.asked().await, Ask::Stay);
 }
 
+#[tokio::test]
 async fn a_phone_without_the_remote_isnt_told_whats_playing() {
     let desk = desk().await;
     desk.knows(PHONE, [1; 32], false);
@@ -904,6 +905,55 @@ async fn one_that_asks_faster_than_its_done_waits() {
     assert!(desk.events.is_empty());
     held.pop();
     assert_eq!(desk.asked().await, Ask::Cmd { n: WAITING as u64 + 1, cmd: Cmd::Next });
+}
+
+// ---- where it's found ----
+
+#[test]
+fn a_phone_is_told_the_addresses_it_can_reach() {
+    let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+    let found = [
+        ("Loopback Pseudo-Interface 1", "127.0.0.1"),
+        ("Wi-Fi", "192.168.86.38"),
+        // Came up a moment ago.
+        ("Ethernet 3", "169.254.10.20"),
+        ("vEthernet (WSL (Hyper-V firewall))", "172.28.64.1"),
+        ("VirtualBox Host-Only Network", "192.168.56.1"),
+        ("docker0", "172.17.0.1"),
+        // Nobody is let in from these.
+        ("Tailscale", "100.101.102.103"),
+        ("wan", "203.0.113.7"),
+        ("Ethernet", "192.168.1.210"),
+        ("Ethernet", "192.168.1.210"),
+    ];
+    let found = || found.iter().map(|(name, at)| (*name, ip(at)));
+    assert_eq!(reachable(found(), Some(ip("192.168.1.210"))), [ip("192.168.1.210"), ip("192.168.86.38")]);
+    assert_eq!(reachable(found(), None), [ip("192.168.86.38"), ip("192.168.1.210")]);
+    // A virtual switch that has the computer's real network.
+    assert_eq!(reachable(found(), Some(ip("172.28.64.1")))[0], ip("172.28.64.1"));
+    let many = (1..30).map(|n| ("Ethernet", Ipv4Addr::new(10, 0, 0, n)));
+    let told = reachable(many, Some(ip("10.0.0.20")));
+    assert_eq!((told.len(), told[0], told[1]), (ADDRESSES, ip("10.0.0.20"), ip("10.0.0.1")));
+}
+
+#[test]
+fn the_advert_has_the_addresses() {
+    let says = |at: &[Ipv4Addr]| advert_says(DESKTOP, at).into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
+    let id = format!("id={DESKTOP}");
+    assert_eq!(says(&[]), ["v=1", &id]);
+    assert_eq!(says(&[Ipv4Addr::new(192, 168, 1, 210), Ipv4Addr::new(192, 168, 86, 38)]), ["v=1", &id, "a=192.168.1.210,192.168.86.38"]);
+    // The most there can be fits (255 bytes).
+    assert!(says(&[Ipv4Addr::new(192, 168, 100, 100); ADDRESSES])[2].len() < 255);
+}
+
+#[test]
+fn the_log_has_a_few_lines_a_minute_about_those_turned_away() {
+    let start = Instant::now();
+    let mut lines = Lines { said: 0, since: start };
+    // One a second, for two minutes.
+    let said = (0..120).filter(|n| lines.another(start + Duration::from_secs(*n))).collect::<Vec<_>>();
+    let lines = u64::from(LINES);
+    assert_eq!(said, (0..lines).chain(60..60 + lines).collect::<Vec<_>>());
 }
 
 // ---- what's asked ----
@@ -958,6 +1008,7 @@ fn what_the_phone_writes_is_what_is_read() {
         assert_eq!(heard(&text), Some(Ask::Cmd { n: 4, cmd }), "{text}");
     }
     assert_eq!(heard(r#"{"t":"take","n":5}"#), Some(Ask::Take { n: 5 }));
+    assert_eq!(heard(r#"{"t":"stay"}"#), Some(Ask::Stay));
     assert_eq!(heard(r#"{"t":"queue"}"#), Some(Ask::Queue));
     assert_eq!(heard(r#"{"t":"ping"}"#), None);
     let give = Give { items: vec![rick.clone(), rick], index: 1, pos: Duration::from_millis(61_250), playing: true, repeat: RepeatMode::Off, order: Some(vec![id.clone(), id]) };
@@ -1008,7 +1059,6 @@ fn commands_are_read() {
         json!({}),
         json!({ "k": 1 }),
         json!({ "k": "seek" }),
-    assert_eq!(heard(r#"{"t":"stay"}"#), Some(Ask::Stay));
         json!({ "k": "seek", "pos": -1 }),
         json!({ "k": "volume", "value": 1.5 }),
         json!({ "k": "volume", "value": "loud" }),

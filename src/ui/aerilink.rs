@@ -238,6 +238,11 @@ impl Phones {
         self.link.code()
     }
 
+    /// Where this computer is reached, to type on a phone that doesn't list it.
+    pub(super) fn reached_at(&self) -> Vec<String> {
+        self.link.reached_at()
+    }
+
     pub(super) fn new_code(&self) {
         self.link.new_code();
     }
@@ -415,20 +420,15 @@ impl App {
         if waiting && !crate::sources::loaded() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
-        self.tell_state(ctx);
-    }
-
-    /// Every frame: note what was changed here since the last one, and when.
-    fn notice_changes(&mut self) {
         if let Some(name) = self.phones.called.late(Instant::now()) {
             self.didnt_come(&name);
         }
         if let Some((.., until)) = &self.phones.called.0 {
             ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
         }
-        let now = Seen {
-            themes: preset::changes(),
-            sound: (self.usual_sound().eq, self.eq_no_clip, self.normalize),
+        self.tell_state(ctx);
+    }
+
     /// The paired phones, for "Play on". None while Aeri Link is off.
     pub(super) fn phone_places(&self) -> Vec<PhonePlace> {
         // As for a phone that takes over by itself (`give_to_phone`).
@@ -451,6 +451,11 @@ impl App {
         self.toast(tr!("settings-link-not-moved", name = name));
     }
 
+    /// Every frame: note what was changed here since the last one, and when.
+    fn notice_changes(&mut self) {
+        let now = Seen {
+            themes: preset::changes(),
+            sound: (self.usual_sound().eq, self.eq_no_clip, self.normalize),
             hidden: Arc::clone(&self.hiding),
             sources: crate::sources::changes(),
         };
@@ -1311,11 +1316,6 @@ mod tests {
         assert_eq!(changed(&before, &all), Kind::ALL);
     }
 
-    /// How many times a phone that counts at `counted` is told of a song, with a look every
-    /// 100 ms at where it is, in ms: `at(looks)`.
-    fn times_told(counted: f64, looks: u64, at: impl Fn(u64) -> u64) -> usize {
-        let (start, mut got, mut told, mut times) = (Instant::now(), Got::default(), None::<Told>, 0);
-        for n in 0..looks {
     #[test]
     fn a_phone_thats_called_comes_or_doesnt() {
         let (mut called, now) = (Called::default(), Instant::now());
@@ -1335,6 +1335,11 @@ mod tests {
         assert_eq!(called.late(now + COMES_IN), Some("Purse".to_owned()));
     }
 
+    /// How many times a phone that counts at `counted` is told of a song, with a look every
+    /// 100 ms at where it is, in ms: `at(looks)`.
+    fn times_told(counted: f64, looks: u64, at: impl Fn(u64) -> u64) -> usize {
+        let (start, mut got, mut told, mut times) = (Instant::now(), Got::default(), None::<Told>, 0);
+        for n in 0..looks {
             let (now, pos) = (start + Duration::from_millis(n * 100), at(n));
             let since = got.to(pos, true, now);
             let body = Map::from_iter([("loading".to_owned(), since.is_none().into())]);

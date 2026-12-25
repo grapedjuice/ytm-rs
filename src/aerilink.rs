@@ -5,7 +5,8 @@
 //! This computer listens and is found by mDNS; the phone connects, and all the buttons are
 //! there. The app's side of it, what a command does and what's sent, is in `ui/aerilink.rs`.
 //!
-//! What anyone on the network gets to see: that Aeri runs here, and the computer's name.
+//! What anyone on the network gets to see: that Aeri runs here, and the computer's name
+//! and local addresses.
 //! - Pairing is SRP-6a with a 6-digit code shown here, the phone in the server's place. Who
 //!   listens in learns nothing to try codes against, and who guesses has one guess a try,
 //!   five tries a code, for two minutes, while the dialog is open.
@@ -24,7 +25,7 @@ mod ledger;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -74,6 +75,12 @@ const GONE: Duration = Duration::from_secs(45);
 const SENDING: Duration = Duration::from_secs(30);
 /// How long the network may take to be told that this computer is gone.
 const GOODBYE: Duration = Duration::from_millis(500);
+/// How often this computer's addresses are looked at, and how many of them phones are told.
+const LOOK: Duration = Duration::from_secs(5);
+const ADDRESSES: usize = 8;
+/// How many lines a minute the log has at most about connections that were turned away:
+/// anyone on the network can cause them, as often as they like.
+const LINES: u32 = 6;
 /// How often the position goes out while a song plays. The phone counts on in between.
 const TICK: Duration = Duration::from_secs(5);
 /// The state goes out this often at most, however fast it changes (a dragged volume).
@@ -254,6 +261,8 @@ pub enum Ask {
     Cmd { n: u64, cmd: Cmd },
     Give { n: u64, give: Box<Give> },
     Take { n: u64 },
+    /// It was asked to come and take over what plays, and won't.
+    Stay,
     /// One of these with something wrong in it.
     Bad { n: u64 },
     Queue,
@@ -261,8 +270,6 @@ pub enum Ask {
     Get { kind: Kind, ids: Vec<String> },
     Put { kind: Kind, items: Vec<Item> },
 }
-    /// It was asked to come and take over what plays, and won't.
-    Stay,
 
 impl Ask {
     /// The kind of thing it's about, of those kept the same on both.
@@ -298,6 +305,8 @@ struct Shared {
     saving: Mutex<()>,
     code: Mutex<Option<Code>>,
     sessions: Mutex<Vec<Session>>,
+    /// Where this computer is reached, as it's typed on a phone that doesn't list it.
+    reached_at: Mutex<Vec<String>>,
     /// One long sum at a time (`compute`).
     sums: Arc<Semaphore>,
     state: watch::Sender<State>,
@@ -516,6 +525,7 @@ impl Link {
             saving: Mutex::default(),
             code: Mutex::default(),
             sessions: Mutex::default(),
+            reached_at: Mutex::default(),
             sums: Arc::new(Semaphore::new(1)),
             state: watch::Sender::default(),
             events: self.event_tx.clone(),
@@ -597,6 +607,11 @@ impl Link {
             .iter()
             .map(|p| PhoneInfo { id: p.id.clone(), name: p.name.clone(), last_seen: p.last_seen, share_sources: p.share_sources, here: here.get(&p.id).copied() })
             .collect()
+    }
+
+    /// Where this computer is reached, to type on a phone that doesn't list it.
+    pub fn reached_at(&self) -> Vec<String> {
+        self.shared().map(|s| lock(&s.reached_at).clone()).unwrap_or_default()
     }
 
     /// Whether any phone is paired.
@@ -726,9 +741,8 @@ async fn run(shared: Arc<Shared>, stop: oneshot::Receiver<()>) {
         let Some(listener) = bind().await else { return };
         let port = listener.local_addr().map_or(PORT, |a| a.port());
         log::info!("link: listening on port {port}");
-        // Gone with this, and with it the advertising.
-        let _advert = Advert::new(&shared, port);
-        accept(listener, shared.clone()).await;
+        // Neither ends by itself. Gone with this, and with it the advertising.
+        tokio::join!(accept(listener, shared.clone()), advertise(&shared, port));
     };
     tokio::select! {
         // Stopped, or the app's side of it dropped.
@@ -756,11 +770,82 @@ async fn bind() -> Option<TcpListener> {
     TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await.inspect_err(|e| log::warn!("link: can't listen: {e}")).ok()
 }
 
+/// This computer's addresses that a phone may reach it at. `None`: they can't be told.
+fn addresses() -> Option<Vec<Ipv4Addr>> {
+    let found = if_addrs::get_if_addrs().inspect_err(|e| log::debug!("link: {e}")).ok()?;
+    let up = found.iter().filter(|i| i.is_oper_up() && !i.is_p2p());
+    let v4 = up.filter_map(|i| match i.ip() {
+        IpAddr::V4(ip) => Some((i.name.as_str(), ip)),
+        IpAddr::V6(_) => None,
+    });
+    Some(reachable(v4, way_out()))
+}
+
+/// The address this computer goes to the internet by. Nothing is sent to find out.
+fn way_out() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // Set aside for documentation (RFC 5737): it's nobody's.
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(_) => None,
+    }
+}
+
+/// Of the addresses `found`, each with its adapter's name, the ones a phone on the same
+/// network may reach, the likeliest (`main`) first. Only from home networks is anyone let in
+/// (`sources::nearby`), and a virtual machine's network has no phones on it, unless it's how
+/// this computer itself gets out.
+fn reachable<'a>(found: impl Iterator<Item = (&'a str, Ipv4Addr)>, main: Option<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    const VIRTUAL: [&str; 10] = ["vethernet", "virtualbox", "vboxnet", "vmware", "vmnet", "virbr", "docker", "podman", "br-", "veth"];
+    let mut all: Vec<Ipv4Addr> = Vec::new();
+    for (name, ip) in found {
+        let name = name.to_ascii_lowercase();
+        let real = Some(ip) == main || !VIRTUAL.iter().any(|v| name.starts_with(v));
+        if ip.is_private() && real && !all.contains(&ip) {
+            all.push(ip);
+        }
+    }
+    all.sort_by_key(|ip| Some(*ip) != main);
+    all.truncate(ADDRESSES);
+    all
+}
+
+/// Has this computer in the phones' lists, with the addresses it has. When those change it's
+/// a new advert, on a socket of its own: an adapter that just came up has a stand-in address
+/// (169.254.x.x) until its network gives it one, and the old socket can then neither leave
+/// that network nor join it again (Windows), so nobody on it would find this computer.
+async fn advertise(shared: &Shared, port: u16) {
+    let mut told: Option<(Vec<Ipv4Addr>, Option<Advert>)> = None;
+    loop {
+        let now = addresses().or_else(|| told.is_none().then(Vec::new));
+        if let Some(now) = now.filter(|now| told.as_ref().is_none_or(|(then, _)| then != now)) {
+            // The old one's goodbye comes first. The connections don't wait for it.
+            let old = told.take();
+            let _ = tokio::task::spawn_blocking(move || drop(old)).await;
+            log::info!("link: phones are told {} addresses", now.len());
+            *lock(&shared.reached_at) = now.iter().map(|ip| if port == PORT { ip.to_string() } else { format!("{ip}:{port}") }).collect();
+            told = Some((now.clone(), Advert::new(shared, port, &now)));
+        }
+        sleep(LOOK).await;
+    }
+}
+
+/// What the advert says besides the name and the port: this computer's id, and all its
+/// addresses, as a phone may be given only one of them, and not the one it can reach.
+fn advert_says(id: &str, addresses: &[Ipv4Addr]) -> Vec<(&'static str, String)> {
+    let mut says = vec![("v", "1".to_owned()), ("id", id.to_owned())];
+    if !addresses.is_empty() {
+        says.push(("a", addresses.iter().map(Ipv4Addr::to_string).collect::<Vec<_>>().join(",")));
+    }
+    says
+}
+
 /// This computer in the phones' lists, for as long as it's held.
 struct Advert(mdns_sd::ServiceDaemon);
 
 impl Advert {
-    fn new(shared: &Shared, port: u16) -> Option<Self> {
+    fn new(shared: &Shared, port: u16, addresses: &[Ipv4Addr]) -> Option<Self> {
         let warn = |e: &mdns_sd::Error| log::warn!("link: phones won't find this computer by themselves: {e}");
         let advert = Self(mdns_sd::ServiceDaemon::new().inspect_err(warn).ok()?);
         // It's IPv4 that's listened on, and nothing on this computer is looking.
@@ -770,7 +855,7 @@ impl Advert {
         while name.len() > 60 {
             name.pop();
         }
-        let txt = [("v", "1"), ("id", shared.id.as_str())];
+        let txt = advert_says(&shared.id, addresses);
         let info = mdns_sd::ServiceInfo::new(SERVICE, &name, &format!("aeri-{}.local.", shared.id), "", port, &txt[..]).inspect_err(warn).ok()?;
         advert.0.register(info.enable_addr_auto()).inspect_err(warn).ok()?;
         Some(advert)
@@ -787,7 +872,32 @@ impl Drop for Advert {
     }
 }
 
+/// How many lines the log has this minute.
+struct Lines {
+    said: u32,
+    since: Instant,
+}
+
+impl Lines {
+    /// Whether there may be another.
+    fn another(&mut self, now: Instant) -> bool {
+        if now.duration_since(self.since) >= Duration::from_secs(60) {
+            *self = Self { said: 0, since: now };
+        }
+        self.said += 1;
+        self.said <= LINES
+    }
+
+    /// Notes that a connection came in and was turned away. What's too much for the log is
+    /// only in one made more talkative.
+    fn turned_away(lines: &Mutex<Self>, why: impl std::fmt::Display) {
+        let level = if lock(lines).another(Instant::now()) { log::Level::Info } else { log::Level::Debug };
+        log::log!(level, "link: a connection came in and was turned away: {why}");
+    }
+}
+
 async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+    let lines = Arc::new(Mutex::new(Lines { said: 0, since: Instant::now() }));
     let (all, unproven) = (Arc::new(Semaphore::new(CONNECTIONS)), Arc::new(Semaphore::new(UNPROVEN)));
     // Dropped with this, and every connection with it.
     let mut open = tokio::task::JoinSet::new();
@@ -804,24 +914,22 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             },
             Some(_) = open.join_next() => continue,
         };
-        // Anyone on the network can cause these, as often as they like, and nothing keeps the
-        // log short: they're only in one made more talkative.
         if !crate::sources::nearby(peer.ip()) {
-            log::debug!("link: refused a connection from outside the network");
+            Lines::turned_away(&lines, "from outside the network");
             continue;
         }
         let Some((place, trial)) = all.clone().try_acquire_owned().ok().zip(unproven.clone().try_acquire_owned().ok()) else {
-            log::debug!("link: refused a connection, too many already");
+            Lines::turned_away(&lines, "too many already");
             // Only so many are told: the rest find it closed.
             if open.len() < 2 * CONNECTIONS {
                 open.spawn(turn_away(stream));
             }
             continue;
         };
-        let shared = shared.clone();
+        let (shared, lines) = (shared.clone(), lines.clone());
         open.spawn(async move {
             if let Err(e) = serve(stream, shared, trial).await {
-                log::debug!("link: connection closed: {e}");
+                Lines::turned_away(&lines, e);
             }
             drop(place);
         });
@@ -897,6 +1005,8 @@ impl From<tokio::time::error::Elapsed> for End {
 
 type Said = Map<String, Value>;
 
+/// A connection, until it ends. `Err`: it didn't get to pair or to prove itself, for this
+/// reason.
 async fn serve(stream: TcpStream, shared: Arc<Shared>, trial: OwnedSemaphorePermit) -> Result<(), End> {
     let until = Instant::now() + HANDSHAKE;
     let _ = stream.set_nodelay(true);
@@ -1160,6 +1270,8 @@ struct Caps {
     play: bool,
     /// The phone counts by the speed the state has. Without it, always as at 1x.
     speed: bool,
+    /// The phone takes over what plays when it's asked to.
+    come: bool,
     kinds: Vec<Kind>,
     /// How far the phone's clock is ahead of this computer's (ms).
     ahead: i64,
@@ -1238,7 +1350,7 @@ async fn talk(link: Proven, shared: &Arc<Shared>) -> Result<(), End> {
     shared.seen(&id, None);
     keep_phones(shared);
     shared.emit(Event::Closed { serial });
-    Err(end)
+    Ok(())
 }
 
 /// Saves when a phone was here, without holding anything up.
@@ -1270,8 +1382,6 @@ async fn listen(ear: &mut Ear, caps: &Caps, serial: u64, shared: &Shared) -> End
 async fn speak(mouth: &mut Mouth, (to_send, waiting): (&mut mpsc::UnboundedReceiver<String>, &AtomicUsize), state: &mut watch::Receiver<State>, caps: &Caps, serial: u64, shared: &Shared) -> End {
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    /// The phone takes over what plays when it's asked to.
-    come: bool,
     // When the state changed and isn't sent yet, when it's due.
     let mut due = Some(Instant::now());
     let mut stated: Option<Instant> = None;
@@ -1351,6 +1461,7 @@ fn ask(mut said: Said, caps: &Caps) -> Option<Ask> {
             Some(give(said).map_or(Ask::Bad { n }, |give| Ask::Give { n, give: Box::new(give) }))
         }
         "take" if caps.play => Some(Ask::Take { n: n? }),
+        "stay" if caps.come => Some(Ask::Stay),
         "queue" if caps.remote => Some(Ask::Queue),
         t @ ("list" | "get" | "put") => {
             let kind = said.get("kind").and_then(Value::as_str).and_then(Kind::from_key).filter(|k| caps.kinds.contains(k))?;
@@ -1456,4 +1567,3 @@ fn give(mut said: Said) -> Option<Give> {
     };
     Some(Give { index: at?, items, pos, playing, repeat, order })
 }
-        "stay" if caps.come => Some(Ask::Stay),

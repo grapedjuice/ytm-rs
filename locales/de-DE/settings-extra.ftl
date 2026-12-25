@@ -25,6 +25,7 @@ extra-shortcuts-focused = Nur wenn dieses Fenster im Vordergrund ist
 extra-shortcuts-focused-desc = Ist eine andere App im Vordergrund, erhält sie diese Tasten. Fenster anzeigen oder ausblenden funktioniert weiterhin.
 themes-installed = Installiert
 themes-remove = Entfernen
+themes-update-available = Update verfügbar
 themes-import = Designdatei importieren
 themes-top = Top-Designs aus der Community
 themes-browse = Alle Designs durchsuchen
@@ -37,6 +38,18 @@ themes-by-and-downloads = von { $name } · { $downloads }
 themes-link-install = Dieses Design installieren
 themes-applied = Design { $name } angewendet
 themes-installed-toast = { $name } installiert
+themes-updated = { $name } ist aktuell
+themes-updated-several =
+    { $count ->
+        [one] { $count } Design ist aktuell
+       *[other] { $count } Designs sind aktuell
+    }
+themes-update-failed = { $name } konnte nicht aktualisiert werden. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] { $count } Design konnte nicht aktualisiert werden. { $reason }
+       *[other] { $count } Designs konnten nicht aktualisiert werden. { $reason }
+    }
 themes-removed = { $name } entfernt
 themes-remove-failed = { $name } konnte nicht entfernt werden
 themes-already-included = { $name } ist bereits enthalten

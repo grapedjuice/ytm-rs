@@ -22,6 +22,12 @@ settings-group-listening = Écoute
 settings-group-look = Apparence
 settings-group-accounts = Comptes
 settings-group-app = Application
+settings-group-more = Plus
+settings-section-text = Texte et taille
+settings-section-layout = Disposition
+settings-section-motion = Mouvement
+settings-section-between-songs = Entre les titres
+settings-section-translation = Traduction et romanisation
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Résultats de recherche
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -56,6 +62,8 @@ settings-no-channel = { $name } (aucune chaîne)
 settings-another-channel = Autre chaîne
 settings-channel-not-during-transfer = Indisponible pendant un transfert
 settings-switching = Changement en cours…
+settings-music-premium = Mon compte dispose de YouTube Music Premium
+settings-music-premium-desc = Activez cette option si les titres mettent du temps à démarrer avec Music Premium. Ils démarrent via le lecteur intégré plus rapide, et si YouTube en refuse un, il est lu normalement.
 
 ## Playback
 
@@ -89,6 +97,10 @@ settings-double-click-play = Double-cliquer pour lire les titres
 settings-double-click-play-desc = Un simple clic sur un titre dans une liste le sélectionne au lieu de le lire ; double-cliquez pour le lire.
 settings-hide-explicit-songs = Masquer les titres explicites
 settings-hide-explicit-songs-desc = Retire les titres marqués E des listes, de la recherche, de la file d’attente et de la lecture automatique. Un titre en cours se termine normalement.
+settings-hidden-artists = Artistes masqués
+settings-hidden-artists-none = Aucun artiste masqué. Pour en masquer un, utilisez Masquer l’artiste sur sa page ou dans le menu d’un titre.
+settings-hidden-songs = Titres masqués
+settings-hidden-songs-none = Aucun titre masqué. Pour en masquer un, utilisez Masquer le titre dans son menu.
 settings-playlist-suggestions = Titres suggérés dans les playlists
 settings-playlist-suggestions-desc = Sous vos propres playlists, les titres que YouTube Music leur suggère, chacun avec un bouton pour l’ajouter.
 settings-show-podcasts = Afficher les podcasts
@@ -191,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Vitesse et effets
-settings-playback-speed-desc = Lit les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage d’Aeri.
+settings-playback-speed-desc = Lit les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage d’Aeri, sauf pour les titres mémorisés.
 settings-speed = Vitesse
+settings-podcast-speed = Vitesse des podcasts
+settings-podcast-speed-desc = Les épisodes de podcast sont lus à cette vitesse, qui reste enregistrée au redémarrage d’Aeri. La vitesse de la barre de lecture la modifie pendant un épisode.
 settings-keep-pitch = Garder la hauteur
 settings-keep-pitch-desc = Plus vite ou plus lentement sans monter ni descendre. Désactivé, la hauteur suit la vitesse, comme un disque.
 settings-transpose = Transposer
@@ -204,6 +218,15 @@ settings-reverb-room = Pièce
 settings-reverb-hall = Salle
 settings-reverb-big-hall = Grande salle
 settings-playback-speed-jam-note = En écoute collective, la vitesse redevient normale pour que tout le monde entende le même titre.
+settings-remembered-songs = Titres mémorisés
+settings-remembered-eq = Égaliseur : { $preset }
+settings-remembered-forget = Oublier
+settings-remembered-forget-all = Tout oublier
+settings-remembered-count =
+    { $count ->
+        [one] { $count } titre
+       *[other] { $count } titres
+    }
 settings-sources = Sources
 settings-sources-empty = Ajoutez votre propre source audio, et les titres sont lus depuis elle lorsqu’elle les a. Aeri ne fournit aucune source.
 settings-sources-note = Interrogées dans cet ordre, avant YouTube Music. Les changements s’appliquent à partir du titre suivant.
@@ -224,6 +247,7 @@ settings-source-no-search = Cette source ne peut pas rechercher de titres, elle 
 settings-source-declined = Cette source n’accepte pas les requêtes d’Aeri.
 settings-source-already-added = Cette source est déjà dans votre liste.
 settings-source-save-failed = Impossible d’enregistrer vos sources : { $error }
+settings-source-answered = Cette source a répondu.
 
 ## Music videos
 
@@ -256,10 +280,13 @@ settings-roman-only-desc = Afficher la romanisation à la place de chaque ligne.
 settings-translation = Traduction
 settings-translation-desc = La traduction fournie avec les paroles est prioritaire. À défaut, Unison traduit le texte, ou Google si Unison ne le peut pas.
 settings-translate-into = Traduire en
+settings-translate-fallback = Langue de traduction de secours
+settings-translate-fallback-desc = Utilisée lorsque les paroles du titre sont déjà dans la langue de traduction principale.
+settings-translate-fallback-none = Aucune
 settings-skip-translation = Ne pas traduire ces langues
 settings-skip-translation-desc = Garder les paroles d’origine lorsque la source identifie l’une de ces langues. La romanisation fonctionne toujours.
 settings-lyrics-look = Style des paroles
-settings-lyrics-look-desc = Les paroles d’un autre thème, comme celles de Spicy, pendant que le reste de l’app garde les vôtres.
+settings-lyrics-look-desc = Les paroles d’un autre thème installé, pendant que le reste de l’app garde les vôtres.
 settings-text-size = Taille du texte
 settings-text-size-desc = Agrandit ou réduit les paroles par rapport à la taille définie par le thème.
 settings-larger = Plus grand
@@ -299,7 +326,7 @@ settings-earlier = Plus tôt
 
 settings-netease-source-desc = Recherche le titre sur NetEase Cloud Music par titre, artiste et durée. Très bon pour les chansons chinoises, avec souvent une traduction en chinois et une romanisation.
 settings-lyrics-sources = Sources des paroles
-settings-lyrics-sources-note = Les sources sont essayées dans cet ordre. Désactivez une source pour l’ignorer. La barre sous les paroles permet d’en choisir une autre pour un titre donné.
+settings-lyrics-sources-note = Les sources sont essayées dans cet ordre. Désactivez une source pour l’ignorer. Le menu ⋯ de Lecture en cours permet d’en choisir une autre pour un titre donné.
 settings-lower = Descendre
 settings-higher = Monter
 
@@ -318,10 +345,14 @@ settings-accent-coloured-controls = Commandes en couleur d’accentuation
 settings-accent-coloured-controls-desc = Applique la couleur d’accentuation au bouton de lecture et au curseur de volume, comme à la barre de progression.
 settings-always-show-seek-knob = Toujours afficher le curseur de lecture
 settings-always-show-seek-knob-desc = Dans les thèmes qui en disposent, le curseur reste visible même sans survoler la barre de progression.
+settings-quality-badge = Qualité à côté du titre
+settings-quality-badge-desc = Affiche la pastille de qualité audio à côté du titre au lieu de l’en-tête de Lecture en cours.
 settings-centered-search-bar = Barre de recherche centrée
 settings-centered-search-bar-desc = Place la zone de recherche au milieu de la barre supérieure, au lieu de l’afficher à côté des boutons de navigation.
 settings-artist-column = Colonne artiste dans les listes
 settings-artist-column-desc = Afficher les artistes dans leur propre colonne sur les listes larges au lieu de sous le titre.
+settings-hide-covers = Masquer les pochettes
+settings-hide-covers-desc = Laisse chaque pochette comme une tuile neutre sans rien télécharger, afin que l’arrière-plan et les couleurs d’accentuation viennent du thème plutôt que du titre.
 settings-animated-background = Arrière-plan animé
 settings-animated-background-desc = Dans les thèmes à fond animé, la pochette se déplace lentement en arrière-plan.
 settings-background-speed = Vitesse du fond
@@ -344,7 +375,7 @@ settings-flat-background-colour = Couleur de fond
 settings-frosted-glass = Verre dépoli
 settings-frosted-glass-desc = Dans les thèmes compatibles, les menus et barres flottantes floutent l’arrière-plan. Une fois l’effet désactivé, ils sont un peu plus opaques.
 settings-classic-title-bar = Barre de titre classique
-settings-classic-title-bar-desc = Les boutons de la fenêtre comme avant la 2.0.2 : carrés en haut à droite, au lieu d'un décrochement. Les boutons de Lecture en cours et le bouton du compte reviennent à côté.
+settings-classic-title-bar-desc = Des boutons de fenêtre carrés en haut à droite, au lieu d'un décrochement. Les boutons de Lecture en cours et le bouton du compte sont à côté.
 settings-pulse-with-the-music = Pulsation au rythme de la musique
 settings-pulse-with-the-music-desc = Dans les thèmes à fond animé, le décor s’agrandit au rythme de la musique.
 settings-visualizer = Visualiseur
@@ -354,6 +385,7 @@ settings-dim-bright-covers-desc = Assombrit le fond des pochettes claires pour q
 settings-font = Police
 settings-font-desc = Police de toute l’application et des paroles. Vous pouvez utiliser n’importe quelle police installée, par exemple une conçue pour votre langue.
 settings-themes = Thèmes
+settings-themes-included-note = Chaque thème transforme l’arrière-plan, les paroles, la pochette, la barre de lecture et le reste de l’app, et tous les réglages ci-dessus fonctionnent avec chacun. Aeri inclut ces deux thèmes, et vous pouvez en installer d’autres ci-dessous.
 settings-zoom = Zoom
 settings-zoom-desc = Agrandit ou réduit l’interface. Ctrl + plus et Ctrl + moins font la même chose. Ctrl + 0 ramène le zoom à 100 %.
 settings-window-material-desc = Applique le matériau de Windows 11 derrière les pages à la place du fond du thème.
@@ -376,10 +408,14 @@ settings-mini-autohide = Masquer les commandes automatiquement
 settings-mini-swipe = Glisser vers un coin
 settings-mini-swipe-desc = Un glissement à deux doigts sur le pavé tactile au-dessus du mini-lecteur l’envoie dans un coin de l’écran, au lieu de changer le volume.
 settings-mini-autohide-desc = En mode paroles, la barre du haut et les commandes du lecteur se retirent, et il ne reste que les paroles. Elles reviennent quand vous pointez le mini-lecteur.
+settings-mini-next-line = Afficher la ligne de paroles suivante
+settings-mini-next-line-desc = Affiche la ligne suivante sous la ligne actuelle en plus discret lorsque les deux tiennent.
 settings-mini-translation = Afficher les traductions des paroles
 settings-mini-translation-desc = Lorsque la traduction est activée dans Paroles, afficher la traduction sous chaque ligne sur la carte ou à sa place sur la pilule.
 settings-mini-pill-extended = Garder la pilule déployée en mode paroles
 settings-mini-pill-extended-desc = Le mini-lecteur reste à la largeur du survol pendant l’affichage des paroles, ce qui laisse plus de place à la ligne. Le pointer affiche toujours les commandes.
+settings-mini-pill-snap = Aimantation après un glissement
+settings-mini-pill-snap-desc = Si vous déposez la pilule près d’un coin de l’écran ou du milieu du bord supérieur ou inférieur, elle s’y glisse. Ailleurs, elle reste où vous la posez.
 settings-mini-cover-bg = Fond avec la pochette
 settings-mini-cover-bg-desc = La pochette du titre remplit la carte du mini-lecteur, assombrie derrière les paroles et les commandes.
 settings-mini-cover-blur = Indice de flou de la pochette
@@ -704,7 +740,7 @@ settings-version-copied = Version copiée
 settings-log-files = Fichiers journaux
 settings-log-files-desc = Le fichier aeri.log de cette session et aeri.prev.log de la précédente, à joindre à un rapport de bogue.
 settings-about-lyrics-sources = Better Lyrics API : LRCLIB, QQ, KuGou et Better Lyrics TTML
-settings-about-themes-credit = Adaptés du catalogue Better Lyrics. Chaque carte indique les auteurs du thème.
+settings-about-themes-credit = Créés par la communauté, beaucoup adaptés du catalogue Better Lyrics. Chaque carte indique les auteurs du thème.
 settings-background = Arrière-plan
 settings-about-background-credit = Portage de Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Polices et icônes

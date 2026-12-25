@@ -22,6 +22,15 @@ dialog-theme-link-install = 安装主题
 dialog-theme-switch-title = 切换主题？
 dialog-theme-switch-body = 切换到内置主题 { $name }？
 dialog-theme-switch = 切换
+dialog-theme-update-title = 更新 { $name }？
+dialog-theme-update-body = 此主题有新版本可用。你的设置将保持不变。
+dialog-theme-update-changelog = 更新内容：{ $text }
+dialog-theme-updates-title = 主题更新
+dialog-theme-update = 更新
+dialog-theme-update-all = 全部更新
+dialog-theme-updates-later = 暂不
+dialog-theme-updating = 正在更新…
+dialog-theme-updated = 已更新
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name }（{ $host }）会收到你正在播放和接下来要播的歌曲的标题和艺术家；如果打开“从来源下载”，还会收到你下载的歌曲信息，并且能看到你的 IP 地址，若使用代理则是代理的 IP。Aeri 不提供也不检查来源。只添加你信任、并且有权使用的来源。
 dialog-name = 姓名

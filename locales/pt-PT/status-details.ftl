@@ -18,6 +18,7 @@ status-removed-playlists = { $count ->
     [one] Removida da lista de reprodução
    *[other] Removida de { $count } listas de reprodução
     }
+status-saved-to = Guardado em { $playlist }
 status-playlist-updated = Lista de reprodução atualizada
 status-playlists-updated = Listas de reprodução atualizadas
 status-picture-unreadable = Não foi possível ler essa imagem. Experimente JPEG, PNG ou WebP.
@@ -28,6 +29,7 @@ status-library-saved = Salvo na biblioteca
 status-library-removed = Removido da biblioteca
 status-speed-dial-pinned = Afixada em Ouvir novamente
 status-speed-dial-unpinned = Desafixada de Ouvir novamente
+status-artist-hidden = { $name } está oculto. Volte a mostrá-lo em Definições › Conteúdo e classificações.
 status-hidden-from-sidebar = Oculta da barra lateral. Mostre-a novamente a partir do menu dela em Biblioteca › Listas de reprodução.
 status-unsubscribed = Subscrição cancelada
 status-subscribe-failed = Não foi possível se inscrever

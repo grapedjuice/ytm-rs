@@ -18,6 +18,7 @@ status-removed-playlists =
     { $count ->
        *[other] ลบออกจาก { $count } เพลย์ลิสต์แล้ว
     }
+status-saved-to = บันทึกไปยัง { $playlist } แล้ว
 status-playlist-updated = อัปเดตเพลย์ลิสต์แล้ว
 status-playlists-updated = อัปเดตเพลย์ลิสต์แล้ว
 status-picture-unreadable = ไม่สามารถอ่านรูปภาพนั้นได้ ลองใช้ JPEG, PNG หรือ WebP
@@ -28,6 +29,7 @@ status-library-saved = บันทึกลงในห้องสมุดแ
 status-library-removed = ลบออกจากห้องสมุดแล้ว
 status-speed-dial-pinned = ปักหมุดไว้ที่โปรดฟังอีกครั้ง
 status-speed-dial-unpinned = เลิกปักหมุดจากโปรดฟังอีกครั้ง
+status-artist-hidden = ซ่อน { $name } แล้ว นำกลับมาได้ที่ การตั้งค่า › เนื้อหาและการจัดอันดับ
 status-hidden-from-sidebar = ซ่อนจากแถบด้านข้างแล้ว แสดงอีกครั้งจากเมนูของรายการนั้นใน คลังเพลง › เพลย์ลิสต์
 status-unsubscribed = ยังไม่ได้ติดตาม
 status-subscribe-failed = ไม่สามารถสมัครรับข้อมูลได้

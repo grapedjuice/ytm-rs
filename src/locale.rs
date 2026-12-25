@@ -41,6 +41,33 @@ pub fn country(gl: &str) -> Option<&'static (&'static str, &'static str)> {
     COUNTRIES.iter().find(|c| c.0 == gl)
 }
 
+/// The country this computer is set to, where YouTube lists it. Read from its settings:
+/// nothing is looked up online.
+pub fn system_country() -> Option<&'static str> {
+    // Windows keeps it apart from the language: English with Germany as the country is common.
+    #[cfg(windows)]
+    if let Some(c) = windows_country() {
+        return Some(c);
+    }
+    sys_locale::get_locales().find_map(|tag| tag_country(&tag))
+}
+
+/// Settings › Time & language › Language & region › Country or region.
+#[cfg(windows)]
+fn windows_country() -> Option<&'static str> {
+    // Two letters, or three digits for a region that's no country, and the final zero.
+    let mut name = [0u16; 16];
+    // SAFETY: it writes at most the buffer's length.
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultGeoName(&mut name) };
+    let len = usize::try_from(n).ok()?.checked_sub(1)?;
+    country(&String::from_utf16_lossy(name.get(..len)?)).map(|c| c.0)
+}
+
+/// The country in a language tag ("de-AT", "zh-Hant-TW"), where YouTube lists it.
+fn tag_country(tag: &str) -> Option<&'static str> {
+    tag.split(['-', '_', '.', '@']).skip(1).find(|p| p.len() == 2).and_then(|p| country(&p.to_ascii_uppercase())).map(|c| c.0)
+}
+
 /// The languages YouTube offers: code, English name, own name.
 pub const LANGUAGES: &[(&str, &str, &str)] = &[
     ("af", "Afrikaans", "Afrikaans"),
@@ -250,6 +277,17 @@ mod tests {
         assert_eq!(Locale::from_codes(Some("ja"), Some("JP")), Locale { hl: "ja", gl: "JP" });
         assert_eq!(Locale::from_codes(Some("klingon"), None), ENGLISH);
         assert_eq!(Locale::from_codes(None, Some("XX")), ENGLISH);
+    }
+
+    #[test]
+    fn a_language_tag_s_country_is_read() {
+        assert_eq!(tag_country("de-DE"), Some("DE"));
+        assert_eq!(tag_country("en-Latn-GB"), Some("GB"));
+        assert_eq!(tag_country("pt_BR.UTF-8"), Some("BR"));
+        assert_eq!(tag_country("en"), None);
+        assert_eq!(tag_country("es-419"), None);
+        // One YouTube doesn't list.
+        assert_eq!(tag_country("en-AQ"), None);
     }
 
     #[test]

@@ -531,6 +531,13 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     // says is on top of it: starting a move there would take the drag text selection needs.
     let in_box = avoid_search && press.is_some_and(|p| in_search_box(ui.ctx(), p));
     if !in_box && !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+        // egui-winit skips StartDrag for an unfocused window. The mini player
+        // deliberately leaves the other app in front, even on a click.
+        #[cfg(target_os = "macos")]
+        if !ui.input(|i| i.focused) {
+            mac::drag_unfocused();
+            return resp;
+        }
         // Once: the system moves the window until the button is let go.
         let from = press.map(|p| p * ui.input(|i| i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
         if !from.is_some_and(crate::fullscreen::start_drag) {
@@ -937,6 +944,15 @@ mod mac {
         view.window()
     }
 
+    pub fn drag_unfocused() {
+        let Some(window) = main_window() else { return };
+        if let Some(event) = window.currentEvent()
+            && event.r#type() == objc2_app_kit::NSEventType::LeftMouseDragged
+        {
+            window.performWindowDragWithEvent(&event);
+        }
+    }
+
     /// Keep AppKit's rounded frame while the mini player fills the title bar.
     pub fn set_mini(mini: bool) {
         let Some(window) = main_window() else { return };
@@ -946,6 +962,10 @@ mod mac {
         if mask != window.styleMask() {
             set_mask(&window, mask);
         }
+        // With another app in front, AppKit takes presses in the transparent
+        // title bar for dragging before the mini player's buttons see them.
+        // Let drag_strip start the move only on the background.
+        window.setMovable(!mini);
         window.setTitlebarAppearsTransparent(inset);
         window.setTitleVisibility(if inset { NSWindowTitleVisibility::Hidden } else { NSWindowTitleVisibility::Visible });
         if macos_major() < 26 {

@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] Aus Playlist entfernt
        *[other] Aus { $count } Playlists entfernt
     }
+status-saved-to = In { $playlist } gespeichert
 status-playlist-updated = Playlist aktualisiert
 status-playlists-updated = Playlists aktualisiert
 status-picture-unreadable = Das Bild konnte nicht gelesen werden. Versuche ein JPEG, PNG oder WebP.
@@ -30,6 +31,7 @@ status-library-saved = In der Mediathek gespeichert
 status-library-removed = Aus der Mediathek entfernt
 status-speed-dial-pinned = An „Erneut anhören“ angeheftet
 status-speed-dial-unpinned = Von „Erneut anhören“ gelöst
+status-artist-hidden = { $name } ist ausgeblendet. Unter Einstellungen › Inhalte & Bewertungen kannst du das rückgängig machen.
 status-hidden-from-sidebar = Aus der Seitenleiste ausgeblendet. Über das Menü unter Mediathek › Playlists wieder anzeigen.
 status-unsubscribed = Abo beendet
 status-subscribe-failed = Abonnieren fehlgeschlagen

@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] Çalma listesinden kaldırıldı
        *[other] { $count } çalma listesinden kaldırıldı
     }
+status-saved-to = { $playlist } listesine kaydedildi
 status-playlist-updated = Oynatma listesi güncellendi
 status-playlists-updated = Çalma listeleri güncellendi
 status-picture-unreadable = Bu resim okunamadı. JPEG, PNG veya WebP deneyin.
@@ -30,6 +31,7 @@ status-library-saved = Kitaplığa kaydedildi
 status-library-removed = Kitaplıktan kaldırıldı
 status-speed-dial-pinned = Tekrar dinle'ye sabitlendi
 status-speed-dial-unpinned = Tekrar dinle sabitlemesi kaldırıldı
+status-artist-hidden = { $name } gizlendi. Ayarlar › İçerik ve derecelendirmeler bölümünden geri getirebilirsiniz.
 status-hidden-from-sidebar = Kenar çubuğundan gizlendi. Kitaplık › Çalma listeleri içindeki menüsünden yeniden gösterin.
 status-unsubscribed = Abonelikten çıkıldı
 status-subscribe-failed = Abone olunamadı

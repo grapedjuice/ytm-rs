@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Вписать в экран
 player-fill-video = Заполнить экран
 player-comments = Комментарии
+player-likes = Отметки «Нравится» · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Чаще всего переслушивают
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -65,6 +66,8 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } полутона
 }
 player-reverb-amount = Реверберация { $percent }%
+player-sound-saved = Сохранено для этого трека
+player-remember-song = Запомнить для этого трека
 player-playing-playlist = Из плейлиста
 player-playing-album = Из альбома
 player-playing-artist = Со страницы исполнителя

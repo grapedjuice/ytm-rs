@@ -25,6 +25,7 @@ extra-shortcuts-focused = Только пока это окно на перед�
 extra-shortcuts-focused-desc = Когда на переднем плане другое приложение, эти клавиши получает оно. Показать или скрыть окно по-прежнему работает.
 themes-installed = Установлено
 themes-remove = Удалить
+themes-update-available = Доступно обновление
 themes-import = Импортировать файл темы
 themes-top = Лучшие темы сообщества
 themes-browse = Все темы
@@ -38,6 +39,22 @@ themes-by-and-downloads = от { $name } · { $downloads }
 themes-link-install = Установить эту тему
 themes-applied = Тема { $name } применена
 themes-installed-toast = Установлено: { $name }
+themes-updated = Тема «{ $name }» обновлена
+themes-updated-several =
+    { $count ->
+        [one] { $count } тема обновлена
+        [few] { $count } темы обновлены
+        [many] { $count } тем обновлено
+       *[other] { $count } тем обновлено
+    }
+themes-update-failed = Не удалось обновить { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] Не удалось обновить { $count } тему. { $reason }
+        [few] Не удалось обновить { $count } темы. { $reason }
+        [many] Не удалось обновить { $count } тем. { $reason }
+       *[other] Не удалось обновить { $count } тем. { $reason }
+    }
 themes-removed = Удалено: { $name }
 themes-remove-failed = Не удалось удалить { $name }
 themes-already-included = { $name } уже входит в набор

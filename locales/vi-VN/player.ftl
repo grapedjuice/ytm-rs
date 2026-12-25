@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Vừa với màn hình
 player-fill-video = Lấp đầy màn hình
 player-comments = Bình luận
+player-likes = Lượt thích · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Được phát lại nhiều nhất
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,6 +61,8 @@ player-volume-level = Tập { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } nửa cung
 player-reverb-amount = Vang { $percent }%
+player-sound-saved = Đã lưu cho bài hát này
+player-remember-song = Nhớ cho bài hát này
 player-playing-playlist = Đang phát từ danh sách phát
 player-playing-album = Đang phát từ album
 player-playing-artist = Phát từ nghệ sĩ

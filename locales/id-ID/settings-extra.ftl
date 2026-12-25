@@ -25,6 +25,7 @@ extra-shortcuts-focused = Hanya saat jendela ini di depan
 extra-shortcuts-focused-desc = Saat aplikasi lain di depan, aplikasi itu yang menerima tombol ini. Tampilkan atau sembunyikan jendela tetap berfungsi.
 themes-installed = Terpasang
 themes-remove = Hapus
+themes-update-available = Pembaruan tersedia
 themes-import = Impor file tema
 themes-top = Tema teratas dari komunitas
 themes-browse = Jelajahi semua tema
@@ -36,6 +37,16 @@ themes-by-and-downloads = oleh { $name } · { $downloads }
 themes-link-install = Pasang tema ini
 themes-applied = Tema { $name } diterapkan
 themes-installed-toast = { $name } terpasang
+themes-updated = { $name } sudah terbaru
+themes-updated-several =
+    { $count ->
+       *[other] { $count } tema sudah terbaru
+    }
+themes-update-failed = Tidak dapat memperbarui { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+       *[other] Tidak dapat memperbarui { $count } tema. { $reason }
+    }
 themes-removed = { $name } dihapus
 themes-remove-failed = Tidak dapat menghapus { $name }
 themes-already-included = { $name } sudah disertakan

@@ -22,6 +22,13 @@ settings-group-listening = Listening
 settings-group-look = Look
 settings-group-accounts = Accounts
 settings-group-app = App
+settings-group-more = More
+# The headings inside a category: Appearance has the first three, Playback and Lyrics one each.
+settings-section-text = Text and size
+settings-section-layout = Layout
+settings-section-motion = Motion
+settings-section-between-songs = Between songs
+settings-section-translation = Translation and romanization
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Search results
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -199,8 +206,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
+settings-playback-speed-desc = Play songs faster or slower, in another key, with reverb or more bass, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
+settings-podcast-speed = Podcast speed
+settings-podcast-speed-desc = Podcast episodes play at this speed instead, and it stays set when Aeri starts again. The player bar's speed changes it while an episode plays.
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
 settings-transpose = Transpose
@@ -211,6 +220,7 @@ settings-reverb-room-size = Room size
 settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
+settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
 
 ## Remembered songs: those with an equalizer, speed and effects of their own.
@@ -328,7 +338,7 @@ settings-earlier = Earlier
 
 settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
-settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the toolbar under the lyrics picks a different one for a single song.
+settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the ⋯ menu in Now playing picks a different one for a single song.
 settings-lower = Lower
 settings-higher = Higher
 
@@ -377,7 +387,7 @@ settings-flat-background-colour = Background color
 settings-frosted-glass = Frosted glass
 settings-frosted-glass-desc = Menus and floating bars blur what's behind them, in themes that use it. Off, they're a little more solid.
 settings-classic-title-bar = Classic title bar
-settings-classic-title-bar-desc = The window buttons as they were before 2.0.2: square along the top right, instead of in a notch. Now playing's buttons and the account button go back beside them.
+settings-classic-title-bar-desc = Square window buttons along the top right, instead of in a notch. Now playing's buttons and the account button sit beside them.
 settings-pulse-with-the-music = Pulse with the music
 settings-pulse-with-the-music-desc = The background swells with the beat, in themes whose background moves.
 settings-visualizer = Visualizer
@@ -512,6 +522,8 @@ settings-hidden-home-show = Show
 ## Window
 
 settings-window = Window
+settings-window-on-top = Keep the window on top
+settings-window-on-top-desc = The full window stays above other windows. The mini player has its own setting.
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home

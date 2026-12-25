@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Sesuaikan dengan layar
 player-fill-video = Penuhi layar
 player-comments = Komentar
+player-likes = Suka · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Paling sering diputar ulang
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,6 +61,8 @@ player-volume-level = Volume { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } seminada
 player-reverb-amount = Reverb { $percent }%
+player-sound-saved = Tersimpan untuk lagu ini
+player-remember-song = Ingat untuk lagu ini
 player-playing-playlist = Diputar dari playlist
 player-playing-album = Diputar dari album
 player-playing-artist = Diputar dari artis

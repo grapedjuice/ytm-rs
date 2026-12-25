@@ -22,6 +22,15 @@ dialog-theme-link-install = Design installieren
 dialog-theme-switch-title = Design wechseln?
 dialog-theme-switch-body = Zum mitgelieferten Design { $name } wechseln?
 dialog-theme-switch = Wechseln
+dialog-theme-update-title = { $name } aktualisieren?
+dialog-theme-update-body = Eine neue Version dieses Designs ist verfügbar. Deine Einstellungen bleiben erhalten.
+dialog-theme-update-changelog = Neuigkeiten: { $text }
+dialog-theme-updates-title = Design-Updates
+dialog-theme-update = Aktualisieren
+dialog-theme-update-all = Alle aktualisieren
+dialog-theme-updates-later = Nicht jetzt
+dialog-theme-updating = Wird aktualisiert…
+dialog-theme-updated = Aktualisiert
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) erhält Titel und Interpret der Titel, die du abspielst, derer, die als Nächstes kommen, und derer, die du herunterlädst, wenn du „Von Quellen herunterladen“ einschaltest, und kann deine IP-Adresse sehen oder die deines Proxys, falls du einen verwendest. Aeri stellt keine Quellen bereit und prüft sie nicht. Füge nur solche hinzu, denen du vertraust und die du nutzen darfst.
 dialog-name = Name

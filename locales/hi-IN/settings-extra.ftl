@@ -25,6 +25,7 @@ extra-shortcuts-focused = केवल जब यह विंडो साम�
 extra-shortcuts-focused-desc = जब कोई और ऐप सामने हो, तो ये कुंजियाँ उसे मिलती हैं। विंडो दिखाना या छिपाना फिर भी काम करता है।
 themes-installed = इंस्टॉल की गईं
 themes-remove = हटाएँ
+themes-update-available = अपडेट उपलब्ध है
 themes-import = थीम फ़ाइल आयात करें
 themes-top = समुदाय की शीर्ष थीमें
 themes-browse = सभी थीमें देखें
@@ -36,6 +37,18 @@ themes-by-and-downloads = { $name } द्वारा · { $downloads }
 themes-link-install = यह थीम इंस्टॉल करें
 themes-applied = थीम { $name } लागू की गई
 themes-installed-toast = { $name } इंस्टॉल की गई
+themes-updated = { $name } अप-टू-डेट है
+themes-updated-several =
+    { $count ->
+        [one] { $count } थीम अप-टू-डेट है
+       *[other] { $count } थीम अप-टू-डेट हैं
+    }
+themes-update-failed = { $name } को अपडेट नहीं किया जा सका। { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] { $count } थीम को अपडेट नहीं किया जा सका। { $reason }
+       *[other] { $count } थीम को अपडेट नहीं किया जा सका। { $reason }
+    }
 themes-removed = { $name } हटाई गई
 themes-remove-failed = { $name } नहीं हटाई जा सकी
 themes-already-included = { $name } पहले से शामिल है

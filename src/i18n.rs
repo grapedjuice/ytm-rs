@@ -138,6 +138,26 @@ pub fn rtl() -> bool {
     matches!(primary(), "ar" | "fa" | "he" | "ur" | "ps" | "sd" | "ug" | "ckb" | "dv" | "yi")
 }
 
+/// The app's own `text` in capitals, as this run's language writes them. Not for text that
+/// isn't the app's, such as an artist's name: "Linkin Park" has no dotted capitals in Turkish.
+pub fn upper(text: &str) -> String {
+    upper_in(primary(), text)
+}
+
+fn upper_in(language: &str, text: &str) -> String {
+    // Turkish has two letters: i is İ in capitals, and I is the capital of ı.
+    if language != "tr" {
+        return text.to_uppercase();
+    }
+    // The services' names in it aren't Turkish.
+    for name in ["Spotify", "YouTube Music"] {
+        if let Some((before, after)) = text.split_once(name) {
+            return format!("{}{}{}", upper_in(language, before), name.to_uppercase(), upper_in(language, after));
+        }
+    }
+    text.replace('i', "İ").to_uppercase()
+}
+
 /// `n`, written with a decimal point ("1.5", "1.2M"), with this run's language's decimal
 /// mark: "1,5" in German. Fluent prints numbers with a point whatever the language.
 pub fn decimal(n: &str) -> String {
@@ -519,6 +539,17 @@ mod tests {
         assert_eq!(decimal_in("en", "1.5"), "1.5");
         assert_eq!(decimal_in("ja", "1.5"), "1.5");
         assert_eq!(decimal_in("de", "12"), "12");
+    }
+
+    /// Turkish's own i in capitals, but not in the services' names; the rest as ever.
+    #[test]
+    fn capitals_are_the_languages_own() {
+        assert_eq!(upper_in("tr", "Oynatma listesi"), "OYNATMA LİSTESİ");
+        assert_eq!(upper_in("tr", "Şarkı"), "ŞARKI");
+        assert_eq!(upper_in("tr", "Spotify'de · 3"), "SPOTIFY'DE · 3");
+        assert_eq!(upper_in("tr", "YouTube Music'de doğru olanı seçin"), "YOUTUBE MUSIC'DE DOĞRU OLANI SEÇİN");
+        assert_eq!(upper_in("en", "Playlist"), "PLAYLIST");
+        assert_eq!(upper_in("de", "Schließen"), "SCHLIESSEN");
     }
 
     #[test]

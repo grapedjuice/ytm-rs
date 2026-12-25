@@ -1784,13 +1784,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 match &synced {
                     Some(link) => {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+                            ui.label(RichText::new(crate::i18n::upper(kind)).font(theme::semibold(12.0)).color(theme::text_dim()));
                             ui.add_space(4.0);
                             super::transfer::synced_tag(&app.transfer, &app.backend, ui, link, acts);
                         });
                     }
                     None => {
-                        ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+                        ui.label(RichText::new(crate::i18n::upper(kind)).font(theme::semibold(12.0)).color(theme::text_dim()));
                     }
                 }
                 ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));

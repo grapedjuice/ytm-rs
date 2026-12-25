@@ -734,7 +734,7 @@ fn upload_wgpu(queue: &wgpu::Queue, tex: &wgpu::Texture, art: &Art) {
 unsafe fn upload(gl: &glow::Context, tex: glow::Texture, art: &Art) {
     unsafe {
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-        gl.tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, SIZE as i32, SIZE as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&art.rgba)));
+        eframe::egui_glow::split::sub_image(gl, [0, 0], [SIZE as usize, SIZE as usize], glow::RGBA, &art.rgba);
     }
 }
 

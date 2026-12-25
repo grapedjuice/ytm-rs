@@ -186,7 +186,11 @@ winresource = "0.1.31"
 # full window's size doesn't constrain where the mini player can go.
 # It also hears the X11 settings that come after it connects, and takes the cursor size
 # from them (#326): see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
+# egui_glow sending vertices, indices and pixels in pieces of at most 16 KB on AMD's Windows
+# driver, which keeps 16 MB of memory in use for bigger ones: see the ytm-rs notes in
+# vendor/egui_glow/src/split.rs and painter.rs.
 [patch.crates-io]
+egui_glow = { path = "vendor/egui_glow" }
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }
 winit = { path = "vendor/winit" }

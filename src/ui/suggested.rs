@@ -195,7 +195,8 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         return;
     };
     let Some(listed) = app.lists.get(id) else { return };
-    let shown = ready.shown(&listed.c.tracks, app.hide_explicit);
+    let mut shown = ready.shown(&listed.c.tracks, app.hide_explicit);
+    shown.retain(|t| rows.shows(t));
     let (can_refresh, refreshing) = (ready.next.is_some() && !ready.refreshing, ready.refreshing);
     // None on offer, and no other batch to ask for: no section at all.
     if shown.is_empty() && !can_refresh && !refreshing {
@@ -209,9 +210,10 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if refreshing {
         widgets::skeleton_rows(ui, now, shown.len().max(1));
     } else {
+        let dur_w = widgets::list_dur_w(shown.iter().copied());
         for (i, t) in shown.iter().enumerate() {
             ui.push_id(("suggested", &t.id), |ui| {
-                let o = rows.opts(&app.liked, t, None, false);
+                let o = widgets::RowOpts { dur_w, ..rows.opts(&app.liked, t, None, false) };
                 ui.horizontal(|ui| {
                     let w = (ui.available_width() - 46.0).max(1.0);
                     let resp = ui.allocate_ui_with_layout(vec2(w, height), Layout::top_down(Align::Min), |ui| widgets::track_row(ui, t, &o, &mut app.actions)).inner;

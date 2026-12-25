@@ -14,8 +14,35 @@ extra-shortcut-hold = 也按住 { $keys }，这样就不会从其他应用程序
 extra-shortcut-occupied = 已分配给“{ $command }”。
 extra-shortcut-press = 按新快捷键。
 extra-shortcut-wait = 等待钥匙
-extra-shortcuts-wayland = Wayland 不允许应用程序在后台监视按键。使用桌面的媒体快捷方式来控制 ytm-rs。
-extra-shortcuts-blocked = 系统不允许ytm-rs设置快捷方式。
+extra-shortcuts-wayland = Wayland 不允许应用程序在后台监视按键。使用桌面的媒体快捷方式来控制 Aeri。
+extra-shortcuts-blocked = 系统不允许Aeri设置快捷方式。
 extra-unavailable-here = 此处不可用
 extra-shortcut-app-conflict = 另一个应用程序可能正在使用此
 extra-reset = 重置
+extra-shortcut-clear = 清除
+extra-shortcuts-on = 使用系统范围快捷键
+extra-shortcuts-focused = 仅当此窗口在最前时
+extra-shortcuts-focused-desc = 其他应用在最前时，这些按键会交给那个应用。显示或隐藏窗口仍然有效。
+themes-installed = 已安装
+themes-remove = 移除
+themes-import = 导入主题文件
+themes-top = 社区热门主题
+themes-browse = 浏览全部主题
+themes-downloads =
+    { $count ->
+        [one] 1 次下载
+       *[other] { $count } 次下载
+    }
+themes-by-and-downloads = 作者 { $name } · { $downloads }
+themes-link-install = 安装此主题
+themes-applied = 已应用主题 { $name }
+themes-installed-toast = 已安装 { $name }
+themes-removed = 已移除 { $name }
+themes-remove-failed = 无法移除 { $name }
+themes-already-included = { $name } 已经包含在内
+themes-failed-unreachable = 无法连接主题网站。请检查网络后再试。
+themes-failed-no-site = 目前还不能从网站安装主题。
+themes-failed-not-found = 找不到该主题。它可能已被移除。
+themes-failed-newer = 此主题需要更新版本的 Aeri。
+themes-failed-invalid = 这不是有效的主题文件。
+themes-failed-save = 无法保存主题。

@@ -1,4 +1,4 @@
-# ytm-rs lyrics proxy
+# Aeri lyrics proxy
 
 A caching proxy in front of the Better Lyrics API. It's a Cloudflare Worker written in Rust
 with [workers-rs](https://github.com/cloudflare/workers-rs). Clients call this worker, which
@@ -350,6 +350,10 @@ A fork deploying its own copy picks its own bucket name in `wrangler.jsonc` and 
 The worker (`ytm-rs-lyrics`) comes up at `https://ytm-rs-lyrics.<your-subdomain>.workers.dev`.
 Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers.dev/invalidate`
 (here `https://ytm-rs-lyrics.<your-subdomain>.workers.dev/invalidate`).
+
+The production deploy also answers at the custom domain `lyrics.aerimusic.app` (the `routes`
+entry in `wrangler.jsonc`), which is the address the app uses. A fork removes or changes that
+entry before deploying.
 
 ## Develop and test
 

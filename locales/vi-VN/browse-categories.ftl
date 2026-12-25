@@ -45,3 +45,5 @@ genre-schlager = Schlager
 genre-soundtracks = Nhạc phim và nhạc kịch
 home-throwback = Trở lại
 home-song-mixes = Bản phối bài hát
+home-section-options = Tùy chọn cho { $title }
+home-hide-section = Ẩn phần này

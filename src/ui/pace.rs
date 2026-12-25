@@ -75,11 +75,23 @@ pub(super) fn repaint_after(ctx: &egui::Context, gap: Duration) {
     ctx.request_repaint_after(gap.saturating_sub(began.elapsed()));
 }
 
-/// Target interval for visible playback and the transition to or from Now playing.
-pub(super) fn playback_gap(smooth: bool, still: bool) -> Duration {
-    if smooth { animation_gap(true) } else if still { Duration::from_millis(100) } else { Duration::from_millis(33) }
+/// How long after one frame the next is due while a song plays, or Now playing opens or closes.
+pub(super) fn playback_gap(high_refresh: bool, still: bool) -> Duration {
+    if high_refresh {
+        animation_gap(true)
+    } else if still {
+        // Browsing with nothing moving but the progress line and the time: the line
+        // moves a few pixels a second, about one a frame at 10 fps.
+        Duration::from_millis(100)
+    } else {
+        // The progress line and the time glide with the extrapolated position
+        // (`position_smooth`), which needs a frame to show each step: at 4 fps it stepped.
+        // A line a few pixels a second needs no more than the now-playing view's 30.
+        Duration::from_millis(33)
+    }
 }
 
+/// The least time between frames nobody is clicking, typing or scrolling for (`frame_pace`).
 pub(super) fn animation_gap(high_refresh: bool) -> Duration {
     Duration::from_millis(if high_refresh { 8 } else { 16 })
 }

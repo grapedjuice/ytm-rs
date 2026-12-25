@@ -8,6 +8,7 @@ discord-hide-details-desc = Hanya menampilkan bahwa musik sedang diputar. Detail
 discord-status = Status Discord
 discord-status-text = Teks status
 discord-status-text-desc = Pilih baris pertama di bawah nama Anda pada daftar anggota. Kartu profil selalu menampilkan nama aplikasi.
+discord-status-both-desc = Menampilkan kedua baris di bawah nama Anda sebagai “Baris 1 - Baris 2”. Baris pertama kartu profil juga menampilkan keduanya.
 discord-app-name = Nama aplikasi
 discord-app-name-desc = Menggantikan “{ $name }” di Discord. Kosongkan untuk tetap menggunakan nama aslinya.
 discord-card = Kartu Discord

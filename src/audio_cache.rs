@@ -66,7 +66,8 @@ fn codec_name(c: Codec) -> &'static str {
         Codec::Opus => "opus",
         Codec::Aac => "aac",
         Codec::Mp3 => "mp3",
-        Codec::Unknown => "",
+        // A source's file, which is never kept (`whole`).
+        Codec::Flac | Codec::Alac | Codec::Wav | Codec::Unknown => "",
     }
 }
 
@@ -80,6 +81,11 @@ pub fn dir(data_dir: &Path) -> PathBuf {
 fn path(data_dir: &Path, video_id: &str) -> Option<PathBuf> {
     let ok = !video_id.is_empty() && video_id.len() <= 64 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     ok.then(|| dir(data_dir).join(format!("{video_id}{EXT}")))
+}
+
+/// Whether a copy of `video_id` is kept (readable or not: `open` says).
+pub fn kept(data_dir: &Path, video_id: &str) -> bool {
+    path(data_dir, video_id).is_some_and(|p| p.exists())
 }
 
 /// An audio file's first bytes: MP4 (`ftyp`), WebM (EBML) or Ogg.
@@ -134,6 +140,7 @@ pub fn open(data_dir: &Path, video_id: &str, want_premium: bool) -> Option<Arc<S
         codec: Codec::from_ext(&h.codec),
         itag: h.itag,
         kbps: h.kbps,
+        bit_depth: None,
         sample_rate: h.sample_rate,
         origin: Origin::Cached { premium: h.premium },
     };
@@ -149,6 +156,8 @@ pub enum Skip {
     Stopped,
     Segments,
     Feed,
+    /// A file of one of the user's own sources: theirs, not a copy of YouTube's stream.
+    Source,
     /// Over 40 MB: kept in memory only in part while it plays.
     Windowed,
     Incomplete,
@@ -174,6 +183,9 @@ pub fn whole(shared: &Shared) -> Result<Vec<u8>, Skip> {
     }
     if shared.feed {
         return Err(Skip::Feed);
+    }
+    if shared.own {
+        return Err(Skip::Source);
     }
     if shared.total > crate::stream::WINDOWED_FROM {
         return Err(Skip::Windowed);
@@ -354,6 +366,8 @@ mod tests {
         // HLS segments, and a podcast feed's file.
         assert_eq!(whole(&Shared::segmented(vec![0.0, 7.0], 14_000, None, false)), Err(Skip::Segments));
         assert_eq!(whole(&Shared::feed(1000, 1000, false)), Err(Skip::Feed));
+        // A file of one of the user's own sources, even once it's all there.
+        assert_eq!(whole(&Shared::source(1000, false, false)), Err(Skip::Source));
         // Over 40 MB: windowed while it plays.
         let big = finished(mp4(crate::stream::WINDOWED_FROM as usize + 1), Origin::Stream);
         assert_eq!(whole(&big), Err(Skip::Windowed));

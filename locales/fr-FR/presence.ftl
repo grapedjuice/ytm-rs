@@ -8,6 +8,7 @@ discord-hide-details-desc = Indique uniquement que de la musique est en cours. D
 discord-status = Statut Discord
 discord-status-text = Texte du statut
 discord-status-text-desc = Choisissez la première ligne sous votre nom dans la liste. La carte affiche toujours le nom de l’application.
+discord-status-both-desc = Affiche les deux lignes sous votre nom sous la forme « Ligne 1 - Ligne 2 ». La première ligne de la carte de profil les affiche aussi toutes les deux.
 discord-app-name = Nom de l’application
 discord-app-name-desc = Remplace « { $name } » dans Discord. Laissez vide pour garder le nom d’origine.
 discord-card = Carte Discord

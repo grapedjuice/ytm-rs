@@ -1581,8 +1581,8 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     let play = named(play, crate::tr!("ui-play")).on_hover_text(crate::tr!("ui-play")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut right = rect.right() - 12.0;
     if let Some(d) = t.duration {
-        ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, format!("{}:{:02}", d / 60, d % 60), theme::regular(13.0), theme::text_dim());
-        right -= 52.0;
+        ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, super::fmt_time(d), theme::regular(13.0), theme::text_dim());
+        right -= if d >= 3600 { 66.0 } else { 52.0 };
     }
     right = tag(ui, pos2(right, rect.center().y), &if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") }.to_uppercase(), theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
     if current {
@@ -2005,6 +2005,12 @@ fn synced_card(app: &mut App, ui: &mut Ui, row: &Row, collapsed: bool, fade: f32
 }
 
 /// Once a frame: tell the user when the transfer needs them or finished.
+/// The transfer, with a pasted Spotify playlist's link filled in (the page looks it up).
+pub fn open_playlist(app: &mut App, id: &str) {
+    app.xfer.link = format!("https://open.spotify.com/playlist/{id}");
+    app.go(Page::Transfer);
+}
+
 pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
     if app.logged_in {
         app.transfer.ensure_schedule(&app.backend);

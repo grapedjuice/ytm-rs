@@ -27,7 +27,8 @@ pub const MAX_SEMITONES: i32 = 12;
 /// transposed an octave up.
 const MAX_RATIO: f32 = MAX_SPEED * 2.0;
 
-/// The listener's speed and pitch, read by every song's `Tempo`.
+/// A song's speed and pitch, read by its `Tempo` as it plays. Each play has one of its own,
+/// so what's set for a song never reaches the one before it or the one after.
 pub struct Speed {
     /// f32 bits.
     bits: AtomicU32,
@@ -277,6 +278,10 @@ impl<S: rodio::Source> Tempo<S> {
         };
         t.reset(at);
         t
+    }
+
+    pub fn speed(&self) -> &Arc<Speed> {
+        &self.speed
     }
 
     fn ch(&self) -> usize {
@@ -728,6 +733,32 @@ mod tests {
         let step = std::f32::consts::TAU * 440.0 * 1.25 / RATE as f32 * 0.5;
         let worst = left(&out).windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
         assert!(worst < step * 1.5, "{worst} vs {step}");
+    }
+
+    #[test]
+    fn songs_fading_into_each_other_each_keep_their_own_speed_and_pitch() {
+        let (mut old, old_speed, old_pos) = tempo(sine(440.0, 4.0), 1.5);
+        let (mut new, new_speed, new_pos) = tempo(sine(440.0, 4.0), 1.0);
+        new_speed.set_pitch(12);
+        let half = |t: &mut Tempo<rodio::buffer::SamplesBuffer>| {
+            let out: Vec<f32> = t.take(RATE as usize).collect();
+            hz(&left(&out))
+        };
+        half(&mut new);
+        assert!((half(&mut old) - 660.0).abs() < 10.0);
+        assert!((half(&mut new) - 880.0).abs() < 10.0);
+        // Changed for the new song: the one fading out goes on as it was.
+        new_speed.set(0.5);
+        new_speed.set_keep_pitch(false);
+        new_speed.set_pitch(0);
+        half(&mut new);
+        assert!((half(&mut old) - 660.0).abs() < 10.0);
+        assert!((half(&mut new) - 220.0).abs() < 10.0);
+        assert_eq!(old_speed.get(), 1.5);
+        // Two half seconds each, at their own speeds since.
+        let ms = |pos: &AtomicU64| pos.load(Ordering::Relaxed) as f32;
+        assert!((ms(&old_pos) - 1500.0).abs() < 60.0, "{}", ms(&old_pos));
+        assert!((ms(&new_pos) - 1500.0).abs() < 60.0, "{}", ms(&new_pos));
     }
 
     /// A song at `at` speed, `semitones` up (or down).

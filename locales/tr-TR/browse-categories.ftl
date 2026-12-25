@@ -45,3 +45,5 @@ genre-schlager = Schlager
 genre-soundtracks = Film müzikleri ve müzikaller
 home-throwback = Gerileme
 home-song-mixes = Şarkı miksleri
+home-section-options = { $title } seçenekleri
+home-hide-section = Bu bölümü gizle

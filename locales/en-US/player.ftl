@@ -66,6 +66,12 @@ player-pitch-semitones =
        *[other] { $pitch } semitones
     }
 player-reverb-amount = Reverb { $percent }%
+player-bass-amount = Bass +{ $percent }%
+# Ready-made sounds in the speed button's card, named as such versions of songs are online.
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
 # In the speed button's tooltip, under what's set, while the song playing has a sound of its own.
 player-sound-saved = Saved for this song
 # A switch: the song playing always plays with the speed, effects and equalizer it has now.

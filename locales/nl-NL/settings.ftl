@@ -62,6 +62,8 @@ settings-no-channel = { $name } (geen kanaal)
 settings-another-channel = Ander kanaal
 settings-channel-not-during-transfer = Niet beschikbaar tijdens een overdracht
 settings-switching = Wisselen…
+settings-music-premium = Mijn account heeft YouTube Music Premium
+settings-music-premium-desc = Zet aan als nummers traag starten terwijl je bent ingelogd met Music Premium. Ze starten via de snellere ingebouwde speler, en als YouTube er een weigert, speelt hij zoals gebruikelijk.
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = Dubbelklikken om nummers af te spelen
 settings-double-click-play-desc = Eén klik op een nummer in een lijst selecteert het in plaats van het af te spelen; dubbelklik om af te spelen.
 settings-hide-explicit-songs = Expliciete nummers verbergen
 settings-hide-explicit-songs-desc = Sluit nummers met een E uit van lijsten, zoeken, de wachtrij en automatisch afspelen. Het huidige nummer speelt uit.
+settings-hidden-artists = Verborgen artiesten
+settings-hidden-artists-none = Er zijn geen artiesten verborgen. Gebruik Artiest verbergen op hun pagina of in het menu van een nummer om er een te verbergen.
+settings-hidden-songs = Verborgen nummers
+settings-hidden-songs-none = Er zijn geen nummers verborgen. Gebruik Nummer verbergen in het menu om er een te verbergen.
 settings-playlist-suggestions = Voorgestelde nummers in afspeellijsten
 settings-playlist-suggestions-desc = Onder je eigen afspeellijsten staan nummers die YouTube Music ervoor voorstelt, elk met een knop om het toe te voegen.
 settings-show-podcasts = Podcasts tonen
@@ -197,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Snelheid en effecten
-settings-playback-speed-desc = Speel nummers sneller of langzamer af, in een andere toonsoort of met galm, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer Aeri start weer normaal.
+settings-playback-speed-desc = Speel nummers sneller of langzamer af, in een andere toonsoort of met galm, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer Aeri start weer normaal, behalve voor nummers die je liet onthouden.
 settings-speed = Snelheid
+settings-podcast-speed = Podcastsnelheid
+settings-podcast-speed-desc = Podcastafleveringen spelen in plaats daarvan op deze snelheid af en dit blijft bewaard als Aeri opnieuw start. De snelheid in de spelersbalk past dit aan terwijl een aflevering speelt.
 settings-keep-pitch = Toonhoogte behouden
 settings-keep-pitch-desc = Sneller of langzamer zonder hoger of lager te klinken. Uit volgt de toonhoogte de snelheid, zoals bij een plaat.
 settings-transpose = Transponeren
@@ -210,6 +218,15 @@ settings-reverb-room = Kamer
 settings-reverb-hall = Zaal
 settings-reverb-big-hall = Grote zaal
 settings-playback-speed-jam-note = Bij Samen luisteren geldt de normale snelheid, zodat iedereen hetzelfde nummer hoort.
+settings-remembered-songs = Onthouden nummers
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Vergeten
+settings-remembered-forget-all = Alles vergeten
+settings-remembered-count =
+    { $count ->
+        [one] { $count } nummer
+       *[other] { $count } nummers
+    }
 settings-sources = Bronnen
 settings-sources-empty = Voeg een eigen audiobron toe, dan spelen nummers daarvan af als die bron ze heeft. Aeri levert geen bronnen.
 settings-sources-note = Ze worden in deze volgorde gevraagd, vóór YouTube Music. Wijzigingen gelden vanaf het volgende nummer.
@@ -230,6 +247,7 @@ settings-source-no-search = Die bron kan geen nummers opzoeken, dus kan die niet
 settings-source-declined = Deze bron accepteert geen verzoeken van Aeri.
 settings-source-already-added = Die bron staat al in je lijst.
 settings-source-save-failed = Kan je bronnen niet opslaan: { $error }
+settings-source-answered = Deze bron heeft geantwoord.
 
 ## Music videos
 
@@ -262,10 +280,13 @@ settings-roman-only-desc = Toont de romanisering in plaats van elke regel. Houd 
 settings-translation = Vertaling
 settings-translation-desc = Een vertaling van de bron krijgt voorrang. Anders vertaalt Unison, met Google als terugvaloptie.
 settings-translate-into = Vertalen naar
+settings-translate-fallback = Terugvaltaal voor vertaling
+settings-translate-fallback-desc = Wordt gebruikt wanneer de songtekst al in de hoofdvertaaltaal staat.
+settings-translate-fallback-none = Geen
 settings-skip-translation = Deze talen niet vertalen
 settings-skip-translation-desc = Houd de originele songtekst als de bron een van deze talen herkent. Romanisering blijft werken.
 settings-lyrics-look = Stijl van de songtekst
-settings-lyrics-look-desc = De songtekst van een ander thema, zoals die van Spicy, terwijl de rest van de app de jouwe houdt.
+settings-lyrics-look-desc = De songteksten van een ander geïnstalleerd thema, terwijl de rest van de app het jouwe behoudt.
 settings-text-size = Tekstgrootte
 settings-text-size-desc = Maakt de songtekst groter of kleiner ten opzichte van het thema.
 settings-larger = Groter
@@ -324,10 +345,14 @@ settings-accent-coloured-controls = Bedieningselementen in de accentkleur
 settings-accent-coloured-controls-desc = Geeft de afspeelknop en volumeregelaar dezelfde accentkleur als de voortgangsbalk.
 settings-always-show-seek-knob = Positieknop altijd tonen
 settings-always-show-seek-knob-desc = In thema’s met een positieknop blijft die zichtbaar, ook als je de voortgangsbalk niet aanwijst.
+settings-quality-badge = Kwaliteit naast de titel
+settings-quality-badge-desc = Toon de audiokwaliteitspil naast de titel in plaats van in de kop van Speelt nu.
 settings-centered-search-bar = Gecentreerde zoekbalk
 settings-centered-search-bar-desc = Plaats het zoekvak in het midden van de bovenste balk in plaats van naast de navigatieknoppen.
 settings-artist-column = Artiestenkolom in nummerlijsten
 settings-artist-column-desc = Toont artiesten in een eigen kolom in brede nummerlijsten in plaats van onder de titel.
+settings-hide-covers = Albumhoezen verbergen
+settings-hide-covers-desc = Laat elke hoes als neutrale tegel en haal niets op, zodat achtergrond- en accentkleuren van het thema komen in plaats van het nummer.
 settings-animated-background = Geanimeerde achtergrond
 settings-animated-background-desc = In thema’s met bewegende achtergronden schuift de albumhoes langzaam op de achtergrond.
 settings-background-speed = Achtergrondsnelheid
@@ -360,6 +385,7 @@ settings-dim-bright-covers-desc = Maakt de achtergrond van lichte hoezen donkerd
 settings-font = Lettertype
 settings-font-desc = Lettertype voor de hele app en de songteksten. Je kunt elk geïnstalleerd lettertype gebruiken, bijvoorbeeld een voor jouw taal.
 settings-themes = Thema’s
+settings-themes-included-note = Elk thema geeft de achtergrond, songteksten, hoes, spelersbalk en de rest van de app een nieuwe stijl, en elke instelling hierboven werkt in alle thema’s. Aeri bevat deze twee en je kunt er hieronder meer installeren.
 settings-zoom = Zoom
 settings-zoom-desc = Maakt alles groter of kleiner. Ctrl + plus en Ctrl + min doen hetzelfde. Met Ctrl + 0 ga je terug naar 100%.
 settings-window-material-desc = Gebruikt het venstermateriaal van Windows 11 achter de pagina’s als thema-achtergrond.
@@ -382,10 +408,14 @@ settings-mini-autohide = Bediening automatisch verbergen
 settings-mini-swipe = Naar een hoek vegen
 settings-mini-swipe-desc = Een veeg met twee vingers op de touchpad over de minispeler stuurt die naar een schermhoek, in plaats van het volume te wijzigen.
 settings-mini-autohide-desc = In de songtekstmodus schuiven de bovenbalk en de bediening weg, en blijven alleen de songteksten. Ze komen terug als je naar de minispeler wijst.
+settings-mini-next-line = Volgende tekstregel tonen
+settings-mini-next-line-desc = Toon de volgende regel in een zachtere kleur onder de huidige wanneer beide regels passen.
 settings-mini-translation = Vertalingen van songteksten tonen
 settings-mini-translation-desc = Als vertaling aan staat bij Songteksten, de vertaling onder elke regel op de kaart tonen of op de plek ervan op de pil.
 settings-mini-pill-extended = De pil uitgeklapt houden in de songtekstmodus
 settings-mini-pill-extended-desc = De minispeler blijft op de breedte van het aanwijzen zolang de songtekst te zien is, zodat de regel meer ruimte heeft. Aanwijzen toont nog steeds de bediening.
+settings-mini-pill-snap = Vastklikken na slepen
+settings-mini-pill-snap-desc = Een pil die je loslaat bij een hoek van het scherm, of bij het midden van de boven- of onderrand, schuift naar die plek. Elders blijft hij waar je hem neerzet.
 settings-mini-cover-bg = Achtergrond met de hoes
 settings-mini-cover-bg-desc = De hoes van het nummer vult de kaart van de minispeler, gedimd achter songtekst en bediening.
 settings-mini-cover-blur = Vervagingsindex van de hoes
@@ -710,7 +740,7 @@ settings-version-copied = Versie gekopieerd
 settings-log-files = Logbestanden
 settings-log-files-desc = aeri.log van deze sessie en aeri.prev.log van de vorige sessie, om bij een bugrapport te voegen.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou en Better Lyrics TTML
-settings-about-themes-credit = Aangepast uit de Better Lyrics-themawinkel. Op elke kaart staan de makers.
+settings-about-themes-credit = Gemaakt door de community, veel aangepast uit de Better Lyrics-themawinkel; elke kaart vermeldt de makers
 settings-background = Achtergrond
 settings-about-background-credit = Een port van Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Lettertypen en pictogrammen

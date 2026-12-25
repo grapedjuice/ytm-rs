@@ -26,6 +26,8 @@ backend-tool-failed = { $name } indirilemedi
 backend-proxy-region = YouTube Music, proxy’nizin bağlandığı bölgede kullanılamıyor. Başka bir proxy veya sunucu deneyin (Ayarlar › Ağ)
 backend-region = YouTube Music, bu bağlantının geldiği ülkede kullanılamıyor
 backend-bot-check = Google bu bağlantıdan bot olmadığını kanıtlamasını istiyor, bu yüzden YouTube Music şimdilik uygulamaya yanıt vermeyecek. Daha sonra veya başka bir ağdan yeniden deneyin
+backend-connection-refused = YouTube bu bağlantıyı reddediyor. VPN kullanıyorsanız kapatmayı deneyin.
+backend-connection-refused-signed-out = YouTube bu bağlantıyı reddediyor. VPN kullanıyorsanız kapatmayı deneyin. Oturum açmak da yardımcı olabilir.
 backend-signed-out = YouTube Music bu oturumu kapattı; tekrar giriş yapın
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music HTTP { $status } döndürdü

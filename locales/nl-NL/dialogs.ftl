@@ -22,6 +22,15 @@ dialog-theme-link-install = Thema installeren
 dialog-theme-switch-title = Van thema wisselen?
 dialog-theme-switch-body = Overschakelen naar het meegeleverde thema { $name }?
 dialog-theme-switch = Wisselen
+dialog-theme-update-title = { $name } bijwerken?
+dialog-theme-update-body = Er is een nieuwe versie van dit thema beschikbaar. Je instellingen blijven zoals ze zijn.
+dialog-theme-update-changelog = Nieuw: { $text }
+dialog-theme-updates-title = Thema-updates
+dialog-theme-update = Bijwerken
+dialog-theme-update-all = Alles bijwerken
+dialog-theme-updates-later = Niet nu
+dialog-theme-updating = Bijwerken…
+dialog-theme-updated = Bijgewerkt
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) krijgt de titel en artiest van de nummers die je afspeelt en van die hierna, en van de nummers die je downloadt als je Downloaden van bronnen aanzet, en kan je IP-adres zien, of dat van je proxy als je er een gebruikt. Aeri levert geen bronnen en controleert ze niet. Voeg alleen bronnen toe die je vertrouwt en die je mag gebruiken.
 dialog-name = Naam

@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = 화면에 맞춤
 player-fill-video = 화면을 가득 채우세요
 player-comments = 댓글
+player-likes = 좋아요 · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = 가장 많이 다시 들은 구간
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,6 +61,8 @@ player-volume-level = 볼륨 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch }반음
 player-reverb-amount = 리버브 { $percent }%
+player-sound-saved = 이 곡에 저장됨
+player-remember-song = 이 곡에 기억하기
 player-playing-playlist = 재생목록에서 재생 중
 player-playing-album = 앨범에서 재생 중
 player-playing-artist = 아티스트의 재생

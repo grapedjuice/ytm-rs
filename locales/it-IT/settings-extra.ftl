@@ -25,6 +25,7 @@ extra-shortcuts-focused = Solo mentre questa finestra è in primo piano
 extra-shortcuts-focused-desc = Quando un’altra app è in primo piano, riceve lei questi tasti. Mostra o nascondi la finestra funziona comunque.
 themes-installed = Installati
 themes-remove = Rimuovi
+themes-update-available = Aggiornamento disponibile
 themes-import = Importa file del tema
 themes-top = Temi più popolari della community
 themes-browse = Sfoglia tutti i temi
@@ -37,6 +38,18 @@ themes-by-and-downloads = di { $name } · { $downloads }
 themes-link-install = Installa questo tema
 themes-applied = Tema { $name } applicato
 themes-installed-toast = Installato { $name }
+themes-updated = { $name } è aggiornato
+themes-updated-several =
+    { $count ->
+        [one] { $count } tema è aggiornato
+       *[other] { $count } temi sono aggiornati
+    }
+themes-update-failed = Impossibile aggiornare { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] Impossibile aggiornare { $count } tema. { $reason }
+       *[other] Impossibile aggiornare { $count } temi. { $reason }
+    }
 themes-removed = Rimosso { $name }
 themes-remove-failed = Impossibile rimuovere { $name }
 themes-already-included = { $name } è già incluso

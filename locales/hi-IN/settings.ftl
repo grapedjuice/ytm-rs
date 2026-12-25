@@ -62,6 +62,8 @@ settings-no-channel = { $name } (कोई चैनल नहीं)
 settings-another-channel = एक और चैनल
 settings-channel-not-during-transfer = स्थानांतरण चलने के दौरान नहीं
 settings-switching = स्विचिंग…
+settings-music-premium = मेरे खाते में YouTube Music Premium है
+settings-music-premium-desc = यदि Music Premium से साइन इन रहते हुए गाने देर से शुरू होते हैं तो इसे चालू करें। वे तेज़ बिल्ट-इन प्लेयर से शुरू होंगे, और यदि YouTube किसी को अस्वीकार करे तो वह सामान्य रूप से चलेगा।
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = गाने चलाने के लिए ड�
 settings-double-click-play-desc = सूची में गाने पर एक क्लिक उसे चलाए बिना चुनता है; चलाने के लिए डबल-क्लिक करें।
 settings-hide-explicit-songs = स्पष्ट गाने छुपाएं
 settings-hide-explicit-songs-desc = ई के रूप में चिह्नित गानों को सूची से बाहर छोड़ें, खोजें, कतार में रखें और ऑटोप्ले करें। जो पहले से ही खेल रहे हैं वे समाप्त हो गए हैं।
+settings-hidden-artists = छिपाए गए कलाकार
+settings-hidden-artists-none = कोई कलाकार छिपाया नहीं गया है। छिपाने के लिए उनके पेज या गाने के मेनू में कलाकार छिपाएँ का उपयोग करें।
+settings-hidden-songs = छिपाए गए गाने
+settings-hidden-songs-none = कोई गाना छिपाया नहीं गया है। छिपाने के लिए उसके मेनू में गाना छिपाएँ का उपयोग करें।
 settings-playlist-suggestions = प्लेलिस्ट में सुझाए गए गाने
 settings-playlist-suggestions-desc = आपकी अपनी प्लेलिस्ट के नीचे, YouTube Music उनके लिए जो गाने सुझाता है, हर एक के साथ जोड़ने का बटन।
 settings-show-podcasts = पॉडकास्ट दिखाएं
@@ -197,8 +203,10 @@ settings-0-db = 0 डीबी
 ## Speed and effects
 
 settings-playback-speed = गति और प्रभाव
-settings-playback-speed-desc = गानों को तेज़ या धीमा, किसी अन्य स्वर में या रिवर्ब के साथ चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। Aeri हर बार शुरू होने पर सामान्य हो जाता है।
+settings-playback-speed-desc = गानों को तेज़ या धीमा, किसी अन्य स्वर में या रिवर्ब के साथ चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। Aeri हर बार शुरू होने पर सामान्य हो जाता है, सिवाय उन गानों के जिन्हें आपने याद रखने को कहा है।
 settings-speed = गति
+settings-podcast-speed = पॉडकास्ट गति
+settings-podcast-speed-desc = पॉडकास्ट एपिसोड इसके बजाय इस गति पर चलते हैं, और Aeri दोबारा शुरू होने पर भी यह बनी रहती है। एपिसोड चलते समय प्लेयर बार की गति इसे बदलती है।
 settings-keep-pitch = पिच बनाए रखें
 settings-keep-pitch-desc = तेज़ या धीमा, बिना ऊँचा या नीचा सुनाई दिए। बंद होने पर पिच गति के साथ बदलती है, रिकॉर्ड की तरह।
 settings-transpose = ट्रांसपोज़
@@ -210,6 +218,15 @@ settings-reverb-room = कमरा
 settings-reverb-hall = हॉल
 settings-reverb-big-hall = बड़ा हॉल
 settings-playback-speed-jam-note = जब आप जाम में हों तो वापस सामान्य हो जाएं, ताकि हर कोई एक ही गाना सुन सके।
+settings-remembered-songs = याद रखे गए गाने
+settings-remembered-eq = तुल्यकारक: { $preset }
+settings-remembered-forget = भुलाएँ
+settings-remembered-forget-all = सभी भुलाएँ
+settings-remembered-count =
+    { $count ->
+        [one] { $count } गाना
+       *[other] { $count } गाने
+    }
 settings-sources = स्रोत
 settings-sources-empty = अपना ऑडियो स्रोत जोड़ें, और जब उसके पास गाने हों तो वे उसी से चलते हैं। Aeri कोई स्रोत नहीं देता।
 settings-sources-note = इसी क्रम में पूछा जाता है, YouTube Music से पहले। बदलाव अगले गाने से लागू होते हैं।
@@ -230,6 +247,7 @@ settings-source-no-search = वह स्रोत गाने नहीं ख
 settings-source-declined = यह स्रोत Aeri से अनुरोध स्वीकार नहीं करता।
 settings-source-already-added = वह स्रोत पहले से आपकी सूची में है।
 settings-source-save-failed = आपके स्रोत सहेजे नहीं जा सके: { $error }
+settings-source-answered = इस स्रोत ने उत्तर दिया।
 
 ## Music videos
 
@@ -262,10 +280,13 @@ settings-roman-only-desc = हर पंक्ति की जगह लैट�
 settings-translation = अनुवाद
 settings-translation-desc = बोल के साथ मिला अनुवाद उपलब्ध होने पर वही दिखता है। बाकी मामलों में Unison से अनुवाद होता है, और ज़रूरत पड़ने पर Google से।
 settings-translate-into = अनुवाद की भाषा
+settings-translate-fallback = वैकल्पिक अनुवाद भाषा
+settings-translate-fallback-desc = तब उपयोग की जाती है जब गाने के बोल पहले से मुख्य अनुवाद भाषा में हों।
+settings-translate-fallback-none = कोई नहीं
 settings-skip-translation = इन भाषाओं का अनुवाद न करें
 settings-skip-translation-desc = जब स्रोत इनमें से कोई भाषा बताए, मूल बोल रखें। लैटिन लिखावट फिर भी काम करती है।
 settings-lyrics-look = बोल का अंदाज़
-settings-lyrics-look-desc = किसी और थीम के बोल, जैसे Spicy के, जबकि बाकी ऐप आपका ही रहता है।
+settings-lyrics-look-desc = किसी अन्य इंस्टॉल की गई थीम के बोल, जबकि बाकी ऐप आपकी थीम रखता है।
 settings-text-size = पाठ का आकार
 settings-text-size-desc = गीत को बड़ा या छोटा करें। थीम के अपने आकार के शीर्ष पर कार्य करता है.
 settings-larger = बड़ा
@@ -324,10 +345,14 @@ settings-accent-coloured-controls = उच्चारण-रंगीन नि
 settings-accent-coloured-controls-desc = प्रगति रेखा की तरह उच्चारण रंग में प्ले बटन और वॉल्यूम स्लाइडर।
 settings-always-show-seek-knob = हमेशा सीक नॉब दिखाएं
 settings-always-show-seek-knob-desc = प्रगति रेखा पर घुंडी ऊपर रहती है, न केवल जब आप उस पर इशारा करते हैं, बल्कि उन विषयों में भी जिनमें एक होता है।
+settings-quality-badge = गाने के नाम के पास गुणवत्ता
+settings-quality-badge-desc = अभी खेल रहा हूँ के हेडर के बजाय गाने के शीर्षक के पास ऑडियो गुणवत्ता बैज दिखाएँ।
 settings-centered-search-bar = केंद्रित खोज बार
 settings-centered-search-bar-desc = खोज बॉक्स को नेविगेशन बटनों के बगल के बजाय शीर्ष बार के बीच में रखें।
 settings-artist-column = गानों की सूची में कलाकार कॉलम
 settings-artist-column-desc = चौड़ी गाना सूचियों में कलाकार को शीर्षक के नीचे के बजाय अपने कॉलम में दिखाएँ।
+settings-hide-covers = कवर आर्ट छिपाएँ
+settings-hide-covers-desc = हर कवर को तटस्थ टाइल के रूप में छोड़ें और कुछ भी लोड न करें, ताकि बैकड्रॉप और एक्सेंट रंग गाने के बजाय थीम से आएँ।
 settings-animated-background = एनिमेटेड पृष्ठभूमि
 settings-animated-background-desc = एल्बम कला धीरे-धीरे हर चीज़ के पीछे चली जाती है, उन विषयों में जिनकी पृष्ठभूमि चलती है।
 settings-background-speed = पृष्ठभूमि की गति
@@ -360,6 +385,7 @@ settings-dim-bright-covers-desc = जब एल्बम कला उज्ज�
 settings-font = फ़ॉन्ट
 settings-font-desc = संपूर्ण ऐप और गीत के लिए। इस पीसी पर स्थापित कोई भी फ़ॉन्ट काम करता है, उदा. एक आपकी भाषा के लिए बनाया गया है।
 settings-themes = थीम्स
+settings-themes-included-note = हर थीम बैकग्राउंड, बोल, कवर, प्लेयर बार और बाकी ऐप को नया रूप देती है, और ऊपर की हर सेटिंग सभी में काम करती है। Aeri इन दोनों के साथ आता है, और आप नीचे और इंस्टॉल कर सकते हैं।
 settings-zoom = ज़ूम करें
 settings-zoom-desc = हर चीज़ को बड़ा या छोटा बनाता है। Ctrl + प्लस और Ctrl + माइनस भी ऐसा ही करते हैं, और Ctrl + 0 100% पर वापस चला जाता है।
 settings-window-material-desc = विषय की पृष्ठभूमि के स्थान पर Windows 11 की सामग्री पन्नों के पीछे है।
@@ -382,10 +408,14 @@ settings-mini-autohide = नियंत्रण अपने आप छिप�
 settings-mini-swipe = कोने तक स्वाइप करें
 settings-mini-swipe-desc = मिनी प्लेयर पर दो उँगलियों का टचपैड स्वाइप वॉल्यूम बदलने के बजाय उसे स्क्रीन के कोने पर भेजता है।
 settings-mini-autohide-desc = बोल वाले मोड में ऊपर की पट्टी और प्लेयर के नियंत्रण हट जाते हैं, सिर्फ़ बोल रहते हैं। मिनी प्लेयर पर इंगित करने से वे लौट आते हैं।
+settings-mini-next-line = अगली बोल पंक्ति दिखाएँ
+settings-mini-next-line-desc = जब दोनों पंक्तियाँ समा जाएँ तो वर्तमान पंक्ति के नीचे अगली पंक्ति हल्के रंग में दिखाएँ।
 settings-mini-translation = बोल के अनुवाद दिखाएँ
 settings-mini-translation-desc = जब बोल में अनुवाद चालू हो, कार्ड पर हर पंक्ति के नीचे अनुवाद दिखाएँ या पिल पर उसकी जगह।
 settings-mini-pill-extended = बोल वाले मोड में पिल को फैला कर रखें
 settings-mini-pill-extended-desc = जब बोल दिख रहे हों, मिनी प्लेयर अपनी होवर चौड़ाई पर रहता है, ताकि पंक्ति को जगह मिले। उस पर इंगित करने से नियंत्रण फिर दिखते हैं।
+settings-mini-pill-snap = खींचने के बाद किनारे पर चिपकाएँ
+settings-mini-pill-snap-desc = स्क्रीन के कोने या ऊपर या नीचे के किनारे के बीच के पास छोड़ी गई पिल उस स्थान पर खिसक जाती है। कहीं और छोड़ने पर वह वहीं रहती है।
 settings-mini-cover-bg = कवर कला की पृष्ठभूमि
 settings-mini-cover-bg-desc = गाने का कवर मिनी प्लेयर के कार्ड को भरता है, बोल और नियंत्रण के पीछे हल्का।
 settings-mini-cover-blur = कवर धुंधलापन सूचकांक
@@ -710,7 +740,7 @@ settings-version-copied = संस्करण कॉपी हो गया
 settings-log-files = लॉग फ़ाइलें
 settings-log-files-desc = बग रिपोर्ट के साथ संलग्न करने के लिए इस सत्र की aeri.log और पिछले सत्र की aeri.prev.log फ़ाइल।
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou और Better Lyrics TTML
-settings-about-themes-credit = Better Lyrics थीम स्टोर से अनुकूलित; प्रत्येक कार्ड अपने रचनाकारों को श्रेय देता है
+settings-about-themes-credit = समुदाय द्वारा निर्मित, कई Better Lyrics थीम स्टोर से रूपांतरित; हर कार्ड इसके निर्माताओं को श्रेय देता है
 settings-background = पृष्ठभूमि
 settings-about-background-credit = Kawarp का एक बंदरगाह, एमआईटी © Better Lyrics
 settings-fonts-and-icons = फ़ॉन्ट और चिह्न

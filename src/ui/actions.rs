@@ -962,7 +962,13 @@ impl App {
     /// Now playing is on the lyrics, and Up next can go beside them (Settings › Appearance,
     /// with a window wide enough). `queue_open` then says whether it's there.
     pub(super) fn queue_beside(&self) -> bool {
-        self.np_queue_beside && self.np_beside_fits && self.np_tab == NpTab::Lyrics && !self.no_lyrics()
+        self.np_queue_beside && self.np_beside_fits && self.np_tab == NpTab::Lyrics
+    }
+
+    /// The panel now playing shows: `np_tab`, but Up next on its own while it's beside the
+    /// lyrics and the song has none. The next song's lyrics come back beside it.
+    pub(super) fn np_panel(&self) -> NpTab {
+        if self.queue_open && self.queue_beside() && self.no_lyrics() { NpTab::UpNext } else { self.np_tab }
     }
 
     /// Open or close now playing, carrying the queue drawer's open state into Up next (#1075).

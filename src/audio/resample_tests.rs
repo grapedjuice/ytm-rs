@@ -45,7 +45,7 @@ fn a_preview_stays_in_step_after_its_fade_in() {
     let (status, mixer, source) = output(48_000);
     let song = status.tempo(stereo_tone(44_100, 44_100), Arc::default(), Duration::ZERO, Arc::default());
     let (player, queue) = Player::new();
-    player.append(PreviewSource::new(song, Arc::default(), Arc::new(AtomicU32::new(1f32.to_bits()))));
+    player.append(PreviewSource::new(song, Arc::default(), Arc::new(AtomicU32::new(1f32.to_bits())), false));
     mixer.add(queue);
     player.play();
 

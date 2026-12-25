@@ -183,7 +183,8 @@ impl App {
                 }
             }
             Picked::Import(Err(bad)) => self.toast(bad.say()),
-            Picked::Import(Ok(settings)) => {
+            Picked::Import(Ok(mut settings)) => {
+                from_elsewhere(&mut settings);
                 for (k, v) in &settings {
                     storage.set_string(k, v.clone());
                 }
@@ -194,6 +195,15 @@ impl App {
                 self.restart(ctx);
             }
         }
+    }
+}
+
+/// Mark imported settings as none the paired phones know of, if there's something in them that's
+/// kept the same with those: what's missing was deleted by nobody, and mustn't go from a phone.
+fn from_elsewhere(settings: &mut BTreeMap<String, String>) {
+    let kept_the_same = ["hidden_tracks", "hidden_song_titles", "hidden_artists", "eq", "eq_gains", "eq_no_clip", "normalize"];
+    if kept_the_same.iter().any(|k| settings.contains_key(*k)) {
+        settings.insert(crate::aerilink::STAMP.to_owned(), crate::aerilink::IMPORTED.to_string());
     }
 }
 
@@ -267,6 +277,19 @@ mod tests {
         for k in KEYS {
             assert!(!never.contains(k), "{k}");
         }
+    }
+
+    #[test]
+    fn imported_settings_are_none_a_phone_knows_of() {
+        // A number in the file is of another computer's, or of long ago.
+        let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"hidden_tracks":"[]","link_stamp":"7"}}"#;
+        let mut settings = parse(text).unwrap();
+        assert!(!settings.contains_key("link_stamp"));
+        from_elsewhere(&mut settings);
+        assert_eq!(settings["link_stamp"].parse(), Ok(crate::aerilink::IMPORTED));
+        let mut settings = BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]);
+        from_elsewhere(&mut settings);
+        assert_eq!(settings.len(), 1);
     }
 
     #[test]

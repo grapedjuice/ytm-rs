@@ -146,6 +146,10 @@ fn a_sources_address_is_held_to_whats_typed_in() {
 
 // ---- a phone ----
 
+fn pocket(id: &str, key: [u8; 32], share_sources: bool) -> Phone {
+    Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources, sources_since: 0 }
+}
+
 struct Desk {
     shared: Arc<Shared>,
     events: Receiver<Event>,
@@ -153,10 +157,9 @@ struct Desk {
     _served: tokio::task::JoinSet<()>,
 }
 
-async fn desk() -> Desk {
-    let (events, rx) = unbounded();
-    let shared = Arc::new(Shared {
-        data_dir: None,
+fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
+    Arc::new(Shared {
+        data_dir,
         id: DESKTOP.to_owned(),
         name: "Desk".to_owned(),
         phones: Mutex::default(),
@@ -168,7 +171,12 @@ async fn desk() -> Desk {
         events,
         wake: Box::new(|| {}),
         position: Box::new(|| Some(4321)),
-    });
+    })
+}
+
+async fn desk() -> Desk {
+    let (events, rx) = unbounded();
+    let shared = shared(None, events);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let mut served = tokio::task::JoinSet::new();
@@ -187,8 +195,7 @@ impl Desk {
 
     /// A phone that paired before, under `key`.
     fn knows(&self, id: &str, key: [u8; 32], share_sources: bool) {
-        let phone = Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources };
-        lock(&self.shared.phones).push(phone);
+        lock(&self.shared.phones).push(pocket(id, key, share_sources));
     }
 
     async fn event(&self) -> Event {
@@ -212,11 +219,23 @@ impl Desk {
     /// A phone connects: which connection it is, and the kinds they share.
     async fn opened(&self) -> (u64, Vec<Kind>) {
         match self.event().await {
-            Event::Open { serial, name, kinds } => {
+            Event::Open { serial, name, kinds, .. } => {
                 assert_eq!(name, "Pocket");
                 (serial, kinds)
             }
             _ => panic!("something else happened"),
+        }
+    }
+
+    /// A phone connects in place of the one before, if there was one: since when things are
+    /// kept the same with it.
+    async fn since(&self) -> Since {
+        loop {
+            match self.event().await {
+                Event::Open { since, .. } => return since,
+                Event::Closed { .. } => {}
+                _ => panic!("something else happened"),
+            }
         }
     }
 
@@ -676,6 +695,57 @@ async fn pairing_again_ends_the_connection_from_before() {
     let phones = lock(&desk.shared.phones).clone();
     // Sharing the sources is asked for anew.
     assert!(phones.len() == 1 && phones[0].key == BASE64.encode(key) && !phones[0].share_sources);
+    // And things are kept the same from now on, not from when it first was.
+    assert!(phones[0].added > crate::unix_ms() - 60_000);
+}
+
+#[tokio::test]
+async fn sources_are_kept_the_same_since_both_share_them() {
+    let desk = desk().await;
+    desk.knows(PHONE, [1; 32], true);
+    let start = crate::unix_ms();
+    let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    let first = desk.since().await;
+    assert_eq!((first.of(Kind::Hidden), first.of(Kind::Themes)), (1, 1));
+    assert!(first.of(Kind::Sources) >= start);
+    // It stays that way from one connection to the next.
+    let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.since().await, first);
+    // Until one of them doesn't: then it starts anew.
+    let _phone = desk.session(PHONE, &[1; 32], &ALL[..5]).await;
+    assert_eq!(desk.since().await.sources, 0);
+    std::thread::sleep(Duration::from_millis(20));
+    let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert!(desk.since().await.sources > first.sources);
+}
+
+#[test]
+fn whats_saved_goes_to_the_disk_in_order() {
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    for i in 0..50 {
+        let saved = saved.clone();
+        saves::later(move || {
+            std::thread::sleep(Duration::from_micros(50 * (50 - i)));
+            lock(&saved).push(i);
+        });
+    }
+    // As the app closes: the last one is there too.
+    super::saved(Duration::MAX);
+    assert_eq!(*lock(&saved), (0..50).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_phone_that_couldnt_be_forgotten_is_told_of() {
+    // Too long a name for a credential store, and no such folder.
+    let dir = std::env::temp_dir().join("aerilink".repeat(100));
+    let mut link = Link::default();
+    let running = shared(Some(dir), link.event_tx.clone());
+    lock(&running.phones).push(pocket(PHONE, [1; 32], false));
+    link.running = Some((running, oneshot::channel().0, std::thread::spawn(|| {})));
+    link.forget(PHONE);
+    assert!(!link.has_phones());
+    super::saved(Duration::MAX);
+    assert!(matches!(link.events.try_recv(), Ok(Event::NotForgotten { name }) if name == "Pocket"));
 }
 
 #[tokio::test]
@@ -809,7 +879,7 @@ async fn one_that_asks_faster_than_its_done_waits() {
 // ---- what's asked ----
 
 fn all() -> Caps {
-    Caps { remote: true, play: true, kinds: Kind::ALL.to_vec() }
+    Caps { remote: true, play: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
 }
 
 fn read(v: Value) -> Option<Ask> {
@@ -868,13 +938,13 @@ fn what_the_phone_writes_is_what_is_read() {
     assert_eq!(heard(r#"{"t":"list","kind":"sources","items":{}}"#), Some(Ask::List { kind: Kind::Sources, times: BTreeMap::new() }));
     assert_eq!(heard(r#"{"t":"get","kind":"sound","ids":["eq","normalize"]}"#), Some(Ask::Get { kind: Kind::Sound, ids: vec!["eq".into(), "normalize".into()] }));
     let items = vec![
-        Item { id: "eq_gains".into(), at: 1_766_500_000_000, data: Some(json!("3.5,0,0,0,0,0,0,0,0,0")) },
-        Item { id: "normalize".into(), at: 0, data: Some(json!("quiet")) },
+        Item { id: "eq_gains".into(), at: 1_766_500_000_000.into(), data: Some(json!("3.5,0,0,0,0,0,0,0,0,0")) },
+        Item { id: "normalize".into(), at: 0.into(), data: Some(json!("quiet")) },
     ];
     assert_eq!(heard(r#"{"t":"put","kind":"sound","items":[{"id":"eq_gains","at":1766500000000,"data":"3.5,0,0,0,0,0,0,0,0,0"},{"id":"normalize","at":0,"data":"quiet"}]}"#), Some(Ask::Put { kind: Kind::Sound, items }));
     let items = vec![
-        Item { id: "a:UC123".into(), at: 7, data: Some(json!({ "name": "Rick", "main": "UC123" })) },
-        Item { id: "s:dQw4w9WgXcQ".into(), at: 1_766_400_000_000, data: None },
+        Item { id: "a:UC123".into(), at: 7.into(), data: Some(json!({ "name": "Rick", "main": "UC123" })) },
+        Item { id: "s:dQw4w9WgXcQ".into(), at: 1_766_400_000_000.into(), data: None },
     ];
     assert_eq!(heard(r#"{"t":"put","kind":"hidden","items":[{"id":"a:UC123","at":7,"data":{"name":"Rick","main":"UC123"}},{"id":"s:dQw4w9WgXcQ","at":1766400000000,"del":true}]}"#), Some(Ask::Put { kind: Kind::Hidden, items }));
 }
@@ -982,8 +1052,8 @@ fn what_was_put_is_read_item_by_item() {
         7,
     ] }));
     let items = vec![
-        Item { id: "s:dQw4w9WgXcQ".into(), at: 5, data: Some(json!({ "title": "Song" })) },
-        Item { id: "a:UC1".into(), at: 6, data: None },
+        Item { id: "s:dQw4w9WgXcQ".into(), at: 5.into(), data: Some(json!({ "title": "Song" })) },
+        Item { id: "a:UC1".into(), at: 6.into(), data: None },
     ];
     assert_eq!(got, Some(Ask::Put { kind: Kind::Hidden, items }));
     assert_eq!(read(json!({ "t": "get", "kind": "sound", "ids": ["eq", 5, "volume"] })), Some(Ask::Get { kind: Kind::Sound, ids: vec!["eq".into()] }));

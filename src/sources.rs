@@ -277,6 +277,14 @@ pub fn as_saved() -> bool {
 
 static AS_SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether there may be a saved list that couldn't be read. Nothing but the user's own hand
+/// may save another in its place.
+pub fn lost() -> bool {
+    LOST.load(std::sync::atomic::Ordering::Acquire)
+}
+
+static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn set_current(list: &[UserSource]) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(list.into());
     STATE.clear();
@@ -302,6 +310,11 @@ pub fn changes() -> u64 {
 pub fn load(data_dir: &Path) -> Vec<UserSource> {
     let saved = read(data_dir);
     // Before it's in use: who sees the list sees this.
+    LOST.store(saved.is_err(), std::sync::atomic::Ordering::Release);
+    let saved = saved.unwrap_or_else(|e| {
+        log::warn!("sources: the saved list can't be read, starting with none: {e:#}");
+        None
+    });
     AS_SAVED.store(saved.is_some(), std::sync::atomic::Ordering::Release);
     let list = saved.unwrap_or_default();
     set_current(&list);
@@ -312,14 +325,16 @@ pub fn load(data_dir: &Path) -> Vec<UserSource> {
 pub fn save(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
     store(data_dir, list)?;
     AS_SAVED.store(true, std::sync::atomic::Ordering::Release);
+    LOST.store(false, std::sync::atomic::Ordering::Release);
     set_current(list);
     Ok(())
 }
 
-/// `None`: nothing saved, or nothing that can be read.
-fn read(data_dir: &Path) -> Option<Vec<UserSource>> {
-    let bytes = crate::vault::get(VAULT, data_dir)?;
-    serde_json::from_slice(&bytes).inspect_err(|_| log::warn!("sources: the saved list can't be read, starting with none")).ok()
+/// `None`: nothing saved. An error: there may be something, but nothing that can be read.
+fn read(data_dir: &Path) -> anyhow::Result<Option<Vec<UserSource>>> {
+    let Some(bytes) = crate::vault::read(VAULT, data_dir)? else { return Ok(None) };
+    // Not what's wrong with it: that would name what's in it.
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| anyhow::anyhow!("it's damaged"))
 }
 
 /// An empty list too is saved as one (`[]`), not by deleting what was: a delete the
@@ -3693,13 +3708,13 @@ mod tests {
     fn the_list_is_saved_in_order_and_survives_damage() {
         let dir = std::env::temp_dir().join(format!("ytm-rs-sources-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(read(&dir).is_none(), "nothing saved yet");
+        assert!(matches!(read(&dir), Ok(None)), "nothing saved yet");
         let list = vec![
             UserSource { url: "https://example.com/t0ken?key=s3cret".into(), name: "Second, listed first".into(), id: "b".into(), enabled: false, allow_downloads: true },
             UserSource { url: "http://127.0.0.1:8080/".into(), name: "First".into(), id: "a".into(), enabled: true, allow_downloads: false },
         ];
         store(&dir, &list).unwrap();
-        assert_eq!(read(&dir).as_deref(), Some(&list[..]));
+        assert_eq!(read(&dir).unwrap().as_deref(), Some(&list[..]));
         // Not in a file anyone else could read the token from. Where the vault keeps
         // it in a file (tests leave the desktop's keyring alone, `vault`), that's one
         // only this user can read: by its mode, or on Windows, where files have none,
@@ -3719,15 +3734,19 @@ mod tests {
         }
         for damaged in [&b"not json"[..], b"{\"url\":1}", b"[{\"name\":\"no url\"}]", b"\xff\xfe", b""] {
             crate::vault::set(VAULT, &dir, damaged).unwrap();
-            assert!(read(&dir).is_none());
+            assert!(read(&dir).is_err(), "that's not the same as nothing");
         }
         store(&dir, &list[..1]).unwrap();
-        assert_eq!(read(&dir).as_deref(), Some(&list[..1]));
+        assert_eq!(read(&dir).unwrap().as_deref(), Some(&list[..1]));
         store(&dir, &[]).unwrap();
         // Saved as an empty list, not left to a delete that may not take.
         assert_eq!(crate::vault::get(VAULT, &dir).as_deref(), Some(&b"[]"[..]), "an empty list is saved as one");
-        assert!(read(&dir).is_some_and(|l| l.is_empty()));
+        assert!(read(&dir).unwrap().is_some_and(|l| l.is_empty()));
         crate::vault::delete(VAULT, &dir);
+        // There, but it can't be opened.
+        let name: String = format!("{VAULT} ({})", dir.display()).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        std::fs::create_dir(dir.join(format!("{name}.secret"))).unwrap();
+        assert!(read(&dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

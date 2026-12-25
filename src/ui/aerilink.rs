@@ -12,7 +12,7 @@ use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
-use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, State, can_share, hash, saved_sources, valid_artist};
+use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, When, can_share, hash, saved_sources, valid_artist};
 use crate::audio::Normalize;
 use crate::preset;
 use crate::remote::RepeatMode;
@@ -33,6 +33,8 @@ const REST: Duration = Duration::from_millis(1500);
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long the app waits as it closes for its settings to be on the disk.
 const SAVED_IN: Duration = Duration::from_secs(1);
+/// And for what still goes to the credential store.
+const STORED_IN: Duration = Duration::from_secs(5);
 /// How much of the queue a phone is told: this many songs before the current one, and after.
 const BEFORE: usize = 50;
 const AFTER: usize = 500;
@@ -53,6 +55,7 @@ struct Phone {
     /// What's kept the same with it, and what of that it hasn't been told of yet.
     kinds: Vec<Kind>,
     untold: Vec<Kind>,
+    since: Since,
     /// The number of its last command.
     done: u64,
 }
@@ -73,17 +76,18 @@ struct Settling {
 
 /// Sources a phone sent, once they've been asked.
 struct Answered {
-    /// The phone's name.
+    /// The phone's name, and since when they're shared with it.
     from: String,
+    since: u64,
     /// Each with its id, when it changed, and how asking it went.
-    sources: Vec<(String, u64, Result<UserSource, AddError>)>,
+    sources: Vec<(String, When, Result<UserSource, AddError>)>,
     order: Option<Order>,
 }
 
 /// The order of a phone's sources, by their ids, and when it changed.
 struct Order {
     ids: Vec<String>,
-    at: u64,
+    at: When,
 }
 
 /// When the sources here changed, as saved: read once there's a phone they're shared with.
@@ -160,6 +164,7 @@ impl Phones {
         while let Some(wait) = ledger.settle(data_dir).filter(|_| Instant::now() < until) {
             std::thread::sleep(wait.min(Duration::from_millis(50)));
         }
+        crate::aerilink::saved(STORED_IN);
     }
 
     /// The code on show in the pairing dialog; `None` once a phone has used it.
@@ -186,11 +191,39 @@ impl Phones {
     /// Tell the phones that `ids` changed, all but the one it came from.
     fn tell_times(&self, kind: Kind, ids: &[String], from: Option<u64>) {
         let Some(ledger) = &self.ledger else { return };
-        let times = ledger.times(kind, Some(ids));
         for p in self.connected.iter().filter(|p| Some(p.serial) != from && p.kinds.contains(&kind) && !p.untold.contains(&kind)) {
-            self.send_times(p.serial, kind, &times);
+            self.send_times(p.serial, kind, &ledger.times(kind, Some(ids), p.since.of(kind)));
         }
     }
+
+    /// Since when `kind` is kept the same with the phone at `serial`.
+    fn since(&self, serial: u64, kind: Kind) -> u64 {
+        self.connected.iter().find(|p| p.serial == serial).map_or(0, |p| p.since.of(kind))
+    }
+
+    /// When things here changed is only kept for as long as there's a phone they're the same with.
+    fn forget_times(&mut self, data_dir: &Path) {
+        let Some(ledger) = &mut self.ledger else { return };
+        if !self.link.has_phones() {
+            ledger.forget(data_dir);
+            self.looked = None;
+            self.changed.clear();
+            // Its connection ended with it. Nothing more is looked at for it.
+            self.connected.clear();
+        } else if !self.link.shares_sources() {
+            ledger.forget_sources(data_dir);
+        } else {
+            return;
+        }
+        // Nothing's left to read, and what's being read now is of no use either.
+        self.source_times = SourceTimes::Read;
+    }
+}
+
+/// Whether the sources here aren't what was saved: that couldn't be read (`lost`), or there's
+/// nothing saved where there were some at the last look (`had`).
+fn sources_lost(lost: bool, as_saved: bool, had: bool) -> bool {
+    lost || (!as_saved && had)
 }
 
 /// Dev hook: YTM_LINK_CODE=<6 digits> has Aeri Link on for this run, and pairs a phone that
@@ -274,7 +307,7 @@ impl App {
                 let mut ledger = Ledger::load(&dir);
                 // A new one's id is kept from the start: phones know this computer by it.
                 ledger.save(&dir);
-                ledger.settings_behind(stamp);
+                ledger.settings_had(stamp);
                 ledger
             });
             let id = ledger.id.clone();
@@ -345,7 +378,8 @@ impl App {
                 self.look_for_changes(kind);
             }
         }
-        if let Some(ledger) = &mut self.phones.ledger {
+        // Imported settings take the place of these, with a number of their own.
+        if let Some(ledger) = self.phones.ledger.as_mut().filter(|_| self.imported.is_none()) {
             self.phones.stamp = ledger.hold();
         }
         self.phones.stamp
@@ -354,6 +388,7 @@ impl App {
     /// Every frame: when things here changed is saved, the settings with what a phone sent first.
     pub(super) fn save_phones(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if self.phones.ledger.as_ref().is_some_and(Ledger::unsaved)
+            && self.imported.is_none()
             && let Some(storage) = frame.storage_mut()
         {
             eframe::App::save(self, storage);
@@ -367,17 +402,7 @@ impl App {
     /// Forget a phone. With the last one goes when each thing here changed.
     fn forget_phone(&mut self, id: &str) {
         self.phones.link.forget(id);
-        if !self.phones.link.has_phones()
-            && let Some(ledger) = &mut self.phones.ledger
-        {
-            ledger.forget(self.backend.data_dir());
-            // Nothing's left to read, and what's being read now is of no use either.
-            self.phones.source_times = SourceTimes::Read;
-            self.phones.looked = None;
-            self.phones.changed.clear();
-            // Its connection ended with it. Nothing more is looked at for it.
-            self.phones.connected.clear();
-        }
+        self.phones.forget_times(self.backend.data_dir());
     }
 
     /// What the phones did and asked for since the last frame.
@@ -391,13 +416,16 @@ impl App {
                     if matches!(self.dialog, Some(Dialog::PairPhone)) {
                         self.dialog = None;
                     }
+                    // Paired again, it doesn't share the sources any more until that's switched on.
+                    self.phones.forget_times(self.backend.data_dir());
                     self.toast(tr!("settings-link-paired", name = name.as_str()));
                 }
+                Event::NotForgotten { name } => self.toast(tr!("settings-link-not-forgotten", name = name.as_str())),
                 Event::Closed { serial } => self.phones.connected.retain(|p| p.serial != serial),
                 // Not of one that was forgotten or replaced by now.
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
-                Event::Open { serial, name, kinds } => {
-                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, done: 0 });
+                Event::Open { serial, name, kinds, since } => {
+                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, since, done: 0 });
                     self.phones.due = true;
                 }
                 Event::Asked { serial, ask, room } if ask.kind() == Some(Kind::Sources) => match self.sources_known() {
@@ -623,9 +651,8 @@ impl App {
             return None;
         }
         if !self.phones.sources_lost
-            && !crate::sources::as_saved()
             && let Some(ledger) = &mut self.phones.ledger
-            && ledger.has_sources()
+            && sources_lost(crate::sources::lost(), crate::sources::as_saved(), ledger.has_sources())
         {
             log::warn!("link: the saved sources couldn't be read, so they aren't kept the same with a phone until the next start");
             // By then it's not known what became of them: that starts anew, so nothing that's
@@ -691,8 +718,8 @@ impl App {
                 self.look_for_changes(kind);
                 let phones = &mut self.phones;
                 phones.connected[i].untold.retain(|k| *k != kind);
-                let serial = phones.connected[i].serial;
-                let times = phones.ledger.as_ref().map(|l| l.times(kind, None)).unwrap_or_default();
+                let Phone { serial, since, .. } = phones.connected[i];
+                let times = phones.ledger.as_ref().map(|l| l.times(kind, None, since.of(kind))).unwrap_or_default();
                 if times.is_empty() {
                     phones.link.send(serial, &json!({ "t": "list", "kind": kind.key(), "items": {} }));
                 }
@@ -704,7 +731,8 @@ impl App {
     /// When a phone's things changed: what's later there is asked for.
     fn on_times(&mut self, serial: u64, kind: Kind, times: &BTreeMap<String, i64>) {
         self.look_for_changes(kind);
-        let wanted = self.phones.ledger.as_ref().map(|l| l.wanted(kind, times)).unwrap_or_default();
+        let since = self.phones.since(serial, kind);
+        let wanted = self.phones.ledger.as_ref().map(|l| l.wanted(kind, times, since)).unwrap_or_default();
         for ids in wanted.chunks(NAMED) {
             self.phones.link.send(serial, &json!({ "t": "get", "kind": kind.key(), "ids": ids }));
         }
@@ -714,13 +742,13 @@ impl App {
     fn put_to_phone(&mut self, serial: u64, kind: Kind, ids: &[String]) {
         self.look_for_changes(kind);
         let values = if kind == Kind::Themes { BTreeMap::new() } else { self.values(kind) };
-        let dir = self.themes_dir();
+        let (dir, since) = (self.themes_dir(), self.phones.since(serial, kind));
         let Some(ledger) = &self.phones.ledger else { return };
         let send = |items: Vec<Value>| self.phones.link.send(serial, &json!({ "t": "put", "kind": kind.key(), "items": items }));
         let (mut items, mut size, mut sent) = (Vec::new(), 0, 0);
         for id in ids {
             let value = if kind == Kind::Themes { theme_value(&dir, id) } else { values.get(id).cloned() };
-            let item = match (value, ledger.at(kind, id), ledger.deleted(kind, id)) {
+            let item = match (value, ledger.at(kind, id, since), ledger.deleted(kind, id, since)) {
                 (Some(data), Some(at), _) => json!({ "id": id, "at": at, "data": data }),
                 (None, _, Some(at)) => json!({ "id": id, "at": at, "del": true }),
                 _ => continue,
@@ -750,10 +778,10 @@ impl App {
     /// Things a phone sent: each is taken if it changed there after it did here.
     fn on_put(&mut self, serial: u64, kind: Kind, mut items: Vec<Item>) {
         self.look_for_changes(kind);
-        let now = crate::unix_ms();
+        let (now, since) = (crate::unix_ms(), self.phones.since(serial, kind));
         let Some(ledger) = &self.phones.ledger else { return };
         let mut coming = 0;
-        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now, coming) {
+        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now, coming, since) {
             Some(at) => {
                 item.at = at;
                 coming += 1;
@@ -771,13 +799,14 @@ impl App {
             Kind::Hidden => self.change_hidden(|h| take_hidden(h, &items)),
             Kind::Sources => return self.take_sources(serial, items),
         }
-        let items: Vec<(String, u64, bool)> = items.into_iter().map(|i| (i.id, i.at, i.data.is_some())).collect();
+        let items: Vec<(String, When, bool)> = items.into_iter().map(|i| (i.id, i.at, i.data.is_some())).collect();
         self.note_taken(kind, &items, Some(serial));
     }
 
     /// Note that `items` (id, when it changed, and whether it was sent rather than deleted)
-    /// came from a phone, as they are here now, and tell the other phones.
-    fn note_taken(&mut self, kind: Kind, items: &[(String, u64, bool)], from: Option<u64>) {
+    /// came from a phone, as they are here now, and tell the other phones, and that one what
+    /// has another time than it said.
+    fn note_taken(&mut self, kind: Kind, items: &[(String, When, bool)], from: Option<u64>) {
         let here = self.hashes(kind);
         let dir = self.backend.data_dir();
         let Some(ledger) = &mut self.phones.ledger else { return };
@@ -791,6 +820,10 @@ impl App {
         ledger.save_sources(dir);
         let ids: Vec<String> = items.iter().map(|(id, ..)| id.clone()).collect();
         self.phones.tell_times(kind, &ids, from);
+        let anew: Vec<String> = items.iter().filter(|(_, when, _)| when.anew).map(|(id, ..)| id.clone()).collect();
+        if let (Some(serial), Some(ledger)) = (from.filter(|_| !anew.is_empty()), &self.phones.ledger) {
+            self.phones.send_times(serial, kind, &ledger.times(kind, Some(&anew), self.phones.since(serial, kind)));
+        }
     }
 
     /// What there is here of `kind` that's kept the same, each with its hash.
@@ -913,8 +946,9 @@ impl App {
         }
         self.note_taken(Kind::Sources, &taken, Some(serial));
         let from = self.phones.connected.iter().find(|p| p.serial == serial).map(|p| p.name.clone()).unwrap_or_default();
+        let since = self.phones.since(serial, Kind::Sources);
         if ask.is_empty() {
-            return self.add_sources(Answered { from, sources: Vec::new(), order });
+            return self.add_sources(Answered { from, since, sources: Vec::new(), order });
         }
         let (slot, b) = (self.phones.answered.clone(), self.backend.clone());
         self.backend.spawn(async move {
@@ -923,7 +957,7 @@ impl App {
                 let answer = crate::sources::check(&url).await;
                 sources.push((id, at, answer));
             }
-            slot.lock().unwrap_or_else(|e| e.into_inner()).push(Answered { from, sources, order });
+            slot.lock().unwrap_or_else(|e| e.into_inner()).push(Answered { from, since, sources, order });
             b.wake();
         });
     }
@@ -951,7 +985,7 @@ impl App {
         for (id, at, answer) in answered.sources {
             match answer {
                 // It changed here while it was asked.
-                _ if ledger.accepts(Kind::Sources, &id, at, false, now, 0).is_none() => continue,
+                _ if ledger.accepts(Kind::Sources, &id, at, false, now, 0, answered.since).is_none() => continue,
                 // Not marked: asked for again the next time the phone connects.
                 Err(AddError::Unreachable) => {
                     away = true;
@@ -968,7 +1002,7 @@ impl App {
             }
             taken.push((id, at, true));
         }
-        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, 0).is_some()) {
+        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, 0, answered.since).is_some()) {
             put_in_order(&mut list, &ids);
             // With one still to come it's asked for again as well: it has that one's place.
             if !away {
@@ -1112,6 +1146,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                 setting_row(ui, &title, Some(&desc), |ui| {
                     if toggle(ui, &mut share, &title).changed() {
                         app.phones.link.share_sources(&phone.id, share);
+                        app.phones.forget_times(app.backend.data_dir());
                     }
                 });
                 if forget {
@@ -1140,11 +1175,11 @@ mod tests {
     }
 
     fn sent(id: &str, data: Value) -> Item {
-        Item { id: id.into(), at: 1, data: Some(data) }
+        Item { id: id.into(), at: 1.into(), data: Some(data) }
     }
 
     fn deleted(id: &str) -> Item {
-        Item { id: id.into(), at: 1, data: None }
+        Item { id: id.into(), at: 1.into(), data: None }
     }
 
     #[test]
@@ -1238,6 +1273,14 @@ mod tests {
         assert_eq!((&values["eq"], &values["eq_no_clip"], &values["normalize"]), (&json!("1"), &json!("0"), &json!("quiet")));
         assert_eq!(values["eq_gains"], "3.5,0,0,0,0,0,0,0,0,0");
         assert_eq!(super::super::parse_gains(values["eq_gains"].as_str().unwrap()), Some(gains));
+    }
+
+    #[test]
+    fn sources_that_couldnt_be_read_arent_taken_for_none() {
+        // Whatever is known of them from before, which may be nothing yet.
+        assert!(sources_lost(true, false, false) && sources_lost(true, false, true));
+        assert!(sources_lost(false, false, true), "there were some");
+        assert!(!sources_lost(false, false, false) && !sources_lost(false, true, true));
     }
 
     #[test]

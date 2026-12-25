@@ -255,6 +255,14 @@ mod either {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     static REFUSED: Refused = Refused::new();
 
+    /// Whether the store may hold a secret it failed to hand over. On Linux it's often not
+    /// there at all, and what was saved is in the file.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn may_hold(e: &anyhow::Error) -> bool {
+        !cfg!(target_os = "linux") || matches!(e.downcast_ref(), Some(keyring::Error::NoStorageAccess(_)))
+    }
+
+    /// An error: there may be one, but it can't be read.
     pub fn get(key: &str, dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         // The file first: `set` removes it whenever the store takes a save, so one that's
         // there holds a save the store refused, newer than what the store kept (Google's
@@ -265,12 +273,16 @@ mod either {
             return Ok(Some(s));
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        if use_store() && !REFUSED.has(key) {
+        if use_store() {
+            anyhow::ensure!(!REFUSED.has(key), "the Keychain refused it before");
             match super::store::get(key) {
                 Ok(Some(s)) => return Ok(Some(s)),
                 Ok(None) => {}
                 Err(e) => {
                     REFUSED.note(key);
+                    if may_hold(&e) {
+                        return Err(e);
+                    }
                     log::debug!("credential store unavailable: {e:#}");
                 }
             }
@@ -306,9 +318,14 @@ mod either {
 
 use either as backend;
 
-/// The secret saved under `name`, if any.
+/// The secret saved under `name`, if any. An error: there may be one, but it can't be read.
+pub fn read(name: &str, data_dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    backend::get(&key(name, data_dir), data_dir)
+}
+
+/// The secret saved under `name`, if any that can be read.
 pub fn get(name: &str, data_dir: &Path) -> Option<Vec<u8>> {
-    backend::get(&key(name, data_dir), data_dir).unwrap_or_else(|e| {
+    read(name, data_dir).unwrap_or_else(|e| {
         log::warn!("couldn't read {name} from the credential store: {e:#}");
         None
     })

@@ -493,6 +493,8 @@ settings-link-here-days =
     }
 # The button beside a paired phone's name: it has to be paired again to connect after this.
 settings-link-forget = Forget
+# A notice after that, when it couldn't be saved. { $name } is the phone's name.
+settings-link-not-forgotten = Couldn't forget { $name } for good, so it will be back the next time Aeri starts.
 # The sources are the ones added under Playback › Sources. { $name } is the phone's name.
 settings-link-share-sources = Share my sources with { $name }
 settings-link-share-sources-desc = Sends your sources' addresses, with any key in them, to { $name } over the encrypted connection.

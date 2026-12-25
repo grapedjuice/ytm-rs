@@ -13,8 +13,11 @@
 //! What it says is here has to be on the disk before it is: if the app ended in between, what
 //! a phone sent last would look deleted at the next start, and go from the phone too. Themes
 //! and sources are saved as they come. The rest is in the settings (`app.ron`), so `link.json`
-//! waits for those (`hold`, `settle`). Both hold the same number, too: settings that are older
-//! than it all the same say nothing of what was changed or deleted (`settings_behind`).
+//! waits for those (`hold`, `settle`). Both hold the same number, too: settings that weren't
+//! saved together with it say nothing of what was deleted (`settings_had`).
+//!
+//! A first meeting puts both sides together, and what was changed or deleted before it has no
+//! say there (`Mark::counts`). What's before it goes by this computer's own clock alone.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -27,6 +30,8 @@ const VAULT: &str = "link-sources";
 /// The app's settings, and what the number is called in them.
 const SETTINGS: &str = "app.ron";
 pub const STAMP: &str = "link_stamp";
+/// The number in settings that were imported, which no `link.json` gets to.
+pub const IMPORTED: u64 = u64::MAX;
 /// How long after they were saved the settings are looked for on the disk: twice as long each
 /// time, up to this.
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
@@ -73,6 +78,34 @@ impl Kind {
     }
 }
 
+/// When something changed (ms since 1970): as it's told, which may be by a phone's clock, and
+/// by this computer's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct When {
+    pub at: u64,
+    own: u64,
+    /// Not what a phone said: it's to hear of it too.
+    pub anew: bool,
+}
+
+impl When {
+    /// As a phone tells it, whose clock is `ahead` of this computer's.
+    pub fn told(at: u64, ahead: i64, now: u64) -> Self {
+        Self { at, own: at.saturating_add_signed(ahead.saturating_neg()).min(now), anew: false }
+    }
+
+    /// `now`, in place of `was`.
+    fn now(was: Option<&Mark>, now: u64) -> Self {
+        Self { at: after(was, now), own: now, anew: true }
+    }
+}
+
+impl From<u64> for When {
+    fn from(at: u64) -> Self {
+        Self { at, own: at, anew: false }
+    }
+}
+
 /// One item: the hash of its value, and when it last changed (ms since 1970). 0 is "before
 /// this was kept", which any change since comes after.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -80,6 +113,9 @@ pub struct Mark {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     h: String,
     at: u64,
+    /// When that was by this computer's own clock. `None`: the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     del: bool,
     /// It isn't here as it was no use here, not as anyone deleted it: never told, so another
@@ -89,8 +125,26 @@ pub struct Mark {
 }
 
 impl Mark {
-    fn of(h: &str, at: u64) -> Self {
-        Self { h: h.to_owned(), at, ..Self::default() }
+    fn of(h: &str, when: impl Into<When>) -> Self {
+        let When { at, own, .. } = when.into();
+        Self { h: h.to_owned(), at, own: (at > 0 && own != at).then_some(own), ..Self::default() }
+    }
+
+    fn deleted(when: impl Into<When>) -> Self {
+        Self { del: true, ..Self::of("", when) }
+    }
+
+    /// What this counts as to a phone that `kind` is kept the same with since `since`: a value
+    /// from before that has no time (0), and a deletion was none (`None`). A kind that keeps
+    /// its deletions to itself goes by them all the same.
+    fn counts(&self, kind: Kind, since: u64) -> Option<u64> {
+        if self.unfit || self.own.unwrap_or(self.at) >= since {
+            return Some(self.at);
+        }
+        match self.del {
+            false => Some(0),
+            true => (!kind.deletes()).then_some(self.at),
+        }
     }
 
     /// Deleted, and a phone is told so. (Never at 0, which reads as something that's here.)
@@ -114,6 +168,16 @@ fn after(was: Option<&Mark>, now: u64) -> u64 {
     }
 }
 
+/// How the settings stand to `link.json`, when the two weren't saved together.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Settings {
+    /// They're from before it: lost, or copied back.
+    Older,
+    /// The app ended before it was saved.
+    Newer,
+    Imported,
+}
+
 /// The hash a value is known by.
 pub fn hash(value: &str) -> String {
     use sha2::Digest;
@@ -123,6 +187,7 @@ pub fn hash(value: &str) -> String {
 /// When the sources changed, as `Ledger::save` left it. `None`: they were never looked at, or
 /// it can't be read. For a thread of its own: the system may ask first whether the app may.
 pub fn saved_sources(data_dir: &Path) -> Option<Marks> {
+    super::saves::done(Duration::MAX);
     serde_json::from_slice(&crate::vault::get(VAULT, data_dir)?).ok()
 }
 
@@ -156,8 +221,11 @@ pub struct Ledger {
     /// The number of the last `link.json`: one more each time.
     stamp: u64,
     held: Option<Held>,
-    /// The kinds of which there's something older here than what this says, until the next look.
-    behind: Vec<Kind>,
+    /// The kinds of which the settings that were read say something else than this, until the
+    /// next look, how that comes, and the number in them.
+    apart: Vec<Kind>,
+    how: Option<Settings>,
+    had: u64,
 }
 
 impl Ledger {
@@ -194,26 +262,40 @@ impl Ledger {
         }
     }
 
-    /// The settings were read, and hold the number `stamp`. If this has a later one, it was
-    /// saved after them: what differs in them, or is missing, was then changed or deleted by
-    /// nobody, and is asked for again.
-    pub fn settings_behind(&mut self, stamp: u64) {
-        if self.stamp > stamp {
-            log::warn!("link: the settings are older than what's kept of them, so what's missing doesn't count as deleted");
-            self.behind = vec![Kind::Sound, Kind::Hidden];
+    /// The settings were read, and hold the number `stamp`. With another one than this has, the
+    /// two weren't saved together: what's missing in them was deleted by nobody, and a phone
+    /// that has it is asked for it again. What differs was changed by nobody either if they're
+    /// older. If they're newer it was, and someone who imported them meant all that's in them.
+    pub fn settings_had(&mut self, stamp: u64) {
+        let how = match stamp {
+            IMPORTED => Settings::Imported,
+            _ if stamp < self.stamp => Settings::Older,
+            _ if stamp > self.stamp => Settings::Newer,
+            _ => return,
+        };
+        self.apart = [Kind::Sound, Kind::Hidden].into_iter().filter(|k| self.kinds.contains_key(k)).collect();
+        if !self.apart.is_empty() {
+            log::warn!("link: the settings and what's kept of them don't belong together ({how:?}), so what's missing doesn't count as deleted");
         }
+        self.how = Some(how);
+        self.had = stamp;
         // The next one is later than both.
-        self.stamp = self.stamp.max(stamp);
+        if how == Settings::Newer {
+            self.stamp = stamp;
+        }
     }
 
     /// Whether `link.json` is to be saved, for which the settings must be first.
     pub fn unsaved(&self) -> bool {
-        self.unsaved
+        self.unsaved && self.apart.is_empty()
     }
 
     /// The settings are about to be saved: `link.json` as it is now waits for them. Returns the
-    /// number they're to hold.
+    /// number they're to hold: the one they had, until this was compared with them.
     pub fn hold(&mut self) -> u64 {
+        if !self.apart.is_empty() {
+            return self.had;
+        }
         if std::mem::take(&mut self.unsaved) {
             self.stamp += 1;
             self.held = Some(Held { file: self.file(), look: Instant::now(), pause: LOOK_AGAIN });
@@ -264,9 +346,14 @@ impl Ledger {
     pub fn save_sources(&mut self, data_dir: &Path) {
         if std::mem::take(&mut self.unsaved_sources)
             && let Some(marks) = self.kinds.get(&Kind::Sources)
-            && let Err(e) = serde_json::to_vec(marks).map_err(Into::into).and_then(|b| crate::vault::set(VAULT, data_dir, &b))
+            && let Ok(marks) = serde_json::to_vec(marks)
         {
-            log::warn!("link: the sources' times not saved: {e:#}");
+            let dir = data_dir.to_owned();
+            super::saves::later(move || {
+                if let Err(e) = crate::vault::set(VAULT, &dir, &marks) {
+                    log::warn!("link: the sources' times not saved: {e:#}");
+                }
+            });
         }
     }
 
@@ -275,6 +362,7 @@ impl Ledger {
     pub fn forget(&mut self, data_dir: &Path) {
         self.forget_sources(data_dir);
         self.kinds.clear();
+        self.apart.clear();
         self.unsaved = true;
         self.save(data_dir);
     }
@@ -283,7 +371,8 @@ impl Ledger {
     pub fn forget_sources(&mut self, data_dir: &Path) {
         self.kinds.remove(&Kind::Sources);
         self.unsaved_sources = false;
-        crate::vault::delete(VAULT, data_dir);
+        let dir = data_dir.to_owned();
+        super::saves::later(move || crate::vault::delete(VAULT, &dir));
     }
 
     /// Whether there were any sources here at the last look.
@@ -308,11 +397,14 @@ impl Ledger {
             self.changed(kind);
             return Vec::new();
         };
-        if let Some(i) = self.behind.iter().position(|k| *k == kind) {
-            self.behind.swap_remove(i);
-            // It's from before what this says, which came from a phone or went to one: those
-            // still have it. At 0, theirs is the later one, and what's missing is new here.
+        let apart = self.apart.iter().position(|k| *k == kind).map(|i| self.apart.swap_remove(i)).and(self.how);
+        if apart.is_some() {
+            // What's kept came from a phone or went to one: those still have it, and what's
+            // missing is new here.
             marks.retain(|id, m| m.del || items.contains_key(id));
+        }
+        if apart == Some(Settings::Older) {
+            // At 0, theirs is the later one.
             for (id, h) in items {
                 if marks.get(id).is_none_or(|m| m.h != *h || m.del) {
                     marks.insert(id.clone(), Mark::of(h, 0));
@@ -322,17 +414,16 @@ impl Ledger {
             return Vec::new();
         }
         let mut tell = Vec::new();
-        let mut touched = false;
+        let mut touched = apart.is_some();
         for (id, h) in items {
-            if marks.get(id).is_some_and(|m| m.h == *h && !m.del) {
+            if apart != Some(Settings::Imported) && marks.get(id).is_some_and(|m| m.h == *h && !m.del) {
                 continue;
             }
-            let at = after(marks.get(id), now);
-            marks.insert(id.clone(), Mark::of(h, at));
+            marks.insert(id.clone(), Mark::of(h, When::now(marks.get(id), now)));
             tell.push(id.clone());
         }
         for (id, m) in marks.iter_mut().filter(|(id, m)| !m.del && !items.contains_key(*id)) {
-            *m = Mark { at: after(Some(&*m), now), del: true, ..Mark::default() };
+            *m = Mark::deleted(When::now(Some(&*m), now));
             touched = true;
             if kind.deletes() {
                 tell.push(id.clone());
@@ -352,13 +443,16 @@ impl Ledger {
         tell
     }
 
-    /// The times a phone is told, of all of `kind` or only of `ids`: negative for what was
-    /// deleted.
-    pub fn times(&self, kind: Kind, ids: Option<&[String]>) -> Vec<(String, i64)> {
+    /// The times a phone is told that `kind` is kept the same with since `since`, of all of it
+    /// or only of `ids`: negative for what was deleted.
+    pub fn times(&self, kind: Kind, ids: Option<&[String]>, since: u64) -> Vec<(String, i64)> {
         let Some(marks) = self.kinds.get(&kind) else { return Vec::new() };
-        let told = |id: &String, m: &Mark| match m.del {
-            true => m.told_deleted(kind).then(|| (id.clone(), -(m.at as i64))),
-            false => Some((id.clone(), m.at as i64)),
+        let told = |id: &String, m: &Mark| {
+            let at = m.counts(kind, since)? as i64;
+            match m.del {
+                true => m.told_deleted(kind).then(|| (id.clone(), -at)),
+                false => Some((id.clone(), at)),
+            }
         };
         match ids {
             Some(ids) => ids.iter().filter_map(|id| told(id, marks.get(id)?)).collect(),
@@ -367,9 +461,9 @@ impl Ledger {
     }
 
     /// Of what a phone has (`times`, as it told them), what to ask it for: what's later than
-    /// ours, and what isn't here at all. With neither ever changed (both at 0) nothing is asked
-    /// for: the phone settles those, and tells.
-    pub fn wanted(&self, kind: Kind, theirs: &BTreeMap<String, i64>) -> Vec<String> {
+    /// ours, and what isn't here at all, or was deleted here before `since`. With neither ever
+    /// changed (both at 0) nothing is asked for: the phone settles those, and tells.
+    pub fn wanted(&self, kind: Kind, theirs: &BTreeMap<String, i64>, since: u64) -> Vec<String> {
         let marks = self.kinds.get(&kind);
         let mut room = MAX_ITEMS.saturating_sub(marks.map_or(0, BTreeMap::len));
         theirs
@@ -380,7 +474,10 @@ impl Ledger {
                     return false;
                 }
                 match marks.and_then(|m| m.get(*id)) {
-                    Some(mine) => at.unsigned_abs() > mine.at && !(deleted && mine.del),
+                    Some(mine) => match mine.counts(kind, since) {
+                        Some(ours) => at.unsigned_abs() > ours && !(deleted && mine.del),
+                        None => !deleted,
+                    },
                     // Nothing to delete. New here, as far as there's room.
                     None if deleted || room == 0 => false,
                     None => {
@@ -395,36 +492,43 @@ impl Ledger {
 
     /// When an item a phone sent changed, if that's to be taken: it's later than ours, or
     /// isn't here and there's room for it with the `coming` ones that are taken along with it.
-    /// One from a clock that runs ahead changed now.
-    pub fn accepts(&self, kind: Kind, id: &str, at: u64, del: bool, now: u64, coming: usize) -> Option<u64> {
-        let at = if at > now + AHEAD { now } else { at };
+    /// Ours counts as it does to that phone (`since`). One from a clock that runs ahead changed
+    /// now, and so did one that isn't later than what it takes the place of, which only didn't
+    /// count there: whoever else knows of that hears that this came after it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accepts(&self, kind: Kind, id: &str, when: When, del: bool, now: u64, coming: usize, since: u64) -> Option<When> {
+        let when = if when.at > now + AHEAD { When { at: now, ..when } } else { when };
         if del && !kind.deletes() {
             return None;
         }
         match self.kinds.get(&kind).and_then(|m| m.get(id)) {
-            Some(mine) => (at > mine.at).then_some(at),
-            None => (!del && self.kinds.get(&kind).map_or(0, BTreeMap::len) + coming < MAX_ITEMS).then_some(at),
+            Some(mine) => {
+                let newer = mine.counts(kind, since).map_or(!del, |ours| when.at > ours);
+                let when = if mine.at > 0 && mine.at >= when.at { When::now(Some(mine), now) } else { when };
+                newer.then_some(when)
+            }
+            None => (!del && self.kinds.get(&kind).map_or(0, BTreeMap::len) + coming < MAX_ITEMS).then_some(when),
         }
     }
 
     /// When `id` was deleted, for a phone that asks for it.
-    pub fn deleted(&self, kind: Kind, id: &str) -> Option<u64> {
-        self.kinds.get(&kind)?.get(id).filter(|m| m.told_deleted(kind)).map(|m| m.at)
+    pub fn deleted(&self, kind: Kind, id: &str, since: u64) -> Option<u64> {
+        self.kinds.get(&kind)?.get(id).filter(|m| m.told_deleted(kind))?.counts(kind, since)
     }
 
     /// When `id`, which is here, last changed.
-    pub fn at(&self, kind: Kind, id: &str) -> Option<u64> {
-        self.kinds.get(&kind)?.get(id).filter(|m| !m.del).map(|m| m.at)
+    pub fn at(&self, kind: Kind, id: &str, since: u64) -> Option<u64> {
+        self.kinds.get(&kind)?.get(id).filter(|m| !m.del)?.counts(kind, since)
     }
 
     /// An item was taken from a phone, which changed it `at`: `hash` is of what's here now
     /// (`None`: nothing). Both say the same from here on, and it isn't taken for a change
     /// made here. One that was no use here is noted the same, with the hash of what stays, so
     /// it isn't asked for again and ours isn't sent back for it; `unfit` if nothing's here.
-    pub fn taken(&mut self, kind: Kind, id: &str, hash: Option<&str>, at: u64, unfit: bool) {
+    pub fn taken(&mut self, kind: Kind, id: &str, hash: Option<&str>, when: impl Into<When>, unfit: bool) {
         let mark = match hash {
-            Some(h) => Mark::of(h, at),
-            None => Mark { at, del: true, unfit, ..Mark::default() },
+            Some(h) => Mark::of(h, when),
+            None => Mark { unfit, ..Mark::deleted(when) },
         };
         self.kinds.entry(kind).or_default().insert(id.to_owned(), mark);
         self.changed(kind);
@@ -439,6 +543,9 @@ impl Ledger {
         }
     }
 }
+
+#[cfg(test)]
+mod together;
 
 #[cfg(test)]
 mod tests {
@@ -456,15 +563,19 @@ mod tests {
     }
 
     fn told(l: &Ledger, kind: Kind) -> BTreeMap<String, i64> {
-        l.times(kind, None).into_iter().collect()
+        l.times(kind, None, 0).into_iter().collect()
+    }
+
+    fn accepts(l: &Ledger, kind: Kind, id: &str, at: u64, del: bool, now: u64, coming: usize) -> Option<u64> {
+        l.accepts(kind, id, at.into(), del, now, coming, 0).map(|when| when.at)
     }
 
     /// Everything `from` has that `to` wants, taken as it is.
     fn sync(from: &Ledger, to: &mut Ledger, kind: Kind, now: u64) -> Vec<String> {
-        let ids = to.wanted(kind, &told(from, kind));
+        let ids = to.wanted(kind, &told(from, kind), 0);
         for id in &ids {
             let m = &from.kinds[&kind][id];
-            let at = to.accepts(kind, id, m.at, m.del, now, 0).expect("wanted, so taken");
+            let at = to.accepts(kind, id, m.at.into(), m.del, now, 0, 0).expect("wanted, so taken");
             to.taken(kind, id, (!m.del).then_some(m.h.as_str()), at, false);
         }
         ids
@@ -490,7 +601,7 @@ mod tests {
         assert_eq!(changed, ["s:a", "s:b", "s:c"]);
         let at = NOW as i64 + 2;
         assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", at), ("s:b", -at), ("s:c", at)]));
-        assert_eq!(l.times(Kind::Hidden, Some(&["s:b".into(), "s:x".into()])), [("s:b".to_owned(), -at)]);
+        assert_eq!(l.times(Kind::Hidden, Some(&["s:b".into(), "s:x".into()]), 0), [("s:b".to_owned(), -at)]);
         // Back again.
         assert_eq!(l.walk(Kind::Hidden, &items(&[("s:a", "A2"), ("s:b", "B"), ("s:c", "C")]), NOW + 3), ["s:b"]);
         assert_eq!(told(&l, Kind::Hidden)["s:b"], NOW as i64 + 3);
@@ -532,8 +643,8 @@ mod tests {
         let now = NOW as i64;
         assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", now), ("s:b", -now), ("s:c", ahead as i64)]));
         // So what a phone changes next wins, rather than waiting for that time to come.
-        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", now + 1), ("s:b", now + 1)])), ["s:a", "s:b"]);
-        assert_eq!(l.accepts(Kind::Hidden, "s:a", NOW + 1, false, NOW + 1, 0), Some(NOW + 1));
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", now + 1), ("s:b", now + 1)]), 0), ["s:a", "s:b"]);
+        assert_eq!(accepts(&l, Kind::Hidden, "s:a", NOW + 1, false, NOW + 1, 0), Some(NOW + 1));
     }
 
     #[test]
@@ -550,9 +661,9 @@ mod tests {
         // A theme's removal is this computer's own: never told, and the phone's copy of it
         // isn't fetched, unless it changed since.
         assert!(told(&l, Kind::Themes).is_empty());
-        assert!(l.wanted(Kind::Themes, &times(&[("x", 0)])).is_empty());
-        assert!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64)])).is_empty());
-        assert_eq!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64 + 2)])), ["x"]);
+        assert!(l.wanted(Kind::Themes, &times(&[("x", 0)]), 0).is_empty());
+        assert!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64)]), 0).is_empty());
+        assert_eq!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64 + 2)]), 0), ["x"]);
     }
 
     #[test]
@@ -580,11 +691,11 @@ mod tests {
     fn what_neither_changed_is_left_to_the_phone() {
         let mut l = Ledger::default();
         l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
-        assert!(l.wanted(Kind::Themes, &times(&[("midnight", 0)])).is_empty());
-        assert_eq!(l.accepts(Kind::Themes, "midnight", 0, false, NOW, 0), None);
+        assert!(l.wanted(Kind::Themes, &times(&[("midnight", 0)]), 0).is_empty());
+        assert_eq!(accepts(&l, Kind::Themes, "midnight", 0, false, NOW, 0), None);
         // It settled on one, whichever it was, and stamped it.
-        assert_eq!(l.wanted(Kind::Themes, &times(&[("midnight", 5)])), ["midnight"]);
-        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, false, NOW, 0), Some(5));
+        assert_eq!(l.wanted(Kind::Themes, &times(&[("midnight", 5)]), 0), ["midnight"]);
+        assert_eq!(accepts(&l, Kind::Themes, "midnight", 5, false, NOW, 0), Some(5));
     }
 
     #[test]
@@ -593,13 +704,13 @@ mod tests {
         l.walk(Kind::Hidden, &items(&[("s:a", "A")]), NOW);
         l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
         // Nothing here to delete, or a kind that keeps its own.
-        assert!(l.wanted(Kind::Hidden, &times(&[("s:x", -5)])).is_empty());
-        assert_eq!(l.accepts(Kind::Hidden, "s:x", 5, true, NOW, 0), None);
-        assert!(l.wanted(Kind::Themes, &times(&[("midnight", -5)])).is_empty());
-        assert_eq!(l.accepts(Kind::Themes, "midnight", 5, true, NOW, 0), None);
-        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", -5)])), ["s:a"]);
+        assert!(l.wanted(Kind::Hidden, &times(&[("s:x", -5)]), 0).is_empty());
+        assert_eq!(accepts(&l, Kind::Hidden, "s:x", 5, true, NOW, 0), None);
+        assert!(l.wanted(Kind::Themes, &times(&[("midnight", -5)]), 0).is_empty());
+        assert_eq!(accepts(&l, Kind::Themes, "midnight", 5, true, NOW, 0), None);
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", -5)]), 0), ["s:a"]);
         // Even i64's own lowest, which has no positive of its own.
-        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", i64::MIN)])), ["s:a"]);
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", i64::MIN)]), 0), ["s:a"]);
     }
 
     #[test]
@@ -608,11 +719,11 @@ mod tests {
         l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW);
         l.taken(Kind::Sources, "0123456789abcdef", None, 7, true);
         l.taken(Kind::Sources, "fedcba9876543210", None, 7, false);
-        assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 7), ("fedcba9876543210", 7)])).is_empty());
-        assert_eq!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 8)])), ["0123456789abcdef"]);
+        assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 7), ("fedcba9876543210", 7)]), 0).is_empty());
+        assert_eq!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 8)]), 0), ["0123456789abcdef"]);
         assert_eq!(told(&l, Kind::Sources), times(&[("fedcba9876543210", -7), ("order", 0)]));
-        assert_eq!((l.deleted(Kind::Sources, "0123456789abcdef"), l.deleted(Kind::Sources, "fedcba9876543210")), (None, Some(7)));
-        assert_eq!((l.at(Kind::Sources, "fedcba9876543210"), l.at(Kind::Sources, "order")), (None, Some(0)));
+        assert_eq!((l.deleted(Kind::Sources, "0123456789abcdef", 0), l.deleted(Kind::Sources, "fedcba9876543210", 0)), (None, Some(7)));
+        assert_eq!((l.at(Kind::Sources, "fedcba9876543210", 0), l.at(Kind::Sources, "order", 0)), (None, Some(0)));
         // Added here by hand after all, it's a change like any other.
         assert_eq!(l.walk(Kind::Sources, &items(&[("order", "[]"), ("0123456789abcdef", "X")]), NOW + 1), ["0123456789abcdef"]);
     }
@@ -637,16 +748,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert!(l.walk(Kind::Hidden, &items(&[]), NOW + 400 * DAY).is_empty());
         // The phone still has both as they were: not asked for, nor taken if they come.
-        assert!(l.wanted(Kind::Hidden, &times(&[("s:first", 0), ("s:old", OLD as i64)])).is_empty());
-        assert_eq!(l.accepts(Kind::Hidden, "s:first", 0, false, NOW, 0), None);
-        assert_eq!(l.accepts(Kind::Hidden, "s:old", OLD, false, NOW, 0), None);
+        assert!(l.wanted(Kind::Hidden, &times(&[("s:first", 0), ("s:old", OLD as i64)]), 0).is_empty());
+        assert_eq!(accepts(&l, Kind::Hidden, "s:first", 0, false, NOW, 0), None);
+        assert_eq!(accepts(&l, Kind::Hidden, "s:old", OLD, false, NOW, 0), None);
         // No phone hears that they were deleted. The one that was is forgotten by now.
         assert!(told(&l, Kind::Hidden).is_empty());
-        assert_eq!((l.deleted(Kind::Hidden, "s:first"), l.deleted(Kind::Hidden, "s:old")), (None, None));
+        assert_eq!((l.deleted(Kind::Hidden, "s:first", 0), l.deleted(Kind::Hidden, "s:old", 0)), (None, None));
         assert_eq!(l.kinds[&Kind::Hidden].keys().collect::<Vec<_>>(), ["s:first", "s:old"]);
         // Changed on the phone since, it may be of use after all.
-        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:first", 1), ("s:old", OLD as i64 + 1)])), ["s:first", "s:old"]);
-        assert_eq!(l.accepts(Kind::Hidden, "s:first", 1, false, NOW, 0), Some(1));
+        assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:first", 1), ("s:old", OLD as i64 + 1)]), 0), ["s:first", "s:old"]);
+        assert_eq!(accepts(&l, Kind::Hidden, "s:first", 1, false, NOW, 0), Some(1));
         l.taken(Kind::Hidden, "s:first", Some(&hash("Song")), 1, false);
         assert_eq!(told(&l, Kind::Hidden), times(&[("s:first", 1)]));
         // And of the sources, where it's what an address with no source at it comes to.
@@ -654,7 +765,7 @@ mod tests {
         l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW);
         l.taken(Kind::Sources, "0123456789abcdef", None, 0, true);
         l.walk(Kind::Sources, &items(&[("order", "[]")]), NOW + 1);
-        assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 0), ("order", 0)])).is_empty());
+        assert!(l.wanted(Kind::Sources, &times(&[("0123456789abcdef", 0), ("order", 0)]), 0).is_empty());
     }
 
     #[test]
@@ -720,7 +831,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(back.kinds[&Kind::Hidden].keys().collect::<Vec<_>>(), ["s:a"]);
         // They match, so what's gone at the next start was deleted.
-        back.settings_behind(stamp);
+        back.settings_had(stamp);
         assert_eq!(back.walk(Kind::Hidden, &items(&[]), NOW + 1), ["s:a"]);
     }
 
@@ -740,12 +851,12 @@ mod tests {
         }
         here.hold();
         // The app ends there. Its settings are still from before the phone was ever heard.
-        here.settings_behind(0);
+        here.settings_had(0);
         assert!(here.walk(Kind::Hidden, &items(&[("s:b", "B"), ("s:c", "C")]), NOW + 100).is_empty());
         assert!(here.walk(Kind::Sound, &items(&[("eq", "0"), ("normalize", "1")]), NOW + 100).is_empty());
         // The phone loses nothing, and what it sent before comes once more.
         for kind in [Kind::Hidden, Kind::Sound] {
-            assert!(phone.wanted(kind, &told(&here, kind)).is_empty());
+            assert!(phone.wanted(kind, &told(&here, kind), 0).is_empty());
         }
         assert_eq!(sync(&phone, &mut here, Kind::Hidden, NOW + 101), ["s:a", "s:c"]);
         assert_eq!(sync(&phone, &mut here, Kind::Sound, NOW + 101), ["eq"]);
@@ -765,7 +876,7 @@ mod tests {
         phone.walk(Kind::Sound, &items(&[("eq_gains", "phone")]), NOW + 5_000);
         here.walk(Kind::Sound, &items(&[("eq_gains", "here")]), NOW + 4_000);
         assert_eq!(sync(&phone, &mut here, Kind::Sound, NOW + 6_000), ["eq_gains"]);
-        assert!(phone.wanted(Kind::Sound, &told(&here, Kind::Sound)).is_empty());
+        assert!(phone.wanted(Kind::Sound, &told(&here, Kind::Sound), 0).is_empty());
     }
 
     #[test]
@@ -796,9 +907,9 @@ mod tests {
     fn a_time_from_a_clock_running_ahead_is_now() {
         let mut l = Ledger::default();
         l.walk(Kind::Sound, &items(&[("eq", "1")]), NOW);
-        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 5 * 60_000, false, NOW, 0), Some(NOW + 5 * 60_000));
-        assert_eq!(l.accepts(Kind::Sound, "eq", NOW + 11 * 60_000, false, NOW, 0), Some(NOW));
-        assert_eq!(l.accepts(Kind::Sound, "eq", u64::MAX, false, NOW, 0), Some(NOW));
+        assert_eq!(accepts(&l, Kind::Sound, "eq", NOW + 5 * 60_000, false, NOW, 0), Some(NOW + 5 * 60_000));
+        assert_eq!(accepts(&l, Kind::Sound, "eq", NOW + 11 * 60_000, false, NOW, 0), Some(NOW));
+        assert_eq!(accepts(&l, Kind::Sound, "eq", u64::MAX, false, NOW, 0), Some(NOW));
     }
 
     #[test]
@@ -806,17 +917,17 @@ mod tests {
         let mut l = Ledger::default();
         l.walk(Kind::Hidden, &items(&[("s:a", "A")]), NOW);
         let many: BTreeMap<String, i64> = (0..MAX_ITEMS + 500).map(|i| (format!("s:{i}"), 1)).collect();
-        let ids = l.wanted(Kind::Hidden, &many);
+        let ids = l.wanted(Kind::Hidden, &many, 0);
         assert_eq!(ids.len(), MAX_ITEMS - 1);
         // Those that come in one message share the room there is.
-        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW, MAX_ITEMS - 2), Some(1));
-        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW, MAX_ITEMS - 1), None);
+        assert_eq!(accepts(&l, Kind::Hidden, "s:more", 1, false, NOW, MAX_ITEMS - 2), Some(1));
+        assert_eq!(accepts(&l, Kind::Hidden, "s:more", 1, false, NOW, MAX_ITEMS - 1), None);
         for id in &ids {
             l.taken(Kind::Hidden, id, Some(&hash(id)), 1, false);
         }
-        assert_eq!(l.accepts(Kind::Hidden, "s:more", 1, false, NOW, 0), None);
+        assert_eq!(accepts(&l, Kind::Hidden, "s:more", 1, false, NOW, 0), None);
         // What's here already still changes.
-        assert_eq!(l.accepts(Kind::Hidden, "s:a", 1, false, NOW, 0), Some(1));
+        assert_eq!(accepts(&l, Kind::Hidden, "s:a", 1, false, NOW, 0), Some(1));
     }
 
     #[test]

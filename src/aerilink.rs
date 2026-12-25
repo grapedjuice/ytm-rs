@@ -45,7 +45,7 @@ use crate::airplay::pair::{self, Cipher};
 use crate::model::Track;
 use crate::remote::RepeatMode;
 
-pub use ledger::{Kind, Ledger, Marks, STAMP, hash, saved_sources};
+pub use ledger::{IMPORTED, Kind, Ledger, Marks, STAMP, When, hash, saved_sources};
 
 /// Where it listens, unless something else does: phones go by the port that's advertised.
 const PORT: u16 = 26541;
@@ -107,11 +107,28 @@ struct Phone {
     name: String,
     /// What pairing came to (base64). Never leaves this computer.
     key: String,
-    /// Seconds since 1970.
+    /// When it paired, by this computer's clock (ms since 1970).
     added: u64,
+    /// Seconds since 1970.
     last_seen: u64,
     #[serde(default)]
     share_sources: bool,
+    /// Since when both sides share their sources (ms since 1970). 0: they don't.
+    #[serde(default)]
+    sources_since: u64,
+}
+
+/// Since when things are kept the same with a phone (ms since 1970, by this computer's clock).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Since {
+    paired: u64,
+    sources: u64,
+}
+
+impl Since {
+    pub fn of(self, kind: Kind) -> u64 {
+        if kind == Kind::Sources { self.paired.max(self.sources) } else { self.paired }
+    }
 }
 
 /// A paired phone, for the list in Settings.
@@ -165,6 +182,7 @@ impl Session {
 /// A session's own end of that.
 struct Begun {
     serial: u64,
+    since: Since,
     to_send: mpsc::UnboundedReceiver<String>,
     waiting: Arc<AtomicUsize>,
     closed: oneshot::Receiver<()>,
@@ -225,7 +243,7 @@ pub struct Give {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: String,
-    pub at: u64,
+    pub at: When,
     /// `None`: deleted.
     pub data: Option<Value>,
 }
@@ -257,8 +275,10 @@ impl Ask {
 pub enum Event {
     /// A phone typed the right code and is kept from now on.
     Paired { name: String },
-    /// A phone connected. `kinds`: what both sides keep the same.
-    Open { serial: u64, name: String, kinds: Vec<Kind> },
+    /// A phone is forgotten, but that couldn't be saved: it's back at the next start.
+    NotForgotten { name: String },
+    /// A phone connected. `kinds`: what both sides keep the same, and since when.
+    Open { serial: u64, name: String, kinds: Vec<Kind>, since: Since },
     Closed { serial: u64 },
     /// `room`: until it's dropped, this counts as one of the messages that wait for the app.
     Asked { serial: u64, ask: Ask, room: OwnedSemaphorePermit },
@@ -284,6 +304,47 @@ struct Shared {
     position: Box<dyn Fn() -> Option<u64> + Send + Sync>,
 }
 
+/// What a click changes in the credential store is written by a thread of its own, one after
+/// the other: the store can take its time, and the window doesn't wait for it.
+mod saves {
+    use std::sync::LazyLock;
+    use std::time::Duration;
+
+    use crossbeam_channel::{Sender, bounded, unbounded};
+
+    type Save = Box<dyn FnOnce() + Send>;
+
+    /// `None`: there's no such thread to be had.
+    static WAITING: LazyLock<Option<Sender<Save>>> = LazyLock::new(|| {
+        let (tx, saves) = unbounded::<Save>();
+        let thread = std::thread::Builder::new().name("link-saves".into()).spawn(move || saves.iter().for_each(|save| save()));
+        thread.inspect_err(|e| log::warn!("link: {e}")).is_ok().then_some(tx)
+    });
+
+    pub fn later(save: impl FnOnce() + Send + 'static) {
+        match &*WAITING {
+            Some(saves) => {
+                let _ = saves.send(Box::new(save));
+            }
+            None => save(),
+        }
+    }
+
+    /// Wait until all that was to be saved is, for this long at most. Not from a save itself.
+    pub fn done(within: Duration) {
+        let (tx, done) = bounded(1);
+        later(move || {
+            let _ = tx.send(());
+        });
+        let _ = done.recv_timeout(within);
+    }
+}
+
+/// Wait a little for what's still to be saved, as the app closes.
+pub fn saved(within: Duration) {
+    saves::done(within);
+}
+
 /// Numbers for connections and codes, never used twice in a run.
 fn serial() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -301,9 +362,19 @@ impl Shared {
     }
 
     fn load_phones(&self) {
+        // Switched off and on again, it may not all be there yet.
+        saves::done(Duration::MAX);
         let Some(bytes) = self.data_dir.as_ref().and_then(|dir| crate::vault::get(VAULT, dir)) else { return };
         match serde_json::from_slice::<Vec<Phone>>(&bytes) {
-            Ok(list) => *lock(&self.phones) = list,
+            Ok(mut list) => {
+                // One paired later than now did so before this computer's clock was put right:
+                // what changes until then would count as from before that.
+                let now = crate::unix_ms();
+                for p in &mut list {
+                    (p.added, p.sources_since) = (p.added.min(now), p.sources_since.min(now));
+                }
+                *lock(&self.phones) = list;
+            }
             Err(_) => log::warn!("link: the saved phones can't be read, starting with none"),
         }
     }
@@ -370,9 +441,10 @@ impl Shared {
         Some((BASE64.decode(&phone.key).ok().filter(|k| k.len() == 32)?, phone.share_sources))
     }
 
-    /// A phone proved itself: its connection takes the place of any it had. `None` if it was
+    /// A phone proved itself: its connection takes the place of any it had. `sources`: both
+    /// share theirs in it. They start anew if they weren't in the one before. `None` if it was
     /// forgotten, or sharing sources with it changed, while it did.
-    fn begin(&self, id: &str, name: &str, known: &(Vec<u8>, bool)) -> Option<Begun> {
+    fn begin(&self, id: &str, name: &str, known: &(Vec<u8>, bool), sources: bool) -> Option<Begun> {
         let (out, to_send) = mpsc::unbounded_channel();
         let (open, closed) = oneshot::channel();
         let serial = serial();
@@ -381,10 +453,20 @@ impl Shared {
             return None;
         }
         self.seen(id, Some(name));
+        let since = {
+            let mut phones = lock(&self.phones);
+            let phone = phones.iter_mut().find(|p| p.id == id)?;
+            phone.sources_since = match (sources, phone.sources_since) {
+                (false, _) => 0,
+                (true, 0) => crate::unix_ms(),
+                (true, since) => since,
+            };
+            Since { paired: phone.added, sources: phone.sources_since }
+        };
         sessions.retain(|s| s.phone != id);
         let waiting = Arc::<AtomicUsize>::default();
         sessions.push(Session { phone: id.to_owned(), serial, out, waiting: waiting.clone(), _open: open });
-        Some(Begun { serial, to_send, waiting, closed })
+        Some(Begun { serial, since, to_send, waiting, closed })
     }
 
     /// Note that a phone is, or just was, here.
@@ -526,26 +608,37 @@ impl Link {
 
     /// Forget a phone: its key goes, and its connection at once.
     pub fn forget(&self, id: &str) {
-        let Some(shared) = self.shared() else { return };
-        lock(&shared.phones).retain(|p| p.id != id);
+        let Some((shared, ..)) = &self.running else { return };
+        let gone = {
+            let mut phones = lock(&shared.phones);
+            phones.iter().position(|p| p.id == id).map(|at| phones.remove(at))
+        };
+        let Some(phone) = gone else { return };
         lock(&shared.sessions).retain(|s| s.phone != id);
         log::info!("link: forgot phone {id}");
-        if let Err(e) = shared.save_phones() {
-            log::warn!("link: phones not saved: {e:#}");
-        }
+        let shared = shared.clone();
+        saves::later(move || {
+            if let Err(e) = shared.save_phones() {
+                log::warn!("link: phones not saved: {e:#}");
+                shared.emit(Event::NotForgotten { name: phone.name });
+            }
+        });
     }
 
     /// Share the sources with a phone or stop to. Its connection ends, and the next one says
     /// so from the start.
     pub fn share_sources(&self, id: &str, on: bool) {
-        let Some(shared) = self.shared() else { return };
+        let Some((shared, ..)) = &self.running else { return };
         if let Some(p) = lock(&shared.phones).iter_mut().find(|p| p.id == id) {
-            p.share_sources = on;
+            (p.share_sources, p.sources_since) = (on, 0);
         }
         lock(&shared.sessions).retain(|s| s.phone != id);
-        if let Err(e) = shared.save_phones() {
-            log::warn!("link: phones not saved: {e:#}");
-        }
+        let shared = shared.clone();
+        saves::later(move || {
+            if let Err(e) = shared.save_phones() {
+                log::warn!("link: phones not saved: {e:#}");
+            }
+        });
     }
 
     /// A new code to pair a phone with, in place of any before.
@@ -952,8 +1045,7 @@ async fn pair_phone(first: &Said, read: &mut OwnedReadHalf, write: &mut OwnedWri
     if !shared.use_code(code) {
         return Err(refuse(write, "closed").await);
     }
-    let now = crate::unix_secs();
-    let phone = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: now, last_seen: now, share_sources: false };
+    let phone = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: crate::unix_ms(), last_seen: crate::unix_secs(), share_sources: false, sources_since: 0 };
     wipe(&mut key);
     if let Err(e) = shared.add_phone(phone) {
         log::warn!("link: phone {id} not saved: {e:#}");
@@ -1064,6 +1156,8 @@ struct Caps {
     remote: bool,
     play: bool,
     kinds: Vec<Kind>,
+    /// How far the phone's clock is ahead of this computer's (ms).
+    ahead: i64,
 }
 
 /// A phone that has proven itself.
@@ -1113,7 +1207,9 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     };
     let theirs: Vec<&str> = hello.get("caps").and_then(Value::as_array).map(|c| c.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let both = |cap: &str| caps.contains(&cap) && theirs.contains(&cap);
-    let caps = Caps { remote: both("remote"), play: both("play"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect() };
+    let clock = hello.get("now").and_then(Value::as_i64).unwrap_or_default();
+    let ahead = clock.saturating_sub_unsigned(crate::unix_ms());
+    let caps = Caps { remote: both("remote"), play: both("play"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
     let name = phone_name(&hello);
     Ok(Proven { ear, mouth, id, name, known, caps })
 }
@@ -1122,11 +1218,11 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
 async fn talk(link: Proven, shared: &Arc<Shared>) -> Result<(), End> {
     let Proven { mut ear, mut mouth, id, name, known, caps } = link;
     let mut state = shared.state.subscribe();
-    let Begun { serial, mut to_send, waiting, closed } = shared.begin(&id, &name, &known).ok_or(End::Closed)?;
+    let Begun { serial, since, mut to_send, waiting, closed } = shared.begin(&id, &name, &known, caps.kinds.contains(&Kind::Sources)).ok_or(End::Closed)?;
     drop(known);
     log::info!("link: phone {id} connected ({} kinds shared)", caps.kinds.len());
     keep_phones(shared);
-    shared.emit(Event::Open { serial, name, kinds: caps.kinds.clone() });
+    shared.emit(Event::Open { serial, name, kinds: caps.kinds.clone(), since });
     let end = tokio::select! {
         end = listen(&mut ear, &caps, serial, shared) => end,
         end = speak(&mut mouth, (&mut to_send, &waiting), &mut state, &caps, serial, shared) => end,
@@ -1264,13 +1360,14 @@ fn ask(mut said: Said, caps: &Caps) -> Option<Ask> {
                     Some(Ask::Get { kind, ids: ids.collect() })
                 }
                 ("put", Some(Value::Array(items)), _) => {
+                    let now = crate::unix_ms();
                     let items = items.into_iter().take(NAMED).filter_map(|item| {
                         let Value::Object(mut item) = item else { return None };
                         let id = item.get("id")?.as_str().filter(|id| valid_item(kind, id))?.to_owned();
                         let deleted = item.get("del").and_then(Value::as_bool) == Some(true);
                         let data = item.remove("data").filter(|d| !d.is_null() && !deleted);
                         (deleted || data.is_some()).then_some(())?;
-                        Some(Item { id, at: item.get("at")?.as_u64()?, data })
+                        Some(Item { id, at: When::told(item.get("at")?.as_u64()?, caps.ahead, now), data })
                     });
                     Some(Ask::Put { kind, items: items.collect() })
                 }

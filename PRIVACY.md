@@ -22,3 +22,5 @@ Aeri has no accounts of its own and collects nothing about you. It only talks to
 The app itself sends no analytics, telemetry or crash reports.
 
 **Listening history** (Settings › Storage › Keep listening history, on unless you turn it off) notes on your PC which songs you play, when, and how much of each you hear, for your listening stats. It's kept in `history.db` in the app's data folder, never sent anywhere, and you can export it or clear it in the same place. Each play also carries a short code made from your account and channel (a hash, not the ID itself), to tell accounts apart, and exports include it.
+
+**Recent searches** made while you're signed out (the last 8) are kept on your PC and never sent anywhere, so the search box can offer them again. You can remove each one there. Signed in, the list is your YouTube Music account's own.

@@ -94,7 +94,7 @@ pub struct Media {
     repeat: Option<LoopStatus>,
     /// The queue rows last published as the OS's track list, while MPRIS is attached.
     track_list: Option<Vec<PublishedEntry>>,
-    /// When its songs were last gone through one by one, and whether covers were hidden then.
+    /// When its songs were last gone through one by one, and whether they went without covers.
     track_list_seen: (Instant, bool),
     /// The current row last told to the OS's track list.
     track_list_current: Option<EntryId>,
@@ -340,11 +340,11 @@ impl Media {
         }
         let (seen, bare) = self.track_list_seen;
         let closely = seen.elapsed() >= Duration::from_secs(1);
-        let hidden = crate::covers::hidden();
-        if closely || bare != hidden {
-            self.track_list_seen = (Instant::now(), hidden);
+        let now_bare = !covers_by_url();
+        if closely || bare != now_bare {
+            self.track_list_seen = (Instant::now(), now_bare);
         }
-        let list_changed = bare != hidden
+        let list_changed = bare != now_bare
             || !self.track_list.as_ref().is_some_and(|published| {
                 published.len() == entries.len()
                     && published.iter().zip(entries).all(|(published, entry)| published.id == entry.id && (!closely || published.track == entry.track))
@@ -370,7 +370,7 @@ impl Media {
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
         {
             let artists: Vec<String> = entries.iter().map(|entry| entry.track.artist_line()).collect();
-            let covers: Vec<Option<String>> = entries.iter().map(|entry| if crate::covers::hidden() { None } else { crate::backend::art_url(&entry.track) }).collect();
+            let covers: Vec<Option<String>> = entries.iter().map(|entry| crate::backend::art_url(&entry.track).filter(|_| covers_by_url())).collect();
             let listed: Vec<souvlaki::TrackListEntry> = entries
                 .iter()
                 .zip(artists.iter().zip(covers.iter()))
@@ -408,6 +408,7 @@ impl Media {
             self.active_playlist = None;
             return;
         }
+        let active = active.map(|playlist| Playlist { icon: playlist.icon.filter(|_| covers_by_url()), ..playlist });
         let list_changed = self.playlists.as_ref().is_none_or(|published| {
             listed_playlists(cards, hidden).count() != published.len()
                 || published.iter().zip(listed_playlists(cards, hidden)).any(|(published, listed)| {
@@ -505,12 +506,19 @@ impl From<&Playlist<'_>> for PublishedPlaylist {
     }
 }
 
+/// Whether the OS may have the addresses of the queue's and the playlists' covers. It
+/// fetches them itself, past a proxy set in the app (as in `App::show_in_media`).
+fn covers_by_url() -> bool {
+    !crate::covers::hidden() && matches!(crate::proxy::active(), crate::proxy::Setting::System)
+}
+
 /// The playlists among `cards`, as the Playlists interface lists them: those in `hidden`
 /// are out of sight in the app too.
 fn listed_playlists<'a>(cards: &'a [Card], hidden: &'a [String]) -> impl Iterator<Item = Playlist<'a>> {
-    cards.iter().filter_map(|card| match &card.target {
+    let by_url = covers_by_url();
+    cards.iter().filter_map(move |card| match &card.target {
         Target::Playlist(id) if hidden.contains(id) => None,
-        Target::Playlist(id) => Some(Playlist { id: id.as_str(), name: card.title.as_str(), icon: card.icon_url() }),
+        Target::Playlist(id) => Some(Playlist { id: id.as_str(), name: card.title.as_str(), icon: card.icon_url().filter(|_| by_url) }),
         Target::Album(_) | Target::Artist(_) | Target::Song(_) => None,
     })
 }

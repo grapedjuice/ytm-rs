@@ -18,6 +18,7 @@ status-removed-playlists =
     { $count ->
        *[other] Dihapus dari { $count } playlist
     }
+status-saved-to = Disimpan ke { $playlist }
 status-playlist-updated = Playlist diperbarui
 status-playlists-updated = Playlist diperbarui
 status-picture-unreadable = Tidak dapat membaca gambar tersebut. Coba format JPEG, PNG, atau WebP.
@@ -28,6 +29,7 @@ status-library-saved = Disimpan ke koleksi
 status-library-removed = Dihapus dari koleksi
 status-speed-dial-pinned = Disematkan ke Dengarkan lagi
 status-speed-dial-unpinned = Sematan dilepas dari Dengarkan lagi
+status-artist-hidden = { $name } disembunyikan. Tampilkan lagi di Pengaturan › Konten & rating.
 status-hidden-from-sidebar = Disembunyikan dari bilah samping. Tampilkan lagi dari menunya di Koleksi › Playlist.
 status-unsubscribed = Unsubscribe
 status-subscribe-failed = Gagal subscribe

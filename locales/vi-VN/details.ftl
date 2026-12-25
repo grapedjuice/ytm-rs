@@ -26,6 +26,8 @@ backend-tool-failed = không tải xuống được { $name }
 backend-proxy-region = YouTube Music không khả dụng tại khu vực proxy của bạn kết nối. Hãy thử proxy hoặc máy chủ khác (Cài đặt › Mạng)
 backend-region = YouTube Music không khả dụng ở quốc gia mà kết nối này đến từ đó
 backend-bot-check = Google đang yêu cầu kết nối này chứng minh đây không phải bot, nên YouTube Music sẽ chưa trả lời ứng dụng. Hãy thử lại sau hoặc từ mạng khác
+backend-connection-refused = YouTube đang từ chối kết nối này. Nếu bạn đang bật VPN, hãy thử tắt đi.
+backend-connection-refused-signed-out = YouTube đang từ chối kết nối này. Nếu bạn đang bật VPN, hãy thử tắt đi. Đăng nhập cũng có thể giúp ích.
 backend-signed-out = YouTube Music đã đăng xuất phiên này; hãy đăng nhập lại
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music trả về HTTP { $status }

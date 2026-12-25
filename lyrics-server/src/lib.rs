@@ -16,7 +16,7 @@ const DEFAULT_TTL_SECS: u64 = 30 * 24 * 60 * 60;
 /// How long a Cloudflare location keeps its own copy of found lyrics in the edge cache
 /// (`EDGE_TTL_SECS`). An `/invalidate` only reaches the location it lands on, so this is also
 /// how long other locations may keep serving an invalidated answer. 0 turns the edge cache off.
-const DEFAULT_EDGE_TTL_SECS: u64 = 60 * 60;
+const DEFAULT_EDGE_TTL_SECS: u64 = 24 * 60 * 60;
 /// The longest `EDGE_TTL_SECS` honored.
 const MAX_EDGE_TTL_SECS: u64 = 24 * 60 * 60;
 /// How long an isolate keeps an answer in its own memory (`MEM_TTL_SECS`). An `/invalidate`
@@ -29,14 +29,13 @@ const MAX_MEM_TTL_SECS: u64 = 24 * 60 * 60;
 /// isolate's 128 MiB.
 const MEM_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// The longest a clean "no lyrics" is kept. It is kept only in an isolate's memory: never in the
-/// edge cache, where `/invalidate` couldn't find it (it is never in the bucket, whose keys name the edge
-/// copies to delete), and never in the bucket.
+/// edge cache and never in the bucket.
 const EMPTY_MEM_TTL_SECS: u64 = 30 * 60;
 /// Stale entries the memory cache's use queue may hold beyond twice its live entries before it is
 /// compacted.
 const MEM_QUEUE_SLACK: usize = 64;
 /// The edge cache only takes GET URLs, and `/v2/lyrics` is a POST, so each cache key gets a
-/// made-up URL of its own under this origin (`edge_url`). `.internal` is reserved and never
+/// made-up URL of its slot under this origin (`edge_url`). `.internal` is reserved and never
 /// resolves, so no real site's cache entry can match it.
 const EDGE_CACHE_ORIGIN: &str = "https://lyrics-cache.internal";
 /// The least time left that is worth storing an answer for (KV, the first store, refused less).
@@ -49,10 +48,12 @@ const MAX_INVALIDATE_BODY: usize = 64 * 1024;
 const MAX_INVALIDATE_IDS: usize = 500;
 /// The longest video id `/invalidate` accepts (the API's own pattern is `[A-Za-z0-9_-]{1,64}`).
 const MAX_INVALIDATE_ID_LEN: usize = 64;
+/// The most keys one R2 delete call takes.
+const R2_DELETE_MAX: usize = 1000;
 /// Videos listed, and deletes in flight, at once.
 const DELETE_CHUNK: usize = 50;
-/// Storage operations (every list page and every delete, in the bucket and in the old KV
-/// namespace together) one invocation may make. This is Cloudflare's documented "operations per
+/// Storage operations (every list page and every delete by `delete_variants`, in the bucket and in
+/// the old KV namespace together) one invocation may make. This is Cloudflare's documented "operations per
 /// Worker invocation" cap for KV, kept for both stores; going past it fails the call, so
 /// `/invalidate` stops here and reports a partial result instead.
 const STORE_OPS_PER_CALL: usize = 1000;
@@ -116,73 +117,78 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     let key = cache_key(video_id, &details);
     let mem_max = mem_ttl_var(env);
     let edge_max = edge_ttl_var(env);
-    let edge_key = edge_url(&key);
+    let slot = slot_name(video_id, &key, BUCKET_SLOTS);
+    let edge_key = edge_url(&slot_name(video_id, &key, EDGE_SLOTS));
+    let gzip_ok = takes_gzip(req);
     // Taken before any lookup: if an `/invalidate` lands in this isolate while this request is
     // looking things up, what it found may be what was invalidated, so it is not kept.
     let generation = mem_generation();
 
+    // Every copy below carries an expiry that was worked out from the answer when it was stored (Spicy
+    // lyrics' 30 days included, and Unison is never stored), so a hit only looks at that time and
+    // sends the stored bytes on without unpacking them.
+
     // This isolate's own memory first: free, and it works on `*.workers.dev`, where the edge
-    // cache does nothing. Spicy expiry and Unison are checked exactly as on a bucket hit.
+    // cache does nothing.
     if mem_max > 0 {
-        let now = now_secs();
-        if let Some(packed) = MEM_CACHE.with(|mem| mem.borrow_mut().get(&key, now)) {
-            match unpack(&packed) {
-                Some(stored) if servable(&stored, now) => {
-                    console_log!("lyrics: mem hit");
-                    return sse(stored, "mem-hit");
-                }
-                _ => {
-                    MEM_CACHE.with(|mem| mem.borrow_mut().remove(&key));
-                    console_log!("lyrics: memory copy unreadable or past its expiry, dropped");
-                }
+        if let Some(packed) = MEM_CACHE.with(|mem| mem.borrow_mut().get(&key, now_secs())) {
+            if let Some(resp) = send_packed(&packed, "mem-hit", gzip_ok)? {
+                console_log!("lyrics: mem hit");
+                return Ok(resp);
             }
+            MEM_CACHE.with(|mem| mem.borrow_mut().remove(&key));
+            console_log!("lyrics: memory copy unreadable, dropped");
         }
     }
 
     // Then the location's own edge cache: it is free too, and a hit there costs no bucket read.
-    // Anything wrong with the edge cache is a miss there and the request goes on to the bucket.
+    // Anything wrong with the edge cache is a miss there and the request goes on to the bucket, and
+    // what is found then replaces the edge copy.
     if edge_max > 0 {
-        if let Some((stored, expires_at)) = edge_get(&edge_key).await {
+        if let Some((packed, expires_at)) = edge_get(&edge_key, &key).await {
             let now = now_secs();
-            // Only found lyrics are put there. A "no lyrics" copy left by an older build is
-            // dropped like an expired one: `/invalidate` couldn't find it.
-            if servable(&stored, now) && stream_has_lyrics(&stored) {
-                console_log!("lyrics: edge hit");
-                // Never kept in memory past the edge copy's own expiry.
-                remember(&key, &stored, now, within(mem_ttl(&stored, now, mem_max), expires_at, now), generation);
-                return sse(stored, "edge-hit");
+            if now < expires_at {
+                if let Some(resp) = send_packed(&packed, "edge-hit", gzip_ok)? {
+                    console_log!("lyrics: edge hit");
+                    // Never kept in memory past the edge copy's own expiry.
+                    remember_packed(&key, packed, now, Some(mem_max.min(expires_at - now)), generation);
+                    return Ok(resp);
+                }
             }
-            edge_delete_later(ctx, vec![edge_key.clone()]);
-            console_log!("lyrics: edge copy past its expiry or without lyrics, dropped");
+            console_log!("lyrics: edge copy expired or unreadable, treated as a miss");
         }
     }
 
-    // A failed read is a miss: the request still gets its answer from the API. Logs a fixed
-    // string only, never the key or the id.
-    match bucket_get(&bucket, &key, cache_ttl, now_secs()).await {
-        Lookup::Found(stored) => {
-            let now = now_secs();
-            // Only found lyrics are put in the bucket, so anything else is dropped like an
-            // expired object.
-            if servable(&stored, now) && stream_has_lyrics(&stored) {
-                console_log!("lyrics: hit");
-                remember(&key, &stored, now, mem_ttl(&stored, now, mem_max), generation);
-                if let Some(ttl) = edge_ttl(&stored, now, edge_max) {
-                    edge_put_later(ctx, edge_key, stored.clone(), ttl, generation);
+    // Then the bucket: the slot, and until `V1_KEYS_UNTIL` the name used before slots. A failed read
+    // is a miss: the request still gets its answer from the API. Logs a fixed string only, never the
+    // key or the id.
+    let old_name = v1_keys_in_use(env).then_some(key.as_str());
+    for name in [Some(slot.as_str()), old_name].into_iter().flatten() {
+        match bucket_get(&bucket, name, &key, now_secs()).await {
+            Lookup::Found(packed, expires_at) => {
+                if let Some(resp) = send_packed(&packed, "hit", gzip_ok)? {
+                    console_log!("lyrics: hit");
+                    let now = now_secs();
+                    let left = expires_at.saturating_sub(now);
+                    remember_packed(&key, packed.clone(), now, Some(mem_max.min(left)), generation);
+                    let edge_ttl = edge_max.min(left);
+                    if edge_ttl > 0 {
+                        edge_put_later(ctx, edge_key, key.clone(), packed, edge_ttl, generation);
+                    }
+                    return Ok(resp);
                 }
-                return sse(stored, "hit");
+                let _ = bucket.delete(name).await;
+                console_log!("lyrics: stored answer unreadable, dropped and treated as a miss");
             }
-            let _ = bucket.delete(key.as_str()).await;
-            console_log!("lyrics: stored answer past its expiry, dropped and treated as a miss");
+            // The bucket has no expiry of its own per object (its lifecycle rule only sweeps up), so
+            // an object past its time is dropped here. Deleting from R2 is free.
+            Lookup::Stale => {
+                let _ = bucket.delete(name).await;
+                console_log!("lyrics: stored answer expired or unreadable, dropped and treated as a miss");
+            }
+            Lookup::Missing => {}
+            Lookup::Failed => console_log!("lyrics: bucket read failed, treated as a miss"),
         }
-        // The bucket has no expiry of its own per object (its lifecycle rule only sweeps up), so
-        // an object past its time is dropped here. Deleting from R2 is free.
-        Lookup::Stale => {
-            let _ = bucket.delete(key.as_str()).await;
-            console_log!("lyrics: stored answer expired or unreadable, dropped and treated as a miss");
-        }
-        Lookup::Missing => {}
-        Lookup::Failed => console_log!("lyrics: bucket read failed, treated as a miss"),
     }
 
     // Not in the bucket: what the old KV namespace still holds from before the move.
@@ -195,9 +201,10 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
                 if servable(&stored, now) {
                     if stream_has_lyrics(&stored) {
                         console_log!("lyrics: hit (old KV entry)");
-                        remember(&key, &stored, now, mem_ttl(&stored, now, mem_max), generation);
+                        let packed = pack(&stored);
+                        remember_packed(&key, packed.clone(), now, mem_ttl(&stored, now, mem_max), generation);
                         if let Some(ttl) = edge_ttl(&stored, now, edge_max) {
-                            edge_put_later(ctx, edge_key, stored.clone(), ttl, generation);
+                            edge_put_later(ctx, edge_key, key, packed, ttl, generation);
                         }
                     } else {
                         // A "no lyrics" stored in KV by an older build. Served until its KV TTL
@@ -255,7 +262,7 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     let packed = pack(&text);
     remember_packed(&key, packed.clone(), now, mem_ttl, generation);
     if let Some(ttl) = edge_ttl {
-        edge_put_later(ctx, edge_key, text.clone(), ttl, generation);
+        edge_put_later(ctx, edge_key, key.clone(), packed.clone(), ttl, generation);
     }
     // A clean "no lyrics": only in this isolate's memory, never in the edge cache or the bucket.
     let Some(bucket_ttl) = bucket_ttl else {
@@ -269,14 +276,14 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
         return sse(text, "miss");
     }
     // A failed write only costs the next request another miss.
-    let expires = HashMap::from([(EXPIRES_META.to_owned(), now.saturating_add(bucket_ttl).to_string())]);
-    match bucket.put(key.as_str(), packed).custom_metadata(expires).execute().await {
+    let meta = HashMap::from([(EXPIRES_META.to_owned(), now.saturating_add(bucket_ttl).to_string()), (KEY_META.to_owned(), key)]);
+    match bucket.put(slot.as_str(), packed).custom_metadata(meta).execute().await {
         // An `/invalidate` ran here while the write was under way, so it may have landed after
         // the invalidation's delete: deleted again rather than kept for `CACHE_TTL_SECS`. If a
         // newer request stored a fresh answer meanwhile, that goes too, which only costs one
         // more miss.
         Ok(_) if mem_generation() != generation => {
-            let _ = bucket.delete(key.as_str()).await;
+            let _ = bucket.delete(slot.as_str()).await;
             console_log!("lyrics: miss, dropped after late invalidation");
         }
         Ok(_) => console_log!("lyrics: miss, stored"),
@@ -291,40 +298,74 @@ const BUCKET_BINDING: &str = "LYRICS_BUCKET";
 const OLD_KV_BINDING: &str = "LYRICS";
 /// Custom metadata of a stored object: when it stops being served, in seconds since the epoch.
 const EXPIRES_META: &str = "expires";
+/// Custom metadata of a stored object: the cache key it answers, since several keys share a slot.
+const KEY_META: &str = "key";
+/// How many names a video's answers can be stored under in the bucket (at most 256, see `slot_name`).
+/// They are fixed so `/invalidate` can delete all of them without listing the bucket first: R2 bills a
+/// list like a write, a delete is free. Two sets of details that land in the same slot replace each
+/// other, and every time that costs an API call and a write, so there are far more slots than a video
+/// usually has sets of details.
+const BUCKET_SLOTS: u32 = 64;
+/// The same for a location's edge cache. Fewer, because `/invalidate` deletes these one call each and
+/// Cloudflare allows 1000 Cache API calls per invocation. Sharing one only costs a bucket read.
+const EDGE_SLOTS: u32 = 8;
 
-/// What the bucket has under a key.
+/// The slot a cache key is stored in, out of `slots`: `v2:{videoId}:{n}`, from the last two digits of
+/// the key's digest.
+fn slot_name(video_id: &str, key: &str, slots: u32) -> String {
+    let end = key.len().checked_sub(2).and_then(|at| key.get(at..)).and_then(|hex| u32::from_str_radix(hex, 16).ok()).unwrap_or(0);
+    format!("v2:{video_id}:{}", end % slots)
+}
+
+/// Every slot of these videos, `slots` for each.
+fn slots_of(ids: &[String], slots: u32) -> Vec<String> {
+    ids.iter().flat_map(|id| (0..slots).map(move |n| format!("v2:{id}:{n}"))).collect()
+}
+
+/// Whether objects named by their whole cache key (`v1:...`), as they were stored before slots, are
+/// still read and invalidated: until `V1_KEYS_UNTIL` (Unix seconds), or never without it.
+fn v1_keys_in_use(env: &Env) -> bool {
+    now_secs() < parse_time(env.var("V1_KEYS_UNTIL").ok().map(|v| v.to_string()).as_deref())
+}
+
+/// A time in Unix seconds, or 0 (long past) when missing or not a whole number.
+fn parse_time(value: Option<&str>) -> u64 {
+    value.and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+}
+
+/// What the bucket has for a key.
 enum Lookup {
-    Found(String),
-    /// There is an object, but it is past its expiry or isn't a readable answer.
+    /// The packed answer, and when it expires (Unix seconds).
+    Found(Vec<u8>, u64),
+    /// There is an object, but it is past its expiry or isn't a packed answer.
     Stale,
     Missing,
     Failed,
 }
 
-/// The stored answer under `key`, unless it has expired. `ttl` is `CACHE_TTL_SECS`, for an
-/// object without its own expiry.
-async fn bucket_get(bucket: &Bucket, key: &str, ttl: u64, now: u64) -> Lookup {
-    let object = match bucket.get(key).execute().await {
+/// The answer for `key` stored under `name`, unless it has expired.
+async fn bucket_get(bucket: &Bucket, name: &str, key: &str, now: u64) -> Lookup {
+    let object = match bucket.get(name).execute().await {
         Ok(Some(object)) => object,
         Ok(None) => return Lookup::Missing,
         Err(_) => return Lookup::Failed,
     };
-    let expires = object.custom_metadata().ok().and_then(|meta| meta.get(EXPIRES_META).cloned());
-    if bucket_expired(expires.as_deref(), object.uploaded().as_millis() / 1000, ttl, now) {
+    let Ok(meta) = object.custom_metadata() else { return Lookup::Failed };
+    // The slot holds an answer for other song details. Objects from before slots don't say their
+    // key: it is their name.
+    if meta.get(KEY_META).map_or(name, String::as_str) != key {
+        return Lookup::Missing;
+    }
+    let expires_at = parse_time(meta.get(EXPIRES_META).map(String::as_str));
+    if now >= expires_at {
         return Lookup::Stale;
     }
     let Some(body) = object.body() else { return Lookup::Failed };
     match body.bytes().await {
-        Ok(bytes) => unpack(&bytes).map_or(Lookup::Stale, Lookup::Found),
+        Ok(packed) if packed.starts_with(&GZIP_MAGIC) => Lookup::Found(packed, expires_at),
+        Ok(_) => Lookup::Stale,
         Err(_) => Lookup::Failed,
     }
-}
-
-/// Whether a stored object is past its time: the expiry written with it (`EXPIRES_META`), or,
-/// without a usable one, `ttl` seconds after it was uploaded.
-fn bucket_expired(expires_at: Option<&str>, uploaded: u64, ttl: u64, now: u64) -> bool {
-    let at = expires_at.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or_else(|| uploaded.saturating_add(ttl));
-    now >= at
 }
 
 /// What to do with a 200 answer from the API.
@@ -343,9 +384,8 @@ enum Keep {
 ///
 /// A clean "no lyrics" answer never goes to the bucket: every app caches it on its own for 3
 /// days, so a write (the costliest storage operation) would save other users very little. Nor does it go to
-/// the edge cache, where `/invalidate` couldn't find it. It is kept in this isolate's memory only,
-/// for at most `EMPTY_MEM_TTL_SECS`, so repeats of it don't reach the API; with the memory cache
-/// off it is not stored at all.
+/// the edge cache. It is kept in this isolate's memory only, for at most `EMPTY_MEM_TTL_SECS`, so
+/// repeats of it don't reach the API; with the memory cache off it is not stored at all.
 fn keep(text: &str, storable: bool, now: u64, bucket_ttl: u64, mem_max: u64, edge_max: u64) -> Keep {
     if !stream_clean(text) || !storable {
         return Keep::Bypass("lyrics: bypass, not stored");
@@ -376,15 +416,6 @@ fn free_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
     }
     let max = if stream_has_lyrics(body) { max } else { max.min(EMPTY_MEM_TTL_SECS) };
     store_ttl(body, now, max)
-}
-
-/// `ttl` cut so it ends no later than `expires_at` (when known), or `None` if that has passed.
-fn within(ttl: Option<u64>, expires_at: Option<u64>, now: u64) -> Option<u64> {
-    let ttl = ttl?;
-    match expires_at {
-        Some(at) => Some(ttl.min(at.saturating_sub(now))).filter(|t| *t > 0),
-        None => Some(ttl),
-    }
 }
 
 /// `MEM_TTL_SECS` / `EDGE_TTL_SECS`: the default when missing or not a whole number, at most
@@ -420,15 +451,8 @@ fn mem_generation() -> u64 {
     MEM_CACHE.with(|mem| mem.borrow().generation)
 }
 
-/// Keeps `text` in this isolate's memory for `ttl` seconds, when set and not 0, unless an
+/// Keeps a packed answer in this isolate's memory for `ttl` seconds, when set and not 0, unless an
 /// `/invalidate` ran here since `generation` was taken.
-fn remember(key: &str, text: &str, now: u64, ttl: Option<u64>, generation: u64) {
-    if ttl.is_some_and(|t| t > 0) {
-        remember_packed(key, pack(text), now, ttl, generation);
-    }
-}
-
-/// `remember` for an answer already packed.
 fn remember_packed(key: &str, packed: Vec<u8>, now: u64, ttl: Option<u64>, generation: u64) {
     if let Some(ttl) = ttl.filter(|t| *t > 0) {
         MEM_CACHE.with(|mem| mem.borrow_mut().put_if_generation(key, packed, now.saturating_add(ttl), generation));
@@ -530,22 +554,21 @@ impl MemCache {
     }
 
     /// Drops every entry of these videos (keys `v1:{videoId}:...`) and starts a new generation,
-    /// so lookups already under way don't put them back. Returns their keys.
-    fn forget_videos(&mut self, video_ids: &[String]) -> Vec<String> {
+    /// so lookups already under way don't put them back. Returns how many there were.
+    fn forget_videos(&mut self, video_ids: &[String]) -> usize {
         self.generation += 1;
         let ids: HashSet<&str> = video_ids.iter().map(String::as_str).collect();
-        let (mut gone_keys, mut freed) = (Vec::new(), 0);
+        let (before, mut freed) = (self.entries.len(), 0);
         self.entries.retain(|name, entry| {
             let gone = key_video(name).is_some_and(|video| ids.contains(video));
             if gone {
                 freed += name.len() + entry.packed.len();
-                gone_keys.push(name.to_string());
             }
             !gone
         });
         self.bytes -= freed;
         self.compact_if_stale();
-        gone_keys
+        before - self.entries.len()
     }
 
     /// Evicts the least recently used entry. Returns false when there is none.
@@ -578,14 +601,14 @@ impl MemCache {
 
 // ------------------------------------------------------------------------- edge cache
 
-/// The made-up GET URL a cache key is kept under in the edge cache. Keys are `v1:{videoId}:{hex}`,
+/// The made-up GET URL a slot is kept under in the edge cache. Its slots are `v2:{videoId}:{0-7}`,
 /// all URL-safe, so the colons become path separators and nothing needs escaping.
-fn edge_url(key: &str) -> String {
-    format!("{EDGE_CACHE_ORIGIN}/{}", key.replace(':', "/"))
+fn edge_url(slot: &str) -> String {
+    format!("{EDGE_CACHE_ORIGIN}/{}", slot.replace(':', "/"))
 }
 
 /// How long the edge cache may keep this answer (see `free_ttl`), at most a day. `None` for an
-/// answer without lyrics: it is never in the bucket, so `/invalidate` couldn't find its edge copy.
+/// answer without lyrics.
 fn edge_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
     if !stream_has_lyrics(body) {
         return None;
@@ -601,6 +624,9 @@ fn edge_ttl_var(env: &Env) -> u64 {
 fn parse_edge_ttl(value: Option<&str>) -> u64 {
     parse_ttl_setting(value, DEFAULT_EDGE_TTL_SECS, MAX_EDGE_TTL_SECS)
 }
+
+/// The header an edge copy carries its cache key in, since several keys share a slot.
+const EDGE_KEY_HEADER: &str = "x-lyrics-key";
 
 /// The header an edge copy carries its expiry in (Unix seconds), so a copy taken from it into
 /// memory never outlives it.
@@ -655,14 +681,18 @@ fn edge_cache() -> Option<Cache> {
     Some(Cache::default())
 }
 
-/// The edge copy at `url`, if there is a readable one, with the Unix time it expires at (copies
-/// written before that was recorded have none). Any failure counts as none.
-async fn edge_get(url: &str) -> Option<(String, Option<u64>)> {
+/// The packed edge copy at `url`, if there is one for `key`, with the Unix time it expires at. Any
+/// failure counts as none.
+async fn edge_get(url: &str, key: &str) -> Option<(Vec<u8>, u64)> {
     let cache = edge_cache()?;
     match cache.get(url, false).await {
         Ok(Some(mut resp)) if resp.status_code() == 200 => {
-            let expires_at = resp.headers().get(EDGE_EXPIRES_HEADER).ok().flatten().and_then(|v| v.trim().parse::<u64>().ok());
-            resp.text().await.ok().map(|text| (text, expires_at))
+            let header = |name: &str| resp.headers().get(name).ok().flatten();
+            if header(EDGE_KEY_HEADER).as_deref() != Some(key) {
+                return None;
+            }
+            let expires_at = parse_time(header(EDGE_EXPIRES_HEADER).as_deref());
+            resp.bytes().await.ok().map(|packed| (packed, expires_at))
         }
         Ok(_) => None,
         Err(_) => {
@@ -676,16 +706,18 @@ async fn edge_get(url: &str) -> Option<(String, Option<u64>)> {
 /// since `generation` was taken; if one runs while the put is under way, the copy is deleted
 /// again, unless a newer request of this isolate has already replaced it
 /// (`should_drop_edge_copy`). Failures are only logged.
-fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64, generation: u64) {
+fn edge_put_later(ctx: &Context, url: String, key: String, packed: Vec<u8>, ttl: u64, generation: u64) {
     let expires_at = now_secs().saturating_add(ttl);
     ctx.wait_until(async move {
         if mem_generation() != generation {
             return;
         }
         let Some(cache) = edge_cache() else { return };
-        let copy = Response::ok(text).and_then(|mut resp| {
-            resp.headers_mut().set("content-type", "text/event-stream")?;
+        let copy = Response::from_bytes(packed).and_then(|mut resp| {
+            // Plain bytes to the edge cache (no `content-encoding`), so nothing unpacks them on the way.
+            resp.headers_mut().set("content-type", "application/octet-stream")?;
             resp.headers_mut().set("cache-control", &edge_cache_control(ttl))?;
+            resp.headers_mut().set(EDGE_KEY_HEADER, &key)?;
             resp.headers_mut().set(EDGE_EXPIRES_HEADER, &expires_at.to_string())?;
             resp.headers_mut().set(EDGE_GEN_HEADER, &edge_writer(generation))?;
             Ok(resp)
@@ -711,14 +743,6 @@ async fn edge_stored_generation(cache: &Cache, url: &str) -> Option<u64> {
     let resp = cache.get(url, false).await.ok().flatten()?;
     let value = resp.headers().get(EDGE_GEN_HEADER).ok().flatten();
     edge_writer_generation(value.as_deref(), ISOLATE_ID.with(|id| *id))
-}
-
-/// Deletes edge copies after the answer has gone out, in this location only. Failures are
-/// only logged.
-fn edge_delete_later(ctx: &Context, urls: Vec<String>) {
-    if !urls.is_empty() {
-        ctx.wait_until(edge_delete(urls));
-    }
 }
 
 /// Deletes edge copies, in this location only. Failures are only logged.
@@ -866,6 +890,41 @@ fn sse(body: String, cache: &str) -> Result<Response> {
     Ok(resp)
 }
 
+/// Whether the client takes a gzipped answer. Read from `request.cf.clientAcceptEncoding`:
+/// Cloudflare replaces the `accept-encoding` header with its own. Without it, no.
+fn takes_gzip(req: &Request) -> bool {
+    let get = |target: &wasm_bindgen::JsValue, name: &str| js_sys::Reflect::get(target, &name.into()).ok();
+    let sent = get(req.inner().as_ref(), "cf").filter(|cf| cf.is_object()).and_then(|cf| get(&cf, "clientAcceptEncoding"));
+    accepts_gzip(&sent.and_then(|v| v.as_string()).unwrap_or_default())
+}
+
+/// Whether an `Accept-Encoding` value names gzip without refusing it (`gzip;q=0`).
+fn accepts_gzip(value: &str) -> bool {
+    value.split(',').any(|item| {
+        let mut parts = item.split(';').map(str::trim);
+        let named = parts.next().is_some_and(|name| name.eq_ignore_ascii_case("gzip"));
+        let weight = parts.find_map(|p| p.strip_prefix("q=").or_else(|| p.strip_prefix("Q=")));
+        named && weight.is_none_or(|q| q.trim().parse::<f32>().is_ok_and(|q| q > 0.0))
+    })
+}
+
+/// The answer for a packed copy: its bytes as they are, or the text for a client that doesn't take
+/// gzip. `None` when the copy can't be read.
+fn send_packed(packed: &[u8], cache: &str, gzip_ok: bool) -> Result<Option<Response>> {
+    if !gzip_ok || !packed.starts_with(&GZIP_MAGIC) {
+        return unpack(packed).map(|text| sse(text, cache)).transpose();
+    }
+    let resp = ResponseBuilder::new()
+        .with_header("content-type", "text/event-stream")?
+        .with_header("cache-control", "no-store")?
+        .with_header("content-encoding", "gzip")?
+        .with_header("x-cache", cache)?
+        // Already gzipped: the runtime must not zip it again.
+        .with_encode_body(EncodeBody::Manual)
+        .fixed(packed.to_vec());
+    Ok(Some(resp))
+}
+
 struct Upstream {
     status: u16,
     body: String,
@@ -915,8 +974,8 @@ fn invalidate_error(message: &str, status: u16) -> Result<Response> {
 /// 403 for a bad or missing bearer secret, 400 for a bad body, and
 /// `{"success": true, "invalidated": N}` (a 2xx is all the sender checks) where N is the
 /// number of distinct valid ids sent.
-/// Our cache holds several entries per video (one per set of song details), so every key
-/// under the video's prefix is deleted. A failed or cut-short batch answers 502 with
+/// Our cache holds several entries per video (one per set of song details), so every slot of the
+/// video is deleted. A failed or cut-short batch answers 502 with
 /// `{"success": false, "invalidated": <ids fully done>}`; resend the whole batch.
 async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
     let secret = env.secret("INVALIDATE_SECRET").map(|s| s.to_string()).unwrap_or_default();
@@ -944,23 +1003,28 @@ async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
     // after the edge deletes, so a request that read an edge copy before it was gone can't put
     // it back. Other isolates keep theirs until `MEM_TTL_SECS` runs out.
     let mut forgotten = forget_videos(&ids);
-    let (mut done, mut complete, mut deleted, ops) = delete_variants(&Storage::Bucket(&bucket), &ids, 0).await;
-    // What the old KV namespace still holds of the same videos, out of the same operation budget.
-    if let Some(kv) = &old_kv {
-        let (kv_done, kv_complete, kv_deleted, _) = delete_variants(&Storage::Kv(kv), &ids, ops).await;
-        done = done.min(kv_done);
-        complete &= kv_complete;
-        deleted.extend(kv_deleted);
+    let (mut done, mut complete) = (ids.len(), true);
+    for batch in slots_of(&ids, BUCKET_SLOTS).chunks(R2_DELETE_MAX) {
+        if bucket.delete_multiple(batch.to_vec()).await.is_err() {
+            (done, complete) = (0, false);
+        }
+    }
+    // What is still stored from before slots, in the bucket and in the old KV namespace, has to be
+    // listed. Both share one operation budget.
+    let mut ops = 0;
+    let old_bucket = v1_keys_in_use(env).then_some(Storage::Bucket(&bucket));
+    for store in [old_bucket, old_kv.as_ref().map(Storage::Kv)].into_iter().flatten() {
+        let (store_done, store_complete, store_ops) = delete_variants(&store, &ids, ops).await;
+        done = done.min(store_done);
+        complete &= store_complete;
+        ops = store_ops;
     }
     console_log!("invalidate: {done} of {} ids done", ids.len());
-    forgotten.extend(forget_videos(&ids));
-    console_log!("invalidate: {} memory copies dropped", forgotten.len());
-    // The edge copies of the same entries, in this location only, awaited before the answer: the
-    // edge cache has no worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS`
-    // runs out. Only found lyrics go there, and those are in the bucket, but the memory's keys are added
-    // in case a list missed a write that was under way.
-    let edge_keys: HashSet<String> = deleted.into_iter().chain(forgotten).collect();
-    edge_delete(edge_keys.iter().map(|key| edge_url(key)).collect()).await;
+    forgotten += forget_videos(&ids);
+    console_log!("invalidate: {forgotten} memory copies dropped");
+    // The edge copies, in this location only, awaited before the answer: the edge cache has no
+    // worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS` runs out.
+    edge_delete(slots_of(&ids, EDGE_SLOTS).iter().map(|slot| edge_url(slot)).collect()).await;
     forget_videos(&ids);
     if complete {
         Ok(Response::from_json(&serde_json::json!({ "success": true, "invalidated": ids.len() }))?)
@@ -970,11 +1034,12 @@ async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
 }
 
 /// `MemCache::forget_videos` on this isolate's memory cache.
-fn forget_videos(ids: &[String]) -> Vec<String> {
+fn forget_videos(ids: &[String]) -> usize {
     MEM_CACHE.with(|mem| mem.borrow_mut().forget_videos(ids))
 }
 
-/// Where stored answers are: the bucket, or the KV namespace from before it.
+/// Where answers named by their whole cache key (`v1:...`) are: the bucket, as stored before slots,
+/// or the KV namespace from before it.
 enum Storage<'a> {
     Bucket(&'a Bucket),
     Kv(&'a kv::KvStore),
@@ -1015,16 +1080,14 @@ impl Storage<'_> {
 
 /// Deletes every entry of the given videos from one store. `ops` is the number of storage
 /// operations the invocation has already made. Returns how many ids are fully done, whether all
-/// of them are, the keys it sent deletes for, and the operations made so far. Stops at the first
-/// failed list or delete, or when the operation budget of one invocation runs out; the caller
-/// retries the batch.
-async fn delete_variants(store: &Storage<'_>, ids: &[String], mut ops: usize) -> (usize, bool, Vec<String>, usize) {
+/// of them are, and the operations made so far. Stops at the first failed list or delete, or when
+/// the operation budget of one invocation runs out; the caller retries the batch.
+async fn delete_variants(store: &Storage<'_>, ids: &[String], mut ops: usize) -> (usize, bool, usize) {
     let mut done = 0;
-    let mut deleted = Vec::new();
     for chunk in ids.chunks(DELETE_CHUNK) {
         // At least one list call per id.
         if ops + chunk.len() > STORE_OPS_PER_CALL {
-            return (done, false, deleted, ops);
+            return (done, false, ops);
         }
         let list_ops = Cell::new(0);
         let listed = join_all(chunk.iter().map(|id| list_keys(store, id, ops, &list_ops))).await;
@@ -1049,13 +1112,12 @@ async fn delete_variants(store: &Storage<'_>, ids: &[String], mut ops: usize) ->
                 chunk_ok = false;
             }
         }
-        deleted.extend(keys);
         if !chunk_ok {
-            return (done, false, deleted, ops);
+            return (done, false, ops);
         }
         done += chunk.len();
     }
-    (done, true, deleted, ops)
+    (done, true, ops)
 }
 
 /// Every key of one video in a store, following the list cursor to the end. `spent` is the
@@ -1126,7 +1188,8 @@ impl Details {
 /// The upstream picks lyrics by song, artist, album and length (not by video id), and its own
 /// cache is keyed by the same fields. So the key has to be too: with the video alone, one
 /// client's wrong details for a video would be served to every other client. The video id
-/// stays a readable prefix so `/invalidate` can list every entry of a video.
+/// stays a readable prefix so every entry of a video can be found. The bucket and the edge cache
+/// keep an answer under its slot instead (`slot_name`).
 fn cache_key(video_id: &str, details: &Details) -> String {
     let get = |v: &Option<String>| v.clone().unwrap_or_default();
     let parts = [get(&details.song), get(&details.artist), get(&details.album), get(&details.duration)];
@@ -1380,22 +1443,36 @@ mod tests {
     const DAY: u64 = 24 * 60 * 60;
 
     #[test]
-    fn a_stored_object_expires_at_the_time_written_with_it() {
-        assert!(!bucket_expired(Some("1800000100"), NOW - 5, 30 * DAY, NOW));
-        assert!(bucket_expired(Some("1800000000"), NOW - 5, 30 * DAY, NOW));
-        assert!(bucket_expired(Some("1799999999"), NOW - 5, 30 * DAY, NOW));
-        // The expiry written with it wins over the upload time, either way.
-        assert!(!bucket_expired(Some(" 1800000100 "), NOW - 40 * DAY, 30 * DAY, NOW));
-        assert!(bucket_expired(Some("1799999999"), NOW, 30 * DAY, NOW));
+    fn a_time_that_is_missing_or_unreadable_is_long_past() {
+        assert_eq!(parse_time(Some(" 1800000100 ")), 1_800_000_100);
+        for bad in [None, Some(""), Some("soon"), Some("-5"), Some("1.5")] {
+            assert_eq!(parse_time(bad), 0, "{bad:?}");
+        }
     }
 
     #[test]
-    fn a_stored_object_without_a_usable_expiry_lasts_the_ttl_from_its_upload() {
-        for meta in [None, Some(""), Some("soon"), Some("-5"), Some("1.5")] {
-            assert!(!bucket_expired(meta, NOW - 30 * DAY + 1, 30 * DAY, NOW), "{meta:?}");
-            assert!(bucket_expired(meta, NOW - 30 * DAY, 30 * DAY, NOW), "{meta:?}");
+    fn a_key_is_stored_in_one_of_its_videos_slots() {
+        let ids = ["a_b-C".to_owned(), "x".to_owned()];
+        let edge = slots_of(&ids, EDGE_SLOTS);
+        assert_eq!(edge.len(), 16);
+        assert_eq!((edge[0].as_str(), edge[7].as_str(), edge[8].as_str()), ("v2:a_b-C:0", "v2:a_b-C:7", "v2:x:0"));
+        // Whatever the details, `/invalidate` deletes the slot they went to, in the bucket and at the edge.
+        for slots in [BUCKET_SLOTS, EDGE_SLOTS] {
+            let used: HashSet<String> = (1..2000).map(|n| slot_name("a_b-C", &key("a_b-C", "s", "a", "", &n.to_string()), slots)).collect();
+            assert_eq!(used, slots_of(&ids[..1], slots).into_iter().collect());
         }
-        assert!(!bucket_expired(None, u64::MAX, 30 * DAY, NOW));
+        assert_eq!(slot_name("abc", "v1:abc:002f", BUCKET_SLOTS), "v2:abc:47");
+        assert_eq!(slot_name("abc", "v1:abc:002f", EDGE_SLOTS), "v2:abc:7");
+    }
+
+    #[test]
+    fn gzip_is_only_sent_to_clients_that_take_it() {
+        for yes in ["gzip", "gzip, br", "br, GZIP", "deflate;q=0.5, gzip;q=0.8", "gzip; q=1"] {
+            assert!(accepts_gzip(yes), "{yes}");
+        }
+        for no in ["", "br", "identity", "gzip;q=0", "gzip; q=0.0, br", "notgzip", "gzip;q=x"] {
+            assert!(!accepts_gzip(no), "{no}");
+        }
     }
 
     #[test]
@@ -1640,7 +1717,7 @@ mod tests {
         let spicy_empty = "event: metadata\ndata: {}\n\nevent: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":null,\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
         assert_eq!(keep(spicy_empty, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { bucket_ttl: None, mem_ttl: Some(1800), edge_ttl: None });
         assert_eq!(mem_ttl(EMPTY, NOW, DAY), Some(EMPTY_MEM_TTL_SECS));
-        // `/invalidate` couldn't find an empty edge copy, so there never is one.
+        // Nor in the edge cache, whatever its TTL.
         assert_eq!(edge_ttl(EMPTY, NOW, DAY), None);
         assert_eq!(edge_ttl(metadata_only, NOW, 3600), None);
         assert!(servable(EMPTY, NOW));
@@ -1709,17 +1786,6 @@ mod tests {
         for bad in ["", "-1", "30m", "1800.0"] {
             assert_eq!(parse_mem_ttl(Some(bad)), DEFAULT_MEM_TTL_SECS, "{bad}");
         }
-    }
-
-    #[test]
-    fn a_copy_from_the_edge_never_outlives_it() {
-        assert_eq!(within(Some(1800), Some(NOW + 600), NOW), Some(600));
-        assert_eq!(within(Some(1800), Some(NOW + 3600), NOW), Some(1800));
-        // Copies written before the expiry was recorded keep the plain TTL.
-        assert_eq!(within(Some(1800), None, NOW), Some(1800));
-        assert_eq!(within(Some(1800), Some(NOW), NOW), None);
-        assert_eq!(within(Some(1800), Some(NOW - 5), NOW), None);
-        assert_eq!(within(None, Some(NOW + 600), NOW), None);
     }
 
     /// `bytes` is exactly the keys plus packed answers, never over the cap, and the queue stays
@@ -1887,16 +1953,13 @@ mod tests {
         for k in [mem_key("abc", 1), mem_key("abc", 2), mem_key("abcd", 3), mem_key("ab", 4), mem_key("x-y_z", 5)] {
             mem.put(&k, vec![0; 10], NOW + 60);
         }
-        // Their keys come back, so `/invalidate` can delete their edge copies too.
-        let mut gone = mem.forget_videos(&["abc".to_owned(), "x-y_z".to_owned(), "nothing".to_owned()]);
-        gone.sort_unstable();
-        assert_eq!(gone, [mem_key("abc", 1), mem_key("abc", 2), mem_key("x-y_z", 5)]);
+        assert_eq!(mem.forget_videos(&["abc".to_owned(), "x-y_z".to_owned(), "nothing".to_owned()]), 3);
         // Only exact video ids, not ids that start the same.
         let mut left: Vec<&str> = mem.entries.keys().map(|k| key_video(k).unwrap()).collect();
         left.sort_unstable();
         assert_eq!(left, ["ab", "abcd"]);
         check_accounting(&mem);
-        assert!(mem.forget_videos(&[]).is_empty());
+        assert_eq!(mem.forget_videos(&[]), 0);
         assert_eq!(key_video(&key("dQw4w9WgXcQ", "s", "a", "", "1")), Some("dQw4w9WgXcQ"));
         assert_eq!(key_video("v2:abc:00"), None);
         assert_eq!(key_video("v1:abc"), None);
@@ -1953,19 +2016,18 @@ mod tests {
     fn remember_uses_this_isolates_cache() {
         let k = mem_key("remember", 1);
         let generation = mem_generation();
-        remember(&k, EMPTY, NOW, Some(0), generation);
-        remember(&k, EMPTY, NOW, None, generation);
+        remember_packed(&k, pack(EMPTY), NOW, Some(0), generation);
+        remember_packed(&k, pack(EMPTY), NOW, None, generation);
         assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW)), None);
-        remember(&k, EMPTY, NOW, Some(60), generation);
+        remember_packed(&k, pack(EMPTY), NOW, Some(60), generation);
         let stored = MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW + 59));
         assert_eq!(stored.and_then(|p| unpack(&p)).as_deref(), Some(EMPTY));
         assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW + 60)), None);
         remember_packed(&k, pack(LRCLIB), NOW, Some(60), generation);
-        assert_eq!(forget_videos(&["remember".to_owned()]), std::slice::from_ref(&k));
+        assert_eq!(forget_videos(&["remember".to_owned()]), 1);
         // A request that started before that invalidation doesn't put it back.
         assert_ne!(mem_generation(), generation);
         remember_packed(&k, pack(LRCLIB), NOW, Some(60), generation);
-        remember(&k, LRCLIB, NOW, Some(60), generation);
         assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW)), None);
     }
 
@@ -2022,19 +2084,12 @@ mod tests {
     }
 
     #[test]
-    fn edge_urls_are_one_per_kv_key() {
-        let k = key("dQw4w9WgXcQ", "Song", "Artist", "Album", "215");
-        let url = edge_url(&k);
-        let (_, digest) = k.rsplit_once(':').unwrap();
-        assert_eq!(url, format!("https://lyrics-cache.internal/v1/dQw4w9WgXcQ/{digest}"));
+    fn edge_urls_are_one_per_slot() {
+        let url = edge_url("v2:a_b-C:7");
+        assert_eq!(url, "https://lyrics-cache.internal/v2/a_b-C/7");
         let parsed = Url::parse(&url).unwrap();
         assert_eq!(parsed.as_str(), url, "already in canonical form");
         assert_eq!((parsed.host_str(), parsed.query(), parsed.fragment()), (Some("lyrics-cache.internal"), None, None));
-        // Different details, different URL; the same canonical details, the same one.
-        assert_ne!(url, edge_url(&key("dQw4w9WgXcQ", "Song", "Artist", "Album", "216")));
-        assert_eq!(url, edge_url(&key("dQw4w9WgXcQ", " Song ", "Artist", "Album", "0215")));
-        // Ids with `-` and `_` stay as they are.
-        assert!(edge_url("v1:a_b-C:00").ends_with("/v1/a_b-C/00"));
     }
 
     #[test]

@@ -33,7 +33,12 @@ const ASSET: &str = "yt-dlp_arm64.exe";
 #[cfg(target_os = "macos")]
 const ASSET: &str = "yt-dlp_macos";
 #[cfg(all(unix, not(target_os = "macos")))]
-const ASSET: &str = "yt-dlp_linux";
+const ASSET: &str = match (cfg!(target_env = "musl"), cfg!(target_arch = "aarch64")) {
+    (false, false) => "yt-dlp_linux",
+    (false, true) => "yt-dlp_linux_aarch64",
+    (true, false) => "yt-dlp_musllinux",
+    (true, true) => "yt-dlp_musllinux_aarch64",
+};
 
 const REPO: &str = "yt-dlp/yt-dlp";
 

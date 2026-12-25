@@ -62,6 +62,8 @@ settings-no-channel = { $name } (ไม่มีช่อง)
 settings-another-channel = อีกช่อง
 settings-channel-not-during-transfer = ไม่ใช่ในขณะที่ดำเนินการถ่ายโอน
 settings-switching = กำลังสลับ...
+settings-music-premium = บัญชีของฉันมี YouTube Music Premium
+settings-music-premium-desc = เปิดใช้หากเพลงเริ่มเล่นช้าขณะลงชื่อเข้าใช้ด้วย Music Premium เพลงจะเริ่มผ่านเครื่องเล่นในตัวที่เร็วกว่า และหาก YouTube ปฏิเสธเพลงใด เพลงนั้นจะเล่นตามปกติ
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = ดับเบิลคลิกเพื่อเ
 settings-double-click-play-desc = คลิกครั้งเดียวที่เพลงในรายการจะเลือกเพลงนั้นแทนการเล่น ดับเบิลคลิกเพื่อเล่น
 settings-hide-explicit-songs = ซ่อนเพลงที่ไม่เหมาะสม
 settings-hide-explicit-songs-desc = ปล่อยให้เพลงที่มีเครื่องหมาย E อยู่ในรายการ ค้นหา คิว และเล่นอัตโนมัติ พวกที่เล่นจบแล้ว
+settings-hidden-artists = ศิลปินที่ซ่อนไว้
+settings-hidden-artists-none = ไม่มีศิลปินที่ซ่อนไว้ หากต้องการซ่อน ให้ใช้ ซ่อนศิลปิน ที่หน้าศิลปินหรือในเมนูของเพลง
+settings-hidden-songs = เพลงที่ซ่อนไว้
+settings-hidden-songs-none = ไม่มีเพลงที่ซ่อนไว้ หากต้องการซ่อน ให้ใช้ ซ่อนเพลง ในเมนูของเพลง
 settings-playlist-suggestions = เพลงที่แนะนำในเพลย์ลิสต์
 settings-playlist-suggestions-desc = ใต้เพลย์ลิสต์ของคุณเอง จะมีเพลงที่ YouTube Music แนะนำให้เพลย์ลิสต์นั้น แต่ละเพลงมีปุ่มสำหรับเพิ่ม
 settings-show-podcasts = แสดงพอดแคสต์
@@ -197,8 +203,10 @@ settings-0-db = 0 เดซิเบล
 ## Speed and effects
 
 settings-playback-speed = ความเร็วและเอฟเฟกต์
-settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง ในคีย์อื่น หรือพร้อมรีเวิร์บ รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม Aeri
+settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง ในคีย์อื่น หรือพร้อมรีเวิร์บ รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม Aeri ยกเว้นเพลงที่คุณให้จดจำไว้
 settings-speed = ความเร็ว
+settings-podcast-speed = ความเร็วพอดแคสต์
+settings-podcast-speed-desc = ตอนพอดแคสต์จะเล่นด้วยความเร็วนี้แทน และจะยังคงอยู่เมื่อเปิด Aeri ใหม่ การปรับความเร็วบนแถบเครื่องเล่นจะเปลี่ยนค่านี้ขณะกำลังเล่นตอนพอดแคสต์
 settings-keep-pitch = คงระดับเสียง
 settings-keep-pitch-desc = เร็วขึ้นหรือช้าลงโดยไม่สูงหรือต่ำลง เมื่อปิด ระดับเสียงจะเปลี่ยนตามความเร็ว เหมือนแผ่นเสียง
 settings-transpose = เปลี่ยนคีย์
@@ -210,6 +218,14 @@ settings-reverb-room = ห้อง
 settings-reverb-hall = หอประชุม
 settings-reverb-big-hall = หอประชุมใหญ่
 settings-playback-speed-jam-note = กลับมาเป็นปกติในขณะที่คุณติดขัด ทุกคนจึงได้ยินเพลงเดียวกัน
+settings-remembered-songs = เพลงที่จดจำไว้
+settings-remembered-eq = อีควอไลเซอร์: { $preset }
+settings-remembered-forget = ลืม
+settings-remembered-forget-all = ลืมทั้งหมด
+settings-remembered-count =
+    { $count ->
+       *[other] { $count } เพลง
+    }
 settings-sources = แหล่ง
 settings-sources-empty = เพิ่มแหล่งเสียงของคุณเอง แล้วเพลงจะเล่นจากแหล่งนั้นเมื่อแหล่งมีเพลง Aeri ไม่ได้จัดหาแหล่งใด ๆ
 settings-sources-note = ถามตามลำดับนี้ ก่อน YouTube Music การเปลี่ยนแปลงมีผลตั้งแต่เพลงถัดไป
@@ -230,6 +246,7 @@ settings-source-no-search = แหล่งนั้นค้นหาเพล�
 settings-source-declined = แหล่งนี้ไม่รับคำขอจาก Aeri
 settings-source-already-added = แหล่งนั้นอยู่ในรายการของคุณแล้ว
 settings-source-save-failed = บันทึกแหล่งของคุณไม่ได้: { $error }
+settings-source-answered = แหล่งข้อมูลนี้ตอบกลับแล้ว
 
 ## Music videos
 
@@ -262,10 +279,13 @@ settings-roman-only-desc = แสดงการถอดเสียงแท�
 settings-translation = คำแปล
 settings-translation-desc = ใช้คำแปลที่มากับเนื้อเพลงเมื่อมี สำหรับเพลงอื่นจะใช้ Unison หรือ Google หาก Unison แปลไม่ได้
 settings-translate-into = ภาษาที่แปล
+settings-translate-fallback = ภาษาแปลสำรอง
+settings-translate-fallback-desc = ใช้เมื่อเนื้อเพลงอยู่ในภาษาแปลหลักอยู่แล้ว
+settings-translate-fallback-none = ไม่มี
 settings-skip-translation = ไม่แปลภาษาเหล่านี้
 settings-skip-translation-desc = คงเนื้อเพลงต้นฉบับเมื่อแหล่งระบุภาษาเหล่านี้ภาษาใดภาษาหนึ่ง การถอดเสียงยังใช้ได้
 settings-lyrics-look = รูปแบบเนื้อเพลง
-settings-lyrics-look-desc = เนื้อเพลงของธีมอื่น เช่นของ Spicy ส่วนที่เหลือของแอปยังเป็นของคุณ
+settings-lyrics-look-desc = เนื้อเพลงของธีมที่ติดตั้งไว้อีกธีม ในขณะที่ส่วนอื่นของแอปยังคงเป็นธีมของคุณ
 settings-text-size = ขนาดตัวอักษร
 settings-text-size-desc = ทำให้เนื้อเพลงใหญ่ขึ้นหรือเล็กลง ทำงานบนขนาดของธีมของตัวเอง
 settings-larger = ใหญ่ขึ้น
@@ -324,10 +344,14 @@ settings-accent-coloured-controls = ส่วนควบคุมแบบเ�
 settings-accent-coloured-controls-desc = ปุ่มเล่นและแถบเลื่อนระดับเสียงเป็นสีเฉพาะจุด เช่น เส้นแสดงความคืบหน้า
 settings-always-show-seek-knob = แสดงปุ่มค้นหาเสมอ
 settings-always-show-seek-knob-desc = ปุ่มบนเส้นความคืบหน้าจะยังคงอยู่ในธีมที่มีปุ่มนั้น ไม่ใช่แค่เมื่อคุณชี้ไปที่มันเท่านั้น
+settings-quality-badge = แสดงคุณภาพข้างชื่อเพลง
+settings-quality-badge-desc = แสดงป้ายคุณภาพเสียงข้างชื่อเพลงแทนส่วนหัวของกำลังเล่นอยู่
 settings-centered-search-bar = แถบค้นหาอยู่ตรงกลาง
 settings-centered-search-bar-desc = วางช่องค้นหาไว้ตรงกลางแถบด้านบน แทนที่จะอยู่ข้างปุ่มนำทาง
 settings-artist-column = คอลัมน์ศิลปินในรายการเพลง
 settings-artist-column-desc = แสดงศิลปินในคอลัมน์ของตนเองบนรายการเพลงที่กว้าง แทนใต้ชื่อเรื่อง
+settings-hide-covers = ซ่อนภาพปก
+settings-hide-covers-desc = ปล่อยภาพปกทุกอันเป็นแผ่นสีกลางและไม่ดาวน์โหลดภาพ เพื่อให้สีพื้นหลังและสีเน้นมาจากธีมแทนที่จะมาจากเพลง
 settings-animated-background = พื้นหลังแบบเคลื่อนไหว
 settings-animated-background-desc = ปกอัลบั้มค่อย ๆ ลอยอยู่เบื้องหลังทุกสิ่ง ในธีมที่พื้นหลังเคลื่อนไหว
 settings-background-speed = ความเร็วพื้นหลัง
@@ -360,6 +384,7 @@ settings-dim-bright-covers-desc = ทำให้พื้นหลังมื�
 settings-font = แบบอักษร
 settings-font-desc = สำหรับทั้งแอพและเนื้อเพลง ฟอนต์ใดๆ ที่ติดตั้งบนพีซีเครื่องนี้ใช้งานได้ เช่น หนึ่งรายการที่สร้างขึ้นสำหรับภาษาของคุณ
 settings-themes = ธีมส์
+settings-themes-included-note = แต่ละธีมจะเปลี่ยนสไตล์พื้นหลัง เนื้อเพลง ภาพปก แถบเครื่องเล่น และส่วนอื่น ๆ ของแอป โดยการตั้งค่าด้านบนทั้งหมดใช้งานได้กับทุกธีม Aeri มาพร้อมสองธีมนี้ และคุณสามารถติดตั้งเพิ่มเติมได้ด้านล่าง
 settings-zoom = ซูม
 settings-zoom-desc = ทำให้ทุกสิ่งใหญ่ขึ้นหรือเล็กลง Ctrl + plus และ Ctrl + ลบทำเช่นเดียวกัน และ Ctrl + 0 กลับไปเป็น 100%
 settings-window-material-desc = เนื้อหาของ Windows 11 อยู่ด้านหลังหน้า แทนที่พื้นหลังของธีม
@@ -382,10 +407,14 @@ settings-mini-autohide = ซ่อนตัวควบคุมอัตโน�
 settings-mini-swipe = ปัดไปมุม
 settings-mini-swipe-desc = การปัดสองนิ้วบนทัชแพดเหนือเครื่องเล่นขนาดเล็กจะส่งไปมุมหน้าจอ แทนการเปลี่ยนระดับเสียง
 settings-mini-autohide-desc = ในโหมดเนื้อเพลง แถบบนและตัวควบคุมจะเลื่อนออก เหลือแต่เนื้อเพลง พวกมันกลับมาเมื่อคุณชี้ที่เครื่องเล่นขนาดเล็ก
+settings-mini-next-line = แสดงเนื้อเพลงบรรทัดถัดไป
+settings-mini-next-line-desc = แสดงบรรทัดถัดไปใต้บรรทัดปัจจุบันด้วยสีที่จางลงเมื่อมีพื้นที่พอสำหรับทั้งสองบรรทัด
 settings-mini-translation = แสดงคำแปลเนื้อเพลง
 settings-mini-translation-desc = เมื่อเปิดคำแปลในเนื้อเพลง ให้แสดงคำแปลใต้แต่ละบรรทัดบนการ์ด หรือแทนที่บรรทัดนั้นบนพิล
 settings-mini-pill-extended = เปิดพิลค้างไว้ในโหมดเนื้อเพลง
 settings-mini-pill-extended-desc = เครื่องเล่นขนาดเล็กอยู่ที่ความกว้างตอนชี้ ขณะที่เนื้อเพลงแสดงอยู่ เพื่อให้บรรทัดมีที่มากขึ้น การชี้ยังแสดงตัวควบคุม
+settings-mini-pill-snap = ดูดเข้าตำแหน่งหลังลาก
+settings-mini-pill-snap-desc = แถบแคปซูลที่วางใกล้มุมหน้าจอ หรือใกล้กึ่งกลางขอบบนหรือล่างจะเลื่อนเข้าตำแหน่งนั้น หากวางที่อื่นจะอยู่ตรงจุดที่คุณวาง
 settings-mini-cover-bg = พื้นหลังภาพปก
 settings-mini-cover-bg-desc = ภาพปกเพลงเต็มการ์ดเครื่องเล่นขนาดเล็ก จางอยู่หลังเนื้อเพลงและตัวควบคุม
 settings-mini-cover-blur = ดัชนีเบลอภาพปก
@@ -706,7 +735,7 @@ settings-version-copied = คัดลอกเวอร์ชันแล้ว
 settings-log-files = ไฟล์บันทึก
 settings-log-files-desc = aeri.log ของรอบนี้ และ aeri.prev.log ของรอบก่อนหน้า สำหรับแนบไปกับรายงานข้อผิดพลาด
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou และ Better Lyrics TTML
-settings-about-themes-credit = ดัดแปลงมาจากที่เก็บธีม Better Lyrics การ์ดแต่ละใบให้เครดิตผู้สร้าง
+settings-about-themes-credit = สร้างโดยชุมชน หลายธีมดัดแปลงจากร้านค้าธีม Better Lyrics โดยแต่ละการ์ดให้เครดิตผู้สร้างไว้
 settings-background = พื้นหลัง
 settings-about-background-credit = พอร์ตของ Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = แบบอักษรและไอคอน

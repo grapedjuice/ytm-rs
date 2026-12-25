@@ -220,6 +220,7 @@ settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+settings-playback-speed-phone-note = Your phone is playing, at its own speed and without these effects. They're back when the music plays on this computer.
 
 ## Remembered songs: those with an equalizer, speed and effects of their own.
 

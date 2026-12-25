@@ -717,6 +717,7 @@ mod tests {
         assert!(!counts(29_000, Some(29_000)));
         assert!(!counts(239_000, None) && counts(240_000, None));
         assert!(skipped(10_000, "changed") && !skipped(10_000, "done") && !skipped(31_000, "changed"));
+        assert!(!skipped(10_000, End::Stopped.word()), "it went on to a phone, or nothing came after it");
     }
 
     #[test]

@@ -1941,8 +1941,11 @@ pub(super) fn tempo_parts(t: Tempo) -> impl Iterator<Item = String> {
 /// while the song plays with a sound of its own. Opens sliders for them.
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
-    let changed = !jam && app.tempo_changed();
-    let own = app.song_sound.is_own();
+    let unused = super::pages::tempo_unused(jam, app.phone_plays());
+    let changed = unused.is_none() && app.tempo_changed();
+    let remembered = app.song_sound.is_own();
+    // In a jam the song's equalizer is still heard.
+    let own = remembered && !app.phone_plays();
     let name = crate::tr!("settings-playback-speed");
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
@@ -1977,14 +1980,14 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         widgets::menu_body(ui, 248.0);
         let pad = 10.0;
         ui.add_space(6.0);
-        if jam {
+        if let Some(why) = unused {
             ui.horizontal(|ui| {
                 ui.add_space(pad);
-                ui.add(egui::Label::new(egui::RichText::new(p::tempo_in_jam()).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(why).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
             });
             ui.add_space(6.0);
         }
-        ui.add_enabled_ui(!jam, |ui| {
+        ui.add_enabled_ui(unused.is_none(), |ui| {
             let now = app.sound().tempo;
             for pair in Vibe::ALL.chunks(2) {
                 card_chips(ui, pair, |v| (v.label(), v.tempo(now) == now), |v| app.set_tempo(v.tempo(now)));
@@ -2007,7 +2010,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             card_chips(ui, &crate::audio::reverb::RoomSize::ALL, |room| (room.label(), room == now), |room| app.reverb_room = room);
             widgets::menu_divider(ui);
             ui.add_enabled_ui(app.current().is_some(), |ui| {
-                let mut on = own;
+                let mut on = remembered;
                 if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), None).changed() {
                     app.set_song_remembered(on);
                 }

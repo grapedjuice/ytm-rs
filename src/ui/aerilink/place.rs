@@ -342,8 +342,9 @@ impl App {
         });
         self.note_where_left();
         self.left_from = None;
-        // What it plays is in the phone's history, not in this computer's.
-        self.listening.end(crate::history::End::Changed);
+        // What it plays is in the phone's history, not in this computer's, which has what was
+        // heard here. Going on there, the song wasn't skipped (`history::skipped`).
+        self.listening.end(crate::history::End::Stopped);
         self.scrobble = None;
         self.clear_staged();
         self.drop_pending_play();

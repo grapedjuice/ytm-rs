@@ -5982,12 +5982,12 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
 }
 
 fn settings_tempo(app: &mut App, ui: &mut Ui) {
-    let jam = app.jam.active();
-    settings_section(ui, tr!("settings-playback-speed"), None, jam.then(tempo_in_jam), |ui| {
+    let unused = tempo_unused(app.jam.active(), app.phone_plays());
+    settings_section(ui, tr!("settings-playback-speed"), None, unused, |ui| {
         setting_row(ui, tr!("settings-playback-speed"), Some(tr!("settings-playback-speed-desc")), |ui| {
             toggle(ui, &mut app.tempo_on, tr!("settings-playback-speed"));
         });
-        ui.add_enabled_ui(app.tempo_on && !jam, |ui| {
+        ui.add_enabled_ui(app.tempo_on && unused.is_none(), |ui| {
             use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
             divider(ui);
             setting_row_wide(ui, tr!("settings-speed"), None, SLIDER_W, |ui| {
@@ -6121,8 +6121,14 @@ fn remembered_parts(song: &super::song_sound::Saved) -> Vec<String> {
     parts
 }
 
-pub(super) fn tempo_in_jam() -> &'static str {
-    tr!("settings-playback-speed-jam-note")
+/// Why the speed and effects set here aren't heard, if they aren't: in a jam, or while a phone
+/// plays the music, which isn't told of them. They can't be changed then, unheard.
+pub(super) fn tempo_unused(jam: bool, on_phone: bool) -> Option<&'static str> {
+    if jam {
+        Some(tr!("settings-playback-speed-jam-note"))
+    } else {
+        on_phone.then(|| tr!("settings-playback-speed-phone-note"))
+    }
 }
 
 /// A speed as it's shown: 1×, 1.5×, 1.25×.
@@ -7035,6 +7041,17 @@ mod eq_preset_tests {
         for (name, _) in &crate::audio::eq::PRESETS {
             assert!(super::eq_preset_message(name).is_some(), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tempo_tests {
+    #[test]
+    fn speed_and_effects_say_why_they_are_not_heard() {
+        use super::tempo_unused;
+        assert_eq!(tempo_unused(false, false), None);
+        let (jam, phone) = (tempo_unused(true, false).unwrap(), tempo_unused(false, true).unwrap());
+        assert!(jam != phone && !phone.is_empty());
     }
 }
 

@@ -1080,7 +1080,8 @@ impl App {
             };
             let len = item.to_string().len() + 1;
             if len > ITEMS {
-                log::warn!("link: {} {id} not sent, {len} bytes are too long", kind.key());
+                // Without its id: a source's is a hash of its address.
+                log::warn!("link: one of the {} not sent, {len} bytes are too long", kind.key());
                 continue;
             }
             // Not more than it could take at once: the rest it asks for the next time.

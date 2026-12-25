@@ -708,7 +708,9 @@ impl App {
     /// A phone's answer that it won't do number `n`.
     pub(super) fn on_phone_refused(&mut self, serial: u64, n: u64, code: &str) {
         let Some(away) = self.phones.place.away.as_mut().filter(|a| a.serial() == Some(serial)) else { return };
-        log::info!("link: the phone didn't do it ({code})");
+        // Only a reason that's known here: anything else is the phone's own text.
+        let why = ["bad", "empty", "jam", "moved"].into_iter().find(|known| *known == code).unwrap_or("no known reason");
+        log::info!("link: the phone didn't do it ({why})");
         if away.taking.is_some_and(|(taken, _)| taken == n) {
             return self.phone_left_with_notice();
         }

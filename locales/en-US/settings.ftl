@@ -469,7 +469,7 @@ settings-stream-deck-desc = Let a Stream Deck plugin on this computer control pl
 settings-link-phone = Aeri on your phone
 # A name, like the app's own.
 settings-link = Aeri Link
-settings-link-desc = Let phones you pair control playback, take it over and stay in sync on your home network.
+settings-link-desc = Play on this computer or a phone you pair, control either from the other and keep both in sync, on your home network.
 settings-link-pair = Pair a phone
 settings-link-pair-desc = Get a code to type on the phone. Both need to be on the same network.
 settings-link-show-code = Show code

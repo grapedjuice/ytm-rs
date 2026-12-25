@@ -180,9 +180,14 @@ impl App {
                         self.backend.request(Req::Link { link, to: LinkUse::Preview });
                     }
                 }
-                // An empty box signed in shows the account's recent searches.
+                // An empty box shows the recent searches: the account's, or signed out those
+                // kept on this computer.
                 None if !q.is_empty() || self.logged_in => self.backend.request(Req::Suggest { query: q, round: self.suggest_round }),
-                None => {}
+                None => {
+                    let recent = self.recent_searches.iter().map(|q| crate::ytm::Suggestion { text: q.clone(), forget: Some(q.clone()) });
+                    self.suggestions = (q, recent.collect(), Vec::new());
+                    self.suggest_sel = None;
+                }
             }
         }
     }

@@ -1461,7 +1461,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             edit.request_focus();
         }
         app.search_focused = edit.has_focus();
-        if edit.gained_focus() && app.search_text.trim().is_empty() && app.logged_in {
+        if edit.gained_focus() && app.search_text.trim().is_empty() {
             app.suggest_due = Some(ui.input(|i| i.time));
         }
         // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
@@ -1634,64 +1634,6 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         }
                         let now = ui.input(|i| i.time);
                         let mut picked = false;
-                        if app.search_text.trim().is_empty() && !app.local_search_history.is_empty() {
-                            let (hdr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-                            ui.painter().text(
-                                pos2(hdr.left() + 12.0, hdr.center().y),
-                                Align2::LEFT_CENTER,
-                                crate::tr!("nav-local-searches"),
-                                theme::regular(12.0),
-                                theme::text_dim(),
-                            );
-                            let clear_rect = Rect::from_center_size(pos2(hdr.right() - 22.0, hdr.center().y), Vec2::splat(30.0));
-                            let clear = named(
-                                ui.interact(clear_rect, ui.scope_id().with("clear-local"), Sense::click()),
-                                crate::tr!("nav-clear-local-searches"),
-                            )
-                            .on_hover_text(crate::tr!("nav-clear-local-searches"))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            let h = theme::anim_bool(ui.ctx(), clear.id.with("h"), clear.hovered(), 0.1);
-                            if h > 0.0 {
-                                ui.painter().circle_filled(clear.rect.center(), 15.0, theme::glass(0.12 * h));
-                            }
-                            icon_at(ui, clear.rect.center(), icon::TRASH_2, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
-                            if clear.clicked() {
-                                app.local_search_history.clear();
-                                app.search_refocus = true;
-                            }
-                            for term in app.local_search_history.clone() {
-                                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
-                                let resp = named(resp, &term).on_hover_cursor(egui::CursorIcon::PointingHand);
-                                let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
-                                ui.painter().rect_filled(r, sl.item_radius, theme::glass(0.08 * h));
-                                icon_at(ui, pos2(r.left() + 20.0, r.center().y), icon::HISTORY, 15.0, theme::text_dim());
-                                suggestion_text(ui, pos2(r.left() + 42.0, r.center().y - 9.0), &term, "", r.width() - 88.0);
-                                let x = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(30.0));
-                                let xr = named(ui.interact(x, resp.id.with("remove-local"), Sense::click()), crate::tr!("nav-remove-local-search"))
-                                    .on_hover_text(crate::tr!("nav-remove-local-search"))
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                let xh = theme::anim_bool(ui.ctx(), xr.id.with("h"), xr.hovered(), 0.1);
-                                if xh > 0.0 {
-                                    ui.painter().circle_filled(x.center(), 15.0, theme::glass(0.12 * xh));
-                                }
-                                icon_at(ui, x.center(), icon::X, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), xh));
-                                if xr.clicked() {
-                                    super::remove_local_search(&mut app.local_search_history, &term);
-                                    app.search_refocus = true;
-                                    continue;
-                                }
-                                if pick(&resp) {
-                                    app.suggestions = Default::default();
-                                    app.search_focused = false;
-                                    app.actions.push(Action::Go(Page::Search(term)));
-                                    picked = true;
-                                    break;
-                                }
-                            }
-                            if picked {
-                                return;
-                            }
-                        }
                         for (i, s) in app.suggestions.1.clone().into_iter().enumerate() {
                             let term = s.text;
                             // The removed one folds away, and the rows below slide up into its place.
@@ -1724,7 +1666,8 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                             icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
                             let room = if s.forget.is_some() { 88.0 } else { 52.0 };
                             suggestion_text(ui, pos2(r.left() + 42.0, r.center().y - 9.0), &term, &app.suggestions.0, r.width() - room);
-                            // A past search can be removed from the account's history.
+                            // A past search can be removed from the account's history, or
+                            // signed out from this computer's.
                             if let Some(token) = s.forget {
                                 let x = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(30.0));
                                 let xr = named(ui.interact(x, resp.id.with("forget"), Sense::click()), crate::tr!("nav-remove-recent-search"))
@@ -1745,10 +1688,14 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     }
                                     app.forgetting = Some((token.clone(), now));
                                     app.suggest_sel = None;
-                                    app.suggest_round += 1;
-                                    app.forgets_pending += 1;
                                     app.search_refocus = true;
-                                    app.backend.request(crate::backend::Req::ForgetSearch(token));
+                                    if app.logged_in {
+                                        app.suggest_round += 1;
+                                        app.forgets_pending += 1;
+                                        app.backend.request(crate::backend::Req::ForgetSearch(token));
+                                    } else {
+                                        app.recent_searches.retain(|q| *q != token);
+                                    }
                                 }
                             }
                             if pick(&resp) {
@@ -1782,10 +1729,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
 
 /// Whether the dropdown has anything to show.
 fn suggesting_any(app: &App) -> bool {
-    (!app.local_search_history.is_empty() && app.search_text.trim().is_empty())
-        || !app.suggestions.1.is_empty()
-        || !app.suggestions.2.is_empty()
-        || link::parse(&app.search_text).is_some()
+    !app.suggestions.1.is_empty() || !app.suggestions.2.is_empty() || link::parse(&app.search_text).is_some()
 }
 
 /// In place of suggestions, what Enter does with a link in the search box.

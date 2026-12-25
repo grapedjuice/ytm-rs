@@ -297,6 +297,8 @@ pub enum Action {
     QueueNext(usize),
     /// Everything in the queue but the song playing goes.
     QueueClear,
+    /// A chip over Up next: its mix, for the radio songs still to come.
+    RadioChip(String),
     /// Take back what the toast up now says was done.
     Undo,
     /// A song to come dragged to the gap between songs (see `Queue::move_track`), if the
@@ -940,6 +942,8 @@ pub struct App {
     /// The last radio asked for by Autoplay at the queue's end (`top_up`), rather than by
     /// Start radio: unchecking Autoplay before it comes drops it (#648).
     radio_top_up: Option<u64>,
+    /// The radio asked for by a chip over Up next, and the chip's mix (`pick_radio_chip`).
+    radio_chip: Option<(u64, String)>,
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
@@ -1215,6 +1219,12 @@ pub struct App {
     source_url: String,
     source_check: Arc<std::sync::Mutex<SourceCheck>>,
     source_note: Option<(bool, String)>,
+    /// Settings › Network › DNS: the saved DNS-over-HTTPS setting (`dns::active()` is this
+    /// run's), the mode picked on the page, the custom DoH URL being typed, and its error.
+    dns_saved: crate::dns::Setting,
+    dns_mode: crate::dns::Setting,
+    dns_url: String,
+    dns_error: Option<String>,
     source_test: Arc<std::sync::Mutex<SourceTest>>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
@@ -1772,12 +1782,20 @@ impl App {
             source_url: String::new(),
             source_check: Default::default(),
             source_note: None,
+            dns_saved: crate::dns::active().clone(),
+            dns_mode: crate::dns::active().clone(),
+            dns_url: match crate::dns::active() {
+                crate::dns::Setting::Custom(u) => u.clone(),
+                _ => String::new(),
+            },
+            dns_error: None,
             source_test: Default::default(),
             restart_app: false,
             media_cover: Default::default(),
             radio_pending: None,
             radio_asks: 0,
             radio_top_up: None,
+            radio_chip: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
             smart_seed: None,
@@ -4175,6 +4193,8 @@ const ONLINE_WAIT_MOST: f64 = 60.0;
 fn offline_text(on_downloads: bool) -> &'static str {
     if crate::proxy::in_use() {
         crate::tr!("backend-offline-proxy")
+    } else if crate::proxy::dns_active() {
+        crate::tr!("backend-offline-dns")
     } else if on_downloads {
         crate::tr!("backend-offline-in-downloads")
     } else {

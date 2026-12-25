@@ -164,13 +164,25 @@ fn public(ip: IpAddr) -> bool {
     }
 }
 
-/// The system's lookup, without the addresses `public` turns down.
+/// The system's lookup (or DoH when enabled), without the addresses `public` turns down.
 struct PublicDns;
 
 impl reqwest::dns::Resolve for PublicDns {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         Box::pin(async move {
-            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| public(a.ip())).collect();
+            let found: Vec<SocketAddr> = if crate::proxy::dns_active()
+                && let Some(r) = crate::dns::resolver()
+            {
+                r.lookup(name.as_str())
+                    .await
+                    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?
+                    .into_iter()
+                    .map(|ip| SocketAddr::new(ip, 0))
+                    .collect()
+            } else {
+                tokio::net::lookup_host((name.as_str(), 0)).await?.collect()
+            };
+            let addrs: Vec<SocketAddr> = found.into_iter().filter(|a| public(a.ip())).collect();
             if addrs.is_empty() {
                 return Err(format!("{} has no public address", name.as_str()).into());
             }

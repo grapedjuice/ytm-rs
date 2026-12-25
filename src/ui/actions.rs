@@ -252,6 +252,7 @@ impl App {
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
                 }
             }
+            Action::RadioChip(mix) => self.pick_radio_chip(mix),
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
                 // Dropped where the host wants it: As added, so By listener doesn't move it.

@@ -2,6 +2,7 @@
 # Shared files support several areas, so they don't trigger a label by themselves.
 # The coverage check reads the hub paths below.
 # hub: src/backend.rs
+# hub: src/dns.rs
 # hub: src/i18n.rs
 # hub: src/innertube.rs
 # hub: src/locale.rs

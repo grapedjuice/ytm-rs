@@ -2749,8 +2749,9 @@ impl Backend {
             }
         };
         let found = PREFETCH_WANT.scope(want, self.find_stream(&video_id, ask.map(|song| Ask { song, turn: SourceTurn::Next, held: Held::default() }), &moot)).await;
+        // (Nor for a live stream, which may never finish.)
         if !matches!(found, Ok(Found::Own(_)))
-            && let Some(s) = playing
+            && let Some(s) = playing.filter(|s| !s.is_live())
         {
             s.finished().await;
         }

@@ -190,6 +190,9 @@ impl Drop for Shared {
 /// Live HLS segments held at most (about a minute): a paused stream stops downloading there.
 const MAX_LIVE_SEGMENTS: usize = 12;
 
+/// How long a live playlist may go without listing anything new before it counts as failing.
+const LIVE_QUIET: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(60) };
+
 /// Bounded queue of live HLS audio segments pushed by the playlist poller and consumed by `HlsSource`.
 pub struct LiveBuffer {
     inner: Mutex<LiveInner>,
@@ -1140,6 +1143,7 @@ async fn run_live_hls(
     }
     let mut consecutive_playlist_failures = 0u32;
     let mut consecutive_seg_failures = 0u32;
+    let mut listed_new = std::time::Instant::now();
     'poll: loop {
         let poll = Duration::from_secs_f64((target_duration_s * 0.5).clamp(1.5, 5.0));
         tokio::select! {
@@ -1151,6 +1155,7 @@ async fn run_live_hls(
         }
         // Paused: it goes on from here, or from the oldest the playlist still has by then.
         if live.full() {
+            listed_new = std::time::Instant::now();
             continue;
         }
         let text = tokio::select! {
@@ -1171,10 +1176,20 @@ async fn run_live_hls(
                     .map_err(reqwest::Error::without_url)
             } => r,
         };
-        let text = match text {
-            Ok(t) => {
+        let playlist = text.map_err(anyhow::Error::from).and_then(|text| {
+            let playlist = crate::innertube::hls_playlist(&text);
+            let len = playlist.segments.len() as u64;
+            next_seq = resumes_at(next_seq, playlist.media_sequence, len);
+            if playlist.ended || playlist.media_sequence + len > next_seq {
+                listed_new = std::time::Instant::now();
+            }
+            anyhow::ensure!(listed_new.elapsed() < LIVE_QUIET, "nothing new for {} s", listed_new.elapsed().as_secs());
+            Ok(playlist)
+        });
+        let playlist = match playlist {
+            Ok(p) => {
                 consecutive_playlist_failures = 0;
-                t
+                p
             }
             Err(e) => {
                 consecutive_playlist_failures += 1;
@@ -1199,16 +1214,15 @@ async fn run_live_hls(
                 }
                 if consecutive_playlist_failures >= 4 {
                     let msg = format!("live HLS playlist failed: {e:#}");
-                    live.fail(msg.clone());
-                    shared.fail(msg, false, false);
+                    // The reader last: it asks `shared` why as soon as it hears.
+                    shared.fail(msg.clone(), false, false);
+                    live.fail(msg);
                     break;
                 }
                 continue;
             }
         };
-        let playlist = crate::innertube::hls_playlist(&text);
         target_duration_s = playlist.target_duration_s;
-        next_seq = resumes_at(next_seq, playlist.media_sequence, playlist.segments.len() as u64);
         let mut caught_up = true;
         for (i, (_, url)) in playlist.segments.into_iter().enumerate() {
             let seq = playlist.media_sequence + i as u64;
@@ -1257,8 +1271,8 @@ async fn run_live_hls(
                     }
                     if consecutive_seg_failures >= 6 {
                         let msg = format!("live HLS segment failed: {e:#}");
-                        live.fail(msg.clone());
-                        shared.fail(msg, false, false);
+                        shared.fail(msg.clone(), false, false);
+                        live.fail(msg);
                         break 'poll;
                     }
                     break;
@@ -3589,8 +3603,6 @@ mod tests {
         assert!(matches!(shared.claim(), super::Claim::Wait));
     }
 
-    /// A restored song's prefetch can wait hours for Play, past its URL's expiry: it asks
-    /// nothing more meanwhile, and once it plays, the rest comes from a fresh URL.
     /// Paused, a live stream stops downloading once a minute of it is here, and goes on from
     /// there afterwards, skipping nothing.
     #[tokio::test]
@@ -3662,6 +3674,60 @@ mod tests {
         assert_eq!(super::resumes_at(100, 0, 0), 100);
     }
 
+    /// A broadcast whose playlist keeps answering but stops moving is looked up afresh, and
+    /// fails if that doesn't help, rather than leave the player waiting for good.
+    #[tokio::test]
+    async fn a_live_playlist_that_stands_still_fails() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn({
+            let base = base.clone();
+            async move {
+                loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        request.push(socket.read_u8().await.unwrap());
+                    }
+                    let body = format!("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:1.0,\n{base}/0\n");
+                    let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = socket.write_all(answer.as_bytes()).await;
+                }
+            }
+        });
+        let shared = super::Shared::live(None);
+        let live = shared.live.clone().unwrap();
+        let media = super::Media::LiveHls(Box::new(super::LiveHls {
+            media_url: format!("{base}/list"),
+            media_sequence: 0,
+            target_duration_s: 1.0,
+            initial_segments: vec![format!("{base}/0")],
+            transport_stream: false,
+        }));
+        let asked = Arc::new(AtomicUsize::new(0));
+        let refresh: super::Refresh = Arc::new({
+            let asked = asked.clone();
+            move || {
+                asked.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async { anyhow::bail!("no other") })
+            }
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let download = super::download(client, media, String::new(), shared.clone(), Some(refresh));
+        tokio::time::timeout(Duration::from_secs(30), download).await.expect("it waited on");
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
+        assert!(live.pop().unwrap().is_some(), "what had come still plays");
+        assert!(live.pop().is_err());
+        assert!(shared.error().is_some_and(|e| e.contains("nothing new")));
+        server.abort();
+    }
+
+    /// A restored song's prefetch can wait hours for Play, past its URL's expiry: it asks
+    /// nothing more meanwhile, and once it plays, the rest comes from a fresh URL.
     #[tokio::test]
     async fn a_prefetch_held_past_its_url_expiry_plays_from_a_fresh_one() {
         use std::io::Read;

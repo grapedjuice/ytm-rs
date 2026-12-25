@@ -114,24 +114,19 @@ pub struct Endpoint {
     pub bootstrap: &'static [IpAddr],
 }
 
-/// Format a DoH URL for logs without its path, query, or fragment (custom providers
-/// such as NextDNS or Control D embed account tokens in the path).
-pub fn redact(u: &url::Url) -> String {
-    let host = u.host_str().unwrap_or_default();
-    match u.port() {
-        Some(port) => format!("{}://{host}:{port}", u.scheme()),
-        None => format!("{}://{host}", u.scheme()),
-    }
-}
-
 static ACTIVE: OnceLock<Setting> = OnceLock::new();
 static RESOLVER: OnceLock<Option<Resolver>> = OnceLock::new();
 
 /// Read the DNS setting once at launch. Call before `proxy::init` so HTTP clients pick it up.
 pub fn init(data_dir: &Path) {
     let s = load(data_dir);
-    if let Some(ep) = s.endpoint() {
-        log::info!("dns: DoH ({})", redact(&ep.url));
+    // Not a custom one's address: logs get shared, and it can be a private server or hold
+    // an account's token.
+    match &s {
+        Setting::System => {}
+        Setting::Cloudflare => log::info!("dns: DoH (Cloudflare)"),
+        Setting::Google => log::info!("dns: DoH (Google)"),
+        Setting::Custom(_) => log::info!("dns: DoH (custom)"),
     }
     let _ = ACTIVE.set(s);
 }
@@ -546,7 +541,7 @@ fn decode_response(buf: &[u8], expected_host: &str, expected_qtype: u16) -> anyh
     off += 4;
     ensure!(qname == want_host && qtype == expected_qtype && qclass == CLASS_IN, "DNS response question mismatch");
 
-    let mut cnames: HashMap<String, String> = HashMap::new();
+    let mut cnames: HashMap<String, (String, u64)> = HashMap::new();
     let mut records: Vec<(String, u16, u64, IpAddr)> = Vec::new();
 
     for _ in 0..ancount {
@@ -569,7 +564,7 @@ fn decode_response(buf: &[u8], expected_host: &str, expected_qtype: u16) -> anyh
         if rtype == TYPE_CNAME {
             let (target, consumed_end) = read_name(buf, rdata_start)?;
             ensure!(consumed_end == rdata_start + rdlen, "trailing bytes in CNAME record");
-            cnames.entry(owner).or_insert(target);
+            cnames.entry(owner).or_insert((target, ttl));
         } else if rtype == expected_qtype {
             match (rtype, rdata.len()) {
                 (TYPE_A, 4) => {
@@ -585,20 +580,21 @@ fn decode_response(buf: &[u8], expected_host: &str, expected_qtype: u16) -> anyh
     }
 
     // Follow the CNAME chain from the queried host; only accept records owned by a name
-    // on that verified chain.
+    // on that verified chain. The answer is good for as long as its shortest-lived link.
+    let mut min_ttl: Option<u64> = None;
     let mut allowed = HashSet::new();
     let mut cur = want_host;
     allowed.insert(cur.clone());
     for _ in 0..MAX_CNAME_HOPS {
-        let Some(next_name) = cnames.get(&cur) else { break };
+        let Some((next_name, ttl)) = cnames.get(&cur) else { break };
         if !allowed.insert(next_name.clone()) {
             break;
         }
+        min_ttl = Some(min_ttl.map_or(*ttl, |m| m.min(*ttl)));
         cur = next_name.clone();
     }
 
     let mut ips = Vec::new();
-    let mut min_ttl: Option<u64> = None;
     for (owner, _, ttl, ip) in records {
         if allowed.contains(&owner) {
             ips.push(ip);
@@ -621,14 +617,6 @@ mod tests {
         assert_eq!(parse("http://1.1.1.1/dns-query").unwrap_err().downcast::<BadAddress>().unwrap(), BadAddress::Scheme);
         assert_eq!(parse("1.1.1.1").unwrap_err().downcast::<BadAddress>().unwrap(), BadAddress::NotOne);
         assert_eq!(parse("https://user:pass@dns.example.com/dns-query").unwrap_err().downcast::<BadAddress>().unwrap(), BadAddress::NotOne);
-    }
-
-    #[test]
-    fn redacts_custom_doh_urls() {
-        let u = parse("https://dns.nextdns.io/secret123/device?token=abc").unwrap();
-        assert_eq!(redact(&u), "https://dns.nextdns.io");
-        let with_port = parse("https://dns.example.com:8443/private/path").unwrap();
-        assert_eq!(redact(&with_port), "https://dns.example.com:8443");
     }
 
     #[test]
@@ -682,6 +670,11 @@ mod tests {
         let (ips, ttl) = decode_response(&resp, "example.com", TYPE_A).unwrap();
         assert_eq!(ips, vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))]);
         assert_eq!(ttl, 120);
+
+        // An alias that changes sooner than the address it leads to counts too.
+        let mut short = resp.clone();
+        short[cname_target_off - 6..cname_target_off - 2].copy_from_slice(&[0, 0, 0, 45]);
+        assert_eq!(decode_response(&short, "example.com", TYPE_A).unwrap().1, 45);
 
         // Wrong expected host or qtype fails validation.
         assert!(decode_response(&resp, "other.com", TYPE_A).is_err());

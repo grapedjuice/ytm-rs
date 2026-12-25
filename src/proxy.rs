@@ -694,6 +694,7 @@ fn apply_via(b: reqwest::ClientBuilder, s: &Setting, via: Option<url::Url>, dns:
 pub fn pass_to(cmd: &mut std::process::Command) {
     let v = match (active(), RELAY.get()) {
         (_, Some(port)) if needs_relay() => format!("http://127.0.0.1:{port}"),
+        (_, None) if dns_active() => NO_RELAY.to_owned(),
         (Setting::Off, _) => "off".to_owned(),
         (Setting::Custom(u), _) => u.clone(),
         (Setting::System, _) => "system".to_owned(),
@@ -702,6 +703,10 @@ pub fn pass_to(cmd: &mut std::process::Command) {
 }
 
 static RELAY: OnceLock<u16> = OnceLock::new();
+
+/// Where the relay should be but couldn't start, with custom DNS on: a proxy nothing
+/// answers at, so what needs the relay fails visibly rather than use the system's DNS.
+const NO_RELAY: &str = "http://127.0.0.1:9";
 
 /// Whether the sign-in windows (or yt-dlp) need the local CONNECT relay: Chromium can't
 /// sign in to a SOCKS proxy at all, and for an HTTP one it would ask in a box of its own;
@@ -821,14 +826,12 @@ pub fn ytdlp_args() -> Vec<String> {
 /// `v6`: over IPv6 alone, as the app is: it downloads from the URL yt-dlp gets. Not where
 /// it goes through the local relay, which is on IPv4 and sees to that itself (`connect`).
 fn ytdlp_args_for(s: &Setting, via: Option<url::Url>, v6: bool) -> Vec<String> {
-    let v6 = v6 && via.is_none() && !(dns_active() && RELAY.get().is_some());
+    let v6 = v6 && via.is_none() && !dns_active();
     let mut args = match (s, via) {
         (_, Some(p)) if !has_login(&p) => vec!["--proxy".into(), p.to_string()],
-        (_, None) if dns_active() => match RELAY.get() {
-            Some(port) => vec!["--proxy".into(), format!("http://127.0.0.1:{port}")],
-            None if matches!(s, Setting::Off) => vec!["--proxy".into(), String::new()],
-            None => vec![],
-        },
+        (_, None) if dns_active() => {
+            vec!["--proxy".into(), RELAY.get().map_or_else(|| NO_RELAY.to_owned(), |port| format!("http://127.0.0.1:{port}"))]
+        }
         (Setting::Off, None) => vec!["--proxy".into(), String::new()],
         _ => vec![],
     };

@@ -323,7 +323,7 @@ pub fn load(data_dir: &Path) -> Vec<UserSource> {
 
 /// Save the list, in the user's order, and put it to use.
 pub fn save(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
-    store(data_dir, list)?;
+    store(data_dir, list, as_saved())?;
     AS_SAVED.store(true, std::sync::atomic::Ordering::Release);
     LOST.store(false, std::sync::atomic::Ordering::Release);
     set_current(list);
@@ -339,7 +339,13 @@ fn read(data_dir: &Path) -> anyhow::Result<Option<Vec<UserSource>>> {
 
 /// An empty list too is saved as one (`[]`), not by deleting what was: a delete the
 /// credential store failed would leave the old list there, to come back on the next start.
-fn store(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
+/// If it's not what was saved that was changed (`as_saved`), but nothing or a list that couldn't
+/// be read, nobody removed what's missing from it, and a phone is to keep that. That comes first:
+/// the list is never there without it.
+fn store(data_dir: &Path, list: &[UserSource], as_saved: bool) -> anyhow::Result<()> {
+    if !as_saved {
+        crate::aerilink::drop_saved_sources(data_dir)?;
+    }
     crate::vault::set(VAULT, data_dir, &serde_json::to_vec(list)?)
 }
 
@@ -3713,7 +3719,7 @@ mod tests {
             UserSource { url: "https://example.com/t0ken?key=s3cret".into(), name: "Second, listed first".into(), id: "b".into(), enabled: false, allow_downloads: true },
             UserSource { url: "http://127.0.0.1:8080/".into(), name: "First".into(), id: "a".into(), enabled: true, allow_downloads: false },
         ];
-        store(&dir, &list).unwrap();
+        store(&dir, &list, true).unwrap();
         assert_eq!(read(&dir).unwrap().as_deref(), Some(&list[..]));
         // Not in a file anyone else could read the token from. Where the vault keeps
         // it in a file (tests leave the desktop's keyring alone, `vault`), that's one
@@ -3736,9 +3742,17 @@ mod tests {
             crate::vault::set(VAULT, &dir, damaged).unwrap();
             assert!(read(&dir).is_err(), "that's not the same as nothing");
         }
-        store(&dir, &list[..1]).unwrap();
-        assert_eq!(read(&dir).unwrap().as_deref(), Some(&list[..1]));
-        store(&dir, &[]).unwrap();
+        // Changed, it leaves what was noted for a phone alone. Saved in place of one that can't be
+        // read, it doesn't: the phone would take the others for removed.
+        std::fs::write(dir.join("link.json"), "{}").unwrap();
+        crate::vault::set("link-sources", &dir, b"{}").unwrap();
+        for as_saved in [true, false] {
+            store(&dir, &list[..1], as_saved).unwrap();
+            assert_eq!(read(&dir).unwrap().as_deref(), Some(&list[..1]));
+            assert_eq!(crate::aerilink::saved_sources(&dir).is_some(), as_saved);
+        }
+        crate::vault::delete("link-sources", &dir);
+        store(&dir, &[], true).unwrap();
         // Saved as an empty list, not left to a delete that may not take.
         assert_eq!(crate::vault::get(VAULT, &dir).as_deref(), Some(&b"[]"[..]), "an empty list is saved as one");
         assert!(read(&dir).unwrap().is_some_and(|l| l.is_empty()));

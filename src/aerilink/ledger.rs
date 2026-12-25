@@ -191,6 +191,17 @@ pub fn saved_sources(data_dir: &Path) -> Option<Marks> {
     serde_json::from_slice(&crate::vault::get(VAULT, data_dir)?).ok()
 }
 
+/// The sources that are about to be saved don't take the place of the ones that were: what was
+/// noted of those goes, or they'd count as removed. It's written over, not deleted: where the
+/// credential store refuses that too, it goes to a file, which is read before the store.
+pub fn drop_saved_sources(data_dir: &Path) -> anyhow::Result<()> {
+    // Without `link.json` there was never a phone to note them for.
+    if !data_dir.join(FILE).exists() {
+        return Ok(());
+    }
+    crate::vault::set(VAULT, data_dir, b"null")
+}
+
 /// Whether `saved`, a settings file, is whole and holds the number `stamp`.
 fn stamped(saved: &str, stamp: u64) -> bool {
     // A line break in a value is written as `\n`, so only the end of it all looks like this.
@@ -788,6 +799,34 @@ mod tests {
         // What was changed or deleted before is no news to the next one.
         assert!(l.walk(Kind::Hidden, &items(&[("s:a", "A2")]), NOW + 2).is_empty());
         assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", 0)]));
+    }
+
+    #[test]
+    fn sources_saved_over_ones_that_couldnt_be_read_remove_none_of_them() {
+        let dir = std::env::temp_dir().join(format!("ytm-aerilink-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        drop_saved_sources(&dir).unwrap();
+        assert!(crate::vault::get(VAULT, &dir).is_none(), "there was never a phone");
+        std::fs::write(dir.join(FILE), "{}").unwrap();
+        let at_start = |now: u64, ids: &[(&str, &str)]| {
+            let mut l = Ledger::load(&dir);
+            l.put_sources(saved_sources(&dir));
+            l.walk(Kind::Sources, &items(ids), now);
+            l.save_sources(&dir);
+            super::super::saved(Duration::MAX);
+            told(&l, Kind::Sources)
+        };
+        at_start(NOW, &[("a", "A"), ("b", "B")]);
+        // The list can't be read. "c" is added by hand, with no phone there, and Aeri starts again.
+        drop_saved_sources(&dir).unwrap();
+        let lost = at_start(NOW + 1, &[("c", "C")]);
+        // After that, what's gone was removed.
+        let removed = at_start(NOW + 2, &[]);
+        crate::vault::delete(VAULT, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(lost, times(&[("c", 0)]));
+        assert_eq!(removed, times(&[("c", -((NOW + 2) as i64))]));
     }
 
     /// A settings file as eframe writes it.

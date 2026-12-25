@@ -45,7 +45,7 @@ use crate::airplay::pair::{self, Cipher};
 use crate::model::Track;
 use crate::remote::RepeatMode;
 
-pub use ledger::{IMPORTED, Kind, Ledger, Marks, STAMP, When, hash, saved_sources};
+pub use ledger::{IMPORTED, Kind, Ledger, Marks, STAMP, When, drop_saved_sources, hash, saved_sources};
 
 /// Where it listens, unless something else does: phones go by the port that's advertised.
 const PORT: u16 = 26541;

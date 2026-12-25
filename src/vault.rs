@@ -259,7 +259,14 @@ mod either {
     /// there at all, and what was saved is in the file.
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn may_hold(e: &anyhow::Error) -> bool {
-        !cfg!(target_os = "linux") || matches!(e.downcast_ref(), Some(keyring::Error::NoStorageAccess(_)))
+        !cfg!(target_os = "linux") || locked(e)
+    }
+
+    /// Whether it's the Secret Service that's locked. One with no default keyring gives the
+    /// same error around another: it has looked in all the others by then, and found nothing.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub fn locked(e: &anyhow::Error) -> bool {
+        matches!(e.downcast_ref(), Some(keyring::Error::NoStorageAccess(e)) if format!("{e:?}") != "NoResult")
     }
 
     /// An error: there may be one, but it can't be read.
@@ -338,6 +345,35 @@ pub fn set(name: &str, data_dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
 pub fn delete(name: &str, data_dir: &Path) {
     if let Err(e) = backend::delete(&key(name, data_dir), data_dir) {
         log::warn!("couldn't delete {name} from the credential store: {e:#}");
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+mod answers {
+    /// Named as the Secret Service's own are, which are made in a crate of the keyring's.
+    #[derive(Debug)]
+    enum Answer {
+        Locked,
+        NoResult,
+        Prompt,
+    }
+
+    impl std::fmt::Display for Answer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("no secret")
+        }
+    }
+
+    impl std::error::Error for Answer {}
+
+    #[test]
+    fn no_default_keyring_isnt_a_locked_one() {
+        let locked = |e: keyring::Error| super::either::locked(&e.into());
+        assert!(locked(keyring::Error::NoStorageAccess(Box::new(Answer::Locked))));
+        assert!(locked(keyring::Error::NoStorageAccess(Box::new(Answer::Prompt))));
+        assert!(!locked(keyring::Error::NoStorageAccess(Box::new(Answer::NoResult))));
+        assert!(!locked(keyring::Error::PlatformFailure(Box::new(Answer::Locked))));
+        assert!(!locked(keyring::Error::NoEntry));
     }
 }
 

@@ -364,7 +364,7 @@ fn on_event(app: &mut App, e: Event) {
             sync(app);
         }
         Event::Req { from, name, cmd } => {
-            log::info!("jam: {name} asks {cmd:?}");
+            log::info!("jam: a guest asks to {}", if cmd.is_control() { "control playback" } else { "add a song" });
             host_request(app, from, name, cmd);
         }
         Event::Notice(m) => {
@@ -529,7 +529,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             return;
         }
         let Some(right_away) = host_takes(&app.jam, &from, &cmd, upcoming(app)) else {
-            log::info!("jam: {name}'s song not taken: adding is off or their songs waiting reached the cap");
+            log::info!("jam: a guest's song not taken: adding is off or their songs waiting reached the cap");
             return;
         };
         now = right_away;
@@ -585,7 +585,11 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
 }
 
 /// Songs the host adds have their own turn even if a guest queued the same song.
-pub fn host_entry(app: &mut App, track: Track, next: bool) -> Entry {
+pub fn host_entry(app: &mut App, mut track: Track, next: bool) -> Entry {
+    // Home's songs come without a length, which Up next would leave blank.
+    if track.duration.is_none() {
+        track.duration = crate::downloads::duration(&track.id).or_else(|| app.queue.duration(&track.id)).or_else(|| app.lists.duration(&track.id));
+    }
     if !app.jam.is_host() || app.jam.you.is_empty() {
         return track.into();
     }

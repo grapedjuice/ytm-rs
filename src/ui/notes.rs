@@ -294,7 +294,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 ui.add_space(22.0);
                 let label = if available.is_some() { crate::tr!("window-update-available") } else if ready { crate::tr!("window-update-ready") } else { crate::tr!("settings-whats-new") };
                 let mut j = LayoutJob::default();
-                j.append(&label.to_uppercase(), 0.0, TextFormat { font_id: theme::semibold(12.0), color: theme::text_dim(), extra_letter_spacing: 1.0, ..Default::default() });
+                j.append(&crate::i18n::upper(label), 0.0, TextFormat { font_id: theme::semibold(12.0), color: theme::text_dim(), extra_letter_spacing: 1.0, ..Default::default() });
                 ui.label(j);
             });
             ui.add_space(8.0);
@@ -353,6 +353,8 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     });
     if close || modal.should_close() {
         app.notes_dialog = None;
+        // A question may have waited for it.
+        ctx.request_repaint();
     }
     if restart {
         app.notes_dialog = None;

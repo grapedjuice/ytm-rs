@@ -1,7 +1,8 @@
 //! YouTube's "Most replayed" graph: how often each part of a video is watched again,
 //! drawn over the seek bar. Only youtube.com's own web client gets it (YouTube Music's
 //! `next` never carries it), for uploads with enough views: popular songs and music
-//! videos have it, songs with a few thousand plays don't.
+//! videos have it, songs with a few thousand plays don't. The same answer holds the
+//! video's public like count, read alongside so it costs no other request.
 
 use serde_json::{Value, json};
 
@@ -52,9 +53,18 @@ impl Heatmap {
     }
 }
 
-/// `video_id`'s replay graph, `None` when YouTube has none for it. Asked signed out, as
-/// a visitor to youtube.com, so looking it up leaves no trace on the account.
-pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Option<Heatmap>> {
+/// What youtube.com's watch page says about a video, from one `next` answer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WatchInfo {
+    /// `None` when YouTube has no replay graph for it.
+    pub heatmap: Option<Heatmap>,
+    /// `None` when they're hidden or the like button isn't there.
+    pub likes: Option<u64>,
+}
+
+/// `video_id`'s replay graph and like count. Asked signed out, as a visitor to
+/// youtube.com, so looking it up leaves no trace on the account.
+pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<WatchInfo> {
     let en = crate::locale::ENGLISH;
     let body = json!({
         "context": {"client": {"clientName": "WEB", "clientVersion": VERSION, "hl": en.hl, "gl": en.gl}},
@@ -74,7 +84,30 @@ pub async fn fetch(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Opt
         .error_for_status()?
         .json()
         .await?;
-    Ok(parse(&v))
+    Ok(WatchInfo { heatmap: parse(&v), likes: likes(&v) })
+}
+
+/// The like count on the watch page's like button. Its spoken text has the exact number
+/// ("like this video along with 6,950,622 other people", in English as asked), and none
+/// at all with no likes; its label is the short form ("6.9M", "0"), or just "Like" when
+/// the uploader hides the count.
+fn likes(v: &Value) -> Option<u64> {
+    let button = &find(v, "segmentedLikeDislikeButtonViewModel")?["likeButtonViewModel"]["likeButtonViewModel"]["toggleButtonViewModel"]
+        ["toggleButtonViewModel"]["defaultButtonViewModel"]["buttonViewModel"];
+    let exact = button["accessibilityText"].as_str().and_then(|s| {
+        let digits: String = s.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit() || *c == ',').filter(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    });
+    exact.or_else(|| crate::ytm::count(button["title"].as_str()?))
+}
+
+/// The first value under `key`, anywhere in `v`.
+fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|v| find(v, key))),
+        Value::Array(a) => a.iter().find_map(|v| find(v, key)),
+        _ => None,
+    }
 }
 
 /// The graph in a `next` response: `macroMarkersListEntity` among its entity updates.
@@ -228,6 +261,50 @@ mod tests {
         }
         // Flat between two equal points.
         assert!(h.at(0.15).abs() < 1e-5);
+    }
+
+    /// A `next` answer's like button, as YouTube gives it.
+    fn liked(title: &str, spoken: &str) -> Value {
+        let button = json!({"buttonViewModel": {"iconName": "LIKE", "title": title, "accessibilityText": spoken}});
+        json!({"contents": {"twoColumnWatchNextResults": {"results": {"results": {"contents": [
+            {"videoPrimaryInfoRenderer": {"videoActions": {"menuRenderer": {"topLevelButtons": [
+                {"segmentedLikeDislikeButtonViewModel": {"likeButtonViewModel": {"likeButtonViewModel": {"toggleButtonViewModel": {"toggleButtonViewModel": {
+                    "defaultButtonViewModel": button,
+                    "toggledButtonViewModel": {"buttonViewModel": {"title": "7M", "accessibilityText": "unlike"}},
+                }}}}}},
+            ]}}}},
+        ]}}}}})
+    }
+
+    #[test]
+    fn likes_are_read_exactly() {
+        // As YouTube gave them in December 2026.
+        assert_eq!(likes(&liked("6.9M", "like this video along with 6,950,622 other people")), Some(6_950_622));
+        assert_eq!(likes(&liked("3.8K", "like this video along with 3,872 other people")), Some(3_872));
+    }
+
+    #[test]
+    fn the_short_form_stands_in_for_the_exact_number() {
+        // No likes yet: the spoken text has no number.
+        assert_eq!(likes(&liked("0", "like this video")), Some(0));
+        assert_eq!(likes(&liked("269K", "like this video")), Some(269_000));
+    }
+
+    #[test]
+    fn hidden_or_missing_likes_are_none() {
+        assert_eq!(likes(&liked("Like", "like this video")), None);
+        assert_eq!(likes(&json!({"contents": {}})), None);
+    }
+
+    #[test]
+    fn the_graph_and_the_likes_come_from_one_answer() {
+        let mut v = response(&BRIGHTSIDE, 2230);
+        v["contents"] = liked("6.9M", "like this video along with 6,950,622 other people")["contents"].take();
+        assert_eq!(parse(&v).expect("a graph").points.len(), 100);
+        assert_eq!(likes(&v), Some(6_950_622));
+        // Neither needs the other.
+        assert_eq!(likes(&response(&BRIGHTSIDE, 2230)), None);
+        assert_eq!(parse(&liked("0", "like this video")), None);
     }
 
     #[test]

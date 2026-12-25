@@ -1,9 +1,9 @@
-//! Themes. Each is one file in `assets/themes/presets/<id>.json`, a complete description of
-//! the app's look over a base of stock YouTube Music and Better Lyrics: a field a theme leaves
+//! Themes. Each is one file, a complete description of the app's look over a base of stock YouTube Music and Better Lyrics: a field a theme leaves
 //! out looks stock, never like another theme. Better Lyrics community themes
 //! (github.com/better-lyrics/themes) are ported from their stylesheets, in YouTube Music's
 //! units (1 rem = 10 px). No code may branch on a theme's id: everything a theme can do is a
-//! field here, available to all of them. Covers live in `assets/themes/covers/<id>.jpg`.
+//! field here, available to all of them. The app comes with the two in
+//! `assets/themes/presets/<id>.json`; the rest are installed from where they're shared.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -20,6 +20,20 @@ const OLD_DEFAULT_ID: &str = "ytm-rs";
 /// The id a theme has now, given that one or the one it had before.
 pub fn current_id(id: &str) -> &str {
     if id == OLD_DEFAULT_ID { DEFAULT_ID } else { id }
+}
+
+/// The themes the app came with until they were only had from the site, by their ids there:
+/// one still in someone's settings is fetched again (`is_retired`).
+const RETIRED: &[&str] = &[
+    "ad-nextgen", "apple-music-v3", "apple-music", "burn", "clarity-theme", "colorful-vocals", "darky", "dynamic-background", "eblp", "expressive",
+    "fluent", "glassy-blur", "lucid", "lyric-glow", "material3", "minimal", "minimalism-music", "modern-player", "opacity-based-karaoke",
+    "recover-theme", "spicy-for-ytm", "spinning-record", "spotifont", "spotlight", "sustain", "thejosueps-equal-tweaks-id", "wolfthee-theme-bytm",
+    "youtube-tv-theme",
+];
+
+/// Whether `id` is a theme the app came with once, and doesn't now.
+pub fn is_retired(id: &str) -> bool {
+    RETIRED.contains(&id)
 }
 
 // ------------------------------------------------------------------ background
@@ -1126,6 +1140,16 @@ pub enum PlayerBar {
 
 #[derive(Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum BarAlign {
+    /// The middle of the window, moved over where the sidebar is in the way.
+    #[default]
+    Window,
+    /// The middle of what's beside the sidebar.
+    Content,
+}
+
+#[derive(Clone, Copy, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProgressAt {
     /// Along the bar's top edge.
     #[default]
@@ -1165,6 +1189,8 @@ pub struct Chrome {
     pub bar_margin: [f32; 2],
     /// A floating bar's widest, points.
     pub bar_max_px: Option<f32>,
+    /// What a floating bar is centered on, with `app.sidebar_full_height`.
+    pub bar_align: BarAlign,
     pub progress_at: ProgressAt,
     pub progress_px: f32,
     /// "accent", "white" or "#rrggbb".
@@ -1297,6 +1323,7 @@ impl Default for Chrome {
             bar_color: String::new(),
             bar_margin: [14.0, 14.0],
             bar_max_px: None,
+            bar_align: BarAlign::Window,
             progress_at: ProgressAt::Top,
             progress_px: 3.0,
             progress_color: "accent".into(),
@@ -1429,6 +1456,8 @@ pub struct AppStyle {
     pub sidebar: SidebarStyle,
     pub sidebar_alpha: f32,
     pub sidebar_border: f32,
+    /// Down to the window's bottom edge, beside a floating bar instead of above it.
+    pub sidebar_full_height: bool,
     pub bar_alpha: f32,
     pub bar_border: bool,
     pub nav: NavStyle,
@@ -1948,6 +1977,7 @@ impl Default for AppStyle {
             sidebar: SidebarStyle::Transparent,
             sidebar_alpha: 0.28,
             sidebar_border: 0.0,
+            sidebar_full_height: false,
             bar_alpha: 1.0,
             bar_border: false,
             nav: NavStyle::Pill,
@@ -2126,7 +2156,7 @@ pub fn hex(s: &str) -> Option<Color32> {
 
 const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/theme_presets.rs"));
 
-/// Every built-in theme: the app's own and Classic first, then the rest by name.
+/// Every built-in theme: the app's own, then Classic.
 pub fn all() -> &'static [Preset] {
     static ALL: OnceLock<Vec<Preset>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -2140,23 +2170,32 @@ pub fn all() -> &'static [Preset] {
                 }
             })
             .collect();
-        let rank = |p: &Preset| match p.id.as_str() {
-            DEFAULT_ID => 0,
-            "classic" => 1,
-            _ => 2,
-        };
-        v.sort_by_key(|p| (rank(p), p.name.to_lowercase()));
+        v.sort_by_key(|p| p.id != DEFAULT_ID);
         v
     })
 }
 
 /// The theme by this id: a built-in one, else an installed one, else the app's own.
 pub fn get(id: &str) -> &'static Preset {
+    find(id).unwrap_or(&all()[0])
+}
+
+/// The theme by this id, if it's here.
+pub fn find(id: &str) -> Option<&'static Preset> {
     let id = current_id(id);
-    if let Some(p) = all().iter().find(|p| p.id == id) {
-        return p;
-    }
-    registry().iter().copied().find(|p| p.id == id).unwrap_or(&all()[0])
+    all().iter().find(|p| p.id == id).or_else(|| registry().iter().copied().find(|p| p.id == id))
+}
+
+/// The pill mini player's lyrics, in any theme: as the theme Lucid, by drago-oo, had them
+/// when it came with the app. No theme, so it's in no list.
+pub fn pill_lyrics() -> &'static LyricStyle {
+    static PILL: OnceLock<LyricStyle> = OnceLock::new();
+    PILL.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/themes/pill-lyrics.json")).unwrap_or_else(|e| {
+            log::error!("pill lyrics: {e}");
+            LyricStyle::default()
+        })
+    })
 }
 
 /// The theme in use. Null is the app's own, so nothing has to be set up before the first read.
@@ -2218,7 +2257,7 @@ pub fn themes_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("themes")
 }
 
-/// Whether `id` is one of the themes the app comes with, or was: no other theme takes it.
+/// Whether `id` is one of the themes the app comes with: no other theme takes it.
 pub fn is_builtin(id: &str) -> bool {
     let id = current_id(id);
     all().iter().any(|p| p.id == id)
@@ -2490,12 +2529,6 @@ pub fn sanitize(p: &mut Preset) -> usize {
     fix.0
 }
 
-/// The preset's cover thumbnail (JPEG), if it has one.
-pub fn cover(id: &str) -> Option<&'static [u8]> {
-    const COVERS: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/theme_covers.rs"));
-    COVERS.iter().find(|(k, _)| *k == id).map(|(_, b)| *b)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2536,12 +2569,48 @@ mod tests {
         assert!(all().iter().all(|p| p.app.nav_item.playlists_plus), "a built-in theme hides the +");
     }
 
-    /// Every theme has a cover for its card in Settings.
+    /// The sidebar ends above a floating bar unless a theme says otherwise, and the bar then
+    /// keeps to the middle of the window.
     #[test]
-    fn themes_have_covers() {
-        for p in all().iter().filter(|p| p.source != "Aeri") {
-            assert!(cover(&p.id).is_some(), "{} has no cover", p.id);
+    fn a_full_height_sidebar_is_off_unless_a_theme_says_so() {
+        assert!(!AppStyle::default().sidebar_full_height && Chrome::default().bar_align == BarAlign::Window);
+        let app = |json: &str| serde_json::from_str::<AppStyle>(json).unwrap().sidebar_full_height;
+        assert!(!app("{}"));
+        assert!(app(r#"{"sidebar_full_height": true}"#));
+        let chrome = |json: &str| serde_json::from_str::<Chrome>(json).unwrap().bar_align;
+        assert!(chrome("{}") == BarAlign::Window);
+        assert!(chrome(r#"{"bar_align": "window"}"#) == BarAlign::Window);
+        assert!(chrome(r#"{"bar_align": "content"}"#) == BarAlign::Content);
+        // One this version doesn't know is refused, as with the bar's other named values.
+        for json in [r#"{"bar_align": "left"}"#, r#"{"player_bar": "left"}"#] {
+            assert!(matches!(parse(&format!(r#"{{"id": "test-bar-align", "chrome": {json}}}"#)), Err(InstallError::NewerFormat)), "{json}");
         }
+        assert!(all().iter().all(|p| !p.app.sidebar_full_height && p.chrome.bar_align == BarAlign::Window), "a built-in theme changed");
+    }
+
+    /// Only the app's own two come with it. The ones that did are for anyone to install, by
+    /// the ids they had.
+    #[test]
+    fn the_app_comes_with_two_themes() {
+        let ids: Vec<&str> = all().iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["aeri", "classic"]);
+        assert_eq!(RETIRED.len(), 28);
+        for id in RETIRED {
+            assert!(valid_id(id) && !is_builtin(id) && is_retired(id), "{id}");
+        }
+        assert!(["aeri", "classic", "ytm-rs", "midnight-drive", ""].iter().all(|id| !is_retired(id)));
+    }
+
+    /// The pill's lyrics are read from their file, and are no theme's.
+    #[test]
+    fn the_pill_has_its_own_lyrics() {
+        let style: Result<LyricStyle, _> = serde_json::from_str(include_str!("../assets/themes/pill-lyrics.json"));
+        assert!(style.is_ok(), "{:?}", style.err());
+        let l = pill_lyrics();
+        assert!(matches!(l.agent_align, AgentAlign::Same));
+        assert_eq!((l.font.as_str(), l.dim_alpha, l.rest_scale, l.long_glow_alpha, l.early_scroll), ("SF Pro Display", 0.2, 0.95, 1.0, 0.67));
+        assert_eq!(l.upcoming.len(), 6);
+        assert!(find("lucid").is_none() && !is_builtin("lucid"));
     }
 
     /// No theme gets a feature by name: nothing outside this file's tests looks at an id.
@@ -2556,8 +2625,8 @@ mod tests {
                     stack.push(path);
                 } else if path.extension().is_some_and(|x| x == "rs") && !path.ends_with("preset.rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
-                    for (file, _) in FILES {
-                        assert!(!text.contains(&format!("id == \"{file}\"")), "{} branches on the theme {file}", path.display());
+                    for id in FILES.iter().map(|(id, _)| id).chain(RETIRED) {
+                        assert!(!text.contains(&format!("id == \"{id}\"")), "{} branches on the theme {id}", path.display());
                     }
                     assert!(!text.contains("has_light"), "{} has a per-theme switch", path.display());
                     assert!(!text.contains("default_theme") || path.parent().is_some_and(|d| d.ends_with("ui")) && path.ends_with("mod.rs"), "{} has a per-theme switch", path.display());

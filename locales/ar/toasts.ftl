@@ -69,3 +69,5 @@ recognize-play = تشغيل
 recognize-playlist = إضافة إلى قائمة التشغيل
 recognize-cancel = إلغاء
 recognize-dismiss = تجاهل
+toast-lyrics-saved = تم حفظ الكلمات
+toast-lyrics-reset-failed = تعذّرت إعادة ضبط الكلمات

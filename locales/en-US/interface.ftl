@@ -45,14 +45,6 @@ ui-duration-minutes = { $minutes } min
 ui-duration-minutes-seconds = { $minutes } min, { $seconds } sec
 ui-duration-hours = { $hours } hr
 ui-duration-hours-minutes = { $hours } hr, { $minutes } min
-ui-duration-days = { $days ->
-    [one] 1 day
-   *[other] { $days } days
-}
-ui-duration-days-hours = { $days ->
-    [one] 1 day
-   *[other] { $days } days
-}, { $hours } hr
 ui-now-playing = Now playing
 ui-open-now-playing = Open now playing
 ui-close-now-playing = Close now playing
@@ -65,6 +57,7 @@ ui-empty-queue = Nothing queued yet
 ui-auto-similar = Autoplay similar songs
 ui-add-queue = Add to queue
 ui-remove-queue = Remove from queue
+ui-quick-add-hint = { $key }+click to add to { $playlist }
 ui-add-playlist = Add to playlist
 ui-suggested-songs = Suggested songs
 ui-suggested-refresh = Refresh
@@ -77,9 +70,12 @@ ui-like-song = Like song
 ui-dislike-song = Dislike song
 ui-hide-song = Hide song
 ui-unhide-song = Unhide song
+ui-hide-artist = Hide artist
+ui-unhide-artist = Unhide artist
 ui-unlike = Remove like
 ui-remove-dislike = Remove dislike
 ui-undo = Undo
+ui-change = Change
 ui-undo-shortcut = Undo (Ctrl+Z)
 ui-done = Done
 ui-select = Select

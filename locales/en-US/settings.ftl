@@ -22,6 +22,13 @@ settings-group-listening = Listening
 settings-group-look = Look
 settings-group-accounts = Accounts
 settings-group-app = App
+settings-group-more = More
+# The headings inside a category: Appearance has the first three, Playback and Lyrics one each.
+settings-section-text = Text and size
+settings-section-layout = Layout
+settings-section-motion = Motion
+settings-section-between-songs = Between songs
+settings-section-translation = Translation and romanization
 # Above the settings a search finds, where a category's name goes otherwise.
 settings-search-results = Search results
 # Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
@@ -56,6 +63,8 @@ settings-no-channel = { $name } (No channel)
 settings-another-channel = Another channel
 settings-channel-not-during-transfer = Not while a transfer runs
 settings-switching = Switching…
+settings-music-premium = My account has YouTube Music Premium
+settings-music-premium-desc = Turn on if songs are slow to start while signed in with Music Premium. They start through the faster built-in player, and if YouTube refuses one, it plays the usual way.
 
 ## Playback
 
@@ -89,6 +98,10 @@ settings-double-click-play = Double-click to play songs
 settings-double-click-play-desc = A single click on a song in a list selects it instead of playing; double-click to play.
 settings-hide-explicit-songs = Hide explicit songs
 settings-hide-explicit-songs-desc = Leave songs marked E out of lists, search, the queue and autoplay. Ones already playing finish.
+settings-hidden-artists = Hidden artists
+settings-hidden-artists-none = No artists are hidden. To hide one, use Hide artist on their page or in a song's menu.
+settings-hidden-songs = Hidden songs
+settings-hidden-songs-none = No songs are hidden. To hide one, use Hide song in its menu.
 settings-playlist-suggestions = Suggested songs in playlists
 settings-playlist-suggestions-desc = Under your own playlists, songs YouTube Music suggests for them, each with a button to add it.
 settings-show-podcasts = Show podcasts
@@ -191,8 +204,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts.
+settings-playback-speed-desc = Play songs faster or slower, in another key, with reverb or more bass, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
+settings-podcast-speed = Podcast speed
+settings-podcast-speed-desc = Podcast episodes play at this speed instead, and it stays set when Aeri starts again. The player bar's speed changes it while an episode plays.
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
 settings-transpose = Transpose
@@ -203,7 +218,21 @@ settings-reverb-room-size = Room size
 settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
+settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+
+## Remembered songs: those with an equalizer, speed and effects of their own.
+
+settings-remembered-songs = Remembered songs
+# In a song's list of settings, after its speed: { $preset } is an equalizer preset, "Custom" or "Off".
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Forget
+settings-remembered-forget-all = Forget all
+settings-remembered-count =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 
 ## Sources: audio sources the listener adds themselves, asked for a song before YouTube Music. Aeri comes with none.
 
@@ -227,6 +256,8 @@ settings-source-no-search = That source can't look up songs, so it can't be used
 settings-source-declined = This source doesn't accept requests from Aeri.
 settings-source-already-added = That source is already in your list.
 settings-source-save-failed = Couldn't save your sources: { $error }
+# Under a source in the list, when its Test found that it works.
+settings-source-answered = This source answered.
 
 ## Music videos
 
@@ -259,10 +290,13 @@ settings-roman-only-desc = Show the romanization in place of each line. Keep the
 settings-translation = Translation
 settings-translation-desc = Translated by Unison, or Google when it can't. Lyrics that ship their own translation use it.
 settings-translate-into = Translate into
+settings-translate-fallback = Fallback translation language
+settings-translate-fallback-desc = Used when the song's lyrics are already in the main translation language.
+settings-translate-fallback-none = None
 settings-skip-translation = Don't translate these languages
 settings-skip-translation-desc = Keep the original lyrics when the source identifies one of these languages. Romanization still works.
 settings-lyrics-look = Lyrics style
-settings-lyrics-look-desc = Another theme's lyrics, such as Spicy's, while the rest of the app keeps yours.
+settings-lyrics-look-desc = Another installed theme's lyrics, while the rest of the app keeps yours.
 settings-text-size = Text size
 settings-text-size-desc = Make the lyrics larger or smaller. Works on top of the theme's own size.
 settings-larger = Larger
@@ -302,7 +336,7 @@ settings-earlier = Earlier
 
 settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
-settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the toolbar under the lyrics picks a different one for a single song.
+settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the ⋯ menu in Now playing picks a different one for a single song.
 settings-lower = Lower
 settings-higher = Higher
 
@@ -321,10 +355,14 @@ settings-accent-coloured-controls = Accent-colored controls
 settings-accent-coloured-controls-desc = The play button and volume slider in the accent color, like the progress line.
 settings-always-show-seek-knob = Always show the seek knob
 settings-always-show-seek-knob-desc = The knob on the progress line stays up, not only when you point at it, in themes that have one.
+settings-quality-badge = Quality beside the song name
+settings-quality-badge-desc = Show the audio quality pill next to the song title instead of Now playing's header.
 settings-centered-search-bar = Centered search bar
 settings-centered-search-bar-desc = Put the search box in the middle of the top bar, instead of beside the navigation buttons.
 settings-artist-column = Artist column in song lists
 settings-artist-column-desc = Show artists in their own column on wide song lists instead of under the title.
+settings-hide-covers = Hide cover art
+settings-hide-covers-desc = Leave every cover as its neutral tile and fetch none, so the backdrop and accent colors come from the theme instead of the song.
 settings-animated-background = Animated background
 settings-animated-background-desc = The album art slowly drifts behind everything, in themes whose background moves.
 settings-background-speed = Background speed
@@ -347,7 +385,7 @@ settings-flat-background-colour = Background color
 settings-frosted-glass = Frosted glass
 settings-frosted-glass-desc = Menus and floating bars blur what's behind them, in themes that use it. Off, they're a little more solid.
 settings-classic-title-bar = Classic title bar
-settings-classic-title-bar-desc = The window buttons as they were before 2.0.2: square along the top right, instead of in a notch. Now playing's buttons and the account button go back beside them.
+settings-classic-title-bar-desc = Square window buttons along the top right, instead of in a notch. Now playing's buttons and the account button sit beside them.
 settings-pulse-with-the-music = Pulse with the music
 settings-pulse-with-the-music-desc = The background swells with the beat, in themes whose background moves.
 settings-visualizer = Visualizer
@@ -357,7 +395,7 @@ settings-dim-bright-covers-desc = Darkens the background when the album art is b
 settings-font = Font
 settings-font-desc = For the whole app and the lyrics. Any font installed on this PC works, e.g. one made for your language.
 settings-themes = Themes
-settings-themes-note = Ported from the Better Lyrics community themes. Each one restyles the background, lyrics, cover, player bar and the rest of the app, and every setting above works in all of them.
+settings-themes-included-note = Each theme restyles the background, lyrics, cover, player bar and the rest of the app, and every setting above works in all of them. Aeri comes with these two, and you can install more below.
 settings-zoom = Zoom
 settings-zoom-desc = Makes everything bigger or smaller. Ctrl + plus and Ctrl + minus do the same, and Ctrl + 0 goes back to 100%.
 settings-window-material-desc = Windows 11's material behind the pages, in place of the theme's background.
@@ -380,10 +418,14 @@ settings-mini-autohide = Auto-hide controls
 settings-mini-swipe = Swipe to a corner
 settings-mini-swipe-desc = A two-finger touchpad swipe over the mini player sends it to a screen corner, instead of changing the volume.
 settings-mini-autohide-desc = In lyrics mode, the top bar and player controls slide away, leaving only the lyrics. They come back while you point at the mini player.
+settings-mini-next-line = Show the next lyric line
+settings-mini-next-line-desc = Show the next line below the current one in a dimmer color when both lines fit.
 settings-mini-translation = Show lyric translations
 settings-mini-translation-desc = When translation is on in Lyrics, show the translation below each line on the card or in its place on the pill.
 settings-mini-pill-extended = Keep the pill extended in lyrics mode
 settings-mini-pill-extended-desc = The mini player stays at its hovered width while lyrics are showing, giving the line more room. Pointing at it still shows the controls.
+settings-mini-pill-snap = Snap into place after a drag
+settings-mini-pill-snap-desc = A pill you drop near a corner of the screen, or near the middle of its top or bottom edge, slides into that spot. Dropped anywhere else, it stays where you put it.
 settings-mini-cover-bg = Cover art background
 settings-mini-cover-bg-desc = The song's cover art fills the mini player card, dimmed behind the lyrics and controls.
 settings-mini-cover-blur = Cover blur index
@@ -478,10 +520,12 @@ settings-hidden-home-show = Show
 ## Window
 
 settings-window = Window
+settings-window-on-top = Keep the window on top
+settings-window-on-top-desc = The full window stays above other windows. The mini player has its own setting.
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home
-settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. The icon's menu brings it back, hides it or quits. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
+settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or use its menu to show, hide or quit. On some desktops, such as GNOME, a click opens the menu. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
 settings-close-to-tray-desc = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or right-click it to hide, show or quit.
 settings-close-to-tray = Close to tray
 settings-autostart = Open when you sign in
@@ -493,9 +537,8 @@ settings-autostart-tray = In the tray
 settings-autostart-failed = Couldn't change what starts with your computer: { $error }
 settings-tray-click-plays = Click the tray icon to play or pause
 settings-tray-click-plays-desc = A click on the icon plays or pauses, a moment later, instead of showing or hiding the window. A double-click shows or hides it, as does a click with nothing to play.
-# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
-settings-tray-no-gtk = The tray icon needs GTK, which couldn't start ({ $error }).
-settings-tray-no-appindicator = The tray icon needs the AppIndicator library, which isn't installed: libayatana-appindicator3-1 on Debian and Ubuntu, libayatana-appindicator-gtk3 on Fedora (on Bazzite, Silverblue and other atomic systems: rpm-ostree install libayatana-appindicator-gtk3, then restart the computer), libayatana-appindicator on Arch.
+# Under Close to tray on Linux, when the desktop has no tray to put the icon in.
+settings-tray-no-host = This desktop has no tray to put the icon in. On GNOME, the AppIndicator extension adds one.
 settings-song-notifications-desc = When a new song starts while the window is minimized, in the tray or behind other windows, show its title, artist and cover in a notification.
 settings-song-notifications-unavailable = Needs the installed app: Windows only shows notifications from apps in the Start menu.
 settings-song-notifications = Song notifications
@@ -712,7 +755,7 @@ settings-version-copied = Version copied
 settings-log-files = Log files
 settings-log-files-desc = This run's aeri.log and the last run's aeri.prev.log, to attach to a bug report.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou and Better Lyrics TTML
-settings-about-themes-credit = Adapted from the Better Lyrics theme store; each card credits its creators
+settings-about-themes-credit = Made by the community, many adapted from the Better Lyrics theme store; each card credits its creators
 settings-background = Background
 settings-about-background-credit = A port of Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Fonts and icons

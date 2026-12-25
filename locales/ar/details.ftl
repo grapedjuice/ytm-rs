@@ -26,6 +26,8 @@ backend-tool-failed = تعذّر تنزيل { $name }
 backend-proxy-region = YouTube Music غير متاح من الموقع الذي يتصل منه الوكيل. جرّب وكيلاً أو خادماً آخر (الإعدادات › الشبكة)
 backend-region = YouTube Music غير متاح في البلد الذي يأتي منه هذا الاتصال
 backend-bot-check = يطلب Google من هذا الاتصال إثبات أنه ليس روبوتاً، لذلك لن يجيب YouTube Music التطبيق حالياً. حاول لاحقاً أو من شبكة أخرى
+backend-connection-refused = يرفض YouTube هذا الاتصال. إذا كنت تستخدم VPN، فجرّب إيقافه.
+backend-connection-refused-signed-out = يرفض YouTube هذا الاتصال. إذا كنت تستخدم VPN، فجرّب إيقافه. قد يساعد تسجيل الدخول أيضاً.
 backend-signed-out = قام YouTube Music بتسجيل خروج هذه الجلسة؛ سجّل الدخول مجدداً
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = أعاد YouTube Music رمز HTTP { $status }

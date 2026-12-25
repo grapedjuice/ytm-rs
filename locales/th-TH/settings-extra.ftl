@@ -25,6 +25,7 @@ extra-shortcuts-focused = เฉพาะเมื่อหน้าต่าง
 extra-shortcuts-focused-desc = เมื่อแอปอื่นอยู่ด้านหน้า แอปนั้นจะได้รับปุ่มเหล่านี้ แสดงหรือซ่อนหน้าต่างยังใช้ได้
 themes-installed = ติดตั้งแล้ว
 themes-remove = ลบ
+themes-update-available = มีอัปเดตพร้อมใช้งาน
 themes-import = นำเข้าไฟล์ธีม
 themes-top = ธีมยอดนิยมจากชุมชน
 themes-browse = เรียกดูธีมทั้งหมด
@@ -36,6 +37,16 @@ themes-by-and-downloads = โดย { $name } · { $downloads }
 themes-link-install = ติดตั้งธีมนี้
 themes-applied = ใช้ธีม { $name } แล้ว
 themes-installed-toast = ติดตั้ง { $name } แล้ว
+themes-updated = { $name } เป็นเวอร์ชันล่าสุดแล้ว
+themes-updated-several =
+    { $count ->
+       *[other] { $count } ธีมเป็นเวอร์ชันล่าสุดแล้ว
+    }
+themes-update-failed = ไม่สามารถอัปเดต { $name } ได้ { $reason }
+themes-update-failed-several =
+    { $count ->
+       *[other] ไม่สามารถอัปเดต { $count } ธีมได้ { $reason }
+    }
 themes-removed = ลบ { $name } แล้ว
 themes-remove-failed = ลบ { $name } ไม่ได้
 themes-already-included = { $name } มีอยู่แล้ว

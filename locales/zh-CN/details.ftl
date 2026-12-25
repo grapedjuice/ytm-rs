@@ -26,6 +26,8 @@ backend-tool-failed = 无法下载 { $name }
 backend-proxy-region = 您的代理所在地区无法使用 YouTube Music。请尝试其他代理或服务器（设置 › 网络）
 backend-region = 此连接所在的国家/地区无法使用 YouTube Music
 backend-bot-check = Google 要求此连接证明自己不是机器人，因此 YouTube Music 暂时不会回应本应用。请稍后再试，或换一个网络
+backend-connection-refused = YouTube 拒绝了此连接。如果你正在使用 VPN，请尝试将其关闭。
+backend-connection-refused-signed-out = YouTube 拒绝了此连接。如果你正在使用 VPN，请尝试将其关闭。登录账号也可能有所帮助。
 backend-signed-out = YouTube Music 已退出此会话；请重新登录
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music 返回了 HTTP { $status }

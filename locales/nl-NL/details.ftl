@@ -26,6 +26,8 @@ backend-tool-failed = kan { $name } niet downloaden
 backend-proxy-region = YouTube Music is niet beschikbaar vanaf de locatie van je proxy. Probeer een andere proxy of server (Instellingen › Netwerk)
 backend-region = YouTube Music is niet beschikbaar in het land waar deze verbinding vandaan komt
 backend-bot-check = Google vraagt deze verbinding te bewijzen dat het geen bot is, dus YouTube Music antwoordt de app voorlopig niet. Probeer het later opnieuw of vanaf een ander netwerk
+backend-connection-refused = YouTube weigert deze verbinding. Als je een VPN gebruikt, probeer die dan uit te schakelen.
+backend-connection-refused-signed-out = YouTube weigert deze verbinding. Als je een VPN gebruikt, probeer die dan uit te schakelen. Inloggen kan ook helpen.
 backend-signed-out = YouTube Music heeft deze sessie afgemeld; meld je opnieuw aan
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music gaf HTTP { $status } terug

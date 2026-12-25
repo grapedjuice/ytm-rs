@@ -567,6 +567,8 @@ pub struct Mini {
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
+    /// The full window was last put above others (`sync_full_level`).
+    full_on_top: bool,
     /// A pinned mini player is on every desktop (macOS Space).
     #[cfg(any(target_os = "macos", windows))]
     pub all_spaces: bool,
@@ -698,6 +700,7 @@ impl Mini {
             full_ex_style: None,
             #[cfg(any(target_os = "macos", windows))]
             all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
+            full_on_top: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             translation: get("mini_translation").is_some_and(|v| v == "1"),
@@ -1094,6 +1097,25 @@ impl Mini {
         }
         self.switch = Some(Switch { to_mini, step, since: now, from: ctx.content_rect().size() });
         ctx.request_repaint();
+    }
+
+    /// Settings › Window › Keep the window on top, for the full window: the mini player has
+    /// its own pin. `ON_TOP` stays off, so Show desktop still minimizes the full window.
+    pub(super) fn sync_full_level(&mut self, ctx: &egui::Context, on_top: bool, in_tray: bool) {
+        // `resize` sets the level both ways, and leaves the full window at the normal one.
+        if self.active() || self.switch.is_some() {
+            self.full_on_top = false;
+            return;
+        }
+        // X11 window managers forget it for a hidden window: put there again once it's back.
+        if in_tray {
+            self.full_on_top &= !on_top;
+            return;
+        }
+        if self.full_on_top != on_top {
+            self.full_on_top = on_top;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
+        }
     }
 
     pub fn set_pinned(&mut self, ctx: &egui::Context, on: bool) {

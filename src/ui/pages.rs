@@ -3926,12 +3926,16 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
                 app.dialog = Some(super::Dialog::ConfirmClearHistory);
             }
             if pill(ui, tr!("settings-export-history"), None, false).clicked() {
-                let path = super::picking(|| {
-                    rfd::FileDialog::new().set_title(tr!("settings-export-history")).add_filter("JSON Lines", &["jsonl"]).set_file_name("listening history.jsonl").save_file()
+                // On its own thread, so the window can make way for the picker.
+                let export = app.listening.exporter();
+                std::thread::spawn(move || {
+                    let path = super::picking(|| {
+                        rfd::FileDialog::new().set_title(tr!("settings-export-history")).add_filter("JSON Lines", &["jsonl"]).set_file_name("listening history.jsonl").save_file()
+                    });
+                    if let Some(path) = path {
+                        export(path);
+                    }
                 });
-                if let Some(path) = path {
-                    app.listening.export(path);
-                }
             }
         });
     });
@@ -4677,6 +4681,13 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        // winit can't keep a Wayland window above others.
+        if !crate::wayland_window() {
+            divider(ui);
+            setting_row(ui, tr!("settings-window-on-top"), Some(tr!("settings-window-on-top-desc")), |ui| {
+                toggle(ui, &mut app.window_on_top, tr!("settings-window-on-top"));
+            });
+        }
         divider(ui);
         // On some Linux desktops a click on the icon opens its menu.
         let how = if cfg!(target_os = "linux") {

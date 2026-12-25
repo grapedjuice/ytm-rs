@@ -520,6 +520,8 @@ settings-hidden-home-show = Show
 ## Window
 
 settings-window = Window
+settings-window-on-top = Keep the window on top
+settings-window-on-top-desc = The full window stays above other windows. The mini player has its own setting.
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home

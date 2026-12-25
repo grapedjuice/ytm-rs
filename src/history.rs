@@ -256,8 +256,12 @@ impl History {
         let _ = self.tx.send(Msg::Clear);
     }
 
-    pub fn export(&self, path: PathBuf) {
-        let _ = self.tx.send(Msg::Export(path));
+    /// Writes every play kept to a file, asked from any thread (a file picker's).
+    pub fn exporter(&self) -> impl FnOnce(PathBuf) + Send + 'static {
+        let tx = self.tx.clone();
+        move |path| {
+            let _ = tx.send(Msg::Export(path));
+        }
     }
 
     /// The app closes: the play going on ends `Quit`, and the writer finishes (waited for

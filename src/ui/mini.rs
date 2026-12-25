@@ -1101,10 +1101,15 @@ impl Mini {
 
     /// Settings › Window › Keep the window on top, for the full window: the mini player has
     /// its own pin. `ON_TOP` stays off, so Show desktop still minimizes the full window.
-    pub(super) fn sync_full_level(&mut self, ctx: &egui::Context, on_top: bool) {
+    pub(super) fn sync_full_level(&mut self, ctx: &egui::Context, on_top: bool, in_tray: bool) {
         // `resize` sets the level both ways, and leaves the full window at the normal one.
         if self.active() || self.switch.is_some() {
             self.full_on_top = false;
+            return;
+        }
+        // X11 window managers forget it for a hidden window: put there again once it's back.
+        if in_tray {
+            self.full_on_top &= !on_top;
             return;
         }
         if self.full_on_top != on_top {

@@ -3926,12 +3926,16 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
                 app.dialog = Some(super::Dialog::ConfirmClearHistory);
             }
             if pill(ui, tr!("settings-export-history"), None, false).clicked() {
-                let path = super::picking(|| {
-                    rfd::FileDialog::new().set_title(tr!("settings-export-history")).add_filter("JSON Lines", &["jsonl"]).set_file_name("listening history.jsonl").save_file()
+                // On its own thread, so the window can make way for the picker.
+                let export = app.listening.exporter();
+                std::thread::spawn(move || {
+                    let path = super::picking(|| {
+                        rfd::FileDialog::new().set_title(tr!("settings-export-history")).add_filter("JSON Lines", &["jsonl"]).set_file_name("listening history.jsonl").save_file()
+                    });
+                    if let Some(path) = path {
+                        export(path);
+                    }
                 });
-                if let Some(path) = path {
-                    app.listening.export(path);
-                }
             }
         });
     });

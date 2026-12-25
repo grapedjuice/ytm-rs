@@ -2788,9 +2788,11 @@ impl eframe::App for App {
             self.set_mini(ctx, on, now);
         }
         self.mini.tick(ctx, now, self.fullscreen);
-        // Not over the sign-in window, which is another process's and an ordinary one.
+        // Not over the sign-in window, which is another process's, or a system file picker:
+        // both are ordinary windows.
         let signing_in = self.signing_in.load(Ordering::Relaxed) || self.transfer.signing_in.load(Ordering::Relaxed);
-        self.mini.sync_full_level(ctx, self.window_on_top && !signing_in);
+        let picking = PICKERS_OPEN.load(Ordering::Relaxed) > 0;
+        self.mini.sync_full_level(ctx, self.window_on_top && !signing_in && !picking, self.in_tray);
         self.mini.snap_after_swipe(ctx, frame, now);
         #[cfg(target_os = "macos")]
         self.mini.sync_spaces(frame);

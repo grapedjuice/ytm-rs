@@ -487,6 +487,14 @@ fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
     if mini { clamp_size(target).size() } else { target.size_at(zoom) }
 }
 
+/// Where `go` moves the window: the place's corner in points. macOS places it in the
+/// target monitor's points; Windows and X11 scale it by the window's current scale
+/// before winit takes it as physical pixels.
+fn place_pos(target: Place, zoom: f32, current_ppp: f32) -> Pos2 {
+    let ppp = if cfg!(target_os = "macos") { target.scale * zoom } else { current_ppp };
+    pos2(target.x, target.y) / ppp
+}
+
 /// How far up (points) a window at `outer` moves to stay above `area`'s bottom once it's
 /// `grow` taller: no further than the area's top.
 fn lift_for(outer: Rect, grow: f32, area: Rect) -> f32 {
@@ -523,6 +531,10 @@ enum Step {
     /// Waiting for the window to reach its new size (None: to be maximized) before the
     /// new layout shows.
     Settle(Option<Vec2>),
+    /// macOS: the pill's decorations are back; size the full window once its title bar is
+    /// under the content again.
+    #[cfg(target_os = "macos")]
+    Restore,
 }
 
 struct Switch {
@@ -551,6 +563,7 @@ pub struct Mini {
     #[cfg(target_os = "macos")]
     hover_area: Option<objc2::rc::Retained<objc2_app_kit::NSTrackingArea>>,
     swipe: swipe::Swipe,
+    snap: swipe::Snap,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
@@ -568,6 +581,7 @@ pub struct Mini {
     lyrics: bool,
     /// Use Now playing's translations in the pill and card.
     pub translation: bool,
+    pub next_line: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
     /// A two-finger swipe over it moves it to a screen corner, instead of scrolling.
@@ -576,6 +590,8 @@ pub struct Mini {
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
     pub pill_extended: bool,
+    /// A pill dropped near a corner or the middle of the top or bottom edge slides into it.
+    pub pill_snap: bool,
     /// How blurred the card's cover background is, 0–10 (0: sharp).
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
@@ -674,6 +690,7 @@ impl Mini {
             #[cfg(target_os = "macos")]
             hover_area: None,
             swipe: Default::default(),
+            snap: Default::default(),
             on: false,
             #[cfg(target_os = "macos")]
             full_spaces: None,
@@ -684,10 +701,12 @@ impl Mini {
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             translation: get("mini_translation").is_some_and(|v| v == "1"),
+            next_line: get("mini_next_line").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
             swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
+            pill_snap: get("mini_pill_snap").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
@@ -882,10 +901,12 @@ impl Mini {
         storage.set_string("mini_all_spaces", if self.all_spaces { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_translation", if self.translation { "1" } else { "0" }.into());
+        storage.set_string("mini_next_line", if self.next_line { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
         storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
+        storage.set_string("mini_pill_snap", if self.pill_snap { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
@@ -1250,6 +1271,12 @@ impl Mini {
                 (down || waited > 0.5).then_some(Step::Resize)
             }
             Step::Resize => Some(self.resize(ctx, to_mini)),
+            #[cfg(target_os = "macos")]
+            Step::Restore => {
+                titlebar::set_mini(false);
+                let now_place = Place::current(ctx);
+                Some(self.restore_full(ctx, now_place, frame(ctx)))
+            }
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
                 let size = go_size(target, ctx.zoom_factor(), to_mini);
@@ -1422,45 +1449,73 @@ impl Mini {
             }
             self.up_next_lift = None;
             set_level(ctx, false);
-            // Kept until the window has settled: a save meanwhile still writes it.
-            match self.full {
-                Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
-                // Its monitor is gone: its size, in the middle of the strip's monitor.
-                full => {
-                    let zoom = ctx.zoom_factor();
-                    let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
-                    let max = full.is_some_and(|(_, max)| max);
-                    match ((self.screens.work_area)(), now_place) {
-                        (Some(area), Some(here)) => {
-                            // Its new place is the one to save (and restore down to).
-                            let target = centered(area, size, frame, here.scale, zoom);
-                            self.full = Some((target, max));
-                            self.go(ctx, target, max, false)
-                        }
-                        _ => {
-                            self.limits(ctx, false);
-                            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-                            Step::Settle(Some(size))
-                        }
+            #[cfg(target_os = "macos")]
+            if pill_now() {
+                // Wait a frame: the decorations the pill took off have to be back, with the
+                // title bar under the content, before the window is sized and maximized.
+                return Step::Restore;
+            }
+            self.restore_full(ctx, now_place, frame)
+        }
+    }
+
+    /// The full window's place to go back to, after the strip (or pill) has gone.
+    fn restore_full(&mut self, ctx: &egui::Context, now_place: Option<Place>, frame: Vec2) -> Step {
+        // Kept until the window has settled: a save meanwhile still writes it.
+        match self.full {
+            Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
+            // Its monitor is gone: its size, in the middle of the strip's monitor.
+            full => {
+                let zoom = ctx.zoom_factor();
+                let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
+                let max = full.is_some_and(|(_, max)| max);
+                match ((self.screens.work_area)(), now_place) {
+                    (Some(area), Some(here)) => {
+                        // Its new place is the one to save (and restore down to).
+                        let target = centered(area, size, frame, here.scale, zoom);
+                        self.full = Some((target, max));
+                        self.go(ctx, target, max, false)
+                    }
+                    _ => {
+                        self.limits(ctx, false);
+                        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                        Step::Settle(Some(size))
                     }
                 }
             }
         }
     }
 
-    /// Move first, then the limits (changing them can resize the window at once, which
-    /// could carry it onto another monitor before the move), then the size.
+    /// Move and size the window for `target`. On Windows, move first, then the limits
+    /// (changing them can resize the window at once, which could carry it onto another
+    /// monitor before the move), then the size. On macOS size first: a full window's old
+    /// size at the target's corner can span two displays, and the system then keeps the
+    /// small one on the wrong display.
     fn go(&mut self, ctx: &egui::Context, target: Place, maximize: bool, mini: bool) -> Step {
-        let ppp = ctx.pixels_per_point();
-        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(target.x, target.y) / ppp));
-        self.limits(ctx, mini);
+        let zoom = ctx.zoom_factor();
+        let pos = place_pos(target, zoom, ctx.pixels_per_point());
+        let size = go_size(target, zoom, mini);
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
-        if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
-            // Points mean another size there: wait for the move to land.
-            return Step::Rescale(target);
+        #[cfg(target_os = "macos")]
+        {
+            self.limits(ctx, mini);
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
         }
-        let size = go_size(target, ctx.zoom_factor(), mini);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        #[cfg(not(target_os = "macos"))]
+        {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            self.limits(ctx, mini);
+            if scale.is_some_and(|s| (s - target.scale).abs() >= 0.01) && !maximize {
+                // Points mean another size there: wait for the move to land.
+                return Step::Rescale(target);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+        }
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
             return Step::Settle(None);
@@ -1549,13 +1604,18 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let x1 = r.right() - 10.0;
     let text_w = (x1 - x0).max(20.0);
     let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
+    // The quality pill beside the name comes out of its width (Settings › Appearance).
+    let pill_w = track.as_ref().and_then(|t| super::nowplaying::quality_badge_width(app, ui, t)).map_or(0.0, |w| w + 6.0);
     let (title, artists) = display_text(track.as_ref(), &mut app.mini.artist_buf);
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), title, explicit, theme::semibold(14.5), theme::text(), title_w);
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), title, explicit, theme::semibold(14.5), theme::text(), (title_w - pill_w).max(10.0));
     if let Some(t) = &track {
         named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
     }
     text_at(ui, pos2(x0, art.top() + 22.0), artists, theme::regular(12.5), theme::text_dim(), text_w);
+    if pill_w > 0.0 && let Some(t) = &track {
+        super::nowplaying::quality_badge_at(app, ui, pos2(tr.right() + 6.0, tr.center().y - 12.0), t, false);
+    }
 
     if !cfg!(target_os = "macos") {
         let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
@@ -2129,7 +2189,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         return;
     }
     let translate = mini_translates(app, lyrics);
-    let (mut roman, trans) = super::nowplaying::decorations(app.show_roman, translate, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let (mut roman, trans) = super::nowplaying::decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     if translate {
         pill_lines(&mut roman, &trans);
     }
@@ -2138,7 +2198,6 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut h);
         lyrics.provider.key().hash(&mut h);
-        "lucid".hash(&mut h);
         13.0_f32.to_bits().hash(&mut h);
         super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
@@ -2153,7 +2212,6 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(band.intersect(area).intersect(clip));
-    let lucid = crate::preset::get("lucid");
     let frame = super::karaoke::Frame {
         lyrics,
         key,
@@ -2164,8 +2222,8 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         playing,
         now,
         rect: area,
-        style: &lucid.lyrics,
-        accent: crate::preset::hex(&lucid.accent).unwrap_or(Color32::WHITE),
+        style: crate::preset::pill_lyrics(),
+        accent: Color32::WHITE,
         centered: false,
         own: super::karaoke::Own {
             scale: 1.0,
@@ -2174,10 +2232,11 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             size: Some(13.0),
             anchor: Some(0.5),
             padding: Some(0.0),
-            // Light mode gets black ink instead of a dark backdrop behind Lucid's white.
+            // Light mode gets black ink instead of a dark backdrop behind the style's white.
             ink: theme::light().then_some(Color32::BLACK),
             follow: true,
             active_row: true,
+            next_line: app.mini.next_line,
         },
         fullscreen: false,
         glass_chip: None,
@@ -2217,7 +2276,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
     let translate = mini_translates(app, lyrics);
-    let (roman, trans) = super::nowplaying::decorations(app.show_roman, translate, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
+    let (roman, trans) = super::nowplaying::decorations(app.show_roman, translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2246,13 +2305,11 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     // Unison's credit gets its turn before a crossfade can take the song away.
     let t = credit_due(app, lyrics, t, off).map_or(t, |end| t.max(end + 0.05));
     // The whole lyrics are fed to the renderer, so its normal scroll runs between lines.
-    // With the chrome showing, the band is only the line being sung: the next line rolls
-    // through during the transition, but at rest only the active line is in the card. With
-    // the chrome hidden, the band opens to the whole card and the neighbours show, fading
-    // toward its edges like the normal player.
+    // Keep the band around the pair in preview mode. Otherwise hiding the controls
+    // opens it to the whole card, including the surrounding lyrics.
     let target_h = if app.mini.lyric_h > 0.0 { (app.mini.lyric_h + 12.0).min(area.height()) } else { 96.0_f32.min(area.height()) };
     let one_h = ui.ctx().animate_value_with_time(egui::Id::unique(("mini-lyric-band", key)), target_h, 0.2);
-    let band_h = egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0));
+    let band_h = if app.mini.next_line { one_h } else { egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0)) };
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(band.intersect(area));
@@ -2280,6 +2337,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             ink: theme::light().then_some(Color32::BLACK),
             follow: false,
             active_row: false,
+            next_line: app.mini.next_line,
         },
         fullscreen: false,
         glass_chip: app.look().app.glass.instrumental,
@@ -3444,6 +3502,23 @@ mod tests {
         assert_ne!(key(None, &[]), key(None, &[1]));
     }
 
+    /// A saved place moves using the scale the platform takes the position in: its own
+    /// monitor's on macOS, the current window's elsewhere.
+    #[test]
+    fn a_place_moves_in_the_scale_the_platform_uses() {
+        let on_2x = Place { x: 3000.0, y: 900.0, w: 292.0, h: 58.0, scale: 2.0, zoom: 1.0 };
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(1500.0, 450.0));
+            assert_eq!(place_pos(on_2x, 2.0, 1.5), pos2(750.0, 225.0));
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(place_pos(on_2x, 1.0, 1.5), pos2(2000.0, 600.0));
+            assert_eq!(place_pos(on_2x, 2.0, 3.0), pos2(1000.0, 300.0));
+        }
+    }
+
     #[test]
     fn a_strip_saved_at_another_zoom_keeps_its_height() {
         // Saved at 100% (with a short height, as one could be), opened at 125%: the same
@@ -3488,6 +3563,8 @@ mod tests {
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
         assert!(!m.translation);
+        assert!(!m.next_line);
+        assert!(Mini::load(|k| (k == "mini_next_line").then(|| "1".to_owned())).next_line);
         assert!(Mini::load(|k| (k == "mini_translation").then(|| "1".to_owned())).translation);
         #[cfg(any(target_os = "macos", windows))]
         {
@@ -3497,6 +3574,9 @@ mod tests {
         // Two-finger scrolling over it changes the volume unless swiping is turned on.
         assert!(!m.swipe_to_corner);
         assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);
+        // The pill stays where it's put unless snapping is turned on.
+        assert!(!m.pill_snap);
+        assert!(Mini::load(|k| (k == "mini_pill_snap").then(|| "1".to_owned())).pill_snap);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
         // The pill is solid unless made see-through, and never so far that it's gone.
         assert_eq!(m.pill_opacity, 100.0);

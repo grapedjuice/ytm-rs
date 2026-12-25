@@ -8,6 +8,7 @@ discord-hide-details-desc = Toont alleen dat er muziek speelt. Details, hoes, ti
 discord-status = Discord-status
 discord-status-text = Statustekst
 discord-status-text-desc = Kies de eerste regel onder je naam in de ledenlijst. De profielkaart toont altijd de appnaam.
+discord-status-both-desc = Toont beide regels onder je naam als ‘Regel 1 - Regel 2’. De eerste regel van de profielkaart toont ze ook allebei.
 discord-app-name = Appnaam
 discord-app-name-desc = Vervangt ‘{ $name }’ in Discord. Laat leeg voor de oorspronkelijke naam.
 discord-card = Discord-kaart

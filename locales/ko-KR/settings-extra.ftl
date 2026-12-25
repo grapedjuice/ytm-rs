@@ -19,3 +19,30 @@ extra-shortcuts-blocked = 시스템에서 Aeri가 바로가기를 설정할 수 
 extra-unavailable-here = 여기서는 이용할 수 없습니다
 extra-shortcut-app-conflict = 다른 앱에서 이 앱을 사용 중일 수 있습니다.
 extra-reset = 다시 놓기
+extra-shortcut-clear = 지우기
+extra-shortcuts-on = 시스템 전체 단축키 사용
+extra-shortcuts-focused = 이 창이 앞에 있을 때만
+extra-shortcuts-focused-desc = 다른 앱이 앞에 있으면 그 앱이 이 키를 받습니다. 창 표시/숨기기는 그대로 동작합니다.
+themes-installed = 설치됨
+themes-remove = 제거
+themes-import = 테마 파일 가져오기
+themes-top = 커뮤니티 인기 테마
+themes-browse = 모든 테마 둘러보기
+themes-downloads =
+    { $count ->
+        [one] 다운로드 1회
+       *[other] 다운로드 { $count }회
+    }
+themes-by-and-downloads = { $name } 제작 · { $downloads }
+themes-link-install = 이 테마 설치
+themes-applied = 테마 { $name }을(를) 적용했습니다
+themes-installed-toast = { $name }을(를) 설치했습니다
+themes-removed = { $name }을(를) 제거했습니다
+themes-remove-failed = { $name }을(를) 제거하지 못했습니다
+themes-already-included = { $name }은(는) 이미 포함되어 있습니다
+themes-failed-unreachable = 테마 사이트에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.
+themes-failed-no-site = 사이트에서 테마를 설치하는 기능은 아직 없습니다.
+themes-failed-not-found = 그 테마를 찾지 못했습니다. 삭제되었을 수 있습니다.
+themes-failed-newer = 이 테마에는 더 새로운 버전의 Aeri가 필요합니다.
+themes-failed-invalid = 올바른 테마 파일이 아닙니다.
+themes-failed-save = 테마를 저장하지 못했습니다.

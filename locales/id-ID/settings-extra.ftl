@@ -19,3 +19,29 @@ extra-shortcuts-blocked = Sistem tidak mengizinkan Aeri memasang pintasan.
 extra-unavailable-here = Tidak tersedia di sini
 extra-shortcut-app-conflict = Mungkin digunakan oleh aplikasi lain
 extra-reset = Atur ulang
+extra-shortcut-clear = Hapus
+extra-shortcuts-on = Gunakan pintasan seluruh sistem
+extra-shortcuts-focused = Hanya saat jendela ini di depan
+extra-shortcuts-focused-desc = Saat aplikasi lain di depan, aplikasi itu yang menerima tombol ini. Tampilkan atau sembunyikan jendela tetap berfungsi.
+themes-installed = Terpasang
+themes-remove = Hapus
+themes-import = Impor file tema
+themes-top = Tema teratas dari komunitas
+themes-browse = Jelajahi semua tema
+themes-downloads =
+    { $count ->
+       *[other] { $count } unduhan
+    }
+themes-by-and-downloads = oleh { $name } · { $downloads }
+themes-link-install = Pasang tema ini
+themes-applied = Tema { $name } diterapkan
+themes-installed-toast = { $name } terpasang
+themes-removed = { $name } dihapus
+themes-remove-failed = Tidak dapat menghapus { $name }
+themes-already-included = { $name } sudah disertakan
+themes-failed-unreachable = Tidak dapat menghubungi situs tema. Periksa koneksi Anda dan coba lagi.
+themes-failed-no-site = Memasang tema dari situs belum tersedia.
+themes-failed-not-found = Tema itu tidak ditemukan. Mungkin sudah dihapus.
+themes-failed-newer = Tema ini memerlukan versi Aeri yang lebih baru.
+themes-failed-invalid = Itu bukan file tema yang valid.
+themes-failed-save = Tidak dapat menyimpan tema.

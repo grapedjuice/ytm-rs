@@ -18,6 +18,20 @@ impl App {
         Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
     }
 
+    /// The Add to playlist dialog: every playlist to tick, and for one song, which already
+    /// have it. `has`: one known to, as the quick add just put it there or was told so;
+    /// it's ticked at once, and YouTube Music's answer may not list it yet.
+    pub(super) fn pick_playlist(&mut self, tracks: Vec<Track>, has: Option<String>) {
+        let ticks = match &tracks[..] {
+            [t] => {
+                self.backend.request(Req::PlaylistsWith(t.id.clone()));
+                super::dialogs::Ticks::asking(has)
+            }
+            _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
+        };
+        self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks });
+    }
+
     fn request_unlike(&mut self, unlike: Unlike) {
         if !self.logged_in {
             self.toast(crate::tr!("status-sign-in-like"));
@@ -257,6 +271,9 @@ impl App {
             // the switch's choice for this one.
             Action::ToggleVideo => {
                 self.show_video = !self.show_video;
+                // Set here, it speaks for the queue too: the side picked for it goes first,
+                // or what starts again below would go by that.
+                self.video_pref = None;
                 // Its song is playing: a video only stays in time with its own audio. A
                 // song's music video goes with Video off; Video on leaves a song be.
                 if self.show_video == self.current().is_some_and(Track::has_video) {
@@ -268,14 +285,22 @@ impl App {
                 self.video_choice = None;
             }
             // The Song/Video switch, on a song's music video or a music video itself. The
-            // choice is for this play only: the setting stays as it was.
+            // side picked carries on for the queue; the "Show music videos" setting stays
+            // as it was.
             Action::SongVideo(video) => {
+                self.video_pref = Some(video);
+                let before = self.generation;
                 if video == self.current().is_some_and(Track::has_video) {
                     self.play_listed_upload();
                 } else if video {
                     self.play_music_video();
                 } else {
                     self.play_song_version();
+                }
+                // What plays goes on as it was: the next song may still change sides. (One
+                // that started again fetches it once it plays.)
+                if self.generation == before {
+                    self.prefetch_next();
                 }
             }
             Action::Seek(secs) => {
@@ -343,13 +368,12 @@ impl App {
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
-            Action::Hide(id, hide) => {
-                // A hidden song staged to follow gapless is dropped (`sync_staged`).
-                let hidden = std::sync::Arc::make_mut(&mut self.hidden_tracks);
+            // A hidden song staged to follow gapless is dropped (`sync_staged`).
+            Action::Hide(t, hide) => self.change_hidden(|h| h.set_song(&t, hide)),
+            Action::HideArtist { ids, name, hide } => {
+                self.change_hidden(|h| h.set_artist(&ids, &name, hide));
                 if hide {
-                    hidden.insert(id);
-                } else {
-                    hidden.remove(&id);
+                    self.toast(crate::tr!("status-artist-hidden", name = name.as_str()));
                 }
             }
             Action::Share(target) => {
@@ -398,15 +422,11 @@ impl App {
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
                 if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
-                // One song: YouTube Music says which playlists have it, to tick them.
-                let ticks = match &tracks[..] {
-                    [t] => {
-                        self.backend.request(Req::PlaylistsWith(t.id.clone()));
-                        super::dialogs::Ticks::new(super::dialogs::Membership::Asking)
-                    }
-                    _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
-                };
-                self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks });
+                self.pick_playlist(tracks, None);
+            }
+            Action::QuickAddToPlaylist(track) => {
+                if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
+                self.quick_add(track);
             }
             Action::RemoveFromPlaylist(mut rows) => {
                 let Some(c) = self.current_collection().filter(|c| c.owned && !c.is_album) else { return };
@@ -682,6 +702,12 @@ impl App {
     pub(super) fn link_start(&mut self, id: &str, length: Option<u32>) -> Option<Duration> {
         let (_, at) = self.link_start.take_if(|(linked, _)| linked == id)?;
         length.is_some_and(|d| at < Duration::from_secs(d.into())).then_some(at)
+    }
+
+    /// Hide or unhide songs and artists, in the lists' filter too.
+    pub(super) fn change_hidden(&mut self, change: impl FnOnce(&mut super::hidden::Hidden)) {
+        change(std::sync::Arc::make_mut(&mut self.hiding));
+        self.find.hiding = std::sync::Arc::clone(&self.hiding);
     }
 
     /// An album's or playlist's songs after the current one (`next`), in their order, or at

@@ -10,13 +10,25 @@ status-unliking-progress = A remover gostos: { $done } de { $total }…
 status-playlist-created = Lista de reprodução criada
 status-new-playlist-tracks = Faixas na nova lista de reprodução: { $count }
 status-playlist-added = Adicionado à lista de reprodução
+status-added-playlists = { $count ->
+    [one] Adicionada à lista de reprodução
+   *[other] Adicionada a { $count } listas de reprodução
+    }
+status-removed-playlists = { $count ->
+    [one] Removida da lista de reprodução
+   *[other] Removida de { $count } listas de reprodução
+    }
 status-playlist-updated = Lista de reprodução atualizada
+status-playlists-updated = Listas de reprodução atualizadas
 status-picture-unreadable = Não foi possível ler essa imagem. Experimente JPEG, PNG ou WebP.
 status-playlist-sorted = Lista de reprodução ordenada
 status-playlist-sort-failed = Não foi possível ordenar a lista de reprodução
 status-playlist-move-failed = O YouTube Music não guardou a mudança de ordem
 status-library-saved = Salvo na biblioteca
 status-library-removed = Removido da biblioteca
+status-speed-dial-pinned = Afixada em Ouvir novamente
+status-speed-dial-unpinned = Desafixada de Ouvir novamente
+status-hidden-from-sidebar = Oculta da barra lateral. Mostre-a novamente a partir do menu dela em Biblioteca › Listas de reprodução.
 status-unsubscribed = Subscrição cancelada
 status-subscribe-failed = Não foi possível se inscrever
 status-unsubscribe-failed = Não foi possível cancelar a subscrição
@@ -35,6 +47,7 @@ status-download-fail-count = Não foi possível transferir { $count } ({ $detail
 status-play-premium = «{ $title }» requer YouTube Music Premium
 status-play-sign-in = Entre para tocar «{ $title }»
 status-age-restricted = tem restrição de idade
+status-upload-premium = as músicas carregadas precisam de YouTube Music Premium nesta aplicação por agora
 status-songs = { $count ->
     [one] { $count } faixa
    *[other] { $count } faixas
@@ -52,12 +65,29 @@ status-subscribers = { $count ->
     [one] { $shown } subscritor
    *[other] { $shown } subscritores
 }
+status-monthly-audience = { $count ->
+    [one] { $shown } ouvinte mensal
+   *[other] { $shown } ouvintes mensais
+    }
 status-download-quoted-title = «{ $title }»
 discord-view-artist = Ir para o artista
 discord-view-album = Ir para o álbum
 status-kept-downloaded = Mantida transferida: as músicas adicionadas a esta lista também são transferidas
 status-not-kept-downloaded = Já não está mantida transferida. As músicas já transferidas ficam
+status-kept-cleaned-up = { $count ->
+    [one] Eliminada 1 música que saiu de uma lista mantida
+   *[other] Eliminadas { $count } músicas que saíram de listas mantidas
+    }
 status-resumed-at = A continuar de onde paraste, em { $time }
+status-settings-exported = Definições exportadas
+status-settings-export-failed = Não foi possível exportar as definições: { $error }
+status-settings-imported = Definições importadas. A reiniciar…
+status-settings-not-a-settings-file = Esse não é um ficheiro de definições desta aplicação, ou está danificado. Nada foi alterado.
+status-settings-from-newer-app = Essas definições são de uma versão mais recente da aplicação. Atualize primeiro. Nada foi alterado.
+status-settings-file-empty = Esse ficheiro de definições não tem nenhuma definição. Nada foi alterado.
+status-settings-file-unreadable = Não foi possível ler esse ficheiro. Nada foi alterado.
+status-settings-bad-value = Esse ficheiro de definições tem um valor que a aplicação não pode usar em «{ $setting }». Nada foi alterado.
+
 status-downloads-moved = As tuas músicas estão agora na pasta Aeri
 status-downloads-moved-but = { $count ->
     [one] Não foi possível mover 1 ficheiro, que continua na pasta antiga

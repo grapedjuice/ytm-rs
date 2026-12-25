@@ -20,7 +20,11 @@ backend-offline-in-downloads = Nu se poate accesa YouTube Music. Poți asculta �
 backend-offline-proxy = Nu se poate accesa YouTube Music prin proxy (Setări › Rețea › Proxy). Poți asculta în continuare piesele descărcate.
 backend-unreachable = nu se poate accesa YouTube Music
 backend-stream-refused = YouTube a refuzat recent toate fluxurile disponibile pentru această piesă. Încearcă din nou mai târziu
+backend-tool-downloading = { $name } încă se descarcă; încearcă din nou peste puțin timp
+backend-tool-failed = nu s-a putut descărca { $name }
 backend-proxy-region = YouTube Music nu este disponibil în regiunea serverului proxy. Încearcă alt proxy sau alt server (Setări › Rețea)
+backend-region = YouTube Music nu este disponibil în țara din care vine această conexiune
+backend-bot-check = Google cere acestei conexiuni să demonstreze că nu este un robot, așa că YouTube Music nu va răspunde aplicației deocamdată. Încearcă din nou mai târziu sau din altă rețea
 backend-signed-out = YouTube Music a încheiat sesiunea. Conectează-te din nou
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music a returnat codul HTTP { $status }

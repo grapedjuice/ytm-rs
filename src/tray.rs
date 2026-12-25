@@ -175,7 +175,7 @@ impl Tray {
         #[cfg(not(target_os = "linux"))]
         self.icon.set_now(&now);
         #[cfg(target_os = "linux")]
-        let _ = self.changes.send(Box::new(move |t| t.now = now));
+        let _ = self.changes.send(Box::new(move |t| t.set_now(now)));
     }
 }
 
@@ -240,6 +240,79 @@ fn cut(s: &str, max: usize, len: impl Fn(&str) -> usize) -> String {
     out
 }
 
+/// Add a small, opaque play/pause badge without changing the selected app icon underneath it.
+/// The badge is drawn into the bitmap so Windows, macOS and Linux show the same state.
+fn state_badge(mut image: image::RgbaImage, playing: bool) -> image::RgbaImage {
+    let side = image.width().min(image.height());
+    if side < 8 {
+        return image;
+    }
+    let cx = image.width() as f32 * 0.76;
+    let cy = image.height() as f32 * 0.76;
+    let radius = side as f32 * 0.235;
+    let blend = |dst: &mut image::Rgba<u8>, src: [u8; 4]| {
+        let sa = src[3] as f32 / 255.0;
+        let da = dst[3] as f32 / 255.0;
+        let out_a = sa + da * (1.0 - sa);
+        if out_a == 0.0 {
+            *dst = image::Rgba([0, 0, 0, 0]);
+            return;
+        }
+        for i in 0..3 {
+            dst[i] = (((src[i] as f32 * sa) + (dst[i] as f32 * da * (1.0 - sa))) / out_a).round() as u8;
+        }
+        dst[3] = (out_a * 255.0).round() as u8;
+    };
+    for y in 0..image.height() {
+        for x in 0..image.width() {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            if dx * dx + dy * dy <= radius * radius {
+                blend(image.get_pixel_mut(x, y), [20, 20, 20, 235]);
+            }
+        }
+    }
+    // Kept well inside the disc, so a dark ring shows around the glyph.
+    let half_h = side as f32 * 0.14;
+    let top = (cy - half_h).round().max(0.0) as u32;
+    let bottom = (cy + half_h).round().min(image.height() as f32) as u32;
+    if playing {
+        // Whole pixels, so both bars come out the same width at every size.
+        let bar = (side as f32 * 0.09).round().max(1.0) as u32;
+        let gap = (side as f32 * 0.105).round().max(1.0) as u32;
+        let left = (cx - (2 * bar + gap) as f32 / 2.0).round().max(0.0) as u32;
+        for bar_left in [left, left + bar + gap] {
+            for y in top..bottom {
+                for x in bar_left..(bar_left + bar).min(image.width()) {
+                    blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
+                }
+            }
+        }
+    } else {
+        // Sits a little right of centre, where a play triangle looks centred.
+        let left = (cx - side as f32 * 0.09).round().max(0.0) as u32;
+        let length = side as f32 * 0.27;
+        let mid = (top + bottom) as f32 / 2.0;
+        let half = (bottom - top) as f32 / 2.0;
+        for y in top..bottom {
+            let fy = (y as f32 + 0.5 - mid).abs();
+            let to = left + (length * (1.0 - fy / half)).round() as u32;
+            for x in left..to.min(image.width()) {
+                blend(image.get_pixel_mut(x, y), [255, 255, 255, 255]);
+            }
+        }
+    }
+    image
+}
+
+fn tray_image(image: image::RgbaImage, now: &Now) -> image::RgbaImage {
+    if now.song.is_some() {
+        state_badge(image, now.playing)
+    } else {
+        image
+    }
+}
+
 fn push(cmd: Cmd, wake: &impl Fn()) {
     INTERACTING.store(true, Ordering::Relaxed);
     PENDING.lock().unwrap().push(cmd);
@@ -274,11 +347,12 @@ mod desktop {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-    use super::{Cmd, Now, interact, menu_song, push, tooltip};
+    use super::{Cmd, Now, interact, menu_song, push, tooltip, tray_image};
 
     /// The icon and the menu items that change.
     pub struct Icon {
         icon: TrayIcon,
+        png: image::RgbaImage,
         song: MenuItem,
         play: MenuItem,
         next: MenuItem,
@@ -292,6 +366,15 @@ mod desktop {
         }
 
         pub fn set_now(&self, now: &Now) {
+            let (w, h) = self.png.dimensions();
+            match tray_icon::Icon::from_rgba(tray_image(self.png.clone(), now).into_raw(), w, h) {
+                Ok(icon) => {
+                    if let Err(e) = self.icon.set_icon(Some(icon)) {
+                        log::warn!("tray: couldn't update play/pause badge: {e}");
+                    }
+                }
+                Err(e) => log::warn!("tray: couldn't build play/pause badge: {e}"),
+            }
             self.song.set_text(now.song.as_deref().map_or_else(|| crate::tr!("player-nothing-playing").to_owned(), menu_song));
             self.play.set_text(if now.playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
             // Nothing to play, skip or go back to.
@@ -344,12 +427,12 @@ mod desktop {
         ])?;
         let (w, h) = png.dimensions();
         let icon = TrayIconBuilder::new()
-            .with_icon(tray_icon::Icon::from_rgba(png.into_raw(), w, h)?)
+            .with_icon(tray_icon::Icon::from_rgba(png.clone().into_raw(), w, h)?)
             .with_tooltip("Aeri")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
-        Ok(Icon { icon, song, play, next, prev, toggle })
+        Ok(Icon { icon, png, song, play, next, prev, toggle })
     }
 }
 
@@ -359,6 +442,7 @@ use desktop::{Icon, build};
 #[cfg(target_os = "linux")]
 struct LinuxTray {
     icon: ksni::Icon,
+    png: image::RgbaImage,
     shown: bool,
     now: Now,
     online: std::sync::Arc<AtomicBool>,
@@ -377,6 +461,7 @@ impl LinuxTray {
         }
         Self {
             icon: ksni::Icon { width: width as i32, height: height as i32, data: argb },
+            png,
             shown: false,
             now: Now::default(),
             online,
@@ -386,6 +471,16 @@ impl LinuxTray {
 
     fn push(&self, cmd: Cmd) {
         push(cmd, &self.wake);
+    }
+
+    fn set_now(&mut self, now: Now) {
+        self.now = now.clone();
+        let image = tray_image(self.png.clone(), &now);
+        self.icon.data.clear();
+        for p in image.pixels() {
+            let [r, g, b, a] = p.0;
+            self.icon.data.extend_from_slice(&[a, r, g, b]);
+        }
     }
 }
 
@@ -550,5 +645,48 @@ mod tests {
         assert_eq!(menu_song(&e.repeat(100)), format!("{}…", e.repeat(59)));
         // No space left hanging before the "…".
         assert_eq!(menu_song(&format!("{} b{}", "a".repeat(58), "c".repeat(50))), format!("{}…", "a".repeat(58)));
+    }
+
+    #[test]
+    fn state_badge_has_separate_pause_bars_and_a_pointed_play_triangle() {
+        let base = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 80, 255]));
+        let paused = state_badge(base.clone(), true);
+        let play = state_badge(base, false);
+        let white = |image: &image::RgbaImage, x, y| image.get_pixel(x, y).0 == [255, 255, 255, 255];
+
+        // The gap between the bars remains the dark badge at the glyph's centre.
+        assert!(!white(&paused, 24, 24));
+        assert!(white(&paused, 21, 24));
+        assert!(white(&paused, 27, 24));
+
+        // The play glyph keeps a straight left edge and narrows only on the right.
+        assert!(white(&play, 21, 20));
+        assert!(white(&play, 21, 24));
+        assert!(!white(&play, 20, 24));
+        assert!(!white(&play, 26, 22));
+        assert_eq!(paused.dimensions(), play.dimensions());
+
+        // Both glyphs stay inside the dark disc at the tray's sizes.
+        for side in [16, 24, 32] {
+            let base = image::RgbaImage::from_pixel(side, side, image::Rgba([0, 120, 80, 255]));
+            let (centre, radius) = (side as f32 * 0.76, side as f32 * 0.235);
+            for playing in [true, false] {
+                let badge = state_badge(base.clone(), playing);
+                let mut drawn = 0;
+                for (x, y, _) in badge.enumerate_pixels().filter(|(x, y, _)| white(&badge, *x, *y)) {
+                    let (dx, dy) = (x as f32 + 0.5 - centre, y as f32 + 0.5 - centre);
+                    assert!(dx * dx + dy * dy <= radius * radius, "{side} px, playing {playing}: ({x}, {y}) is outside the disc");
+                    drawn += 1;
+                }
+                assert!(drawn > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn tray_badge_is_hidden_without_a_loaded_song() {
+        let base = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 80, 255]));
+        assert_eq!(tray_image(base.clone(), &Now::default()), base);
+        assert_ne!(tray_image(base, &Now { song: Some("Song".to_owned()), playing: false }), image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 120, 80, 255])));
     }
 }

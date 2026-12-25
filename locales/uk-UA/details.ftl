@@ -12,6 +12,8 @@ login-youtube = Увійти в YouTube Music
 login-lyrics = Перевірка доступу до текстів
 login-failed = Помилка вікна входу: { $error }
 login-spotify-failed = Помилка вікна входу в Spotify: { $error }
+# The sign-in window's Edit menu on macOS, which holds Cut, Copy, Paste and Select All.
+login-menu-edit = Змінити
 backend-error = Помилка ({ $operation }): { $error }
 backend-unexpected-reply = Неочікувана відповідь від YouTube
 backend-offline = Не вдається зв’язатися з YouTube Music. Завантажені треки грають далі, з Бібліотека › Завантаження.
@@ -19,12 +21,17 @@ backend-offline-in-downloads = Не вдається зв’язатися з Yo
 backend-offline-proxy = Не вдається зв’язатися з YouTube Music через проксі (Налаштування › Мережа › Проксі). Завантажені треки грають далі.
 backend-unreachable = не вдається зв’язатися з YouTube Music
 backend-stream-refused = YouTube останнім часом відхиляв кожен доступний потік для цього треку; спробуйте ще раз пізніше
+backend-tool-downloading = { $name } ще завантажується; спробуйте ще раз за мить
+backend-tool-failed = не вдалося завантажити { $name }
 backend-proxy-region = YouTube Music недоступний у регіоні вашого проксі. Спробуйте інший проксі або сервер (Налаштування › Мережа)
+backend-region = YouTube Music недоступний у країні, з якої йде це з’єднання
+backend-bot-check = Google просить це з’єднання довести, що воно не бот, тож YouTube Music поки не відповідає застосунку. Спробуйте пізніше або з іншої мережі
 backend-signed-out = YouTube Music завершив цю сесію; увійдіть знову
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music повернув HTTP { $status }
 backend-http-status-message = YouTube Music повернув HTTP { $status }: { $message }
 backend-session-expired = Сеанс YouTube сплив. Увійдіть знову, щоб відкрити бібліотеку.
+backend-cookie-no-sapisid = у цих cookie немає cookie SAPISID, тож вони не з сеансу зі входом; увійдіть знову
 backend-empty-download = У «{ $title }» немає треків для завантаження
 backend-rating = Оцінка треку
 backend-channel-switch = Зміна каналу

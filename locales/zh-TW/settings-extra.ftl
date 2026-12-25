@@ -19,3 +19,30 @@ extra-shortcuts-blocked = 系統不允許 Aeri 設定快速鍵。
 extra-unavailable-here = 在這裡無法使用
 extra-shortcut-app-conflict = 可能有別的應用程式也在用這組快速鍵
 extra-reset = 重設
+extra-shortcut-clear = 清除
+extra-shortcuts-on = 使用全域快速鍵
+extra-shortcuts-focused = 只有這個視窗在前面時
+extra-shortcuts-focused-desc = 別的應用程式在前面時，這些鍵會給那個程式。顯示或隱藏視窗還是能用。
+themes-installed = 已安裝
+themes-remove = 移除
+themes-import = 匯入主題檔
+themes-top = 社群熱門主題
+themes-browse = 瀏覽全部主題
+themes-downloads =
+    { $count ->
+        [one] 1 次下載
+       *[other] { $count } 次下載
+    }
+themes-by-and-downloads = 作者 { $name } · { $downloads }
+themes-link-install = 安裝這個主題
+themes-applied = 已套用主題 { $name }
+themes-installed-toast = 已安裝 { $name }
+themes-removed = 已移除 { $name }
+themes-remove-failed = 無法移除 { $name }
+themes-already-included = { $name } 本來就有了
+themes-failed-unreachable = 連不到主題網站。檢查網路後再試一次。
+themes-failed-no-site = 還不能從網站安裝主題。
+themes-failed-not-found = 找不到那個主題。可能已經被拿掉了。
+themes-failed-newer = 這個主題需要比較新的 Aeri。
+themes-failed-invalid = 那不是有效的主題檔。
+themes-failed-save = 存不了主題。

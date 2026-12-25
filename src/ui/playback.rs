@@ -22,12 +22,31 @@ enum Start {
     Usual,
     Swap,
     Kept,
+    /// The song the hook preview plays goes on as the player's, from about here.
+    Carry(Duration),
 }
 
 /// Whether a play shows video: the Song/Video switch's choice for it, or the "Show music
 /// videos" setting.
 fn video_on(setting: bool, choice: Option<bool>) -> bool {
     choice.unwrap_or(setting)
+}
+
+/// Whether a queued song starts as Video because the listener picked Video by hand:
+/// not in a jam, on a song rather than a video upload, and before any stand-in plays.
+fn auto_song_video(pref: Option<bool>, jam: bool, has_video: bool, playing_as: bool) -> bool {
+    pref == Some(true) && !jam && !has_video && !playing_as
+}
+
+/// The Song/Video default for the queue: a side picked by hand, else the setting.
+fn video_default(pref: Option<bool>, setting: bool) -> bool {
+    pref.unwrap_or(setting)
+}
+
+/// Whether a music video `offset_ms` from its song can follow gaplessly, which starts it at
+/// 0:00: not one whose song starts later in it.
+fn video_follows_gapless(offset_ms: i64) -> bool {
+    shifted(Duration::ZERO, offset_ms).is_zero()
 }
 
 /// Whether playing the listed upload has something to put back: the other version was
@@ -170,7 +189,7 @@ impl App {
         }
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
-        let target = self.lyric_prefs.target.clone();
+        let target = self.lyric_prefs.target_for(l.language.as_deref()).to_owned();
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone());
         let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, self.show_roman, translate, || needs_extras(l, &target, self.show_roman, translate)) else {
@@ -275,7 +294,8 @@ impl App {
         let video = self.current().is_some_and(Track::has_video);
         // A video track whose song version is on show has a stand-in even if `playing_as`
         // hasn't caught up with the selection yet (it is set when the play starts).
-        let song_on_show = !self.jam.active() && video && self.shown_video().is_none();
+        // Nor is it known what plays while the song version is looked up: found, it would play.
+        let song_on_show = !self.jam.active() && video && (self.shown_video().is_none() || self.song_lookup());
         if !has_stand_in(self.playing_as().is_some(), song_on_show) {
             return;
         }
@@ -293,7 +313,18 @@ impl App {
 
     /// The setting as the default for a new play: songs rather than their music videos.
     pub(super) fn allows_song_versions(&self) -> bool {
+        self.play_songs && !self.video_default() && !self.jam.active()
+    }
+
+    /// The same for a queue still to start, which leaves the side picked for this one behind.
+    pub(super) fn new_queue_allows_song_versions(&self) -> bool {
         self.play_songs && !self.show_video && !self.jam.active()
+    }
+
+    /// The Song/Video default for the queue: a side picked by hand, else the "Show music
+    /// videos" setting.
+    pub(super) fn video_default(&self) -> bool {
+        video_default(self.video_pref, self.show_video)
     }
 
     fn wants_song_version(&self, t: &Track) -> bool {
@@ -309,7 +340,7 @@ impl App {
     /// The current track as its song version, following the switch's choice for this play
     /// before the setting.
     fn song_of_current(&self, t: &Track) -> Option<Track> {
-        as_song_version(self.play_songs, self.show_video, self.video_choice(), t.music_video, self.jam.active()).then(|| t.clone())
+        as_song_version(self.play_songs, self.video_default(), self.video_choice(), t.music_video, self.jam.active()).then(|| t.clone())
     }
 
     /// The Song/Video switch's choice for the current track, if one was picked this play.
@@ -322,9 +353,9 @@ impl App {
     }
 
     /// Whether the current play shows video rather than its song: the switch's choice for
-    /// it, or the setting.
+    /// it, or the default for the queue.
     fn video_on(&self) -> bool {
-        video_on(self.show_video, self.video_choice())
+        video_on(self.video_default(), self.video_choice())
     }
 
     pub(super) fn playing(&self) -> bool {
@@ -351,16 +382,41 @@ impl App {
             return;
         }
         // Asked for without a cover too: the answer takes the song before's colours away.
-        let (key, url) = (track.id.clone(), backend::art_url(track));
+        // With covers hidden it's asked for without a URL, which answers at once with none,
+        // so the backdrop and accent fall back to the theme's own colours.
+        let url = if crate::covers::hidden() { None } else { backend::art_url(track) };
+        let key = track.id.clone();
         self.backend.request(Req::Art { key, url });
+    }
+
+    /// Hide cover art was switched: what's playing follows at once. Its animated cover, the
+    /// background and accent, and the system's media controls all lose the cover, or get it
+    /// back.
+    pub(super) fn covers_switched(&mut self) {
+        crate::covers::set_hidden(self.hide_covers);
+        self.cover_clip = None;
+        self.art_key = None;
+        self.request_art();
+        if let Some(shown) = self.playing_track().cloned() {
+            self.show_in_media(&shown);
+        }
     }
 
     pub(super) fn play_list(&mut self, tracks: Vec<Track>, start: usize) {
         self.play_list_filling(tracks, start, None);
     }
 
+    /// `tracks`, whose first song the hook preview is playing, at `at`: it goes on without a break.
+    pub(super) fn play_list_carrying(&mut self, tracks: Vec<Track>, at: Duration) {
+        self.play_list_as(tracks, 0, None, Start::Carry(at));
+    }
+
     /// `fill`: the queue is a playlist still coming in, and its other songs follow.
     pub(super) fn play_list_filling(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>) {
+        self.play_list_as(tracks, start, fill, Start::Usual);
+    }
+
+    fn play_list_as(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>, how: Start) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
@@ -369,12 +425,19 @@ impl App {
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
         if played {
+            self.note_hidden_asked();
+        }
+        // Play on a list whose first song is by a hidden artist, which the list leaves out.
+        if played && !self.jam.guest() && !self.queue.hidden_asked && self.current().is_some_and(|t| self.hiding.by_artist(t)) {
+            self.advance_skipping_hidden();
+        }
+        if played {
             super::jam::requeue(self, queued);
         }
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
-        self.start_queue(played, Start::Usual);
+        self.start_queue(played, how);
         if played {
             self.smart_mix();
         }
@@ -385,6 +448,7 @@ impl App {
         let queued = super::jam::to_come(self);
         let played = self.queue.replace(tracks, start, None);
         if played {
+            self.note_hidden_asked();
             super::jam::requeue(self, queued);
         }
         self.start_queue(played, Start::Kept);
@@ -439,6 +503,12 @@ impl App {
         let queued = super::jam::to_come(self);
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
+            self.note_hidden_asked();
+        }
+        if played && self.current().is_some_and(|t| self.queue.skips(&self.hiding, t)) {
+            self.advance_skipping_hidden();
+        }
+        if played {
             super::jam::requeue(self, queued);
             super::jam::queue_came_back(self);
         }
@@ -471,7 +541,21 @@ impl App {
         self.recoveries = 0;
         // Its first song starts from the setting, not the switch's choice of before.
         self.video_choice = None;
-        self.start_current(Duration::ZERO, true, start);
+        self.video_pref = None;
+        let at = match start {
+            Start::Carry(at) => {
+                // What the queue before played as another version of itself doesn't matter now.
+                self.playing_as = None;
+                at
+            }
+            _ => Duration::ZERO,
+        };
+        self.start_current(at, true, start);
+    }
+
+    /// Something the listener asked for is still being looked up, and plays once it's found.
+    pub(super) fn play_on_its_way(&self) -> bool {
+        self.play_pending.is_some() || self.offline_play_pending.is_some() || self.link_pending.as_ref().is_some_and(plays)
     }
 
     /// Whatever was about to play doesn't: something else does.
@@ -494,6 +578,7 @@ impl App {
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
         self.queue.restore_mixed(s.mixed);
+        self.queue.hidden_asked = s.hidden_asked;
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         let dur = shown.duration.map_or(s.duration_ms, |d| d as u64 * 1000);
@@ -562,6 +647,7 @@ impl App {
         // Not a new play: an old song version mustn't come back with its video.
         self.playing_as = None;
         self.video_choice = None;
+        self.video_pref = None;
         self.queue_source = None;
         self.queue_list = None;
         self.listened_at = q.watched_at;
@@ -647,6 +733,7 @@ impl App {
             index,
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
+            hidden_asked: self.queue.hidden_asked,
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },
@@ -724,15 +811,24 @@ impl App {
     pub(super) fn video_picked(&self) -> bool {
         match self.current() {
             Some(t) if !t.has_video() => self.playing_as().is_some(),
-            Some(_) => self.video_choice().unwrap_or(self.show_video && self.playing_as().is_none()),
-            None => self.show_video,
+            Some(_) => self.video_choice().unwrap_or(self.video_default() && self.playing_as().is_none()),
+            None => self.video_default(),
         }
     }
 
     /// The current song's music video, for its Song/Video switch. Asked for the first
     /// time it's wanted, once per song.
-    pub(super) fn song_video(&mut self) -> Option<&crate::ytm::MusicVideo> {
-        let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?;
+    pub(super) fn song_video(&mut self) -> Option<crate::ytm::MusicVideo> {
+        let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?.clone();
+        self.song_video_of(&t)
+    }
+
+    /// `t`'s music video, looked up and cached once. `None` while it's looked up, when it
+    /// has none, or when it's hidden here.
+    fn song_video_of(&mut self, t: &Track) -> Option<crate::ytm::MusicVideo> {
+        if t.has_video() || self.jam.active() {
+            return None;
+        }
         if !self.music_videos.contains_key(&t.id) {
             let t = t.clone();
             if self.music_videos.len() >= 1000 {
@@ -748,18 +844,45 @@ impl App {
                 return None;
             }
         }
-        let found = self.current().and_then(|t| self.music_videos.get(&t.id))?.as_ref()?;
-        (!(self.hide_explicit && found.video.explicit)).then_some(found)
+        self.known_video(t).cloned()
+    }
+
+    /// `t`'s music video, if it has been looked up and isn't hidden here.
+    fn known_video(&self, t: &Track) -> Option<&crate::ytm::MusicVideo> {
+        self.music_videos.get(&t.id)?.as_ref().filter(|found| !(self.hide_explicit && found.video.explicit))
+    }
+
+    /// The music video `t` will start as when it comes on, after a remembered Video pick.
+    pub(super) fn video_ahead(&self, t: &Track) -> Option<&crate::ytm::MusicVideo> {
+        auto_song_video(self.video_pref, self.jam.active(), t.has_video(), false).then(|| self.known_video(t)).flatten()
+    }
+
+    /// `video_ahead`, asking for it first if it hasn't been: known by the time `t` comes on,
+    /// `t` doesn't start as its song and then again as the video.
+    fn look_up_video_ahead(&mut self, t: &Track) -> Option<crate::ytm::MusicVideo> {
+        if auto_song_video(self.video_pref, self.jam.active(), t.has_video(), false) { self.song_video_of(t) } else { None }
+    }
+
+    /// A remembered Video pick: start the current song's music video when it's known, or
+    /// ask for it first and let the answer swap it in. Nothing for a video or with none.
+    pub(super) fn play_remembered_video(&mut self) {
+        let Some(t) = self.current().cloned() else { return };
+        if !auto_song_video(self.video_pref, self.jam.active(), t.has_video(), self.playing_as().is_some()) {
+            return;
+        }
+        if self.song_video_of(&t).is_some() {
+            self.play_music_video();
+        }
     }
 
     /// Where the current track is: where it's to start from when it's waiting to (a
-    /// switch made while paused), or the player's position.
+    /// switch made while paused) or still loading, or the player's position.
     fn current_at(&self) -> Duration {
-        self.resume_at.unwrap_or_else(|| self.audio.status.position())
+        self.resume_at.unwrap_or_else(|| if self.buffering { self.starting_at } else { self.audio.status.position() })
     }
 
     /// How far the music video playing for the current song runs ahead of the song.
-    fn video_offset(&self) -> i64 {
+    pub(super) fn video_offset(&self) -> i64 {
         let (Some(song), Some(video)) = (self.current(), self.playing_as()) else { return 0 };
         self.music_videos.get(&song.id).and_then(Option::as_ref).filter(|m| m.video.id == video.id).map_or(0, |m| m.offset_ms)
     }
@@ -772,7 +895,7 @@ impl App {
         if !has_song_version(self.play_songs, self.current().is_some_and(|t| t.music_video), self.jam.active()) {
             return;
         }
-        let at = self.audio.status.position();
+        let at = self.current_at();
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
@@ -787,7 +910,7 @@ impl App {
         if self.playing_as().is_some() {
             return;
         }
-        let Some(found) = self.song_video().cloned() else { return };
+        let Some(found) = self.song_video() else { return };
         let Some(listed) = self.current_id().map(str::to_owned) else { return };
         self.choose_video(true);
         let at = shifted(self.current_at(), found.offset_ms);
@@ -831,9 +954,26 @@ impl App {
         // Picking up mid-song (a resume, a download that broke off): the position is the
         // song version's when one was playing, so that goes on; a music video stays one.
         // Likewise a song's music video.
-        let carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
+        let mut carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
+        // A remembered Video pick starts the next song as its music video when one is
+        // known, from the song's place in it; an unknown one is looked up and swapped in.
+        let mut video_offset = None;
+        if !swap
+            && auto_song_video(self.video_pref, self.jam.active(), track.has_video(), carried.is_some())
+            && let Some(found) = self.song_video_of(&track)
+        {
+            carried = Some(found.video);
+            video_offset = Some(found.offset_ms);
+        }
         // A link's time is a new play starting partway in: no picking up, as from 0:00.
         let from = linked.unwrap_or(at);
+        let from_start = from.is_zero();
+        // `listed_at`: the same place in the track as listed, which plays if its video won't.
+        let (from, listed_at) = match video_offset {
+            Some(ms) => (shifted(from, ms), from),
+            None if carried.is_some() => (from, shifted(from, -self.video_offset())),
+            None => (from, from),
+        };
         self.queue.started();
         self.clear_staged();
         self.resume_at = None;
@@ -855,12 +995,21 @@ impl App {
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
         // on); going back or picking a song cuts over. A jam's guest starts the next
-        // song where the host is in it, a little past its start.
-        let handoff = self.handoff && (from.is_zero() || self.jam.guest());
-        self.audio.send(if handoff { AudioCmd::Handoff } else { AudioCmd::Stop });
+        // song where the host is in it, a little past its start, and a song's music video
+        // starts where the song does in it.
+        let handoff = self.handoff && (from_start || self.jam.guest());
+        // `Stop` would end the preview, which is to play on till its song has loaded.
+        let carry = matches!(start, Start::Carry(_));
+        let carried_before = self.audio.status.carry_gen.swap(if carry { self.generation } else { 0 }, Ordering::AcqRel) != 0;
+        if carried_before && !carry {
+            // Skipped before it took over: nothing else would end the preview if this one fails.
+            self.audio.send(AudioCmd::EndPreview);
+        }
+        self.audio.send(if handoff || carry { AudioCmd::Handoff } else { AudioCmd::Stop });
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
+        self.starting_at = from;
         self.seek_drag = None;
         // A carried song version goes with its music video, which plays if the song won't.
         // A kept row uses the current preference even when its play starts partway in.
@@ -868,7 +1017,7 @@ impl App {
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.song_lookup = song_of.is_some().then_some(self.generation);
         self.start_sound(Arc::default());
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, listed_at, report, song_of, song: carried.map(Box::new), ask: asked_of_sources(&track, self.jam.active()) });
         self.note_play(report);
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
@@ -927,7 +1076,7 @@ impl App {
         let Some(m) = &mut self.media else { return };
         // Windows fetches a cover URL on its own, through its own proxy setting only.
         let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
-        let art = backend::art_url(&track);
+        let art = if crate::covers::hidden() { None } else { backend::art_url(&track) };
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
         if !by_url && let Some(url) = art {
             self.fetch_media_cover(track.id.clone(), url);
@@ -1036,7 +1185,7 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
+        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);
@@ -1082,35 +1231,11 @@ impl App {
             self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, over);
         }
         self.audio.set_reverb(tempo.reverb, tempo.room, over, anew);
-        self.audio.set_bass(tempo.bass);
     }
 
-    /// Speed, transpose, reverb or bass moved off normal.
+    /// Speed, transpose or reverb moved off normal.
     pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0 || self.bass > 0
-    }
-
-    /// What the speed card sets now, as a one-click sound.
-    pub(super) fn vibe(&self) -> Vibe {
-        Vibe { speed: self.speed, keep_pitch: self.keep_pitch, reverb: self.reverb, room: self.reverb_room, bass: self.bass }
-    }
-
-    /// Puts a one-click sound in, the transpose back at 0. "Keep the pitch" as it was is
-    /// kept aside for "Back to normal".
-    pub(super) fn set_vibe(&mut self, v: Vibe) {
-        if v.keep_pitch != self.keep_pitch {
-            self.pitch_before_vibe.get_or_insert(self.keep_pitch);
-        }
-        (self.speed, self.keep_pitch, self.transpose) = (v.speed, v.keep_pitch, 0);
-        (self.reverb, self.reverb_room, self.bass) = (v.reverb, v.room, v.bass);
-    }
-
-    /// Everything in the speed card back to normal, "Keep the pitch" as the listener had it.
-    pub(super) fn tempo_normal(&mut self) {
-        (self.speed, self.transpose, self.reverb, self.bass) = (1.0, 0, 0, 0);
-        if let Some(keep) = self.pitch_before_vibe.take() {
-            self.keep_pitch = keep;
-        }
+        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
     }
 
     pub(crate) fn set_crossfade(&mut self) {
@@ -1134,7 +1259,7 @@ impl App {
 
     /// What track gapless handoff should stage after the current song (`Queue::gapless_next`).
     fn gapless_next(&self, repeat_one: bool) -> Option<&Track> {
-        self.queue.gapless_next(repeat_one, &self.hidden_tracks)
+        self.queue.gapless_next(repeat_one, &self.hiding)
     }
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
@@ -1148,17 +1273,25 @@ impl App {
         }
         let repeat_one = self.repeats_one();
         let Some(track) = self.gapless_next(repeat_one).cloned() else { return };
+        // To play as its music video: that's what is staged. One to start partway in opens
+        // there when this song ends.
+        let video = self.look_up_video_ahead(&track);
+        if video.as_ref().is_some_and(|v| !video_follows_gapless(v.offset_ms)) {
+            return;
+        }
+        let video = video.map(|v| v.video);
         // The song playing may have changed since the last frame.
         self.sync_song_sound();
         let speed = Arc::<crate::audio::tempo::Speed>::default();
-        self.staged_tempo(&track.id, None).put_in(&speed);
+        self.staged_tempo(&track, video.as_ref()).put_in(&speed);
         let song_of = self.song_of(&track);
         let generation = self.alloc_generation();
-        let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
+        let plays = video.as_ref().unwrap_or(&track).clone();
+        let fallback_duration_ms = plays.duration.map_or(0, |d| d as u64 * 1000);
         self.audio.status.staged_gen.store(generation, Ordering::Release);
-        self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None, speed: speed.clone() });
-        let ask = asked_of_sources(&track, self.jam.active());
-        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms, ask, speed });
+        self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), want_video: video.is_some(), track, song: video, speed: speed.clone() });
+        let ask = asked_of_sources(&plays, self.jam.active());
+        self.backend.request(Req::StageNext { video_id: plays.id, after, generation, song_of, fallback_duration_ms, ask, speed });
     }
 
     /// Drop any staged gapless next track (when the queue, repeat/shuffle, or settings change).
@@ -1181,9 +1314,9 @@ impl App {
             && !self.jam.guest()
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
-            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song);
+            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song && self.video_ahead(t).is_some() == staged.want_video);
         if matches {
-            self.staged_tempo(&staged.track.id, staged.song.as_ref().map(|s| s.id.as_str())).put_in(&staged.speed);
+            self.staged_tempo(&staged.track, staged.song.as_ref()).put_in(&staged.speed);
         } else {
             self.clear_staged();
         }
@@ -1196,7 +1329,7 @@ impl App {
         self.audio.send(AudioCmd::Stop);
         if !self.jam.guest() {
             self.park_at_start();
-            self.ended = self.queue.at_end();
+            self.ended = self.queue.at_end_past(&self.hiding);
             if self.ended {
                 self.top_up();
             }
@@ -1273,6 +1406,7 @@ impl App {
         self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
+        self.play_remembered_video();
         self.prefetch_next();
     }
 
@@ -1318,7 +1452,10 @@ impl App {
             self.listening.retag(song);
         }
         match note {
-            Some(crate::history::Note::Cleared) => self.toast(crate::tr!("settings-history-cleared")),
+            Some(crate::history::Note::Cleared) => {
+                self.recap.forget();
+                self.toast(crate::tr!("settings-history-cleared"));
+            }
             Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}
@@ -1337,7 +1474,7 @@ impl App {
     /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish
     /// when those were hidden.
     pub(super) fn repeats_one(&self) -> bool {
-        self.queue.repeats_one(&self.hidden_tracks)
+        self.queue.repeats_one(&self.hiding)
     }
 
     /// Speakers are looked for while they may be wanted: the music plays on them (or
@@ -1416,14 +1553,26 @@ impl App {
     /// Settings › Song info: what's on screen is asked for again in the new language.
     pub(super) fn set_locale(&mut self) {
         self.backend.set_locale(self.locale);
+        self.charts_country = None;
+        // Under Settings, it's asked for again now; elsewhere, on the next visit.
+        self.explore = None;
+        if matches!(self.page, super::Page::Explore | super::Page::NewReleases) {
+            self.loading = true;
+            self.load_failed = false;
+            self.backend.request_load(Req::Explore(self.preferred_artist_ids(), None), self.page_load);
+        }
         self.search = None;
         self.scoped.clear();
         self.mood = None;
+        self.listen_again = None;
         self.lists.outdate();
         self.home_mood = false;
         self.request_home(None);
         if self.logged_in {
             self.backend.request(Req::Library);
+        }
+        if matches!(self.page, super::Page::ListenAgain(_)) {
+            self.refresh();
         }
     }
 
@@ -1498,22 +1647,35 @@ impl App {
     }
 
     /// Fetch whatever plays after the current track so skipping is instant.
-    pub(super) fn prefetch_next(&self) {
+    pub(super) fn prefetch_next(&mut self) {
         // Paused with nothing loaded, the current track's own fetch ahead (`prefetch_restored`)
         // is what's wanted; this one would take its place. Once it plays, the next is fetched.
         if self.resume_at.is_some() {
             return;
         }
-        if let Some(t) = self.queue.upcoming()
-            && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
-        {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t), ask: asked_of_sources(t, self.jam.active()), restored: None });
-        }
+        let Some(t) = self.queue.upcoming().filter(|t| self.staged.as_ref().is_none_or(|s| s.track.id != t.id)).cloned() else { return };
+        // As the music video it will start as, once that's known (`Resp::MusicVideo`).
+        let video = self.look_up_video_ahead(&t).map(|v| v.video);
+        let song_of = self.song_of(&t);
+        let plays = video.unwrap_or(t);
+        let ask = asked_of_sources(&plays, self.jam.active());
+        self.backend.request(Req::Prefetch { video_id: plays.id, song_of, ask, restored: None });
+    }
+
+    /// The queue was just replaced: whether what it plays from is a hidden artist's own page
+    /// or album, whose songs then aren't skipped.
+    fn note_hidden_asked(&mut self) {
+        let by = match &self.queue_source {
+            Some(crate::model::Target::Artist(id)) => vec![crate::model::Link { name: String::new(), id: Some(id.clone()) }],
+            Some(crate::model::Target::Album(id)) => self.opened(id).map(|o| o.c.artists.clone()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        self.queue.hidden_asked = self.hiding.owns(&by, self.queue.entries.iter().map(|e| &e.track));
     }
 
     /// Advance the queue past hidden songs (`Queue::advance_past`).
     fn advance_skipping_hidden(&mut self) -> bool {
-        self.queue.advance_past(&self.hidden_tracks)
+        self.queue.advance_past(&self.hiding)
     }
 
     pub(super) fn next(&mut self) {
@@ -1564,7 +1726,7 @@ impl App {
             self.seek_to(Duration::ZERO);
             return;
         }
-        if self.queue.back_past(&self.hidden_tracks) {
+        if self.queue.back_past(&self.hiding) {
             self.play_current();
         }
     }
@@ -1646,80 +1808,13 @@ fn strip_home_videos(shelves: &mut Vec<crate::model::Shelf>) {
 }
 
 /// `at` moved by `ms`, not before the start.
-fn shifted(at: Duration, ms: i64) -> Duration {
+pub(super) fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
-}
-
-/// A sound the speed card puts in with one click: the speed, whether the pitch stays with
-/// it, the reverb and its room, and the bass boost.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Vibe {
-    pub speed: f32,
-    pub keep_pitch: bool,
-    pub reverb: u8,
-    pub room: crate::audio::reverb::RoomSize,
-    pub bass: u8,
-}
-
-impl Vibe {
-    /// Slower and lower, in a hall, with some weight under it.
-    pub const SLOWED: Self = Self { speed: 0.85, keep_pitch: false, reverb: 55, room: crate::audio::reverb::RoomSize::Hall, bass: 30 };
-    /// Slower still, in the big hall.
-    pub const DAYCORE: Self = Self { speed: 0.75, keep_pitch: false, reverb: 65, room: crate::audio::reverb::RoomSize::BigHall, bass: 20 };
-    /// Faster and higher, dry.
-    pub const NIGHTCORE: Self = Self { speed: 1.25, keep_pitch: false, reverb: 0, room: crate::audio::reverb::RoomSize::Room, bass: 10 };
-    /// Faster, the voice as it was.
-    pub const SPED_UP: Self = Self { speed: 1.15, keep_pitch: true, reverb: 10, room: crate::audio::reverb::RoomSize::Room, bass: 15 };
-
-    /// The built-in ones, by name.
-    pub fn built_in() -> [(&'static str, Self); 4] {
-        [
-            (crate::tr!("vibe-slowed"), Self::SLOWED),
-            (crate::tr!("vibe-daycore"), Self::DAYCORE),
-            (crate::tr!("vibe-nightcore"), Self::NIGHTCORE),
-            (crate::tr!("vibe-sped-up"), Self::SPED_UP),
-        ]
-    }
-
-    /// Whether the card sets this, within a slider's step.
-    pub fn same(&self, other: &Self) -> bool {
-        (self.speed - other.speed).abs() < 0.005 && self.keep_pitch == other.keep_pitch && self.reverb == other.reverb && (self.reverb == 0 || self.room == other.room) && self.bass == other.bass
-    }
-
-    /// As saved: "0.850,0,55,hall,30".
-    pub fn key(&self) -> String {
-        format!("{:.3},{},{},{},{}", self.speed, u8::from(self.keep_pitch), self.reverb, self.room.key(), self.bass)
-    }
-
-    /// Back from `key`, within what the sliders allow; None for anything else.
-    pub fn from_key(key: &str) -> Option<Self> {
-        use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
-        let mut parts = key.split(',');
-        let speed: f32 = parts.next()?.parse().ok().filter(|s: &f32| s.is_finite())?;
-        let keep_pitch = parts.next()? == "1";
-        let reverb: u8 = parts.next()?.parse().ok()?;
-        let room = crate::audio::reverb::RoomSize::from_key(parts.next()?);
-        let bass: u8 = parts.next()?.parse().ok()?;
-        Some(Self { speed: speed.clamp(MIN_SPEED, MAX_SPEED), keep_pitch, reverb: reverb.min(100), room, bass: bass.min(100) })
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    /// My mix is saved and read back as it was; a saved one that's out of range is held
-    /// within the sliders, and anything else isn't one.
-    #[test]
-    fn a_vibe_is_saved_and_read_back() {
-        use super::Vibe;
-        for (_, v) in Vibe::built_in() {
-            assert!(Vibe::from_key(&v.key()).unwrap().same(&v));
-        }
-        let wild = Vibe::from_key("9,0,200,hall,250").unwrap();
-        assert_eq!((wild.speed, wild.reverb, wild.bass), (crate::audio::tempo::MAX_SPEED, 100, 100));
-        assert!(Vibe::from_key("").is_none() && Vibe::from_key("1,1,x,hall,0").is_none());
-    }
-
-    use super::{as_song_version, asked_of_sources, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_on};
+    use super::{as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_default, video_follows_gapless, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 
     /// Last session's song, paused: fetched ahead as Play will ask for it. As the song version
@@ -1940,6 +2035,38 @@ mod tests {
         assert!(video_on(true, Some(true)));
     }
 
+    /// A side picked by hand for the queue outlives the track's own switch choice. With
+    /// Video remembered, a song starts as its music video; a music video with Song
+    /// remembered starts as its song; no manual pick falls back to the setting.
+    #[test]
+    fn a_remembered_side_carries_the_queue() {
+        assert!(video_default(Some(true), false));
+        assert!(!video_default(Some(false), true));
+        assert!(video_default(None, true));
+        assert!(!video_default(None, false));
+
+        assert!(auto_song_video(Some(true), false, false, false));
+        assert!(!auto_song_video(Some(true), true, false, false), "a jam plays the host's upload");
+        assert!(!auto_song_video(Some(true), false, true, false), "a video upload is already a video");
+        assert!(!auto_song_video(Some(true), false, false, true), "a stand-in is already playing");
+        assert!(!auto_song_video(Some(false), false, false, false));
+        assert!(!auto_song_video(None, false, false, false));
+
+        // A music video follows a remembered Song side into its song version.
+        assert!(as_song_version(true, video_default(Some(false), true), None, true, false));
+        // And a remembered Video side keeps it as the video.
+        assert!(!as_song_version(true, video_default(Some(true), false), None, true, false));
+    }
+
+    /// Gapless starts the next song's music video at 0:00: only right for one its song
+    /// starts with, or before.
+    #[test]
+    fn a_video_follows_gapless_only_from_its_start() {
+        assert!(video_follows_gapless(0));
+        assert!(video_follows_gapless(-1200));
+        assert!(!video_follows_gapless(927));
+    }
+
     #[test]
     fn without_a_choice_a_new_play_follows_the_setting() {
         assert!(video_on(true, None));
@@ -1988,6 +2115,7 @@ mod tests {
             strap_thumb: None,
             own,
             speed_dial,
+            more: None,
             kind: ShelfKind::Cards(cards),
         };
         let mut shelves = vec![

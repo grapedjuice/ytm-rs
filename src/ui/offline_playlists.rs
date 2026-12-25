@@ -139,7 +139,7 @@ impl App {
         if self.page != Page::Library(LibTab::Downloads)
             || self.offline_playlist_scope != self.backend.playlist_cache_scope()
             || pending.generation != self.generation
-            || pending.allow_song != self.allows_song_versions()
+            || pending.allow_song != self.new_queue_allows_song_versions()
             || pending.clean != self.hide_explicit
             || pending.guest != self.jam.guest()
         {
@@ -164,7 +164,7 @@ impl App {
 }
 
 /// A kept playlist's row: its cover, title and owner.
-fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) -> Response {
+fn playlist_row(ui: &mut Ui, id: &str, playlist: &Playlist, width: f32, selected: bool) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
     let resp = widgets::named(resp, &playlist.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -172,7 +172,7 @@ fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) ->
     ui.painter().rect_filled(r, theme::thumb_radius().min(8.0) + 2.0, theme::glass(fill));
     widgets::focus_ring(ui, &resp, r, theme::thumb_radius().min(8.0) + 2.0);
     let art = Rect::from_center_size(pos2(r.left() + 28.0, r.center().y), Vec2::splat(40.0));
-    widgets::paint_cover(ui, art, &playlist.thumbs, theme::thumb_radius().min(6.0), 1.0);
+    widgets::paint_list_cover(ui, art, &playlist.thumbs, id, theme::thumb_radius().min(6.0), 1.0);
     let x = art.right() + 12.0;
     let w = (r.right() - x - 12.0).max(0.0);
     if playlist.author.is_empty() {
@@ -203,7 +203,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     ui.horizontal_wrapped(|ui| {
         for (id, playlist) in playlists {
             ui.push_id(id, |ui| {
-                if playlist_row(ui, playlist, width, selected.as_ref() == Some(id)).clicked() {
+                if playlist_row(ui, id, playlist, width, selected.as_ref() == Some(id)).clicked() {
                     selected = Some(id.clone());
                 }
             });
@@ -218,7 +218,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     let Some(playlist) = app.offline_playlist.as_ref()
         .and_then(|id| app.offline_playlists.for_scope(&scope)?.get(id)) else { return false };
     let tracks: Vec<&Track> = playlist.tracks.iter().filter(|t| rows.shows(t)).collect();
-    let allow_song = app.allows_song_versions();
+    let allow_song = app.new_queue_allows_song_versions();
     let clean = app.hide_explicit;
     let is_available = |t: &Track| crate::downloads::can_play(t, allow_song, clean);
     let checking = app.offline_play_pending.is_some();

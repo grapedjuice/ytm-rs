@@ -66,23 +66,6 @@ player-pitch-semitones =
        *[other] { $pitch } semitones
     }
 player-reverb-amount = Reverb { $percent }%
-player-bass-amount = Bass +{ $percent }%
-# One-click sounds at the top of the speed button's card.
-vibe-slowed = Slowed + reverb
-vibe-daycore = Daycore
-vibe-nightcore = Nightcore
-vibe-sped-up = Sped up
-# The listener's own one-click sound, saved from the card.
-vibe-mine = My mix
-vibe-off = Off
-# The speed card's title: what's set, when it's none of the one-click sounds or nothing.
-vibe-normal = As it is
-vibe-custom = Your sound
-vibe-pick = Pick a vibe, or shape your own.
-vibe-keep-voice = Keep the voice's pitch
-vibe-bass = Bass boost
-vibe-save = Save as My mix
-vibe-saved = Saved as My mix
 # In the speed button's tooltip, under what's set, while the song playing has a sound of its own.
 player-sound-saved = Saved for this song
 # A switch: the song playing always plays with the speed, effects and equalizer it has now.

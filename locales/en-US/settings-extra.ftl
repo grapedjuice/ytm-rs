@@ -25,6 +25,8 @@ extra-shortcuts-focused = Only while this window is in front
 extra-shortcuts-focused-desc = When another app is in front, it gets these keys instead. Show or hide the window still works.
 themes-installed = Installed
 themes-remove = Remove
+# On an installed theme's card.
+themes-update-available = Update available
 themes-import = Import theme file
 themes-top = Top themes from the community
 themes-browse = Browse all themes
@@ -37,6 +39,19 @@ themes-by-and-downloads = by { $name } · { $downloads }
 themes-link-install = Install this theme
 themes-applied = Theme { $name } applied
 themes-installed-toast = Installed { $name }
+themes-updated = { $name } is up to date
+themes-updated-several =
+    { $count ->
+        [one] { $count } theme is up to date
+       *[other] { $count } themes are up to date
+    }
+# { $reason }: a sentence saying why, one of the themes-failed- messages.
+themes-update-failed = Couldn't update { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] Couldn't update { $count } theme. { $reason }
+       *[other] Couldn't update { $count } themes. { $reason }
+    }
 themes-removed = Removed { $name }
 themes-remove-failed = Couldn't remove { $name }
 themes-already-included = { $name } is already included

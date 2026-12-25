@@ -58,6 +58,9 @@ impl Prefs {
             }
             let at = if *p == Provider::OriginalRetimed {
                 order.iter().position(|(q, _)| q.sync() == SyncKind::Unsynced).unwrap_or(order.len())
+            } else if *p == Provider::YoutubeSynced {
+                // After every other timed source, wherever those are.
+                order.iter().rposition(|(q, _)| q.sync() != SyncKind::Unsynced).map_or(0, |i| i + 1)
             } else {
                 Provider::ALL[..di]
                     .iter()

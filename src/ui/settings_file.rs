@@ -37,12 +37,12 @@ pub const KEYS: &[&str] = &[
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
-    "high_refresh", "smooth_scroll", "rubber_band", "seek_knob_always", "quality_badge", "centered_search_bar", "artist_column", "hide_covers", "time_left", "sidebar_collapsed", "np_art",
+    "high_refresh", "smooth_scroll", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "hide_covers", "time_left", "sidebar_collapsed", "np_art",
     // Lyrics
-    "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_offset",
+    "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_offset",
     "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",
     // Window, mini player, tray
-    "close_to_tray", "tray_click_plays", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
+    "close_to_tray", "tray_click_plays", "window_on_top", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
     "mini_all_spaces", "mini_lyrics", "mini_translation", "mini_next_line", "mini_lyrics_autohide", "mini_swipe_to_corner", "mini_cover_bg", "mini_pill_extended", "mini_pill_snap", "mini_cover_blur",
     "mini_cover_opacity", "mini_pill_opacity",
     // Updates and Discord
@@ -59,7 +59,7 @@ const NUMBERS: &[&str] = &[
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
     "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
-    "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_weight",
+    "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_weight",
     "lyric_look", "lyric_font", "update_channel", "sing_model",
 ];
 /// No text preference comes close to this long.
@@ -227,11 +227,13 @@ mod tests {
         let saved: BTreeMap<&str, &str> = BTreeMap::from([
             ("theme", "midnight"),
             ("lyric_skip_languages", "de,ro"),
+            ("lyric_skip_romanization", "bn"),
             ("eq_gains", "1,2,3"),
             ("lyric_pins", "{\"song\":\"pinned\"}"),
             ("lyric_song_offsets", "{\"song\":0.5}"),
             ("mini_x11", "1"),
             ("account_cache", "{\"name\":\"Me\"}"),
+            ("recent_searches", "[\"quiet song\"]"),
             ("session", "secret"),
             ("window", "(maximized:true)"),
             ("download_dir", "D:\\Music"),
@@ -247,11 +249,11 @@ mod tests {
             ("pinned_b_name", "USB Headset"),
         ]);
         let text = export(|k| saved.get(k).map(|v| (*v).to_owned()));
-        for kept_out in ["account_cache", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
+        for kept_out in ["account_cache", "recent_searches", "quiet song", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
-        assert_eq!(back, BTreeMap::from([("eq_gains".to_owned(), "1,2,3".to_owned()), ("theme".to_owned(), "midnight".to_owned()), ("lyric_skip_languages".to_owned(), "de,ro".to_owned())]));
+        assert_eq!(back, BTreeMap::from([("eq_gains".to_owned(), "1,2,3".to_owned()), ("theme".to_owned(), "midnight".to_owned()), ("lyric_skip_languages".to_owned(), "de,ro".to_owned()), ("lyric_skip_romanization".to_owned(), "bn".to_owned())]));
     }
 
     #[test]

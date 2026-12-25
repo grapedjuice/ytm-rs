@@ -22,6 +22,8 @@ enum Start {
     Usual,
     Swap,
     Kept,
+    /// The song the hook preview plays goes on as the player's, from about here.
+    Carry(Duration),
 }
 
 /// Whether a play shows video: the Song/Video switch's choice for it, or the "Show music
@@ -165,6 +167,10 @@ impl App {
         self.queue.current()
     }
 
+    pub(super) fn romanize_lyrics(&self, lyrics: &Lyrics) -> bool {
+        self.show_roman && !self.lyric_prefs.skips_romanization(lyrics.language.as_deref())
+    }
+
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
@@ -188,9 +194,10 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target_for(l.language.as_deref()).to_owned();
+        let romanize = self.romanize_lyrics(l);
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone());
-        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, self.show_roman, translate, || needs_extras(l, &target, self.show_roman, translate)) else {
+        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, || needs_extras(l, &target, romanize, translate)) else {
             return;
         };
         let generation = self.lyrics_extras_gen + 1;
@@ -404,8 +411,17 @@ impl App {
         self.play_list_filling(tracks, start, None);
     }
 
+    /// `tracks`, whose first song the hook preview is playing, at `at`: it goes on without a break.
+    pub(super) fn play_list_carrying(&mut self, tracks: Vec<Track>, at: Duration) {
+        self.play_list_as(tracks, 0, None, Start::Carry(at));
+    }
+
     /// `fill`: the queue is a playlist still coming in, and its other songs follow.
     pub(super) fn play_list_filling(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>) {
+        self.play_list_as(tracks, start, fill, Start::Usual);
+    }
+
+    fn play_list_as(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>, how: Start) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
@@ -426,7 +442,7 @@ impl App {
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
-        self.start_queue(played, Start::Usual);
+        self.start_queue(played, how);
         if played {
             self.smart_mix();
         }
@@ -485,6 +501,19 @@ impl App {
         self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
     }
 
+    /// A chip over Up next: its mix takes the place of the radio songs to come once it's
+    /// here (`Queue::take_mix`), so they stay when it can't be fetched.
+    pub(super) fn pick_radio_chip(&mut self, mix: String) {
+        let Some(seed) = self.current().cloned() else { return };
+        self.ask_radio(seed, Some(mix.clone()));
+        self.radio_chip = Some((self.radio_asks, mix));
+    }
+
+    /// The mix of the chip picked last, while it's on its way.
+    pub(super) fn radio_chip_pending(&self) -> Option<&str> {
+        self.radio_chip.as_ref().filter(|(ask, _)| self.radio_pending == Some(*ask)).map(|(_, mix)| mix.as_str())
+    }
+
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
     pub(super) fn play_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
@@ -531,7 +560,20 @@ impl App {
         // Its first song starts from the setting, not the switch's choice of before.
         self.video_choice = None;
         self.video_pref = None;
-        self.start_current(Duration::ZERO, true, start);
+        let at = match start {
+            Start::Carry(at) => {
+                // What the queue before played as another version of itself doesn't matter now.
+                self.playing_as = None;
+                at
+            }
+            _ => Duration::ZERO,
+        };
+        self.start_current(at, true, start);
+    }
+
+    /// Something the listener asked for is still being looked up, and plays once it's found.
+    pub(super) fn play_on_its_way(&self) -> bool {
+        self.play_pending.is_some() || self.offline_play_pending.is_some() || self.link_pending.as_ref().is_some_and(plays)
     }
 
     /// Whatever was about to play doesn't: something else does.
@@ -974,7 +1016,14 @@ impl App {
         // song where the host is in it, a little past its start, and a song's music video
         // starts where the song does in it.
         let handoff = self.handoff && (from_start || self.jam.guest());
-        self.audio.send(if handoff { AudioCmd::Handoff } else { AudioCmd::Stop });
+        // `Stop` would end the preview, which is to play on till its song has loaded.
+        let carry = matches!(start, Start::Carry(_));
+        let carried_before = self.audio.status.carry_gen.swap(if carry { self.generation } else { 0 }, Ordering::AcqRel) != 0;
+        if carried_before && !carry {
+            // Skipped before it took over: nothing else would end the preview if this one fails.
+            self.audio.send(AudioCmd::EndPreview);
+        }
+        self.audio.send(if handoff || carry { AudioCmd::Handoff } else { AudioCmd::Stop });
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
@@ -1043,8 +1092,8 @@ impl App {
     pub(super) fn show_in_media(&mut self, shown: &Track) {
         let Some(track) = self.current().cloned() else { return };
         let Some(m) = &mut self.media else { return };
-        // Windows fetches a cover URL on its own, through its own proxy setting only.
-        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
+        // Windows fetches a cover URL on its own, using its own proxy and DNS settings only.
+        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System) && !crate::proxy::dns_active();
         let art = if crate::covers::hidden() { None } else { backend::art_url(&track) };
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
         if !by_url && let Some(url) = art {
@@ -1081,6 +1130,25 @@ impl App {
     /// What plays' "Most replayed" graph, when YouTube has one made for `secs` of it.
     pub(super) fn heatmap(&self, secs: f32) -> Option<&crate::heatmap::Heatmap> {
         self.heatmaps.get(self.playing_id()?)?.as_ref().filter(|h| h.fits(secs))
+    }
+
+    /// Have what plays measured for its seek bars, once a run, if they show that.
+    pub(super) fn request_waveform(&mut self) {
+        if !self.waveform_seek_bar || self.waveform_asked == Some(self.generation) || self.song_lookup() || !self.audio.status.started(self.generation) {
+            return;
+        }
+        let Some(id) = self.playing_id().filter(|id| !self.waveforms.contains_key(*id)).map(str::to_owned) else { return };
+        // A few kB each.
+        if self.waveforms.len() >= 500 {
+            self.waveforms.clear();
+        }
+        self.waveform_asked = Some(self.generation);
+        self.backend.request(Req::Waveform { video_id: id });
+    }
+
+    /// The shape of what plays, when it's been measured for `secs` of it.
+    pub(super) fn waveform(&self, secs: f32) -> Option<&crate::waveform::Waveform> {
+        self.waveforms.get(self.playing_id()?)?.as_ref().filter(|w| self.waveform_seek_bar && w.fits(secs))
     }
 
     /// How many people like what plays on YouTube, once known and when not hidden.
@@ -1176,8 +1244,8 @@ impl App {
     }
 
     /// Every frame: a jam starting or ending changes it too. Normal in a jam, where
-    /// everyone hears the same song at the same moment (and no reverb, which is only
-    /// for here: downloads don't get it either). What's shown is what's heard, so a
+    /// everyone hears the same song at the same moment (and no reverb or bass, which are only
+    /// for here: downloads don't get them either). What's shown is what's heard, so a
     /// transpose that can't go as low is held where it can (`Tempo::heard`).
     pub(super) fn sync_tempo(&mut self) {
         // Sing stays on in a jam: it's only what this computer hears.
@@ -1186,6 +1254,10 @@ impl App {
         let tempo = self.sound().tempo.heard(in_use);
         if in_use {
             self.transpose = tempo.transpose;
+        }
+        // With all of it back to normal by hand, "Keep the pitch" holds again.
+        if !self.tempo_changed() {
+            self.pitch_follows = false;
         }
         tempo.put_in(&self.audio.status.speed_arc());
         if self.sound_waits() {
@@ -1199,12 +1271,13 @@ impl App {
         if std::mem::take(&mut self.song_sound.eq_due) || anew {
             self.audio.set_eq(self.eq_on, &self.eq_gains, self.eq_no_clip, over);
         }
+        self.audio.set_bass(tempo.bass, over, anew);
         self.audio.set_reverb(tempo.reverb, tempo.room, over, anew);
     }
 
-    /// Speed, transpose or reverb moved off normal.
+    /// Speed, transpose, reverb or bass moved off normal.
     pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
+        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0 || self.bass > 0
     }
 
     pub(crate) fn set_crossfade(&mut self) {
@@ -1421,7 +1494,10 @@ impl App {
             self.listening.retag(song);
         }
         match note {
-            Some(crate::history::Note::Cleared) => self.toast(crate::tr!("settings-history-cleared")),
+            Some(crate::history::Note::Cleared) => {
+                self.recap.forget();
+                self.toast(crate::tr!("settings-history-cleared"));
+            }
             Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}

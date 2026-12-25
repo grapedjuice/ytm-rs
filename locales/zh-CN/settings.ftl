@@ -62,6 +62,8 @@ settings-no-channel = { $name }（无通道）
 settings-another-channel = 另一个频道
 settings-channel-not-during-transfer = 传输运行时不会
 settings-switching = 切换…
+settings-music-premium = 我的账号拥有 YouTube Music Premium
+settings-music-premium-desc = 如果在登录 Music Premium 时歌曲开始播放较慢，请开启此项。歌曲将通过更快的内置播放器启动；若 YouTube 拒绝某首歌，则会按常规方式播放。
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = 双击播放歌曲
 settings-double-click-play-desc = 在列表里单击歌曲只会选中而不会播放；双击才会播放。
 settings-hide-explicit-songs = 隐藏露骨歌曲
 settings-hide-explicit-songs-desc = 将标记为 E 的歌曲保留在列表、搜索、队列和自动播放之外。那些已经玩完了。
+settings-hidden-artists = 已隐藏的艺人
+settings-hidden-artists-none = 没有已隐藏的艺人。要隐藏艺人，请在其页面或歌曲菜单中使用“隐藏艺人”。
+settings-hidden-songs = 已隐藏的歌曲
+settings-hidden-songs-none = 没有已隐藏的歌曲。要隐藏歌曲，请在其菜单中使用“隐藏歌曲”。
 settings-playlist-suggestions = 播放列表中的推荐歌曲
 settings-playlist-suggestions-desc = 在你自己的播放列表下方，显示 YouTube Music 为它们推荐的歌曲，每首旁边都有添加按钮。
 settings-show-podcasts = 显示播客
@@ -197,8 +203,10 @@ settings-0-db = 0 分贝
 ## Speed and effects
 
 settings-playback-speed = 速度与效果
-settings-playback-speed-desc = 加快、放慢、变调或加入混响播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。每次启动 Aeri 时恢复正常。
+settings-playback-speed-desc = 加快、放慢、变调或加入混响播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。除你要求记住的歌曲外，每次启动 Aeri 时恢复正常。
 settings-speed = 速度
+settings-podcast-speed = 播客倍速
+settings-podcast-speed-desc = 播客单集改用此速度播放，并在重新启动 Aeri 后保持不变。播放单集时，播放栏中的倍速会调整此设置。
 settings-keep-pitch = 保持音高
 settings-keep-pitch-desc = 加快或放慢，但不会变高或变低。关闭后，音高会随速度变化，像唱片一样。
 settings-transpose = 变调
@@ -210,6 +218,15 @@ settings-reverb-room = 房间
 settings-reverb-hall = 大厅
 settings-reverb-big-hall = 大礼堂
 settings-playback-speed-jam-note = 当你陷入困境时恢复正常，这样每个人都会听到同一首歌。
+settings-remembered-songs = 已记住的歌曲
+settings-remembered-eq = 均衡器：{ $preset }
+settings-remembered-forget = 清除
+settings-remembered-forget-all = 全部清除
+settings-remembered-count =
+    { $count ->
+        [one] { $count } 首歌曲
+       *[other] { $count } 首歌曲
+    }
 settings-sources = 来源
 settings-sources-empty = 添加你自己的音频来源后，来源里有的歌就会从那里播放。Aeri 不提供任何来源。
 settings-sources-note = 按此顺序询问，并且先于 YouTube Music。更改从下一首歌开始生效。
@@ -230,6 +247,7 @@ settings-source-no-search = 该来源无法查找歌曲，因此不能使用。
 settings-source-declined = 此来源不接受来自 Aeri 的请求。
 settings-source-already-added = 该来源已在你的列表中。
 settings-source-save-failed = 无法保存你的来源：{ $error }
+settings-source-answered = 此来源已响应。
 
 ## Music videos
 
@@ -262,10 +280,13 @@ settings-roman-only-desc = 用罗马音替换每一行。没有罗马音的地�
 settings-translation = 翻译
 settings-translation-desc = 优先使用歌词自带的译文。否则由 Unison 翻译，失败时使用 Google。
 settings-translate-into = 翻译语言
+settings-translate-fallback = 备用翻译语言
+settings-translate-fallback-desc = 当歌曲歌词已是主翻译语言时使用。
+settings-translate-fallback-none = 无
 settings-skip-translation = 不翻译这些语言
 settings-skip-translation-desc = 当来源判定为这些语言之一时，保留原歌词。罗马音仍然可用。
 settings-lyrics-look = 歌词样式
-settings-lyrics-look-desc = 使用其他主题的歌词，例如 Spicy，应用的其余部分仍用你的主题。
+settings-lyrics-look-desc = 使用另一个已安装主题的歌词样式，而应用的其余部分保留你当前的主题。
 settings-text-size = 文字大小
 settings-text-size-desc = 放大或缩小歌词。在主题本身的大小之上工作。
 settings-larger = 更大
@@ -324,10 +345,14 @@ settings-accent-coloured-controls = 强调色控件
 settings-accent-coloured-controls-desc = 播放按钮和音量滑块采用强调色，就像进度线一样。
 settings-always-show-seek-knob = 始终显示搜索旋钮
 settings-always-show-seek-knob-desc = 进度线上的旋钮保持向上状态，不仅是当您指向它时，在有进度线上的主题中也是如此。
+settings-quality-badge = 在歌名旁显示音质
+settings-quality-badge-desc = 将音质标识显示在歌曲标题旁，而不是“正在播放”的顶部标题栏中。
 settings-centered-search-bar = 居中搜索栏
 settings-centered-search-bar-desc = 将搜索框置于顶部栏中央，而不是导航按钮旁边。
 settings-artist-column = 歌曲列表中的艺术家列
 settings-artist-column-desc = 在较宽的歌曲列表里，把艺术家显示在单独一列，而不是标题下面。
+settings-hide-covers = 隐藏封面图
+settings-hide-covers-desc = 将所有封面保留为中性色块且不获取图片，使背景与强调色来自主题而非歌曲。
 settings-animated-background = 动画背景
 settings-animated-background-desc = 专辑艺术在背景移动的主题中慢慢地漂移到一切后面。
 settings-background-speed = 背景速度
@@ -360,6 +385,7 @@ settings-dim-bright-covers-desc = 当专辑封面明亮时使背景变暗，以�
 settings-font = 字体
 settings-font-desc = 对于整个应用程序和歌词。此电脑上安装的任何字体都可以使用，例如专为您的语言而设计的。
 settings-themes = 主题
+settings-themes-included-note = 每个主题都会重新设计背景、歌词、封面、播放栏以及应用的其余部分，且上方所有设置在每个主题中都有效。Aeri 自带这两个主题，你可以在下方安装更多。
 settings-zoom = 缩放
 settings-zoom-desc = 使一切变大或变小。 Ctrl + 加号和 Ctrl + 减号执行相同操作，Ctrl + 0 返回到 100%。
 settings-window-material-desc = Windows 11 的材料位于页面后面，代替主题背景。
@@ -382,10 +408,14 @@ settings-mini-autohide = 自动隐藏控件
 settings-mini-swipe = 滑动到角落
 settings-mini-swipe-desc = 在迷你播放器上用触控板双指滑动，会把它送到屏幕角落，而不是调节音量。
 settings-mini-autohide-desc = 歌词模式下，顶栏和播放控件滑开，只留下歌词。指向迷你播放器时它们会回来。
+settings-mini-next-line = 显示下一行歌词
+settings-mini-next-line-desc = 空间足够容纳两行时，在当前行下方以较暗的颜色显示下一行。
 settings-mini-translation = 显示歌词翻译
 settings-mini-translation-desc = 歌词里打开翻译后，卡片上会在每行下方显示翻译，药丸上则用翻译替换该行。
 settings-mini-pill-extended = 歌词模式下保持药丸展开
 settings-mini-pill-extended-desc = 显示歌词时，迷你播放器保持悬停时的宽度，一行有更多空间。指向它仍会显示控件。
+settings-mini-pill-snap = 拖动后自动贴靠
+settings-mini-pill-snap-desc = 将胶囊拖放到屏幕角落或顶部、底部边缘中点附近时，会自动滑入该位置；放到其他地方则停留在原处。
 settings-mini-cover-bg = 封面背景
 settings-mini-cover-bg-desc = 歌曲封面铺满迷你播放器卡片，在歌词和控件后面变暗。
 settings-mini-cover-blur = 封面模糊指数
@@ -707,7 +737,7 @@ settings-version-copied = 已复制版本
 settings-log-files = 日志文件
 settings-log-files-desc = 本次运行的 aeri.log 和上次运行的 aeri.prev.log，可用于附在错误报告中。
 settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、KuGou 和 Better Lyrics TTML
-settings-about-themes-credit = 改编自Better Lyrics主题商店；每张卡都归功于其创造者
+settings-about-themes-credit = 由社区制作，许多改编自 Better Lyrics 主题商店；每张卡片均注明了创作者
 settings-background = 背景
 settings-about-background-credit = Kawarp 的端口，麻省理工学院 © Better Lyrics
 settings-fonts-and-icons = 字体和图标

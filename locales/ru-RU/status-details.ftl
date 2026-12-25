@@ -22,6 +22,7 @@ status-removed-playlists = { $count ->
     [many] Удалено из { $count } плейлистов
    *[other] Удалено из { $count } плейлиста
     }
+status-saved-to = Сохранено в «{ $playlist }»
 status-playlist-updated = Плейлист обновлён
 status-playlists-updated = Плейлисты обновлены
 status-picture-unreadable = Не удалось прочитать изображение. Попробуйте JPEG, PNG или WebP.
@@ -32,6 +33,7 @@ status-library-saved = Сохранено в медиатеке
 status-library-removed = Удалено из медиатеки
 status-speed-dial-pinned = Закреплено в «Послушать снова»
 status-speed-dial-unpinned = Откреплено из «Послушать снова»
+status-artist-hidden = Исполнитель { $name } скрыт. Вернуть его можно в Настройки › Контент и рейтинги.
 status-hidden-from-sidebar = Скрыто с боковой панели. Показать снова можно из меню в Медиатека › Плейлисты.
 status-unsubscribed = Подписка отменена
 status-subscribe-failed = Не удалось подписаться

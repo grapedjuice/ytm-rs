@@ -204,7 +204,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Speed and effects
-settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
+settings-playback-speed-desc = Play songs faster or slower, in another key, with reverb or more bass, also from a button in the player bar. Lyrics stay in time. Back to normal each time Aeri starts, except for songs you had it remember.
 settings-speed = Speed
 settings-podcast-speed = Podcast speed
 settings-podcast-speed-desc = Podcast episodes play at this speed instead, and it stays set when Aeri starts again. The player bar's speed changes it while an episode plays.
@@ -218,6 +218,7 @@ settings-reverb-room-size = Room size
 settings-reverb-room = Room
 settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
+settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
 
 ## Remembered songs: those with an equalizer, speed and effects of their own.
@@ -284,6 +285,8 @@ settings-skip-non-music-parts-desc = Jump over talking, skits and sponsor breaks
 
 settings-romanization = Romanization
 settings-romanization-desc = Japanese, Korean, Chinese, Cyrillic and other scripts in Latin letters. Timed with the lyrics when the source has it.
+settings-skip-romanization = Don't romanize these languages
+settings-skip-romanization-desc = Keep the original script when the lyrics source identifies one of these languages. Translation still works.
 settings-roman-only = Romanized lyrics only
 settings-roman-only-desc = Show the romanization in place of each line. Keep the original where no romanization is available.
 settings-translation = Translation
@@ -354,6 +357,8 @@ settings-accent-coloured-controls = Accent-colored controls
 settings-accent-coloured-controls-desc = The play button and volume slider in the accent color, like the progress line.
 settings-always-show-seek-knob = Always show the seek knob
 settings-always-show-seek-knob-desc = The knob on the progress line stays up, not only when you point at it, in themes that have one.
+settings-waveform-seek-bar = Waveform seek bar
+settings-waveform-seek-bar-desc = See how loud the song is all along, over the progress line in Now playing, and elsewhere when you point at the line. It appears once the song has downloaded.
 settings-quality-badge = Quality beside the song name
 settings-quality-badge-desc = Show the audio quality pill next to the song title instead of Now playing's header.
 settings-centered-search-bar = Centered search bar
@@ -521,6 +526,8 @@ settings-hidden-home-show = Show
 ## Window
 
 settings-window = Window
+settings-window-on-top = Keep the window on top
+settings-window-on-top-desc = The full window stays above other windows. The mini player has its own setting.
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home
@@ -644,6 +651,19 @@ settings-proxy-timed-out = the proxy didn't answer in time.
 settings-proxy-sign-in-refused = the proxy didn't accept the username or password.
 settings-proxy-not-found = couldn't find that proxy's address.
 settings-proxy-restart-desc = The new proxy setting is used from the next start.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Look up server addresses over HTTPS instead of the system DNS. Ignored when a proxy is active.
+settings-dns-desc-macos = Look up server addresses over HTTPS instead of the system DNS. Ignored when a proxy is active; sign-in windows still use the system DNS on macOS.
+settings-dns-system = Use system DNS
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = Any RFC 8484 DNS-over-HTTPS server address (https://).
+# Under the DNS URL, when it isn't a valid DoH address.
+settings-dns-not-an-address = that isn't a DNS-over-HTTPS URL, like https://1.1.1.1/dns-query
+settings-dns-scheme = use an https:// address
+settings-dns-no-host = the address needs a host
+settings-dns-restart-desc = The new DNS setting is used from the next start.
 
 ## Storage
 

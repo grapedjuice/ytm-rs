@@ -530,8 +530,21 @@ impl reqwest::dns::Resolve for Only {
         let kind = self.kind;
         let any = self.proxy.as_deref() == Some(tidy(name.as_str()).as_str());
         Box::pin(async move {
-            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let addrs: Vec<SocketAddr> = found.filter(|a| any || class_of_ip(a.ip()) == kind).collect();
+            let found: Vec<SocketAddr> = if kind == Class::Public
+                && !any
+                && crate::proxy::dns_active()
+                && let Some(r) = crate::dns::resolver()
+            {
+                r.lookup(name.as_str())
+                    .await
+                    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?
+                    .into_iter()
+                    .map(|ip| SocketAddr::new(ip, 0))
+                    .collect()
+            } else {
+                tokio::net::lookup_host((name.as_str(), 0)).await?.collect()
+            };
+            let addrs: Vec<SocketAddr> = found.into_iter().filter(|a| any || class_of_ip(a.ip()) == kind).collect();
             if addrs.is_empty() {
                 return Err("no address a source may use".into());
             }
@@ -553,9 +566,11 @@ fn client(class: Class) -> Option<reqwest::Client> {
             .connect_timeout(CONNECT)
             // (Only so that nothing hangs for good: what asks has a shorter limit of its own.)
             .read_timeout(BUDGET)
-            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")))
-            .dns_resolver(Arc::new(Only { kind: class, proxy: proxy_name().filter(|_| !local).map(str::to_owned) }));
+            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")));
         let b = if local { b.no_proxy() } else { crate::proxy::apply(b) };
+        // Set after `proxy::apply` so DoH doesn't replace `Only`'s address-class guard;
+        // `Only` itself consults DoH for public sources when DoH is active.
+        let b = b.dns_resolver(Arc::new(Only { kind: class, proxy: proxy_name().filter(|_| !local).map(str::to_owned) }));
         // Each test has a runtime of its own, which a kept connection wouldn't outlive.
         let b = if cfg!(test) { b.pool_max_idle_per_host(0) } else { b };
         b.build().ok()

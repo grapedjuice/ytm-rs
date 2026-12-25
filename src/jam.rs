@@ -507,7 +507,7 @@ impl Conn {
                         continue;
                     }
                     let Ok(m) = serde_json::from_str::<In>(&text) else {
-                        log::warn!("jam: unreadable message {text}");
+                        log::warn!("jam: unreadable message ({} bytes)", text.len());
                         continue;
                     };
                     // What other members sent is checked before anything uses it.

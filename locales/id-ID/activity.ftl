@@ -31,6 +31,10 @@ status-export-repeated-page = YouTube Music mengirim halaman playlist ini dua ka
 status-deleted = “{ $title }” dihapus
 status-playlist-loading = Playlist ini masih dimuat. Coba lagi sebentar lagi.
 status-playlist-reload = YouTube Music tidak memberitahukan posisi lagu-lagu ini di playlist. Muat ulang playlist, lalu coba lagi.
+status-song-sound-forgotten =
+    { $count ->
+       *[other] Melupakan pengaturan suara untuk { $count } lagu
+    }
 status-queue-changed = Antrean telah berubah, sehingga tidak dapat dibatalkan
 status-video-unavailable = Video ini tidak dapat ditampilkan
 status-upload-deleted = Dihapus dari unggahan kamu

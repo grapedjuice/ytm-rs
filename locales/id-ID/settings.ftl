@@ -62,6 +62,8 @@ settings-no-channel = { $name } (Tanpa channel)
 settings-another-channel = Channel lain
 settings-channel-not-during-transfer = Tidak dapat dilakukan saat transfer sedang berjalan
 settings-switching = Beralih channel…
+settings-music-premium = Akun saya memiliki YouTube Music Premium
+settings-music-premium-desc = Aktifkan jika lagu lambat mulai saat masuk dengan Music Premium. Lagu akan mulai lewat pemutar bawaan yang lebih cepat, dan jika YouTube menolaknya, lagu diputar seperti biasa.
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = Klik dua kali untuk memutar lagu
 settings-double-click-play-desc = Klik sekali pada lagu di daftar memilihnya, bukan memutarnya; klik dua kali untuk memutar.
 settings-hide-explicit-songs = Sembunyikan lagu eksplisit
 settings-hide-explicit-songs-desc = Lagu bertanda E tidak ditampilkan di daftar lagu, hasil pencarian, antrean, dan putar otomatis. Lagu yang sedang diputar tetap dilanjutkan hingga selesai.
+settings-hidden-artists = Artis tersembunyi
+settings-hidden-artists-none = Tidak ada artis yang disembunyikan. Untuk menyembunyikan artis, gunakan Sembunyikan artis di halamannya atau di menu lagu.
+settings-hidden-songs = Lagu tersembunyi
+settings-hidden-songs-none = Tidak ada lagu yang disembunyikan. Untuk menyembunyikan lagu, gunakan Sembunyikan lagu di menunya.
 settings-playlist-suggestions = Lagu yang disarankan di playlist
 settings-playlist-suggestions-desc = Di bawah playlist Anda sendiri, lagu yang disarankan YouTube Music untuk playlist itu, masing-masing dengan tombol untuk menambahkannya.
 settings-show-podcasts = Tampilkan podcast
@@ -197,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Kecepatan dan efek
-settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali Aeri dimulai.
+settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali Aeri dimulai, kecuali untuk lagu yang Anda minta diingat.
 settings-speed = Kecepatan
+settings-podcast-speed = Kecepatan podcast
+settings-podcast-speed-desc = Episode podcast diputar dengan kecepatan ini dan tetap tersimpan saat Aeri dibuka lagi. Kecepatan di bilah pemutar mengubahnya saat episode diputar.
 settings-keep-pitch = Jaga nada
 settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Kalau dimatiin, nadanya ikut berubah sama kecepatan, kayak piringan hitam.
 settings-transpose = Transposisi
@@ -210,6 +218,14 @@ settings-reverb-room = Ruangan
 settings-reverb-hall = Aula
 settings-reverb-big-hall = Aula besar
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
+settings-remembered-songs = Lagu yang diingat
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Lupakan
+settings-remembered-forget-all = Lupakan semua
+settings-remembered-count =
+    { $count ->
+       *[other] { $count } lagu
+    }
 settings-sources = Sumber
 settings-sources-empty = Tambahkan sumber audio Anda sendiri, dan lagu diputar darinya jika sumber itu memilikinya. Aeri tidak menyediakan sumber apa pun.
 settings-sources-note = Ditanyakan dalam urutan ini, sebelum YouTube Music. Perubahan berlaku mulai lagu berikutnya.
@@ -230,6 +246,7 @@ settings-source-no-search = Sumber itu tidak dapat mencari lagu, jadi tidak dapa
 settings-source-declined = Sumber ini tidak menerima permintaan dari Aeri.
 settings-source-already-added = Sumber itu sudah ada di daftar Anda.
 settings-source-save-failed = Tidak dapat menyimpan sumber Anda: { $error }
+settings-source-answered = Sumber ini merespons.
 
 ## Music videos
 
@@ -262,10 +279,13 @@ settings-roman-only-desc = Tampilkan romanisasi sebagai pengganti setiap baris. 
 settings-translation = Terjemahan
 settings-translation-desc = Diterjemahkan oleh Unison, atau Google jika Unison tidak tersedia. Lirik yang menyertakan terjemahan bawaan akan menggunakan terjemahan tersebut.
 settings-translate-into = Terjemahkan ke
+settings-translate-fallback = Bahasa terjemahan cadangan
+settings-translate-fallback-desc = Digunakan saat lirik lagu sudah dalam bahasa terjemahan utama.
+settings-translate-fallback-none = Tidak ada
 settings-skip-translation = Jangan terjemahkan bahasa ini
 settings-skip-translation-desc = Pertahankan lirik asli saat sumber mengidentifikasi salah satu bahasa ini. Romanisasi tetap berfungsi.
 settings-lyrics-look = Gaya lirik
-settings-lyrics-look-desc = Lirik dari tema lain, seperti Spicy, sementara bagian lain aplikasi tetap punyamu.
+settings-lyrics-look-desc = Lirik dari tema terpasang lainnya, sementara bagian aplikasi lainnya tetap memakai tema Anda.
 settings-text-size = Ukuran teks
 settings-text-size-desc = Mengatur ukuran teks lirik menjadi lebih besar atau lebih kecil. Diterapkan di atas ukuran bawaan tema.
 settings-larger = Lebih besar
@@ -324,10 +344,14 @@ settings-accent-coloured-controls = Kontrol berwarna aksen
 settings-accent-coloured-controls-desc = Tombol putar dan slider volume pakai warna aksen, sama kayak garis progres.
 settings-always-show-seek-knob = Selalu tampilkan seek bar
 settings-always-show-seek-knob-desc = Kenop pada garis progres selalu ditampilkan, bukan hanya saat kursor diarahkan, pada tema yang memiliki kenop.
+settings-quality-badge = Kualitas di samping judul lagu
+settings-quality-badge-desc = Tampilkan lencana kualitas audio di samping judul lagu, bukan di header Sedang diputar.
 settings-centered-search-bar = Bilah pencarian di tengah
 settings-centered-search-bar-desc = Letakkan kotak pencarian di tengah bilah atas, bukan di samping tombol navigasi.
 settings-artist-column = Kolom artis di daftar lagu
 settings-artist-column-desc = Tampilkan artis di kolomnya sendiri pada daftar lagu yang lebar, bukan di bawah judul.
+settings-hide-covers = Sembunyikan sampul album
+settings-hide-covers-desc = Biarkan setiap sampul sebagai ubin netral tanpa memuatnya, sehingga latar belakang dan warna aksen berasal dari tema, bukan dari lagu.
 settings-animated-background = Latar belakang bergerak
 settings-animated-background-desc = Sampul album bergeser pelan di belakang semuanya, di tema yang latarnya bergerak.
 settings-background-speed = Kecepatan latar
@@ -360,6 +384,7 @@ settings-dim-bright-covers-desc = Gelapkan latar belakang jika sampul album tera
 settings-font = Font
 settings-font-desc = Untuk seluruh aplikasi dan lirik. Font apa pun yang terpasang di PC ini bisa dipakai, misalnya yang dibuat khusus untuk bahasamu.
 settings-themes = Tema
+settings-themes-included-note = Setiap tema menata ulang latar belakang, lirik, sampul, bilah pemutar, dan bagian lain aplikasi, dan semua pengaturan di atas berfungsi di semuanya. Aeri menyertakan kedua tema ini, dan Anda dapat memasang lainnya di bawah.
 settings-zoom = Zoom
 settings-zoom-desc = Mengatur ukuran tampilan antarmuka menjadi lebih besar atau lebih kecil. Pintasan Ctrl + plus dan Ctrl + minus memiliki fungsi serupa, dan Ctrl + 0 untuk mengembalikan ke 100%.
 settings-window-material-desc = Material Windows 11 di belakang halaman, menggantikan latar belakang tema.
@@ -382,10 +407,14 @@ settings-mini-autohide = Sembunyikan kontrol otomatis
 settings-mini-swipe = Geser ke sudut
 settings-mini-swipe-desc = Gesekan dua jari di touchpad di atas mini player mengirimnya ke sudut layar, bukan mengubah volume.
 settings-mini-autohide-desc = Di mode lirik, bilah atas dan kontrol pemutar masuk, tinggal liriknya. Mereka kembali saat kamu menunjuk mini player.
+settings-mini-next-line = Tampilkan baris lirik berikutnya
+settings-mini-next-line-desc = Tampilkan baris berikutnya di bawah baris saat ini dengan warna lebih redup saat kedua baris muat.
 settings-mini-translation = Tampilkan terjemahan lirik
 settings-mini-translation-desc = Saat terjemahan aktif di Lirik, tampilkan terjemahan di bawah setiap baris pada kartu atau di tempatnya pada pil.
 settings-mini-pill-extended = Biarkan pil tetap terbuka di mode lirik
 settings-mini-pill-extended-desc = Mini player tetap selebar saat ditunjuk selama lirik tampil, jadi barisnya lebih lega. Menunjuknya tetap menampilkan kontrol.
+settings-mini-pill-snap = Tempel ke posisi setelah diseret
+settings-mini-pill-snap-desc = Pil yang dilepas dekat sudut layar, atau dekat tengah tepi atas atau bawah, akan meluncur ke titik itu. Jika dilepas di tempat lain, pil tetap di posisi tersebut.
 settings-mini-cover-bg = Latar sampul
 settings-mini-cover-bg-desc = Sampul lagu mengisi kartu mini player, diredupkan di belakang lirik dan kontrol.
 settings-mini-cover-blur = Indeks blur sampul
@@ -600,6 +629,19 @@ settings-proxy-timed-out = proxy tidak merespons tepat waktu.
 settings-proxy-sign-in-refused = proxy tidak menerima nama pengguna atau kata sandi.
 settings-proxy-not-found = tidak dapat menemukan alamat proxy tersebut.
 settings-proxy-restart-desc = Pengaturan proxy baru dipakai mulai dari peluncuran berikutnya.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Cari alamat server lewat HTTPS sebagai pengganti DNS sistem. Diabaikan saat proxy aktif.
+settings-dns-desc-macos = Cari alamat server lewat HTTPS sebagai pengganti DNS sistem. Diabaikan saat proxy aktif; jendela login di macOS tetap memakai DNS sistem.
+settings-dns-system = Pakai DNS sistem
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = URL DNS-over-HTTPS
+settings-dns-custom-note = Alamat server DNS-over-HTTPS RFC 8484 apa saja (https://).
+# Under the DNS URL, when it isn't a valid DoH address.
+settings-dns-not-an-address = alamat tersebut bukan URL DNS-over-HTTPS, contoh: https://1.1.1.1/dns-query
+settings-dns-scheme = gunakan alamat https://
+settings-dns-no-host = alamat memerlukan host
+settings-dns-restart-desc = Pengaturan DNS baru dipakai mulai dari peluncuran berikutnya.
 
 ## Storage
 
@@ -706,7 +748,7 @@ settings-version-copied = Versi disalin
 settings-log-files = Berkas log
 settings-log-files-desc = aeri.log sesi ini dan aeri.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
-settings-about-themes-credit = Diadaptasi dari toko tema Better Lyrics; tiap kartu mencantumkan pembuatnya
+settings-about-themes-credit = Dibuat oleh komunitas, banyak yang diadaptasi dari toko tema Better Lyrics; setiap kartu mencantumkan pembuatnya
 settings-background = Latar belakang
 settings-about-background-credit = Port dari Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Font dan ikon

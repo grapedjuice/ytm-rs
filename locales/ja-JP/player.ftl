@@ -65,6 +65,8 @@ player-pitch-semitones =
        *[other] { $pitch } 半音
     }
 player-reverb-amount = リバーブ { $percent }%
+player-sound-saved = この曲用に保存済み
+player-remember-song = この曲用に記憶する
 player-playing-playlist = プレイリストから再生中
 player-playing-album = アルバムから再生中
 player-playing-artist = アーティストから再生中

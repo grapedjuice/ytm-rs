@@ -62,6 +62,8 @@ settings-no-channel = { $name } (kein Kanal)
 settings-another-channel = Anderer Kanal
 settings-channel-not-during-transfer = Während der Übertragung nicht verfügbar
 settings-switching = Wird gewechselt…
+settings-music-premium = Mein Konto hat YouTube Music Premium
+settings-music-premium-desc = Aktivieren, wenn Titel mit Music Premium langsam starten. Sie starten dann über den schnelleren integrierten Player; lehnt YouTube einen Titel ab, wird er wie gewohnt abgespielt.
 
 ## Playback
 
@@ -95,6 +97,10 @@ settings-double-click-play = Titel per Doppelklick abspielen
 settings-double-click-play-desc = Ein einfacher Klick auf einen Titel in einer Liste wählt ihn aus, statt ihn abzuspielen; zum Abspielen doppelklicken.
 settings-hide-explicit-songs = Explizite Titel ausblenden
 settings-hide-explicit-songs-desc = Blendet Titel mit E in Listen, Suche, Warteschlange und automatischer Wiedergabe aus. Laufende Titel werden zu Ende gespielt.
+settings-hidden-artists = Ausgeblendete Interpreten
+settings-hidden-artists-none = Keine Interpreten sind ausgeblendet. Zum Ausblenden nutze „Interpret ausblenden“ auf ihrer Seite oder im Menü eines Titels.
+settings-hidden-songs = Ausgeblendete Titel
+settings-hidden-songs-none = Keine Titel sind ausgeblendet. Zum Ausblenden nutze „Titel ausblenden“ im Menü.
 settings-playlist-suggestions = Vorgeschlagene Titel in Playlists
 settings-playlist-suggestions-desc = Unter deinen eigenen Playlists stehen Titel, die YouTube Music dafür vorschlägt, jeweils mit einer Schaltfläche zum Hinzufügen.
 settings-show-podcasts = Podcasts anzeigen
@@ -197,8 +203,10 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Geschwindigkeit und Effekte
-settings-playback-speed-desc = Titel schneller oder langsamer, in einer anderen Tonart oder mit Hall abspielen, auch über eine Schaltfläche in der Playerleiste. Liedtexte bleiben synchron. Bei jedem Start von Aeri wieder normal.
+settings-playback-speed-desc = Titel schneller oder langsamer, in einer anderen Tonart oder mit Hall abspielen, auch über eine Schaltfläche in der Playerleiste. Liedtexte bleiben synchron. Bei jedem Start von Aeri wieder normal, außer bei Titeln, für die du es gemerkt hast.
 settings-speed = Geschwindigkeit
+settings-podcast-speed = Podcast-Geschwindigkeit
+settings-podcast-speed-desc = Podcast-Folgen werden stattdessen mit dieser Geschwindigkeit abgespielt und sie bleibt beim nächsten Start von Aeri erhalten. Die Geschwindigkeit in der Playerleiste ändert sie während einer Folge.
 settings-keep-pitch = Tonhöhe beibehalten
 settings-keep-pitch-desc = Schneller oder langsamer, ohne dass es höher oder tiefer klingt. Ausgeschaltet ändert sich die Tonhöhe mit der Geschwindigkeit, wie bei einer Schallplatte.
 settings-transpose = Transponieren
@@ -210,6 +218,15 @@ settings-reverb-room = Raum
 settings-reverb-hall = Halle
 settings-reverb-big-hall = Große Halle
 settings-playback-speed-jam-note = Beim gemeinsamen Hören gilt die normale Geschwindigkeit, damit alle dasselbe hören.
+settings-remembered-songs = Gemerkte Titel
+settings-remembered-eq = Equalizer: { $preset }
+settings-remembered-forget = Vergessen
+settings-remembered-forget-all = Alle vergessen
+settings-remembered-count =
+    { $count ->
+        [one] { $count } Titel
+       *[other] { $count } Titel
+    }
 settings-sources = Quellen
 settings-sources-empty = Füge eine eigene Audioquelle hinzu, dann spielen Titel von dort, wenn sie sie hat. Aeri stellt keine Quellen bereit.
 settings-sources-note = Sie werden in dieser Reihenfolge vor YouTube Music gefragt. Änderungen gelten ab dem nächsten Titel.
@@ -230,6 +247,7 @@ settings-source-no-search = Diese Quelle kann keine Titel nachschlagen und kann 
 settings-source-declined = Diese Quelle nimmt keine Anfragen von Aeri an.
 settings-source-already-added = Diese Quelle ist schon in deiner Liste.
 settings-source-save-failed = Deine Quellen konnten nicht gespeichert werden: { $error }
+settings-source-answered = Diese Quelle hat geantwortet.
 
 ## Music videos
 
@@ -262,10 +280,13 @@ settings-roman-only-desc = Zeigt die Umschrift anstelle jeder Zeile. Wo keine Um
 settings-translation = Übersetzung
 settings-translation-desc = Übersetzungen stammen von Unison oder ersatzweise von Google. Mitgelieferte Übersetzungen haben Vorrang.
 settings-translate-into = Übersetzen in
+settings-translate-fallback = Ausweichsprache für Übersetzungen
+settings-translate-fallback-desc = Wird verwendet, wenn der Liedtext bereits in der Haupt-Übersetzungssprache vorliegt.
+settings-translate-fallback-none = Keine
 settings-skip-translation = Diese Sprachen nicht übersetzen
 settings-skip-translation-desc = Behält den Original-Liedtext, wenn die Quelle eine dieser Sprachen erkennt. Die Umschrift funktioniert weiterhin.
 settings-lyrics-look = Liedtextstil
-settings-lyrics-look-desc = Der Liedtext eines anderen Themes, etwa der von Spicy, während der Rest der App bei deinem bleibt.
+settings-lyrics-look-desc = Liedtexte eines anderen installierten Designs, während der Rest der App deines behält.
 settings-text-size = Textgröße
 settings-text-size-desc = Vergrößert oder verkleinert den Liedtext ausgehend von der Größe des Designs.
 settings-larger = Größer
@@ -324,10 +345,14 @@ settings-accent-coloured-controls = Bedienelemente in Akzentfarbe
 settings-accent-coloured-controls-desc = Färbt Wiedergabeknopf und Lautstärkeregler wie die Fortschrittsleiste in der Akzentfarbe.
 settings-always-show-seek-knob = Positionsregler immer anzeigen
 settings-always-show-seek-knob-desc = In Designs mit Positionsregler bleibt dieser auch ohne Mauszeiger auf der Fortschrittsleiste sichtbar.
+settings-quality-badge = Qualität neben dem Titelnamen
+settings-quality-badge-desc = Zeigt das Audioqualitäts-Abzeichen neben dem Titelnamen statt in der Kopfzeile von Aktuelle Wiedergabe.
 settings-centered-search-bar = Zentrierte Suchleiste
 settings-centered-search-bar-desc = Platziert das Suchfeld in der Mitte der oberen Leiste statt neben den Navigationsschaltflächen.
 settings-artist-column = Interpretenspalte in Titellisten
 settings-artist-column-desc = Zeigt Interpreten in breiten Titellisten in einer eigenen Spalte statt unter dem Titel.
+settings-hide-covers = Cover ausblenden
+settings-hide-covers-desc = Lässt jedes Cover als neutrale Kachel und lädt keine Bilder, sodass Hintergrund- und Akzentfarben vom Design statt vom Titel kommen.
 settings-animated-background = Animierter Hintergrund
 settings-animated-background-desc = In Designs mit bewegtem Hintergrund driftet das Albumcover langsam im Hintergrund.
 settings-background-speed = Tempo des Hintergrunds
@@ -360,6 +385,7 @@ settings-dim-bright-covers-desc = Dunkelt den Hintergrund heller Cover ab, damit
 settings-font = Schriftart
 settings-font-desc = Schriftart für die App und die Liedtexte. Jede installierte Schriftart ist verfügbar, etwa eine für deine Sprache.
 settings-themes = Designs
+settings-themes-included-note = Jedes Design gestaltet Hintergrund, Liedtexte, Cover, Playerleiste und den Rest der App neu, und alle Einstellungen oben funktionieren in jedem davon. Aeri enthält diese beiden, und unten kannst du weitere installieren.
 settings-zoom = Zoom
 settings-zoom-desc = Ändert die Größe der Oberfläche. Strg + Plus und Strg + Minus tun dasselbe. Strg + 0 stellt 100 % wieder her.
 settings-window-material-desc = Verwendet das Material von Windows 11 als Seitenhintergrund.
@@ -382,10 +408,14 @@ settings-mini-autohide = Steuerung automatisch ausblenden
 settings-mini-swipe = In eine Ecke wischen
 settings-mini-swipe-desc = Ein Wischen mit zwei Fingern auf dem Touchpad über dem Miniplayer schickt ihn in eine Bildschirmecke, statt die Lautstärke zu ändern.
 settings-mini-autohide-desc = Im Liedtextmodus gleiten die obere Leiste und die Steuerung weg, und nur der Liedtext bleibt. Sie kommen zurück, wenn du auf den Miniplayer zeigst.
+settings-mini-next-line = Nächste Textzeile anzeigen
+settings-mini-next-line-desc = Zeigt die nächste Zeile gedimmt unter der aktuellen an, wenn beide Zeilen passen.
 settings-mini-translation = Liedtextübersetzungen anzeigen
 settings-mini-translation-desc = Wenn die Übersetzung unter Liedtexte an ist, die Übersetzung unter jeder Zeile auf der Karte oder an ihrer Stelle auf der Kapsel zeigen.
 settings-mini-pill-extended = Kapsel im Liedtextmodus ausgeklappt lassen
 settings-mini-pill-extended-desc = Der Miniplayer bleibt auf der Breite beim Daraufzeigen, solange der Liedtext zu sehen ist, und die Zeile hat mehr Platz. Daraufzeigen zeigt weiter die Steuerung.
+settings-mini-pill-snap = Nach dem Ziehen einrasten
+settings-mini-pill-snap-desc = Eine Kapsel, die du nahe einer Bildschirmecke oder nahe der Mitte des oberen oder unteren Rands loslässt, gleitet an diese Stelle. Überall sonst bleibt sie liegen.
 settings-mini-cover-bg = Hintergrund mit dem Cover
 settings-mini-cover-bg-desc = Das Cover des Titels füllt die Karte des Miniplayers, abgedunkelt hinter Liedtext und Steuerung.
 settings-mini-cover-blur = Weichzeichner des Covers
@@ -710,7 +740,7 @@ settings-version-copied = Version kopiert
 settings-log-files = Protokolldateien
 settings-log-files-desc = aeri.log dieses Starts und aeri.prev.log des vorherigen Starts zum Anhängen an einen Fehlerbericht.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou und Better Lyrics TTML
-settings-about-themes-credit = Angepasst aus dem Better Lyrics Theme Store. Auf jeder Karte stehen die Mitwirkenden.
+settings-about-themes-credit = Von der Community erstellt, viele aus dem Better-Lyrics-Design-Store übernommen; jede Karte nennt die Ersteller
 settings-background = Hintergrund
 settings-about-background-credit = Portierung von Kawarp, MIT © Better Lyrics
 settings-fonts-and-icons = Schriften und Symbole

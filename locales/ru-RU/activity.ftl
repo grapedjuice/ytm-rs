@@ -35,6 +35,13 @@ status-export-repeated-page = YouTube Music дважды прислал одну
 status-deleted = «{ $title }» удалено
 status-playlist-loading = Плейлист ещё загружается. Попробуйте через несколько секунд.
 status-playlist-reload = YouTube Music не передал позиции треков. Обновите плейлист и повторите попытку.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Настройки звука этого трека забыты
+        [few] Настройки звука { $count } треков забыты
+        [many] Настройки звука { $count } треков забыты
+       *[other] Настройки звука { $count } треков забыты
+    }
 status-queue-changed = Очередь изменилась, поэтому отменить действие нельзя
 status-video-unavailable = Не удалось показать видео
 status-upload-deleted = Удалено из загруженного

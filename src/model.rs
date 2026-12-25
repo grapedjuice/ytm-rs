@@ -351,6 +351,16 @@ mod quick_picks_tests {
     }
 }
 
+/// A chip over a radio's songs ("Familiar", "Discover", "1980s"), named in the song info
+/// language.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadioChip {
+    pub title: String,
+    /// The mix it plays (see `ytm::radio`).
+    pub mix: String,
+    pub selected: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Chip {
     pub title: String,

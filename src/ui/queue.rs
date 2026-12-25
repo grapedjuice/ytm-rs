@@ -877,8 +877,8 @@ impl Queue {
         (self.entries.iter().map(|e| (e.track.id.clone(), e.jam_id().map(str::to_owned), e.row.clone())).collect(), self.index)
     }
 
-    /// Song `i` plays next, as one queued with Play next does: a radio's or playlist's song
-    /// is the listener's from then on. False when it was next already.
+    /// Song `i` plays next, as one queued with Play next does: a radio's, playlist's or Smart
+    /// shuffle's song is the listener's from then on. False when it was next already.
     pub fn move_next(&mut self, i: usize) -> bool {
         if i >= self.entries.len() || Some(i) == self.index {
             return false;
@@ -886,6 +886,7 @@ impl Queue {
         let moved = self.move_track(i, self.index.map_or(0, |c| c + 1));
         let entry = &mut self.entries[self.index.map_or(0, |c| c + 1)];
         (entry.queued, entry.radio) = (true, false);
+        self.mixed.remove(&entry.track.id);
         moved
     }
 
@@ -1160,6 +1161,18 @@ mod tests {
         assert_eq!(q.current().unwrap().id, playing);
         assert!(!q.entries.iter().any(|e| e.track.id.starts_with('r')), "{:?}", ids(&q));
         assert_eq!(q.entries.len(), 8);
+    }
+
+    #[test]
+    fn a_smart_shuffle_song_moved_to_play_next_stays_with_shuffle_off() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace_shuffled(["a", "b", "c", "d", "e", "f", "g", "h"].map(track).into(), None);
+        q.mix_in(vec![track("r1"), track("r2")]);
+        let at = q.entries.iter().position(|e| e.track.id == "r1").unwrap();
+        assert!(q.move_next(at));
+        q.toggle_shuffle();
+        let left = ids(&q);
+        assert!(left.contains(&"r1") && !left.contains(&"r2"), "{left:?}");
     }
 
     #[test]

@@ -248,6 +248,8 @@ impl App {
                 self.toast(crate::tr!("status-playing-next"));
             }
             Action::QueueClear => {
+                // An album still loading would fill it again.
+                self.queue_pending.clear();
                 if let Some(saved) = self.queue.clear() {
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
                 }

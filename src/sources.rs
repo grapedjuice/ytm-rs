@@ -536,8 +536,7 @@ impl reqwest::dns::Resolve for Only {
         let kind = self.kind;
         let any = self.proxy.as_deref() == Some(tidy(name.as_str()).as_str());
         Box::pin(async move {
-            let found: Vec<SocketAddr> = if kind == Class::Public
-                && !any
+            let found: Vec<SocketAddr> = if !any
                 && crate::proxy::dns_active()
                 && let Some(r) = crate::dns::resolver()
             {
@@ -575,7 +574,7 @@ fn client(class: Class) -> Option<reqwest::Client> {
             .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")));
         let b = if local { b.no_proxy() } else { crate::proxy::apply(b) };
         // Set after `proxy::apply` so DoH doesn't replace `Only`'s address-class guard;
-        // `Only` itself consults DoH for public sources when DoH is active.
+        // `Only` itself asks DoH when it's active, as `place` did.
         let b = b.dns_resolver(Arc::new(Only { kind: class, proxy: proxy_name().filter(|_| !local).map(str::to_owned) }));
         // Each test has a runtime of its own, which a kept connection wouldn't outlive.
         let b = if cfg!(test) { b.pool_max_idle_per_host(0) } else { b };

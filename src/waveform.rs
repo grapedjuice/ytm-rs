@@ -63,10 +63,12 @@ fn spread(values: &[f32], n: usize) -> Vec<f32> {
 }
 
 /// Measures the song in `shared`, all of which is in memory. `None` for one that's silent,
-/// longer than `LONGEST`, live, or no longer kept whole. Takes a moment: not on the UI's thread.
+/// longer than `LONGEST`, or no longer kept whole. Takes a moment: not on the UI's thread.
 pub fn measure(shared: Arc<Shared>) -> anyhow::Result<Option<Waveform>> {
-    // Reading a live stream here would take its sound from the player.
-    if shared.is_live() || !shared.is_complete() || Duration::from_millis(shared.length_ms()) > LONGEST {
+    // Reading a live stream here would take its sound from the player. It has a shape once
+    // it's over and a song like any other.
+    anyhow::ensure!(!shared.is_live(), "it's live");
+    if !shared.is_complete() || Duration::from_millis(shared.length_ms()) > LONGEST {
         return Ok(None);
     }
     let mut song = stream::decoder_in_memory(shared.clone())?;
@@ -150,6 +152,11 @@ mod tests {
         assert_eq!(measure(wav(2, |_| 0.0)).unwrap(), None);
         let long = Shared::from_bytes(include_bytes!("testdata/opus.webm").to_vec(), 3_600_000, None);
         assert_eq!(measure(long).unwrap(), None);
+    }
+
+    #[test]
+    fn a_live_stream_is_asked_again_another_time() {
+        assert!(measure(Shared::live(None)).is_err());
     }
 
     #[test]

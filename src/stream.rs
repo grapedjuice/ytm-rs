@@ -1180,7 +1180,7 @@ async fn run_live_hls(
             let playlist = crate::innertube::hls_playlist(&text);
             let len = playlist.segments.len() as u64;
             next_seq = resumes_at(next_seq, playlist.media_sequence, len);
-            if playlist.ended || playlist.media_sequence + len > next_seq {
+            if playlist.ended || (len > 0 && playlist.media_sequence + len > next_seq) {
                 listed_new = std::time::Instant::now();
             }
             anyhow::ensure!(listed_new.elapsed() < LIVE_QUIET, "nothing new for {} s", listed_new.elapsed().as_secs());
@@ -1204,12 +1204,20 @@ async fn run_live_hls(
                         }
                         r = refresher() => r,
                     };
-                    if let Ok(Media::LiveHls(fresh)) = refreshed {
-                        media_url = fresh.media_url;
-                        target_duration_s = fresh.target_duration_s;
-                        transport_stream = fresh.transport_stream;
-                        http = crate::proxy::http();
-                        continue;
+                    match refreshed {
+                        Ok(Media::LiveHls(fresh)) => {
+                            media_url = fresh.media_url;
+                            target_duration_s = fresh.target_duration_s;
+                            transport_stream = fresh.transport_stream;
+                            http = crate::proxy::http();
+                            continue;
+                        }
+                        // It's a recording by now: the broadcast is over.
+                        Ok(_) => {
+                            live.finish();
+                            break;
+                        }
+                        Err(_) => {}
                     }
                 }
                 if consecutive_playlist_failures >= 4 {
@@ -1261,12 +1269,20 @@ async fn run_live_hls(
                             }
                             r = refresher() => r,
                         };
-                        if let Ok(Media::LiveHls(fresh)) = refreshed {
-                            media_url = fresh.media_url;
-                            target_duration_s = fresh.target_duration_s;
-                            transport_stream = fresh.transport_stream;
-                            http = crate::proxy::http();
-                            break;
+                        match refreshed {
+                            Ok(Media::LiveHls(fresh)) => {
+                                media_url = fresh.media_url;
+                                target_duration_s = fresh.target_duration_s;
+                                transport_stream = fresh.transport_stream;
+                                http = crate::proxy::http();
+                                break;
+                            }
+                            // It's a recording by now: the broadcast is over.
+                            Ok(_) => {
+                                live.finish();
+                                break 'poll;
+                            }
+                            Err(_) => {}
                         }
                     }
                     if consecutive_seg_failures >= 6 {
@@ -3674,10 +3690,9 @@ mod tests {
         assert_eq!(super::resumes_at(100, 0, 0), 100);
     }
 
-    /// A broadcast whose playlist keeps answering but stops moving is looked up afresh, and
-    /// fails if that doesn't help, rather than leave the player waiting for good.
-    #[tokio::test]
-    async fn a_live_playlist_that_stands_still_fails() {
+    /// Plays a broadcast whose playlist keeps answering but stops moving, `refreshed` being
+    /// what looking it up afresh gives: how it went, and how often it was looked up.
+    async fn play_standing_still(refreshed: fn() -> anyhow::Result<super::Media>) -> (std::sync::Arc<super::Shared>, usize) {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -3700,7 +3715,6 @@ mod tests {
             }
         });
         let shared = super::Shared::live(None);
-        let live = shared.live.clone().unwrap();
         let media = super::Media::LiveHls(Box::new(super::LiveHls {
             media_url: format!("{base}/list"),
             media_sequence: 0,
@@ -3713,17 +3727,37 @@ mod tests {
             let asked = asked.clone();
             move || {
                 asked.fetch_add(1, Ordering::Relaxed);
-                Box::pin(async { anyhow::bail!("no other") })
+                Box::pin(async move { refreshed() })
             }
         });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let download = super::download(client, media, String::new(), shared.clone(), Some(refresh));
         tokio::time::timeout(Duration::from_secs(30), download).await.expect("it waited on");
-        assert_eq!(asked.load(Ordering::Relaxed), 2);
+        server.abort();
+        (shared, asked.load(Ordering::Relaxed))
+    }
+
+    /// One that stops moving is looked up afresh, and fails if that doesn't help, rather than
+    /// leave the player waiting for good.
+    #[tokio::test]
+    async fn a_live_playlist_that_stands_still_fails() {
+        let (shared, asked) = play_standing_still(|| anyhow::bail!("no other")).await;
+        let live = shared.live.clone().unwrap();
+        assert_eq!(asked, 2);
         assert!(live.pop().unwrap().is_some(), "what had come still plays");
         assert!(live.pop().is_err());
         assert!(shared.error().is_some_and(|e| e.contains("nothing new")));
-        server.abort();
+    }
+
+    /// Looked up afresh, it's a recording: the broadcast is over, which is no failure.
+    #[tokio::test]
+    async fn a_broadcast_thats_a_recording_by_now_ends() {
+        let (shared, asked) = play_standing_still(|| Ok(super::Media::File(String::new()))).await;
+        let live = shared.live.clone().unwrap();
+        assert_eq!(asked, 1);
+        assert!(live.pop().unwrap().is_some(), "what had come still plays");
+        assert!(live.pop().unwrap().is_none());
+        assert!(shared.error().is_none());
     }
 
     /// A restored song's prefetch can wait hours for Play, past its URL's expiry: it asks

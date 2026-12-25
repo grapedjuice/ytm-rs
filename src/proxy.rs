@@ -89,11 +89,12 @@ fn has_proxy(s: &Setting) -> bool {
     }
 }
 
-/// Whether requests go through a proxy this run: one set here, or the system's.
+/// Whether https requests go through a proxy this run: one set here, the system's, or the
+/// environment's, which reqwest goes by where Windows has none. (`HTTP_PROXY` isn't for https.)
 pub fn in_use() -> bool {
     match active() {
         Setting::Custom(_) => true,
-        Setting::System => system().is_some(),
+        Setting::System => system().or_else(env_proxy_https).is_some(),
         Setting::Off => false,
     }
 }
@@ -987,14 +988,18 @@ fn env_proxy_any() -> Option<url::Url> {
     env_var(&["HTTPS_PROXY", "https_proxy"]).or_else(|| env_var(&["HTTP_PROXY", "http_proxy"])).or_else(|| env_var(&["ALL_PROXY", "all_proxy"]))
 }
 
+/// The one the environment sets for https, as reqwest picks it.
+fn env_proxy_https() -> Option<url::Url> {
+    env_var(&["HTTPS_PROXY", "https_proxy"]).or_else(|| env_var(&["ALL_PROXY", "all_proxy"]))
+}
+
 /// The first of `names` that's set, even to nothing, as reqwest reads them.
 fn env_var(names: &[&str]) -> Option<url::Url> {
     names.iter().find_map(|k| std::env::var(k).ok()).and_then(|v| parse(&v).ok())
 }
 
 /// The proxy Windows is set to use (Settings › Network › Proxy › Manual), if on.
-/// Setup scripts (PAC) aren't read. Elsewhere, the one the environment sets for
-/// https, as reqwest picks it.
+/// Setup scripts (PAC) aren't read. Elsewhere, the environment's (`env_proxy_https`).
 pub fn system() -> Option<url::Url> {
     #[cfg(windows)]
     {
@@ -1012,7 +1017,7 @@ pub fn system() -> Option<url::Url> {
         parse(&addr).ok()
     }
     #[cfg(not(windows))]
-    env_var(&["HTTPS_PROXY", "https_proxy"]).or_else(|| env_var(&["ALL_PROXY", "all_proxy"]))
+    env_proxy_https()
 }
 
 #[cfg(windows)]

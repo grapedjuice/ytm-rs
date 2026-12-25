@@ -36,6 +36,8 @@ pub struct Recap {
     pub(super) ambient: Ambient,
     /// The covers' colors, for the story and the share cards.
     pub(super) tints: cards::Tints,
+    /// Covers whose colors are being worked out, off the UI thread.
+    pub(super) tinting: Option<Receiver<(String, Color32)>>,
     pub(super) job: Option<Job>,
     /// The period and scope on show, and since when: the bars rise as they change.
     since: Option<(Period, Scope, f64)>,
@@ -55,6 +57,7 @@ impl Recap {
             look: Look::Cover,
             ambient: Ambient::default(),
             tints: cards::Tints::new(),
+            tinting: None,
             job: None,
             since: None,
         }
@@ -68,6 +71,18 @@ impl Recap {
 
     pub(super) fn stats(&self) -> Option<Arc<Stats>> {
         self.loader.stats.clone()
+    }
+
+    /// The story and the studio are over the page: gone with it, and the story's song too.
+    pub(super) fn close(&mut self) {
+        self.story = None;
+        self.studio = false;
+    }
+
+    /// The listening history was cleared.
+    pub(super) fn forget(&mut self) {
+        self.loader.forget();
+        self.close();
     }
 }
 
@@ -129,12 +144,18 @@ pub(super) fn cover_url(url: &str) -> String {
     crate::model::sized(url, 1200)
 }
 
+/// What the page is to show now.
+fn wanted(app: &App) -> Request {
+    let scope = app.recap.scope;
+    let account = if scope == Scope::Account { app.backend.history_account() } else { None };
+    Request { period: app.recap.period, scope, account, hidden: app.hiding.artists.keys().cloned().collect() }
+}
+
 /// Ask for the stats on show, and take in any that came.
 pub(super) fn refresh(app: &mut App, ctx: &egui::Context) {
-    let req = Request { period: app.recap.period, scope: app.recap.scope, account: app.backend.history_account() };
-    app.recap.loader.want(ctx, req, FRESH);
-    app.recap.loader.poll();
-    let lead = app.recap.loader.stats.as_ref().and_then(|s| cards::lead_art(s).map(str::to_owned));
+    let req = wanted(app);
+    app.recap.loader.update(ctx, req, FRESH);
+    let lead = app.recap.loader.stats.as_ref().filter(|_| !crate::covers::hidden()).and_then(|s| cards::lead_art(s).map(str::to_owned));
     app.recap.ambient.update(ctx, lead.as_deref());
 }
 
@@ -153,8 +174,8 @@ pub fn page(app: &mut App, ui: &mut Ui) {
     let accent = tint(app.accent_color(), app.recap.ambient.accent);
 
     header(app, ui, stats.as_deref());
-    // The stats for another period or scope than asked: shown faded until the new ones come.
-    let current = app.recap.loader.shown.as_ref().is_some_and(|r| r.period == app.recap.period && r.scope == app.recap.scope);
+    // The stats for something else than asked: shown faded until the new ones come.
+    let current = app.recap.loader.shown.as_ref() == Some(&wanted(app));
     let Some(s) = stats else {
         if let Some(e) = &app.recap.loader.error {
             message(ui, tr!("recap-error"), Some(e));
@@ -634,7 +655,7 @@ fn timeline(ui: &mut Ui, s: &Stats, age: f64, acts: &mut Vec<Action>) {
         let slot = Rect::from_min_max(pos2(plot.left() + step * i as f32, all.top()), pos2(plot.left() + step * (i + 1) as f32, plot.bottom()));
         p.rect_filled(slot, 4.0_f32.min(step / 4.0), theme::glass(0.06));
     }
-    let radius = (bar * 0.12).clamp(1.0, theme::card_radius().min(8.0));
+    let radius = (bar * 0.12).max(1.0).min(theme::card_radius().min(8.0));
     let clip = ui.clip_rect();
     let best = s.ribbon.iter().position(|b| b.heard_ms == max);
     let mut labelled = f32::NEG_INFINITY;
@@ -814,22 +835,21 @@ fn songs(ui: &mut Ui, s: &Stats, through: &mut bool, rows: &Rows, liked: &HashSe
     ui.add_space(14.0);
     let list = if *through && through_here { &s.heard_through } else { &s.top_songs };
     const RANK: f32 = 30.0;
-    let plain: Vec<Track> = list.iter().take(10).map(|t| t.song.track()).collect();
-    // The count is for the row only: the queue shouldn't show it as YouTube's.
-    let shown: Vec<Track> = plain.iter().zip(list).map(|(t, s)| Track { plays: Some(u64::from(s.tally.counted)), ..t.clone() }).collect();
-    let dur_w = widgets::list_dur_w(&shown);
+    let tracks: Vec<Track> = list.iter().take(10).map(|t| t.song.track()).collect();
+    let dur_w = widgets::list_dur_w(&tracks);
     let row_h = crate::preset::active().app.row_look.height;
-    for (i, t) in shown.iter().enumerate() {
+    for (i, (t, song)) in tracks.iter().zip(list).enumerate() {
         ui.push_id((*through, i), |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (r, _) = ui.allocate_exact_size(vec2(RANK, row_h), Sense::hover());
                 ui.painter().text(r.left_center(), Align2::LEFT_CENTER, (i + 1).to_string(), theme::semibold(14.0), if i < 3 { theme::text() } else { theme::text_dim() });
                 ui.vertical(|ui| {
-                    let o = widgets::RowOpts { plays_col: true, dur_w, ..rows.opts(liked, t, None, true) };
+                    let plays = Some(u64::from(song.tally.counted));
+                    let o = widgets::RowOpts { plays_col: true, plays, dur_w, ..rows.opts(liked, t, None, true) };
                     let resp = widgets::track_row(ui, t, &o, acts);
                     if widgets::row_activated(ui, &resp, rows.transfer_pick) {
-                        acts.push(rows.play(Action::Play(plain.clone(), i)));
+                        acts.push(rows.play(Action::Play(tracks.clone(), i)));
                     }
                 });
             });
@@ -968,7 +988,13 @@ fn heatmap(ui: &mut Ui, s: &Stats, accent: Color32, room: f32) {
     p.text(pos2(rect.right(), rect.bottom() - 7.0), Align2::RIGHT_CENTER, cards::hour(24), theme::regular(11.5), theme::text_dim());
     if let Some((d, h)) = hover {
         let c = s.heat[d][h];
-        let tip = tr!("recap-heat-tip", day = weekday_name(d), from = cards::hour(h), to = cards::hour(h + 1), plays = c.plays, time = cards::hm(c.heard_ms));
+        let heard = match (c.heard_ms, c.plays) {
+            (0, _) => tr!("recap-nothing").to_owned(),
+            // Songs skipped early: time heard, and no play.
+            (ms, 0) => cards::hm(ms),
+            (ms, n) => format!("{} · {}", cards::plays(n), cards::hm(ms)),
+        };
+        let tip = format!("{}\n{heard}", tr!("recap-heat-tip", day = weekday_name(d), from = cards::hour(h), to = cards::hour(h + 1)));
         let mut slot = resp;
         slot.rect = Rect::from_min_size(origin + vec2(h as f32 * (cell + GAP), d as f32 * (ch + GAP)), vec2(cell, ch));
         slot.interact_rect = slot.rect;

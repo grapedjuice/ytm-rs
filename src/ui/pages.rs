@@ -154,6 +154,7 @@ impl Rows {
             number,
             show_album,
             plays_col: t.plays.is_some(),
+            plays: None,
             dur_w: widgets::list_dur_w([t]),
             current: self.current.is(&t.id),
             playing: self.playing,

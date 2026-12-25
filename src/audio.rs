@@ -77,6 +77,9 @@ pub enum AudioCmd {
     Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared>, whole: bool },
     /// Stop the hook preview, and play the song it paused again.
     EndPreview,
+    /// The engine's own: a preview is over, so the song it paused plays on. Not `Resume`,
+    /// which is the listener's and calls off a preview.
+    PlayOn,
     /// Connecting to network speakers (`key`, called `name`) is done, on a thread of its
     /// own so the engine stays responsive meanwhile.
     /// `attempt` is `Output::connecting`'s, so an older one for the same speakers (picked,
@@ -985,13 +988,23 @@ impl Preview {
     }
 }
 
+/// Fades out the hook preview, if one's playing. Whether the song it paused is to play on.
+fn end_preview(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>, status: &AudioStatus) -> bool {
+    let Some(p) = preview.take() else { return false };
+    status.previewing.store(false, Ordering::Relaxed);
+    p.end(leaving)
+}
+
 /// Stops the hook previews at once, the one playing and those fading out: their device is gone.
-fn drop_previews(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>, status: &AudioStatus) {
+/// Whether the one playing had paused the song.
+fn drop_previews(preview: &mut Option<Preview>, leaving: &mut Vec<(Player, Arc<Shared>)>, status: &AudioStatus) -> bool {
+    let paused_song = preview.as_ref().is_some_and(|p| p.paused_song);
     for (p, s) in preview.take().map(|p| (p.player, p.shared)).into_iter().chain(leaving.drain(..)) {
         p.stop();
         s.cancel();
     }
     status.previewing.store(false, Ordering::Relaxed);
+    paused_song
 }
 
 /// A song fading out under the next one, kept until it's silent.
@@ -2203,6 +2216,9 @@ fn run(
     // The hook preview playing, and ones fading out.
     let mut preview: Option<Preview> = None;
     let mut leaving: Vec<(Player, Arc<Shared>)> = Vec::new();
+    // A preview is over that had paused the song: it plays on before anything else is looked
+    // at, so a pause or another preview already waiting comes after.
+    let mut play_on = false;
     // The song and position last counted toward `listened_us`.
     let mut listened_at: Option<(u64, Duration)> = None;
     loop {
@@ -2217,7 +2233,8 @@ fn run(
         };
         let timeout = improve_in.map_or(timeout, |t| timeout.min(t));
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
-        match rx.recv_timeout(timeout) {
+        let cmd = if std::mem::take(&mut play_on) { Ok(AudioCmd::PlayOn) } else { rx.recv_timeout(timeout) };
+        match cmd {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
                 // Taken before looking whether the song's still wanted: the app moves on to
                 // another first, and to that one's speed after.
@@ -2500,23 +2517,18 @@ fn run(
                 wake();
             }
             Ok(AudioCmd::EndPreview) => {
-                if let Some(p) = preview.take() {
-                    status.previewing.store(false, Ordering::Relaxed);
-                    // Unless paused (or played) meanwhile by the listener: `paused_song` is
-                    // then off.
-                    if p.end(&mut leaving) && !status.playing.load(Ordering::Relaxed) {
-                        let _ = tx.send(AudioCmd::Resume);
-                    }
-                    wake();
-                }
+                play_on = end_preview(&mut preview, &mut leaving, &status);
+                wake();
             }
-            // Paused by the listener (or the sleep timer) during a preview: it stays paused after.
+            // Paused by the listener (or the sleep timer) during a preview: that's what they
+            // hear, so it goes, and the song it paused stays so.
             Ok(AudioCmd::Pause) if preview.as_ref().is_some_and(|p| p.paused_song) => {
-                if let Some(p) = &mut preview {
-                    p.paused_song = false;
-                }
+                status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                end_preview(&mut preview, &mut leaving, &status);
+                wake();
             }
             Ok(AudioCmd::Pause) if output.pauses() && !player.is_paused() => {
+                status.preview_seq.fetch_add(1, Ordering::Relaxed);
                 // It stops at once, at what it was playing, and keeps the rest; playing
                 // again picks up there. No fade: what it holds was sent before this.
                 log::debug!("audio: pause at {:?}, the speaker pausing itself", song_pos(&song_ms));
@@ -2535,6 +2547,9 @@ fn run(
             }
             Ok(AudioCmd::Pause) => {
                 log::debug!("audio: pause at {:?}", song_pos(&song_ms));
+                // Also a preview playing over a song paused before it, or still on its way.
+                status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                end_preview(&mut preview, &mut leaving, &status);
                 // Cancel any unstarted or in-flight gapless track so pausing near the end
                 // can't start the next song; resuming re-stages it if still near the end.
                 clear_queued(&mut queued, &mut prepare_sent, false);
@@ -2550,12 +2565,11 @@ fn run(
                 // So the UI (and the system media controls it syncs) see it even when idle.
                 wake();
             }
-            Ok(AudioCmd::Resume) => {
+            Ok(cmd @ (AudioCmd::Resume | AudioCmd::PlayOn)) => {
                 log::debug!("audio: resume (generation {current})");
-                status.preview_seq.fetch_add(1, Ordering::Relaxed);
-                if let Some(p) = preview.take() {
-                    p.end(&mut leaving);
-                    status.previewing.store(false, Ordering::Relaxed);
+                if matches!(cmd, AudioCmd::Resume) {
+                    status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                    end_preview(&mut preview, &mut leaving, &status);
                 }
                 if current != 0 {
                     output.remote_retry = true;
@@ -2613,6 +2627,10 @@ fn run(
                 status.set_position(0);
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
+                if matches!(cmd, AudioCmd::Stop) {
+                    status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                    end_preview(&mut preview, &mut leaving, &status);
+                }
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 let cast = match &output.remote {
                     Some(destination::Stream::Chromecast(cast)) => Some(cast),
@@ -2746,7 +2764,7 @@ fn run(
                 }
             }
             Ok(AudioCmd::DeviceLost) => {
-                drop_previews(&mut preview, &mut leaving, &status);
+                let paused_song = drop_previews(&mut preview, &mut leaving, &status);
                 wake();
                 let was = output.device.clone();
                 // A speaker that hung up (on to another device, or turned off) isn't taken
@@ -2765,6 +2783,8 @@ fn run(
                 if let Some(at) = heard {
                     let _ = tx.send(AudioCmd::Seek(at));
                 }
+                // A song paused for a preview stays so when its device went, as below.
+                play_on = paused_song && output.device == was;
                 // The device itself went away, not a hiccup on the same one: pause, as
                 // unplugging headphones does, rather than carry on out of the speakers.
                 if output.device != was && !player.is_paused() && (current != 0 || !fading.is_empty()) {
@@ -2800,6 +2820,7 @@ fn run(
                 // A device let go while idle opens again with the next song.
                 if (output.is_open() || idle_since.is_none()) && (!output.is_open() || output.default_changed()) {
                     let heard = left_cast(&output, &status, &song_ms, position_start, current);
+                    play_on = drop_previews(&mut preview, &mut leaving, &status);
                     output.open(tx.clone(), &status);
                     if let Some(at) = heard.filter(|_| !output.casting()) {
                         let _ = tx.send(AudioCmd::Seek(at));
@@ -2815,7 +2836,7 @@ fn run(
                     continue;
                 }
                 output.connecting = None;
-                drop_previews(&mut preview, &mut leaving, &status);
+                play_on = drop_previews(&mut preview, &mut leaving, &status);
                 if !output.connected(&name, kind, session, tx.clone(), &status, current != 0 || !fading.is_empty()) && !output.open(tx.clone(), &status) {
                     let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
                     wake();
@@ -2850,7 +2871,8 @@ fn run(
         }
 
         if preview.as_ref().is_some_and(|p| p.player.empty()) {
-            let _ = tx.send(AudioCmd::EndPreview);
+            play_on = end_preview(&mut preview, &mut leaving, &status);
+            wake();
         }
         leaving.retain(|(p, s)| {
             let gone = p.empty();

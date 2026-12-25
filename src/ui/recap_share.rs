@@ -1,6 +1,7 @@
 //! The Recap's story (four slides, full screen) and its share card studio, and the
 //! pictures both save: drawn with the same code as on screen, at full size, off the UI thread.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -79,26 +80,56 @@ impl Job {
 /// A cover's color is taken from a small copy of it.
 const TINT_SIDE: u32 = 120;
 
-/// Learn the covers' colors while a picture is on screen, a few a frame, and what the
-/// pictures wear then.
+/// Learn the covers' colors while a picture is on screen, on another thread as they come
+/// in, and what the pictures wear then. With covers hidden, their colors are too.
 fn tint(app: &mut App, ctx: &egui::Context, s: &Stats) -> Option<Color32> {
-    let tints = &mut app.recap.tints;
-    let mut left = 4;
-    for url in cards::tinted(s) {
-        if tints.contains_key(&url) {
-            continue;
-        }
-        match ctx.try_load_bytes(&crate::model::sized(&url, TINT_SIDE)) {
-            Ok(egui::load::BytesPoll::Ready { bytes, .. }) if left > 0 => {
-                left -= 1;
-                // One that can't be read isn't tried again.
-                tints.insert(url, crate::art::process(&bytes).map_or(cards::AMBER, |a| a.accent));
+    let recap = &mut app.recap;
+    if crate::covers::hidden() {
+        recap.tints.clear();
+        recap.tinting = None;
+        return None;
+    }
+    while let Some(rx) = &recap.tinting {
+        match rx.try_recv() {
+            Ok((url, color)) => {
+                recap.tints.insert(url, color);
             }
-            Ok(_) => ctx.request_repaint_after(Duration::from_millis(50)),
-            Err(_) => {}
+            Err(crossbeam_channel::TryRecvError::Empty) => break,
+            // Through its covers.
+            Err(crossbeam_channel::TryRecvError::Disconnected) => recap.tinting = None,
         }
     }
-    cards::lead_tint(s, tints)
+    if recap.tinting.is_none() {
+        let mut ready = Vec::new();
+        for url in cards::tinted(s) {
+            if recap.tints.contains_key(&url) {
+                continue;
+            }
+            match ctx.try_load_bytes(&crate::model::sized(&url, TINT_SIDE)) {
+                Ok(egui::load::BytesPoll::Ready { bytes, .. }) => ready.push((url, bytes)),
+                Ok(_) => ctx.request_repaint_after(Duration::from_millis(50)),
+                Err(_) => {}
+            }
+        }
+        if !ready.is_empty() {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            let ctx = ctx.clone();
+            let spawned = std::thread::Builder::new().name("recap-tint".into()).spawn(move || {
+                for (url, bytes) in ready {
+                    // One that can't be read isn't tried again.
+                    let color = crate::art::process(&bytes).map_or(cards::AMBER, |a| a.accent);
+                    if tx.send((url, color)).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+                drop(tx);
+                ctx.request_repaint();
+            });
+            recap.tinting = spawned.is_ok().then_some(rx);
+        }
+    }
+    cards::lead_tint(s, &recap.tints)
 }
 
 /// The address a saved picture's `i`th cover is fetched from: the first few are drawn big.
@@ -184,12 +215,8 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
 
 /// Draws the picture and takes it where it's going. On its own thread.
 fn make(e: &Export, dest: Dest, name: &str) -> Done {
-    let path = match dest {
-        Dest::Clipboard => None,
-        Dest::Pictures => match pictures_dir() {
-            Some(dir) => Some(unique(&dir, name)),
-            None => return Done::Failed(tr!("recap-no-pictures-folder").to_owned()),
-        },
+    let picked = match dest {
+        Dest::Clipboard | Dest::Pictures => None,
         Dest::Pick => {
             let mut dialog = rfd::FileDialog::new().set_title(tr!("recap-save-as")).add_filter("PNG", &["png"]).set_file_name(name);
             if let Some(dir) = pictures_dir() {
@@ -202,19 +229,20 @@ fn make(e: &Export, dest: Dest, name: &str) -> Done {
         }
     };
     let img = cards::render(e);
-    let Some(path) = path else {
+    if dest == Dest::Clipboard {
         let size = [img.width() as usize, img.height() as usize];
         return Done::Copied(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()));
-    };
-    let saved = cards::png(&img).and_then(|bytes| {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+    }
+    let saved = cards::png(&img).and_then(|bytes| match (picked, pictures_dir()) {
+        (Some(path), _) => {
+            std::fs::write(&path, bytes)?;
+            Ok(path)
         }
-        std::fs::write(&path, bytes)?;
-        Ok(())
+        (None, Some(dir)) => Ok(save_new(&dir, name, &bytes)?),
+        (None, None) => anyhow::bail!(tr!("recap-no-pictures-folder")),
     });
     match saved {
-        Ok(()) => Done::Saved(path),
+        Ok(path) => Done::Saved(path),
         Err(e) => Done::Failed(e.to_string()),
     }
 }
@@ -225,15 +253,27 @@ fn pictures_dir() -> Option<PathBuf> {
     dirs.picture_dir().or(dirs.download_dir()).map(Path::to_path_buf).or_else(|| Some(dirs.home_dir().to_path_buf()))
 }
 
-/// `name` in `dir`, or "name (2).png" and on if that's taken: saving again never
-/// overwrites a picture already shared.
-fn unique(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
+/// Saves to `name` in `dir`, or "name (2).png" and on if that's taken: saving again never
+/// overwrites a picture already shared, even one that appeared just now.
+fn save_new(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
     let (stem, ext) = name.rsplit_once('.').unwrap_or((name, "png"));
-    (2..10_000).map(|n| dir.join(format!("{stem} ({n}).{ext}"))).find(|p| !p.exists()).unwrap_or(first)
+    for n in 1..10_000 {
+        let path = dir.join(if n == 1 { name.to_owned() } else { format!("{stem} ({n}).{ext}") });
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 /// A canvas drawing on the window: the window's fonts, the covers from its image cache.
@@ -595,11 +635,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("recap-unique-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let name = "aeri-30-days-discord.png";
-        assert_eq!(unique(&dir, name), dir.join(name));
-        std::fs::write(dir.join(name), b"x").unwrap();
-        assert_eq!(unique(&dir, name), dir.join("aeri-30-days-discord (2).png"));
-        std::fs::write(dir.join("aeri-30-days-discord (2).png"), b"x").unwrap();
-        assert_eq!(unique(&dir, name), dir.join("aeri-30-days-discord (3).png"));
+        assert_eq!(save_new(&dir, name, b"a").unwrap(), dir.join(name));
+        assert_eq!(save_new(&dir, name, b"b").unwrap(), dir.join("aeri-30-days-discord (2).png"));
+        assert_eq!(save_new(&dir, name, b"c").unwrap(), dir.join("aeri-30-days-discord (3).png"));
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"a");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

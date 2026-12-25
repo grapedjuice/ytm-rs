@@ -18,7 +18,7 @@ recap-share-card = Share card
 recap-error = Couldn't read the listening history
 recap-empty = Nothing played in this stretch yet
 recap-empty-all = Nothing played yet
-recap-empty-desc = Your Recap fills in as you listen: every song you play on this computer counts once it's played for 30 seconds or to its end.
+recap-empty-desc = Your Recap fills in as you listen on this computer. A song counts as a play once you've heard half of it, or 4 minutes.
 recap-empty-go = Find something to play
 
 # The page opens with the time heard in large type ("135 hours"); this reads on from it.
@@ -100,13 +100,8 @@ recap-thu = Thu
 recap-fri = Fri
 recap-sat = Sat
 recap-sun = Sun
-# $day: "Monday"; $from and $to: "9 PM"; $time: "1 h 20 m".
+# $day: "Monday"; $from and $to: "9 PM".
 recap-heat-tip = { $day }, { $from } – { $to }
-    { $plays ->
-        [0] Nothing played
-        [one] 1 play · { $time }
-       *[other] { $plays } plays · { $time }
-    }
 # $shown in these: the count as written, "1,204".
 recap-songs = { $n ->
         [one] 1 song
@@ -199,8 +194,8 @@ recap-slide-artist = Your #1 artist
 recap-slide-rhythm = Your rhythm
 recap-slide-top = Your top five
 recap-story-time-kicker = { $period ->
-        [week] This week you listened for
-        [month] This month you listened for
+        [week] In the last 7 days you heard
+        [month] In the last 30 days you heard
         [year] In { $year } you listened for
        *[all] So far you've listened for
     }
@@ -217,8 +212,8 @@ recap-story-time-line = That's { $daily } a day, with music on { $active } of { 
     }.
 recap-story-no-artist = No artist stood out yet. Keep listening.
 recap-story-artist-share = That's { $share } of everything you heard { $period ->
-        [week] this week
-        [month] this month
+        [week] in the last 7 days
+        [month] in the last 30 days
         [year] in { $year }
        *[all] so far
     }.
@@ -231,8 +226,8 @@ recap-story-no-rhythm = Your rhythm shows once you've listened a little more.
 recap-story-late = late at night, 10 PM to 4 AM
 recap-story-daytime = in the daytime, 8 AM to 6 PM
 recap-story-in-full = { $period ->
-        [week] Your week in full
-        [month] Your month in full
+        [week] Your last 7 days in full
+        [month] Your last 30 days in full
         [year] Your { $year } in full
        *[all] Your listening in full
     }

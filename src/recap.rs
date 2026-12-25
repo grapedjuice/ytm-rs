@@ -8,6 +8,7 @@
 //! play was heard in.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -129,6 +130,8 @@ pub struct SongInfo {
     pub album: Option<(Option<String>, String)>,
     pub length_ms: Option<u64>,
     pub art: Option<String>,
+    /// By an artist hidden in the app: in the totals, and left out of every list.
+    pub hidden: bool,
 }
 
 impl SongInfo {
@@ -245,6 +248,8 @@ pub fn before(period: Period, today: i64) -> Option<(i64, i64)> {
         Period::Week | Period::Month => Some((first - (last - first + 1), first - 1)),
         Period::Year => {
             let (y, m, d) = civil_from_days(today);
+            // February 29 has no date a year earlier: up to the 28th then.
+            let d = if (m, d) == (2, 29) { 28 } else { d };
             Some((days_from_civil(y - 1, 1, 1), days_from_civil(y - 1, m, d)))
         }
         Period::All => None,
@@ -352,6 +357,7 @@ pub struct Lead {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cell {
+    /// The ones that count.
     pub plays: u32,
     pub heard_ms: u64,
 }
@@ -483,7 +489,7 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
         daily[i] += p.heard_ms;
         active[i] |= p.heard_ms > 0;
         let cell = &mut heat[weekday(p.day())][p.hour()];
-        cell.plays += 1;
+        cell.plays += u32::from(p.counts());
         cell.heard_ms += p.heard_ms;
         hours[p.hour()] += p.heard_ms;
         *sources.entry(p.source).or_default() += 1;
@@ -503,11 +509,13 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
         .collect();
     song_stats.sort_by(|a, b| b.tally.rank().cmp(&a.tally.rank()).then_with(|| a.song.title.cmp(&b.song.title)).then_with(|| a.song.id.cmp(&b.song.id)));
 
+    let songs_played = song_stats.len() as u32;
+    let songs_through = song_stats.iter().filter(|s| s.tally.done > 0).count() as u32;
+    song_stats.retain(|s| !s.song.hidden);
+
     let mut heard_through: Vec<SongStat> = song_stats.iter().filter(|s| s.tally.plays >= THROUGH_PLAYS && s.tally.done == s.tally.plays).cloned().collect();
     heard_through.sort_by(|a, b| b.tally.plays.cmp(&a.tally.plays).then_with(|| b.tally.heard_ms.cmp(&a.tally.heard_ms)));
     heard_through.truncate(TOP);
-
-    let songs_through = song_stats.iter().filter(|s| s.tally.done > 0).count() as u32;
 
     let top_artists = artists(&song_stats);
     let top_albums = albums(&song_stats);
@@ -518,7 +526,6 @@ pub fn compute(songs: &[SongInfo], plays: &[Play], period: Period, scope: Scope,
     let (longest, current) = streaks(&active, first_day);
     let (grain, ribbon) = ribbon(&daily, first_day);
     let leads = leads(songs, &plays, &ribbon);
-    let songs_played = song_stats.len() as u32;
     song_stats.truncate(TOP);
     Stats {
         period,
@@ -608,7 +615,7 @@ pub fn ribbon(daily: &[u64], first_day: i64) -> (Grain, Vec<Bucket>) {
 /// heard most from it there.
 fn leads(songs: &[SongInfo], plays: &[&Play], buckets: &[Bucket]) -> Vec<Option<Lead>> {
     let mut heard: Vec<HashMap<usize, u64>> = vec![HashMap::new(); buckets.len()];
-    for p in plays.iter().filter(|p| p.heard_ms > 0) {
+    for p in plays.iter().filter(|p| p.heard_ms > 0 && !songs[p.song].hidden) {
         let i = buckets.partition_point(|b| b.end < p.day());
         if let Some(h) = heard.get_mut(i) {
             *h.entry(p.song).or_default() += p.heard_ms;
@@ -617,23 +624,25 @@ fn leads(songs: &[SongInfo], plays: &[&Play], buckets: &[Bucket]) -> Vec<Option<
     let lead = |h: HashMap<usize, u64>| {
         let mut by_time: Vec<(usize, u64)> = h.into_iter().collect();
         by_time.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| songs[a.0].id.cmp(&songs[b.0].id)));
-        let mut found: Vec<(String, Lead)> = Vec::new();
+        let mut found: Vec<Lead> = Vec::new();
+        let mut at: HashMap<String, usize> = HashMap::new();
         for (i, ms) in by_time {
             let song = &songs[i];
             let (key, name, album_id) = match &song.album {
                 Some((id, name)) => (artist_key(id, name), name, id.clone()),
                 None => (format!("song {}", song.id), &song.title, None),
             };
-            match found.iter_mut().find(|f| f.0 == key) {
-                Some((_, l)) => l.heard_ms += ms,
-                None => {
+            match at.entry(key) {
+                Entry::Occupied(e) => found[*e.get()].heard_ms += ms,
+                Entry::Vacant(e) => {
+                    e.insert(found.len());
                     let artist = song.artists.first().map(|a| a.1.clone()).unwrap_or_default();
-                    found.push((key, Lead { name: name.clone(), artist, album_id, art: song.art.clone(), heard_ms: ms }));
+                    found.push(Lead { name: name.clone(), artist, album_id, art: song.art.clone(), heard_ms: ms });
                 }
             }
         }
         // The first of equals: the one with the song heard most.
-        found.into_iter().map(|f| f.1).reduce(|a, b| if b.heard_ms > a.heard_ms { b } else { a })
+        found.into_iter().reduce(|a, b| if b.heard_ms > a.heard_ms { b } else { a })
     };
     heard.into_iter().map(lead).collect()
 }
@@ -702,12 +711,14 @@ fn albums(songs: &[SongStat]) -> Vec<AlbumStat> {
 // ------------------------------------------------------------------ reading
 
 /// What to work out.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub period: Period,
     pub scope: Scope,
-    /// The history's key for the account signed in, None signed out.
+    /// The history's key for the account signed in, None signed out or for everyone's plays.
     pub account: Option<String>,
+    /// Artists hidden in the app, by channel id.
+    pub hidden: Vec<String>,
 }
 
 /// Read the plays a request wants and add them up. `today` is in days since 1970, here.
@@ -780,6 +791,7 @@ pub fn load(dir: &Path, req: &Request, today: i64) -> anyhow::Result<Stats> {
             album: album.map(|a| (album_id, a)),
             length_ms: length.filter(|l| *l > 0).map(|l| l as u64),
             art: r.get(5)?,
+            hidden: false,
         };
     }
     drop(rows);
@@ -788,13 +800,16 @@ pub fn load(dir: &Path, req: &Request, today: i64) -> anyhow::Result<Stats> {
     while let Some(r) = rows.next()? {
         let id: String = r.get(0)?;
         if let Some(&i) = index.get(&id) {
-            songs[i].artists.push((r.get(1)?, r.get(2)?));
+            let artist: Option<String> = r.get(1)?;
+            songs[i].hidden |= artist.as_ref().is_some_and(|a| req.hidden.contains(a));
+            songs[i].artists.push((artist, r.get(2)?));
         }
     }
     Ok(compute(&songs, &plays, req.period, req.scope, today))
 }
 
-/// The UI's side: asks for stats on another thread and keeps the latest.
+/// The UI's side: has stats worked out on another thread, one request at a time, and keeps
+/// the latest.
 pub struct Loader {
     dir: PathBuf,
     tx: Sender<(u64, Request, Result<Stats, String>)>,
@@ -815,8 +830,17 @@ impl Loader {
         Self { dir: dir.to_owned(), tx, rx, sent: 0, got: 0, asked: None, asked_at: None, stats: None, shown: None, error: None }
     }
 
-    /// Ask for `req`, unless it was asked for less than `fresh` ago.
-    pub fn want(&mut self, ctx: &egui::Context, req: Request, fresh: Duration) {
+    /// Take in what came, and ask for `req` unless it was asked for less than `fresh` ago.
+    pub fn update(&mut self, ctx: &egui::Context, req: Request, fresh: Duration) {
+        // Never someone else's plays, not even until their own are there.
+        if self.shown.as_ref().is_some_and(|s| s.scope == Scope::Account && req.scope == Scope::Account && s.account != req.account) {
+            (self.stats, self.shown) = (None, None);
+        }
+        self.poll(&req);
+        // The one under way first: switching quickly would start a thread for every step.
+        if self.loading() {
+            return;
+        }
         if self.asked.as_ref() == Some(&req) && self.asked_at.is_some_and(|t| t.elapsed() < fresh) {
             return;
         }
@@ -840,22 +864,37 @@ impl Loader {
         }
     }
 
-    pub fn poll(&mut self) {
+    fn poll(&mut self, wanted: &Request) {
         while let Ok((n, req, out)) = self.rx.try_recv() {
-            // Answers can arrive out of order: keep the newest.
-            if n < self.got {
+            if n <= self.got {
                 continue;
             }
             self.got = n;
+            // Something else was chosen since.
+            if req != *wanted {
+                continue;
+            }
             match out {
                 Ok(s) => {
                     self.stats = Some(Arc::new(s));
                     self.shown = Some(req);
                     self.error = None;
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => {
+                    if self.shown.as_ref() != Some(wanted) {
+                        (self.stats, self.shown) = (None, None);
+                    }
+                    self.error = Some(e);
+                }
             }
         }
+    }
+
+    /// The history was cleared: nothing read before counts, on its way or here.
+    pub fn forget(&mut self) {
+        self.got = self.sent;
+        self.asked = None;
+        (self.stats, self.shown, self.error) = (None, None, None);
     }
 
     pub fn loading(&self) -> bool {
@@ -875,6 +914,7 @@ mod tests {
             album: album.map(|a| (Some(format!("MPRE{a}")), a.to_owned())),
             length_ms: Some(length_s * 1000),
             art: Some(format!("https://example.com/{id}.jpg")),
+            hidden: false,
         }
     }
 
@@ -1020,9 +1060,10 @@ mod tests {
             play(0, (monday + 2, 9, 0), 40, 200, Ended::Done, Source::Album),
         ];
         let s = compute(&songs, &plays, Period::Week, Scope::Account, monday + 6);
-        assert_eq!(s.heat[0][23], Cell { plays: 2, heard_ms: 150_000 });
-        assert_eq!(s.heat[6][0], Cell { plays: 1, heard_ms: 30_000 });
-        assert_eq!(s.heat[2][9].plays, 1);
+        // Heard for too little of the song to count, and still time heard.
+        assert_eq!(s.heat[0][23], Cell { plays: 1, heard_ms: 150_000 });
+        // Too short to count, and still time heard.
+        assert_eq!(s.heat[6][0], Cell { plays: 0, heard_ms: 30_000 });
         assert_eq!(s.heat_max(), 150_000);
         assert_eq!(s.peak_hour(), Some(23));
         // 10 PM to 1 AM: across midnight.
@@ -1040,6 +1081,8 @@ mod tests {
         assert_eq!(before(Period::Month, today), Some((today - 59, today - 30)));
         assert_eq!(before(Period::Year, today), Some((days_from_civil(2025, 1, 1), days_from_civil(2025, 3, 10))));
         assert_eq!(before(Period::All, today), None);
+        let leap_day = days_from_civil(2028, 2, 29);
+        assert_eq!(before(Period::Year, leap_day), Some((days_from_civil(2027, 1, 1), days_from_civil(2027, 2, 28))));
 
         let songs = vec![info("a", &["A"], None, 200)];
         let on = |d: i64, s: u64| play(0, (d, 12, 0), s, 200, Ended::Done, Source::Album);
@@ -1106,11 +1149,33 @@ mod tests {
     }
 
     #[test]
+    fn the_loader_keeps_only_what_is_still_wanted() {
+        let mut l = Loader::new(Path::new("."));
+        let req = |period, account: &str| Request { period, scope: Scope::Account, account: Some(account.into()), hidden: Vec::new() };
+        let answer = |l: &mut Loader, r: &Request| {
+            l.sent += 1;
+            l.tx.send((l.sent, r.clone(), Ok(compute(&[], &[], r.period, r.scope, 20_000)))).unwrap();
+        };
+        let (week, year) = (req(Period::Week, "me"), req(Period::Year, "me"));
+        answer(&mut l, &week);
+        l.poll(&year);
+        assert!(l.stats.is_none() && !l.loading());
+        answer(&mut l, &year);
+        l.poll(&year);
+        assert_eq!(l.shown.as_ref(), Some(&year));
+        // Cleared with an answer on its way.
+        answer(&mut l, &year);
+        l.forget();
+        l.poll(&year);
+        assert!(l.stats.is_none() && l.shown.is_none());
+    }
+
+    #[test]
     fn reads_the_scope_and_period_from_the_file() {
         let dir = std::env::temp_dir().join(format!("ytm-recap-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let today = days_from_civil(2026, 12, 19);
-        let req = |period, scope, account: Option<&str>| Request { period, scope, account: account.map(Into::into) };
+        let req = |period, scope, account: Option<&str>| Request { period, scope, account: account.map(Into::into), hidden: Vec::new() };
         // No history yet: empty, not an error.
         assert!(load(&dir, &req(Period::Week, Scope::Account, None), today).unwrap().is_empty());
 
@@ -1147,6 +1212,14 @@ mod tests {
         assert_eq!(everyone.total.plays, 4);
         let all = load(&dir, &req(Period::All, Scope::Account, Some("me")), today).unwrap();
         assert_eq!((all.total.plays, all.first_day), (3, today - 40));
+        // A hidden artist's songs are left out of the lists, not of the totals.
+        let hiding = Request { hidden: vec!["UC1".into()], ..req(Period::Week, Scope::Computer, None) };
+        let hiding = load(&dir, &hiding, today).unwrap();
+        assert_eq!((hiding.total.plays, hiding.songs), (4, 2));
+        assert_eq!(hiding.top_songs.iter().map(|s| s.song.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        assert_eq!(hiding.top_artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Four Tet"]);
+        assert!(hiding.top_albums.is_empty());
+        assert!(hiding.leads.iter().flatten().all(|l| l.name == "Moon"));
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

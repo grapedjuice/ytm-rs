@@ -2867,6 +2867,9 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs_f64((t + hold - wall).max(0.0) + 0.01));
         }
         recognize::tick(self, ctx);
+        if self.page != Page::Recap || self.mini.busy() {
+            self.recap.close();
+        }
         hook_preview::tick(self, ctx);
         // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a
         // page with something moving (the playing row's bars, a drifting background) run at

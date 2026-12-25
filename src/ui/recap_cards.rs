@@ -351,7 +351,7 @@ impl<'a> Canvas<'a> {
     /// The texture for a cover drawn at `size`, the part of it that fills that shape (the
     /// middle of its square), and what to color it with: plain while it's on its way, so nothing made up flashes by.
     fn picture(&mut self, size: Vec2, url: Option<&str>) -> Option<(TextureId, Rect, Color32)> {
-        let url = url?;
+        let url = url.filter(|_| !crate::covers::hidden())?;
         match (self.covers)(url, size.max_elem() * self.scale) {
             Cover::Here(id, px) => {
                 let square = crate::model::Thumb { url: String::new(), width: px.x as u32, height: px.y as u32 }.square_uv();
@@ -609,12 +609,6 @@ pub fn source_name(s: Source) -> &'static str {
     }
 }
 
-/// "3:41", "1:02:05".
-pub fn clock(ms: u64) -> String {
-    let s = ms / 1000;
-    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
-}
-
 /// The lead picture: the top album's, else the top artist's, else the top song's.
 pub fn lead_art(s: &Stats) -> Option<&str> {
     s.top_albums.first().and_then(|a| a.art.as_deref()).or_else(|| s.top_artists.first().and_then(|a| a.art.as_deref())).or_else(|| s.top_songs.first().and_then(|t| t.song.art.as_deref()))
@@ -643,6 +637,9 @@ const COVERS: usize = 34;
 /// Every cover a card or slide shows, for fetching them before it's saved.
 pub fn urls(s: &Stats) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    if crate::covers::hidden() {
+        return out;
+    }
     let artists = s.top_artists.iter().take(1).filter_map(|a| a.art.as_deref());
     let songs = s.top_songs.iter().take(5).filter_map(|t| t.song.art.as_deref());
     for u in lead_art(s).into_iter().chain(artists).chain(songs).chain(shares(s).into_iter().take(COVERS).filter_map(|c| c.0)) {
@@ -912,7 +909,7 @@ fn cassette(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
         let mid = y + step / 2.0;
         c.line(pos2(left, y), pos2(right, y), 2.0, pal.ink.gamma_multiply(0.22));
         c.text(pos2(left, mid), Align2::LEFT_CENTER, &(i + 1).to_string(), st(40.0, W::Heavy, pal.accent));
-        let length = t.song.length_ms.map(clock).unwrap_or_default();
+        let length = t.song.length_ms.map(|ms| super::fmt_time((ms / 1000) as u32)).unwrap_or_default();
         let lw = c.text(pos2(right, mid), Align2::RIGHT_CENTER, &length, st(32.0, W::Semibold, pal.ink)).width();
         let room = right - lw - 40.0 - (left + 64.0);
         let title = c.text(pos2(left + 64.0, mid), Align2::LEFT_CENTER, &t.song.title, st(36.0, W::Bold, pal.ink).clip(room));
@@ -1518,6 +1515,7 @@ mod tests {
                 album: Some((Some(format!("MP{}", i % 2)), format!("Album {}", i % 2))),
                 length_ms: Some(180_000 + i as u64 * 10_000),
                 art: Some(format!("https://example.com/{i}.jpg")),
+                hidden: false,
             })
             .collect();
         let plays: Vec<Play> = (0..plays)
@@ -1582,8 +1580,6 @@ mod tests {
     fn words_for_times_and_dates() {
         assert_eq!(hm(0), "0 m");
         assert_eq!(hm(3_600_000 * 142 + 18 * 60_000 + 59_000), "142 h 18 m");
-        assert_eq!(clock(24 * 60_000 + 43_000), "24:43");
-        assert_eq!(clock(3_725_000), "1:02:05");
         assert_eq!(hour(0), "12 AM");
         assert_eq!(hour(23), "11 PM");
         assert_eq!(hour(12), "12 PM");

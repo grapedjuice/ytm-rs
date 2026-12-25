@@ -1262,6 +1262,9 @@ fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint:
 /// The middle of the cover at `url` filling `rect`, whatever its shape, fetched `px` wide:
 /// rects of different sizes showing one cover share the picture.
 pub fn paint_cover_slice(ui: &Ui, url: &str, rect: Rect, radius: f32, px: u32, tint: Color32) {
+    if crate::covers::hidden() {
+        return;
+    }
     remote_shown_with(ui, &sized(url, px), rect, radius, tint, |size| fill_uv(file_cover_uv(size), rect.size()));
 }
 
@@ -2239,6 +2242,9 @@ pub struct RowOpts {
     /// Leave room for a plays column, whether or not this song has a count: set for a
     /// whole list, so its album and plays columns line up from row to row.
     pub plays_col: bool,
+    /// A count shown in place of the song's own. For the row only: it doesn't travel with
+    /// the song to the queue or a jam, as `Track::plays` does.
+    pub plays: Option<u64>,
     /// The duration column's width, whether or not this song has one: set for a whole list
     /// (`list_dur_w`), so its album column lines up from row to row.
     pub dur_w: f32,
@@ -2618,7 +2624,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let avail = text_right - x;
     // An album's own artists are left out, so those rows keep the usual columns.
     let RowColumns { title_w, artist_x, album_x, plays_x } = row_columns(x, avail, o.show_album, o.plays_col, o.artist_col && !o.album_artists);
-    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
+    let plays = o.plays.or(t.plays).map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // The accent is deepened on light pages and lightened on dark ones, as far as it takes to
     // read on the playing row's fill: a pale one fell to 2:1 there, and a deep blue in the dark.
     let title_col = if dimmed || o.hidden {
@@ -4775,6 +4781,7 @@ mod double_click_tests {
             number: None,
             show_album: false,
             plays_col: false,
+            plays: None,
             dur_w: 52.0,
             current: false,
             playing: false,

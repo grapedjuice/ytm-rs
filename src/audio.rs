@@ -766,12 +766,6 @@ pub struct AudioHandle {
 }
 
 impl AudioHandle {
-    #[cfg(test)]
-    pub(crate) fn dummy() -> Self {
-        let (tx, _rx) = unbounded();
-        Self { tx, status: Arc::new(AudioStatus::default()) }
-    }
-
     pub fn send(&self, cmd: AudioCmd) {
         let _ = self.tx.send(cmd);
     }

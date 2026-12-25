@@ -503,8 +503,6 @@ impl App {
         let queued = super::jam::to_come(self);
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
-            // A radio still on its way was for the queue this replaces, even if its song is in it.
-            self.radio_pending = None;
             self.note_hidden_asked();
         }
         if played && self.current().is_some_and(|t| self.queue.skips(&self.hiding, t)) {
@@ -518,9 +516,7 @@ impl App {
             self.toast(crate::tr!("status-no-clean-tracks"));
         }
         self.start_queue(played, Start::Usual);
-        if played {
-            self.smart_mix();
-        }
+        self.smart_mix();
     }
 
     /// Smart shuffle: with shuffle on, a radio from the song playing, to mix into the

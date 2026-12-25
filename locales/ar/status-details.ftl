@@ -26,6 +26,7 @@ status-removed-playlists = { $count ->
     [many] تمت الإزالة من { $count } قائمة تشغيل
    *[other] تمت الإزالة من { $count } قائمة تشغيل
     }
+status-saved-to = تم الحفظ في { $playlist }
 status-playlist-updated = تم تحديث قائمة التشغيل
 status-playlists-updated = تم تحديث قوائم التشغيل
 status-picture-unreadable = تعذّرت قراءة تلك الصورة. جرّب JPEG أو PNG أو WebP.
@@ -36,6 +37,7 @@ status-library-saved = تم الحفظ في المكتبة
 status-library-removed = تمت الإزالة من المكتبة
 status-speed-dial-pinned = تم التثبيت في استمع مجدداً
 status-speed-dial-unpinned = أُلغي التثبيت من استمع مجدداً
+status-artist-hidden = تم إخفاء { $name }. يمكنك إعادته من الإعدادات › المحتوى والتقييمات.
 status-hidden-from-sidebar = أُخفي من الشريط الجانبي. أظهره مجدداً من قائمته في المكتبة › قوائم التشغيل.
 status-unsubscribed = تم إلغاء الاشتراك
 status-subscribe-failed = تعذّر الاشتراك

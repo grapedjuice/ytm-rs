@@ -15,6 +15,7 @@ player-with-shortcut = { $action }（{ $key }）
 player-fit-video = 符合螢幕大小
 player-fill-video = 填滿螢幕
 player-comments = 留言
+player-likes = 喜歡 · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = 最多重播
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,6 +61,8 @@ player-volume-level = 音量 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } 個半音
 player-reverb-amount = 殘響 { $percent }%
+player-sound-saved = 已為這首歌儲存
+player-remember-song = 為這首歌記住
 player-playing-playlist = 來自播放清單
 player-playing-album = 來自專輯
 player-playing-artist = 來自藝人

@@ -25,6 +25,7 @@ extra-shortcuts-focused = Лише поки це вікно на переднь�
 extra-shortcuts-focused-desc = Коли на передньому плані інший застосунок, ці клавіші отримує він. Показати чи приховати вікно все одно працює.
 themes-installed = Установлено
 themes-remove = Видалити
+themes-update-available = Доступне оновлення
 themes-import = Імпортувати файл теми
 themes-top = Найкращі теми спільноти
 themes-browse = Усі теми
@@ -38,6 +39,22 @@ themes-by-and-downloads = від { $name } · { $downloads }
 themes-link-install = Установити цю тему
 themes-applied = Тему { $name } застосовано
 themes-installed-toast = Установлено: { $name }
+themes-updated = Тему «{ $name }» оновлено
+themes-updated-several =
+    { $count ->
+        [one] { $count } тему оновлено
+        [few] { $count } теми оновлено
+        [many] { $count } тем оновлено
+       *[other] { $count } тем оновлено
+    }
+themes-update-failed = Не вдалося оновити { $name }. { $reason }
+themes-update-failed-several =
+    { $count ->
+        [one] Не вдалося оновити { $count } тему. { $reason }
+        [few] Не вдалося оновити { $count } теми. { $reason }
+        [many] Не вдалося оновити { $count } тем. { $reason }
+       *[other] Не вдалося оновити { $count } тем. { $reason }
+    }
 themes-removed = Видалено: { $name }
 themes-remove-failed = Не вдалося видалити { $name }
 themes-already-included = { $name } уже входить до набору

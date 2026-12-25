@@ -283,9 +283,9 @@ impl TextureLoader for Textures {
     }
 
     fn load(&self, ctx: &egui::Context, uri: &str, options: TextureOptions, size_hint: SizeHint) -> TextureLoadResult {
-        // Also the bundled icon previews: egui's own loader would keep each one decoded, as
+        // Also the bundled icon and theme pictures: egui's own loader would keep each one decoded, as
         // well as its texture, until the app closes.
-        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with("bytes://app-icon/") {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with("bytes://app-icon/") && !uri.starts_with("bytes://theme/") {
             return Err(LoadError::NotSupported);
         }
         {

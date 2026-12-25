@@ -22,6 +22,15 @@ dialog-theme-link-install = Встановити тему
 dialog-theme-switch-title = Змінити тему?
 dialog-theme-switch-body = Перемкнутися на вбудовану тему { $name }?
 dialog-theme-switch = Змінити
+dialog-theme-update-title = Оновити { $name }?
+dialog-theme-update-body = Вийшла нова версія цієї теми. Ваші налаштування залишаться без змін.
+dialog-theme-update-changelog = Що нового: { $text }
+dialog-theme-updates-title = Оновлення тем
+dialog-theme-update = Оновити
+dialog-theme-update-all = Оновити всі
+dialog-theme-updates-later = Не зараз
+dialog-theme-updating = Оновлення…
+dialog-theme-updated = Оновлено
 # { $name }: what the source calls itself. { $host }: the host name in its address.
 dialog-add-source-body = { $name } ({ $host }) отримає назву й виконавця треків, які ви слухаєте, і тих, що стоять далі, а також тих, які ви завантажуєте, якщо ввімкнено «Завантажувати з джерел», і може бачити вашу IP-адресу або адресу проксі, якщо ви ним користуєтеся. Aeri не надає й не перевіряє джерела. Додавайте лише ті, яким довіряєте і які маєте право використовувати.
 dialog-name = Назва

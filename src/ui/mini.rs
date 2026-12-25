@@ -563,9 +563,12 @@ pub struct Mini {
     #[cfg(target_os = "macos")]
     hover_area: Option<objc2::rc::Retained<objc2_app_kit::NSTrackingArea>>,
     swipe: swipe::Swipe,
+    snap: swipe::Snap,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
+    /// The full window was last put above others (`sync_full_level`).
+    full_on_top: bool,
     /// A pinned mini player is on every desktop (macOS Space).
     #[cfg(any(target_os = "macos", windows))]
     pub all_spaces: bool,
@@ -589,6 +592,8 @@ pub struct Mini {
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
     pub pill_extended: bool,
+    /// A pill dropped near a corner or the middle of the top or bottom edge slides into it.
+    pub pill_snap: bool,
     /// How blurred the card's cover background is, 0–10 (0: sharp).
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
@@ -687,6 +692,7 @@ impl Mini {
             #[cfg(target_os = "macos")]
             hover_area: None,
             swipe: Default::default(),
+            snap: Default::default(),
             on: false,
             #[cfg(target_os = "macos")]
             full_spaces: None,
@@ -694,6 +700,7 @@ impl Mini {
             full_ex_style: None,
             #[cfg(any(target_os = "macos", windows))]
             all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
+            full_on_top: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             translation: get("mini_translation").is_some_and(|v| v == "1"),
@@ -702,6 +709,7 @@ impl Mini {
             swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
+            pill_snap: get("mini_pill_snap").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
@@ -901,6 +909,7 @@ impl Mini {
         storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
+        storage.set_string("mini_pill_snap", if self.pill_snap { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
@@ -1013,6 +1022,15 @@ impl Mini {
         ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
     }
 
+    /// While macOS leaves the other app in front, a click can't be the reason
+    /// focus came back. It shouldn't keep the window small on the next Cmd+Tab.
+    pub(super) fn clicks_activate(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.full_prevents_activation.is_none();
+        #[cfg(not(target_os = "macos"))]
+        true
+    }
+
     #[cfg(target_os = "macos")]
     pub(super) fn sync_click_activation(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         use objc2::runtime::NSObjectProtocol;
@@ -1088,6 +1106,25 @@ impl Mini {
         }
         self.switch = Some(Switch { to_mini, step, since: now, from: ctx.content_rect().size() });
         ctx.request_repaint();
+    }
+
+    /// Settings › Window › Keep the window on top, for the full window: the mini player has
+    /// its own pin. `ON_TOP` stays off, so Show desktop still minimizes the full window.
+    pub(super) fn sync_full_level(&mut self, ctx: &egui::Context, on_top: bool, in_tray: bool) {
+        // `resize` sets the level both ways, and leaves the full window at the normal one.
+        if self.active() || self.switch.is_some() {
+            self.full_on_top = false;
+            return;
+        }
+        // X11 window managers forget it for a hidden window: put there again once it's back.
+        if in_tray {
+            self.full_on_top &= !on_top;
+            return;
+        }
+        if self.full_on_top != on_top {
+            self.full_on_top = on_top;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
+        }
     }
 
     pub fn set_pinned(&mut self, ctx: &egui::Context, on: bool) {
@@ -3568,6 +3605,9 @@ mod tests {
         // Two-finger scrolling over it changes the volume unless swiping is turned on.
         assert!(!m.swipe_to_corner);
         assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);
+        // The pill stays where it's put unless snapping is turned on.
+        assert!(!m.pill_snap);
+        assert!(Mini::load(|k| (k == "mini_pill_snap").then(|| "1".to_owned())).pill_snap);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
         // The pill is solid unless made see-through, and never so far that it's gone.
         assert_eq!(m.pill_opacity, 100.0);

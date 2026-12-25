@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Вписати в екран
 player-fill-video = Заповнити екран
 player-comments = Коментарі
+player-likes = Вподобання · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Найчастіше переслуховують
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -65,6 +66,8 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } півтону
 }
 player-reverb-amount = Реверберація { $percent }%
+player-sound-saved = Збережено для цього треку
+player-remember-song = Запам’ятати для цього треку
 player-playing-playlist = Зі списку відтворення
 player-playing-album = З альбому
 player-playing-artist = Зі сторінки виконавця

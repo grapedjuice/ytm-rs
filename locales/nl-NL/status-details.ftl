@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] Uit afspeellijst verwijderd
        *[other] Uit { $count } afspeellijsten verwijderd
     }
+status-saved-to = Opgeslagen in { $playlist }
 status-playlist-updated = Afspeellijst bijgewerkt
 status-playlists-updated = Afspeellijsten bijgewerkt
 status-picture-unreadable = Kan die afbeelding niet lezen. Probeer een JPEG, PNG of WebP.
@@ -30,6 +31,7 @@ status-library-saved = Opgeslagen in bibliotheek
 status-library-removed = Uit bibliotheek verwijderd
 status-speed-dial-pinned = Vastgemaakt aan Opnieuw luisteren
 status-speed-dial-unpinned = Losgemaakt van Opnieuw luisteren
+status-artist-hidden = { $name } is verborgen. Zet weer terug in Instellingen › Inhoud en classificaties.
 status-hidden-from-sidebar = Verborgen in de zijbalk. Toon hem opnieuw via het menu in Bibliotheek › Afspeellijsten.
 status-unsubscribed = Abonnement opgezegd
 status-subscribe-failed = Abonneren is mislukt

@@ -15,6 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Ekrana sığdır
 player-fill-video = Ekranı doldur
 player-comments = Yorumlar
+player-likes = Beğeniler · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = En çok yeniden çalınan
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
@@ -60,6 +61,8 @@ player-volume-level = Hacim { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } yarım ton
 player-reverb-amount = Yankı { $percent }%
+player-sound-saved = Bu şarkı için kaydedildi
+player-remember-song = Bu şarkı için hatırla
 player-playing-playlist = Şarkı listesinden oynatılıyor
 player-playing-album = Albümden çalınıyor
 player-playing-artist = Sanatçıdan çalınıyor

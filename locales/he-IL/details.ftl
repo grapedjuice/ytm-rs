@@ -26,6 +26,8 @@ backend-tool-failed = לא ניתן להוריד את { $name }
 backend-proxy-region = YouTube Music אינו זמין באזור שממנו הפרוקסי מתחבר. אפשר לנסות פרוקסי או שרת אחר (הגדרות › רשת)
 backend-region = YouTube Music אינו זמין במדינה שממנה מגיע החיבור הזה
 backend-bot-check = Google מבקש מהחיבור הזה להוכיח שאינו בוט, ולכן YouTube Music לא יענה לאפליקציה כרגע. אפשר לנסות שוב מאוחר יותר או מרשת אחרת
+backend-connection-refused = YouTube דוחה את החיבור הזה. אם ה-VPN פעיל, נסו לכבות אותו.
+backend-connection-refused-signed-out = YouTube דוחה את החיבור הזה. אם ה-VPN פעיל, נסו לכבות אותו. גם התחברות לחשבון עשויה לעזור.
 backend-signed-out = YouTube Music ניתק את ההפעלה הזו. יש להתחבר שוב
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
 backend-http-status = YouTube Music החזיר HTTP { $status }

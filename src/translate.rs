@@ -96,7 +96,8 @@ impl Client {
         if uniq.is_empty() {
             return None;
         }
-        let local = self.japanese(&uniq, lang, roman).await;
+        let ja = crate::japanese::japanese_lines(lang, &uniq);
+        let local = self.japanese(&uniq, &ja, roman).await;
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
         // A romanization-only result must not satisfy a later request for translations.
         let suffix = if translate { "" } else { "_roman_only" };
@@ -115,11 +116,13 @@ impl Client {
         let mut trans: Vec<Option<String>> = vec![None; uniq.len()];
         let mut complete = true;
 
-        // Nothing goes online when all that's asked for was read here.
-        if translate || (0..uniq.len()).any(|i| roman[i].is_none() && non_latin(uniq[i])) {
-            match self.unison(&uniq, lang, target).await {
+        // Without a translation, only the lines that weren't read here go online.
+        let ask: Vec<usize> = (0..uniq.len()).filter(|&i| translate || (roman[i].is_none() && non_latin(uniq[i]))).collect();
+        if !ask.is_empty() {
+            let texts: Vec<&str> = ask.iter().map(|&i| uniq[i]).collect();
+            match self.unison(&texts, lang, target).await {
                 Ok(rows) => {
-                    for (i, (t, r)) in rows.into_iter().enumerate() {
+                    for (&i, (t, r)) in ask.iter().zip(rows) {
                         if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
                             trans[i] = Some(t);
                         }
@@ -136,7 +139,8 @@ impl Client {
         let need_roman: Vec<usize> = (0..uniq.len()).filter(|&i| roman[i].is_none() && non_latin(uniq[i])).collect();
         if !need_roman.is_empty() {
             let texts: Vec<&str> = need_roman.iter().map(|&i| uniq[i]).collect();
-            let rl = romanization_language(lang, &texts);
+            // Kanji alone looks Chinese; the rest of the song says it's Japanese.
+            let rl = if need_roman.iter().all(|&i| ja[i]) { "ja".to_owned() } else { romanization_language(lang, &texts) };
             match self.romanize(&texts, &rl).await {
                 Ok(out) => {
                     for (k, &i) in need_roman.iter().enumerate() {
@@ -179,13 +183,12 @@ impl Client {
         Some(e)
     }
 
-    /// Rōmaji for the Japanese lines, read on this computer; `None` for the rest, and for
-    /// all of them while the dictionary isn't here.
-    async fn japanese(&self, lines: &[&str], lang: Option<&str>, fetch: bool) -> Vec<Option<String>> {
-        let ja = crate::japanese::japanese_lines(lang, lines);
+    /// Rōmaji for the Japanese lines (`ja`), read on this computer; `None` for the rest,
+    /// and for all of them while the dictionary isn't here.
+    async fn japanese(&self, lines: &[&str], ja: &[bool], fetch: bool) -> Vec<Option<String>> {
         let reader = if ja.contains(&true) { crate::japanese::reader(&self.http, &self.data_dir, fetch).await } else { None };
         let Some(reader) = reader else { return vec![None; lines.len()] };
-        lines.iter().zip(ja).map(|(l, ja)| ja.then(|| reader.romanize(l)).flatten().filter(|r| !r.eq_ignore_ascii_case(l))).collect()
+        lines.iter().zip(ja).map(|(l, &ja)| ja.then(|| reader.romanize(l)).flatten().filter(|r| !r.eq_ignore_ascii_case(l))).collect()
     }
 
     /// Unison answers translation and romanization for every line in one request.

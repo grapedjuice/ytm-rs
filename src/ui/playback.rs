@@ -157,7 +157,7 @@ fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), ro
     }
     let send = needs();
     let settled = ExtrasAsked {
-        roman: roman || kept.is_some_and(|a| a.roman),
+        roman: roman || (!send && kept.is_some_and(|a| a.roman)),
         translate: translate || (!send && kept.is_some_and(|a| a.translate)),
         lyrics,
     };
@@ -2007,6 +2007,13 @@ mod tests {
         assert_eq!(frame(&mut asked, "a", false, true), Some(true));
         assert_eq!(frame(&mut asked, "a", true, true), Some(true));
         assert_eq!(frame(&mut asked, "a", true, true), None);
+
+        // Romanization, then only translation: that answer replaces the first, so
+        // romanization is asked for again when it's back.
+        let mut asked = None;
+        assert_eq!(frame(&mut asked, "a", true, false), Some(true));
+        assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
 
         // Other lyrics are checked afresh.
         assert_eq!(frame(&mut asked, "b", true, true), Some(true));

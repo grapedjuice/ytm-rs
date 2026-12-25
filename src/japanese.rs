@@ -27,6 +27,8 @@ use unicode_normalization::UnicodeNormalization;
 const DICT: &str = "lindera-ipadic-7.4.2";
 const URL: &str = "https://github.com/lindera/lindera/releases/download/v7.4.2/lindera-ipadic-7.4.2.zip";
 const SHA256: &str = "351e03fb1b03381e61c44166dfb1b6b496c016a69d8c261b2cfe19d3a30b6446";
+/// The zip is this big or it isn't the one: nothing past it is read.
+const ZIP_BYTES: usize = 11 * 1024 * 1024;
 /// The files lindera loads, and the dictionary's license.
 const FILES: [&str; 10] = ["char_def.bin", "matrix.mtx", "dict.trie", "dict.valsidx", "dict.vals", "dict.wordsidx", "dict.words", "unk.bin", "metadata.json", "NOTICE.txt"];
 /// After a download fails, how long before a song tries again.
@@ -89,7 +91,12 @@ async fn load(http: &reqwest::Client, data_dir: &Path, fetch: bool) -> Option<Ar
 async fn download(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<()> {
     log::info!("japanese: downloading the dictionary");
     // Slow connections included: it's 10.5 MB.
-    let bytes = http.get(URL).timeout(Duration::from_secs(600)).send().await?.error_for_status()?.bytes().await?;
+    let mut resp = http.get(URL).timeout(Duration::from_secs(600)).send().await?.error_for_status()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        anyhow::ensure!(bytes.len() + chunk.len() <= ZIP_BYTES, "larger than {ZIP_BYTES} bytes");
+        bytes.extend_from_slice(&chunk);
+    }
     let got = format!("{:x}", Sha256::digest(&bytes));
     anyhow::ensure!(got == SHA256, "its SHA-256 is {got}, not {SHA256}");
     let data_dir = data_dir.to_owned();
@@ -227,8 +234,9 @@ pub fn japanese_lines(lang: Option<&str>, lines: &[&str]) -> Vec<bool> {
 }
 
 fn is_kana(c: char) -> bool {
-    // Not ・, which is punctuation; with ー, which is said as part of a word.
-    matches!(c as u32, 0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA | 0x30FC..=0x30FF | 0x31F0..=0x31FF)
+    // Not ・, which is punctuation; with ー, which is said as part of a word, and the
+    // half-width ones, which are made full-width before they're read.
+    matches!(c as u32, 0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA | 0x30FC..=0x30FF | 0x31F0..=0x31FF | 0xFF66..=0xFF9F)
 }
 
 fn is_kanji(c: char) -> bool {
@@ -349,16 +357,19 @@ fn romanize_with(line: &str, read: impl Fn(&str) -> Option<Vec<Word>>) -> Option
         i = next;
     }
     let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!out.is_empty() && !out.chars().any(japanese)).then_some(out)
+    // Other scripts in the line (あ 안녕) aren't read here: the line goes online whole.
+    (!out.is_empty() && !crate::translate::non_latin(&out)).then_some(out)
 }
 
 /// Whether `chars[i]` opens on what follows: a bracket, or a straight quote at the start
 /// or after a space or bracket (after a word, it closes).
 fn opens(chars: &[char], i: usize) -> bool {
-    match chars[i] {
-        '"' | '\'' => i == 0 || chars[i - 1].is_whitespace() || opens(chars, i - 1),
-        c => matches!(c, '(' | '[' | '{' | '<' | '“' | '‘' | '「' | '『' | '【' | '〈' | '《'),
+    let bracket = |c: char| matches!(c, '(' | '[' | '{' | '<' | '“' | '‘' | '「' | '『' | '【' | '〈' | '《');
+    let quote = |c: char| matches!(c, '"' | '\'');
+    if !quote(chars[i]) {
+        return bracket(chars[i]);
     }
+    chars[..i].iter().rev().find(|&&c| !quote(c)).is_none_or(|&c| c.is_whitespace() || bracket(c))
 }
 
 /// Joins the words on either side without a space: Aid-聖-Rising, 君~.
@@ -879,6 +890,11 @@ mod tests {
         assert_eq!(japanese_lines(None, &["我爱你"]), [false]);
         assert_eq!(japanese_lines(Some("zh-Hans"), &["我爱你", "君の名は"]), [false, true]);
         assert_eq!(japanese_lines(Some("en"), &["君の名は", "運命"]), [true, true]);
+        assert_eq!(japanese_lines(None, &["ｷﾐ"]), [true]);
+        // A line that is only partly Japanese isn't read halfway.
+        assert_eq!(read("あ 안녕", &["あ\t感動詞,*,*,*,*,*,あ,ア,ア"]), None);
+        // A long row of quotes is looked through, not recursed into.
+        assert!(opens(&['"'; 200_000], 199_999));
     }
 
     #[test]

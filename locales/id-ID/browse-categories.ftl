@@ -45,3 +45,5 @@ genre-schlager = Schlager
 genre-soundtracks = Soundtrack & musikal
 home-throwback = Nostalgia
 home-song-mixes = Mix lagu
+home-section-options = Opsi untuk { $title }
+home-hide-section = Sembunyikan bagian ini

@@ -20,6 +20,7 @@ status-removed-playlists = { RO_PLURAL($count) ->
     [few] S-a eliminat din { $count } playlisturi
    *[other] S-a eliminat din { $count } de playlisturi
 }
+status-saved-to = Salvat în { $playlist }
 status-playlist-updated = Playlist actualizat
 status-playlists-updated = Playlisturi actualizate
 status-picture-unreadable = Nu s-a putut citi imaginea. Încearcă un fișier JPEG, PNG sau WebP.
@@ -30,6 +31,7 @@ status-library-saved = S-a salvat în bibliotecă
 status-library-removed = S-a eliminat din bibliotecă
 status-speed-dial-pinned = S-a fixat în „Ascultă din nou”
 status-speed-dial-unpinned = S-a anulat fixarea în „Ascultă din nou”
+status-artist-hidden = { $name } este ascuns. Îl poți readuce din Setări › Conținut și evaluări.
 status-hidden-from-sidebar = S-a ascuns din bara laterală. Poți reactiva afișarea din meniul playlistului din Bibliotecă › Playlisturi.
 status-unsubscribed = Te-ai dezabonat
 status-subscribe-failed = Abonarea a eșuat
@@ -49,6 +51,7 @@ status-download-fail-count = Descărcări nereușite: { $count } ({ $details })
 status-play-premium = Pentru „{ $title }” ai nevoie de YouTube Music Premium
 status-play-sign-in = Conectează-te pentru a reda „{ $title }”
 status-age-restricted = există o restricție de vârstă
+status-upload-premium = piesele încărcate au nevoie de YouTube Music Premium în această aplicație deocamdată
 status-songs = { RO_PLURAL($count) ->
     [one] { $count } piesă
     [few] { $count } piese
@@ -94,3 +97,10 @@ status-settings-from-newer-app = Setările provin dintr-o versiune mai nouă a a
 status-settings-file-empty = Fișierul nu conține setări. Nu s-a modificat nimic.
 status-settings-file-unreadable = Nu s-a putut citi fișierul. Nu s-a modificat nimic.
 status-settings-bad-value = Fișierul conține o valoare neacceptată pentru „{ $setting }”. Nu s-a modificat nimic.
+status-downloads-moved = Muzica ta se află acum în dosarul Aeri
+status-downloads-moved-but = { RO_PLURAL($count) ->
+    [one] Un fișier nu a putut fi mutat și se află în continuare în dosarul vechi
+    [few] { $count } fișiere nu au putut fi mutate și se află în continuare în dosarul vechi
+   *[other] { $count } de fișiere nu au putut fi mutate și se află în continuare în dosarul vechi
+}
+status-downloads-not-moved = Muzica nu a putut fi mutată. Se află în continuare în dosarul vechi.

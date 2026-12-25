@@ -178,8 +178,9 @@ fn start_with(app: &mut App, code: String) {
     fresh(app, true);
     app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app)));
     // Guests get the host's exact upload: a song version standing in for a music video
-    // goes back to the video, from the same point.
+    // goes back to the video, from the same point. And YouTube's, not a source's file.
     app.play_listed_upload();
+    app.off_sources_for_jam();
 }
 
 pub fn join(app: &mut App, code: &str) {
@@ -197,6 +198,7 @@ pub fn join(app: &mut App, code: &str) {
     fresh(app, false);
     app.jam.conn = Some(Jam::start(&app.backend, code, false, my_name(app)));
     app.play_listed_upload();
+    app.off_sources_for_jam();
 }
 
 /// Leave the room (the host ends it for everyone). Playback carries on locally.
@@ -362,7 +364,7 @@ fn on_event(app: &mut App, e: Event) {
             sync(app);
         }
         Event::Req { from, name, cmd } => {
-            log::info!("jam: {name} asks {cmd:?}");
+            log::info!("jam: a guest asks to {}", if cmd.is_control() { "control playback" } else { "add a song" });
             host_request(app, from, name, cmd);
         }
         Event::Notice(m) => {
@@ -527,7 +529,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             return;
         }
         let Some(right_away) = host_takes(&app.jam, &from, &cmd, upcoming(app)) else {
-            log::info!("jam: {name}'s song not taken: adding is off or their songs waiting reached the cap");
+            log::info!("jam: a guest's song not taken: adding is off or their songs waiting reached the cap");
             return;
         };
         now = right_away;
@@ -583,7 +585,11 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
 }
 
 /// Songs the host adds have their own turn even if a guest queued the same song.
-pub fn host_entry(app: &mut App, track: Track, next: bool) -> Entry {
+pub fn host_entry(app: &mut App, mut track: Track, next: bool) -> Entry {
+    // Home's songs come without a length, which Up next would leave blank.
+    if track.duration.is_none() {
+        track.duration = crate::downloads::duration(&track.id).or_else(|| app.queue.duration(&track.id)).or_else(|| app.lists.duration(&track.id));
+    }
     if !app.jam.is_host() || app.jam.you.is_empty() {
         return track.into();
     }
@@ -784,6 +790,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.clear_shuffle();
     // The host's rows replace the guest's: nothing of theirs stays picked.
     app.queue.sel.clear();
+    app.queue.chips.clear();
     app.play_pending = None;
     app.queue_pending.clear();
     app.jam.play_now = state.play_now;
@@ -839,13 +846,15 @@ fn sync(app: &mut App) {
     if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at.is_some() {
         // The room moved on while our song was still playing: crossfade into the next
         // one, as the host's app did. Joining or resuming cuts over.
-        let fade = app.crossfade
-            && app.jam.loaded.is_some()
-            && app.resume_at.is_none()
-            && !app.buffering
-            && app.playing()
-            && fades_in(app.audio.status.duration().map(|d| d.saturating_sub(app.audio.status.position())), app.crossfade_skips);
+        let ours = app.jam.loaded.is_some() && app.resume_at.is_none() && !app.buffering && app.playing();
+        let left = app.audio.status.duration().map(|d| d.saturating_sub(app.audio.status.position()));
+        let fade = app.crossfade && ours && fades_in(left, app.crossfade_skips);
+        // Ours was ending when the room moved on: for the listening history, it played out.
+        let ended = ours && fades_in(left, false);
         if tick.playing {
+            if ended {
+                app.listening.end(crate::history::End::Done);
+            }
             app.jam.fade_wait = None;
             // Opened a little ahead: by the time it starts, the host is there.
             let ahead = Duration::from_millis(app.jam.load_ms);
@@ -862,6 +871,9 @@ fn sync(app: &mut App) {
             // The host's next song is still loading: ours plays on until it starts, as
             // the host's does, to be faded out of then.
         } else if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at != Some(target) {
+            if ended {
+                app.listening.end(crate::history::End::Done);
+            }
             app.jam.fade_wait = None;
             app.jam.fading = None;
             // Paused: show the song at the host's position without loading it.

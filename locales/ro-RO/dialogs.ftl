@@ -2,11 +2,35 @@
 
 dialog-clear-cache-title = Golești memoria cache?
 dialog-cache-freed-size = Se vor elibera { $size }.
+dialog-clear-history-title = Golești istoricul de ascultare?
+dialog-clear-history-body = Toate redările notate pe acest computer sunt șterse, pentru toate conturile. Acțiunea nu poate fi anulată.
 dialog-cache-frees-space = Se va elibera spațiu.
 dialog-delete-playlist-title = Ștergi playlistul?
 dialog-delete-playlist = Șterge playlistul
 dialog-delete-upload-title = Ștergi fișierul încărcat?
 dialog-delete-upload = Șterge fișierul încărcat
+dialog-add-source-title = Adaugi această sursă?
+dialog-add-source = Adaugă sursa
+# Before a theme that came by a link is downloaded. { $id }: the theme's ID in the link.
+dialog-theme-link-title = Instalezi această temă?
+dialog-theme-link-body = Aeri va descărca tema { $id } din galeria de teme și va trece la ea.
+# { $name }: the installed theme's name.
+dialog-theme-link-replace = Înlocuiește tema instalată { $name }, care are același ID.
+dialog-theme-link-install = Instalează tema
+# A link to one of the themes Aeri comes with. { $name }: its name.
+dialog-theme-switch-title = Schimbi tema?
+dialog-theme-switch-body = Treci la tema inclusă { $name }?
+dialog-theme-switch = Schimbă
+dialog-theme-update-title = Actualizezi { $name }?
+dialog-theme-update-body = A apărut o versiune nouă a acestei teme. Setările tale rămân neschimbate.
+dialog-theme-update-changelog = Noutăți: { $text }
+dialog-theme-updates-title = Actualizări de teme
+dialog-theme-update = Actualizează
+dialog-theme-update-all = Actualizează tot
+dialog-theme-updates-later = Nu acum
+dialog-theme-updating = Se actualizează…
+dialog-theme-updated = Actualizată
+dialog-add-source-body = { $name } ({ $host }) va primi titlul și artistul fiecărei piese pe care o redai, precum și ale pieselor care urmează. Dacă activezi „Descarcă din surse”, va primi aceste informații și pentru piesele pe care le descarci. Sursa îți poate vedea adresa IP sau, dacă folosești un proxy, adresa IP a acestuia. Aeri nu oferă și nu verifică surse. Adaugă doar surse în care ai încredere și pe care ai dreptul să le folosești.
 dialog-name = Nume
 dialog-my-playlist = Playlistul meu
 dialog-search-playlists = Caută în playlisturile tale
@@ -84,3 +108,10 @@ dialog-export-playlist = Exportă playlistul
 dialog-export-csv = Salvează ca CSV…
 dialog-export-json = Salvează ca JSON…
 dialog-export-extension = Folosește extensia .{ $extension } pentru acest format.
+dialog-move-downloads-title = ytm-rs se numește acum Aeri
+dialog-move-downloads-body = Muzica descărcată se află în dosarul vechi. O muți în cel nou?
+dialog-move-downloads-from = Dosarul vechi
+dialog-move-downloads-to = Dosarul nou
+dialog-move-downloads = Mută în Aeri
+dialog-move-downloads-keep = Păstrează dosarul vechi
+dialog-move-downloads-moving = Se mută muzica…

@@ -25,22 +25,24 @@ ui-video = Videoclip
 ui-artist = Artist
 ui-album = Album
 ui-title = Titlu
+ui-audio-quality = Audio
+ui-audio-kbps = { $kbps } kbps
+ui-audio-bits = { $bits } biți
+ui-audio-khz = { $khz } kHz
+ui-audio-origin-stream = Flux YouTube Music
+ui-audio-origin-premium = Flux Premium
+ui-audio-origin-downloaded = Descărcată (.{ $ext })
+ui-audio-origin-podcast = Podcast
+ui-audio-origin-cached = Flux YouTube Music salvat pe disc
+ui-audio-origin-cached-premium = Flux Premium salvat pe disc
+ui-audio-origin-source = De la { $name }
+ui-audio-more = Dă clic pentru detalii despre piesă
 ui-duration = Durată
 ui-duration-seconds = { $seconds } s
 ui-duration-minutes = { $minutes } min
 ui-duration-minutes-seconds = { $minutes } min, { $seconds } s
 ui-duration-hours = { $hours } h
 ui-duration-hours-minutes = { $hours } h, { $minutes } min
-ui-duration-days = { RO_PLURAL($days) ->
-    [one] { $days } zi
-    [few] { $days } zile
-   *[other] { $days } de zile
-}
-ui-duration-days-hours = { RO_PLURAL($days) ->
-    [one] { $days } zi
-    [few] { $days } zile
-   *[other] { $days } de zile
-}, { $hours } h
 ui-now-playing = În redare
 ui-open-now-playing = Deschide ecranul de redare
 ui-close-now-playing = Închide ecranul de redare
@@ -53,7 +55,11 @@ ui-empty-queue = Lista de redare este goală
 ui-auto-similar = Redă automat piese similare
 ui-add-queue = Adaugă în lista de redare
 ui-remove-queue = Elimină din lista de redare
+ui-quick-add-hint = { $key }+clic pentru a adăuga în { $playlist }
 ui-add-playlist = Adaugă în playlist
+ui-suggested-songs = Piese sugerate
+ui-suggested-refresh = Reîncarcă
+ui-suggested-add = Adaugă în acest playlist
 ui-remove-playlist = Elimină din playlist
 ui-save-library = Salvează în bibliotecă
 ui-remove-library = Elimină din bibliotecă
@@ -62,9 +68,12 @@ ui-like-song = Îmi place piesa
 ui-dislike-song = Nu îmi place piesa
 ui-hide-song = Ascunde piesa
 ui-unhide-song = Afișează din nou piesa
+ui-hide-artist = Ascunde artistul
+ui-unhide-artist = Afișează din nou artistul
 ui-unlike = Retrage aprecierea
 ui-remove-dislike = Retrage aprecierea negativă
 ui-undo = Anulează acțiunea
+ui-change = Schimbă
 ui-undo-shortcut = Anulează acțiunea (Ctrl+Z)
 ui-done = Gata
 ui-select = Selectează

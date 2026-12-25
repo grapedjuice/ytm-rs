@@ -98,6 +98,10 @@ pub struct OpusSource {
     webm: bool,
     track: u32,
     time_base: Option<TimeBase>,
+    /// The first packet's timestamp, which plain playback starts from.
+    start_ts: u64,
+    /// The encoder's pre-skip (per channel), dropped from the first packet's start.
+    pre_skip: u64,
     decoder: OpusDecoder,
     channels: u16,
     /// Decoded samples (interleaved) not handed out yet, from `pos`.
@@ -131,12 +135,14 @@ impl OpusSource {
         let channels = head.get(9).map_or(2, |&c| c as u16);
         anyhow::ensure!(matches!(channels, 1 | 2), "{channels}-channel Opus isn't supported");
         let pre_skip = head.get(10..12).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize);
-        let (track, time_base) = (track.id, track.codec_params.time_base);
+        let (track, time_base, start_ts) = (track.id, track.codec_params.time_base, track.codec_params.start_ts);
         Ok(Self {
             format,
             webm,
             track,
             time_base,
+            start_ts,
+            pre_skip: pre_skip as u64,
             decoder: OpusDecoder::new(RATE as i32, channels as usize).map_err(|e| anyhow::anyhow!("opus: {e:?}"))?,
             channels,
             buf: Vec::new(),
@@ -234,12 +240,19 @@ impl rodio::Source for OpusSource {
         let from = pos.saturating_sub(PREROLL);
         let to = SeekTo::Time { time: Time::from(from.as_secs_f64()), track_id: Some(self.track) };
         let seeked = self.format.seek(SeekMode::Accurate, to).map_err(|e| rodio::source::SeekError::Other(Arc::new(e)))?;
-        // The packet it landed on starts at or before `from`: drop up to `pos`.
-        let at = self.time_base.map_or(from.as_secs_f64(), |tb| {
-            let t = tb.calc_time(seeked.actual_ts);
-            t.seconds as f64 + t.frac
-        });
-        let ahead = (pos.as_secs_f64() - at).max(0.0);
+        // Where the packet it landed on starts, in samples from the first packet's start.
+        let at = match self.time_base {
+            Some(tb) => {
+                let ts = seeked.actual_ts.saturating_sub(self.start_ts) as u128;
+                let at = ((ts * tb.numer as u128 * RATE as u128 + tb.denom as u128 / 2) / tb.denom as u128) as u64;
+                // WebM counts in whole milliseconds, rounded twice through its codec delay;
+                // packets start on a 2.5 ms (120-sample) grid, as every Opus frame is a multiple of it.
+                if self.webm { (at + 60) / 120 * 120 } else { at }
+            }
+            None => samples(from),
+        };
+        // Plain playback drops the pre-skip first, so `pos` is that much further in: drop up to it.
+        let ahead = (samples(pos) + self.pre_skip).saturating_sub(at);
         // A fresh decoder: nothing from before the jump carries over.
         if let Ok(d) = OpusDecoder::new(RATE as i32, self.channels as usize) {
             self.decoder = d;
@@ -248,9 +261,14 @@ impl rodio::Source for OpusSource {
         self.pos = 0;
         self.pending = None;
         self.eof = false;
-        self.skip = (ahead * RATE as f64) as usize * self.channels as usize;
+        self.skip = ahead as usize * self.channels as usize;
         Ok(())
     }
+}
+
+/// A time as 48 kHz samples, to the nearest.
+fn samples(t: Duration) -> u64 {
+    ((t.as_nanos() * RATE as u128 + 500_000_000) / 1_000_000_000) as u64
 }
 
 /// Reads an EBML VINT: element ID (`keep_marker = true`, up to 4 bytes) or data size
@@ -350,7 +368,7 @@ pub fn webm_to_ogg(webm: &[u8]) -> anyhow::Result<Vec<u8>> {
     const SERIAL: u32 = 0x7974_6d72;
     let mut w = PacketWriter::new(Vec::with_capacity(webm.len()));
     w.write_packet(head.into_vec(), SERIAL, PacketWriteEndInfo::EndPage, 0)?;
-    let vendor = b"ytm-rs";
+    let vendor = b"Aeri";
     let tags = [&b"OpusTags"[..], &(vendor.len() as u32).to_le_bytes(), vendor, &0u32.to_le_bytes()].concat();
     w.write_packet(tags, SERIAL, PacketWriteEndInfo::EndPage, 0)?;
     let (n, mut granule) = (packets.len(), 0u64);
@@ -488,6 +506,50 @@ mod tests {
         d.try_seek(Duration::from_millis(500)).unwrap();
         let left = d.count() / 2;
         assert!((left as i64 - 24_480).abs() < 960, "a seek lands at 0.5 s: {left} frames left");
+    }
+
+    /// 2.01 s of a stereo chirp (left 100 Hz rising, right 1500 Hz falling), so no stretch
+    /// of it repeats and a seek that lands off by any number of samples shows. Made with
+    /// `ffmpeg -f lavfi -i "aevalsrc=0.5*sin(2*PI*(100*t+300*t*t))|0.5*sin(2*PI*(1500*t-250*t*t)):s=48000:d=2.01" -c:a libopus -b:a 48k -f webm opus-chirp.webm`:
+    /// 312 samples of pre-skip, as `WEBM`.
+    const CHIRP: &[u8] = include_bytes!("testdata/opus-chirp.webm");
+
+    /// Seeking anywhere gives what plain playback gives from that point, to the sample:
+    /// at the start, inside the first 80 ms (pre-skip and preroll), mid-song and near the end.
+    #[test]
+    fn seek_lands_on_the_sample() {
+        for (name, file) in [("webm", CHIRP.to_vec()), ("ogg", super::webm_to_ogg(CHIRP).unwrap())] {
+            let full = crate::stream::decoder(crate::stream::Shared::from_bytes(file.clone(), 2_010, None), true).unwrap().collect::<Vec<f32>>();
+            let frames = full.len() / 2;
+            for ms in [0u64, 3, 50, 81, 500, 1_013, 1_337, 1_850] {
+                let mut d = crate::stream::decoder(crate::stream::Shared::from_bytes(file.clone(), 2_010, None), true).unwrap();
+                d.try_seek(Duration::from_millis(ms)).unwrap();
+                let got: Vec<f32> = d.collect();
+                let at = ms as usize * 48;
+                assert_eq!(got.len(), full.len() - at * 2, "{name}: a seek to {ms} ms leaves the rest of the song");
+                if ms < 80 {
+                    // Within the preroll it decodes from the first packet, as plain playback does.
+                    assert!(got == full[at * 2..], "{name}: a seek to {ms} ms isn't plain playback from there");
+                    continue;
+                }
+                // Where the seeked audio matches plain playback best, within ±1000 samples, over
+                // 50 ms from 100 ms in, once the fresh decoder has mostly settled.
+                let (off, n) = (4_800, 2_400);
+                let err = |lag: i64| -> f64 {
+                    let from = (at + off) as i64 + lag;
+                    got[off * 2..(off + n) * 2].iter().zip(&full[from as usize * 2..]).map(|(a, b)| ((a - b) as f64).powi(2)).sum()
+                };
+                let lag = (-1_000i64..=1_000).filter(|&l| (at + off + n) as i64 + l <= frames as i64).min_by(|&a, &b| err(a).total_cmp(&err(b))).unwrap();
+                assert_eq!(lag, 0, "{name}: a seek to {ms} ms lands {lag} samples off");
+                // A decoder started 80 ms early is close at once and settles within 200 ms
+                // (measured: at most 0.065 off at first, under 1e-4 after).
+                let diff: Vec<f32> = got.iter().zip(&full[at * 2..]).map(|(a, b)| (a - b).abs()).collect();
+                let (first, rest) = diff.split_at(19_200.min(diff.len()));
+                let worst = |d: &[f32]| d.iter().fold(0f32, |m, &x| m.max(x));
+                assert!(worst(first) < 0.1, "{name}: a seek to {ms} ms starts up to {} off", worst(first));
+                assert!(worst(rest) < 1e-3, "{name}: a seek to {ms} ms stays up to {} off", worst(rest));
+            }
+        }
     }
 
     /// The first `left` samples of a source, keeping its spans as they are.

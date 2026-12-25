@@ -125,7 +125,9 @@ fn in_use() -> Option<usize> {
     let size = size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
     let mut counters = PROCESS_MEMORY_COUNTERS_EX2 { cb: size, ..Default::default() };
     // SAFETY: the struct is as large as said, and starts as `PROCESS_MEMORY_COUNTERS` does.
-    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), size) }.as_bool().then_some(counters.PrivateWorkingSetSize)
+    let read = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), size) }.as_bool();
+    // Windows before 10 22H2 takes the larger struct too, and leaves this field at 0.
+    read.then_some(counters.PrivateWorkingSetSize).filter(|&used| used > 0)
 }
 
 /// How much of the PC's memory is in use, in %.

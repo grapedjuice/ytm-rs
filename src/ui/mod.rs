@@ -2868,7 +2868,7 @@ impl eframe::App for App {
         }
         recognize::tick(self, ctx);
         if self.page != Page::Recap || self.mini.busy() {
-            self.recap.close();
+            recap::leave(self);
         }
         hook_preview::tick(self, ctx);
         // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a

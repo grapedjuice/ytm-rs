@@ -67,16 +67,11 @@ impl Recap {
         self.loader.stats.clone()
     }
 
-    /// The story and the studio are over the page: gone with it, and the story's song too.
-    pub(super) fn close(&mut self) {
-        self.story = None;
-        self.studio = false;
-    }
-
     /// The listening history was cleared.
     pub(super) fn forget(&mut self) {
         self.loader.forget();
-        self.close();
+        self.story = None;
+        self.studio = false;
     }
 }
 
@@ -151,6 +146,31 @@ fn wanted(app: &App) -> Request {
 pub(super) fn story_song(app: &App) -> Option<Track> {
     app.recap.story.as_ref().filter(|_| !app.jam.active() && !app.hide_explicit)?;
     Some(app.recap.stats()?.top_songs.first()?.song.track()).filter(|t| !app.hiding.hides(t))
+}
+
+/// The songs a list on the page shows, and plays.
+fn listed(songs: &[crate::recap::SongStat]) -> Vec<Track> {
+    songs.iter().take(10).map(|t| t.song.track()).collect()
+}
+
+/// Closes the story. Its song plays on in the player, the other top songs after it, unless
+/// it was only heard in place of the listener's own, which comes back.
+pub(super) fn close_story(app: &mut App) {
+    let song = story_song(app);
+    app.recap.story = None;
+    let (Some(song), Some(stats)) = (song, app.recap.stats()) else { return };
+    let Some(at) = super::hook_preview::hand_over(app, &song.id) else { return };
+    app.queue_source = None;
+    app.queue_list = None;
+    // A radio still on its way was for the queue this replaces.
+    app.radio_pending = None;
+    app.play_list_carrying(listed(&stats.top_songs), at);
+}
+
+/// The story and the studio are over the page: gone with it.
+pub(super) fn leave(app: &mut App) {
+    close_story(app);
+    app.recap.studio = false;
 }
 
 /// Ask for the stats on show, and take in any that came.
@@ -837,7 +857,7 @@ fn songs(ui: &mut Ui, s: &Stats, through: &mut bool, rows: &Rows, liked: &HashSe
     ui.add_space(14.0);
     let list = if *through && through_here { &s.heard_through } else { &s.top_songs };
     const RANK: f32 = 30.0;
-    let tracks: Vec<Track> = list.iter().take(10).map(|t| t.song.track()).collect();
+    let tracks = listed(list);
     let dur_w = widgets::list_dur_w(&tracks);
     let row_h = crate::preset::active().app.row_look.height;
     for (i, (t, song)) in tracks.iter().zip(list).enumerate() {

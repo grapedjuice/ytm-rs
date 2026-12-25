@@ -42,6 +42,16 @@ pub(super) fn row(ui: &egui::Ui, t: &Track, pointed: bool) -> bool {
     ui.ctx().data(|d| d.get_temp::<String>(playing_id())).is_some_and(|id| id == t.id)
 }
 
+/// The story is over: the song it plays (`id`) is the player's to go on with, if nothing else
+/// was playing. Where in it that is, for `play_list_carrying`, which the preview plays on till.
+pub(super) fn hand_over(app: &mut App, id: &str) -> Option<std::time::Duration> {
+    let on = app.hook_preview.on.as_ref().is_some_and(|(on, whole)| *whole && on == id);
+    // A song still loading takes over by itself.
+    let at = app.audio.status.preview_alone_at().filter(|_| on && app.recap.story_sound && !app.buffering)?;
+    app.hook_preview.on = None;
+    Some(at)
+}
+
 /// Once a frame, before the rows are drawn: starts or stops the preview for the row the
 /// last frame had Alt over. Not in a jam, where pausing would pause everyone.
 pub(super) fn tick(app: &mut App, ctx: &egui::Context) {

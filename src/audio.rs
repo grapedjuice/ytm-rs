@@ -3,7 +3,7 @@
 //! The UI talks to it through `AudioHandle`; status flows back through `AudioStatus`
 //! (lock-free reads for the progress bar) plus a `Finished` event for auto-advance.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -71,10 +71,10 @@ pub enum AudioCmd {
     /// or something's just to be looked at again (the pause fade): sets it afresh, leaving
     /// a speaker's own volume alone.
     Refresh,
-    /// Play a song's hook over the paused song, `decoder` placed at it, for `hook::PREVIEW_SECS`
-    /// at most, or to its end (`whole`); the song plays on afterwards. Dropped unless `seq` is
-    /// `preview_seq`.
-    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared>, whole: bool },
+    /// Play a song's hook over the paused song, `decoder` placed at it (`at`), for
+    /// `hook::PREVIEW_SECS` at most, or to its end (`whole`); the song plays on afterwards.
+    /// Dropped unless `seq` is `preview_seq`.
+    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration, whole: bool },
     /// Stop the hook preview, and play the song it paused again.
     EndPreview,
     /// The engine's own: a preview is over, so the song it paused plays on. Not `Resume`,
@@ -136,6 +136,13 @@ pub struct AudioStatus {
     pub preview_seq: AtomicU64,
     /// A hook preview is playing.
     pub previewing: AtomicBool,
+    /// It paused the song, which plays on after it.
+    preview_paused_song: AtomicBool,
+    /// When its song would have been at 0:00 (ms since EPOCH), for where it has got to.
+    preview_zero: AtomicI64,
+    /// Generation of the play that takes the preview's song over from wherever it has got to
+    /// (0 = none): the preview plays till that one starts.
+    pub carry_gen: AtomicU64,
     /// Generation the engine last started, set once its length is in.
     started_gen: AtomicU64,
     /// How long that one takes to fade in over the song before it (ms), 0 for none.
@@ -232,6 +239,27 @@ impl AudioStatus {
 
     pub fn position(&self) -> Duration {
         Duration::from_millis(self.position_ms.load(Ordering::Relaxed))
+    }
+
+    /// Where the hook preview playing is in its song, if it's all there is to hear: no song
+    /// waits for it to end.
+    pub fn preview_alone_at(&self) -> Option<Duration> {
+        self.preview_at().filter(|_| !self.preview_paused_song.load(Ordering::Relaxed))
+    }
+
+    /// Where the preview that play `generation` takes over is by now, while it still plays.
+    pub fn carried_at(&self, generation: u64) -> Option<Duration> {
+        // The place is read first: another preview calls the takeover off before it sets its own.
+        self.preview_at().filter(|_| self.carry_gen.load(Ordering::Acquire) == generation)
+    }
+
+    fn preview_at(&self) -> Option<Duration> {
+        let zero = self.preview_zero.load(Ordering::Acquire);
+        self.previewing.load(Ordering::Acquire).then(|| Duration::from_millis((now_ms() as i64 - zero).max(0) as u64))
+    }
+
+    fn set_preview_at(&self, at: Duration) {
+        self.preview_zero.store(now_ms() as i64 - at.as_millis() as i64, Ordering::Release);
     }
 
     /// Position extrapolated to now while playing, so progress moves smoothly between
@@ -975,6 +1003,8 @@ struct Preview {
     stop: Arc<AtomicBool>,
     gain: Arc<AtomicU32>,
     shared: Arc<Shared>,
+    /// Where in its song it started.
+    from: Duration,
     /// It paused the song, which plays again once it's over.
     paused_song: bool,
 }
@@ -2246,10 +2276,11 @@ fn run(
                 log::debug!("audio: start generation {generation}");
                 // Playing something calls off a preview, also one still on its way.
                 status.preview_seq.fetch_add(1, Ordering::Relaxed);
-                if let Some(p) = preview.take() {
-                    p.end(&mut leaving);
-                    status.previewing.store(false, Ordering::Relaxed);
+                let carried = status.carried_at(generation);
+                if let Some(was) = carried {
+                    log::info!("audio: generation {generation} takes over from its preview at {was:?}, itself at {at:?}");
                 }
+                end_preview(&mut preview, &mut leaving, &status);
                 // Starting up again after being let go is the listener's doing, not the next
                 // song coming along: a speaker that failed gets another go.
                 if !output.is_open() {
@@ -2297,8 +2328,12 @@ fn run(
                     Duration::ZERO
                 };
                 let crossfade = status.crossfade_ms.load(Ordering::Relaxed);
-                let style = CrossfadeStyle::from_bits(status.crossfade_style.load(Ordering::Relaxed));
+                let mut style = CrossfadeStyle::from_bits(status.crossfade_style.load(Ordering::Relaxed));
                 let mut fade_in = 0;
+                if carried.is_some() {
+                    // The same music as the preview fading out: the two add up to it all along.
+                    (fade_in, style) = (PREVIEW_FADE.as_millis() as u32, CrossfadeStyle::Linear);
+                }
                 for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
                     fade_in = f.start(crossfade, style);
                     log::debug!("audio: {style:?} crossfade into generation {generation} over {fade_in} ms, {lead:?} of silence skipped");
@@ -2476,7 +2511,7 @@ fn run(
                 }
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
-            Ok(AudioCmd::Preview { seq, decoder, shared: s, whole }) => {
+            Ok(AudioCmd::Preview { seq, decoder, shared: s, at: from, whole }) => {
                 if seq != status.preview_seq.load(Ordering::Relaxed) {
                     s.cancel();
                     continue;
@@ -2512,8 +2547,11 @@ fn run(
                 p.append(PreviewSource::new(decoder, stop.clone(), gain.clone(), whole));
                 p.play();
                 log::info!("audio: hook preview {seq}");
-                preview = Some(Preview { player: p, stop, gain, shared: s, paused_song });
-                status.previewing.store(true, Ordering::Relaxed);
+                preview = Some(Preview { player: p, stop, gain, shared: s, from, paused_song });
+                status.carry_gen.store(0, Ordering::Release);
+                status.preview_paused_song.store(paused_song, Ordering::Relaxed);
+                status.set_preview_at(from);
+                status.previewing.store(true, Ordering::Release);
                 wake();
             }
             Ok(AudioCmd::EndPreview) => {
@@ -2873,6 +2911,9 @@ fn run(
         if preview.as_ref().is_some_and(|p| p.player.empty()) {
             play_on = end_preview(&mut preview, &mut leaving, &status);
             wake();
+        }
+        if let Some(p) = &preview {
+            status.set_preview_at(p.from + p.player.get_pos());
         }
         leaving.retain(|(p, s)| {
             let gone = p.empty();
@@ -3410,6 +3451,22 @@ mod tests {
         assert!(status.started(2));
         status.playing.store(false, Ordering::Relaxed);
         assert!(!status.started(2));
+    }
+
+    #[test]
+    fn only_the_play_that_takes_a_preview_over_goes_by_its_place() {
+        let status = AudioStatus::default();
+        status.set_preview_at(Duration::from_secs(60));
+        status.carry_gen.store(3, Ordering::Release);
+        assert_eq!((status.carried_at(3), status.preview_alone_at()), (None, None));
+        status.previewing.store(true, Ordering::Release);
+        let at = status.carried_at(3).unwrap();
+        assert!(at >= Duration::from_secs(60) && at < Duration::from_secs(62), "{at:?}");
+        assert_eq!(status.carried_at(4), None);
+        // Over a song it paused, that one comes back instead.
+        assert!(status.preview_alone_at().is_some());
+        status.preview_paused_song.store(true, Ordering::Relaxed);
+        assert_eq!(status.preview_alone_at(), None);
     }
 
     #[test]

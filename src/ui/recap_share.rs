@@ -438,7 +438,7 @@ pub fn story(app: &mut App, ctx: &egui::Context) {
         start(app, Picture::Slide(index), Dest::Pictures);
     }
     if close {
-        app.recap.story = None;
+        super::recap::close_story(app);
     }
 }
 

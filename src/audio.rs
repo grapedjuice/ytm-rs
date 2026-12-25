@@ -2732,7 +2732,7 @@ fn run(
                     _ => unreachable!(),
                 };
                 seek_seq += 1;
-                if current == 0 {
+                if current == 0 || shared.as_ref().is_some_and(|s| s.is_live()) {
                     continue;
                 }
                 // Wherever a better stream was being placed, it's the new spot that counts.

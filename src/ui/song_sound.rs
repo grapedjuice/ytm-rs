@@ -288,11 +288,13 @@ pub struct SongSound {
     episodes: bool,
     /// The usual speed of the other kind: songs' while it's episodes', episodes' otherwise.
     away_speed: f32,
+    /// `Tempo::pitch_follows` of that speed: a song's `Vibe` leaves an episode's voices alone.
+    away_follows: bool,
 }
 
 impl Default for SongSound {
     fn default() -> Self {
-        Self { store: Store::default(), song: None, came_in: Sound::default(), own: None, crossfading_into: None, starting: false, eq_due: false, episodes: false, away_speed: 1.0 }
+        Self { store: Store::default(), song: None, came_in: Sound::default(), own: None, crossfading_into: None, starting: false, eq_due: false, episodes: false, away_speed: 1.0, away_follows: false }
     }
 }
 
@@ -336,10 +338,12 @@ impl SongSound {
             }
             if episode != self.episodes {
                 std::mem::swap(&mut now.tempo.speed, &mut self.away_speed);
+                std::mem::swap(&mut now.tempo.pitch_follows, &mut self.away_follows);
                 self.episodes = episode;
                 // The same id can change kind (listed without its show, then with it), which
                 // `come_in` doesn't see: `remember` would bring back the other kind's speed.
                 self.came_in.tempo.speed = now.tempo.speed;
+                self.came_in.tempo.pitch_follows = now.tempo.pitch_follows;
             }
             // The song's usual sound, not the one put in for it.
             self.come_in(ids, now);
@@ -388,6 +392,7 @@ impl SongSound {
         let mut usual = self.usual(live);
         if episode != self.episodes {
             usual.tempo.speed = self.away_speed;
+            usual.tempo.pitch_follows = self.away_follows;
         }
         self.store.find(ids).map_or(usual, |s| s.sound(usual))
     }
@@ -796,6 +801,23 @@ mod tests {
         assert!(!p.songs.set_podcast_speed(1.1));
         p.play_episode(&["ep"]);
         assert_eq!(p.live, at_speed(1.1));
+    }
+
+    /// Nightcore picked for songs, and episodes sped up with the pitch kept.
+    #[test]
+    fn a_songs_vibe_leaves_an_episodes_pitch_alone() {
+        let mut p = Player { songs: SongSound { away_speed: 1.5, ..SongSound::default() }, ..Player::default() };
+        p.play(&["song"]);
+        p.live.tempo = Vibe::Nightcore.tempo(p.live.tempo);
+        let nightcore = p.live.tempo;
+        assert!(!nightcore.keeps_pitch());
+        assert!(p.songs.sound_for(&["ep"], true, p.live).tempo.keeps_pitch(), "an episode staged next");
+        p.play_episode(&["ep"]);
+        assert!(p.live.tempo.keeps_pitch());
+        assert_eq!(p.live.tempo.speed, 1.5);
+        assert_eq!(p.songs.sound_for(&["next"], false, p.live).tempo, nightcore, "a song staged next");
+        p.play(&["next"]);
+        assert_eq!(p.live.tempo, nightcore);
     }
 
     #[test]

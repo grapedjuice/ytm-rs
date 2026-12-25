@@ -575,6 +575,7 @@ impl App {
         self.phones.place.here();
         self.phone_shown_no_more();
         self.phones.place.handing = Some(Handing::new(id, serial, Instant::now()));
+        self.audio.status.show_waiting_at(give.pos);
         self.joining = give.playing.then(|| (Instant::now(), speed));
         self.take_over(give);
         self.joining = None;
@@ -676,6 +677,7 @@ impl App {
         if !dur.is_zero() && at + Duration::from_secs(1) >= dur {
             at = Duration::ZERO;
         }
+        self.audio.status.show_waiting_at(at);
         self.hold_at(&track, at);
         self.phones.place.left = Some((id, self.generation));
     }

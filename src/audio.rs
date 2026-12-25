@@ -261,6 +261,12 @@ impl AudioStatus {
         *self.joining.lock().unwrap() = Some(what);
     }
 
+    /// The song waits at `pos`, or loads to start there: shown at once, as the player may be
+    /// busy opening another output. Only while nothing plays here, which would count on.
+    pub fn show_waiting_at(&self, pos: Duration) {
+        self.set_position(pos.as_millis() as u64);
+    }
+
     /// Whether the play `generation` goes on from another device.
     pub fn joins(&self, generation: u64) -> bool {
         self.joining.lock().unwrap().is_some_and(|j| j.generation == generation)
@@ -268,12 +274,14 @@ impl AudioStatus {
 
     /// Where the play `generation`, asked for from `at`, is to start by now: there, or where
     /// the other device has got to since if it goes on from one. Not past the end of the song,
-    /// which is `length` long if that's known.
+    /// which is `length` long if that's known. Asked again with that, it counts on from there.
     pub fn joined_at(&self, generation: u64, at: Duration, length: Option<Duration>) -> Duration {
         /// So much of the song is left at least.
         const LEFT: Duration = Duration::from_millis(500);
-        let Some(j) = self.joining.lock().unwrap().filter(|j| j.generation == generation) else { return at };
-        let there = at + j.at.elapsed().mul_f32(j.speed.max(0.0));
+        let mut joining = self.joining.lock().unwrap();
+        let Some(j) = joining.as_mut().filter(|j| j.generation == generation) else { return at };
+        let since = std::mem::replace(&mut j.at, Instant::now());
+        let there = at + j.at.saturating_duration_since(since).mul_f32(j.speed.max(0.0));
         length.map_or(there, |l| there.min(l.saturating_sub(LEFT)).max(at))
     }
 
@@ -1216,6 +1224,13 @@ fn skip_lead(src: &mut impl Iterator<Item = f32>, channels: usize, rate: u32, ma
         }
     }
     Duration::from_secs(1) * skipped as u32 / rate
+}
+
+/// Drops the next `by` of `src`, in whole frames. Returns how much went.
+fn skip(src: &mut impl Iterator<Item = f32>, channels: usize, rate: u32, by: Duration) -> Duration {
+    let frames = (by.as_secs_f64() * rate as f64) as usize;
+    let gone = src.take(frames * channels).count() / channels.max(1);
+    Duration::from_secs_f64(gone as f64 / rate.max(1) as f64)
 }
 
 impl Drop for Fading {
@@ -2370,7 +2385,12 @@ fn run(
                     let (ch, rate) = (rodio::Source::channels(&decoder).get() as usize, rodio::Source::sample_rate(&decoder).get());
                     skip_lead(&mut decoder, ch, rate, s.head_in_memory().saturating_sub(LEAD_MARGIN).min(MAX_LEAD))
                 } else {
-                    Duration::ZERO
+                    // The device it goes on from played on while the output opened here. Only as
+                    // far as that's in memory, as above.
+                    let (ch, rate) = (rodio::Source::channels(&decoder).get() as usize, rodio::Source::sample_rate(&decoder).get());
+                    let length = Some(s.length_ms()).filter(|ms| *ms > 0).map(Duration::from_millis);
+                    let on = status.joined_at(generation, at, length).saturating_sub(at);
+                    if on.is_zero() { on } else { skip(&mut decoder, ch, rate, on.min(s.in_memory_from(at).saturating_sub(LEAD_MARGIN))) }
                 };
                 let crossfade = status.crossfade_ms.load(Ordering::Relaxed);
                 let style = CrossfadeStyle::from_bits(status.crossfade_style.load(Ordering::Relaxed));
@@ -3592,6 +3612,9 @@ mod tests {
         assert_eq!((status.is_playing(), status.position()), (false, s(30)));
         status.show_elsewhere(None);
         assert_eq!((status.position(), status.duration(), audio.volume()), (s(7), Some(s(200)), 0.5));
+        // It comes back from further on than it was here.
+        status.show_waiting_at(s(31));
+        assert_eq!((status.position(), status.position_smooth()), (s(31), s(31)));
     }
 
     /// A song that goes on from another device starts where that has got to while it loaded:
@@ -3603,10 +3626,19 @@ mod tests {
         assert_eq!(status.joined_at(3, s(30), None), s(30));
         status.join(Joining { generation: 3, at: Instant::now().checked_sub(s(4)).unwrap(), speed: 1.5 });
         assert!(status.joins(3) && !status.joins(4));
-        assert!((status.joined_at(3, s(30), Some(s(200))).as_secs_f32() - 36.0).abs() < 0.5);
         assert_eq!(status.joined_at(4, s(30), Some(s(200))), s(30));
+        assert!((status.joined_at(3, s(30), Some(s(200))).as_secs_f32() - 36.0).abs() < 0.5);
+        // Once more as it starts: only what has gone by since.
+        assert!((status.joined_at(3, s(36), Some(s(200))).as_secs_f32() - 36.0).abs() < 0.5);
+        let late = || status.join(Joining { generation: 3, at: Instant::now().checked_sub(s(4)).unwrap(), speed: 1.5 });
+        late();
         assert_eq!(status.joined_at(3, s(30), Some(s(33))), Duration::from_millis(32_500));
+        late();
         assert_eq!(status.joined_at(3, s(30), Some(s(20))), s(30));
+        let mut samples = (0..1000).map(|n| n as f32);
+        assert_eq!(skip(&mut samples, 2, 100, Duration::from_millis(500)), Duration::from_millis(500));
+        assert_eq!(samples.next(), Some(100.0));
+        assert_eq!(skip(&mut samples, 2, 100, Duration::ZERO), Duration::ZERO);
     }
 
     #[test]

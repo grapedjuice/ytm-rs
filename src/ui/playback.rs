@@ -1046,7 +1046,8 @@ impl App {
         let before = self.generation;
         self.generation = self.alloc_generation();
         self.queue.expect_playback(self.generation);
-        if let Some((at, speed)) = self.joining.take() {
+        let joining = self.joining.take();
+        if let Some((at, speed)) = joining {
             self.audio.status.join(crate::audio::Joining { generation: self.generation, at, speed });
         }
         // The same play going on (a download that broke off, a video swapped for its song):
@@ -1064,8 +1065,12 @@ impl App {
         // on); going back or picking a song cuts over. A jam's guest starts the next
         // song where the host is in it, a little past its start, and a song's music video
         // starts where the song does in it.
-        let handoff = self.handoff && (from_start || self.jam.guest());
-        self.audio.send(if handoff { AudioCmd::Handoff } else { AudioCmd::Stop });
+        let handoff = self.handoff && joining.is_none() && (from_start || self.jam.guest());
+        self.audio.send(match joining {
+            Some(_) => AudioCmd::StopAt(from),
+            None if handoff => AudioCmd::Handoff,
+            None => AudioCmd::Stop,
+        });
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;

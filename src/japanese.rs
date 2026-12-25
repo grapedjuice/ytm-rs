@@ -31,6 +31,8 @@ const SHA256: &str = "351e03fb1b03381e61c44166dfb1b6b496c016a69d8c261b2cfe19d3a3
 const FILES: [&str; 10] = ["char_def.bin", "matrix.mtx", "dict.trie", "dict.valsidx", "dict.vals", "dict.wordsidx", "dict.words", "unk.bin", "metadata.json", "NOTICE.txt"];
 /// After a download fails, how long before a song tries again.
 const RETRY: Duration = Duration::from_secs(10 * 60);
+/// How long a song's lyrics wait for the dictionary before going online.
+const WAIT: Duration = Duration::from_secs(10);
 
 /// Reads Japanese lines with the dictionary.
 pub struct Reader(Segmenter);
@@ -44,8 +46,15 @@ static STATE: tokio::sync::Mutex<State> = tokio::sync::Mutex::const_new(State { 
 
 /// The dictionary, loaded once. With `fetch` it is downloaded first if it isn't here
 /// yet; without, `None` until it is (and while a download is going). `None` too when it
-/// can't be had, and the lines go online as before.
+/// can't be had, or isn't here within `WAIT`: a slow download goes on for the next song,
+/// and this one's lines go online as before.
 pub async fn reader(http: &reqwest::Client, data_dir: &Path, fetch: bool) -> Option<Arc<Reader>> {
+    let (http, data_dir) = (http.clone(), data_dir.to_owned());
+    let ready = tokio::spawn(async move { load(&http, &data_dir, fetch).await });
+    tokio::time::timeout(WAIT, ready).await.ok()?.ok()?
+}
+
+async fn load(http: &reqwest::Client, data_dir: &Path, fetch: bool) -> Option<Arc<Reader>> {
     let mut state = if fetch { STATE.lock().await } else { STATE.try_lock().ok()? };
     if let Some(r) = &state.reader {
         return Some(r.clone());

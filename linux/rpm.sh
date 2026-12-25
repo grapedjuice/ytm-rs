@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 
 install -Dm755 "$bin" "$pkg/usr/lib/ytm-rs/ytm-rs"
-echo "Installed from the .rpm. This file has ytm-rs tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
+echo "Installed from the .rpm. This file has Aeri tell you about new versions instead of updating itself." > "$pkg/usr/lib/ytm-rs/rpm.txt"
 chmod 644 "$pkg/usr/lib/ytm-rs/rpm.txt"
 mkdir -p "$pkg/usr/bin"
 ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"
@@ -47,12 +47,10 @@ install -Dm644 "$root/LICENSE" "$pkg/usr/share/licenses/ytm-rs/LICENSE"
 install -Dm644 "$root/linux/LICENSE-openssl.txt" "$pkg/usr/share/licenses/ytm-rs/LICENSE-openssl.txt"
 
 # rpmbuild finds the libraries it links by their file names, which every rpm distribution
-# provides under those names. The tray's appindicator is loaded at run time, so it's
-# added by hand, Ayatana's or the older one; the Suggests has dnf and zypper pick
-# Ayatana's when neither is there yet. The window's libraries (Wayland's, X11's keyboard
-# one, EGL) are loaded at run time too: GTK brings most of them, but not
-# libxkbcommon-x11, without which the app can't open on X11. desktop-file-utils builds
-# the MIME cache that `ytm-rs://` links are found through. WebKitGTK plays sound through
+# provides under those names. The window's libraries (Wayland's, X11's
+# keyboard one, EGL) are loaded at run time, so they're added by hand: GTK brings most
+# of them, but not libxkbcommon-x11, without which the app can't open on X11. desktop-file-utils builds
+# the MIME cache that `aeri://` links are found through. WebKitGTK plays sound through
 # GStreamer's good plugins, without which sign-in freezes at Google's captcha (#625);
 # WebKitGTK only recommends them, which dnf and zypper skip when set to, so they're
 # required here, by Fedora's name or openSUSE's, for the app's architecture (a 32-bit
@@ -70,18 +68,16 @@ Name: ytm-rs
 $epoch
 Version: $rpmver
 Release: 1
-Summary: Native YouTube Music client
+Summary: Aeri, a native YouTube Music client
 License: GPL-3.0-only
 URL: https://github.com/grapedjuice/ytm-rs
-Requires: (libayatana-appindicator3.so.1()(64bit) or libappindicator3.so.1()(64bit))
-Suggests: libayatana-appindicator3.so.1()(64bit)
 Requires: libxkbcommon.so.0()(64bit) libxkbcommon-x11.so.0()(64bit) libwayland-client.so.0()(64bit) libwayland-egl.so.1()(64bit) libEGL.so.1()(64bit)
 Requires: (gstreamer1-plugins-good%{_isa} or gstreamer-plugins-good%{_isa})
 Requires: desktop-file-utils
 Recommends: /usr/bin/parec
 
 %description
-A fast, native YouTube Music client.
+A fast, native YouTube Music client. It used to be called ytm-rs.
 
 %install
 cp -a "$pkg/." %{buildroot}/
@@ -95,6 +91,6 @@ cp -a "$pkg/." %{buildroot}/
 EOF
 
 rpmbuild -bb --quiet --define "_topdir $work/rpmbuild" "$work/ytm-rs.spec"
-rpm="$out/ytm-rs-$filever-1.$arch.rpm"
+rpm="$out/aeri-$filever-1.$arch.rpm"
 cp "$work"/rpmbuild/RPMS/"$arch"/*.rpm "$rpm"
 echo "Built $rpm"

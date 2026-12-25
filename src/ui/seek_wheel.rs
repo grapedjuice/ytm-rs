@@ -262,12 +262,11 @@ impl App {
 
     /// ← or → pressed (`back`), held if `repeat`: 5 seconds back or on. Nothing playing,
     /// a live stream or a length not known yet has nowhere to go, nor does a queue played
-    /// out (the player has stopped, and drops a seek).
+    /// out whose song isn't waiting at its start (the player has stopped, and drops a seek).
     pub(super) fn seek_by_key(&mut self, ctx: &egui::Context, back: bool, repeat: bool) {
         // A drag on a seek bar has the position, as it does from the wheel.
-        let (down, time) = ctx.input(|i| (i.pointer.any_down(), i.time));
-        let played_out = self.ended && self.resume_at.is_none();
-        if self.current().is_none() || played_out || down || self.jam.guest_without_control() {
+        let time = ctx.input(|i| i.time);
+        if !self.key_can_seek(ctx) {
             return;
         }
         let total = self.seek_length();
@@ -280,6 +279,27 @@ impl App {
             self.apply(Action::Seek(t));
         }
         // The seek goes, or the position shown goes back, from the next frame's `seek_wheel_rest`.
+        ctx.request_repaint();
+    }
+
+    /// Whether a key may seek: a song is on and not played out (one waiting at its start
+    /// can still move its start point), no seek bar is being dragged (it has the position,
+    /// as it does from the wheel), and in a jam, only with the host's say-so.
+    fn key_can_seek(&self, ctx: &egui::Context) -> bool {
+        let down = ctx.input(|i| i.pointer.any_down());
+        let played_out = self.ended && self.resume_at.is_none();
+        !(self.current().is_none() || played_out || down || self.jam.guest_without_control())
+    }
+
+    /// 0 to 9: straight to that tenth of the song, as a click on the seek bar would.
+    pub(super) fn seek_to_tenth(&mut self, ctx: &egui::Context, tenth: u8) {
+        if !self.key_can_seek(ctx) {
+            return;
+        }
+        let Some(t) = super::actions::tenth_of(tenth, self.seek_length()) else { return };
+        // Instead of where the wheel or the arrows were headed.
+        self.seek_wheel_drop();
+        self.apply(Action::Seek(t));
         ctx.request_repaint();
     }
 

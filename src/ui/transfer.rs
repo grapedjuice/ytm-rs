@@ -54,12 +54,13 @@ pub struct Setup {
     scrolled_to: Option<usize>,
     /// When the last review decision was made (app time), so a double click decides one song, not two.
     decided_at: f64,
-    /// The song being matched on the search page (its place in the review); cleared on
-    /// leaving search.
+    /// The song being matched (its place in the review). It follows onto every page
+    /// until a song is picked or the review ends; the banner on the page says so.
     pub picking: Option<usize>,
     /// The query a Search button here opened, searched signed out: the account's search
     /// leaves some songs out entirely ("People-Vultures King Gizzard & The Lizard
-    /// Wizard" lists only the band's other songs). Cleared on leaving search.
+    /// Wizard" lists only the band's other songs). It goes when the search is left,
+    /// unless a match is being chosen for it: that follows onto every page.
     pub signed_out_query: Option<String>,
     /// The review is open; until then the song list stays up so the matches can be looked over.
     reviewing: bool,
@@ -111,7 +112,7 @@ fn radio(ui: &Ui, center: egui::Pos2, on: f32, accent: Color32) {
 
 /// A numbered step's heading, in capitals.
 fn small_caps(ui: &mut Ui, step: u8, text: &str) {
-    ui.label(RichText::new(format!("{step} · {}", text.to_uppercase())).font(theme::bold(11.5)).color(theme::text_faint()));
+    ui.label(RichText::new(format!("{step} · {}", crate::i18n::upper(text))).font(theme::bold(11.5)).color(theme::text_faint()));
     ui.add_space(8.0);
 }
 
@@ -499,7 +500,7 @@ fn synced(app: &mut App, ui: &mut Ui) {
     let api = app.backend.api();
     settings_card(ui, |ui| {
         ui.add_space(14.0);
-        ui.label(RichText::new(crate::tr!("sync-title").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+        ui.label(RichText::new(crate::i18n::upper(crate::tr!("sync-title"))).font(theme::bold(11.5)).color(theme::text_faint()));
         ui.add_space(6.0);
         for link in &links {
             let own = Transfer::own(link, &api);
@@ -1158,7 +1159,7 @@ fn list_header(ui: &mut Ui) {
     let (num, sp, _, yt, status) = columns(rect);
     let c = theme::text_faint();
     let f = theme::bold(11.0);
-    for (x, t) in [(num, "#"), (sp, "SPOTIFY"), (yt, "YOUTUBE MUSIC"), (status, &crate::tr!("settings-status").to_uppercase())] {
+    for (x, t) in [(num, "#"), (sp, "SPOTIFY"), (yt, "YOUTUBE MUSIC"), (status, &crate::i18n::upper(crate::tr!("settings-status")))] {
         ui.painter().text(pos2(x, rect.center().y), Align2::LEFT_CENTER, t, f.clone(), c);
     }
 }
@@ -1362,12 +1363,12 @@ fn review(app: &mut App, ui: &mut Ui) {
                     Decision::Keep => crate::tr!("transfer-review-kept"),
                     Decision::Pick(_) => crate::tr!("transfer-review-picked"),
                 }).map_or_else(String::new, |label| format!(" · {label}"));
-                ui.painter().text(pos2(x, head.top() + 1.0), Align2::LEFT_TOP, format!("{}{state}", crate::tr!("transfer-on-spotify-index", current = fmt_n(at + 1), total = fmt_n(total))).to_uppercase(), theme::bold(11.5), theme::text_faint());
+                ui.painter().text(pos2(x, head.top() + 1.0), Align2::LEFT_TOP, crate::i18n::upper(&format!("{}{state}", crate::tr!("transfer-on-spotify-index", current = fmt_n(at + 1), total = fmt_n(total)))), theme::bold(11.5), theme::text_faint());
                 text_at(ui, pos2(x, head.top() + 17.0), &sp.name, theme::bold(21.0), theme::text(), tw);
                 let r = text_at(ui, pos2(x, head.top() + 45.0), &sp.artist_line(), theme::regular(14.0), theme::text_dim(), tw - 100.0);
                 if sp.local {
                     let gx = if sp.artists.is_empty() { x } else { r.right() + 10.0 };
-                    let label = crate::tr!("transfer-local-file").to_uppercase();
+                    let label = crate::i18n::upper(crate::tr!("transfer-local-file"));
                     let g = widgets::galley(ui, &label, theme::bold(10.5), theme::text(), 200.0);
                     tag(ui, pos2(gx + g.size().x + 14.0, head.top() + 54.0), &label, theme::glass(0.14));
                 }
@@ -1376,7 +1377,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                 ui.painter().rect_filled(line, 0.0, theme::glass_panel(0.10));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(crate::tr!("transfer-pick-youtube-match").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                    ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-pick-youtube-match"))).font(theme::bold(11.5)).color(theme::text_faint()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         search = pill(ui, crate::tr!("transfer-search-youtube"), Some(icon::SEARCH), false).on_hover_text(crate::tr!("transfer-find-yourself")).clicked();
                     });
@@ -1483,8 +1484,8 @@ fn review(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// On the search page while choosing a match: which Spotify song it's for, and the way
-/// back. Returns whether a match is being chosen.
+/// Above every page but the transfer's while choosing a match: which Spotify song it's
+/// for, and the way back. Returns whether a match is being chosen.
 pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
     let Some(at) = app.xfer.picking else { return false };
     let song = {
@@ -1513,9 +1514,10 @@ pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
                 let text_w = (ui.available_width() - 200.0).max(120.0);
                 ui.vertical(|ui| {
                     ui.set_width(text_w);
-                    ui.label(RichText::new(crate::tr!("transfer-choosing-for").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                    ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-choosing-for"))).font(theme::bold(11.5)).color(theme::text_faint()));
                     ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
-                    dim(ui, crate::tr!("transfer-pick-or-play"));
+                    // Only the search page's covers play; elsewhere the whole row picks.
+                    dim(ui, if matches!(app.page, Page::Search(_)) { crate::tr!("transfer-pick-or-play") } else { crate::tr!("transfer-pick-song") });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     back = pill(ui, crate::tr!("transfer-back"), Some(icon::CHEVRON_LEFT), false).clicked();
@@ -1542,6 +1544,22 @@ pub fn use_pick(app: &mut App, t: YtTrack) {
     app.go(Page::Transfer);
 }
 
+impl Setup {
+    /// A page was gone to. Choosing a match follows onto every page (the banner, and a
+    /// song row that picks instead of playing), with the signed-out search it was opened
+    /// with, until the transfer's own page is back (its Back pill, or the sidebar): the
+    /// review picks there again. Without a match being chosen, that search belongs to the
+    /// search page alone.
+    pub fn page_shown(&mut self, page: &Page) {
+        if *page == Page::Transfer {
+            self.picking = None;
+        }
+        if !matches!(page, Page::Search(_)) && self.picking.is_none() {
+            self.signed_out_query = None;
+        }
+    }
+}
+
 /// One candidate; returns true when it was picked.
 fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected: bool, accent: Color32, acts: &mut Vec<Action>) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
@@ -1563,12 +1581,12 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     let play = named(play, crate::tr!("ui-play")).on_hover_text(crate::tr!("ui-play")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut right = rect.right() - 12.0;
     if let Some(d) = t.duration {
-        ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, format!("{}:{:02}", d / 60, d % 60), theme::regular(13.0), theme::text_dim());
-        right -= 52.0;
+        ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, super::fmt_time(d), theme::regular(13.0), theme::text_dim());
+        right -= if d >= 3600 { 66.0 } else { 52.0 };
     }
-    right = tag(ui, pos2(right, rect.center().y), &if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") }.to_uppercase(), theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
+    right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") }), theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
     if current {
-        right = tag(ui, pos2(right, rect.center().y), &crate::tr!("transfer-current-pick").to_uppercase(), theme::with_alpha(accent, 0.35)) - 8.0;
+        right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(crate::tr!("transfer-current-pick")), theme::with_alpha(accent, 0.35)) - 8.0;
     }
     let x = img.right() + 12.0;
     let tw = right - x - 8.0;
@@ -1577,7 +1595,7 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     if let Some(a) = &t.album {
         meta = format!("{meta} • {}", a.name);
     } else if let Some(p) = t.plays {
-        meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::backend::compact(p)));
+        meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::i18n::count(p)));
     }
     text_at(ui, pos2(x, rect.top() + 28.0), &meta, theme::regular(13.0), theme::text_dim(), tw);
     if play.clicked() {
@@ -1731,7 +1749,7 @@ fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions
         ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 330.0).max(200.0));
             ui.add_space(22.0);
-            ui.label(RichText::new(crate::tr!("transfer-complete").to_uppercase()).font(theme::bold(13.0)).color(accent));
+            ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-complete"))).font(theme::bold(13.0)).color(accent));
             ui.add_space(2.0);
             ui.label(RichText::new(title).font(theme::bold(32.0)).color(theme::text()));
             ui.add_space(2.0);
@@ -1787,7 +1805,7 @@ fn done_missed(ui: &mut Ui, missed: &[(Track, NotAdded)], copy: &mut Option<Stri
         egui::Frame::new().fill(theme::glass_panel(0.04)).corner_radius(theme::panel_radius()).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(numbered(crate::tr!("transfer-not-added"), missed.len()).to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                ui.label(RichText::new(crate::i18n::upper(&numbered(crate::tr!("transfer-not-added"), missed.len()))).font(theme::bold(11.5)).color(theme::text_faint()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if pill(ui, crate::tr!("transfer-copy-list"), None, false).clicked() {
                         *copy = Some(missed.iter().map(|(t, _)| format!("{} - {}", t.name, t.artist_line())).collect::<Vec<_>>().join("\n"));
@@ -1987,6 +2005,12 @@ fn synced_card(app: &mut App, ui: &mut Ui, row: &Row, collapsed: bool, fade: f32
 }
 
 /// Once a frame: tell the user when the transfer needs them or finished.
+/// The transfer, with a pasted Spotify playlist's link filled in (the page looks it up).
+pub fn open_playlist(app: &mut App, id: &str) {
+    app.xfer.link = format!("https://open.spotify.com/playlist/{id}");
+    app.go(Page::Transfer);
+}
+
 pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
     if app.logged_in {
         app.transfer.ensure_schedule(&app.backend);
@@ -2061,6 +2085,26 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choosing_a_match_follows_onto_pages_until_the_transfer_is_back() {
+        let mut setup = Setup { picking: Some(2), signed_out_query: Some("song".into()), ..Setup::default() };
+        setup.page_shown(&Page::Search("song".into()));
+        setup.page_shown(&Page::Album("MPRE1".into()));
+        setup.page_shown(&Page::Home);
+        assert_eq!((setup.picking, setup.signed_out_query.as_deref()), (Some(2), Some("song")));
+        // Back to transfer: the pick's over, and the banner doesn't come back elsewhere.
+        setup.page_shown(&Page::Transfer);
+        assert_eq!((setup.picking, setup.signed_out_query.as_deref()), (None, None));
+        setup.page_shown(&Page::Home);
+        assert_eq!(setup.picking, None);
+        // Not choosing: the signed-out search goes on leaving the search page.
+        let mut setup = Setup { signed_out_query: Some("song".into()), ..Setup::default() };
+        setup.page_shown(&Page::Search("song".into()));
+        assert_eq!(setup.signed_out_query.as_deref(), Some("song"));
+        setup.page_shown(&Page::Home);
+        assert_eq!(setup.signed_out_query, None);
+    }
 
     #[test]
     fn batch_done_shows_the_previous_playlists_missing_songs() {

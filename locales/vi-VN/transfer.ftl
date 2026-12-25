@@ -20,7 +20,13 @@ transfer-start = Bắt đầu chuyển
 transfer-sign-in-liked = Đăng nhập vào Spotify để sao chép Bài hát đã thích của bạn.
 transfer-estimate = Thời gian tìm kiếm các bản nhạc { $count }: khoảng { $time }. Bạn có thể tiếp tục nghe.
 transfer-listen-while-running = Bạn có thể tiếp tục nghe trong khi nó chạy.
-transfer-pick-playlist = Chọn danh sách phát để sao chép.
+transfer-pick-playlist = Chọn danh sách phát để sao chép, hoặc dán liên kết danh sách phát Spotify.
+transfer-start-batch = Bắt đầu { $count } lần chuyển
+transfer-batch-destination = Mỗi danh sách phát nhận một danh sách phát riêng tư riêng. Bài hát đã thích trên Spotify vào Nhạc đã thích trên YouTube Music.
+transfer-batch-sequence = Các lần chuyển chạy lần lượt và tạm dừng khi một kết quả khớp cần xem lại.
+transfer-batch-pending = { $count ->
+   *[other] { $count } lần chuyển đang chờ
+    }
 transfer-playlist = Danh sách phát
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Bài hát đã thích
@@ -36,6 +42,10 @@ transfer-credential-storage-system = Thông tin đăng nhập được lưu tron
 transfer-checking-sign-in = Đang kiểm tra thông tin đăng nhập của bạn…
 transfer-private-sign-in = Cần thiết cho các Bài hát đã thích và danh sách phát riêng tư. Danh sách phát công khai hoạt động mà không cần nó.
 transfer-sign-in-spotify = Đăng nhập vào Spotify
+transfer-sp-dc-desc = Dán cookie sp_dc từ open.spotify.com trong trình duyệt của bạn.
+transfer-paste-sp-dc = Dán cookie sp_dc
+transfer-sp-dc-instructions = Mở open.spotify.com trong trình duyệt và mở công cụ dành cho nhà phát triển (F12, hoặc ⌥⌘I trên máy Mac). Trong Application (Storage trên Firefox) › Cookies, sao chép giá trị sp_dc.
+transfer-sp-dc-hint = Giá trị cookie sp_dc
 transfer-dest-liked = Thêm vào Nhạc đã thích của bạn
 transfer-dest-liked-desc = Thích từng bài hát trên YouTube Music, theo thứ tự Spotify. Những bài hát bạn đã thích vẫn giữ nguyên như cũ.
 transfer-dest-new = Tạo danh sách phát mới
@@ -79,10 +89,12 @@ transfer-use-selected = Sử dụng đã chọn
 transfer-keep-current = Giữ nguyên lựa chọn hiện tại
 transfer-leave-out = Bỏ nó đi
 transfer-pick-or-play = Nhấp vào bài hát để sử dụng. Bấm vào một bìa để chơi nó.
+transfer-pick-song = Nhấp vào một bài hát để dùng.
 transfer-back = Quay lại chuyển khoản
 transfer-another = Chuyển cái khác
 transfer-open-liked = Mở nhạc đã thích
 transfer-open-playlist = Mở danh sách phát
+transfer-open-playlist-part = Mở phần { $part }
 transfer-liked = Đã thích
 transfer-added = Đã thêm
 transfer-already-liked = Đã thích rồi
@@ -120,6 +132,7 @@ transfer-pick-youtube-match = Chọn đúng trên YouTube Music
 transfer-choosing-for = Lựa chọn sự phù hợp cho
 transfer-views = Lượt xem: { $count }
 transfer-complete = Chuyển hoàn tất
+transfer-batch-complete = Chuyển hàng loạt hoàn tất
 transfer-finished-time = đã hoàn thành trong { $time }
 transfer-not-added = Chưa được thêm
 transfer-sidebar-status = Chuyển Spotify: { $status }
@@ -158,3 +171,54 @@ transfer-error-no-songs = Danh sách phát Spotify đó không có bài hát nà
 transfer-error-library-sign-in = Spotify không trả về thư viện của bạn; hãy đăng nhập lại Spotify
 transfer-error-liked-sign-in = Spotify không trả về Bài hát đã thích; hãy đăng nhập lại Spotify
 transfer-error-expired = Phiên đăng nhập Spotify của bạn đã hết hạn. Hãy đăng nhập lại Spotify
+## Playlists kept in sync with Spotify
+sync-title = Danh sách phát đã đồng bộ
+sync-keep = Giữ đồng bộ
+sync-keep-desc = Bài hát được thêm trên Spotify sau này cũng được thêm ở đây.
+sync-check-now = Kiểm tra ngay
+sync-open-playlist = Mở danh sách phát
+sync-stop = Ngừng đồng bộ
+sync-review = Xem lại
+sync-use-sign-in = Dùng phiên đăng nhập này
+sync-other-sign-in = Được tạo bằng phiên đăng nhập YouTube Music khác
+sync-checking = Đang kiểm tra Spotify…
+sync-up-to-date = Đã cập nhật
+sync-never-checked = chưa kiểm tra
+sync-checked-now = vừa kiểm tra
+sync-checked-minutes = đã kiểm tra { $count } phút trước
+sync-checked-hours = { $count ->
+   *[other] đã kiểm tra { $count } giờ trước
+    }
+sync-checked-days = { $count ->
+   *[other] đã kiểm tra { $count } ngày trước
+    }
+sync-added = { $count ->
+   *[other] Đã thêm { $count } bài hát
+    }
+sync-to-review = { $count ->
+   *[other] { $count } bài hát mới cần xem
+    }
+sync-nothing-to-review = Không có bài hát nào đang chờ xem lại
+sync-error-other-account = Danh sách phát này đã được đồng bộ bằng phiên đăng nhập YouTube Music khác
+sync-paused-sign-in = Đã tạm dừng · hãy đăng nhập lại Spotify
+sync-unreadable = Không đọc được: danh sách phát Spotify đã bị xóa hoặc chuyển thành riêng tư
+sync-playlist-gone = Danh sách phát YouTube Music đã bị xóa
+sync-needs-you = Cần xem
+sync-notice = { $count ->
+   *[other] Đã thêm { $count } bài hát vào { $name }
+    }
+sync-auto = Kiểm tra danh sách phát đã đồng bộ
+sync-auto-desc = Tìm bài hát mới trên Spotify khi ứng dụng đang mở.
+sync-auto-off = Tắt
+sync-auto-start = Khi ứng dụng khởi động
+sync-auto-hours = Mỗi 6 giờ
+sync-remove = Xóa bài hát đã bị xóa trên Spotify
+sync-removed = { $count ->
+   *[other] Đã xóa { $count } bài hát
+    }
+sync-notice-removed = { $count ->
+   *[other] Đã xóa { $count } bài hát khỏi { $name }
+    }
+sync-error-empty = Spotify trả về danh sách phát trống, nên không có gì bị xóa
+sync-error-remove = Không xóa được bài hát khỏi danh sách phát YouTube Music
+sync-tag = Đã đồng bộ từ Spotify

@@ -25,7 +25,7 @@
 //! process's id ([`start_after_exit`]) and waits for it to exit before going on.
 //!
 //! A download is checked against the SHA-256 GitHub's API gives for it before it's
-//! unpacked or run, as is one kept from an earlier check.
+//! unpacked or run, as is one kept from an earlier check. Without one it isn't installed.
 //!
 //! Release notes (the release's Markdown body) are kept per version: the one a check
 //! finds, and any other on request ([`Updater::notes`]), for the update dialog, the
@@ -43,7 +43,7 @@
 //! pretends to be that version; `YTM_UPDATE_FLATPAK=1` (Linux) acts as a Flatpak;
 //! `YTM_UPDATE_DRYRUN=1` logs the install command
 //! instead of running it; `YTM_UPDATE_FEED=<url>` reads the release (or the list of
-//! releases) from there.
+//! releases) from there (its assets need a `digest`, as GitHub's have).
 //!
 //! GitHub's API allows 60 requests an hour without a token, shared by everyone on the
 //! same IP address (a VPN, a proxy, a carrier's NAT). `YTM_GITHUB_TOKEN` sends a token
@@ -289,15 +289,15 @@ pub fn deb_version(version: &str) -> String {
 /// The Arch package's file, as linux/arch.sh names it: a nightly
 /// (`0.4.1-nightly.20261126`) as `0.4.1.nightly.20261126`, the name copies before 0.4.1
 /// look for. Inside, its pkgver is `0.4.1nightly.20261126`, which pacman puts before 0.4.1.
-fn pacman_package(version: &str, arch: &str) -> String {
-    format!("ytm-rs-{}-1-{arch}.pkg.tar.zst", version.replace('-', "."))
+fn pacman_package(app: &str, version: &str, arch: &str) -> String {
+    format!("{app}-{}-1-{arch}.pkg.tar.zst", version.replace('-', "."))
 }
 
 /// The .rpm's file, as linux/rpm.sh names it: a nightly (`0.4.1-nightly.20261126`) as
 /// `0.4.1.nightly.20261126`, as the Arch package's. Inside, its version is
 /// `0.4.1~nightly.20261126`, which rpm puts before 0.4.1.
-fn rpm_package(version: &str, arch: &str) -> String {
-    format!("ytm-rs-{}-1.{arch}.rpm", version.replace('-', "."))
+fn rpm_package(app: &str, version: &str, arch: &str) -> String {
+    format!("{app}-{}-1.{arch}.rpm", version.replace('-', "."))
 }
 
 /// The `.app` bundle a binary is in (`X.app/Contents/MacOS/ytm-rs`).
@@ -305,34 +305,73 @@ pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app"))
 }
 
-/// The release asset this copy updates from.
-fn asset_name(version: &str) -> String {
-    let portable = portable_dir().is_some();
-    let arch = std::env::consts::ARCH;
-    if cfg!(target_os = "linux") && pacman() {
-        return pacman_package(version, arch);
+/// What a release's files start with: the app's name, and the one it had before, which is
+/// all that releases from then have. Copies from then look for the old one, so each file
+/// is published under both (.github/scripts/release-files.sh).
+const ASSET_APPS: [&str; 2] = ["aeri", "ytm-rs"];
+
+/// How this copy was installed, which decides the file it updates from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    /// The setup exe, the disk image or install.sh.
+    Installed,
+    Portable,
+    Deb,
+    Pacman,
+    Rpm,
+    AppImage,
+}
+
+fn kind() -> Kind {
+    let linux = cfg!(target_os = "linux");
+    if linux && pacman() {
+        Kind::Pacman
+    } else if linux && rpm() {
+        Kind::Rpm
+    } else if linux && appimage() {
+        Kind::AppImage
+    } else if linux && deb() {
+        Kind::Deb
+    } else if portable_dir().is_some() {
+        Kind::Portable
+    } else {
+        Kind::Installed
     }
-    if cfg!(target_os = "linux") && rpm() {
-        return rpm_package(version, arch);
+}
+
+/// The release asset a copy updates from, by the name `app` (one of `ASSET_APPS`).
+fn asset_name(app: &str, kind: Kind, version: &str, os: &str, arch: &str) -> String {
+    match kind {
+        Kind::Pacman => return pacman_package(app, version, arch),
+        Kind::Rpm => return rpm_package(app, version, arch),
+        Kind::AppImage => return format!("{app}-{version}-linux-{arch}.AppImage"),
+        Kind::Deb => {
+            let arch = if arch == "x86_64" { "amd64" } else if arch == "aarch64" { "arm64" } else { arch };
+            return format!("{app}_{}_{arch}.deb", deb_version(version));
+        }
+        Kind::Installed | Kind::Portable => {}
     }
-    if cfg!(target_os = "linux") && appimage() {
-        return format!("ytm-rs-{version}-linux-{arch}.AppImage");
-    }
-    if cfg!(target_os = "linux") && deb() {
-        let arch = if arch == "x86_64" { "amd64" } else if arch == "aarch64" { "arm64" } else { arch };
-        return format!("ytm-rs_{}_{arch}.deb", deb_version(version));
-    }
-    if cfg!(target_os = "linux") {
+    let portable = kind == Kind::Portable;
+    if os == "linux" {
         let kind = if portable { "portable-" } else { "" };
-        return format!("ytm-rs-{kind}{version}-linux-{arch}.tar.gz");
+        return format!("{app}-{kind}{version}-linux-{arch}.tar.gz");
     }
     // ARM64 Windows builds have their own assets; x64 keeps the original names.
-    let (suffix, setup) = if cfg!(target_os = "macos") {
+    let (suffix, setup) = if os == "macos" {
         (format!("-macos-{arch}"), "dmg")
     } else {
-        (if cfg!(target_arch = "aarch64") { "-arm64" } else { "" }.to_owned(), "exe")
+        (if arch == "aarch64" { "-arm64" } else { "" }.to_owned(), "exe")
     };
-    if portable { format!("ytm-rs-portable-{version}{suffix}.zip") } else { format!("ytm-rs-setup-{version}{suffix}.{setup}") }
+    if portable { format!("{app}-portable-{version}{suffix}.zip") } else { format!("{app}-setup-{version}{suffix}.{setup}") }
+}
+
+/// The asset of `release` a copy updates from, by the app's name or else its old one.
+fn find_asset<'a>(release: &'a serde_json::Value, kind: Kind, version: &str, os: &str, arch: &str) -> Option<&'a serde_json::Value> {
+    let assets = release["assets"].as_array()?;
+    ASSET_APPS.iter().find_map(|app| {
+        let want = asset_name(app, kind, version, os, arch);
+        assets.iter().find(|a| a["name"] == want.as_str())
+    })
 }
 
 /// The portable build's folder: the download ships a `portable.txt` beside the exe
@@ -618,9 +657,10 @@ impl Updater {
         None
     }
 
-    /// How many times ytm-rs has been downloaded: every release asset's GitHub download
-    /// count added up (installers, plus the copies the updater fetched). Fetched in the
-    /// background the first time it's asked for; `None` until it arrives.
+    /// How many times the app has been downloaded: every release asset's GitHub download
+    /// count added up (installers, plus the copies the updater fetched). A file published
+    /// under both names (`ASSET_APPS`) has a count for each, so none counts twice. Fetched in
+    /// the background the first time it's asked for; `None` until it arrives.
     pub fn downloads(&self) -> Option<u64> {
         {
             let mut d = self.downloads.lock().unwrap();
@@ -716,21 +756,24 @@ impl Updater {
             return Ok(State::Available { url: format!("{RELEASES}/tag/{tag}"), version });
         }
         let portable = portable_dir().is_some();
-        let want = asset_name(&version);
+        let (kind, os, arch) = (kind(), std::env::consts::OS, std::env::consts::ARCH);
         // A release published before its installer was built: nothing to install
         // yet, so this isn't an error. The next check picks it up.
-        let Some(asset) = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == want.as_str())) else {
-            log::info!("update: release {tag} has no {want} yet");
+        let Some(asset) = find_asset(&release, kind, &version, os, arch) else {
+            log::info!("update: release {tag} has no {} yet", asset_name(ASSET_APPS[0], kind, &version, os, arch));
             return Ok(State::UpToDate);
         };
+        let want = asset["name"].as_str().unwrap_or_default();
         let url = asset["browser_download_url"].as_str().ok_or_else(|| anyhow::anyhow!("asset has no URL"))?;
         if packaged() {
             log::info!("update: {version} is out");
             return Ok(State::Available { version, url: url.to_owned() });
         }
+        // Nothing is installed that can't be checked, so without a hash it isn't downloaded.
+        let sum = asset_sha256(asset).ok_or_else(|| anyhow::anyhow!("release {tag} gives no SHA-256 for {want}"))?;
         let size = asset["size"].as_u64().unwrap_or(0);
         std::fs::create_dir_all(&self.dir)?;
-        let path = self.dir.join(&want);
+        let path = self.dir.join(want);
         if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(size) || size == 0 {
             log::info!("update: downloading {version} ({size} bytes)");
             self.set(State::Downloading { version: version.clone(), percent: 0 });
@@ -758,15 +801,10 @@ impl Updater {
         }
         // Against the hash GitHub's API gives for the asset, a download kept from an
         // earlier check too: the right size doesn't say the file is the release's.
-        match asset_sha256(asset) {
-            Some(sum) => {
-                let got = file_sha256(&path)?;
-                if got != sum {
-                    let _ = std::fs::remove_file(&path);
-                    anyhow::bail!("{want}'s SHA-256 is {got}, not {sum}");
-                }
-            }
-            None => log::warn!("update: release {tag} gives no SHA-256 for {want}, so it isn't checked"),
+        let got = file_sha256(&path)?;
+        if got != sum {
+            let _ = std::fs::remove_file(&path);
+            anyhow::bail!("{want}'s SHA-256 is {got}, not {sum}");
         }
         // Old downloads are no longer needed.
         if let Ok(rd) = std::fs::read_dir(&self.dir) {
@@ -1090,12 +1128,12 @@ fn rate_limit_wait(status: reqwest::StatusCode, headers: &reqwest::header::Heade
 }
 
 fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("ytm-rs/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
+    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_sha256, deb_version, file_sha256, in_flatpak, launch_nightly, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
+    use super::{ASSET_APPS, Kind, asset_name, asset_sha256, deb_version, file_sha256, find_asset, in_flatpak, launch_nightly, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
     use reqwest::{StatusCode, header::HeaderMap};
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
@@ -1162,18 +1200,68 @@ name=io.github.grapedjuice.ytm-rs
     /// copies before 0.4.1 (the pkgver in it, `0.4.1nightly.*`, is arch.sh's).
     #[test]
     fn pacman_packages() {
-        assert_eq!(pacman_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("ytm-rs", "0.4.1", "x86_64"), "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("ytm-rs", "0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
+        assert_eq!(pacman_package("ytm-rs", "0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
     }
 
     /// The names linux/rpm.sh gives the .rpm, which the rpm copy looks for (the version
     /// in it, `0.4.1~nightly.*`, is rpm.sh's).
     #[test]
     fn rpm_packages() {
-        assert_eq!(rpm_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1.x86_64.rpm");
-        assert_eq!(rpm_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm");
-        assert_eq!(rpm_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1.x86_64.rpm");
+        assert_eq!(rpm_package("ytm-rs", "0.4.1", "x86_64"), "ytm-rs-0.4.1-1.x86_64.rpm");
+        assert_eq!(rpm_package("ytm-rs", "0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm");
+        assert_eq!(rpm_package("ytm-rs", "0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1.x86_64.rpm");
+    }
+
+    /// Every file a release has, as copies from before the app was renamed look for it, for
+    /// a release and a nightly: those must never change.
+    const OLD_NAMES: [(Kind, &str, &str, &str, &str); 14] = [
+        (Kind::Installed, "windows", "x86_64", "ytm-rs-setup-0.4.1.exe", "ytm-rs-setup-0.4.1-nightly.20261126.exe"),
+        (Kind::Installed, "windows", "aarch64", "ytm-rs-setup-0.4.1-arm64.exe", "ytm-rs-setup-0.4.1-nightly.20261126-arm64.exe"),
+        (Kind::Portable, "windows", "x86_64", "ytm-rs-portable-0.4.1.zip", "ytm-rs-portable-0.4.1-nightly.20261126.zip"),
+        (Kind::Portable, "windows", "aarch64", "ytm-rs-portable-0.4.1-arm64.zip", "ytm-rs-portable-0.4.1-nightly.20261126-arm64.zip"),
+        (Kind::Installed, "macos", "aarch64", "ytm-rs-setup-0.4.1-macos-aarch64.dmg", "ytm-rs-setup-0.4.1-nightly.20261126-macos-aarch64.dmg"),
+        (Kind::Installed, "macos", "x86_64", "ytm-rs-setup-0.4.1-macos-x86_64.dmg", "ytm-rs-setup-0.4.1-nightly.20261126-macos-x86_64.dmg"),
+        (Kind::Portable, "macos", "aarch64", "ytm-rs-portable-0.4.1-macos-aarch64.zip", "ytm-rs-portable-0.4.1-nightly.20261126-macos-aarch64.zip"),
+        (Kind::Portable, "macos", "x86_64", "ytm-rs-portable-0.4.1-macos-x86_64.zip", "ytm-rs-portable-0.4.1-nightly.20261126-macos-x86_64.zip"),
+        (Kind::Installed, "linux", "x86_64", "ytm-rs-0.4.1-linux-x86_64.tar.gz", "ytm-rs-0.4.1-nightly.20261126-linux-x86_64.tar.gz"),
+        (Kind::Portable, "linux", "x86_64", "ytm-rs-portable-0.4.1-linux-x86_64.tar.gz", "ytm-rs-portable-0.4.1-nightly.20261126-linux-x86_64.tar.gz"),
+        (Kind::AppImage, "linux", "x86_64", "ytm-rs-0.4.1-linux-x86_64.AppImage", "ytm-rs-0.4.1-nightly.20261126-linux-x86_64.AppImage"),
+        (Kind::Deb, "linux", "x86_64", "ytm-rs_0.4.1_amd64.deb", "ytm-rs_0.4.1+nightly.20261126_amd64.deb"),
+        (Kind::Pacman, "linux", "x86_64", "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst", "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst"),
+        (Kind::Rpm, "linux", "x86_64", "ytm-rs-0.4.1-1.x86_64.rpm", "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm"),
+    ];
+
+    #[test]
+    fn the_old_file_names_stay() {
+        for (kind, os, arch, stable, nightly) in OLD_NAMES {
+            assert_eq!(asset_name("ytm-rs", kind, "0.4.1", os, arch), stable);
+            assert_eq!(asset_name("ytm-rs", kind, "0.4.1-nightly.20261126", os, arch), nightly);
+        }
+    }
+
+    /// The app's own name first, and the old one where a release has no other.
+    #[test]
+    fn a_release_is_read_by_either_name() {
+        let release = |names: &[&str]| json!({ "assets": names.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>() });
+        let old: Vec<&str> = OLD_NAMES.iter().flat_map(|n| [n.3, n.4]).collect();
+        let new: Vec<String> = old.iter().map(|n| n.replacen("ytm-rs", "aeri", 1)).collect();
+        let new: Vec<&str> = new.iter().map(String::as_str).collect();
+        let (before, both) = (release(&old), release(&[old.clone(), new.clone()].concat()));
+        assert_eq!(ASSET_APPS, ["aeri", "ytm-rs"]);
+        for (kind, os, arch, stable, nightly) in OLD_NAMES {
+            for (version, name) in [("0.4.1", stable), ("0.4.1-nightly.20261126", nightly)] {
+                let found = |r: &serde_json::Value| find_asset(r, kind, version, os, arch).map(|a| a["name"].as_str().unwrap().to_owned());
+                assert_eq!(found(&before).as_deref(), Some(name));
+                assert_eq!(found(&both), Some(name.replacen("ytm-rs", "aeri", 1)));
+                assert_eq!(found(&release(&new)), Some(name.replacen("ytm-rs", "aeri", 1)));
+                // Never another kind's, nor another version's.
+                let others: Vec<&str> = old.iter().copied().filter(|n| *n != name).collect();
+                assert_eq!(found(&release(&others)), None);
+            }
+        }
+        assert!(find_asset(&json!({}), Kind::Deb, "0.4.1", "linux", "x86_64").is_none());
     }
 
     #[test]

@@ -15,6 +15,11 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Вписати в екран
 player-fill-video = Заповнити екран
 player-comments = Коментарі
+player-likes = Вподобання · { $shown }
+# YouTube's graph of the parts of a song people play again, shown over the progress line.
+player-most-replayed = Найчастіше переслуховують
+# The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
+player-most-replayed-at = Найчастіше переслуховують · { $time }
 player-related = Схожі
 player-loading-related = Завантаження схожих…
 player-no-related = Немає схожих для цього треку
@@ -61,6 +66,8 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } півтону
 }
 player-reverb-amount = Реверберація { $percent }%
+player-sound-saved = Збережено для цього треку
+player-remember-song = Запам’ятати для цього треку
 player-playing-playlist = Зі списку відтворення
 player-playing-album = З альбому
 player-playing-artist = Зі сторінки виконавця
@@ -85,3 +92,32 @@ player-sleep-timer = Таймер сну
 player-sleep-off = Вимк.
 player-sleep-minutes = { $minutes } хв
 player-sleep-song-end = Кінець треку
+player-search-lyrics = Пошук тексту…
+player-reset-lyrics = Повернути автоматичний текст
+# Sing: turns the singer down so you can sing along
+sing = Співати
+sing-tip = Підспівуйте: приглушіть вокал
+sing-unavailable = «Співати» недоступне для подкастів, прямих трансляцій і треків без відомої тривалості
+sing-intro = «Співати» приглушує вокал, щоб ви могли підспівувати будь-якому треку.
+sing-download = Потрібне одноразове завантаження розміром { $size }.
+sing-local = Працює на цьому комп’ютері: нічого нікуди не надсилається.
+sing-off-idle = Поки вимкнено, нічого не запускається.
+sing-install = Завантажити
+sing-downloading = Завантаження { $done } з { $total }
+sing-cancel = Скасувати
+sing-install-failed = Завантаження не завершилося: { $error }
+sing-damaged = Частину файлів «Співати» пошкоджено. Завантажте їх знову, щоб відновити.
+sing-turn-on = Увімкнути
+sing-turn-off = Вимкнути
+sing-reset = Скинути
+sing-vocals = Вокал
+sing-preparing = Підготовка вокалу…
+sing-full = Повний вокал: нічого не запущено.
+sing-failed = «Співати» зупинилося: { $error }
+sing-out-of-step = Вокал не збігся з цим треком, тож він грає як є.
+sing-jam = Це чуєте лише ви, інші в сеансі — ні.
+sing-model = Який вокал
+sing-model-all = Увесь вокал
+sing-model-lead = Лише основний вокал
+sing-model-all-desc = Прибирає всі голоси, зокрема бек-вокал.
+sing-model-lead-desc = Лишає бек-вокал і гармонії. Подвоєний або накладений основний голос може лишитися.

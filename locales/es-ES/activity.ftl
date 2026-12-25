@@ -28,9 +28,16 @@ status-uploading = Subiendo canciones: { $count }…
 status-liking = Guardando «Me gusta»: { $count }…
 status-downloading = Descargando «{ $title }»
 status-downloaded = «{ $title }» descargado
+status-playlist-exported = «{ $title }» exportada
+status-export-repeated-page = YouTube Music envió dos veces la misma página de esta lista, así que no se exportó. Inténtalo más tarde.
 status-deleted = Se eliminó «{ $title }»
 status-playlist-loading = Esta lista se está cargando. Vuelve a intentarlo en un momento.
 status-playlist-reload = YouTube Music no indicó dónde están las canciones en la lista. Recárgala y vuelve a intentarlo.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Se olvidó el sonido propio de esta canción
+       *[other] Se olvidó el sonido propio de { $count } canciones
+    }
 status-queue-changed = La cola ha cambiado. No se puede deshacer.
 status-video-unavailable = No se puede mostrar este vídeo
 status-upload-deleted = Eliminado de tus subidas

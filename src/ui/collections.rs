@@ -12,11 +12,26 @@ use super::pages::thousands;
 use super::queue::{Entry, QueueFill, QueueList, Row};
 use super::{App, Dialog};
 
+/// "Playing from" for a playlist: a podcast's id says it's one, so this holds after a
+/// restart too, before its page is opened again.
+fn playlist_label(id: &str, opened_show: bool) -> &'static str {
+    if opened_show || crate::ytm::is_show(id) {
+        crate::tr!("player-playing-podcast")
+    } else {
+        crate::tr!("player-playing-playlist")
+    }
+}
+
 impl App {
     /// What the queue was started from, while the song playing is one of it: what kind
     /// of thing it is, its name, and where it opens.
     pub(super) fn playing_from(&self) -> Option<(&'static str, String, Target)> {
         let source = self.queue_source.as_ref().filter(|_| !self.queue.plays_elsewhere())?;
+        let (label, name) = self.source_label_and_name(source)?;
+        Some((label, name, source.clone()))
+    }
+
+    pub(super) fn source_label_and_name(&self, source: &Target) -> Option<(&'static str, String)> {
         let current = self.current();
         // Played straight from its card: the name came with its songs.
         let played = || self.played_title.as_ref().filter(|(t, _)| t == source).map(|(_, n)| n.clone());
@@ -33,12 +48,7 @@ impl App {
                     list.iter().find(|c| matches!(&c.target, Target::Playlist(p) if p == id)).map(|c| c.title.clone())
                 };
                 let opened = self.opened(id);
-                let label = if opened.is_some_and(|o| o.c.is_show()) {
-                    crate::tr!("player-playing-podcast")
-                } else {
-                    crate::tr!("player-playing-playlist")
-                };
-                (label, opened.map(|o| o.c.title.clone()).or_else(played).or_else(sidebar)?)
+                (playlist_label(id, opened.is_some_and(|o| o.c.is_show())), opened.map(|o| o.c.title.clone()).or_else(played).or_else(sidebar)?)
             }
             Target::Album(id) => {
                 let from_song = || current?.album.as_ref().filter(|a| a.id.as_deref() == Some(id.as_str())).map(|a| a.name.clone());
@@ -50,7 +60,7 @@ impl App {
             }
             Target::Song(_) => return None,
         };
-        (!name.trim().is_empty()).then(|| (label, name, source.clone()))
+        (!name.trim().is_empty()).then_some((label, name))
     }
 
     /// Load an album or playlist, unless a load of it is under way. `changed`: if one is,
@@ -73,6 +83,7 @@ impl App {
     /// Music adds none if it has some already, and the listener is asked (issue #339).
     /// `done`: the Add to playlist dialog's Done adds them.
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates, done: bool) {
+        self.last_add_playlist.picked(&playlist_id);
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
@@ -83,6 +94,31 @@ impl App {
             self.download_kept(&playlist_id, tracks);
         }
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done });
+    }
+
+    /// The playlist Ctrl+click on Add to playlist puts a song straight into, with its name:
+    /// the one picked last, while the library (or last launch's sidebar) still lists it.
+    pub(super) fn quick_add_target(&self) -> Option<(String, String)> {
+        let id = self.last_add_playlist.id().filter(|_| self.logged_in)?;
+        let cards = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref())?;
+        remembered_playlist(cards, id)
+    }
+
+    /// Put `track` straight into the playlist picked last; none, and the dialog asks.
+    pub(super) fn quick_add(&mut self, track: Track) {
+        let Some((playlist, title)) = self.quick_add_target() else { return self.pick_playlist(vec![track], None) };
+        // Just taken out of it, YouTube Music not told yet: that Undo puts it back.
+        if self.undo_removal(&playlist, &track.id) {
+            return self.quick_added(QuickAdd { playlist, title, track });
+        }
+        self.quick_adds.sent(QuickAdd { playlist: playlist.clone(), title, track: track.clone() });
+        self.add_to_playlist(playlist, &[track], Duplicates::Ask, false);
+    }
+
+    /// The song is in: the toast names the playlist, and its Change opens the dialog.
+    pub(super) fn quick_added(&mut self, add: QuickAdd) {
+        let QuickAdd { playlist, title, track } = add;
+        self.toast_undo(crate::tr!("status-saved-to", playlist = title), super::undo::Undo::Added { track, playlist });
     }
 
     /// Take `track` out of local playlist `id` and mark it removed until YouTube Music
@@ -128,9 +164,7 @@ impl App {
             return;
         }
         for id in &added {
-            if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
-                self.undo();
-            } else {
+            if tracks.len() != 1 || !self.undo_removal(id, &tracks[0].id) {
                 self.done_adds.sent(id, tracks);
                 self.add_to_playlist(id.clone(), tracks, Duplicates::Ask, true);
             }
@@ -152,6 +186,7 @@ impl App {
     /// Done sent it, maybe with adds to other playlists, whose questions come one by one.
     pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>, from_done: bool) {
         let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        let quick = !from_done && self.quick_adds.answered(&playlist_id, &video_ids).is_some();
         self.lists.add_failed(&playlist_id, &video_ids);
         self.sync_card_count(&playlist_id);
         // Which ones: one song is that song; of more, the ones a playlist kept whole here
@@ -174,6 +209,8 @@ impl App {
         // dialog gives way to the question for several songs, which ones are there being the
         // question; for one, it's ticked, and that says it's there.
         match &self.dialog {
+            // A quick add: the dialog, ticked, to pick another or untick this one.
+            None if quick && !self.mini.busy() => self.pick_playlist(tracks, Some(playlist_id)),
             None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
             _ if from_done => {
                 self.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
@@ -316,6 +353,9 @@ impl App {
         }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(arrival) = self.lists.arrived(load, c, more, &keep) else { return };
+        if id == LIBRARY_SONGS {
+            self.hide_removing_songs();
+        }
         if self.page_list() == Some(id.as_str()) {
             self.loading = false;
         }
@@ -350,6 +390,9 @@ impl App {
         }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
+        if id == LIBRARY_SONGS {
+            self.hide_removing_songs();
+        }
         if id == LIKED_MUSIC {
             if page.kept {
                 self.liked.extend(page.tracks.iter().flat_map(track_liked_ids));
@@ -376,6 +419,7 @@ impl App {
             Done::NotKept => {
                 if matches!(&self.play_pending, Some((Target::Playlist(p), _)) if p == id) {
                     self.play_pending = None;
+                    self.play_failed = true;
                 }
                 if self.page_list() == Some(id) {
                     self.loading = false;
@@ -635,7 +679,73 @@ pub(super) fn pinned_first(pinned: &[String], cards: &[Card], order: impl IntoIt
     order
 }
 
-/// "1,234 tracks" -> (1234, "track").
+/// The playlist last picked to add songs to, and the one before it, to go back to if this
+/// one takes none.
+#[derive(Default)]
+pub(super) struct LastPicked {
+    id: Option<String>,
+    before: Option<String>,
+}
+
+impl LastPicked {
+    pub fn new(id: Option<String>) -> Self {
+        LastPicked { id: id.filter(|v| !v.is_empty()), before: None }
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    pub fn picked(&mut self, id: &str) {
+        if self.id() != Some(id) {
+            self.before = self.id.replace(id.to_owned());
+        }
+    }
+
+    /// Adding to playlist `id` failed.
+    pub fn refused(&mut self, id: &str) {
+        if self.id() == Some(id) {
+            self.id = self.before.take();
+        } else if self.before.as_deref() == Some(id) {
+            self.before = None;
+        }
+    }
+}
+
+/// A song sent straight into the playlist picked last, whose name was `title`.
+pub(super) struct QuickAdd {
+    pub playlist: String,
+    pub title: String,
+    pub track: Track,
+}
+
+/// Quick adds YouTube Music hasn't answered yet: several can be on their way at once, each
+/// told apart by its playlist and song.
+#[derive(Default)]
+pub(super) struct QuickAdds(Vec<QuickAdd>);
+
+impl QuickAdds {
+    pub fn sent(&mut self, add: QuickAdd) {
+        self.0.push(add);
+    }
+
+    /// YouTube Music answered an add of `video_ids` to `playlist`: the quick add it was, if
+    /// it was one.
+    pub fn answered(&mut self, playlist: &str, video_ids: &[String]) -> Option<QuickAdd> {
+        let [video_id] = video_ids else { return None };
+        let i = self.0.iter().position(|a| a.playlist == playlist && a.track.id == *video_id)?;
+        Some(self.0.remove(i))
+    }
+}
+
+/// Playlist `id` among `cards`, with its name, while it's still one of them.
+pub(super) fn remembered_playlist(cards: &[Card], id: &str) -> Option<(String, String)> {
+    cards.iter().find_map(|c| match &c.target {
+        Target::Playlist(p) if p == id => Some((p.clone(), c.title.clone())),
+        _ => None,
+    })
+}
+
 /// Where `row` is in your own playlist as kept in `lists`, unless that one waits to be
 /// deleted (`deleting`).
 pub(super) fn own_row_in(lists: &super::lists::Lists, deleting: Option<&str>, row: &Row) -> Option<usize> {
@@ -651,6 +761,7 @@ fn same_rows(c: &Collection, tracks: &[Track]) -> bool {
     c.tracks.len() == tracks.len() && c.set_ids.len() == tracks.len() && c.tracks.iter().zip(tracks).all(|(a, b)| a.id == b.id)
 }
 
+/// "1,234 tracks" -> (1234, "track").
 fn count_of(part: &str) -> Option<(u64, &str)> {
     let (n, noun) = part.split_once(' ')?;
     let noun = noun.strip_suffix('s').unwrap_or(noun);
@@ -658,11 +769,27 @@ fn count_of(part: &str) -> Option<(u64, &str)> {
     Some((n.replace(',', "").parse().ok()?, noun))
 }
 
+/// How long a playlist made here is kept in the library's list when YouTube Music's own
+/// list doesn't have it.
+const MADE_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `listed` (the library's playlists) with the ones made here lately (`made`) that it
+/// lacks, newest first, ahead of the listener's other playlists and after Liked Music
+/// and the like. `made` forgets the ones `listed` has by itself, and the old ones.
+pub(super) fn keep_made(listed: &mut Vec<Card>, made: &mut Vec<(Card, std::time::Instant)>) {
+    let has = |cards: &[Card], card: &Card| cards.iter().any(|c| c.target == card.target);
+    made.retain(|(card, at)| at.elapsed() < MADE_FOR && !has(listed, card));
+    let at = listed.iter().position(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL"))).unwrap_or(listed.len());
+    for (card, _) in made.iter() {
+        listed.insert(at, card.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::lists::Lists;
     use super::super::queue::{Entry, Queue, Repeat};
-    use super::{own_row_in, pinned_first, same_rows, with_count};
+    use super::{LastPicked, QuickAdd, QuickAdds, own_row_in, pinned_first, playlist_label, remembered_playlist, same_rows, with_count};
     use crate::backend::Collection;
     use crate::model::{Card, Target, Track};
 
@@ -675,6 +802,72 @@ mod tests {
         // Sorted some other way, the rest keep that order.
         assert_eq!(pinned_first(&pinned, &cards, [2, 1, 0, 3]), [3, 1, 2, 0]);
         assert_eq!(pinned_first(&[], &cards, 0..4), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_playlist_picked_last_is_found_by_id_while_it_is_listed() {
+        let card = |id: &str, title: &str| Card { title: title.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let cards = [card("PL1", "Chill"), card("PL2", "Late night")];
+        assert_eq!(remembered_playlist(&cards, "PL2"), Some(("PL2".to_owned(), "Late night".to_owned())));
+        assert_eq!(remembered_playlist(&cards, "PL1"), Some(("PL1".to_owned(), "Chill".to_owned())));
+        // Deleted, or never listed here: the dialog again, not a name with nothing behind it.
+        assert_eq!(remembered_playlist(&cards, "PL9"), None);
+        assert_eq!(remembered_playlist(&[], "PL1"), None);
+        // An album is not one, whatever its id.
+        let mut album = card("PL3", "Album");
+        album.target = Target::Album("PL3".into());
+        assert_eq!(remembered_playlist(&[album], "PL3"), None);
+    }
+
+    #[test]
+    fn the_playlist_picked_last_is_the_last_one_that_takes_songs() {
+        let mut last = LastPicked::new(Some(String::new()));
+        assert_eq!(last.id(), None);
+        last.picked("A");
+        last.picked("B");
+        last.picked("B");
+        assert_eq!(last.id(), Some("B"));
+        // B takes none, told twice.
+        last.refused("B");
+        assert_eq!(last.id(), Some("A"));
+        last.refused("B");
+        assert_eq!(last.id(), Some("A"));
+        // Two at once, neither taking any, in either order.
+        for order in [["B", "C"], ["C", "B"]] {
+            let mut last = LastPicked::new(Some("A".into()));
+            last.picked("B");
+            last.picked("C");
+            order.iter().for_each(|id| last.refused(id));
+            assert_eq!(last.id(), None, "{order:?}");
+        }
+    }
+
+    #[test]
+    fn quick_adds_on_their_way_together_are_each_answered() {
+        let add = |playlist: &str, song: &str| QuickAdd { playlist: playlist.into(), title: "Chill".into(), track: Track { id: song.into(), ..Track::default() } };
+        let mut adds = QuickAdds::default();
+        for (playlist, song) in [("PL1", "a"), ("PL1", "b"), ("PL2", "a")] {
+            adds.sent(add(playlist, song));
+        }
+        let mut answered = |playlist: &str, songs: &[&str]| {
+            let ids: Vec<String> = songs.iter().map(|s| (*s).to_owned()).collect();
+            adds.answered(playlist, &ids).map(|a| (a.playlist, a.track.id))
+        };
+        // Out of order, and with other adds to the same playlist answered in between.
+        assert_eq!(answered("PL1", &["b"]), Some(("PL1".to_owned(), "b".to_owned())));
+        assert_eq!(answered("PL1", &["c"]), None);
+        assert_eq!(answered("PL1", &["a", "b"]), None);
+        assert_eq!(answered("PL1", &["a"]), Some(("PL1".to_owned(), "a".to_owned())));
+        assert_eq!(answered("PL1", &["a"]), None, "answered once");
+        assert_eq!(answered("PL2", &["a"]), Some(("PL2".to_owned(), "a".to_owned())));
+    }
+
+    #[test]
+    fn a_podcast_plays_from_a_podcast_before_its_page_opens() {
+        // After a restart nothing is open: the saved id alone says it's a show.
+        assert_eq!(playlist_label("MPSPPL123", false), crate::tr!("player-playing-podcast"));
+        assert_eq!(playlist_label("PL123", false), crate::tr!("player-playing-playlist"));
+        assert_eq!(playlist_label("PL123", true), crate::tr!("player-playing-podcast"));
     }
 
     #[test]
@@ -706,10 +899,12 @@ mod tests {
             description: None,
             thumbs: vec![],
             tracks: rows.iter().map(|(v, _)| track(v)).collect(),
+            album_credit_videos: Vec::new(),
             set_ids: rows.iter().map(|(_, s)| s.map(str::to_owned)).collect(),
             count: Some(rows.len() as u64),
             owned,
             sorts: Vec::new(),
+            suggestions_token: None,
         }
     }
 
@@ -836,5 +1031,36 @@ mod tests {
         let ids: Vec<_> = super::track_liked_ids(&t).collect();
         assert_eq!(ids, ["song", "video"]);
         assert_eq!(super::track_liked_ids(&track("plain")).collect::<Vec<_>>(), ["plain"]);
+    }
+
+    #[test]
+    fn a_playlist_made_here_stays_listed_until_the_library_has_it() {
+        use super::{MADE_FOR, keep_made};
+        use std::time::{Duration, Instant};
+        let card = |id: &str| Card { title: id.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let ids = |cards: &[Card]| cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>();
+        // A library loaded before YouTube Music lists them: both are put in, the newer
+        // first, after Liked Music.
+        let mut made = vec![(card("PLa"), Instant::now()), (card("PLb"), Instant::now())];
+        let mut listed = vec![card("LM"), card("PLold")];
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM", "PLb", "PLa", "PLold"]);
+        assert_eq!(made.len(), 2);
+        // Putting them in again doesn't double them.
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM", "PLb", "PLa", "PLold"]);
+        // Once the library lists one itself, its own card is the one shown.
+        let mut made = vec![(card("PLa"), Instant::now())];
+        let mut listed = vec![card("LM"), card("PLa"), card("PLold")];
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM", "PLa", "PLold"]);
+        assert!(made.is_empty());
+        // One it never lists (deleted elsewhere, say) is let go after a while.
+        let Some(long_ago) = Instant::now().checked_sub(MADE_FOR + Duration::from_secs(1)) else { return };
+        let mut made = vec![(card("PLa"), long_ago)];
+        let mut listed = vec![card("LM")];
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM"]);
+        assert!(made.is_empty());
     }
 }

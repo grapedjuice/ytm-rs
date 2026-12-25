@@ -27,9 +27,16 @@ status-uploading = 트랙 업로드 중: { $count }…
 status-liking = 좋아하는 트랙: { $count }...
 status-downloading = “{ $title }” 다운로드 중
 status-downloaded = “{ $title }”를 다운로드했습니다.
+status-playlist-exported = “{ $title }”를 내보냈습니다
+status-export-repeated-page = YouTube Music이 이 재생목록의 같은 페이지를 두 번 보내서 내보내지 못했습니다. 나중에 다시 시도하세요.
 status-deleted = “{ $title }” 삭제됨
 status-playlist-loading = 이 재생목록은 아직 로드 중입니다. 잠시 후에 다시 시도해 보세요.
 status-playlist-reload = YouTube Music는 이 노래가 재생 목록에 어디에 있는지 말하지 않았습니다. 새로고침하고 다시 시도해 보세요.
+status-song-sound-forgotten =
+    { $count ->
+        [one] 이 곡의 저장된 사운드 설정을 지웠습니다
+       *[other] { $count }곡의 저장된 사운드 설정을 지웠습니다
+    }
 status-queue-changed = 이후 대기열이 변경되었으므로 취소할 수 없습니다.
 status-video-unavailable = 이 동영상을 표시할 수 없습니다.
 status-upload-deleted = 업로드한 항목에서 삭제되었습니다.

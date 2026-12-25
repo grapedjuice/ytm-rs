@@ -1,4 +1,4 @@
-/* ytm-rs site. Plain CSS ports of the 21st.dev pieces used here:
+/* Aeri site. Plain CSS ports of the 21st.dev pieces used here:
    container-scroll-animation, number-ticker, feature108 tabs, glowing-effect,
    3d-marquee, animated-beam and border-beam. */
 
@@ -101,10 +101,18 @@ button { font: inherit; color: inherit; }
 }
 .gh-pill:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.3); }
 .gh-pill__count { padding-left: 8px; border-left: 1px solid var(--line-2); font-variant-numeric: tabular-nums; color: var(--ink); }
-/* The links need about 906px with icon-only pills (measured with a 15px scrollbar), plus 20px of margin.
-   Between there and 1040px the Star and Discord labels give way, so the links stay on tablets and small laptops. */
-@media (max-width: 925px) { .nav__links { display: none; } .nav__links + .nav__actions { margin-left: auto; } }
-@media (min-width: 926px) and (max-width: 1040px) { .nav__actions .gh-pill__label { display: none; } }
+/* The links fit down to about 940px with icon-only pills, so they stay on tablets and small laptops.
+   The pill labels come back at 1430px, the narrowest width where they leave the links centered on the page. */
+@media (max-width: 939px) { .nav__links { display: none; } .nav__links + .nav__actions { margin-left: auto; } }
+@media (min-width: 940px) and (max-width: 1429px) { .nav__actions .gh-pill__label { display: none; } }
+/* With the links showing, equal side columns put them at the center of the page, not of the space left over.
+   When a side needs more than its share the columns stop being equal and the links slide over instead of overlapping. */
+@media (min-width: 940px) {
+  .nav:has(.nav__links) { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .nav:has(.nav__links) .nav__brand { justify-self: start; }
+  .nav:has(.nav__links) .nav__actions { justify-self: end; }
+}
+.nav__kofi:hover .kofi__heart { transform: scale(1.25); }
 .gh-pill__count:empty { display: none; }
 .nav__brand, .nav__actions > * { flex-shrink: 0; }
 /* The bar collapses step by step as room runs out (widths leave room for larger system text):
@@ -117,6 +125,7 @@ button { font: inherit; color: inherit; }
   .gh-pill__count { padding-left: 6px; }
   .nav .btn--sm { padding: 0 12px; }
   .nav__actions .gh-pill:not(.nav__discord) .gh-pill__label { display: none; }
+  .nav__kofi { display: none; }
 }
 @media (max-width: 520px) { .nav__discord .gh-pill__label { display: none; } }
 @media (max-width: 420px) { .nav__brand span { display: none; } }
@@ -483,6 +492,15 @@ h2 {
 .showcase__frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.015); transition: opacity 0.6s var(--ease), transform 0.9s var(--ease); }
 .showcase__frame img.is-on { opacity: 1; transform: none; }
 
+/* ---------- theme marketplace ---------- */
+.themes__more { margin: 18px 0 0; font-size: 14.5px; color: var(--ink-2); }
+.themes__more a { color: var(--ink); text-decoration-color: rgba(255, 255, 255, 0.3); text-underline-offset: 3px; }
+.market__row { max-width: var(--max); margin: 0 auto; }
+@media (min-width: 901px) { .market__row { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); } }
+.market__row h2 { font-size: clamp(34px, 4.4vw, 52px); }
+.market__row .row__copy > .lede { margin: 20px 0 0; max-width: none; font-size: 18px; }
+.market__cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+
 /* ---------- engine (animated-beam) ---------- */
 .beams {
   position: relative; max-width: 980px; margin: 0 auto; padding: 30px 0;
@@ -576,6 +594,11 @@ h2 {
 .c-p { color: var(--red-2); user-select: none; }
 .build p { margin: 0; padding: 0 18px 16px; font-size: 13.5px; color: var(--muted); }
 .build code { font-family: var(--mono); }
+.support { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 20px; margin-top: 32px; }
+.support p { margin: 0; font-size: 14px; color: var(--muted); }
+.kofi { gap: 9px; }
+.kofi__heart { fill: var(--red); transform-origin: 10.5px 11px; transition: transform 0.3s var(--ease); }
+.kofi:hover .kofi__heart { transform: scale(1.25); }
 
 /* ---------- faq ---------- */
 .faq__list { max-width: 820px; margin: 0 auto; border-top: 1px solid var(--line); }

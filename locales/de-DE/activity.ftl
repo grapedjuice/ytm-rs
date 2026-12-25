@@ -28,9 +28,16 @@ status-uploading = Lade Titel hoch: { $count }…
 status-liking = Likes werden gesetzt: { $count }…
 status-downloading = „{ $title }“ wird heruntergeladen
 status-downloaded = „{ $title }“ heruntergeladen
+status-playlist-exported = „{ $title }“ exportiert
+status-export-repeated-page = YouTube Music hat dieselbe Seite dieser Playlist zweimal gesendet, deshalb wurde sie nicht exportiert. Versuch es später noch einmal.
 status-deleted = „{ $title }“ gelöscht
 status-playlist-loading = Diese Playlist wird noch geladen. Versuche es gleich erneut.
 status-playlist-reload = YouTube Music hat die Position der Titel nicht geliefert. Lade die Playlist neu und versuche es erneut.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Eigenen Klang dieses Titels vergessen
+       *[other] Eigenen Klang von { $count } Titeln vergessen
+    }
 status-queue-changed = Die Warteschlange hat sich geändert. Rückgängig machen ist nicht möglich.
 status-video-unavailable = Dieses Video kann nicht angezeigt werden
 status-upload-deleted = Aus Uploads gelöscht

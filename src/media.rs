@@ -28,7 +28,7 @@ const DRIFT: Duration = Duration::from_secs(1);
 const VOLUME_SETTLE: Duration = Duration::from_millis(500);
 
 /// Linux and the BSDs, where souvlaki goes through MPRIS.
-const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))));
+pub const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))));
 
 /// Play and pause from the OS's media controls go straight to the player, the way psst,
 /// spotify-player and festival handle souvlaki's events, rather than waiting for a frame
@@ -94,6 +94,8 @@ pub struct Media {
     repeat: Option<LoopStatus>,
     /// The queue rows last published as the OS's track list, while MPRIS is attached.
     track_list: Option<Vec<PublishedEntry>>,
+    /// When its songs were last gone through one by one, and whether covers were hidden then.
+    track_list_seen: (Instant, bool),
     /// The current row last told to the OS's track list.
     track_list_current: Option<EntryId>,
     /// The playlists last published to the OS, while MPRIS is attached.
@@ -130,6 +132,7 @@ impl Media {
             shuffle: None,
             repeat: None,
             track_list: None,
+            track_list_seen: (Instant::now(), false),
             track_list_current: None,
             playlists: None,
             active_playlist: None,
@@ -324,7 +327,8 @@ impl Media {
     }
 
     /// The play queue, where MPRIS shows it as the track list. The queue is compared
-    /// with what was last sent, so a frame without a change sends nothing.
+    /// with what was last sent, so a frame without a change sends nothing: its rows on
+    /// every frame, what's in them (a title that came later) once a second.
     pub fn sync_queue(&mut self, entries: &[Entry], current: Option<EntryId>) {
         if !MPRIS {
             return;
@@ -334,10 +338,17 @@ impl Media {
             self.track_list_current = None;
             return;
         }
-        let list_changed = !self.track_list.as_ref().is_some_and(|published| {
-            published.len() == entries.len()
-                && published.iter().zip(entries).all(|(published, entry)| published.id == entry.id && published.track == entry.track)
-        });
+        let (seen, bare) = self.track_list_seen;
+        let closely = seen.elapsed() >= Duration::from_secs(1);
+        let hidden = crate::covers::hidden();
+        if closely || bare != hidden {
+            self.track_list_seen = (Instant::now(), hidden);
+        }
+        let list_changed = bare != hidden
+            || !self.track_list.as_ref().is_some_and(|published| {
+                published.len() == entries.len()
+                    && published.iter().zip(entries).all(|(published, entry)| published.id == entry.id && (!closely || published.track == entry.track))
+            });
         let current_changed = self.track_list_current != current;
         if !list_changed && !current_changed {
             return;
@@ -359,7 +370,7 @@ impl Media {
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
         {
             let artists: Vec<String> = entries.iter().map(|entry| entry.track.artist_line()).collect();
-            let covers: Vec<Option<String>> = entries.iter().map(|entry| crate::backend::art_url(&entry.track)).collect();
+            let covers: Vec<Option<String>> = entries.iter().map(|entry| if crate::covers::hidden() { None } else { crate::backend::art_url(&entry.track) }).collect();
             let listed: Vec<souvlaki::TrackListEntry> = entries
                 .iter()
                 .zip(artists.iter().zip(covers.iter()))
@@ -386,9 +397,9 @@ impl Media {
         self.track_list = Some(entries.iter().map(|entry| PublishedEntry { id: entry.id, track: entry.track.clone() }).collect());
     }
 
-    /// The playlists and active playlist, where MPRIS publishes them. A frame without
-    /// a change sends nothing.
-    pub fn sync_playlists(&mut self, cards: &[Card], active: Option<Playlist<'_>>) {
+    /// The playlists and active playlist, where MPRIS publishes them, without those in
+    /// `hidden`. A frame without a change sends nothing.
+    pub fn sync_playlists(&mut self, cards: &[Card], hidden: &[String], active: Option<Playlist<'_>>) {
         if !MPRIS {
             return;
         }
@@ -398,8 +409,8 @@ impl Media {
             return;
         }
         let list_changed = self.playlists.as_ref().is_none_or(|published| {
-            listed_playlists(cards).count() != published.len()
-                || published.iter().zip(listed_playlists(cards)).any(|(published, listed)| {
+            listed_playlists(cards, hidden).count() != published.len()
+                || published.iter().zip(listed_playlists(cards, hidden)).any(|(published, listed)| {
                     published.id != listed.id || published.name != listed.name || published.icon.as_deref() != listed.icon
                 })
         });
@@ -415,7 +426,7 @@ impl Media {
         }
 
         if list_changed {
-            let listed: Vec<Playlist> = listed_playlists(cards).collect();
+            let listed: Vec<Playlist> = listed_playlists(cards, hidden).collect();
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
             if let Some(controls) = &mut self.controls {
                 let _ = controls.set_playlists(&listed);
@@ -494,9 +505,11 @@ impl From<&Playlist<'_>> for PublishedPlaylist {
     }
 }
 
-/// The playlists among `cards`, as the Playlists interface lists them.
-fn listed_playlists(cards: &[Card]) -> impl Iterator<Item = Playlist<'_>> + '_ {
+/// The playlists among `cards`, as the Playlists interface lists them: those in `hidden`
+/// are out of sight in the app too.
+fn listed_playlists<'a>(cards: &'a [Card], hidden: &'a [String]) -> impl Iterator<Item = Playlist<'a>> {
     cards.iter().filter_map(|card| match &card.target {
+        Target::Playlist(id) if hidden.contains(id) => None,
         Target::Playlist(id) => Some(Playlist { id: id.as_str(), name: card.title.as_str(), icon: card.icon_url() }),
         Target::Album(_) | Target::Artist(_) | Target::Song(_) => None,
     })

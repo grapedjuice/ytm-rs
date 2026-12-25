@@ -51,7 +51,7 @@ impl App {
         let name = card.map_or(playing_name, |card| card.title.clone());
         let icon = card
             .and_then(|card| card.icon_url().map(str::to_owned))
-            .or_else(|| self.lists.get(&id).and_then(|opened| crate::model::pick(&opened.c.thumbs, 120).map(str::to_owned)));
+            .or_else(|| self.lists.get(&id).and_then(|opened| crate::model::pick_thumb(&opened.c.thumbs, 120).map(|t| t.url.clone())));
         Some(PlayingPlaylist { id, name, icon })
     }
 

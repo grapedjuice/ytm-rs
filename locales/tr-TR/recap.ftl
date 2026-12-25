@@ -18,7 +18,7 @@ recap-share-card = Paylaşım kartı
 recap-error = Dinleme geçmişi okunamadı
 recap-empty = Bu dönemde henüz bir şey çalınmadı
 recap-empty-all = Henüz bir şey çalınmadı
-recap-empty-desc = Bu bilgisayarda müzik dinledikçe Özet'iniz dolar. 30 saniye veya daha uzun bir şarkı, yarısını ya da 4 dakikasını dinlediğinizde bir çalma sayılır.
+recap-empty-desc = Bu bilgisayarda müzik dinledikçe Özetiniz dolar. 30 saniye veya daha uzun bir şarkı, yarısını ya da 4 dakikasını dinlediğinizde bir çalma sayılır.
 recap-empty-go = Çalacak bir şey bul
 
 # The page opens with the time heard in large type ("135 hours"); this reads on from it.
@@ -165,7 +165,7 @@ recap-source-queue = Sıra
 recap-source-history = Geçmiş
 recap-source-downloads = İndirilenler
 recap-source-uploads = Yüklemeler
-recap-source-other = Başka yerler
+recap-source-other = Diğer
 
 ## Share cards. $period in these is "Last 30 days", "2026" or "All time"; in the ones
 ## with a $period select it is "week", "month", "year" or "all", with $year for "year".
@@ -244,7 +244,7 @@ recap-save-slide = Slaytı PNG olarak kaydet
 recap-copy-png = PNG'yi kopyala
 recap-save-png = Kaydet
 recap-save-as = Yer seç…
-recap-save-note = Kaydet düğmesi, resmi Resimler klasörünüze koyar.
+recap-save-note = Kaydet, resmi Resimler klasörünüze kaydeder.
 recap-saving = Kaydediliyor…
 recap-making = Resim hazırlanıyor…
 recap-copied = Resim kopyalandı

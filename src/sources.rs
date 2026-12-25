@@ -388,15 +388,8 @@ async fn place(state: &State, url: &Url) -> Class {
     if let Some(known) = fresh(&state.inner().places, &name) {
         return known;
     }
-    let lookup = async {
-        // As the request that follows looks it up.
-        match crate::dns::resolver() {
-            Some(custom) => custom.lookup(&name).await,
-            None => Ok(tokio::net::lookup_host((name.as_str(), 0)).await?.map(|a| a.ip()).collect()),
-        }
-    };
-    let found = match tokio::time::timeout(CONNECT, lookup).await {
-        Ok(Ok(addrs)) => class_of_addrs(addrs.into_iter()),
+    let found = match tokio::time::timeout(CONNECT, tokio::net::lookup_host((name.as_str(), 0))).await {
+        Ok(Ok(addrs)) => class_of_addrs(addrs.map(|a| a.ip())),
         // Not found, or not in time: the request that follows says so.
         _ => return Class::Public,
     };

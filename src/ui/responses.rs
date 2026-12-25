@@ -614,6 +614,12 @@ impl App {
                     }
                 }
             }
+            Resp::Waveform { video_id, wave } => match wave {
+                Ok(wave) => {
+                    self.waveforms.insert(video_id, wave);
+                }
+                Err(e) => log::debug!("waveform {video_id}: {e}"),
+            },
             Resp::LyricsExtras { video_id, source, target, extras, generation } => {
                 // The lyrics may have been picked anew (or reset) while this was on its
                 // way, so an answer about the ones shown before is dropped.

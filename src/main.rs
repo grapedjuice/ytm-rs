@@ -84,6 +84,7 @@ mod tv;
 mod ui;
 mod update;
 mod video;
+mod waveform;
 mod webmusic;
 mod ytdlp;
 mod ytm;

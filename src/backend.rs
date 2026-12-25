@@ -2819,17 +2819,14 @@ impl Backend {
                 break;
             }
             // The song goes over to another stream of it (one refused partway, or to one of the
-            // user's own sources), but only once that one is ready: that one's, then.
-            let next = async {
-                loop {
-                    match playing() {
-                        Some(now) if Arc::ptr_eq(&now, &shared) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
-                        now => return now,
-                    }
+            // user's own sources), but only once that one is ready, and not while it's paused:
+            // that one's, then.
+            shared = loop {
+                match playing() {
+                    Some(now) if Arc::ptr_eq(&now, &shared) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+                    now => break now.ok_or_else(|| anyhow::anyhow!("its download stopped"))?,
                 }
             };
-            let next = tokio::time::timeout(std::time::Duration::from_secs(120), next).await;
-            shared = next.ok().flatten().ok_or_else(|| anyhow::anyhow!("its download stopped"))?;
         }
         let started = std::time::Instant::now();
         let wave = tokio::task::spawn_blocking(move || crate::waveform::measure(shared)).await??;

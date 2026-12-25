@@ -186,6 +186,8 @@ impl App {
                 None => {
                     let recent = self.recent_searches.iter().map(|q| crate::ytm::Suggestion { text: q.clone(), forget: Some(q.clone()) });
                     self.suggestions = (q, recent.collect(), Vec::new());
+                    // One removed, then searched again, is back to stay.
+                    self.forgetting = None;
                     self.suggest_sel = None;
                 }
             }

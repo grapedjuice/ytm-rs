@@ -60,8 +60,8 @@ pub enum Provider {
     LrclibSynced,
     LegatoSynced,
     NeteaseSynced,
-    YoutubeSynced,
     OriginalRetimed,
+    YoutubeSynced,
     UnisonPlain,
     LrclibPlain,
     NeteasePlain,
@@ -99,8 +99,8 @@ impl Provider {
         Provider::LrclibSynced,
         Provider::LegatoSynced,
         Provider::NeteaseSynced,
-        Provider::YoutubeSynced,
         Provider::OriginalRetimed,
+        Provider::YoutubeSynced,
         Provider::UnisonPlain,
         Provider::LrclibPlain,
         Provider::NeteasePlain,
@@ -1513,9 +1513,11 @@ fn original_title(title: &str) -> Option<(String, SpeedEdit)> {
     None
 }
 
+/// The original to look for when `q` is a speed edit with no synced lyrics of its own.
+/// YouTube Music's don't count: it can give an edit the original's times.
 fn original_lookup(q: &Query<'_>, sources: &[Lyrics]) -> Option<(String, SpeedEdit, f64)> {
     let duration = q.duration.filter(|d| *d > 0)?;
-    if q.main_artist.trim().is_empty() || sources.iter().any(|l| l.sync != Sync::None && usable(l)) {
+    if q.main_artist.trim().is_empty() || sources.iter().any(|l| l.provider != Provider::YoutubeSynced && l.sync != Sync::None && usable(l)) {
         return None;
     }
     let (title, edit) = original_title(q.bare_song)?;
@@ -3192,6 +3194,11 @@ Two");
         for sync in [Sync::Line, Sync::Word] {
             assert!(original_lookup(&q, &[timed(&[(1000, 500, "exact", false)], sync)]).is_none());
         }
+        // YouTube Music's times can be the original's, and the retimed ones go before them.
+        let youtube = Lyrics { provider: Provider::YoutubeSynced, ..timed(&[(1000, 500, "original's", false)], Sync::Line) };
+        assert!(original_lookup(&q, &[youtube]).is_some());
+        let at = |p| Provider::ALL.iter().position(|q| *q == p);
+        assert!(at(Provider::OriginalRetimed) < at(Provider::YoutubeSynced));
         q.bare_song = "Song";
         assert!(original_lookup(&q, &[]).is_none());
         q.bare_song = "Song (Slowed)";

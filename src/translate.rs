@@ -81,9 +81,13 @@ impl Client {
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, translate: bool) -> Option<Extras> {
-        // A romanization-only result must not satisfy a later request for translations.
-        let suffix = if translate { "" } else { "_roman_only" };
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, romanize: bool, translate: bool) -> Option<Extras> {
+        // A result with only one of the two must not satisfy a later request for both.
+        let suffix = match (romanize, translate) {
+            (true, true) => "",
+            (_, false) => "_roman_only",
+            (false, true) => "_trans_only",
+        };
         let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}{suffix}"))));
         let hash = lines_hash(lines);
         if let Some(e) = self.load(&file, hash, lines.len(), SystemTime::now()) {
@@ -119,7 +123,7 @@ impl Client {
 
         // Google for the rest.
         let need_roman: Vec<usize> = (0..uniq.len()).filter(|&i| roman[i].is_none() && non_latin(uniq[i])).collect();
-        if !need_roman.is_empty() {
+        if romanize && !need_roman.is_empty() {
             let texts: Vec<&str> = need_roman.iter().map(|&i| uniq[i]).collect();
             let rl = romanization_language(lang, &texts);
             match self.romanize(&texts, &rl).await {

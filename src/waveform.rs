@@ -63,9 +63,10 @@ fn spread(values: &[f32], n: usize) -> Vec<f32> {
 }
 
 /// Measures the song in `shared`, all of which is in memory. `None` for one that's silent,
-/// longer than `LONGEST`, or no longer kept whole. Takes a moment: not on the UI's thread.
+/// longer than `LONGEST`, live, or no longer kept whole. Takes a moment: not on the UI's thread.
 pub fn measure(shared: Arc<Shared>) -> anyhow::Result<Option<Waveform>> {
-    if !shared.is_complete() || Duration::from_millis(shared.length_ms()) > LONGEST {
+    // Reading a live stream here would take its sound from the player.
+    if shared.is_live() || !shared.is_complete() || Duration::from_millis(shared.length_ms()) > LONGEST {
         return Ok(None);
     }
     let mut song = stream::decoder_in_memory(shared.clone())?;
@@ -82,7 +83,9 @@ pub fn measure(shared: Arc<Shared>) -> anyhow::Result<Option<Waveform>> {
         if n == 0 {
             break;
         }
-        if windows.len() == most || shared.cancelled() {
+        // Stopped partway, which says nothing about the song: measured again another time.
+        anyhow::ensure!(!shared.cancelled(), "it stopped playing");
+        if windows.len() == most {
             return Ok(None);
         }
         windows.push((sum / n as f32).sqrt());

@@ -354,23 +354,6 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let title_badge = title_shows_badge(app, wide, video_mode);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
-    // Full screen's header leaves until the pointer moves, and in some themes slides away as it
-    // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
-    // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
-    let near = [header.expand(24.0), song_video_switch_at(app, ui, header).0];
-    let under_pointer = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.iter().any(|r| r.contains(p)));
-    // Not on what's under now playing: the page's own top bar is in the same place.
-    let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|f| f.layer_id == ui.layer_id() && near.iter().any(|r| r.contains_rect(f.rect)));
-    if app.fullscreen && under_pointer {
-        super::pointer_hide::keep(ui.ctx());
-    }
-    let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || egui::Popup::is_any_open(ui.ctx()), now);
-    let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
-    let header = if look.now_playing.header_autohide { header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header))) } else { header };
-    if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
-        fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
-    }
-    np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
     // it, unless this play already chose a side. A music video keeps its own: it's the only
@@ -388,6 +371,23 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         && app.song_video().is_some();
     let switch = look.now_playing.show_video_switch
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+    // Full screen's header leaves until the pointer moves, and in some themes slides away as it
+    // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
+    // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
+    let near = [header.expand(24.0), if switch { song_video_switch_at(app, ui, header).0 } else { Rect::NOTHING }];
+    let under_pointer = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.iter().any(|r| r.contains(p)));
+    // Not on what's under now playing: the page's own top bar is in the same place.
+    let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|f| f.layer_id == ui.layer_id() && near.iter().any(|r| r.contains_rect(f.rect)));
+    if app.fullscreen && under_pointer {
+        super::pointer_hide::keep(ui.ctx());
+    }
+    let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || egui::Popup::is_any_open(ui.ctx()), now);
+    let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
+    let header = if look.now_playing.header_autohide { header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header))) } else { header };
+    if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
+        fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
+    }
+    np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // Keep the switch in place. Only give up its space while the sliding controls cover it.
     let switch_at = switch.then(|| song_video_switch_at(app, ui, header).0);
     // Its actions (like, download, share…) are for what's heard: a song version

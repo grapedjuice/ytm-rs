@@ -1117,16 +1117,14 @@ fn join_preview(
     let mut at = (now + AHEAD).min(last);
     // Placing it can wait for the download, and the preview gets past it: once that much has
     // come in, the next go is quick.
-    for _ in 0..3 {
+    place(at)?;
+    for _ in 0..2 {
+        let Some(now) = playing().filter(|&now| now > at && at < last) else { break };
+        at = (now + AHEAD).min(last);
         place(at)?;
-        match playing() {
-            Some(now) if now > at && at < last => at = (now + AHEAD).min(last),
-            Some(now) => {
-                std::thread::sleep(at.saturating_sub(now));
-                break;
-            }
-            None => break,
-        }
+    }
+    if let Some(now) = playing() {
+        std::thread::sleep(at.saturating_sub(now));
     }
     Ok(at)
 }
@@ -6527,14 +6525,14 @@ mod join_preview_tests {
             (at.unwrap(), placed)
         };
         // Placed a little ahead, in time.
-        assert_eq!(join(ms(60_000), 200_000, vec![Some(ms(60_140))]), (ms(60_150), vec![ms(60_150)]));
+        assert_eq!(join(ms(60_000), 200_000, vec![Some(ms(60_100)), Some(ms(60_140))]), (ms(60_150), vec![ms(60_150)]));
         // The download took a second: once more, from where the preview is by then.
-        assert_eq!(join(ms(60_000), 0, vec![Some(ms(61_000)), Some(ms(61_145))]), (ms(61_150), vec![ms(60_150), ms(61_150)]));
+        assert_eq!(join(ms(60_000), 0, vec![Some(ms(61_000)), Some(ms(61_100)), Some(ms(61_145))]), (ms(61_150), vec![ms(60_150), ms(61_150)]));
         // Paused meanwhile, or never caught up with: it starts all the same.
-        assert_eq!(join(ms(60_000), 0, vec![None]).0, ms(60_150));
-        assert_eq!(join(ms(0), 0, vec![Some(ms(1000)), Some(ms(2000)), Some(ms(3000))]).1.len(), 3);
+        assert_eq!(join(ms(60_000), 0, vec![None, None]).0, ms(60_150));
+        assert_eq!(join(ms(0), 0, vec![Some(ms(1000)), Some(ms(2000)), Some(ms(3000))]), (ms(2150), vec![ms(150), ms(1150), ms(2150)]));
         // Near its end, not past it.
-        assert_eq!(join(ms(199_500), 200_000, vec![Some(ms(199_600))]), (ms(199_000), vec![ms(199_000)]));
+        assert_eq!(join(ms(199_500), 200_000, vec![Some(ms(199_600)), Some(ms(199_600))]), (ms(199_000), vec![ms(199_000)]));
     }
 }
 

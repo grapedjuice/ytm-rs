@@ -42,12 +42,20 @@ pub(super) fn row(ui: &egui::Ui, t: &Track, pointed: bool) -> bool {
     ui.ctx().data(|d| d.get_temp::<String>(playing_id())).is_some_and(|id| id == t.id)
 }
 
-/// The story is over: the song it plays (`id`) is the player's to go on with, if nothing else
+/// This close to its end, the story's song isn't worth going on with: it could be over before
+/// the player has loaded it, and its last seconds would be heard twice.
+const NEARLY_OVER: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The story is over: the song it plays (`song`) is the player's to go on with, if nothing else
 /// was playing. Where in it that is, for `play_list_carrying`, which the preview plays on till.
-pub(super) fn hand_over(app: &mut App, id: &str) -> Option<std::time::Duration> {
-    let on = app.hook_preview.on.as_ref().is_some_and(|(on, whole)| *whole && on == id);
-    // A song still loading takes over by itself.
-    let at = app.audio.status.preview_alone_at().filter(|_| on && app.recap.story_sound && !app.buffering)?;
+pub(super) fn hand_over(app: &mut App, song: &Track) -> Option<std::time::Duration> {
+    let on = app.hook_preview.on.as_ref().is_some_and(|(on, whole)| *whole && *on == song.id);
+    // What the listener asked for since takes over by itself.
+    let asked = app.buffering || app.play_on_its_way();
+    let at = app.audio.status.preview_alone_at().filter(|_| on && app.recap.story_sound && !asked)?;
+    if song.duration.is_some_and(|d| d > 0 && at + NEARLY_OVER > std::time::Duration::from_secs(d.into())) {
+        return None;
+    }
     app.hook_preview.on = None;
     Some(at)
 }

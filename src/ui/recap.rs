@@ -159,7 +159,7 @@ pub(super) fn close_story(app: &mut App) {
     let song = story_song(app);
     app.recap.story = None;
     let (Some(song), Some(stats)) = (song, app.recap.stats()) else { return };
-    let Some(at) = super::hook_preview::hand_over(app, &song.id) else { return };
+    let Some(at) = super::hook_preview::hand_over(app, &song) else { return };
     app.queue_source = None;
     app.queue_list = None;
     // A radio still on its way was for the queue this replaces.

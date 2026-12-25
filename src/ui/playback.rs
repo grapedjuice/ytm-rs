@@ -553,6 +553,11 @@ impl App {
         self.start_current(at, true, start);
     }
 
+    /// Something the listener asked for is still being looked up, and plays once it's found.
+    pub(super) fn play_on_its_way(&self) -> bool {
+        self.play_pending.is_some() || self.offline_play_pending.is_some() || self.link_pending.as_ref().is_some_and(plays)
+    }
+
     /// Whatever was about to play doesn't: something else does.
     pub(super) fn drop_pending_play(&mut self) {
         self.play_pending = None;
@@ -995,7 +1000,11 @@ impl App {
         let handoff = self.handoff && (from_start || self.jam.guest());
         // `Stop` would end the preview, which is to play on till its song has loaded.
         let carry = matches!(start, Start::Carry(_));
-        self.audio.status.carry_gen.store(if carry { self.generation } else { 0 }, Ordering::Release);
+        let carried_before = self.audio.status.carry_gen.swap(if carry { self.generation } else { 0 }, Ordering::AcqRel) != 0;
+        if carried_before && !carry {
+            // Skipped before it took over: nothing else would end the preview if this one fails.
+            self.audio.send(AudioCmd::EndPreview);
+        }
         self.audio.send(if handoff || carry { AudioCmd::Handoff } else { AudioCmd::Stop });
         self.song_sound.crossfading_into = (handoff && self.crossfade).then_some(self.generation);
         self.audio.send(AudioCmd::Warm);

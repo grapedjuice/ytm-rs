@@ -41,6 +41,9 @@ mod playback;
 mod pointer_hide;
 mod queue;
 mod ratings;
+mod recap;
+mod recap_cards;
+mod recap_share;
 mod responses;
 mod resume;
 mod row_drag;
@@ -109,6 +112,8 @@ pub enum Page {
     Jam,
     /// Listen again's own page: its longer list, by the browse params its More link carried.
     ListenAgain(Option<String>),
+    /// Recap: listening stats from the history on this computer.
+    Recap,
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -668,6 +673,8 @@ pub struct App {
     /// How long until the check after that, doubling each time up to [`ONLINE_WAIT_MOST`].
     online_wait: f64,
     search_text: String,
+    /// Searches made signed out, the last one first. Signed in, the account keeps its own.
+    recent_searches: Vec<String>,
     /// What was typed, the search terms for it, and the songs, artists and albums it
     /// most likely means.
     suggestions: (String, Vec<crate::ytm::Suggestion>, Vec<Card>),
@@ -1035,6 +1042,10 @@ pub struct App {
     /// for every song. Its room is saved, as a taste.
     reverb: u8,
     reverb_room: crate::audio::reverb::RoomSize,
+    /// The bass boost, 0 (off) to 100: not saved, like the reverb.
+    bass: u8,
+    /// The pitch goes with the speed for now, whatever `keep_pitch` says (not saved).
+    pitch_follows: bool,
     /// Songs with a sound of their own. While one plays, the equalizer and the speed's
     /// fields above are that song's, and the usual ones wait in here.
     song_sound: song_sound::SongSound,
@@ -1152,6 +1163,8 @@ pub struct App {
     hook_preview: hook_preview::HookPreview,
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
+    /// The Recap page, its story and share cards.
+    recap: recap::Recap,
     signing_in: Arc<AtomicBool>,
     cookie_import_open: bool,
     cookie_input: String,
@@ -1217,6 +1230,8 @@ pub struct App {
     /// A left click on the tray icon plays or pauses instead of bringing the window back
     /// (on some Linux desktops a click opens the icon's menu instead).
     tray_click_plays: bool,
+    /// Settings › Window › Keep the window on top: the full window's, not the mini player's.
+    window_on_top: bool,
     /// When a tray click that plays or pauses came, while it may still turn out a double-click.
     tray_click: Option<std::time::Instant>,
     /// When a tray click last showed or hid the window, so a double-click does it only once.
@@ -1329,6 +1344,40 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
         *g = parts.next()?.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(-crate::audio::eq::MAX_DB, crate::audio::eq::MAX_DB);
     }
     parts.next().is_none().then_some(out)
+}
+
+/// How many searches made signed out are kept: as many as the account's list shows.
+const RECENT_SEARCHES: usize = 8;
+
+/// Notes a search made signed out, the last one first.
+fn remember_search(searches: &mut Vec<String>, query: &str) {
+    let query = query.trim();
+    if query.is_empty() {
+        return;
+    }
+    searches.retain(|q| q != query);
+    searches.insert(0, query.to_owned());
+    searches.truncate(RECENT_SEARCHES);
+}
+
+#[cfg(test)]
+mod recent_search_tests {
+    use super::{RECENT_SEARCHES, remember_search};
+
+    #[test]
+    fn a_search_made_again_moves_up_and_the_oldest_go() {
+        let mut searches = Vec::new();
+        for q in ["  first ", "second", " first", "   "] {
+            remember_search(&mut searches, q);
+        }
+        assert_eq!(searches, ["first", "second"]);
+        for n in 0..RECENT_SEARCHES {
+            remember_search(&mut searches, &n.to_string());
+        }
+        assert_eq!(searches.len(), RECENT_SEARCHES);
+        assert_eq!(searches[0], (RECENT_SEARCHES - 1).to_string());
+        assert!(!searches.contains(&"first".to_owned()));
+    }
 }
 
 impl App {
@@ -1451,6 +1500,7 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let recap = recap::Recap::new(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
         let mut app = Self {
             song_sound: song_sound::SongSound::load(backend.data_dir(), get("podcast_speed").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(crate::audio::tempo::MIN_SPEED, crate::audio::tempo::MAX_SPEED)),
@@ -1517,6 +1567,7 @@ impl App {
             online_check: None,
             online_wait: ONLINE_WAIT_FIRST,
             search_text: String::new(),
+            recent_searches: get("recent_searches").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
             suggestions: Default::default(),
             suggest_sel: None,
             suggest_round: 0,
@@ -1665,6 +1716,7 @@ impl App {
             start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
                 .filter(|s| crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)),
             tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
+            window_on_top: get("window_on_top").is_some_and(|v| v == "1"),
             tray_click: None,
             tray_toggled: None,
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
@@ -1785,6 +1837,8 @@ impl App {
             transpose: 0,
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
+            bass: 0,
+            pitch_follows: false,
             sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
@@ -1855,6 +1909,7 @@ impl App {
             recognizing: Default::default(),
             hook_preview: Default::default(),
             jam: Default::default(),
+            recap,
             toast: None,
             toast_after_unlike: None,
             undo: None,
@@ -1923,6 +1978,7 @@ impl App {
             Ok("settings") => app.go(Page::Settings),
             Ok("transfer") => app.go(Page::Transfer),
             Ok("jam") => app.go(Page::Jam),
+            Ok("recap") => app.go(Page::Recap),
             Ok(p) if p.starts_with("album:") => app.go(Page::Album(p[6..].to_owned())),
             Ok(p) if p.starts_with("mood:") => app.go(Page::Mood(p[5..].to_owned())),
             Ok(p) if p.starts_with("artist:") => app.go(Page::Artist(p[7..].to_owned())),
@@ -2021,6 +2077,13 @@ impl App {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, page: Page) {
+        // Not the one the Spotify import makes for a song.
+        if let Page::Search(q) = &page
+            && !self.logged_in
+            && self.xfer.signed_out_query.as_ref() != Some(q)
+        {
+            remember_search(&mut self.recent_searches, q);
+        }
         // An episode's show stands where a song's artist does; it opens as the playlist it is.
         let page = match page {
             Page::Artist(id) if crate::ytm::list_id(&id) != id => Page::Playlist(id),
@@ -2775,6 +2838,11 @@ impl eframe::App for App {
             self.set_mini(ctx, on, now);
         }
         self.mini.tick(ctx, now, self.fullscreen);
+        // Not over the sign-in window, which is another process's, or a system file picker:
+        // both are ordinary windows.
+        let signing_in = self.signing_in.load(Ordering::Relaxed) || self.transfer.signing_in.load(Ordering::Relaxed);
+        let picking = PICKERS_OPEN.load(Ordering::Relaxed) > 0;
+        self.mini.sync_full_level(ctx, self.window_on_top && !signing_in && !picking, self.in_tray);
         self.mini.snap_after_swipe(ctx, frame, now);
         #[cfg(target_os = "macos")]
         self.mini.sync_spaces(frame);
@@ -2857,6 +2925,9 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs_f64((t + hold - wall).max(0.0) + 0.01));
         }
         recognize::tick(self, ctx);
+        if self.page != Page::Recap || self.mini.busy() {
+            recap::leave(self);
+        }
         hook_preview::tick(self, ctx);
         // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a
         // page with something moving (the playing row's bars, a drifting background) run at
@@ -3319,6 +3390,7 @@ impl eframe::App for App {
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
+        recap::overlays(self, &ctx);
         self.draw_move_downloads(&ctx, frame);
         palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
@@ -3484,6 +3556,7 @@ impl App {
             playlists: self.library.as_ref().map(|l| l.playlists.clone()).or_else(|| self.sidebar_cache.clone()).unwrap_or_default(),
         });
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
+        storage.set_string("recent_searches", serde_json::to_string(&self.recent_searches).unwrap_or_default());
         storage.set_string("normalize", self.normalize.key().to_owned());
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("volume_step", self.volume_step.to_string());
@@ -3563,6 +3636,7 @@ impl App {
         storage.set_string("auto_mini_on_focus_loss", b(self.auto_mini_on_focus_loss));
         storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
+        storage.set_string("window_on_top", b(self.window_on_top));
         storage.set_string("mini_x11", b(self.mini_x11));
         storage.set_string("song_notifications", b(self.song_notifications));
         storage.set_string("media_controls", b(self.media_controls));
@@ -4101,8 +4175,9 @@ fn offline_text(on_downloads: bool) -> &'static str {
 }
 
 /// `msg` without the request URLs reqwest's errors name ("… for url (https://…)"), which
-/// tell a listener nothing and run a toast across the window (#361). The log keeps them.
-fn without_urls(mut msg: String) -> String {
+/// tell a listener nothing and run a toast across the window (#361), and name the song a
+/// lyrics search was for, which the log leaves out too (`main.rs`).
+pub fn without_urls(mut msg: String) -> String {
     const AT: &str = " for url (";
     while let Some(start) = msg.find(AT) {
         // Up to the bracket that closes it.

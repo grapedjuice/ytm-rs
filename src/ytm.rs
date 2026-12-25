@@ -502,7 +502,7 @@ fn parse_scoped(v: &Value) -> ScopedResults {
 pub struct Suggestion {
     pub text: String,
     /// A past search of the signed-in account: the token that removes it from the
-    /// account's search history.
+    /// account's search history. Signed out, the search itself, kept on this computer.
     pub forget: Option<String>,
 }
 

@@ -19,6 +19,7 @@ use crate::remote::RepeatMode;
 use crate::sources::{AddError, UserSource, shown};
 
 use super::hidden::Hidden;
+use super::lyrics_ask::STALLED;
 use super::pages::{divider, setting_row, settings_section, toggle};
 use super::queue::Entry;
 use super::responses::remote_move;
@@ -58,6 +59,8 @@ struct Phone {
     since: Since,
     /// The number of its last command.
     done: u64,
+    /// It counts by the speed it's told: an older one always counts as at 1x.
+    speed: bool,
 }
 
 /// What the phones were told is playing, but for the position, and where it was when.
@@ -65,6 +68,29 @@ struct Told {
     body: Map<String, Value>,
     pos: u64,
     at: Instant,
+}
+
+impl Told {
+    /// Whether it still holds, with the song now at `pos`, which it got to at `since`
+    /// (`None`: it stands still), as the phones count on from what they were told, at `speed`.
+    fn holds(&self, body: &Map<String, Value>, pos: u64, since: Option<Instant>, speed: f64) -> bool {
+        let on = since.map_or(0.0, |since| since.saturating_duration_since(self.at).as_secs_f64() * 1000.0 * speed);
+        self.body == *body && (self.pos + on as u64).abs_diff(pos) < MOVED
+    }
+}
+
+/// Where the playing song got to last, and when.
+#[derive(Default)]
+struct Got(Option<(u64, Instant)>);
+
+impl Got {
+    /// Since when it's at `pos`. `None`: it isn't heard, as it isn't `playing`, or its
+    /// download fell behind.
+    fn to(&mut self, pos: u64, playing: bool, now: Instant) -> Option<Instant> {
+        let since = self.0.filter(|(was, _)| *was == pos).map_or(now, |(_, since)| since);
+        self.0 = playing.then_some((pos, since));
+        (playing && now.duration_since(since) < STALLED).then_some(since)
+    }
 }
 
 /// A command's effect that the player may not show yet: whether it plays, or where.
@@ -131,6 +157,7 @@ pub(super) struct Phones {
     ledger: Option<Ledger>,
     connected: Vec<Phone>,
     told: Option<Told>,
+    got: Got,
     /// A command was done since: they're told again, even if nothing changed.
     due: bool,
     settling: Option<Settling>,
@@ -424,8 +451,8 @@ impl App {
                 Event::Closed { serial } => self.phones.connected.retain(|p| p.serial != serial),
                 // Not of one that was forgotten or replaced by now.
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
-                Event::Open { serial, name, kinds, since } => {
-                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, since, done: 0 });
+                Event::Open { serial, name, kinds, since, speed } => {
+                    self.phones.connected.push(Phone { serial, name, untold: kinds.clone(), kinds, since, done: 0, speed });
                     self.phones.due = true;
                 }
                 Event::Asked { serial, ask, room } if ask.kind() == Some(Kind::Sources) => match self.sources_known() {
@@ -591,11 +618,18 @@ impl App {
     fn tell_state(&mut self, ctx: &egui::Context) {
         if self.phones.connected.is_empty() {
             self.phones.told = None;
+            self.phones.got = Got::default();
             self.phones.settling = None;
             return;
         }
         let playing = self.playing() && !self.buffering;
         let at = self.current_at();
+        let since = self.phones.got.to(millis(at), playing, Instant::now());
+        let stalled = playing && since.is_none();
+        if stalled {
+            // Nothing else may draw a frame as it goes on.
+            ctx.request_repaint_after(STALLED);
+        }
         if let Some(s) = &self.phones.settling {
             // The player has it a moment after it's told to. Until then, a phone that shows
             // its tap already would see it taken back.
@@ -608,12 +642,12 @@ impl App {
         }
         let heard = self.playing_track();
         let track = self.current();
-        let Value::Object(body) = json!({
+        let Value::Object(mut body) = json!({
             "track": track,
             "index": self.queue.index.unwrap_or(0),
             "count": self.queue.entries.len(),
             "playing": playing,
-            "loading": self.buffering,
+            "loading": self.buffering || stalled,
             "dur": self.audio.status.duration().map(millis).or(track.and_then(|t| t.duration).map(|s| u64::from(s) * 1000)).unwrap_or(0),
             "liked": self.heard_liked(),
             "disliked": heard.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
@@ -625,12 +659,13 @@ impl App {
         }) else {
             return;
         };
+        let speed = (f64::from(self.audio.status.speed()) * 1000.0).round() / 1000.0;
+        if speed != 1.0 {
+            body.insert("speed".into(), speed.into());
+        }
+        let counted = if self.phones.connected.iter().all(|p| p.speed) { speed } else { 1.0 };
         let pos = millis(at);
-        let as_told = self.phones.told.as_ref().is_some_and(|t| {
-            let by_now = t.pos + if playing { millis(t.at.elapsed()) } else { 0 };
-            t.body == body && by_now.abs_diff(pos) < MOVED
-        });
-        if as_told && !self.phones.due {
+        if !self.phones.due && self.phones.told.as_ref().is_some_and(|t| t.holds(&body, pos, since, counted)) {
             return;
         }
         let mut whole = body.clone();
@@ -1195,6 +1230,46 @@ mod tests {
         assert_eq!(changed(&before, &now), [Kind::Sound, Kind::Hidden]);
         let all = Seen { themes: 2, sources: 2, ..now };
         assert_eq!(changed(&before, &all), Kind::ALL);
+    }
+
+    /// How many times a phone that counts at `counted` is told of a song, with a look every
+    /// 100 ms at where it is, in ms: `at(looks)`.
+    fn times_told(counted: f64, looks: u64, at: impl Fn(u64) -> u64) -> usize {
+        let (start, mut got, mut told, mut times) = (Instant::now(), Got::default(), None::<Told>, 0);
+        for n in 0..looks {
+            let (now, pos) = (start + Duration::from_millis(n * 100), at(n));
+            let since = got.to(pos, true, now);
+            let body = Map::from_iter([("loading".to_owned(), since.is_none().into())]);
+            if !told.as_ref().is_some_and(|t| t.holds(&body, pos, since, counted)) {
+                told = Some(Told { body, pos, at: now });
+                times += 1;
+            }
+        }
+        times
+    }
+
+    #[test]
+    fn a_song_at_any_speed_is_told_once() {
+        for tenths in [5, 10, 15, 20] {
+            assert_eq!(times_told(tenths as f64 / 10.0, 3000, |n| n * 10 * tenths), 1, "{tenths}");
+        }
+        // An older phone counts as at 1x, and is put right as it goes wrong.
+        assert!(times_told(1.0, 600, |n| n * 150) >= 25);
+        // Moved by someone.
+        assert_eq!(times_told(1.0, 600, |n| n * 100 + if n < 300 { 0 } else { 30_000 }), 2);
+    }
+
+    #[test]
+    fn a_stall_is_told_as_it_begins_and_as_it_ends() {
+        for tenths in [10, 20] {
+            // Nothing comes for 20 s, five seconds in.
+            let at = |n: u64| (n.min(50) + n.saturating_sub(250)) * 10 * tenths;
+            assert_eq!(times_told(tenths as f64 / 10.0, 600, at), 3, "{tenths}");
+        }
+        // Nor is a song that's paused heard.
+        let (mut got, now) = (Got::default(), Instant::now());
+        assert!(got.to(5000, false, now).is_none());
+        assert_eq!(got.to(5000, true, now + STALLED * 2), Some(now + STALLED * 2));
     }
 
     #[test]

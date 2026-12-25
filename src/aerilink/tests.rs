@@ -372,7 +372,7 @@ impl Fake {
     }
 }
 
-const ALL: [&str; 6] = ["remote", "play", "themes", "sound", "hidden", "sources"];
+const ALL: [&str; 7] = ["remote", "play", "speed", "themes", "sound", "hidden", "sources"];
 
 #[tokio::test]
 async fn a_phone_pairs_and_connects() {
@@ -644,7 +644,7 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     assert_eq!(caps, json!(ALL));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
-    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..5]).await;
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..6]).await;
     let (mut kinds, mut closed) = (None, false);
     while kinds.is_none() || !closed {
         match desk.event().await {
@@ -712,7 +712,7 @@ async fn sources_are_kept_the_same_since_both_share_them() {
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.since().await, first);
     // Until one of them doesn't: then it starts anew.
-    let _phone = desk.session(PHONE, &[1; 32], &ALL[..5]).await;
+    let _phone = desk.session(PHONE, &[1; 32], &ALL[..6]).await;
     assert_eq!(desk.since().await.sources, 0);
     std::thread::sleep(Duration::from_millis(20));
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
@@ -829,6 +829,21 @@ async fn it_tells_whats_playing_as_it_changes_and_where_it_is() {
 }
 
 #[tokio::test]
+async fn a_phone_says_whether_it_counts_by_the_speed() {
+    let desk = desk();
+    desk.knows(PHONE, [1; 32], false);
+    for (caps, counts) in [(&["remote", "play"][..], false), (&ALL[..], true)] {
+        let _phone = desk.session(PHONE, &[1; 32], caps).await;
+        let speed = loop {
+            if let Event::Open { speed, .. } = desk.event().await {
+                break speed;
+            }
+        };
+        assert_eq!(speed, counts);
+    }
+}
+
+#[tokio::test]
 async fn a_phone_without_the_remote_isnt_told_whats_playing() {
     let desk = desk().await;
     desk.knows(PHONE, [1; 32], false);
@@ -879,7 +894,7 @@ async fn one_that_asks_faster_than_its_done_waits() {
 // ---- what's asked ----
 
 fn all() -> Caps {
-    Caps { remote: true, play: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
+    Caps { remote: true, play: true, speed: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
 }
 
 fn read(v: Value) -> Option<Ask> {

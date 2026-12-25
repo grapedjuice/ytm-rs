@@ -277,8 +277,9 @@ pub enum Event {
     Paired { name: String },
     /// A phone is forgotten, but that couldn't be saved: it's back at the next start.
     NotForgotten { name: String },
-    /// A phone connected. `kinds`: what both sides keep the same, and since when.
-    Open { serial: u64, name: String, kinds: Vec<Kind>, since: Since },
+    /// A phone connected. `kinds`: what both sides keep the same, and since when. `speed`: it
+    /// counts by the speed it's told.
+    Open { serial: u64, name: String, kinds: Vec<Kind>, since: Since, speed: bool },
     Closed { serial: u64 },
     /// `room`: until it's dropped, this counts as one of the messages that wait for the app.
     Asked { serial: u64, ask: Ask, room: OwnedSemaphorePermit },
@@ -1155,6 +1156,8 @@ impl Mouth {
 struct Caps {
     remote: bool,
     play: bool,
+    /// The phone counts by the speed the state has. Without it, always as at 1x.
+    speed: bool,
     kinds: Vec<Kind>,
     /// How far the phone's clock is ahead of this computer's (ms).
     ahead: i64,
@@ -1194,7 +1197,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     // Each way has a count of its own, so two of them, each used one way, are one.
     let mut mouth = Mouth { write, cipher: Cipher::with(d2p, p2d), last: Instant::now() };
     let mut ear = Ear { read, cipher: Cipher::with(d2p, p2d), raw: Vec::new(), plain: Vec::new() };
-    let mut caps = vec!["remote", "play"];
+    let mut caps = vec!["remote", "play", "speed"];
     caps.extend(Kind::ALL.into_iter().filter(|k| *k != Kind::Sources || known.1).map(Kind::key));
     let hello = json!({ "t": "hello", "app": "desktop", "ver": env!("CARGO_PKG_VERSION"), "name": shared.name, "now": crate::unix_ms(), "caps": caps });
     mouth.say(&hello.to_string()).await?;
@@ -1209,7 +1212,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let both = |cap: &str| caps.contains(&cap) && theirs.contains(&cap);
     let clock = hello.get("now").and_then(Value::as_i64).unwrap_or_default();
     let ahead = clock.saturating_sub_unsigned(crate::unix_ms());
-    let caps = Caps { remote: both("remote"), play: both("play"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
+    let caps = Caps { remote: both("remote"), play: both("play"), speed: both("speed"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
     let name = phone_name(&hello);
     Ok(Proven { ear, mouth, id, name, known, caps })
 }
@@ -1222,7 +1225,7 @@ async fn talk(link: Proven, shared: &Arc<Shared>) -> Result<(), End> {
     drop(known);
     log::info!("link: phone {id} connected ({} kinds shared)", caps.kinds.len());
     keep_phones(shared);
-    shared.emit(Event::Open { serial, name, kinds: caps.kinds.clone(), since });
+    shared.emit(Event::Open { serial, name, kinds: caps.kinds.clone(), since, speed: caps.speed });
     let end = tokio::select! {
         end = listen(&mut ear, &caps, serial, shared) => end,
         end = speak(&mut mouth, (&mut to_send, &waiting), &mut state, &caps, serial, shared) => end,

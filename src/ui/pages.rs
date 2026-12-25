@@ -4042,6 +4042,11 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             setting_row(ui, tr!("settings-roman-only"), Some(tr!("settings-roman-only-desc")), |ui| {
                 toggle(ui, &mut app.roman_only, tr!("settings-roman-only"));
             });
+            divider(ui);
+            let label = tr!("settings-skip-romanization");
+            setting_row(ui, label, Some(tr!("settings-skip-romanization-desc")), |ui| {
+                language_exceptions(ui, label, &mut app.lyric_prefs.skip_romanization);
+            });
         }
         divider(ui);
         setting_row(ui, tr!("settings-translation"), Some(tr!("settings-translation-desc")), |ui| {
@@ -4065,7 +4070,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         divider(ui);
         let label = tr!("settings-skip-translation");
         setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
-            translation_exceptions(ui, label, &mut app.lyric_prefs);
+            language_exceptions(ui, label, &mut app.lyric_prefs.skip_translation);
         });
         divider(ui);
         setting_row(ui, tr!("settings-translation-size"), Some(tr!("settings-translation-size-desc")), |ui| {
@@ -4473,7 +4478,7 @@ impl LyricsLanguage {
 }
 
 /// Keep the menu open for several picks. The interface language changes only on restart.
-fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_prefs::Prefs) {
+fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections::BTreeSet<&'static str>) {
     static LANGUAGES: std::sync::OnceLock<Vec<LyricsLanguage>> = std::sync::OnceLock::new();
     let languages = LANGUAGES.get_or_init(|| {
         let mut names: Vec<_> = super::lyric_prefs::source_languages().map(|(code, key)| {
@@ -4484,7 +4489,6 @@ fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_pre
         names.sort_by_cached_key(|lang| lang.name.to_lowercase());
         names
     });
-    let selected = &mut prefs.skip_translation;
     let names = languages.iter().filter(|lang| selected.contains(lang.code)).map(|lang| lang.name.as_str()).collect::<Vec<_>>().join(", ");
     let button = dropdown_button(ui, if names.is_empty() { crate::tr!("ui-none") } else { &names }, 210.0, label);
     widgets::menu_popup(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {

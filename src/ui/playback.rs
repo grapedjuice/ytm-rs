@@ -167,6 +167,10 @@ impl App {
         self.queue.current()
     }
 
+    pub(super) fn romanize_lyrics(&self, lyrics: &Lyrics) -> bool {
+        self.show_roman && !self.lyric_prefs.skips_romanization(lyrics.language.as_deref())
+    }
+
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
@@ -190,9 +194,10 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target_for(l.language.as_deref()).to_owned();
+        let romanize = self.romanize_lyrics(l);
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone());
-        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, self.show_roman, translate, || needs_extras(l, &target, self.show_roman, translate)) else {
+        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, || needs_extras(l, &target, romanize, translate)) else {
             return;
         };
         let generation = self.lyrics_extras_gen + 1;

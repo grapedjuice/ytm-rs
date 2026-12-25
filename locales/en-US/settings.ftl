@@ -285,6 +285,8 @@ settings-skip-non-music-parts-desc = Jump over talking, skits and sponsor breaks
 
 settings-romanization = Romanization
 settings-romanization-desc = Japanese, Korean, Chinese, Cyrillic and other scripts in Latin letters. Timed with the lyrics when the source has it.
+settings-skip-romanization = Don't romanize these languages
+settings-skip-romanization-desc = Keep the original script when the lyrics source identifies one of these languages. Translation still works.
 settings-roman-only = Romanized lyrics only
 settings-roman-only-desc = Show the romanization in place of each line. Keep the original where no romanization is available.
 settings-translation = Translation

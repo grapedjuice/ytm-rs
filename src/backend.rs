@@ -2811,11 +2811,16 @@ impl Backend {
 
     /// The shape of `video_id`, the song playing: waits for all of it to have downloaded.
     async fn waveform(&self, video_id: &str) -> anyhow::Result<Option<crate::waveform::Waveform>> {
-        let playing = self.current.lock().unwrap().as_ref().filter(|(id, _)| id == video_id).map(|(_, s)| s.clone());
-        let shared = playing.ok_or_else(|| anyhow::anyhow!("not playing any more"))?;
-        shared.finished().await;
-        // Skipped, or refused partway: the next stream of it may come whole.
-        anyhow::ensure!(!shared.cancelled() && shared.error().is_none(), "its download stopped");
+        let playing = || self.current.lock().unwrap().as_ref().filter(|(id, _)| id == video_id).map(|(_, s)| s.clone());
+        let mut shared = playing().ok_or_else(|| anyhow::anyhow!("not playing any more"))?;
+        loop {
+            shared.finished().await;
+            if !shared.cancelled() && shared.error().is_none() {
+                break;
+            }
+            // Gone over to another stream of it partway (one of the user's own sources): that one's.
+            shared = playing().filter(|now| !Arc::ptr_eq(now, &shared)).ok_or_else(|| anyhow::anyhow!("its download stopped"))?;
+        }
         let started = std::time::Instant::now();
         let wave = tokio::task::spawn_blocking(move || crate::waveform::measure(shared)).await??;
         log::debug!("waveform {video_id}: measured in {:.1?}", started.elapsed());

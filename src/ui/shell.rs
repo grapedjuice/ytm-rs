@@ -2065,6 +2065,9 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 const SEEK_LIP: f32 = 6.0;
 /// How high YouTube's "Most replayed" graph rises over the progress line, shown in full.
 const HEAT_H: f32 = 36.0;
+/// How much of the song's shape can be clicked before it's pointed at: what now playing
+/// leaves empty at its bottom edge.
+const WAVE_GRAB: f32 = 20.0;
 /// How long Alt is held on its own before the graph shows: not for a quick Alt+Tab.
 const ALT_WAIT: f64 = 0.25;
 
@@ -2313,9 +2316,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };
     let wave_open = wave.is_some() && !open && (app.np_open || pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged));
     let wave_shown = if wave.is_some() { theme::anim_bool(ui.ctx(), "wave-shown", wave_open, 0.2) } else { 0.0 };
-    // How far up either of them is.
+    // How far up either of them is, and how much of that takes the pointer: in now playing
+    // the shape is always up, and not pointed at it leaves the page's last row its clicks.
     let risen = heat_shown.max(wave_shown);
-    ui.ctx().data_mut(|d| d.insert_temp(heat_id, risen));
+    ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown.max(wave_shown * h.max(WAVE_GRAB / HEAT_H))));
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };

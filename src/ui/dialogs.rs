@@ -11,6 +11,67 @@ use crate::ytm::Duplicates;
 
 use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, SongCredits, notes, pages, widgets};
 
+/// State for the manual lyrics search and local file import dialog.
+pub(super) struct ManualLyrics {
+    pub(super) video_id: String,
+    pub(super) title: String,
+    pub(super) artist: String,
+    pub(super) album: String,
+    pub(super) duration: String,
+    pub(super) track_duration_ms: i32,
+    pub(super) searching: bool,
+    pub(super) generation: u64,
+    pub(super) results: Option<Result<crate::lyrics::LyricsSet, String>>,
+    pub(super) import_error: Option<String>,
+    /// The import picker, reading the file and parsing it run on their own thread; this is
+    /// where it hands back the lyrics, or why it couldn't.
+    pub(super) picked_import: std::sync::Arc<std::sync::Mutex<Option<Result<crate::lyrics::Lyrics, String>>>>,
+}
+
+/// The most a lyrics file may be: a `.lrc` is a few KiB, and the picker shouldn't read
+/// something huge into memory because it was pointed at the wrong file.
+const IMPORT_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Read a picked lyrics file off the UI thread: its size, its encoding (UTF-8 with or
+/// without a BOM, or UTF-16 by its BOM), and a message that says which part went wrong.
+fn read_import_file(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    let io = |e: std::io::Error| crate::tr!("dialog-lyrics-import-failed", error = e.to_string());
+    // Read no more than one byte past the limit, whatever size the file says it is (it can
+    // grow while it's read, or be something that has no size).
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).and_then(|f| f.take(IMPORT_LIMIT + 1).read_to_end(&mut bytes)).map_err(io)?;
+    if bytes.len() as u64 > IMPORT_LIMIT {
+        return Err(crate::tr!("dialog-lyrics-import-too-large", limit = (IMPORT_LIMIT / 1024 / 1024).to_string()));
+    }
+    let not_text = || crate::tr!("dialog-lyrics-import-not-utf8").to_owned();
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16(rest, true).ok_or_else(not_text);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return utf16(rest, false).ok_or_else(not_text);
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| not_text())
+}
+
+/// A UTF-16 file's text, little or big endian, by its BOM. None when it isn't whole
+/// UTF-16: an odd byte left over, or a half of a pair on its own.
+fn utf16(bytes: &[u8], le: bool) -> Option<String> {
+    let (units, rest) = bytes.as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    let units: Vec<u16> = units.iter().map(|c| if le { u16::from_le_bytes(*c) } else { u16::from_be_bytes(*c) }).collect();
+    String::from_utf16(&units).ok()
+}
+
+/// A picked lyrics file read and parsed (off the UI thread), for a song `song_ms` long.
+fn import_lyrics(path: &std::path::Path, song_ms: i32) -> Result<crate::lyrics::Lyrics, String> {
+    let text = read_import_file(path)?;
+    crate::lyrics::from_local_file(&text, song_ms).ok_or_else(|| crate::tr!("dialog-lyrics-import-empty").to_owned())
+}
+
 /// A large download asked about before it starts, even while another dialog is open.
 pub(super) struct DownloadConfirmation {
     pub target: Option<Target>,
@@ -81,13 +142,50 @@ impl DownloadConfirmations {
 }
 
 impl App {
+    /// Whether something is open, or waiting to be answered, that a question nobody here
+    /// asked for (a theme link's, or about moving the downloads) must not cover or close.
+    /// Modals drawn elsewhere count by their layer, which the caller looks at.
+    pub(super) fn something_open(&self, ctx: &egui::Context) -> bool {
+        self.dialog.is_some()
+            || self.done_adds.waiting()
+            || !self.download_confirmations.is_empty()
+            || self.backup_prompt == BackupPrompt::Open
+            || self.notes_dialog.is_some()
+            || self.palette.is_open()
+            || self.hotkeys.capturing()
+            || egui::Popup::is_any_open(ctx)
+    }
+
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        if self.move_downloads.moving() {
+            return;
+        }
+        // Done added to playlists that had some of the songs: their questions, one by one,
+        // once nothing else is open.
+        if self.dialog.is_none() && !self.mini.busy() {
+            self.dialog = self.done_adds.next_question();
+        }
+        // Then a theme link's.
+        if self.themes.link_waits() {
+            let open = self.something_open(ctx) || self.mini.busy() || ctx.memory(|m| m.top_modal_layer()).is_some();
+            if let Some(question) = self.themes.next_question(open) {
+                self.dialog = Some(question);
+            }
+        }
+        // Then the one about themes with an update.
+        if self.themes.updates.waits() {
+            let open = self.something_open(ctx) || self.mini.busy() || ctx.memory(|m| m.top_modal_layer()).is_some();
+            if let Some(question) = self.themes.updates.next_question(open) {
+                self.dialog = Some(question);
+            }
+        }
         if self.dialog.is_none() {
             if !self.download_confirmations.is_empty() {
                 self.draw_download_confirmation(ctx);
             } else if self.backup_prompt == BackupPrompt::Open {
                 if self.backup_stream {
                     self.backup_prompt = BackupPrompt::Hidden;
+                    ctx.request_repaint();
                 } else {
                     self.backup_stream_dialog(ctx);
                 }
@@ -95,7 +193,8 @@ impl App {
             return;
         }
         self.draw_active_dialog(ctx);
-        if self.dialog.is_none() && !self.download_confirmations.is_empty() {
+        // What waited for it is next, the window about an update of the app too.
+        if self.dialog.is_none() {
             ctx.request_repaint();
         }
     }
@@ -110,6 +209,47 @@ impl App {
                 Some(true) => {
                     self.clear_cache(ctx);
                     self.dialog = None;
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
+        if let Some(Dialog::ConfirmClearHistory) = &self.dialog {
+            match confirm(ctx, crate::tr!("dialog-clear-history-title"), crate::tr!("dialog-clear-history-body"), crate::tr!("settings-clear"), crate::tr!("settings-clear-history")) {
+                Some(true) => {
+                    self.listening.clear();
+                    self.dialog = None;
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
+        if let Some(Dialog::ConfirmSource(source)) = &self.dialog {
+            let body = crate::tr!("dialog-add-source-body", name = source.name.as_str(), host = source.host());
+            match question(ctx, crate::tr!("dialog-add-source-title"), &body, crate::tr!("dialog-add-source"), self.accent_color()) {
+                Some(true) => {
+                    if let Some(Dialog::ConfirmSource(source)) = self.dialog.take() {
+                        super::pages::add_source(self, source);
+                    }
+                }
+                // Not added: the address isn't left in the field to be added by mistake.
+                Some(false) => {
+                    self.dialog = None;
+                    self.source_url.clear();
+                }
+                None => {}
+            }
+            return;
+        }
+        if let Some(Dialog::ConfirmTheme(slug)) = &self.dialog {
+            let (title, body, button) = super::theme_store::theme_link_question(slug);
+            match question(ctx, title, &body, button, self.accent_color()) {
+                Some(true) => {
+                    if let Some(Dialog::ConfirmTheme(slug)) = self.dialog.take() {
+                        self.install_theme(slug, true);
+                    }
                 }
                 Some(false) => self.dialog = None,
                 None => {}
@@ -150,7 +290,44 @@ impl App {
         }
         let Some(mut dialog) = self.dialog.take() else { return };
         let accent = self.accent_color();
+        // The lyrics search is a fixed-size window rather than a modal: its body changes
+        // height as results arrive, and a modal sized from its content once clips whatever
+        // grows past that. A window keeps the room the same, so the list can fill it.
+        if let Dialog::ManualLyrics(d) = &mut dialog {
+            // It's for the song that was playing when it opened: another song playing now
+            // closes it, so nothing found or imported lands on the wrong song.
+            let song_changed = self.playing_id() != Some(d.video_id.as_str());
+            let (mut body_done, mut closed) = (false, false);
+            // Not drawn once another song plays, so nothing is searched or saved for it.
+            if !song_changed {
+                let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
+                let mut open = true;
+                let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0));
+                let window = egui::Window::new(crate::tr!("dialog-lyrics-title"))
+                    .id(id)
+                    .fixed_size(size)
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                    .open(&mut open)
+                    .show(ctx, |ui| {
+                        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                            // The window sizes to what it holds: a set height, so the
+                            // results list below the buttons has the rest of it.
+                            ui.set_height(size.y - 24.0);
+                            body_done = self.manual_lyrics_dialog(ui, d, accent);
+                        });
+                    });
+                closed = window.is_none() || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            }
+            if lyrics_search_stays(song_changed, body_done, closed) {
+                self.dialog = Some(dialog);
+            }
+            return;
+        }
         let mut done = false;
+        let updates;
         let heading = match &dialog {
             Dialog::PickPlaylist { .. } => crate::tr!("ui-add-playlist"),
             Dialog::NewPlaylist { .. } => crate::tr!("ui-new-playlist"),
@@ -158,10 +335,18 @@ impl App {
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
+            Dialog::ConfirmClearHistory => crate::tr!("settings-clear-history"),
+            Dialog::ConfirmSource(_) => crate::tr!("dialog-add-source"),
+            Dialog::ConfirmTheme(_) => crate::tr!("dialog-theme-link-title"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
             Dialog::Description { title, .. } => title.as_str(),
+            Dialog::ThemeUpdates(asked) => {
+                updates = super::theme_updates::updates_heading(asked);
+                updates.as_str()
+            }
+            Dialog::ManualLyrics(_) => crate::tr!("dialog-lyrics-title"),
             Dialog::AlbumCover(_) => crate::tr!("ui-preview-album-cover"),
         }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
@@ -174,6 +359,7 @@ impl App {
             match &dialog {
                 Dialog::SongInfo { track, .. } => track.id.as_str(),
                 Dialog::Description { text, .. } => text.as_str(),
+                Dialog::ManualLyrics(d) => d.video_id.as_str(),
                 _ => "",
             },
             match &dialog {
@@ -184,7 +370,9 @@ impl App {
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
+                Dialog::ManualLyrics(_) => 9,
+                Dialog::ThemeUpdates(_) => 10,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -226,25 +414,7 @@ impl App {
                                     // isn't clicked in its place.
                                     let tick = ticks.tick(id);
                                     if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title, Some(tick))).inner {
-                                        match tick {
-                                            Tick::Off | Tick::Unknown => {
-                                                // Ticked again while its untick can be undone:
-                                                // that's the Undo (an add would find it there
-                                                // and the removal would still go).
-                                                if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
-                                                    self.undo();
-                                                } else {
-                                                    self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
-                                                }
-                                                ticks.on.insert(id.clone());
-                                            }
-                                            Tick::On if ticks.held => {}
-                                            Tick::On => {
-                                                ticks.on.remove(id);
-                                                self.untick(id.clone(), &tracks[0]);
-                                            }
-                                            Tick::Stays => {}
-                                        }
+                                        ticks.toggle(id);
                                     }
                                 }
                             }
@@ -254,9 +424,14 @@ impl App {
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
                         }
-                        // Each tick applies right away, so there's nothing to cancel.
                         ui.add_space(18.0);
-                        done |= done_button(ui);
+                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("ui-done"), None, true, accent);
+                        if ok {
+                            let (added, removed) = ticks.diff();
+                            self.commit_playlist_picks(tracks, added, removed);
+                            done = true;
+                        }
+                        done |= cancel;
                     }
                     Dialog::NewPlaylist { title, tracks } => {
                         let name = text_field(ui, crate::tr!("dialog-name"), title, false, crate::tr!("dialog-my-playlist"));
@@ -327,23 +502,157 @@ impl App {
                         };
                         if add || skip {
                             let how = if add { Duplicates::Add } else { Duplicates::Skip };
-                            self.add_to_playlist(playlist_id.clone(), tracks, how);
+                            self.add_to_playlist(playlist_id.clone(), tracks, how, false);
                         }
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
-                    Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
+                    Dialog::SongInfo { track, credits } => {
+                        let audio = self.stream_info_for(&track.id);
+                        done = song_info_dialog(ui, track, credits, audio.as_ref());
+                    }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ThemeUpdates(asked) => done = self.theme_updates_dialog(ui, asked, accent),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });
-        let dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let dismissed = dismissed(&modal);
         if !done && !dismissed {
             self.dialog = Some(dialog);
+        } else if let Dialog::ThemeUpdates(asked) = &dialog {
+            self.themes.updates.saw(asked);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
         }
+    }
+
+    fn manual_lyrics_dialog(&mut self, ui: &mut Ui, d: &mut ManualLyrics, accent: Color32) -> bool {
+        let r_title = text_field(ui, crate::tr!("dialog-lyrics-field-title"), &mut d.title, false, crate::tr!("dialog-lyrics-hint-title"));
+        ui.add_space(12.0);
+        let r_artist = text_field(ui, crate::tr!("dialog-lyrics-field-artist"), &mut d.artist, false, crate::tr!("dialog-lyrics-hint-artist"));
+        ui.add_space(12.0);
+        let total_w = ui.available_width();
+        let gap = 12.0;
+        let dur_w = 112.0_f32.min((total_w - gap) * 0.35);
+        let alb_w = (total_w - gap - dur_w).max(120.0);
+        let (mut r_album, mut r_dur) = (None, None);
+        // Top-aligned, so both fields' labels and boxes line up.
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(egui::vec2(alb_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                r_album = Some(text_field(ui, crate::tr!("dialog-lyrics-field-album"), &mut d.album, false, crate::tr!("dialog-lyrics-hint-album")));
+            });
+            ui.allocate_ui_with_layout(egui::vec2(dur_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                r_dur = Some(text_field(ui, crate::tr!("dialog-lyrics-field-duration"), &mut d.duration, false, crate::tr!("dialog-lyrics-hint-duration")));
+            });
+        });
+        let enter = [Some(&r_title), Some(&r_artist), r_album.as_ref(), r_dur.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|r| r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+        ui.add_space(16.0);
+        let can_search = !d.searching && !d.title.trim().is_empty();
+        let (search_clicked, import_clicked, cancel) = dialog_buttons(
+            ui,
+            crate::tr!("dialog-lyrics-search"),
+            Some(crate::tr!("dialog-lyrics-import")),
+            can_search,
+            accent,
+        );
+        if cancel {
+            return true;
+        }
+        if can_search && (search_clicked || enter) {
+            self.manual_lyrics_gen += 1;
+            d.generation = self.manual_lyrics_gen;
+            d.searching = true;
+            d.import_error = None;
+            d.results = None;
+            let album = d.album.trim();
+            let album = (!album.is_empty()).then(|| album.to_owned());
+            let duration = crate::lyrics::parse_duration_input(&d.duration);
+            self.backend.request(Req::ManualLyricsSearch {
+                video_id: d.video_id.clone(),
+                title: d.title.trim().to_owned(),
+                artist: d.artist.trim().to_owned(),
+                album,
+                duration,
+                generation: d.generation,
+            });
+        }
+        if import_clicked {
+            d.import_error = None;
+            let (slot, ctx, song_ms) = (d.picked_import.clone(), ui.ctx().clone(), d.track_duration_ms);
+            std::thread::spawn(move || {
+                let path = super::picking(|| {
+                    rfd::FileDialog::new()
+                        .set_title(crate::tr!("dialog-lyrics-import"))
+                        .add_filter(crate::tr!("dialog-lyrics-file-filter"), &["lrc", "txt"])
+                        .pick_file()
+                });
+                if let Some(path) = path {
+                    *slot.lock().unwrap() = Some(import_lyrics(&path, song_ms));
+                    ctx.request_repaint();
+                }
+            });
+        }
+        if let Some(picked) = d.picked_import.lock().unwrap().take() {
+            match picked {
+                Ok(lyrics) => {
+                    let edit = self.lyric_edits.begin(&d.video_id);
+                    self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics, edit });
+                    return true;
+                }
+                Err(msg) => d.import_error = Some(msg),
+            }
+        }
+        ui.add_space(14.0);
+        pages::divider(ui);
+        ui.add_space(10.0);
+        // A slice of the dialog that is always there, whatever it holds: the modal is sized
+        // from its content once, so a region that only appears with results makes the dialog
+        // grow while it's open and egui clips the grown part away rather than resizing.
+        let tall = ui.available_height().max(120.0);
+        let mut chosen = None;
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tall), egui::Layout::top_down(egui::Align::Min), |ui| {
+            if let Some(err) = &d.import_error {
+                ui.add(egui::Label::new(egui::RichText::new(err).font(theme::regular(13.0)).color(theme::RED)).wrap());
+            }
+            if d.searching {
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    widgets::loader(ui);
+                    ui.label(egui::RichText::new(crate::tr!("dialog-lyrics-searching")).font(theme::regular(13.5)).color(theme::text_dim()));
+                });
+            } else if let Some(res) = &d.results {
+                match res {
+                    Err(e) => {
+                        ui.add(egui::Label::new(egui::RichText::new(e).font(theme::regular(13.0)).color(theme::RED)).wrap());
+                    }
+                    Ok(set) if set.sources.is_empty() => {
+                        ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-lyrics-no-results")).font(theme::regular(13.5)).color(theme::text_dim())).wrap());
+                    }
+                    Ok(set) => {
+                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            for (idx, l) in set.sources.iter().enumerate() {
+                                if lyrics_result_row(ui, idx, l) {
+                                    chosen = Some(l.clone());
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        });
+        if let Some(lyrics) = chosen {
+            let edit = self.lyric_edits.begin(&d.video_id);
+            self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics, edit });
+            return true;
+        }
+        false
     }
 
     fn draw_download_confirmation(&mut self, ctx: &egui::Context) {
@@ -611,10 +920,23 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
 
 /// Cancel, an optional middle pill and a primary button, right-aligned:
 /// (primary clicked, middle clicked, cancel clicked).
+/// Whether the lyrics search stays open: not once another song plays, its body is done
+/// (a result picked, Cancel) or the window was closed, whichever the others say.
+fn lyrics_search_stays(song_changed: bool, body_done: bool, closed: bool) -> bool {
+    !(song_changed || body_done || closed)
+}
+
 fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: bool, accent: Color32) -> (bool, bool, bool) {
+    dialog_buttons_or(ui, primary, middle, crate::tr!("ui-cancel"), enabled, accent)
+}
+
+/// `dialog_buttons`, with what its Cancel says.
+pub(super) fn dialog_buttons_or(ui: &mut Ui, primary: &str, middle: Option<&str>, other: &str, enabled: bool, accent: Color32) -> (bool, bool, bool) {
     use egui::{Sense, vec2};
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    // Just the buttons' height: in a window with room below, a layout given all of it
+    // would center the row in that room.
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let fg = theme::on_fill(accent);
         let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
@@ -629,13 +951,51 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
         if let Some(pill) = middle {
             middle_clicked = widgets::pill(ui, pill, None, false).clicked();
         }
-        cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+        cancel = widgets::pill(ui, other, None, false).clicked();
     });
     (ok, middle_clicked, cancel)
 }
 
-/// Song info: the song, its length, then each credited role with its names, one per line.
-fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
+/// One manual-search lyrics result card: provider, sync badge, line count, and a short preview.
+fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) -> bool {
+    use egui::{Sense, pos2, vec2};
+    let preview: Vec<&str> = lyrics
+        .lines
+        .iter()
+        .filter(|l| !l.instrumental && !l.text.trim().is_empty())
+        .take(2)
+        .map(|l| l.text.trim())
+        .collect();
+    let count = lyrics.lines.iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).count();
+    let h = if preview.is_empty() { 40.0 } else if preview.len() == 1 { 56.0 } else { 72.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    let resp = widgets::named(resp, lyrics.provider.name()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = theme::anim_bool(ui.ctx(), ui.scope_id().with(("lyrics-res", idx)), resp.hovered(), 0.12);
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.05 + 0.06 * hover));
+    let pad = 12.0;
+    let top_y = rect.top() + 18.0;
+    let name_g = widgets::galley(ui, lyrics.provider.name(), theme::semibold(13.5), theme::text(), rect.width() * 0.55);
+    let name_w = name_g.size().x;
+    ui.painter().galley(pos2(rect.left() + pad, top_y - name_g.size().y / 2.0), name_g, theme::text());
+    let sync = lyrics.provider.sync();
+    let dot_x = rect.left() + pad + name_w + 10.0;
+    ui.painter().circle_filled(pos2(dot_x, top_y), 3.0, super::nowplaying::sync_color(sync));
+    let meta = format!("{} · {}", super::nowplaying::sync_label(sync), crate::tr!("dialog-lyrics-lines", count = count));
+    let meta_x = dot_x + 8.0;
+    let meta_w = (rect.right() - pad - meta_x).max(0.0);
+    let meta_g = widgets::galley(ui, &meta, theme::regular(12.0), theme::text_dim(), meta_w);
+    ui.painter().galley(pos2(meta_x, top_y - meta_g.size().y / 2.0), meta_g, theme::text_dim());
+    let text_w = (rect.width() - pad * 2.0).max(0.0);
+    for (i, line) in preview.iter().enumerate() {
+        let g = widgets::galley(ui, line, theme::regular(12.5), theme::text_faint(), text_w);
+        ui.painter().galley(pos2(rect.left() + pad, rect.top() + 32.0 + i as f32 * 16.0), g, theme::text_faint());
+    }
+    resp.clicked()
+}
+
+/// Song info: the song, its length, the audio playing (when it's this song), then each
+/// credited role with its names, one per line.
+fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
     // All of it is read-only, so it can be selected and copied: names are hard to type.
     ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
@@ -648,6 +1008,15 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
     if let Some(d) = track.duration {
         field_label(ui, crate::tr!("ui-duration"));
         line(ui, &super::fmt_time(d), theme::regular(14.0), theme::text());
+        ui.add_space(14.0);
+    }
+    if let Some(audio) = audio {
+        field_label(ui, crate::tr!("ui-audio-quality"));
+        if let Some(details) = audio.full() {
+            line(ui, &details, theme::regular(14.0), theme::text());
+            ui.add_space(2.0);
+        }
+        line(ui, &audio.origin_label(), theme::regular(12.5), theme::text_dim());
         ui.add_space(14.0);
     }
     match credits {
@@ -678,7 +1047,9 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
 fn description_dialog(ui: &mut Ui, text: &str) -> bool {
     let tall = (ui.ctx().content_rect().height() - 260.0).clamp(120.0, 420.0);
     egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+        let (body, credit) = widgets::split_credit(text);
+        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+        widgets::credit_line(ui, &credit);
     });
     ui.add_space(22.0);
     done_button(ui)
@@ -689,9 +1060,11 @@ fn done_button(ui: &mut Ui) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
 }
 
-/// Which playlists the Add to playlist dialog ticks: the ones the songs were added to
-/// here, and for one song, the ones YouTube Music says have it.
+/// Which playlists the Add to playlist dialog ticks: what YouTube Music says already
+/// has the song (`initial`; until it answers, the one the app knows of, if any), and what's
+/// currently ticked in the dialog (`on`). Changes stay local until Done commits the diff.
 pub(super) struct Ticks {
+    initial: HashSet<String>,
     pub on: HashSet<String>,
     known: Membership,
     /// The pointer went down while YouTube was being asked, and hasn't come up.
@@ -702,60 +1075,136 @@ pub(super) struct Ticks {
 pub(super) enum Membership {
     /// YouTube Music is being asked which playlists have the song.
     Asking,
-    /// `on` is every playlist that has the song: an untick takes it out.
+    /// `initial` is every playlist that has the song: unticking one removes it on Done.
     Known,
-    /// `on` is only the ones ticked here (several songs, or YouTube Music didn't say),
-    /// which stay ticked.
+    /// `on` is only the ones ticked here (several songs, or YouTube Music didn't say).
     AddOnly,
 }
 
 /// A playlist row's box.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tick {
     Off,
     On,
-    /// Ticked, and unticking can't take the songs out.
-    Stays,
     /// Not known yet.
     Unknown,
 }
 
 impl Ticks {
     pub fn new(known: Membership) -> Self {
-        Ticks { on: HashSet::new(), known, held: false }
+        Ticks { initial: HashSet::new(), on: HashSet::new(), known, held: false }
+    }
+
+    /// One song's, YouTube Music being asked which playlists have it. `has`: one that does.
+    pub fn asking(has: Option<String>) -> Self {
+        let initial = HashSet::from_iter(has);
+        Ticks { on: initial.clone(), initial, known: Membership::Asking, held: false }
     }
 
     /// Playlist `id` has the song after all (an untick undone or refused): ticked again.
     /// Only where unticks take songs out, one song's, YouTube having said which have it.
     pub fn put_back(&mut self, id: &str) {
         if self.known == Membership::Known {
+            self.initial.insert(id.to_owned());
             self.on.insert(id.to_owned());
         }
     }
 
+    /// Playlist `id` doesn't have the song after all (an earlier add failed).
+    pub fn take_out(&mut self, id: &str) {
+        self.initial.remove(id);
+        self.on.remove(id);
+    }
+
     /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't
-    /// say. Ones ticked meanwhile stay.
+    /// say. Ones ticked meanwhile stay, and so does the one known to have it, or its untick.
     pub fn answered(&mut self, ids: Option<HashSet<String>>) {
         if self.known != Membership::Asking {
             return;
         }
         match ids {
             Some(ids) => {
-                self.on.extend(ids);
+                self.on.extend(ids.difference(&self.initial).cloned());
+                self.initial.extend(ids);
                 self.known = Membership::Known;
             }
             None => self.known = Membership::AddOnly,
         }
     }
 
+    fn toggle(&mut self, id: &str) {
+        match self.tick(id) {
+            Tick::Off | Tick::Unknown => {
+                self.on.insert(id.to_owned());
+            }
+            Tick::On if self.held => {}
+            Tick::On => {
+                self.on.remove(id);
+            }
+        }
+    }
+
     fn tick(&self, id: &str) -> Tick {
         match (self.on.contains(id), self.known) {
-            (true, Membership::Known) => Tick::On,
-            (true, _) => Tick::Stays,
+            (true, _) => Tick::On,
             (false, Membership::Asking) => Tick::Unknown,
             (false, _) => Tick::Off,
         }
     }
+
+    /// Playlists newly ticked and newly unticked since the dialog opened.
+    fn diff(&self) -> (Vec<String>, Vec<String>) {
+        let mut added: Vec<String> = self.on.difference(&self.initial).cloned().collect();
+        let mut removed: Vec<String> = self.initial.difference(&self.on).cloned().collect();
+        added.sort();
+        removed.sort();
+        (added, removed)
+    }
+}
+
+/// What the Add to playlist dialog's Done sent: the adds its toast already told of, and
+/// the playlists that had some of the songs already, asked about one after another.
+#[derive(Default)]
+pub(super) struct DoneAdds {
+    /// Each add sent, by playlist and songs, until YouTube Music answers it.
+    quiet: Vec<(String, Vec<String>)>,
+    /// Duplicates questions waiting for the one showing to be answered.
+    questions: VecDeque<Dialog>,
+}
+
+impl DoneAdds {
+    pub fn sent(&mut self, id: &str, tracks: &[Track]) {
+        self.quiet.push((id.to_owned(), tracks.iter().map(|t| t.id.clone()).collect()));
+    }
+
+    /// YouTube Music answered an add of `video_ids` to playlist `id` that Done sent: whether
+    /// it's still waited for (not after signing in as someone else).
+    pub fn answered(&mut self, id: &str, video_ids: &[String]) -> bool {
+        let Some(i) = self.quiet.iter().position(|(p, v)| p == id && v == video_ids) else { return false };
+        self.quiet.remove(i);
+        true
+    }
+
+    pub fn ask_later(&mut self, question: Dialog) {
+        self.questions.push_back(question);
+    }
+
+    pub fn waiting(&self) -> bool {
+        !self.questions.is_empty()
+    }
+
+    pub fn next_question(&mut self) -> Option<Dialog> {
+        self.questions.pop_front()
+    }
+}
+
+/// Signed in or out: picks made and questions asked about the last account's playlists
+/// go, so none is sent as this one.
+pub(super) fn forget_account(dialog: &mut Option<Dialog>, done_adds: &mut DoneAdds) {
+    if matches!(dialog, Some(Dialog::PickPlaylist { .. } | Dialog::ConfirmAddDuplicates { .. })) {
+        *dialog = None;
+    }
+    *done_adds = DoneAdds::default();
 }
 
 /// A playlist (or "New playlist") row in the Add to playlist dialog, with its box
@@ -778,7 +1227,7 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     let x = art.right() + 14.0;
     let right = match tick {
         Some(tick) => {
-            let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), matches!(tick, Tick::On | Tick::Stays), 0.15);
+            let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), tick == Tick::On, 0.15);
             let b = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
             // Faint while YouTube Music is asked which have the song.
             let a = if tick == Tick::Unknown { 0.4 } else { 1.0 };
@@ -825,6 +1274,39 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
     } else {
         None
     }
+}
+
+/// A question that isn't about deleting anything, as a modal card with its answer in the
+/// accent: Some(true) yes, Some(false) cancel, None still open.
+fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent: Color32) -> Option<bool> {
+    let id = egui::Id::unique("confirm-question");
+    widgets::modal_extras(ctx, id);
+    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
+            ui.add_space(18.0);
+            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+            ui.add_space(22.0);
+            let (ok, _, cancel) = dialog_buttons(ui, label, None, true, accent);
+            (ok, cancel)
+        }).inner
+    });
+    let (ok, cancel) = modal.inner;
+    if ok {
+        Some(true)
+    } else if cancel || modal.should_close() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Whether `modal` was closed without an answer. Escape is for the one on top only: under
+/// another, it stays.
+fn dismissed<T>(modal: &egui::ModalResponse<T>) -> bool {
+    modal.should_close() || modal.is_top_modal && modal.response.ctx.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
 /// A question like "Delete playlist?" as a modal card, its answer in red: Some(true)
@@ -1035,7 +1517,173 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 
 #[cfg(test)]
 mod tests {
-    use super::{DownloadConfirmation, DownloadConfirmations, Target};
+    use std::collections::HashSet;
+
+    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, forget_account, lyrics_search_stays, read_import_file};
+
+    /// Another song playing closes the lyrics search, even when its body (drawn or not)
+    /// has nothing to say.
+    #[test]
+    fn a_song_change_closes_the_lyrics_search() {
+        assert!(lyrics_search_stays(false, false, false));
+        assert!(!lyrics_search_stays(true, false, false));
+        assert!(!lyrics_search_stays(false, true, false));
+        assert!(!lyrics_search_stays(false, false, true));
+    }
+
+    fn songs(ids: &[&str]) -> Vec<Track> {
+        ids.iter().map(|id| Track { id: (*id).to_owned(), ..Default::default() }).collect()
+    }
+
+    fn question(playlist: &str) -> Dialog {
+        Dialog::ConfirmAddDuplicates { playlist_id: playlist.into(), playlist_title: playlist.into(), tracks: songs(&["a", "b"]), duplicates: Vec::new() }
+    }
+
+    fn asked_about(dialog: Option<Dialog>) -> Option<String> {
+        match dialog {
+            Some(Dialog::ConfirmAddDuplicates { playlist_id, .. }) => Some(playlist_id),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn only_dones_own_adds_go_without_their_toast() {
+        let mut adds = DoneAdds::default();
+        let picked = songs(&["a", "b"]);
+        let ids: Vec<String> = picked.iter().map(|t| t.id.clone()).collect();
+        adds.sent("PL1", &picked);
+        adds.sent("PL2", &picked);
+        // Another add to the same playlist, answered first, isn't Done's.
+        assert!(!adds.answered("PL1", &["c".to_owned()]));
+        assert!(adds.answered("PL1", &ids));
+        assert!(!adds.answered("PL1", &ids));
+        assert!(adds.answered("PL2", &ids));
+    }
+
+    #[test]
+    fn done_asks_about_duplicates_in_every_playlist_in_turn() {
+        // Done added the same songs to three playlists; each already had some of them. The
+        // first question shows, and the others wait for it.
+        let mut adds = DoneAdds::default();
+        adds.ask_later(question("PL2"));
+        adds.ask_later(question("PL3"));
+        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL2"));
+        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL3"));
+        assert!(adds.next_question().is_none());
+    }
+
+    #[test]
+    fn switching_accounts_forgets_picks_and_questions() {
+        for open in [
+            Dialog::PickPlaylist { tracks: songs(&["a"]), query: String::new(), ticks: Ticks::new(Membership::AddOnly) },
+            question("PL1"),
+        ] {
+            let mut dialog = Some(open);
+            let mut adds = DoneAdds::default();
+            adds.sent("PL1", &songs(&["a"]));
+            adds.ask_later(question("PL2"));
+            forget_account(&mut dialog, &mut adds);
+            assert!(dialog.is_none());
+            assert!(!adds.answered("PL1", &["a".to_owned()]));
+            assert!(adds.next_question().is_none());
+        }
+        // A dialog not about its playlists stays.
+        let mut dialog = Some(Dialog::Description { title: "t".into(), text: "x".into() });
+        forget_account(&mut dialog, &mut DoneAdds::default());
+        assert!(dialog.is_some());
+    }
+
+    /// Escape closes one dialog at a time: the one under another isn't answered with it,
+    /// whichever of the two was opened first.
+    #[test]
+    fn escape_is_for_the_dialog_on_top() {
+        for order in [["a", "b"], ["b", "a"]] {
+            let ctx = egui::Context::default();
+            let mut open = order.to_vec();
+            let mut frame = |escape: bool| {
+                let key = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+                let input = egui::RawInput { events: escape.then_some(key).into_iter().collect(), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    open.retain(|id| !super::dismissed(&egui::Modal::new(egui::Id::unique(*id)).show(ui.ctx(), |ui| ui.label("modal"))));
+                });
+                out.textures_delta.clear();
+                open.clone()
+            };
+            frame(false);
+            assert_eq!(frame(false), order);
+            assert_eq!(frame(true), order[..1]);
+            assert_eq!(frame(false), order[..1]);
+            assert!(frame(true).is_empty());
+        }
+    }
+
+    #[test]
+    fn ticks_diff_tracks_added_and_removed_when_known() {
+        let mut ticks = Ticks::new(Membership::Asking);
+        ticks.answered(Some(HashSet::from(["PL1".into(), "PL2".into()])));
+        assert_eq!(ticks.diff(), (vec![], vec![]));
+
+        // Untick PL1, tick PL3, and toggle PL4 on then back off.
+        ticks.toggle("PL1");
+        ticks.toggle("PL3");
+        ticks.toggle("PL4");
+        ticks.toggle("PL4");
+        assert_eq!(ticks.diff(), (vec!["PL3".to_owned()], vec!["PL1".to_owned()]));
+
+        // Re-ticking PL1 cancels its removal.
+        ticks.toggle("PL1");
+        assert_eq!(ticks.diff(), (vec!["PL3".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn ticks_add_only_allows_unticking_before_done() {
+        let mut ticks = Ticks::new(Membership::AddOnly);
+        assert_eq!(ticks.tick("PL1"), Tick::Off);
+        ticks.toggle("PL1");
+        ticks.toggle("PL2");
+        assert_eq!(ticks.tick("PL1"), Tick::On);
+        ticks.toggle("PL1");
+        assert_eq!(ticks.tick("PL1"), Tick::Off);
+        assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn ticks_asking_preserves_early_clicks_after_answer() {
+        let mut ticks = Ticks::new(Membership::Asking);
+        assert_eq!(ticks.tick("PL1"), Tick::Unknown);
+        // Click PL1 (already on YouTube) and PL2 (new) before the answer arrives.
+        ticks.toggle("PL1");
+        ticks.toggle("PL2");
+        ticks.held = true;
+        ticks.answered(Some(HashSet::from(["PL1".into(), "PL3".into()])));
+        // A press held across the answer doesn't untick PL3.
+        ticks.toggle("PL3");
+        assert_eq!(ticks.tick("PL3"), Tick::On);
+        ticks.held = false;
+        assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn a_playlist_known_to_have_the_song_is_ticked_before_the_answer() {
+        let has = || Ticks::asking(Some("PL1".into()));
+        // The answer lags the add, lists it, or never comes: Done adds it no second time.
+        for ids in [Some(HashSet::new()), Some(HashSet::from(["PL1".into()])), None] {
+            let mut ticks = has();
+            assert_eq!(ticks.tick("PL1"), Tick::On);
+            assert_eq!(ticks.diff(), (vec![], vec![]));
+            ticks.answered(ids.clone());
+            assert_eq!(ticks.tick("PL1"), Tick::On);
+            assert_eq!(ticks.diff(), (vec![], vec![]));
+            ticks.toggle("PL1");
+            assert_eq!(ticks.diff(), (vec![], vec!["PL1".to_owned()]));
+
+            // Unticked before the answer, it stays that way.
+            let mut ticks = has();
+            ticks.toggle("PL1");
+            ticks.answered(ids);
+            assert_eq!(ticks.diff(), (vec![], vec!["PL1".to_owned()]));
+        }
+    }
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {
         DownloadConfirmation { target: Some(Target::Playlist(id.into())), title: id.into(), tracks: Vec::new(), count, kept, manual: !kept }
@@ -1086,5 +1734,56 @@ mod tests {
         assert_eq!(next.count, 105);
         assert_eq!(next.kept_id(), None);
         assert!(confirmations.is_empty());
+    }
+
+    fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("ytm-rs-import-{name}"));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn import_reads_utf8_and_utf16_and_says_what_it_cannot_read() {
+        let utf8 = temp("utf8.lrc", "[00:01.00]Xin chào\n[00:05.00]Thế giới\n".as_bytes());
+        assert_eq!(read_import_file(&utf8).unwrap(), "[00:01.00]Xin chào\n[00:05.00]Thế giới\n");
+
+        // A UTF-8 BOM is stripped, not left on the first line.
+        let bom = temp("bom.lrc", b"\xEF\xBB\xBF[00:01.00]one\n");
+        assert_eq!(read_import_file(&bom).unwrap(), "[00:01.00]one\n");
+
+        // UTF-16, both byte orders, by its BOM.
+        let mut le = vec![0xFF, 0xFE];
+        le.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(read_import_file(&temp("le.lrc", &le)).unwrap(), "[00:01.00]một\n");
+        let mut be = vec![0xFE, 0xFF];
+        be.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(read_import_file(&temp("be.lrc", &be)).unwrap(), "[00:01.00]một\n");
+
+        // Something that isn't text at all says so, instead of a raw UTF-8 error.
+        let bad = temp("bad.lrc", &[0xFF, 0x00, 0xC3, 0x28]);
+        assert_eq!(read_import_file(&bad).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
+
+        // UTF-16 that isn't whole (an odd byte over, or half a surrogate pair) says so too,
+        // instead of reading as replacement characters.
+        let mut odd = le.clone();
+        odd.push(b'a');
+        assert_eq!(read_import_file(&temp("odd.lrc", &odd)).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
+        let lone = [0xFF, 0xFE, 0x00, 0xD8, b'a', 0x00];
+        assert_eq!(read_import_file(&temp("lone.lrc", &lone)).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
+
+        // A file past the limit is refused, and one right at it is read.
+        let big = temp("big.lrc", &vec![b'a'; IMPORT_LIMIT as usize + 1]);
+        assert!(read_import_file(&big).unwrap_err().contains("2 MB"));
+        let full = temp("full.lrc", &vec![b'a'; IMPORT_LIMIT as usize]);
+        assert_eq!(read_import_file(&full).unwrap().len(), IMPORT_LIMIT as usize);
+
+        // Parsed with the file: one with no usable lines says so.
+        let blank = temp("blank.lrc", b" \n\t\n");
+        assert_eq!(super::import_lyrics(&blank, 60_000).unwrap_err(), crate::tr!("dialog-lyrics-import-empty"));
+        assert_eq!(super::import_lyrics(&utf8, 60_000).unwrap().lines.len(), 2);
+
+        for p in [utf8, bom, bad, big, full, blank, temp("odd.lrc", b""), temp("lone.lrc", b"")] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

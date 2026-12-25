@@ -826,7 +826,7 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
 /// opaque, so it never shows. Anything else winit decides (the work area when maximized)
 /// stays as it is.
 ///
-/// `gl_vendor` is the OpenGL driver's vendor, when OpenGL draws: see [`strip`].
+/// `gl_vendor` is the OpenGL driver's renderer and vendor, when OpenGL draws: see [`strip`].
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
@@ -854,8 +854,13 @@ enum Strip {
 /// a caption's height lower than the window's, while the pointer lands where it should.
 /// Full screen, which drops the style, and the system title bar, whose drawable area does
 /// start below a caption, show it in place. Dropping the style costs only those
-/// animations, so it's for Intel's OpenGL and Windhawk alone. `YTM_DROP_CAPTION=1` drops
+/// animations, so it's for those drivers and Windhawk alone. `YTM_DROP_CAPTION=1` drops
 /// it anywhere, `=0` keeps it.
+///
+/// Only the older chips have that offset: an Xe or Arc driver draws in place, and
+/// dropping the caption there costs the animations for nothing (#701, where an Iris Xe
+/// machine lost them after an update). `older_intel` is which side of that line a driver
+/// string falls on, so the reported renderer has to travel with the vendor.
 ///
 /// Windhawk's Mica and translucency mods extend the window's frame over all of it, and
 /// Windows then draws its own minimize, maximize and close buttons over the app's. It
@@ -872,9 +877,27 @@ fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Opt
         (_, Some("0")) => Strip::Nothing,
         (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
         _ if windhawk && fix != Some("off") => Strip::Caption,
-        _ if gl_vendor.is_some_and(|v| v.to_ascii_lowercase().contains("intel")) => Strip::Caption,
+        _ if gl_vendor.is_some_and(older_intel) => Strip::Caption,
         _ => Strip::Nothing,
     }
+}
+
+/// Whether an OpenGL driver string is an Intel one from the chips whose drawable area sits
+/// a caption too low without the caption style (#196), rather than from the ones that draw
+/// in place, where dropping the caption only costs the window's animations (#701).
+///
+/// The offset was reported on an HD 5500, a Gen8 chip. Xe (Gen12, Iris Xe included) and
+/// Arc are not reported, and an Iris Xe machine has the animations until this workaround
+/// takes them (#701), so those keep the caption. "Iris" alone doesn't say which side a
+/// chip is on: Iris 6100 is a Gen8 chip like the HD 5500, Iris Plus 640 a Gen9 one like the
+/// UHD 630. A string that names neither the old parts nor the new ones is left as it was
+/// before: it drops the caption, since a drawing bug is worse than a missing animation,
+/// and `YTM_DROP_CAPTION=0` is still there for it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn older_intel(gl: &str) -> bool {
+    let gl = gl.to_ascii_lowercase();
+    let newer = ["xe", "arc"].iter().any(|chip| gl.contains(chip));
+    gl.contains("intel") && !newer
 }
 
 /// macOS: the main window's view, from `main`.
@@ -1119,7 +1142,7 @@ mod frame {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
     use windows::Win32::Graphics::Gdi::{
-        BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, GetWindowDC, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ReleaseDC,
+        BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, GetWindowDC, GetWindowRgnBox, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ReleaseDC,
         ScreenToClient,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -1129,8 +1152,8 @@ mod frame {
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
-        WS_CAPTION, WS_SYSMENU,
+        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
+        WS_CAPTION, WS_SYSMENU, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -1138,6 +1161,10 @@ mod frame {
 
     /// The style the window goes without (`super::strip`), or 0.
     static STRIPPED: AtomicU32 = AtomicU32::new(0);
+
+    /// Windows' own messages to draw a title bar and a frame the old way (not in its headers).
+    const WM_NCUAHDRAWCAPTION: u32 = 0xAE;
+    const WM_NCUAHDRAWFRAME: u32 = 0xAF;
 
     /// Whether a Windhawk mod is in the process. Windhawk loads its engine into every
     /// program, mods or not, but only a mod brings its C++ library, `libc++.whl`.
@@ -1306,6 +1333,13 @@ mod frame {
         }
     }
 
+    /// Whether Windows should skip painting the classic frame for `msg` (either while clipped
+    /// to the mini player's pill shape, or while borderless full screen has dropped `WS_CAPTION`
+    /// without `Strip::Caption` being set).
+    fn suppress_frame_draw(msg: u32, fullscreen: bool, shaped: impl FnOnce() -> bool) -> bool {
+        matches!(msg, WM_NCACTIVATE | WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME | WM_SETTEXT | WM_SETICON) && (fullscreen || shaped())
+    }
+
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
         // SAFETY: called by Windows with the window's own message; for WM_NCCALCSIZE with
         // wparam set, lparam points at an NCCALCSIZE_PARAMS; for WM_STYLECHANGING, at a
@@ -1345,6 +1379,34 @@ mod frame {
                 if msg == WM_NCPAINT {
                     clear_edge(hwnd);
                     return LRESULT(1);
+                }
+            }
+            // Clipped to a shape (the mini player's pill) or in borderless full screen (which
+            // removes `WS_CAPTION` even when `Strip::Nothing` is in effect), the window's frame
+            // is no longer the desktop's to draw but Windows' own, which draws an old-style title
+            // bar over the app on activation (e.g. refocusing from another monitor) and for a new
+            // title or icon. None of it is drawn, as for the frameless window above.
+            if suppress_frame_draw(msg, crate::fullscreen::active(), || GetWindowRgnBox(hwnd, &mut RECT::default()).0 != 0) {
+                match msg {
+                    WM_NCACTIVATE => {
+                        DefSubclassProc(hwnd, msg, wparam, LPARAM(-1));
+                        return LRESULT(1);
+                    }
+                    WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => return LRESULT(0),
+                    // The title and the icon are still set: only while the window counts as
+                    // hidden does Windows not draw them.
+                    _ => {
+                        let style = GetWindowLongW(hwnd, GWL_STYLE);
+                        let visible = style & WS_VISIBLE.0 as i32 != 0;
+                        if visible {
+                            SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_VISIBLE.0 as i32));
+                        }
+                        let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                        if visible {
+                            SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) | WS_VISIBLE.0 as i32);
+                        }
+                        return result;
+                    }
                 }
             }
             if msg != WM_NCCALCSIZE || wparam.0 == 0 {
@@ -1477,6 +1539,21 @@ mod frame {
             fit(&mut pos, WORK);
             assert_eq!((pos.x, pos.y, pos.cx, pos.cy), (0, -1440, 2560, 1392));
         }
+
+        #[test]
+        fn fullscreen_and_shaped_windows_suppress_classic_frame_messages() {
+            use windows::Win32::UI::WindowsAndMessaging::{WM_ACTIVATE, WM_NCACTIVATE, WM_NCPAINT, WM_SETICON, WM_SETTEXT};
+            use super::{WM_NCUAHDRAWCAPTION, WM_NCUAHDRAWFRAME, suppress_frame_draw};
+
+            for msg in [WM_NCACTIVATE, WM_NCPAINT, WM_NCUAHDRAWCAPTION, WM_NCUAHDRAWFRAME, WM_SETTEXT, WM_SETICON] {
+                assert!(suppress_frame_draw(msg, true, || false), "fullscreen should suppress msg {msg:#x}");
+                assert!(suppress_frame_draw(msg, false, || true), "shaped window should suppress msg {msg:#x}");
+                assert!(!suppress_frame_draw(msg, false, || false), "normal window should not suppress msg {msg:#x}");
+            }
+            // Short-circuits the region query while in full screen.
+            assert!(suppress_frame_draw(WM_NCACTIVATE, true, || panic!("shaped check should not run in fullscreen")));
+            assert!(!suppress_frame_draw(WM_ACTIVATE, true, || true));
+        }
     }
 }
 
@@ -1509,6 +1586,23 @@ mod tests {
         assert!(drop_caption(None, Some("1")));
         assert!(!drop_caption(Some("Intel"), Some("0")));
         assert!(!drop_caption(Some("ATI Technologies Inc."), Some("")));
+    }
+
+    /// The chips that draw in place keep the caption, so they keep their animations (#701).
+    #[test]
+    fn the_newer_intel_chips_keep_the_caption_style() {
+        use super::{Strip, strip};
+        let drop_caption = |gl: &str| strip(Some(gl), None, false, None) == Strip::Caption;
+        assert!(drop_caption("Intel(R) HD Graphics 5500 (4.4.0 - Build 20.19.15.4835, Intel)"));
+        assert!(drop_caption("Intel(R) UHD Graphics 630 (4.6.0, Intel)"));
+        assert!(!drop_caption("Intel(R) Iris(R) Xe Graphics (3.3.0 - Build 32.0.101.7092, Intel)"));
+        assert!(!drop_caption("Intel(R) Arc(TM) A770 Graphics (4.6.0, Intel)"));
+        // Iris names chips on both sides: these two are as old as the HD 5500 and UHD 630.
+        assert!(drop_caption("Intel(R) Iris(R) Plus Graphics 640 (Intel)"));
+        assert!(drop_caption("Intel(R) Iris(TM) Graphics 6100 (Intel)"));
+        // A name that says neither is left on the old side, and only the vendor matters there.
+        assert!(drop_caption("Intel(R) Graphics (4.6.0, Intel)"));
+        assert!(!drop_caption("AMD Radeon RX 6800 XT (4.6.0, ATI Technologies Inc.)"));
     }
 
     /// Windhawk's frame mods draw Windows' own buttons over the app's unless a style goes.

@@ -104,23 +104,28 @@ pub fn menu_fill() -> Color32 {
     }
     let look = &crate::preset::active().app;
     // See-through only when what's behind is really frosted: menus have to stay readable.
-    let alpha = if look.glass.menu.is_some() && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
-    let color = crate::preset::hex(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
+    let alpha = if look.glass.menu.is_some_and(|g| g[0] > 0.0) && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
+    let color = crate::preset::colour(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
     with_alpha(color, alpha)
 }
 
-/// Menu colour for what has no frost behind it (toasts, the selection bar, the volume
-/// popup): never so see-through that it needs the blur to stay readable.
+/// Menu colour for what has no frost behind it (toasts, the selection bar): never so
+/// see-through that it needs the blur to stay readable.
 pub fn menu_fill_solid() -> Color32 {
+    menu_fill_alpha(crate::preset::active().app.menu_look.alpha.max(0.85))
+}
+
+/// Menu colour at an `alpha` of its own, for a menu with its own frost behind it. A theme
+/// file's colour and light mode's white stay solid.
+pub fn menu_fill_alpha(alpha: f32) -> Color32 {
     if let Some(c) = filed(F_MENU) {
         return c;
     }
     if light() {
         return Color32::WHITE;
     }
-    let look = &crate::preset::active().app;
-    let color = crate::preset::hex(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
-    with_alpha(color, look.menu_look.alpha.max(0.85))
+    let color = crate::preset::colour(&crate::preset::active().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+    with_alpha(color, alpha)
 }
 
 /// What popups and menus are drawn on.
@@ -225,7 +230,7 @@ impl FileTheme {
 pub fn theme_template(accent: Color32) -> String {
     let hex = |c: Color32| egui::ecolor::HexColor::Hex6(c).to_string();
     format!(
-        "# ytm-rs colours. One \"name = #rrggbb\" on each line.\n\
+        "# Aeri colours. One \"name = #rrggbb\" on each line.\n\
          # Save the file and the app follows within a couple of seconds: no restart.\n\
          # Lines starting with # are ignored. Remove the # to use one.\n\
          \n\
@@ -795,19 +800,42 @@ pub fn on_fill(fill: Color32) -> Color32 {
 
 /// `c`, with only as much black mixed in as it takes to reach this contrast on a light `bg`.
 pub fn deepen(c: Color32, bg: Color32, ratio: f32) -> Color32 {
+    toward(c, Color32::BLACK, bg, ratio)
+}
+
+/// `c`, with only as much white mixed in as it takes to reach this contrast on a dark `bg`.
+pub fn lighten(c: Color32, bg: Color32, ratio: f32) -> Color32 {
+    toward(c, Color32::WHITE, bg, ratio)
+}
+
+fn toward(c: Color32, end: Color32, bg: Color32, ratio: f32) -> Color32 {
     if contrast(c, bg) >= ratio {
         return c;
     }
     let (mut lo, mut hi) = (0.0, 1.0);
     for _ in 0..8 {
         let mid = (lo + hi) / 2.0;
-        if contrast(lerp_color(c, Color32::BLACK, mid), bg) >= ratio {
+        if contrast(lerp_color(c, end, mid), bg) >= ratio {
             hi = mid;
         } else {
             lo = mid;
         }
     }
-    lerp_color(c, Color32::BLACK, hi)
+    lerp_color(c, end, hi)
+}
+
+static BEHIND: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::from_le_bytes([24, 24, 24, 255]));
+
+/// About what a dark page (or now playing) shows behind its text, its art as dimmed: as last
+/// drawn, so what's drawn over it can keep its contrast.
+pub fn behind() -> Color32 {
+    let [r, g, b, _] = BEHIND.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+/// See [`behind`].
+pub fn set_behind(c: Color32) {
+    BEHIND.store(u32::from_le_bytes(c.to_array()), std::sync::atomic::Ordering::Relaxed);
 }
 
 // ------------------------------------------------------------------ motion
@@ -1032,6 +1060,8 @@ pub mod icon {
     pub const SHRINK: char = '\u{e220}';
     pub const UPLOAD: char = '\u{e19e}';
     pub const USERS: char = '\u{e1a4}';
+    /// Not in the icon font: `icon_at` draws Lucide's chart-no-axes-column for it.
+    pub const CHART: char = '\u{f0000}';
     pub const COPY: char = '\u{e09e}';
     pub const LINK: char = '\u{e102}';
     pub const CROWN: char = '\u{e1d6}';
@@ -1118,6 +1148,10 @@ static FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::n
 /// a frame laid out before egui swaps fonts in never names a missing family.
 static CHOICE: std::sync::RwLock<Option<Chosen>> = std::sync::RwLock::new(None);
 
+/// The listener's lyrics font (Settings › Lyrics), for the lines themselves, over the
+/// font above. Empty: that one, or the theme's.
+static LYRIC_FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
 /// Other installed fonts the theme names (its lyrics, romanization, translation), through
 /// the same always-there families as the one above, "extra0-<weight>" and on.
 static EXTRAS: std::sync::RwLock<Vec<Chosen>> = std::sync::RwLock::new(Vec::new());
@@ -1162,6 +1196,16 @@ pub fn font_choice() -> String {
     FONT_CHOICE.read().unwrap().clone()
 }
 
+pub fn set_lyric_font_choice(name: &str) {
+    *LYRIC_FONT_CHOICE.write().unwrap() = name.to_owned();
+    // A bundled face installs nothing new, yet the lyrics laid out in the old one must go.
+    FONTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn lyric_font_choice() -> String {
+    LYRIC_FONT_CHOICE.read().unwrap().clone()
+}
+
 /// Whether the listener's font is `name`, without copying it.
 pub fn font_choice_is(name: &str) -> bool {
     *FONT_CHOICE.read().unwrap() == name
@@ -1176,11 +1220,14 @@ pub fn effective_font(theme_font: &str) -> String {
 /// The family key for a font name: a bundled face, "choice" for the installed font the
 /// listener picked (once loaded), else Inter.
 fn font_key(name: &str) -> &'static str {
-    let name = effective_font(name);
-    if let Some(k) = lyric_key(&name) {
+    key_of(&effective_font(name))
+}
+
+fn key_of(name: &str) -> &'static str {
+    if let Some(k) = lyric_key(name) {
         return k;
     }
-    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(&name);
+    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(name);
     if CHOICE.read().unwrap().as_ref().is_some_and(named) {
         return "choice";
     }
@@ -1209,12 +1256,77 @@ pub fn lyric_font(name: &str, weight: crate::preset::Weight, size: f32) -> FontI
 /// Inter has them (Vietnamese, Greek or Cyrillic in DM Sans, Figtree, …), the whole
 /// text is set in Inter rather than mixing two typefaces letter by letter.
 pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
-    let key = font_key(name);
-    let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
+    font_for_text(font_key(name), weight, size, text)
+}
+
+/// `lyric_font_for` for the lyric lines themselves, in the listener's lyrics font if
+/// they picked one. Romanization and translation keep `lyric_font_for`.
+pub fn lyric_line_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    lyric_line_font_with(&LYRIC_FONT_CHOICE.read().unwrap(), name, weight, size, text)
+}
+
+/// `lyric_line_font_for` with the lyrics font given (empty: none chosen).
+pub fn lyric_line_font_with(lyric: &str, name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    if lyric.is_empty() { font_for_text(font_key(name), weight, size, text) } else { chosen_font_for_text(key_of(lyric), weight, size, text) }
+}
+
+fn font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let key = if key != "inter" && letters_check(key, text, lacks_letters) { "inter" } else { key };
     family(key, weight, size)
 }
 
-fn lacks_letters(key: &str, text: &str) -> bool {
+/// `font_for_text` for a font the listener chose for the lyrics: it stays on lines it
+/// covers only in part (a Bengali font on a line with English words), the letters it
+/// lacks coming from the fallback fonts. The whole line goes to Inter only when the font
+/// has none of its letters, or lacks accented letters whose plain ones it has, which
+/// would mix two typefaces inside one word (Vietnamese in DM Sans).
+fn chosen_font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let key = if key != "inter" && letters_check(key, text, chosen_needs_inter) { "inter" } else { key };
+    family(key, weight, size)
+}
+
+/// Whether a font has a character.
+type Charmap<'a> = &'a dyn Fn(char) -> bool;
+
+/// Any letter in `text` that the font lacks and Inter has.
+fn lacks_letters(text: &str, has: Charmap, inter: Charmap) -> bool {
+    text.chars().any(|c| c.is_alphabetic() && !has(c) && inter(c))
+}
+
+fn chosen_needs_inter(text: &str, has: Charmap, inter: Charmap) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let (mut covered, mut lacking) = (false, false);
+    // Whether the last letter was one the font has, for accents typed as combining marks.
+    let mut base_has = false;
+    for c in text.chars() {
+        if unicode_normalization::char::is_combining_mark(c) {
+            // `e` + U+0301 breaks the word just like a precomposed `é` the font lacks.
+            if base_has && !has(c) && inter(c) {
+                return true;
+            }
+            continue;
+        }
+        base_has = false;
+        if !c.is_alphabetic() {
+            continue;
+        }
+        if has(c) {
+            covered = true;
+            base_has = true;
+        } else if inter(c) {
+            let base = std::iter::once(c).nfd().next().filter(|b| *b != c);
+            if base.is_some_and(has) {
+                return true;
+            }
+            lacking = true;
+        }
+    }
+    lacking && !covered
+}
+
+/// Runs `check` on `text` with the charmaps of the font behind `key` and Inter's. False
+/// for a font it can't read.
+fn letters_check(key: &str, text: &str, check: fn(&str, Charmap, Charmap) -> bool) -> bool {
     use skrifa::MetadataProvider;
     let face = match key {
         "choice" => match CHOICE.read().unwrap().as_ref() {
@@ -1232,7 +1344,7 @@ fn lacks_letters(key: &str, text: &str) -> bool {
     };
     let (Ok(font), Ok(inter)) = (skrifa::FontRef::from_index(face.bytes, face.index), skrifa::FontRef::new(INTER[0])) else { return false };
     let (has, inter) = (font.charmap(), inter.charmap());
-    text.chars().any(|c| c.is_alphabetic() && has.map(c).is_none() && inter.map(c).is_some())
+    check(text, &|c| has.map(c).is_some(), &|c| inter.map(c).is_some())
 }
 
 // ------------------------------------------------------------------ installed fonts
@@ -1240,6 +1352,8 @@ fn lacks_letters(key: &str, text: &str) -> bool {
 /// A font family installed on this PC, for the font setting.
 pub struct SysFamily {
     pub name: String,
+    /// Whether it has Latin letters. One without (a Bengali font) suits the lyrics only.
+    pub latin: bool,
     faces: Vec<SysFace>,
 }
 
@@ -1304,8 +1418,8 @@ fn font_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-/// Every upright, normal-width face of a text font (one that maps Latin letters), by
-/// family. Only names and attributes are read; nothing stays mapped.
+/// Every upright, normal-width face of a text font, by family. Only names and
+/// attributes are read; nothing stays mapped.
 fn scan_fonts() -> Vec<SysFamily> {
     use skrifa::{MetadataProvider, attribute::Style, string::StringId};
     let mut files = Vec::new();
@@ -1331,9 +1445,10 @@ fn scan_fonts() -> Vec<SysFamily> {
         for (index, font) in fonts.fonts().enumerate() {
             let Ok(font) = font else { continue };
             let cmap = font.charmap();
-            if cmap.is_symbol() || cmap.map('a').is_none() || cmap.map('Z').is_none() {
+            if cmap.is_symbol() {
                 continue;
             }
+            let latin = cmap.map('a').is_some() && cmap.map('Z').is_some();
             let attrs = font.attributes();
             if attrs.style != Style::Normal || (attrs.stretch.ratio() - 1.0).abs() > 0.01 {
                 continue;
@@ -1347,7 +1462,9 @@ fn scan_fonts() -> Vec<SysFamily> {
             let wght = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"wght")).map(|a| (a.min_value(), a.max_value()));
             let opsz = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"opsz")).map(|a| (a.min_value(), a.max_value()));
             let face = SysFace { path: path.clone(), index: index as u32, weight: attrs.weight.value(), wght, opsz };
-            families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, faces: Vec::new() }).faces.push(face);
+            let family = families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, latin, faces: Vec::new() });
+            family.latin |= latin;
+            family.faces.push(face);
         }
     }
     families.into_values().collect()
@@ -1393,6 +1510,10 @@ fn load_choice(ui_font: &str, others: &[&str]) {
         if wanted(&n) && !n.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&n)) {
             extras.push(n);
         }
+    }
+    let lyric = lyric_font_choice();
+    if wanted(&lyric) && !lyric.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&lyric)) {
+        extras.insert(0, lyric);
     }
     extras.truncate(EXTRA_KEYS.len());
     let name = wanted(&ui_name).then_some(ui_name);
@@ -1714,9 +1835,9 @@ fn map(path: impl AsRef<std::path::Path>) -> Option<&'static [u8]> {
 /// `lyrics`: the lyrics look in use, another theme's when the listener picked one.
 pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle) {
     GLASS.store(p.chrome.glass.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
-    let dim = crate::preset::hex(&p.app.text_dim).unwrap_or(TEXT_DIM);
+    let dim = crate::preset::colour(&p.app.text_dim).unwrap_or(TEXT_DIM);
     DIM.store(u32::from_le_bytes(dim.to_array()), std::sync::atomic::Ordering::Relaxed);
-    TEXT_OVER.store(crate::preset::hex(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
+    TEXT_OVER.store(crate::preset::colour(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     FADE.store(p.app.ui_fade_secs.map_or(1.0, |s| (s / 0.18).clamp(0.3, 3.0)).to_bits(), std::sync::atomic::Ordering::Relaxed);
     install_style(ctx);
     install_fonts(ctx, &p.app.font, &[&p.lyrics.font, &lyrics.font]);
@@ -1807,7 +1928,7 @@ fn visuals() -> egui::Visuals {
         w.fg_stroke.color = text();
     }
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, glass(0.08));
-    if let Some(c) = crate::preset::hex(&p.app.scrollbar_color).filter(|_| !light()) {
+    if let Some(c) = crate::preset::colour(&p.app.scrollbar_color).filter(|_| !light()) {
         // Scrollbar handles take these.
         v.widgets.inactive.fg_stroke.color = c;
         v.widgets.hovered.fg_stroke.color = c;
@@ -1827,6 +1948,37 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lyrics font the listener chose stays on a line it covers in part; the app font
+    /// (and a theme's) still sets such a line in Inter whole.
+    #[test]
+    fn a_chosen_lyrics_font_keeps_lines_it_covers_in_part() {
+        let latin = |c: char| c.is_ascii_alphabetic();
+        let inter = |_: char| true;
+        let chosen = |t: &str| chosen_needs_inter(t, &latin, &inter);
+        assert!(!chosen("Привет love"), "mixed script keeps the chosen font");
+        assert!(!chosen("love"));
+        assert!(chosen("Привет"), "none of its letters: Inter");
+        assert!(chosen("Người ta"), "accents it lacks on letters it has would mix faces in a word");
+        assert!(lacks_letters("Привет love", &latin, &inter), "the app font's rule is unchanged");
+        // Letters neither has don't count: the fallback fonts draw them either way.
+        assert!(!chosen("নমস্কার love"));
+        assert!(!chosen_needs_inter("নমস্কার love", &latin, &latin));
+        // An accent typed as a combining mark the font lacks, on a letter it has.
+        assert!(chosen("Ne\u{301}e"), "e + U+0301 goes to Inter like a precomposed é");
+        let latin_acute = |c: char| c.is_ascii_alphabetic() || c == '\u{301}';
+        assert!(!chosen_needs_inter("Ne\u{301}e", &latin_acute, &inter), "a font with the mark keeps it");
+
+        // With the real DM Sans, which has no Cyrillic.
+        let w = crate::preset::Weight::Regular;
+        let name = |f: FontId| match f.family {
+            FontFamily::Name(n) => n.to_string(),
+            _ => String::new(),
+        };
+        assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет love")), "dmsans-0");
+        assert_eq!(name(font_for_text("dmsans", w, 20.0, "Привет love")), "inter-0");
+        assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет")), "inter-0");
+    }
 
     #[test]
     fn at_the_usual_animation_speed_transitions_run_as_they_always_have() {
@@ -1971,18 +2123,31 @@ mod tests {
         assert_eq!(deepen(dark, BG_LIGHT, 3.0), dark);
     }
 
+    #[test]
+    fn lightening_reaches_the_contrast_and_leaves_what_has_it() {
+        // A blue cover's accent on its playing row was 2:1.
+        let (blue, row) = (Color32::from_rgb(0x2c, 0x57, 0xdc), Color32::from_rgb(0x24, 0x35, 0x63));
+        assert!(contrast(blue, row) < 2.1);
+        let light = lighten(blue, row, 4.5);
+        assert!((4.5..4.8).contains(&contrast(light, row)), "{light:?}");
+        // Still blue.
+        assert!(light.b() > light.r() + 40, "{light:?}");
+        let pale = Color32::from_rgb(0xc0, 0xd8, 0xff);
+        assert_eq!(lighten(pale, row, 4.5), pale);
+    }
+
     fn fixed(weight: f32) -> SysFace {
         SysFace { path: std::path::PathBuf::new(), index: 0, weight, wght: None, opsz: None }
     }
 
     #[test]
     fn extra_bold_takes_the_nearest_face_to_800() {
-        let family = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
+        let family = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
         assert_eq!(closest_face(&family, 800.0).unwrap().weight, 800.0);
-        let lighter = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0)] };
+        let lighter = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0)] };
         assert_eq!(closest_face(&lighter, 800.0).unwrap().weight, 700.0);
         // A variable font that reaches it is as close as it gets.
-        let variable = SysFamily { name: "Test".into(), faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
+        let variable = SysFamily { name: "Test".into(), latin: true, faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
         assert_eq!(closest_face(&variable, 800.0).unwrap().wght, Some((100.0, 900.0)));
     }
 

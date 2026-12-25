@@ -57,3 +57,5 @@ recognize-play = Putar
 recognize-playlist = Tambah ke playlist
 recognize-cancel = Batal
 recognize-dismiss = Tutup
+toast-lyrics-saved = Lirik disimpan
+toast-lyrics-reset-failed = Tidak dapat mengatur ulang lirik

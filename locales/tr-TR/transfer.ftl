@@ -20,7 +20,14 @@ transfer-start = Aktarımı başlat
 transfer-sign-in-liked = Beğendiğiniz Şarkıları kopyalamak için Spotify'de oturum açın.
 transfer-estimate = { $count } parçaları için arama süresi: yaklaşık { $time }. Dinlemeye devam edebilirsiniz.
 transfer-listen-while-running = Çalışırken dinlemeye devam edebilirsiniz.
-transfer-pick-playlist = Kopyalanacak bir oynatma listesi seçin.
+transfer-pick-playlist = Kopyalanacak çalma listelerini seçin veya bir Spotify çalma listesi bağlantısı yapıştırın.
+transfer-start-batch = { $count } aktarımı başlat
+transfer-batch-destination = Her çalma listesi ayrı bir özel çalma listesi alır. Spotify Beğenilen Şarkılar, YouTube Music Beğenilen Müzik'e gider.
+transfer-batch-sequence = Aktarımlar tek tek çalışır ve bir eşleşme inceleme gerektirdiğinde duraklar.
+transfer-batch-pending = { $count ->
+    [one] 1 aktarım sırada
+   *[other] { $count } aktarım sırada
+    }
 transfer-playlist = Oynatma listesi
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Beğenilen Şarkılar
@@ -36,6 +43,10 @@ transfer-credential-storage-system = Oturum açma bilgisi sistemin anahtarlığ�
 transfer-checking-sign-in = Oturum açma bilgileriniz kontrol ediliyor…
 transfer-private-sign-in = Beğenilen Şarkılar ve özel çalma listeleri için gereklidir. Herkese açık çalma listeleri bu olmadan çalışır.
 transfer-sign-in-spotify = Spotify'de oturum açın
+transfer-sp-dc-desc = Tarayıcınızda open.spotify.com sitesinden sp_dc çerezini yapıştırın.
+transfer-paste-sp-dc = sp_dc çerezini yapıştır
+transfer-sp-dc-instructions = Tarayıcınızda open.spotify.com sitesini açın ve geliştirici araçlarını açın (F12 veya Mac'te ⌥⌘I). Application (Firefox'ta Storage) › Cookies altında sp_dc değerini kopyalayın.
+transfer-sp-dc-hint = sp_dc çerez değeri
 transfer-dest-liked = Beğendiğiniz Müziğe Ekle
 transfer-dest-liked-desc = YouTube Music'deki her şarkıyı Spotify'nin sırasına göre beğenir. Zaten sevdiğiniz şarkılar olduğu gibi kalıyor.
 transfer-dest-new = Yeni bir çalma listesi oluştur
@@ -79,10 +90,12 @@ transfer-use-selected = Seçileni kullan
 transfer-keep-current = Mevcut seçimi koru
 transfer-leave-out = Bunu dışarıda bırak
 transfer-pick-or-play = Kullanmak için bir şarkıya tıklayın. Oynatmak için bir kapağa tıklayın.
+transfer-pick-song = Kullanmak için bir şarkıya tıklayın.
 transfer-back = Transfere geri dön
 transfer-another = Başka birini aktar
 transfer-open-liked = Beğenilen Müziği Aç
 transfer-open-playlist = Çalma listesini aç
+transfer-open-playlist-part = { $part }. bölümü aç
 transfer-liked = Beğendim
 transfer-added = Eklendi
 transfer-already-liked = Zaten beğenildi
@@ -120,6 +133,7 @@ transfer-pick-youtube-match = YouTube Music'de doğru olanı seçin
 transfer-choosing-for = Bir eşleşme seçiliyor
 transfer-views = Görüntülemeler: { $count }
 transfer-complete = Aktarım tamamlandı
+transfer-batch-complete = Toplu aktarım tamamlandı
 transfer-finished-time = { $time }'de tamamlandı
 transfer-not-added = Eklenmedi
 transfer-sidebar-status = Spotify aktarımı: { $status }
@@ -158,3 +172,61 @@ transfer-error-no-songs = Bu Spotify çalma listesinde şarkı yok
 transfer-error-library-sign-in = Spotify kitaplığınızı döndürmedi; Spotify’da tekrar oturum açın
 transfer-error-liked-sign-in = Spotify Beğenilen Şarkıları döndürmedi; Spotify’da tekrar oturum açın
 transfer-error-expired = Spotify oturumunuzun süresi doldu. Spotify’da tekrar oturum açın
+## Playlists kept in sync with Spotify
+sync-title = Eşitlenen çalma listeleri
+sync-keep = Eşit tut
+sync-keep-desc = Spotify'de sonradan eklenen şarkılar buraya da eklenir.
+sync-check-now = Şimdi denetle
+sync-open-playlist = Çalma listesini aç
+sync-stop = Eşitlemeyi durdur
+sync-review = İncele
+sync-use-sign-in = Bu oturumu kullan
+sync-other-sign-in = Başka bir YouTube Music oturumuyla oluşturuldu
+sync-checking = Spotify denetleniyor…
+sync-up-to-date = Güncel
+sync-never-checked = henüz denetlenmedi
+sync-checked-now = az önce denetlendi
+sync-checked-minutes = { $count } dakika önce denetlendi
+sync-checked-hours = { $count ->
+    [one] 1 saat önce denetlendi
+   *[other] { $count } saat önce denetlendi
+    }
+sync-checked-days = { $count ->
+    [one] dün denetlendi
+   *[other] { $count } gün önce denetlendi
+    }
+sync-added = { $count ->
+    [one] 1 şarkı eklendi
+   *[other] { $count } şarkı eklendi
+    }
+sync-to-review = { $count ->
+    [one] 1 yeni şarkının bakılması gerekiyor
+   *[other] { $count } yeni şarkının bakılması gerekiyor
+    }
+sync-nothing-to-review = İnceleme bekleyen şarkı yok
+sync-error-other-account = Bu çalma listesi başka bir YouTube Music oturumuyla eşitlendi
+sync-paused-sign-in = Duraklatıldı · Spotify'de yeniden oturum açın
+sync-unreadable = Okunamıyor: Spotify çalma listesi silindi veya gizli yapıldı
+sync-playlist-gone = YouTube Music çalma listesi silindi
+sync-needs-you = Bakılması gerekiyor
+sync-notice = { $count ->
+    [one] { $name } listesine 1 şarkı eklendi
+   *[other] { $name } listesine { $count } şarkı eklendi
+    }
+sync-auto = Eşitlenen çalma listelerini denetle
+sync-auto-desc = Uygulama açıkken Spotify'de yeni şarkılar arar.
+sync-auto-off = Kapalı
+sync-auto-start = Uygulama başladığında
+sync-auto-hours = Her 6 saatte
+sync-remove = Spotify'de kaldırılan şarkıları kaldır
+sync-removed = { $count ->
+    [one] 1 şarkı kaldırıldı
+   *[other] { $count } şarkı kaldırıldı
+    }
+sync-notice-removed = { $count ->
+    [one] { $name } listesinden 1 şarkı kaldırıldı
+   *[other] { $name } listesinden { $count } şarkı kaldırıldı
+    }
+sync-error-empty = Spotify boş bir çalma listesi döndürdü, bu yüzden hiçbir şey kaldırılmadı
+sync-error-remove = YouTube Music çalma listesinden şarkılar kaldırılamadı
+sync-tag = Spotify'den eşitlendi

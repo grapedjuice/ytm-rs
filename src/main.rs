@@ -6,8 +6,12 @@ mod i18n;
 mod appicon;
 mod autostart;
 mod fullscreen;
+mod dash;
 mod hls;
 mod proxy;
+mod quality;
+mod raster;
+mod recap;
 mod renderer;
 mod rtss;
 mod airplay;
@@ -18,11 +22,14 @@ mod awake;
 mod backdrop;
 mod backend;
 mod bidi;
+mod audio_cache;
 mod cache;
 mod canvas;
+mod covers;
 mod deeplink;
 mod destination;
 mod discord;
+mod elsewhere;
 #[cfg(target_os = "macos")]
 mod dock_icon;
 mod downloads;
@@ -31,6 +38,9 @@ mod images;
 mod jam;
 mod innertube;
 mod jsc;
+mod heatmap;
+mod history;
+mod hook;
 mod lastfm;
 mod scrobble_store;
 #[cfg(test)]
@@ -39,28 +49,37 @@ mod login;
 mod link;
 mod listenbrainz;
 mod locale;
+mod lookups;
 mod lyrics;
 mod lyrics_cache;
 #[cfg(target_os = "macos")]
 mod macos;
 mod m4a;
+mod mp3;
 mod media;
 mod model;
 mod node;
 mod notify;
+mod occluded;
 mod open;
 mod opus;
+mod playlist_export;
 mod preset;
 mod recognize;
 mod remote;
 mod shader;
+mod sing;
+mod sources;
 mod sponsorblock;
 mod stream;
 mod theme;
+mod themes_site;
 mod transfer;
 mod translate;
 mod tray;
+mod trim;
 mod turnstile;
+mod tv;
 mod ui;
 mod update;
 mod video;
@@ -96,6 +115,8 @@ fn main() -> eframe::Result {
             unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
         }
     }
+    // Sing's worker (a copy of the app, started by Sing): it never returns.
+    sing::worker::run_if_asked();
     // The updater's helper, run from its copy in the updates folder.
     if update::apply_main() {
         return Ok(());
@@ -141,14 +162,21 @@ fn main() -> eframe::Result {
     update::clean_portable();
     stream::init_dev_hooks();
     proxy::init(&data_dir());
+    // The user's own audio sources, read from the credential store: off this thread, so
+    // the window doesn't wait for it. A song started before they're read plays from YouTube.
+    std::thread::spawn(|| drop(sources::load(&data_dir())));
+    // What a run that ended badly left of a download from one of them.
+    std::thread::spawn(|| backend::sweep_own_parts(&data_dir()));
     rtss::init(&data_dir());
+    // Installed themes, before the saved one is looked up by its id.
+    preset::load_installed(&preset::themes_dir(&data_dir()));
 
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
     let background = std::env::var_os("YTM_BACKGROUND").is_some();
     ui::init_titlebar(&data_dir());
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("YT Music")
+        .with_title("Aeri")
         .with_app_id("ytm-rs")
         .with_inner_size(DEFAULT_SIZE)
         .with_min_inner_size(MIN_SIZE)
@@ -160,7 +188,7 @@ fn main() -> eframe::Result {
         .with_fullsize_content_view(ui::titlebar_inset())
         .with_titlebar_shown(!ui::titlebar_inset())
         .with_title_shown(!ui::titlebar_inset())
-        .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons are valid PNGs"));
+        .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons decode"));
     if background {
         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
     }
@@ -237,7 +265,7 @@ fn main() -> eframe::Result {
             theme::follow_system_scheme(wake);
             // Whether song notifications can show here (Windows: a Start menu entry).
             notify::look_up();
-            // Keep `ytm-rs:` links pointing at this copy; dev builds leave it alone
+            // Keep `aeri:` and `ytm-rs:` links pointing at this copy; dev builds leave it alone
             // (even with YTM_UPDATE_FORCE).
             if update::installed() && !cfg!(debug_assertions) {
                 deeplink::register_protocol();
@@ -271,14 +299,15 @@ fn main() -> eframe::Result {
             ctx.add_bytes_loader(Arc::new(images::HttpImages::new(backend.clone())));
 
             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
-            // GL through Mesa's D3D12 layer), and for the title bar's driver workaround.
+            // GL through Mesa's D3D12 layer), and for the title bar's driver workaround, which
+            // has to tell one Intel chip's driver from another's.
             let gl_vendor = cc.gl.as_ref().map(|gl| {
                 use eframe::glow::HasContext;
                 // SAFETY: plain string queries on the current context.
                 let (vendor, renderer, version) =
                     unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
                 log::info!("gl: {renderer} ({version}, {vendor})");
-                vendor
+                format!("{renderer} ({vendor})")
             });
 
             let (media_tx, media_rx) = unbounded();
@@ -305,7 +334,7 @@ fn main() -> eframe::Result {
             // Settings… (⌘,), Close (⌘W), Quit and the Dock icon (see `macos`).
             #[cfg(target_os = "macos")]
             macos::install(wake);
-            let media = media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake);
+            let media = Some(media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake));
 
             if let Some(rs) = &cc.wgpu_render_state {
                 let info = rs.adapter.get_info();
@@ -369,10 +398,65 @@ fn main() -> eframe::Result {
                     return Ok(());
                 }
             }
-            _ => {}
+            _ => log::error!("failed to start: {error}"),
+        }
+        log::logger().flush();
+        // Only when the window never came up: an error later on (a failed `swap_buffers`
+        // an hour in) isn't a start that failed.
+        if !started.get() {
+            show_startup_error(&error.to_string(), background);
         }
     }
     run
+}
+
+fn should_show_startup_dialog(background: bool, display: bool) -> bool {
+    !background && display
+}
+
+fn has_display() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "YTM_WAYLAND_DISPLAY"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+fn startup_error_description(error: &str, log: Option<&std::path::Path>) -> String {
+    match log {
+        Some(path) => format!("{error}\n\n{}", tr!("window-startup-error-log", path = path.display().to_string())),
+        None => error.to_owned(),
+    }
+}
+
+fn show_startup_error(error: &str, background: bool) {
+    if !should_show_startup_dialog(background, has_display()) {
+        return;
+    }
+    // `run_native` may fail before its creation callback initializes localization.
+    i18n::init(None);
+    let log = log_file_path().filter(|path| path.exists());
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(tr!("window-startup-error-title"))
+        .set_description(startup_error_description(error, log.as_deref()))
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
+fn log_file_path() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("YTM_LOG").filter(|p| !p.is_empty()) {
+        return Some(path.into());
+    }
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    Some(data_dir().join("aeri.log"))
 }
 
 #[cfg(windows)]
@@ -389,24 +473,36 @@ fn hwnd(_: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     None
 }
 
+/// Makes the last run's `aeri.log` in `dir` its `aeri.prev.log`. Versions before the rename
+/// to Aeri called them `ytm-rs.log` and `ytm-rs.prev.log`: after an update the last run's is
+/// kept under the new name, and what's left of the old ones goes, so a stale one isn't sent
+/// with a bug report.
+fn keep_last_log(dir: &std::path::Path) {
+    let (log, old) = (dir.join("aeri.log"), dir.join("ytm-rs.log"));
+    let last = if log.exists() { &log } else { &old };
+    let _ = std::fs::rename(last, dir.join("aeri.prev.log"));
+    let _ = std::fs::remove_file(&old);
+    let _ = std::fs::remove_file(dir.join("ytm-rs.prev.log"));
+}
+
 /// Log to stderr in debug builds; release builds have no console, so log to a file
 /// next to the settings (overwritten each launch).
 fn init_logging() {
     let mut builder = env_logger::Builder::from_env(
         // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,ytm_rs=debug cargo build.
-        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info")),
+        // The Discord crate warns on every failed connect, and we retry every 15 s while Discord
+        // is closed, which would bury the rest of the log.
+        env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info,discord_rich_presence=error")),
     );
-    // Dev hook: YTM_LOG=<path> logs there (test runs beside a running copy).
-    if let Some(path) = std::env::var_os("YTM_LOG") {
-        if let Ok(file) = std::fs::File::create(path) {
-            builder.target(env_logger::Target::Pipe(Box::new(file)));
+    if let Some(path) = log_file_path() {
+        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(dir);
         }
-    } else if !cfg!(debug_assertions) {
-        let dir = data_dir();
-        let _ = std::fs::create_dir_all(&dir);
         // The last run's log too: reopening the app after a problem would otherwise wipe it.
-        let _ = std::fs::rename(dir.join("ytm-rs.log"), dir.join("ytm-rs.prev.log"));
-        if let Ok(file) = std::fs::File::create(dir.join("ytm-rs.log")) {
+        if std::env::var_os("YTM_LOG").is_none_or(|v| v.is_empty()) {
+            keep_last_log(&data_dir());
+        }
+        if let Ok(file) = std::fs::File::create(&path) {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
@@ -546,7 +642,7 @@ fn settle_window_system() {
         log::info!("window: X11 (XWayland), for Close to tray or Keep on top on Wayland");
         // SAFETY: nothing else is running yet (no thread has been started), so nothing
         // reads the environment while it changes. winit picks Wayland whenever
-        // WAYLAND_DISPLAY is set; GTK (the tray, the sign-in window) goes by GDK_BACKEND.
+        // WAYLAND_DISPLAY is set; GTK (the sign-in window) goes by GDK_BACKEND.
         unsafe {
             if let Some(d) = std::env::var_os("WAYLAND_DISPLAY") {
                 std::env::set_var("YTM_WAYLAND_DISPLAY", d);
@@ -580,7 +676,8 @@ pub fn data_dir() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{saved_on, use_x11};
+    use super::{keep_last_log, saved_on, should_show_startup_dialog, startup_error_description, use_x11};
+    use std::path::Path;
 
     #[test]
     fn an_x11_window_on_wayland_only_when_wanted() {
@@ -599,5 +696,73 @@ mod tests {
         assert!(!saved_on(ron, "mini_x11"));
         assert!(saved_on("{\n    \"mini_x11\": \"1\",\n}", "mini_x11"));
         assert!(!saved_on("", "close_to_tray"));
+    }
+
+    #[test]
+    fn startup_dialog_skips_background_and_headless_launches() {
+        assert!(should_show_startup_dialog(false, true));
+        assert!(!should_show_startup_dialog(true, true));
+        assert!(!should_show_startup_dialog(false, false));
+    }
+
+    #[test]
+    fn startup_error_description_includes_log_path_only_when_present() {
+        assert_eq!(startup_error_description("OpenGL 2.0 required", None), "OpenGL 2.0 required");
+        let with_log = startup_error_description("OpenGL 2.0 required", Some(Path::new("/tmp/aeri.log")));
+        assert!(with_log.contains("OpenGL 2.0 required"));
+        assert!(with_log.contains("/tmp/aeri.log"));
+    }
+
+    /// The files in a folder that had `before` in it, once a launch has set the last log aside.
+    fn after_keep_last_log(name: &str, before: &[(&str, &str)]) -> Vec<(String, String)> {
+        let dir = std::env::temp_dir().join(format!("ytm-last-log-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (file, text) in before {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        keep_last_log(&dir);
+        let mut after: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| (e.file_name().into_string().unwrap(), std::fs::read_to_string(e.path()).unwrap()))
+            .collect();
+        after.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        after
+    }
+
+    fn files(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter().map(|(name, text)| (name.to_string(), text.to_string())).collect()
+    }
+
+    #[test]
+    fn no_last_log_in_a_fresh_folder() {
+        assert_eq!(after_keep_last_log("fresh", &[]), files(&[]));
+    }
+
+    #[test]
+    fn the_last_log_before_the_rename_is_kept_under_the_new_name() {
+        let after = after_keep_last_log("old", &[("ytm-rs.log", "last"), ("ytm-rs.prev.log", "before")]);
+        assert_eq!(after, files(&[("aeri.prev.log", "last")]));
+    }
+
+    #[test]
+    fn old_log_names_go_when_there_is_a_new_one() {
+        let before = [("aeri.log", "last"), ("aeri.prev.log", "before"), ("ytm-rs.log", "old"), ("ytm-rs.prev.log", "older")];
+        assert_eq!(after_keep_last_log("both", &before), files(&[("aeri.prev.log", "last")]));
+    }
+
+    #[test]
+    fn each_launch_keeps_the_last_log() {
+        let after = after_keep_last_log("later", &[("aeri.log", "last"), ("aeri.prev.log", "before")]);
+        assert_eq!(after, files(&[("aeri.prev.log", "last")]));
+    }
+
+    #[test]
+    fn keeping_the_last_log_leaves_other_files_alone() {
+        let others = [("app.ron", "settings"), ("worker.log", "sing"), ("ytm-rs.log.txt", "a copy")];
+        let after = after_keep_last_log("others", &[others[0], others[1], ("ytm-rs.log", "last"), others[2]]);
+        assert_eq!(after, files(&[("aeri.prev.log", "last"), others[0], others[1], others[2]]));
     }
 }

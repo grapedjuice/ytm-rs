@@ -14,8 +14,36 @@ extra-shortcut-hold = Утримуйте також { $keys }, щоб не пе�
 extra-shortcut-occupied = Уже призначено дії «{ $command }».
 extra-shortcut-press = Натисніть нову комбінацію клавіш.
 extra-shortcut-wait = Очікування натискання
-extra-shortcuts-wayland = Wayland не дозволяє зчитувати натискання у фоновому режимі. Для керування ytm-rs використовуйте мультимедійні клавіші стільниці.
-extra-shortcuts-blocked = Система не дозволила ytm-rs зареєструвати комбінації клавіш.
+extra-shortcuts-wayland = Wayland не дозволяє зчитувати натискання у фоновому режимі. Для керування Aeri використовуйте мультимедійні клавіші стільниці.
+extra-shortcuts-blocked = Система не дозволила Aeri зареєструвати комбінації клавіш.
 extra-unavailable-here = Тут недоступно
 extra-shortcut-app-conflict = Можливо, використовується іншим застосунком
 extra-reset = Скинути
+extra-shortcut-clear = Очистити
+extra-shortcuts-on = Використовувати глобальні комбінації клавіш
+extra-shortcuts-focused = Лише поки це вікно на передньому плані
+extra-shortcuts-focused-desc = Коли на передньому плані інший застосунок, ці клавіші отримує він. Показати чи приховати вікно все одно працює.
+themes-installed = Установлено
+themes-remove = Видалити
+themes-import = Імпортувати файл теми
+themes-top = Найкращі теми спільноти
+themes-browse = Усі теми
+themes-downloads = { $count ->
+    [one] 1 завантаження
+    [few] { $count } завантаження
+    [many] { $count } завантажень
+   *[other] { $count } завантаження
+    }
+themes-by-and-downloads = від { $name } · { $downloads }
+themes-link-install = Установити цю тему
+themes-applied = Тему { $name } застосовано
+themes-installed-toast = Установлено: { $name }
+themes-removed = Видалено: { $name }
+themes-remove-failed = Не вдалося видалити { $name }
+themes-already-included = { $name } уже входить до набору
+themes-failed-unreachable = Не вдалося зв’язатися із сайтом тем. Перевірте з’єднання і спробуйте ще раз.
+themes-failed-no-site = Установлення тем із сайту поки недоступне.
+themes-failed-not-found = Цю тему не знайдено. Можливо, її видалили.
+themes-failed-newer = Для цієї теми потрібна новіша версія Aeri.
+themes-failed-invalid = Це не файл теми.
+themes-failed-save = Не вдалося зберегти тему.

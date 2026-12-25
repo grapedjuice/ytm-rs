@@ -1077,7 +1077,7 @@ fn signed_out(e: &anyhow::Error) -> bool {
 /// person types it ("GO The Kid LAROI"), then everything Spotify lists. YouTube Music
 /// answers a query full of "(feat. ...)" and every featured artist with the featured
 /// artist's other songs, not the song.
-fn queries(t: &Track) -> Vec<String> {
+pub(crate) fn queries(t: &Track) -> Vec<String> {
     let title = plain_title(&t.name);
     let first = t.artists.first().map(String::as_str).unwrap_or_default();
     let mut out = vec![format!("{title} {first}").trim().to_owned()];
@@ -1106,7 +1106,7 @@ fn plain_title(s: &str) -> &str {
 /// a quarter or more of an account's when it's busy), and a refusal costs only that
 /// search. Signed-out results miss some major-label releases, so a song still not
 /// found surely gets one signed-in search before settling.
-async fn search_song(api: &Api, t: &Track) -> Result<Option<(YtTrack, bool)>> {
+pub(crate) async fn search_song(api: &Api, t: &Track) -> Result<Option<(YtTrack, bool)>> {
     let mut hits: Vec<YtTrack> = Vec::new();
     let add = |hits: &mut Vec<YtTrack>, found: Vec<YtTrack>| {
         let new: Vec<YtTrack> = found.into_iter().take(5).filter(|h| !hits.iter().any(|x| x.id == h.id)).collect();
@@ -1273,13 +1273,13 @@ fn base_title(s: &str) -> String {
 
 /// Lowercase letters and digits, with accents dropped ("RŮDE" is "rude") and full-width
 /// forms made plain. Japanese voicing marks stay: they change the word.
-fn norm(s: &str) -> String {
+pub(crate) fn norm(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     s.replace('&', "and").nfkd().filter(|c| !('\u{300}'..='\u{36f}').contains(c) && c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
 /// Versions that aren't the original recording unless the Spotify title says so.
-const VARIANTS: &[&str] = &[
+pub(crate) const VARIANTS: &[&str] = &[
     "remix", "edit", "mix", "live", "karaoke", "instrumental", "cover", "sped up", "slowed", "acoustic", "version", "made famous", "originally performed", "in the style of", "tribute", "tv size",
 ];
 
@@ -1518,13 +1518,13 @@ mod live {
 
         let before = listed(&api).await.len();
         let t = Instant::now();
-        let (done, failed, _) = crate::backend::like_many(&api, ids.clone(), true, &Default::default(), |_, _| {}).await;
+        let (done, failed, _) = crate::backend::like_many(&api, ids.clone(), true, api.epoch(), &Default::default(), |_, _| {}).await;
         let now = listed(&api).await;
         let have = ids.iter().filter(|id| now.contains(*id)).count();
         println!("like: {} taken, {} refused in {:.1}s ({:.2} s/song); Liked Music {} -> {}, {have} of {} listed", done.len(), failed.len(), t.elapsed().as_secs_f32(), t.elapsed().as_secs_f32() / ids.len().max(1) as f32, before, now.len(), ids.len());
 
         let t = Instant::now();
-        let (done, failed, _) = crate::backend::like_many(&api, ids.clone(), false, &Default::default(), |_, _| {}).await;
+        let (done, failed, _) = crate::backend::like_many(&api, ids.clone(), false, api.epoch(), &Default::default(), |_, _| {}).await;
         let now = listed(&api).await;
         let left = ids.iter().filter(|id| now.contains(*id)).count();
         println!("unlike: {} taken, {} refused in {:.1}s ({:.2} s/song); Liked Music now {}, {left} of {} still listed", done.len(), failed.len(), t.elapsed().as_secs_f32(), t.elapsed().as_secs_f32() / ids.len().max(1) as f32, now.len(), ids.len());
@@ -1539,7 +1539,7 @@ mod live {
         let api = crate::ytmapi::Api::new(&dir);
         let ids: Vec<String> = crate::ytm::playlist(&api, "LM", true, None).await.unwrap().tracks.into_iter().map(|t| t.id).collect();
         let t = std::time::Instant::now();
-        let (done, failed, _) = crate::backend::like_many(&api, ids.clone(), false, &Default::default(), |_, _| {}).await;
+        let (done, failed, _) = crate::backend::like_many(&api, ids.clone(), false, api.epoch(), &Default::default(), |_, _| {}).await;
         let left = crate::ytm::playlist(&api, "LM", true, None).await.map(|p| p.tracks.len()).unwrap_or(usize::MAX);
         println!("unlike all: {} listed, {} taken, {} refused in {:.1}s; Liked Music now lists {left}", ids.len(), done.len(), failed.len(), t.elapsed().as_secs_f32());
     }

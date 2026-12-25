@@ -1,4 +1,5 @@
-//! Links to YouTube Music and YouTube, pasted into the app.
+//! Links to YouTube Music and YouTube, pasted into the app, to a jam or a shared theme,
+//! and to songs on other music services (`elsewhere`).
 
 use crate::model::Target;
 
@@ -7,10 +8,20 @@ pub enum Link {
     /// A song or video, perhaps as one of a playlist's; `start`: the seconds in it starts at.
     Song { id: String, list: Option<String>, start: Option<u32> },
     Page(Target),
+    /// An artist credited without a profile on an album row. Resolve it from that song.
+    /// `ask`: which click this is (`App::open_link` numbers them), so an answer to an
+    /// earlier click on the same credit isn't taken for this one's.
+    SongArtist { video_id: String, name: String, ask: u64 },
     /// Only YouTube Music knows what this address stands for (`ytm::resolve`).
     Resolve(String),
     /// A jam's code.
     Jam(String),
+    /// A shared theme's id (`themes_site::theme_link`).
+    Theme(String),
+    /// A song or album on another music service, found on YouTube Music by its details.
+    Elsewhere(crate::elsewhere::Item),
+    /// A Spotify playlist's id, for the transfer.
+    SpotifyPlaylist(String),
 }
 
 /// The first link in `text`.
@@ -28,6 +39,9 @@ fn parse_one(word: &str) -> Option<Link> {
     if let Some(code) = crate::deeplink::parse(word) {
         return Some(Link::Jam(code));
     }
+    if let Some(id) = crate::themes_site::theme_link(word) {
+        return Some(Link::Theme(id));
+    }
     let rest = match word.split_once("://") {
         Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)?,
         None => word,
@@ -37,6 +51,9 @@ fn parse_one(word: &str) -> Option<Link> {
     let (host, path) = address.split_once('/')?;
     let host = host.to_ascii_lowercase();
     let host = host.strip_prefix("www.").or(host.strip_prefix("m.")).unwrap_or(&host);
+    if let Some(link) = crate::elsewhere::parse(host, path, query) {
+        return Some(link);
+    }
     let mut path = path.split('/');
     let (first, second) = (path.next()?, path.next().unwrap_or(""));
     let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
@@ -171,8 +188,23 @@ mod tests {
 
     #[test]
     fn jams() {
+        assert_eq!(parse("aeri://jam/ABC234"), Some(Link::Jam("ABC234".into())));
+        assert_eq!(parse("join me: https://aerimusic.app/jam/?c=abc234."), Some(Link::Jam("ABC234".into())));
         assert_eq!(parse("ytm-rs://jam/ABC234"), Some(Link::Jam("ABC234".into())));
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
+    }
+
+    #[test]
+    fn themes() {
+        let theme = |id: &str| Some(Link::Theme(id.into()));
+        assert_eq!(parse("aeri://theme/midnight-drive"), theme("midnight-drive"));
+        assert_eq!(parse("ytm-rs://theme/midnight-drive"), theme("midnight-drive"));
+        assert_eq!(parse("try this one: <https://themes.example/theme/midnight-drive?ref=share>."), theme("midnight-drive"));
+        for other in ["aeri://theme/Midnight", "aeri://show", "ytm-rs://theme/Midnight", "ytm-rs://theme/../x", "ytm-rs://show", "ytm-rs://room/ABC234", "https://evil.example/theme/midnight-drive"] {
+            assert_eq!(parse(other), None, "{other}");
+        }
+        // A jam's link is still a jam's.
+        assert_eq!(parse("ytm-rs://jam/ABC234"), Some(Link::Jam("ABC234".into())));
     }
 
     #[test]

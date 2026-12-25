@@ -63,12 +63,6 @@ impl Recap {
         }
     }
 
-    /// The song the open story plays: the top one.
-    pub(super) fn story_song(&self) -> Option<Track> {
-        self.story.as_ref().filter(|_| self.story_sound)?;
-        Some(self.stats()?.top_songs.first()?.song.track())
-    }
-
     pub(super) fn stats(&self) -> Option<Arc<Stats>> {
         self.loader.stats.clone()
     }
@@ -149,6 +143,14 @@ fn wanted(app: &App) -> Request {
     let scope = app.recap.scope;
     let account = if scope == Scope::Account { app.backend.history_account() } else { None };
     Request { period: app.recap.period, scope, account, hidden: app.hiding.artists.keys().cloned().collect() }
+}
+
+/// The song an open story plays, its sound on or off: the top one. None in a jam, or for a
+/// hidden song. The history doesn't say which songs are explicit: with those hidden, none
+/// plays by itself.
+pub(super) fn story_song(app: &App) -> Option<Track> {
+    app.recap.story.as_ref().filter(|_| !app.jam.active() && !app.hide_explicit)?;
+    Some(app.recap.stats()?.top_songs.first()?.song.track()).filter(|t| !app.hiding.hides(t))
 }
 
 /// Ask for the stats on show, and take in any that came.

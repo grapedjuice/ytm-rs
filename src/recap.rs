@@ -833,7 +833,7 @@ impl Loader {
     /// Take in what came, and ask for `req` unless it was asked for less than `fresh` ago.
     pub fn update(&mut self, ctx: &egui::Context, req: Request, fresh: Duration) {
         // Never someone else's plays, not even until their own are there.
-        if self.shown.as_ref().is_some_and(|s| s.scope == Scope::Account && req.scope == Scope::Account && s.account != req.account) {
+        if req.scope == Scope::Account && self.shown.as_ref().is_some_and(|s| s.scope != Scope::Account || s.account != req.account) {
             (self.stats, self.shown) = (None, None);
         }
         self.poll(&req);
@@ -1167,6 +1167,13 @@ mod tests {
         answer(&mut l, &year);
         l.forget();
         l.poll(&year);
+        assert!(l.stats.is_none() && l.shown.is_none());
+        // Everyone's plays go at once when only one account's are wanted.
+        let everyone = Request { period: Period::Year, scope: Scope::Computer, account: None, hidden: Vec::new() };
+        answer(&mut l, &everyone);
+        l.poll(&everyone);
+        assert!(l.stats.is_some());
+        l.update(&egui::Context::default(), year, Duration::ZERO);
         assert!(l.stats.is_none() && l.shown.is_none());
     }
 

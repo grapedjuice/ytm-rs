@@ -48,6 +48,7 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
     let row = ctx.data_mut(|d| d.remove_temp::<Track>(row_id())).filter(|_| !app.jam.active());
     let now = ctx.input(|i| i.time);
     let alt = super::shell::alt_alone(ctx);
+    let story = super::recap::story_song(app).filter(|_| app.recap.story_sound);
     let st = &mut app.hook_preview;
     match &row {
         Some(t) if st.resting.as_ref().is_some_and(|(id, _)| *id == t.id) => {}
@@ -55,9 +56,6 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         None => st.resting = None,
     }
     let rested = st.resting.as_ref().map_or(0.0, |(_, since)| now - since);
-    // The history doesn't say which songs are explicit: with those hidden, none plays by itself.
-    let quiet = app.jam.active() || app.hide_explicit;
-    let story = if quiet { None } else { app.recap.story_song().filter(|t| !app.hiding.hides(t)) };
     let want = story.map(|t| (t, true)).or_else(|| row.filter(|_| alt && rested >= REST).map(|t| (t, false)));
     if want.as_ref().map(|(t, whole)| (&t.id, whole)) != st.on.as_ref().map(|(id, whole)| (id, whole)) {
         if st.on.take().is_some() {

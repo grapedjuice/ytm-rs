@@ -18,7 +18,7 @@ recap-share-card = Share card
 recap-error = Couldn't read the listening history
 recap-empty = Nothing played in this stretch yet
 recap-empty-all = Nothing played yet
-recap-empty-desc = Your Recap fills in as you listen on this computer. A song counts as a play once you've heard half of it, or 4 minutes.
+recap-empty-desc = Your Recap fills in as you listen on this computer. A song of 30 seconds or more counts as a play once you've heard half of it, or 4 minutes.
 recap-empty-go = Find something to play
 
 # The page opens with the time heard in large type ("135 hours"); this reads on from it.

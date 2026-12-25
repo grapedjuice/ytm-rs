@@ -320,6 +320,7 @@ pub fn story(app: &mut App, ctx: &egui::Context) {
     let lead = tint(app, ctx, &s);
     let pal = cards::palette(Look::Cover, lead);
     let busy = app.recap.job.is_some();
+    let song = super::recap::story_song(app);
     let tints = &app.recap.tints;
     let Some(story) = app.recap.story.as_mut() else { return };
     let (left, right) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowLeft), i.consume_key(Modifiers::NONE, Key::ArrowRight)));
@@ -341,7 +342,6 @@ pub fn story(app: &mut App, ctx: &egui::Context) {
     let mut go_to = None;
     let mut close = false;
     let mut save = false;
-    let song = s.top_songs.first().filter(|_| !app.jam.active()).map(|t| &t.song);
     let heard = app.audio.status.previewing.load(Ordering::Relaxed);
     let mut sound = app.recap.story_sound;
     let modal = egui::Modal::new(egui::Id::unique("recap-story")).frame(egui::Frame::NONE).backdrop_color(Color32::from_black_alpha(235)).show(ctx, |ui| {
@@ -402,7 +402,7 @@ pub fn story(app: &mut App, ctx: &egui::Context) {
             let shown = theme::anim_bool(ui.ctx(), ui.scope_id().with("recap-story-song"), sound && heard, 0.3);
             let room = (at.x - 34.0 - (slide.right() + 24.0)).min(280.0);
             if shown > 0.0 && room >= 90.0 {
-                let artist = song.artist_names();
+                let artist = song.artist_line();
                 let title = super::widgets::galley(ui, &song.title, theme::semibold(14.0), Color32::WHITE.gamma_multiply(shown), room);
                 let artist = super::widgets::galley(ui, &artist, theme::regular(12.5), Color32::from_white_alpha(180).gamma_multiply(shown), room);
                 let top = at.y - (title.size().y + artist.size().y + 1.0) / 2.0;

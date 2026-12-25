@@ -3120,8 +3120,9 @@ fn run(
                 }
             }
             // Paused just before the end, the song's over only once it's played again:
-            // the next one mustn't start playing.
-            if player.empty() && !status.hushed.load(Ordering::Relaxed) {
+            // the next one mustn't start playing. Nor may it with a command still waiting: it
+            // can be that pause, sent as the end of a preview let the song go on.
+            if player.empty() && !status.hushed.load(Ordering::Relaxed) && rx.is_empty() {
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 // A failed download ends the decoder early: that's not the song ending.
                 let event = match shared.as_ref().and_then(|s| s.failure()) {

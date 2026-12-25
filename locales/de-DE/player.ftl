@@ -15,7 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = In Bildschirm einpassen
 player-fill-video = Bildschirm ausfüllen
 player-comments = Kommentare
-player-likes = Mag ich · { $shown }
+player-likes = Likes · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Am häufigsten wiederholt
 # The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.

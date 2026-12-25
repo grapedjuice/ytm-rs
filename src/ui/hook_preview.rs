@@ -46,9 +46,13 @@ pub(super) fn row(ui: &egui::Ui, t: &Track, pointed: bool) -> bool {
 /// the player has loaded it, and its last seconds would be heard twice.
 const NEARLY_OVER: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The story is over: the song it plays (`song`) is the player's to go on with, if nothing else
-/// was playing. Where in it that is, for `play_list_carrying`, which the preview plays on till.
+/// The story is over: the song it plays (`song`) is the player's to go on with, if there's no
+/// queue. Where in it that is, for `play_list_carrying`, which the preview plays on till.
 pub(super) fn hand_over(app: &mut App, song: &Track) -> Option<std::time::Duration> {
+    // A queue that's paused, restored or played out is still the listener's: it stays as it is.
+    if !app.queue.entries.is_empty() {
+        return None;
+    }
     let on = app.hook_preview.on.as_ref().is_some_and(|(on, whole)| *whole && *on == song.id);
     // What the listener asked for since takes over by itself.
     let asked = app.buffering || app.play_on_its_way();

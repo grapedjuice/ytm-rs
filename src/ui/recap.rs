@@ -153,8 +153,8 @@ fn listed(songs: &[crate::recap::SongStat]) -> Vec<Track> {
     songs.iter().take(10).map(|t| t.song.track()).collect()
 }
 
-/// Closes the story. Its song plays on in the player, the other top songs after it, unless
-/// it was only heard in place of the listener's own, which comes back.
+/// Closes the story. With no queue, its song plays on in the player, the other top songs after
+/// it. Otherwise just its sound ends: the queue stays as it was, and a song it paused comes back.
 pub(super) fn close_story(app: &mut App) {
     let song = story_song(app);
     app.recap.story = None;
@@ -162,7 +162,7 @@ pub(super) fn close_story(app: &mut App) {
     let Some(at) = super::hook_preview::hand_over(app, &song) else { return };
     app.queue_source = None;
     app.queue_list = None;
-    // A radio still on its way was for the queue this replaces.
+    // A radio still on its way was for a queue that's gone.
     app.radio_pending = None;
     app.play_list_carrying(listed(&stats.top_songs), at);
 }
@@ -798,7 +798,8 @@ fn artists(app: &mut App, ui: &mut Ui, s: &Stats, acts: &mut Vec<Action>) {
     ui.allocate_ui_with_layout(vec2(w, first + 58.0), egui::Layout::left_to_right(egui::Align::BOTTOM), |ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (a, id) in &top[..n] {
-            if !app.artist_pics.contains_key(id) {
+            // Not while covers are hidden: it's asked for once they show again.
+            if !crate::covers::hidden() && !app.artist_pics.contains_key(id) {
                 app.artist_pics.insert(id.clone(), None);
                 app.backend.request(crate::backend::Req::ArtistPicture { id: id.clone(), name: a.name.clone() });
             }

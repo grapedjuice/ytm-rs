@@ -233,7 +233,8 @@ recap-story-in-full = { $period ->
     }
 recap-story-with-2 = Led by { $a } and { $b }.
 recap-story-with-3 = Led by { $a }, { $b } and { $c }.
-recap-story-total = { $time } · { $songs } songs · { $plays } plays
+# $time: "142 h 18 m"; $songs: "1,204 songs"; $plays: "2,596 plays".
+recap-story-total = { $time } · { $songs } · { $plays }
 recap-story-back = Previous slide
 recap-story-next = Next slide
 recap-story-close = Close

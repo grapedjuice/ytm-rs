@@ -511,6 +511,12 @@ pub fn plays(n: u32) -> String {
     tr!("recap-plays", n = n, shown = crate::i18n::grouped(n.into()))
 }
 
+/// "142 h 18 m · 1,204 songs · 2,596 plays".
+fn story_total(s: &Stats) -> String {
+    let songs = tr!("recap-songs", n = s.songs, shown = crate::i18n::grouped(s.songs.into()));
+    tr!("recap-story-total", time = hm(s.total.heard_ms), songs = songs, plays = plays(s.total.counted))
+}
+
 /// Whole hours, rounded down, as a number: "142".
 pub fn hours(ms: u64) -> u64 {
     ms / 3_600_000
@@ -1019,7 +1025,7 @@ fn lineup(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
         y += height + gap;
     }
     c.line(pos2(pad, size.y - 122.0), pos2(size.x - pad, size.y - 122.0), 3.0, pal.ink);
-    let line = tr!("recap-story-total", time = hm(s.total.heard_ms), songs = crate::i18n::grouped(u64::from(s.songs)), plays = crate::i18n::grouped(u64::from(s.total.counted)));
+    let line = story_total(s);
     c.text(pos2(pad, size.y - 60.0), Align2::LEFT_BOTTOM, &line, st(30.0, W::Semibold, pal.ink));
     c.wordmark(pos2(size.x - pad, size.y - 60.0), Align2::RIGHT_BOTTOM, 30.0, pal);
 }
@@ -1241,7 +1247,7 @@ fn slide_time(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) -> (Color32,
         let text = format!("{when}  ·  {}", hm(b.heard_ms));
         let style = st(32.0, W::Bold, pal.ink.gamma_multiply(c.enter(1.0, 0.4)));
         let w = c.measure(&text, style).x;
-        let x = (step * (i as f32 + 0.5) - w / 2.0).clamp(PAD, size.x - PAD - w);
+        let x = (step * (i as f32 + 0.5) - w / 2.0).clamp(PAD, (size.x - PAD - w).max(PAD));
         c.text(pos2(x, sky.top() - 14.0), Align2::LEFT_BOTTOM, &text, style);
     }
     (pal.ink, pal.ink)
@@ -1407,7 +1413,7 @@ fn slide_top(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) -> (Color32, 
         [a, b, d, ..] => tr!("recap-story-with-3", a = *a, b = *b, c = *d),
     };
     let p = c.text(pos2(PAD, y + 38.0), Align2::LEFT_TOP, &line, st(42.0, W::Bold, pal.ink).wrap(width, 2).leading(1.14));
-    let total = tr!("recap-story-total", time = hm(s.total.heard_ms), songs = crate::i18n::grouped(u64::from(s.songs)), plays = crate::i18n::grouped(u64::from(s.total.counted)));
+    let total = story_total(s);
     c.text(pos2(PAD, p.bottom() + 12.0), Align2::LEFT_TOP, &total, st(34.0, W::Medium, pal.dim).clip(width));
     (pal.ink, pal.ink)
 }
@@ -1587,6 +1593,8 @@ mod tests {
         assert_eq!(date_range(d(2026, 9, 1), d(2026, 11, 30)), "Sep 1 – Nov 30, 2026");
         assert_eq!(date_range(d(2025, 12, 20), d(2026, 1, 2)), "Dec 20, 2025 – Jan 2, 2026");
         assert_eq!(pct(0.644), "64%");
+        assert_eq!(story_total(&stats(1)), "2 m · 1 song · 1 play");
+        assert_eq!(story_total(&Stats { songs: 1_204, ..stats(1_200) }), "56 h 40 m · 1,204 songs · 1,200 plays");
     }
 
     #[test]

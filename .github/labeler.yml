@@ -67,6 +67,7 @@
           - src/scrobble_*.rs
           - src/recognize/**
           - "src/ui/{account,aerilink,integrations,jam,presence,recognize}.rs"
+          - src/ui/aerilink/**
 
 "area: packaging":
   - changed-files:

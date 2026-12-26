@@ -241,6 +241,7 @@ fn example(app_icon: &'static str) -> Presence {
         start_ms: now - 79_000,
         end_ms: Some(now + 126_000),
         paused: false,
+        live: false,
         jam: None,
     }
 }

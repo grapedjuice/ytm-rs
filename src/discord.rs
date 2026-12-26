@@ -209,6 +209,8 @@ pub struct Presence {
     pub start_ms: i64,
     pub end_ms: Option<i64>,
     pub paused: bool,
+    /// A live broadcast: no song length or elapsed progress bar.
+    pub live: bool,
     /// The share link of the Listen together room we're in.
     pub jam: Option<String>,
 }
@@ -319,7 +321,7 @@ impl Card {
             badge,
             art,
             art_url,
-            times: (prefs.progress && !p.paused).then_some((p.start_ms, p.end_ms)),
+            times: (prefs.progress && !p.paused && !p.live).then(|| (p.start_ms, p.end_ms.filter(|&end| end > p.start_ms))),
             buttons,
         }
     }
@@ -534,6 +536,7 @@ mod tests {
             start_ms: 1000,
             end_ms: Some(200_000),
             paused: false,
+            live: false,
             jam: None,
         }
     }
@@ -703,6 +706,22 @@ mod tests {
         let c = Card::new(&Presence { paused: true, ..song() }, &Prefs::default());
         assert_eq!(c.times, None);
         assert!(Card::new(&song(), &Prefs::default()).times.is_some());
+    }
+
+    #[test]
+    fn live_stream_drops_timestamps_and_ignores_clock_drift() {
+        let prefs = Prefs::default();
+        let live = |start_ms: i64| Card::new(&Presence { live: true, start_ms, end_ms: Some(start_ms + 120_000), ..song() }, &prefs);
+        let c = live(1000);
+        assert_eq!(c.times, None);
+        assert_eq!(c.lines[0].as_ref().map(|l| l.text.as_str()), Some("Believer"));
+        assert_eq!(c.lines[1].as_ref().map(|l| l.text.as_str()), Some("Imagine Dragons"));
+        assert!(c.art.is_some() && !c.buttons.is_empty());
+        assert!(serde_json::to_value(activity(&c)).unwrap()["timestamps"].is_null());
+        assert!(live(0).same(&live(60_000)));
+        // A non-positive duration on a non-live track drops only `end`.
+        let zero_end = Card::new(&Presence { start_ms: 5000, end_ms: Some(5000), ..song() }, &prefs);
+        assert_eq!(zero_end.times, Some((5000, None)));
     }
 
     #[test]

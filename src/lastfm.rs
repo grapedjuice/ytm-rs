@@ -206,7 +206,7 @@ fn now_playing_with<F: Future<Output = anyhow::Result<()>> + Send>(state: &Mutex
 }
 
 async fn send_now_playing(http: &reqwest::Client, s: &Scrobble, session: &Session) -> anyhow::Result<()> {
-    let duration = s.duration.map(|d| d.to_string());
+    let duration = s.duration.filter(|&d| d > 0).map(|d| d.to_string());
     let mut params = vec![("artist", s.artist.as_str()), ("track", s.track.as_str())];
     if let Some(album) = &s.album {
         params.push(("album", album));
@@ -288,8 +288,8 @@ fn scrobble_with<F: Future<Output = anyhow::Result<Value>> + Send>(
     }
 }
 
-async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> anyhow::Result<Value> {
-    let fields: Vec<(String, String)> = batch
+fn batch_fields(batch: &[Scrobble]) -> Vec<(String, String)> {
+    batch
         .iter()
         .enumerate()
         .flat_map(|(i, s)| {
@@ -297,12 +297,16 @@ async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> any
             if let Some(album) = &s.album {
                 f.push((format!("album[{i}]"), album.clone()));
             }
-            if let Some(d) = s.duration {
+            if let Some(d) = s.duration.filter(|&d| d > 0) {
                 f.push((format!("duration[{i}]"), d.to_string()));
             }
             f
         })
-        .collect();
+        .collect()
+}
+
+async fn send_batch(http: &reqwest::Client, batch: &[Scrobble], sk: &str) -> anyhow::Result<Value> {
+    let fields = batch_fields(batch);
     let params: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     call(http, "track.scrobble", &params, Some(sk), true).await
 }
@@ -448,5 +452,14 @@ mod tests {
         let pad = [7u8, 200, 13, 99, 1, 42, 250, 0, 31];
         let masked: Vec<u8> = b"abc\ndef12".iter().zip(&pad).map(|(a, b)| a ^ b).collect();
         assert_eq!(unmask(&masked, &pad), Some(("abc".into(), "def12".into())));
+    }
+
+    #[test]
+    fn zero_duration_is_left_out() {
+        let zero = Scrobble { artist: "Artist".into(), track: "Track".into(), album: None, duration: Some(0), timestamp: 1 };
+        let normal = Scrobble { duration: Some(180), ..zero.clone() };
+        let fields = batch_fields(&[zero, normal]);
+        assert!(fields.iter().all(|(k, _)| k != "duration[0]"), "{fields:?}");
+        assert!(fields.iter().any(|(k, v)| k == "duration[1]" && v == "180"), "{fields:?}");
     }
 }

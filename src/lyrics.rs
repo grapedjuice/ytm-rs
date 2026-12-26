@@ -8,7 +8,8 @@
 //! - Unison, the community lyrics service, answers a plain GET.
 //! - YouTube Music's own Lyrics tab, with each line's time and as plain text (see
 //!   `ytm::lyrics`).
-//! - LRCLib directly, by the song's bare title, when the stream brought nothing from it.
+//! - LRCLib directly, by the song's bare title, for its word-timed lyrics, which the stream
+//!   doesn't have, and for the rest when the stream brought nothing from it.
 //! - The original's LRCLib lyrics, retimed for a speed edit with no synced lyrics.
 //!
 //! Better Lyrics is asked through the maintainer's caching proxy, which is for official
@@ -60,6 +61,7 @@ pub enum Provider {
     UnisonWord,
     PortatoRich,
     NeteaseWord,
+    LrclibWord,
     BLyricsSynced,
     UnisonSynced,
     BinimumSynced,
@@ -92,13 +94,14 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 18] = [
+    pub const ALL: [Provider; 19] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
         Provider::UnisonWord,
         Provider::PortatoRich,
         Provider::NeteaseWord,
+        Provider::LrclibWord,
         Provider::BLyricsSynced,
         Provider::UnisonSynced,
         Provider::BinimumSynced,
@@ -122,6 +125,7 @@ impl Provider {
             Provider::UnisonWord => "unison-wordsynced",
             Provider::PortatoRich => "portato-richsynced",
             Provider::NeteaseWord => "netease-wordsynced",
+            Provider::LrclibWord => "lrclib-wordsynced",
             Provider::BLyricsSynced => "bLyrics-synced",
             Provider::UnisonSynced => "unison-synced",
             Provider::BinimumSynced => "binimum-synced",
@@ -167,7 +171,7 @@ impl Provider {
             // Named by where they come from, as LRCLib through the same API is: Better
             // Lyrics' names for them don't say it (#507).
             Provider::PortatoRich => "QQ Music (Portato)",
-            Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
+            Provider::LrclibWord | Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
             Provider::LegatoSynced => "KuGou (Legato)",
             Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => "NetEase Cloud Music",
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
@@ -189,7 +193,7 @@ impl Provider {
     pub fn sync(self) -> SyncKind {
         match self {
             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
-            Provider::UnisonWord | Provider::PortatoRich | Provider::NeteaseWord => SyncKind::Word,
+            Provider::UnisonWord | Provider::PortatoRich | Provider::NeteaseWord | Provider::LrclibWord => SyncKind::Word,
             Provider::BLyricsSynced
             | Provider::UnisonSynced
             | Provider::BinimumSynced
@@ -569,9 +573,8 @@ impl Client {
         }
     }
 
-    /// Every source's lyrics for a song: the Better Lyrics stream, Unison and `youtube`
-    /// (YouTube Music's own, from `ytm::lyrics`) together, then LRCLib directly if the
-    /// stream brought nothing from it.
+    /// Every source's lyrics for a song: the Better Lyrics stream, Unison, LRCLib and
+    /// `youtube` (YouTube Music's own, from `ytm::lyrics`) together.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<LyricsSet> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
         if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
@@ -593,7 +596,7 @@ impl Client {
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
-        let (stream, unison, youtube, netease) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease);
+        let (stream, unison, youtube, netease, lrclib) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, self.fetch_lrclib(q));
         let mut sources = Vec::new();
         // Whether every source answered, a "no lyrics" included: what's kept on disk is
         // only what nothing failed to add to.
@@ -634,13 +637,14 @@ impl Client {
         }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
         // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.
-        if !sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain)) {
-            match self.fetch_lrclib(q).await {
-                Ok(s) => sources.extend(s),
-                Err(e) => {
-                    all_ok = false;
-                    log::info!("lrclib: {e:#}");
-                }
+        let streamed = sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain));
+        match lrclib {
+            Ok(s) => sources.extend(s.into_iter().filter(|l| !streamed || l.provider == Provider::LrclibWord)),
+            Err(e) => {
+                // With its other lyrics here, the rest is still kept: LRCLib being down
+                // mustn't send every replay back to the lyrics service.
+                all_ok &= streamed;
+                log::info!("lrclib: {e:#}");
             }
         }
         if let Some((title, edit, duration)) = original_lookup(q, &sources) {
@@ -724,7 +728,7 @@ impl Client {
                 return anyhow::Ok(vec![]);
             }
             let hits = self.search_lrclib(q.bare_song, q.main_artist, q.album).await?;
-            anyhow::Ok(from_lrclib_manual(&hits, q.duration))
+            anyhow::Ok(from_lrclib_manual(&hits, q.bare_song, q.duration))
         };
         let (stream, unison, lrclib, netease) = tokio::join!(self.fetch_stream(&q), self.fetch_unison(&q), lrclib, netease);
         let mut sources = Vec::new();
@@ -936,13 +940,14 @@ impl Client {
     }
 
     /// LRCLib's best match by bare title and first artist: within 3 s of the song's length
-    /// (names alone could be a cover's), synced lyrics over plain, then the closest.
+    /// (names alone could be a cover's), synced lyrics over plain, then the closest. Its
+    /// word-timed lyrics too (`lrclib_words`).
     async fn fetch_lrclib(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
         if q.bare_song.is_empty() || q.main_artist.is_empty() || q.duration.is_none_or(|d| d == 0) {
             return Ok(vec![]);
         }
         let hits = self.search_lrclib(q.bare_song, q.main_artist, None).await?;
-        Ok(from_lrclib(&hits, q.duration.unwrap_or(0) as i32 * 1000))
+        Ok(from_lrclib(&hits, q.bare_song, q.duration.unwrap_or(0) as i32 * 1000))
     }
 
     async fn search_lrclib(&self, title: &str, artist: &str, album: Option<&str>) -> anyhow::Result<Vec<Value>> {
@@ -1510,9 +1515,27 @@ fn netease_lyrics(value: &Value, song_ms: i32) -> Vec<Lyrics> {
     out
 }
 
-/// The best of LRCLib's search hits for a song `dur_ms` long.
-fn from_lrclib(hits: &[Value], dur_ms: i32) -> Vec<Lyrics> {
-    let off = |h: &Value| h["duration"].as_f64().map_or(i32::MAX, |d| ((d * 1000.0) as i32 - dur_ms).abs());
+/// How far a LRCLib hit's length is from a song's (ms).
+fn lrclib_off(h: &Value, dur_ms: i32) -> i32 {
+    h["duration"].as_f64().map_or(i32::MAX, |d| ((d * 1000.0) as i32 - dur_ms).abs())
+}
+
+/// The closest of LRCLib's word-timed hits for a song `dur_ms` long. The search also finds
+/// other versions by part of their title, and these go ahead of line-timed lyrics made for
+/// this one, so the whole title has to match.
+fn lrclib_words(hits: &[Value], title: &str, dur_ms: i32) -> Option<Lyrics> {
+    let title = lrclib_name(title);
+    let mut near: Vec<&Value> = hits
+        .iter()
+        .filter(|h| h["hasWordSync"] == true && lrclib_off(h, dur_ms) <= 3000 && h["trackName"].as_str().is_some_and(|t| lrclib_name(t) == title))
+        .collect();
+    near.sort_by_key(|h| lrclib_off(h, dur_ms));
+    near.into_iter().filter_map(|h| parse_lyricsfile(h["lyricsfile"].as_str()?, dur_ms)).find(|l| l.sync == Sync::Word && usable(l))
+}
+
+/// The best of LRCLib's search hits for `title`, `dur_ms` long.
+fn from_lrclib(hits: &[Value], title: &str, dur_ms: i32) -> Vec<Lyrics> {
+    let off = |h: &Value| lrclib_off(h, dur_ms);
     let text = |h: &Value, k: &str| h[k].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
     let Some(best) = hits
         .iter()
@@ -1521,7 +1544,7 @@ fn from_lrclib(hits: &[Value], dur_ms: i32) -> Vec<Lyrics> {
     else {
         return vec![];
     };
-    let mut out = Vec::new();
+    let mut out = Vec::from_iter(lrclib_words(hits, title, dur_ms));
     if let Some(t) = text(best, "syncedLyrics") {
         out.extend(Lyrics::new(Provider::LrclibSynced, parse_lrc(&t, dur_ms), None, lrc_songwriters(&t)));
     }
@@ -1531,9 +1554,9 @@ fn from_lrclib(hits: &[Value], dur_ms: i32) -> Vec<Lyrics> {
     out
 }
 
-fn from_lrclib_manual(hits: &[Value], duration: Option<u32>) -> Vec<Lyrics> {
+fn from_lrclib_manual(hits: &[Value], title: &str, duration: Option<u32>) -> Vec<Lyrics> {
     if let Some(d) = duration.filter(|d| *d > 0) {
-        return from_lrclib(hits, d.min(86_400) as i32 * 1000);
+        return from_lrclib(hits, title, d.min(86_400) as i32 * 1000);
     }
     let text = |h: &Value, k: &str| h[k].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
     let Some(best) = hits
@@ -1544,7 +1567,7 @@ fn from_lrclib_manual(hits: &[Value], duration: Option<u32>) -> Vec<Lyrics> {
         return vec![];
     };
     let dur_ms = (best["duration"].as_f64().unwrap_or(0.0) * 1000.0) as i32;
-    let mut out = Vec::new();
+    let mut out = Vec::from_iter(lrclib_words(hits, title, dur_ms));
     if let Some(t) = text(best, "syncedLyrics") {
         out.extend(Lyrics::new(Provider::LrclibSynced, parse_lrc(&t, dur_ms), None, lrc_songwriters(&t)));
     }
@@ -2011,6 +2034,65 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
         }
     }
     lines
+}
+
+/// LRCLib's own format, Lyricsfile 1.0 (YAML): only what word-timed lyrics need of it.
+#[derive(Deserialize)]
+struct Lyricsfile {
+    version: String,
+    metadata: LyricsfileMeta,
+    #[serde(default)]
+    lines: Vec<LyricsfileLine>,
+}
+
+#[derive(Deserialize)]
+struct LyricsfileMeta {
+    language: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LyricsfileLine {
+    #[serde(flatten)]
+    cue: LyricsfileCue,
+    #[serde(default)]
+    words: Vec<LyricsfileCue>,
+}
+
+/// A line or a word. Most words have no end, and run to the next one.
+#[derive(Deserialize)]
+struct LyricsfileCue {
+    text: String,
+    start_ms: i32,
+    end_ms: Option<i32>,
+}
+
+impl LyricsfileCue {
+    fn dur(&self, until: i32) -> i32 {
+        self.end_ms.unwrap_or(until).saturating_sub(self.start_ms).max(0)
+    }
+}
+
+fn parse_lyricsfile(text: &str, song_ms: i32) -> Option<Lyrics> {
+    let mut file: Lyricsfile = serde_yaml_ng::from_str(text).inspect_err(|e| log::info!("lyricsfile: {e}")).ok()?;
+    let cues = file.lines.iter().flat_map(|l| l.words.iter().chain([&l.cue]));
+    if file.version != "1.0" || cues.into_iter().any(|c| c.start_ms < 0) {
+        return None;
+    }
+    file.lines.sort_by_key(|l| l.cue.start_ms);
+    let writers = dedup(file.lines.iter().flat_map(|l| writers_on(&l.cue.text)).collect());
+    let mut lines = Vec::with_capacity(file.lines.len());
+    for (i, l) in file.lines.iter().enumerate() {
+        let text = l.cue.text.trim();
+        if text.is_empty() || is_credit_line(text) {
+            continue;
+        }
+        let dur = l.cue.dur(file.lines.get(i + 1).map_or(song_ms, |n| n.cue.start_ms));
+        let end = l.cue.start_ms.saturating_add(dur);
+        let until = |j: usize| l.words.get(j + 1).map_or(end, |n| n.start_ms);
+        let parts = l.words.iter().enumerate().map(|(j, w)| Part { start: w.start_ms, dur: w.dur(until(j)), text: w.text.clone(), bg: false }).collect();
+        lines.push(Line { start: l.cue.start_ms, dur, text: text.to_owned(), parts, ..Default::default() });
+    }
+    Lyrics::new(Provider::LrclibWord, insert_instrumentals(lines, song_ms), file.metadata.language, writers)
 }
 
 fn lrc_songwriters(text: &str) -> Vec<String> {
@@ -3362,11 +3444,78 @@ Two");
             { "duration": 180.0, "instrumental": true },
         ]))
         .unwrap();
-        let got = from_lrclib(&hits, 180_000);
+        let got = from_lrclib(&hits, "Song", 180_000);
         assert_eq!(got.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::LrclibSynced, Provider::LrclibPlain]);
         assert_eq!(got[0].lines.iter().find(|l| !l.instrumental).unwrap().text, "synced");
         // Nothing within 3 s: nothing, rather than another song's lyrics.
-        assert!(from_lrclib(&hits, 120_000).is_empty());
+        assert!(from_lrclib(&hits, "Song", 120_000).is_empty());
+    }
+
+    const LYRICSFILE: &str = r#"version: '1.0'
+metadata:
+  title: Song
+  artist: Artist
+  duration_ms: 180000
+  language: en
+lines:
+- text: I've been tryna call
+  start_ms: 27100
+  end_ms: 28198
+  words:
+  - text: 'I''ve '
+    start_ms: 27139
+  - text: 'been '
+    start_ms: 27528
+    end_ms: 27700
+  - text: 'tryna '
+    start_ms: 27819
+  - text: call
+    start_ms: 28130
+- text: ooh
+  start_ms: 29000
+plain: |
+  I've been tryna call
+  ooh
+"#;
+
+    #[test]
+    fn a_lyricsfile_times_every_word() {
+        let l = parse_lyricsfile(LYRICSFILE, 180_000).unwrap();
+        assert_eq!((l.provider, l.sync, l.language.as_deref()), (Provider::LrclibWord, Sync::Word, Some("en")));
+        // The quiet before the first line comes first.
+        assert!(l.lines[0].instrumental);
+        let first = &l.lines[1];
+        assert_eq!((first.start, first.dur, first.text.as_str()), (27100, 1098, "I've been tryna call"));
+        let words: Vec<_> = first.parts.iter().map(|p| (p.start, p.dur, p.text.as_str())).collect();
+        // A word without an end runs to the next one, the last to the line's end.
+        assert_eq!(words, [(27139, 389, "I've "), (27528, 172, "been "), (27819, 311, "tryna "), (28130, 68, "call")]);
+        // A line with neither words nor an end, the last one: to the song's end.
+        assert_eq!((l.lines[2].text.as_str(), l.lines[2].end(), l.lines[2].parts.len()), ("ooh", 180_000, 0));
+    }
+
+    #[test]
+    fn a_lyricsfile_that_cant_be_read_is_no_lyrics() {
+        for bad in ["", "not: [yaml", &LYRICSFILE.replace("'1.0'", "'2.0'"), &LYRICSFILE.replace("27100", "soon"), &LYRICSFILE.replace("27139", "-1")] {
+            assert!(parse_lyricsfile(bad, 180_000).is_none(), "{bad}");
+        }
+        // Times no song has, and an end before its start, don't overflow.
+        let odd = LYRICSFILE.replace("28198", "2147483647").replace("27700", "1");
+        assert!(parse_lyricsfile(&odd, 180_000).unwrap().lines.iter().all(|l| l.dur >= 0 && l.parts.iter().all(|p| p.dur >= 0)));
+    }
+
+    #[test]
+    fn lrclib_words_are_the_songs_own() {
+        let hit = |title: &str, duration: f64, file: &str| serde_json::json!({
+            "trackName": title, "duration": duration, "hasWordSync": true, "syncedLyrics": "[00:01.00]la", "lyricsfile": file,
+        });
+        let marked = |word: &str| LYRICSFILE.replace("ooh", word);
+        let hits = [hit("Song (Live)", 180.0, &marked("live")), hit("SONG", 182.0, &marked("further")), hit("Song", 181.0, &marked("closest")), hit("Song", 180.0, "unreadable")];
+        let last = |got: &[Lyrics]| got.iter().find(|l| l.provider == Provider::LrclibWord).map(|l| l.lines.last().unwrap().text.clone());
+        assert_eq!(last(&from_lrclib(&hits, "Song", 180_000)).as_deref(), Some("closest"));
+        // Another version's words aren't this song's; its line-timed lyrics still come.
+        let other = from_lrclib(&hits, "Song (Acoustic)", 180_000);
+        assert_eq!(other.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::LrclibSynced]);
+        assert_eq!(last(&from_lrclib_manual(&hits, "song", None)).as_deref(), Some("closest"));
     }
 
     #[test]

@@ -61,6 +61,7 @@ impl Prefs {
                 Provider::from_key(k).map(|p| (p, on))
             })
             .collect();
+        let new_words = !order.iter().any(|(p, _)| *p == Provider::LrclibWord);
         for (di, p) in Provider::ALL.iter().enumerate() {
             if order.iter().any(|(q, _)| q == p) {
                 continue;
@@ -85,6 +86,15 @@ impl Prefs {
                 _ => at,
             };
             order.insert(at, (*p, !p.is_netease()));
+        }
+        // New to a saved order, LRCLib's word-timed lyrics go with its line-timed ones: ahead
+        // of them when they were moved up, and off when they're off. Done last, so no other
+        // new source is placed next to them up there.
+        let at = |p| order.iter().position(|(q, _)| *q == p);
+        if new_words && let (Some(words), Some(lines)) = (at(Provider::LrclibWord), at(Provider::LrclibSynced)) {
+            let on = order[lines].1;
+            order.remove(words);
+            order.insert(if on { words.min(lines) } else { words }, (Provider::LrclibWord, on));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         let skipped = |key: &str| {
@@ -473,7 +483,7 @@ mod tests {
         };
         let p = Prefs::load(&get);
         assert_eq!(p.order.len(), Provider::ALL.len());
-        assert_eq!(p.order[0], (Provider::LrclibSynced, true));
+        assert_eq!(p.order[..2], [(Provider::LrclibWord, true), (Provider::LrclibSynced, true)]);
         assert!(p.order.contains(&(Provider::BLyricsRich, false)));
         assert_eq!(p.pins, HashMap::from([("a".to_owned(), Provider::MusixmatchSaved), ("b".to_owned(), Provider::LrclibSynced)]));
     }
@@ -510,6 +520,19 @@ mod tests {
         // Never moved, or moved but switched off: they go in after the other synced sources.
         assert_eq!(shown("bLyrics-richsynced,lrclib-synced,yt-lyrics"), Some(Provider::BLyricsRich));
         assert_eq!(shown("d_yt-lyrics,bLyrics-richsynced,lrclib-synced"), Some(Provider::BLyricsRich));
+    }
+
+    #[test]
+    fn lrclib_moved_up_or_switched_off_takes_its_word_timed_lyrics_along() {
+        let s = set(&[Provider::BLyricsRich, Provider::LrclibWord, Provider::LrclibSynced, Provider::LegatoSynced]);
+        let shown = |order: &str| Prefs::load(&|k: &str| (k == "lyric_providers").then(|| order.to_owned())).choose("v", &s);
+        assert_eq!(shown("lrclib-synced,bLyrics-richsynced"), Some(Provider::LrclibWord));
+        assert_eq!(shown("bLyrics-richsynced,lrclib-synced"), Some(Provider::BLyricsRich));
+        // Ahead of what's timed by the line, wherever it was.
+        assert_eq!(shown("d_bLyrics-richsynced,netease-wordsynced,legato-synced,lrclib-synced"), Some(Provider::LrclibWord));
+        assert_eq!(shown("d_bLyrics-richsynced,d_lrclib-synced,legato-synced"), Some(Provider::LegatoSynced));
+        // Once saved, it stays where the listener has it.
+        assert_eq!(shown("lrclib-synced,lrclib-wordsynced"), Some(Provider::LrclibSynced));
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

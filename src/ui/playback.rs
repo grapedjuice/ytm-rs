@@ -145,10 +145,10 @@ pub(super) struct ExtrasAsked {
 
 /// One check of the extras for `lyrics`, with romanization and translation shown or not.
 /// `None`: what's settled already covers them. Otherwise what's settled after this check,
-/// and whether to send a request; `needs` says whether any line is missing one. A request
-/// brings romanization too, unless this language's is skipped (`skipped`), and its answer
-/// replaces the extras in hand.
-fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), roman: bool, skipped: bool, translate: bool, needs: impl FnOnce() -> bool) -> Option<(ExtrasAsked, bool)> {
+/// and whether to send a request; `needs` says whether any line is missing one. An answer
+/// replaces the extras in hand. One for a translation doesn't ask for romanization,
+/// so showing that asks again: only then is the Japanese dictionary fetched.
+fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), roman: bool, translate: bool, needs: impl FnOnce() -> bool) -> Option<(ExtrasAsked, bool)> {
     let kept = asked.filter(|a| a.lyrics == lyrics);
     // Translations in hand while they're off are just not shown.
     if kept.is_some_and(|a| (a.roman || !roman) && (a.translate || !translate)) {
@@ -156,7 +156,7 @@ fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), ro
     }
     let send = needs();
     let settled = ExtrasAsked {
-        roman: (send && !skipped) || roman || (!send && kept.is_some_and(|a| a.roman)),
+        roman: roman || (!send && kept.is_some_and(|a| a.roman)),
         translate: translate || (!send && kept.is_some_and(|a| a.translate)),
         lyrics,
     };
@@ -196,10 +196,9 @@ impl App {
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target_for(l.language.as_deref()).to_owned();
         let romanize = self.romanize_lyrics(l);
-        let skipped = self.lyric_prefs.skips_romanization(l.language.as_deref());
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone());
-        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, skipped, translate, || needs_extras(l, &target, romanize, translate)) else {
+        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, || needs_extras(l, &target, romanize, translate)) else {
             return;
         };
         let generation = self.lyrics_extras_gen + 1;
@@ -209,7 +208,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
-            romanize: !skipped,
+            roman: romanize,
             translate,
             generation,
         });
@@ -1979,7 +1978,7 @@ mod tests {
         };
         let key = |id: &str| (id.to_owned(), "blyrics".to_owned(), "en".to_owned());
         let frame = |asked: &mut Option<ExtrasAsked>, id: &str, roman: bool, translate: bool| {
-            let (settled, sent) = plan_extras(asked.as_ref(), key(id), roman, false, translate, || needs_extras(&lyrics, "en", roman, translate))?;
+            let (settled, sent) = plan_extras(asked.as_ref(), key(id), roman, translate, || needs_extras(&lyrics, "en", roman, translate))?;
             *asked = Some(settled);
             Some(sent)
         };
@@ -2001,15 +2000,19 @@ mod tests {
         // Translation off keeps what's in hand rather than asking again.
         assert_eq!(frame(&mut asked, "a", true, false), None);
 
-        // A translation request brings romanization along, so turning it on asks nothing.
+        // After a translation, romanization switched on is asked for: the Japanese
+        // dictionary is fetched only while it's showing.
         let mut asked = None;
         assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
         assert_eq!(frame(&mut asked, "a", true, true), None);
 
-        // Not where this language's is skipped: it's asked for once it isn't any more.
-        let (settled, sent) = plan_extras(None, key("a"), false, true, true, || true).unwrap();
-        assert!(sent && !settled.roman);
-        assert_eq!(frame(&mut Some(settled), "a", true, true), Some(true));
+        // Romanization, then only translation: that answer replaces the first, so
+        // romanization is asked for again when it's back.
+        let mut asked = None;
+        assert_eq!(frame(&mut asked, "a", true, false), Some(true));
+        assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
 
         // Other lyrics are checked afresh.
         assert_eq!(frame(&mut asked, "b", true, true), Some(true));
@@ -2019,7 +2022,7 @@ mod tests {
         shipped.lines[0].romanization = Some("asa".into());
         let mut asked = None;
         let check = |asked: &mut Option<ExtrasAsked>, roman: bool| {
-            let (settled, sent) = plan_extras(asked.as_ref(), key("a"), roman, false, false, || needs_extras(&shipped, "en", roman, false))?;
+            let (settled, sent) = plan_extras(asked.as_ref(), key("a"), roman, false, || needs_extras(&shipped, "en", roman, false))?;
             *asked = Some(settled);
             Some(sent)
         };

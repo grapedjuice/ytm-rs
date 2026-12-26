@@ -1851,6 +1851,25 @@ fn strip_home_videos(shelves: &mut Vec<crate::model::Shelf>) {
     });
 }
 
+/// Takes the items marked Not interested (`ytm::target_key`s) out of every Home shelf, and
+/// drops the shelves that leaves empty.
+pub(super) fn strip_not_interested(shelves: &mut Vec<crate::model::Shelf>, gone: &std::collections::HashSet<String>) {
+    use crate::model::{ShelfKind, Target};
+    if gone.is_empty() {
+        return;
+    }
+    shelves.retain_mut(|s| match &mut s.kind {
+        ShelfKind::Cards(cards) => {
+            cards.retain(|c| !gone.contains(&crate::ytm::target_key(&c.target)));
+            !cards.is_empty()
+        }
+        ShelfKind::Songs { tracks, .. } => {
+            tracks.retain(|t| !gone.contains(&crate::ytm::target_key(&Target::Song(t.clone()))));
+            !tracks.is_empty()
+        }
+    });
+}
+
 /// `at` moved by `ms`, not before the start.
 pub(super) fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
@@ -1858,7 +1877,7 @@ pub(super) fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, video_default, video_follows_gapless, video_on};
+    use super::{as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 
     /// Last session's song, paused: fetched ahead as Play will ask for it. As the song version
@@ -2169,6 +2188,7 @@ mod tests {
             own,
             speed_dial,
             more: None,
+            not_interested: Default::default(),
             kind: ShelfKind::Cards(cards),
         };
         let mut shelves = vec![
@@ -2185,6 +2205,33 @@ mod tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "s0"));
         assert_eq!(shelves[2].title, "Mixed");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "s1"));
+    }
+
+    #[test]
+    fn not_interested_goes_from_every_home_shelf() {
+        let card = |target: Target| Card { title: String::new(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let song = |id: &str| Target::Song(track(id, false, false));
+        let shelf = |title: &str, kind: ShelfKind| Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind };
+        let playlist = |id: &str| Target::Playlist(id.into());
+        let songs = |ids: &[&str]| ShelfKind::Songs { tracks: ids.iter().map(|id| track(id, false, false)).collect(), rows: 4, episodes: false };
+        let mut shelves = vec![
+            shelf("Mixed for you", ShelfKind::Cards(vec![card(playlist("x")), card(Target::Album("x".into())), card(playlist("y"))])),
+            shelf("Only it", ShelfKind::Cards(vec![card(playlist("x"))])),
+            shelf("Quick picks", songs(&["a", "b"])),
+            shelf("Covers", songs(&["a"])),
+            shelf("Listen again", ShelfKind::Cards(vec![card(song("a")), card(song("b")), card(song("a"))])),
+        ];
+        let before = shelves.clone();
+        strip_not_interested(&mut shelves, &Default::default());
+        assert_eq!(shelves, before);
+
+        strip_not_interested(&mut shelves, &["p:x".to_owned(), "v:a".to_owned()].into());
+        let titles: Vec<&str> = shelves.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Mixed for you", "Quick picks", "Listen again"]);
+        // The album by the same id is another item.
+        assert_eq!(shelves[0].kind, ShelfKind::Cards(vec![card(Target::Album("x".into())), card(playlist("y"))]));
+        assert_eq!(shelves[1].kind, songs(&["b"]));
+        assert_eq!(shelves[2].kind, ShelfKind::Cards(vec![card(song("b"))]));
     }
 }
 

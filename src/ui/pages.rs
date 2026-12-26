@@ -713,6 +713,8 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         let mut hide = false;
         let id = format!("{:?}", ("home", i, &s.title, chip));
         let title = home_label(&s.title);
+        // For the menus of this shelf's items: no other page offers it.
+        ui.data_mut(|d| d.insert_temp(widgets::not_interested_id(), s.not_interested.clone()));
         match &s.kind {
             ShelfKind::Cards(cards) => {
                 let cards: Vec<&Card> = cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
@@ -738,6 +740,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
             hide_title = Some(s.title.clone());
         }
     }
+    ui.data_mut(|d| d.remove::<widgets::NotInterested>(widgets::not_interested_id()));
     if let Some(t) = hide_title {
         app.hidden_home.push(t);
     }

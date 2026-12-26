@@ -562,6 +562,10 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
         super::vector::lucide(ui, super::vector::CHART, center, size, color);
         return;
     }
+    if glyph == theme::icon::BAN {
+        super::vector::lucide(ui, super::vector::BAN, center, size, color);
+        return;
+    }
     // The same sharp heart a liked song shows, not the font's: menus show both (#505).
     if glyph == theme::icon::HEART {
         heart(ui, center, size, 0.0, color, color);
@@ -1607,7 +1611,26 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>,
                     acts.push(Action::Share(t.clone()));
                 }
             }
+            not_interested_action(ui, t, acts);
         }
+    }
+}
+
+/// The tokens of the Home shelf being drawn (`Shelf::not_interested`).
+pub type NotInterested = std::sync::Arc<std::collections::HashMap<String, String>>;
+
+/// Where Home leaves [`NotInterested`] for its items' menus while it draws them.
+pub fn not_interested_id() -> egui::Id {
+    egui::Id::unique("home-not-interested")
+}
+
+/// A Home item's Not interested, last in its menu, when YouTube Music offered it there.
+fn not_interested_action(ui: &mut Ui, target: &Target, acts: &mut Vec<Action>) {
+    let Some(tokens) = ui.data(|d| d.get_temp::<NotInterested>(not_interested_id())) else { return };
+    let Some(token) = tokens.get(&crate::ytm::target_key(target)) else { return };
+    menu_divider(ui);
+    if menu_action(ui, Some(icon::BAN), crate::tr!("widget-not-interested")) {
+        acts.push(Action::NotInterested(target.clone(), token.clone()));
     }
 }
 
@@ -1935,6 +1958,7 @@ fn add_to_playlist(ui: &Ui, resp: Response, picked: bool, t: &Track, acts: &mut 
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
     song_actions(ui, t, album, liked, remove, queued, acts);
+    not_interested_action(ui, &Target::Song(t.clone()), acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
@@ -4365,6 +4389,62 @@ mod menu_above_tests {
             let (top, menu) = on_top_of_menu(&frames);
             assert_eq!(top, Some(menu), "tap: {tap}");
         }
+    }
+}
+
+#[cfg(test)]
+mod not_interested_tests {
+    use egui::{Event, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
+
+    use super::{NotInterested, card_menu_contents, not_interested_id};
+    use crate::model::{Card, Target, Track};
+    use crate::ui::Action;
+
+    /// What Not interested sends from `target`'s menu, clicked all the way down, with
+    /// `tokens` left by Home (`None`: another page).
+    fn sent(target: Target, tokens: Option<&[(&str, &str)]>) -> Vec<(Target, String)> {
+        let ctx = egui::Context::default();
+        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let tokens: Option<NotInterested> = tokens.map(|t| std::sync::Arc::new(t.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()));
+        let mut acts = Vec::new();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            time += 0.1;
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 900.0))), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                if let Some(tokens) = &tokens {
+                    ui.data_mut(|d| d.insert_temp(not_interested_id(), tokens.clone()));
+                }
+                card_menu_contents(ui, &card, false, None, &mut acts);
+            });
+            out.textures_delta.clear();
+        };
+        frame(vec![]);
+        for y in 0..100 {
+            let at = pos2(60.0, 4.0 + 8.0 * y as f32);
+            let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            frame(vec![Event::PointerMoved(at)]);
+            frame(vec![button(true)]);
+            frame(vec![button(false)]);
+        }
+        assert!(!acts.is_empty(), "never clicked");
+        let mut sent: Vec<_> = acts.into_iter().filter_map(|a| if let Action::NotInterested(t, token) = a { Some((t, token)) } else { None }).collect();
+        sent.dedup();
+        sent
+    }
+
+    #[test]
+    fn only_a_home_item_that_carried_it_offers_not_interested() {
+        let tokens: &[(&str, &str)] = &[("p:PL1", "list"), ("a:UC1", "artist"), ("v:s1", "song")];
+        for (target, token) in [
+            (Target::Playlist("PL1".into()), "list"),
+            (Target::Artist("UC1".into()), "artist"),
+            (Target::Song(Track { id: "s1".into(), ..Default::default() }), "song"),
+        ] {
+            assert_eq!(sent(target.clone(), Some(tokens)), [(target.clone(), token.to_owned())]);
+            assert!(sent(target, None).is_empty(), "off Home");
+        }
+        assert!(sent(Target::Playlist("PL2".into()), Some(tokens)).is_empty());
     }
 }
 

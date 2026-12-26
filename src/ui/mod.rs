@@ -1300,6 +1300,11 @@ pub struct App {
     pub(super) wgpu_renderer: bool,
     /// Settings › Advanced: opt out of RivaTuner Statistics Server overlay on Windows (rtss.rs).
     pub(super) disable_rtss: bool,
+    /// The title bar, mini player and window material saved for the next start. Kept here,
+    /// as Settings compares them with this run's in every frame.
+    titlebar_saved: titlebar::Choice,
+    pill_saved: bool,
+    backdrop_saved: crate::backdrop::Backdrop,
     /// Settings › Appearance › App icon (`appicon::ALL` id).
     app_icon: &'static str,
     /// The tray icon, while "Close to tray" is on.
@@ -1499,6 +1504,9 @@ impl App {
         let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
+        let titlebar_saved = titlebar::Choice::load(backend.data_dir());
+        let pill_saved = mini::pill_saved(backend.data_dir());
+        let backdrop_saved = crate::backdrop::load(backend.data_dir());
         // Updates reinstall the shortcuts. The installer gives them the chosen icon, but
         // one from before it did, or run as another (admin) account, doesn't, and an
         // all-users install gives them the icon of whoever ran it.
@@ -1789,6 +1797,9 @@ impl App {
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
             wgpu_renderer,
             disable_rtss,
+            titlebar_saved,
+            pill_saved,
+            backdrop_saved,
             app_icon,
             tray: None,
             window_title: "Aeri".to_owned(),

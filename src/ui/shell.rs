@@ -3363,9 +3363,11 @@ fn queue_area(ui: &Ui, salt: &str, at: (Option<usize>, Option<String>), n: usize
 const PICK_BAR_ROOM: f32 = 64.0;
 
 /// The chips over a radio's songs, in one row that scrolls sideways: each puts another mix
-/// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's.
+/// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's,
+/// nor while a phone plays, whose queue is its own.
 fn radio_chips(app: &mut App, ui: &mut Ui, pad: f32, salt: &str) {
-    if app.queue.chips.is_empty() || app.jam.guest() {
+    let theirs = app.jam.guest() || app.phone_plays();
+    if app.queue.chips_shown(theirs).is_empty() {
         return;
     }
     ui.add_space(6.0);

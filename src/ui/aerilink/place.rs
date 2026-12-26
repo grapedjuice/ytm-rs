@@ -593,6 +593,7 @@ impl App {
         }
         log::info!("link: the music comes back, {} songs", give.items.len());
         let from = (self.queue_source.clone(), self.queue_list.clone());
+        let mixes = self.queue.mixes();
         let ids = |app: &App| app.queue.entries.iter().map(|e| e.track.id.clone()).collect::<Vec<_>>();
         let before = ids(self);
         self.phones.place.here();
@@ -604,6 +605,7 @@ impl App {
         self.joining = None;
         if ids(self) == before {
             (self.queue_source, self.queue_list) = from;
+            self.queue.keep_mixes(mixes);
         }
         self.hand_over();
     }

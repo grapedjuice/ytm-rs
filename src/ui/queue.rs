@@ -1004,6 +1004,26 @@ impl Queue {
         });
     }
 
+    /// The chips to show over Up next. None over another's queue (a jam host's, or a
+    /// phone's): a mix would change the copy shown here, not what plays.
+    pub fn chips_shown(&self, theirs: bool) -> &[RadioChip] {
+        if theirs { &[] } else { &self.chips }
+    }
+
+    /// The chips, and which songs a radio put here, to have again with `keep_mixes`.
+    pub fn mixes(&self) -> (Vec<RadioChip>, Vec<bool>) {
+        (self.chips.clone(), self.entries.iter().map(|e| e.radio).collect())
+    }
+
+    /// The same songs are back from another device, which doesn't say which were a radio's:
+    /// a chip's mix takes out those only.
+    pub fn keep_mixes(&mut self, (chips, radio): (Vec<RadioChip>, Vec<bool>)) {
+        self.chips = chips;
+        for (e, radio) in self.entries.iter_mut().zip(radio) {
+            e.radio = radio;
+        }
+    }
+
     /// Radio songs for `seed` join the end, without the seed or songs already queued.
     /// Returns whether the song playing was the last one.
     pub fn add_radio(&mut self, seed: &str, tracks: Vec<Track>) -> bool {
@@ -1810,6 +1830,30 @@ mod tests {
         assert!(q.add_radio("seed", vec![track("seed"), track("a"), track("b"), track("c")]));
         assert_eq!(ids(&q), ["seed", "a", "b", "c"]);
         assert!(!q.add_radio("seed", vec![track("d")]));
+    }
+
+    #[test]
+    fn a_queue_thats_anothers_has_no_chips() {
+        let mut q = queue(&["now", "r1"], 0, Repeat::Off);
+        q.chips = vec![RadioChip { title: "Discover".into(), mix: "discover".into(), selected: false }];
+        assert!(q.chips_shown(true).is_empty());
+        assert_eq!(q.chips_shown(false).len(), 1);
+    }
+
+    #[test]
+    fn a_radio_queue_back_unchanged_still_takes_a_chips_mix() {
+        let mut q = queue(&["seed"], 0, Repeat::Off);
+        q.add_radio("seed", vec![track("r1"), track("r2")]);
+        q.play_next(track("mine"));
+        q.chips = vec![RadioChip { title: "All".into(), mix: "all".into(), selected: true }, RadioChip { title: "Popular".into(), mix: "popular".into(), selected: false }];
+        let mixes = q.mixes();
+        // As it comes back: songs only.
+        q.adopt(q.entries.iter().map(|e| e.track.clone()).collect(), 0, None);
+        q.keep_mixes(mixes);
+        q.take_mix(Some("popular"), "seed", &[track("p1")]);
+        q.add_radio("seed", vec![track("p1")]);
+        assert_eq!(ids(&q), vec!["seed", "mine", "p1"]);
+        assert!(!q.chips[0].selected && q.chips[1].selected);
     }
 
     #[test]

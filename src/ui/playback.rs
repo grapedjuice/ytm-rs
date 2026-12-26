@@ -510,6 +510,10 @@ impl App {
     /// A chip over Up next: its mix takes the place of the radio songs to come once it's
     /// here (`Queue::take_mix`), so they stay when it can't be fetched.
     pub(super) fn pick_radio_chip(&mut self, mix: String) {
+        // Clicked just as the music went to a phone.
+        if self.phone_plays() {
+            return;
+        }
         let Some(seed) = self.current().cloned() else { return };
         self.ask_radio(seed, Some(mix.clone()));
         self.radio_chip = Some((self.radio_asks, mix));

@@ -533,7 +533,7 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     // A quick drag can cross the click threshold in the very frame of the press.
     // egui has already cleared the click target then. Check what was under the
     // press, not where the pointer has since moved (possibly over a button).
-    let quick_drag = id == "mini" && pressed && down && ui.input(|i| !i.pointer.could_any_button_be_click());
+    let quick_drag = matches!(id, "mini" | "pip") && pressed && down && ui.input(|i| !i.pointer.could_any_button_be_click());
     if pressed {
         let here = if quick_drag {
             resp.enabled() && press.is_some_and(|p| mini_background_at(ui.ctx(), &resp, p))
@@ -1757,7 +1757,7 @@ mod tap_tests {
     fn dragging_title_bar_does_not_drag_widgets_underneath() {
         let strip_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 50.0));
         let btn_rect = Rect::from_min_size(pos2(200.0, 5.0), vec2(80.0, 40.0));
-        let run_drag = |start: Pos2, end: Pos2, with_top_button: bool, quick: bool| -> (bool, bool) {
+        let run_drag = |id: &str, start: Pos2, end: Pos2, with_top_button: bool, quick: bool| -> (bool, bool) {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx, "", &[]);
             let mut frames = [
@@ -1776,7 +1776,7 @@ mod tap_tests {
                 let mut out = ctx.run_ui(raw, |ui| {
                     let under = ui.interact(strip_rect, egui::Id::unique("under-grip"), egui::Sense::DRAG);
                     under_dragged |= under.dragged();
-                    super::drag_strip(ui, strip_rect, "mini");
+                    super::drag_strip(ui, strip_rect, id);
                     if with_top_button {
                         ui.interact(btn_rect, egui::Id::unique("top-btn"), egui::Sense::CLICK);
                     }
@@ -1790,20 +1790,23 @@ mod tap_tests {
         };
 
         // Dragging empty title bar starts window drag without dragging the row underneath.
-        let (started_drag, under_dragged) = run_drag(pos2(100.0, 20.0), pos2(125.0, 20.0), false, false);
+        let (started_drag, under_dragged) = run_drag("test", pos2(100.0, 20.0), pos2(125.0, 20.0), false, false);
         assert!(started_drag);
         assert!(!under_dragged);
 
         // Dragging off a button on top neither starts window drag nor drags the row underneath.
-        let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true, false);
+        let (started_drag, under_dragged) = run_drag("test", pos2(220.0, 20.0), pos2(245.0, 20.0), true, false);
         assert!(!started_drag);
         assert!(!under_dragged);
 
-        // In the mini player the first move may arrive with the press. Crossing
-        // a playback button in either direction must still respect the origin.
+        // In the mini player and picture in picture the first move may arrive with
+        // the press. Crossing a playback button in either direction must still
+        // respect the origin.
         let background = pos2(100.0, 20.0);
         let button = pos2(220.0, 20.0);
-        assert_eq!(run_drag(background, button, true, true), (true, false));
-        assert_eq!(run_drag(button, background, true, true), (false, false));
+        for id in ["mini", "pip"] {
+            assert_eq!(run_drag(id, background, button, true, true), (true, false), "{id}: from the background");
+            assert_eq!(run_drag(id, button, background, true, true), (false, false), "{id}: from a button");
+        }
     }
 }

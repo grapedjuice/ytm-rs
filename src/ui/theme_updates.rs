@@ -31,6 +31,12 @@ pub(super) struct Update {
     changelog: String,
 }
 
+/// Whether the site may be asked for something nobody clicked on: a test run in the
+/// background asks only a copy of the site's.
+pub(super) fn may_ask_unasked() -> bool {
+    themes_site::base().is_some() && (dev_var("YTM_BACKGROUND").is_none() || dev_var("YTM_THEMES_URL").is_some())
+}
+
 /// Whom a theme is by, as the site has it with a version.
 fn maker(p: &Preset) -> Option<&str> {
     p.creators.first().map(String::as_str)
@@ -184,8 +190,7 @@ impl App {
         if self.themes.updates.checked {
             return;
         }
-        // A test run in the background asks only a copy of the site's.
-        if themes_site::base().is_none() || (dev_var("YTM_BACKGROUND").is_some() && dev_var("YTM_THEMES_URL").is_none()) {
+        if !may_ask_unasked() {
             self.themes.updates.checked = true;
             return;
         }
@@ -237,9 +242,11 @@ impl App {
         }
     }
 
-    /// Asks for the picture of a theme that's here now, or is a newer version of itself: the
-    /// list has only the most downloaded ones'. With no answer, one noted before stays.
-    fn ask_picture(&self, slug: &str) {
+    /// Asks for the picture of a theme that's here now, is a newer version of itself, or has
+    /// none noted: the list has only the most downloaded ones'. With no answer, one noted
+    /// before stays.
+    pub(super) fn ask_picture(&mut self, slug: &str) {
+        self.themes.pictures_asked.insert(slug.to_owned());
         let (slug, tx, backend) = (slug.to_owned(), self.themes.tx.clone(), self.backend.clone());
         self.backend.spawn(async move {
             if let Some(image) = themes_site::picture(&slug).await {

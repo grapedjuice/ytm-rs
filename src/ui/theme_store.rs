@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::theme_updates::Updates;
+use super::theme_updates::{Updates, may_ask_unasked};
 use super::{App, Dialog};
 use crate::preset::{self, InstallError};
 use crate::themes_site::{self, Card, FetchError, Version};
@@ -39,7 +39,7 @@ pub(super) enum Event {
     Updated { slug: String, file: Result<String, FetchError> },
     /// A theme in use that came with the app before.
     Restored { slug: String, file: Result<String, FetchError> },
-    /// The path of the picture of a theme updated or restored, asked for once it's here.
+    /// The path of the picture of an installed theme, asked for on its own (`ask_picture`).
     Picture { slug: String, image: String },
 }
 
@@ -58,6 +58,8 @@ pub(super) struct Themes {
     top_failed: bool,
     /// Each installed theme's picture on the site, read once from beside its file.
     images: HashMap<String, Option<String>>,
+    /// The themes whose picture was asked for on its own in this run, whatever the answer.
+    pub(super) pictures_asked: HashSet<String>,
     /// The theme of a link still to be asked about, once nothing else is open.
     link: Option<String>,
     pub(super) updates: Updates,
@@ -84,6 +86,13 @@ impl Themes {
         }
     }
 
+    /// Whether the picture of the installed theme `id`, looked for beside its file, is still to
+    /// be asked for: none is noted, the theme is from the site by its `source`, and it wasn't
+    /// asked for in this run.
+    fn lacks_picture(&self, id: &str, source: &str) -> bool {
+        matches!(self.images.get(id), Some(None)) && themes_site::version_of(source, id).is_some() && !self.pictures_asked.contains(id)
+    }
+
     pub(super) fn link_waits(&self) -> bool {
         self.link.is_some()
     }
@@ -97,7 +106,7 @@ impl Themes {
 impl Default for Themes {
     fn default() -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
-        Self { tx, rx, installing: HashSet::new(), top: Vec::new(), top_read: false, top_asked: None, top_loading: false, top_failed: false, images: HashMap::new(), link: None, updates: Updates::default() }
+        Self { tx, rx, installing: HashSet::new(), top: Vec::new(), top_read: false, top_asked: None, top_loading: false, top_failed: false, images: HashMap::new(), pictures_asked: HashSet::new(), link: None, updates: Updates::default() }
     }
 }
 
@@ -308,6 +317,7 @@ impl App {
         }
         let _ = std::fs::remove_file(image_note(&dir, id));
         self.themes.images.remove(id);
+        self.themes.pictures_asked.remove(id);
         self.themes.updates.installed_changed();
         if self.theme_id == id {
             self.set_theme(preset::DEFAULT_ID);
@@ -354,9 +364,12 @@ impl App {
         match preset::install(&dir, json) {
             Ok(p) => {
                 log::info!("themes: installed {}", p.id);
-                // Its picture, where the list has it; one noted before stays otherwise.
+                // Its picture: from the list at once, or asked for if it's a theme from the site
+                // that the list doesn't have. One noted before stays until there's an answer.
                 if let Some(image) = self.themes.top.iter().find(|c| c.slug == p.id).and_then(|c| c.image.clone()) {
                     note_image(&dir, &p.id, &image);
+                } else if slug.is_some() || themes_site::version_of(&p.source, &p.id).is_some() {
+                    self.ask_picture(&p.id);
                 }
                 self.theme_replaced(&p.id);
                 self.set_theme(&p.id);
@@ -402,7 +415,7 @@ impl App {
                     self.themes.top_failed = top.is_err();
                     match top {
                         Ok(cards) => {
-                            // A theme that came by a link has its picture here.
+                            // The pictures of the installed ones among them, which may be newer.
                             let dir = self.themes_dir();
                             for (c, image) in cards.iter().filter_map(|c| Some((c, c.image.as_deref()?))) {
                                 self.themes.note_picture(&dir, &c.slug, image);
@@ -472,11 +485,15 @@ impl App {
         self.themes.top_asked = None;
     }
 
-    /// The address of an installed theme's picture, if one was noted for it.
+    /// The address of an installed theme's picture, if one was noted for it. For a theme from
+    /// the site without one it's asked for, once in a run.
     pub(super) fn theme_image(&mut self, id: &str) -> Option<String> {
         if !self.themes.images.contains_key(id) {
             let image = noted_image(&self.themes_dir(), id);
             self.themes.images.insert(id.to_owned(), image);
+            if may_ask_unasked() && preset::find(id).is_some_and(|p| self.themes.lacks_picture(id, &p.source)) {
+                self.ask_picture(id);
+            }
         }
         self.themes.images[id].as_deref().and_then(themes_site::image_url)
     }
@@ -630,6 +647,26 @@ mod tests {
         assert!(!themes.images.contains_key(id));
         assert!(preset::remove(&dir, id));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_picture_is_asked_for_once_and_only_of_the_site() {
+        let (id, image) = ("midnight-drive", "/media/0123456789abcdef0123456789abcdef.webp");
+        let site = "Aeri themes: https://themes.example/theme/midnight-drive v2";
+        let mut themes = Themes::default();
+        // Not looked for beside its file yet.
+        assert!(!themes.lacks_picture(id, site));
+        themes.images.insert(id.into(), Some(image.into()));
+        assert!(!themes.lacks_picture(id, site));
+        themes.images.insert(id.into(), None);
+        assert!(themes.lacks_picture(id, site));
+        // Not from the site, or another theme's page there.
+        for source in ["", "Mine", "Aeri themes: https://themes.example/theme/other v2"] {
+            assert!(!themes.lacks_picture(id, source), "{source}");
+        }
+        // Asked for already, with no answer or none to be had.
+        themes.pictures_asked.insert(id.into());
+        assert!(!themes.lacks_picture(id, site));
     }
 
     #[test]

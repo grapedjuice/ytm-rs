@@ -30,6 +30,7 @@ mod covers;
 mod deeplink;
 mod destination;
 mod discord;
+mod dns;
 mod elsewhere;
 #[cfg(target_os = "macos")]
 mod dock_icon;
@@ -37,6 +38,7 @@ mod downloads;
 mod hotkeys;
 mod images;
 mod jam;
+mod japanese;
 mod innertube;
 mod jsc;
 mod heatmap;
@@ -84,6 +86,7 @@ mod tv;
 mod ui;
 mod update;
 mod video;
+mod waveform;
 mod webmusic;
 mod ytdlp;
 mod ytm;
@@ -160,8 +163,10 @@ fn main() -> eframe::Result {
     init_logging();
     settle_window_system();
     trim_heap_periodically();
+    trim::watch();
     update::clean_portable();
     stream::init_dev_hooks();
+    dns::init(&data_dir());
     proxy::init(&data_dir());
     // The user's own audio sources, read from the credential store: off this thread, so
     // the window doesn't wait for it. A song started before they're read plays from YouTube.

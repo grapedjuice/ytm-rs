@@ -11,25 +11,31 @@
 //! - LRCLib directly, by the song's bare title, when the stream brought nothing from it.
 //! - The original's LRCLib lyrics, retimed for a speed edit with no synced lyrics.
 //!
-//! Better Lyrics is asked through the maintainer's caching proxy, which needs no token. Only
-//! with `YTM_LYRICS_DIRECT=1` is the API itself the fallback: it needs a JWT, obtained by
-//! exchanging a Cloudflare Turnstile token (see turnstile.rs). JWTs last 24 h and are cached
-//! on disk.
+//! Better Lyrics is asked through the maintainer's caching proxy, which is for official
+//! builds: each sends the access key it was built with (`LYRICS_PROXY_KEY`, see build.rs), and
+//! a build without one doesn't ask it. Only with `YTM_LYRICS_DIRECT=1` is the API itself the
+//! fallback: it needs a JWT, obtained by exchanging a Cloudflare Turnstile token (see
+//! turnstile.rs). JWTs last 24 h and are cached on disk.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 const API: &str = "https://lyrics.api.dacubeking.com/";
 /// The maintainer's caching proxy in front of `API`, asked first for the Better Lyrics
-/// stream. `YTM_LYRICS_SERVER` overrides it (e.g. `http://127.0.0.1:8787/` for `wrangler
-/// dev`); empty or `off` skips it, so `API` is used only with `YTM_LYRICS_DIRECT`.
+/// stream by a build with a key for it. `YTM_LYRICS_SERVER` overrides it (e.g.
+/// `http://127.0.0.1:8787/` for `wrangler dev`) and needs no key; empty or `off` skips it, so
+/// `API` is used only with `YTM_LYRICS_DIRECT`.
 const LYRICS_PROXY: &str = "https://lyrics.aerimusic.app/";
+/// The one address the access key is sent to.
+const LYRICS_PROXY_STREAM: &str = "https://lyrics.aerimusic.app/v2/lyrics";
 const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 const NETEASE: &str = "https://music.163.com";
@@ -490,6 +496,11 @@ pub fn copy_text(l: &Lyrics) -> String {
 
 pub struct Client {
     http: reqwest::Client,
+    /// One that doesn't follow redirects, for `LYRICS_PROXY`: the access key is for it alone.
+    /// Made when that's first asked, so never by a build without a key.
+    no_redirects: OnceLock<reqwest::Client>,
+    /// This build's access key for `LYRICS_PROXY`, if it has one.
+    proxy_key: Option<HeaderValue>,
     jwt_file: PathBuf,
     webview_profile: PathBuf,
     jwt: tokio::sync::Mutex<Option<String>>,
@@ -499,6 +510,9 @@ pub struct Client {
     /// When the lyrics proxy last failed; it isn't asked again for a while, so a dead one
     /// doesn't add its wait to every song.
     proxy_down: std::sync::Mutex<Option<std::time::Instant>>,
+    /// `LYRICS_PROXY` refused this build's key. It would again, so it isn't asked any more
+    /// this run.
+    key_refused: AtomicBool,
     /// The last few songs' lyrics, for replays and going back.
     recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
     /// What's kept between runs, behind `recent`.
@@ -542,11 +556,14 @@ impl Client {
         disk.sweep_in_background();
         Self {
             http,
+            no_redirects: Default::default(),
+            proxy_key: built_in_key(),
             jwt_file,
             webview_profile: data_dir.join("webview-lyrics"),
             jwt: tokio::sync::Mutex::new(cached),
             challenge_failed: Default::default(),
             proxy_down: Default::default(),
+            key_refused: Default::default(),
             recent: Default::default(),
             disk,
         }
@@ -756,12 +773,19 @@ impl Client {
     /// The stream's lyrics, and whether it was a clean answer (see `stream_clean`): from the
     /// lyrics proxy, and only with `YTM_LYRICS_DIRECT` set, straight from the API when the
     /// proxy can't answer. Without lyrics (and not clean, so not kept on disk) when the
-    /// proxy can't answer and there's no direct fallback, or Better Lyrics is switched off.
+    /// proxy can't answer and there's no direct fallback, or Better Lyrics is switched off or
+    /// this build has no key for the proxy.
     async fn fetch_stream(&self, q: &Query<'_>) -> anyhow::Result<(Vec<Lyrics>, bool)> {
-        let route = lyrics_route(std::env::var("YTM_LYRICS_SERVER").ok().as_deref(), std::env::var("YTM_LYRICS_DIRECT").ok().as_deref());
-        if route.proxy.is_none() && !route.direct {
+        let route = lyrics_route(std::env::var("YTM_LYRICS_SERVER").ok().as_deref(), std::env::var("YTM_LYRICS_DIRECT").ok().as_deref(), self.proxy_key.is_some());
+        if route.no_key {
             static NOTE: std::sync::Once = std::sync::Once::new();
-            NOTE.call_once(|| log::info!("better lyrics: off (YTM_LYRICS_SERVER is off and YTM_LYRICS_DIRECT isn't set)"));
+            NOTE.call_once(|| log::info!("lyrics proxy: not asked, this build has no key for it (LYRICS_PROXY_KEY)"));
+        }
+        if route.proxy.is_none() && !route.direct {
+            if !route.no_key {
+                static NOTE: std::sync::Once = std::sync::Once::new();
+                NOTE.call_once(|| log::info!("better lyrics: off (YTM_LYRICS_SERVER is off and YTM_LYRICS_DIRECT isn't set)"));
+            }
             return Ok((vec![], false));
         }
         let form = stream_form(q);
@@ -781,15 +805,22 @@ impl Client {
         Ok((from_stream(&body, q), clean))
     }
 
-    /// The stream from the lyrics proxy at `base`, which needs no token. `None` when the
-    /// proxy is down or couldn't answer (and, with `direct`, the API should be asked); an
-    /// error when it refused the request itself (400), which the API would refuse too.
+    /// The stream from the lyrics proxy at `base`, which needs no token, only this build's key
+    /// when it's `LYRICS_PROXY`. `None` when the proxy is down, refused the key or couldn't
+    /// answer (and, with `direct`, the API should be asked); an error when it refused the
+    /// request itself (400), which the API would refuse too.
     async fn fetch_stream_proxy(&self, base: &str, direct: bool, form: &[(&str, String)]) -> anyhow::Result<Option<String>> {
+        let url = format!("{base}v2/lyrics");
+        let official = is_official(&url);
+        if official && self.key_refused.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         if self.proxy_down.lock().unwrap().is_some_and(|at| at.elapsed() < proxy_retry(direct)) {
             return Ok(None);
         }
         let next = if direct { "asking the API directly" } else { "no direct fallback" };
-        let sent = self.http.post(format!("{base}v2/lyrics")).header(reqwest::header::USER_AGENT, USER_AGENT).form(form).timeout(Duration::from_secs(20)).send().await;
+        let http = if official { self.no_redirects.get_or_init(crate::proxy::http_no_redirects) } else { &self.http };
+        let sent = http.post(&url).header(reqwest::header::USER_AGENT, USER_AGENT).headers(proxy_headers(&url, self.proxy_key.as_ref())).form(form).timeout(Duration::from_secs(20)).send().await;
         let resp = match sent {
             Ok(r) => r,
             Err(e) => {
@@ -800,7 +831,7 @@ impl Client {
         };
         let status = resp.status();
         let cache = resp.headers().get("x-cache").and_then(|v| v.to_str().ok()).unwrap_or("-").to_owned();
-        match proxy_answer(status) {
+        match proxy_answer(status, official) {
             ProxyAnswer::Use => match resp.text().await {
                 Ok(body) => {
                     log::debug!("lyrics: via the proxy (x-cache: {cache})");
@@ -812,6 +843,13 @@ impl Client {
                 }
             },
             ProxyAnswer::Refused => anyhow::bail!("lyrics proxy refused the request ({status})"),
+            ProxyAnswer::KeyRefused => {
+                // Several songs can be asked for at once: said for the first only.
+                if !self.key_refused.swap(true, Ordering::Relaxed) {
+                    log::warn!("lyrics proxy: {status}, this build's key was refused: not asked again until a restart, {next}");
+                }
+                Ok(None)
+            }
             ProxyAnswer::Fallback => {
                 log::info!("lyrics proxy: {status} (x-cache: {cache}), {next}");
                 if proxy_down_for(status) {
@@ -997,12 +1035,67 @@ fn stream_form<'a>(q: &Query) -> Vec<(&'a str, String)> {
 struct LyricsRoute {
     proxy: Option<String>,
     direct: bool,
+    /// `LYRICS_PROXY` would be asked, but this build has no key for it.
+    no_key: bool,
 }
 
-/// The route from `YTM_LYRICS_SERVER` and `YTM_LYRICS_DIRECT` (`1`, `true` or `on`).
-fn lyrics_route(server: Option<&str>, direct: Option<&str>) -> LyricsRoute {
+/// The route from `YTM_LYRICS_SERVER` and `YTM_LYRICS_DIRECT` (`1`, `true` or `on`), and
+/// whether this build has a key for `LYRICS_PROXY` (`keyed`). Without one it's left out as if
+/// there were no proxy, and the API is still asked only when that's switched on.
+fn lyrics_route(server: Option<&str>, direct: Option<&str>, keyed: bool) -> LyricsRoute {
     let direct = direct.map(str::trim).is_some_and(|v| ["1", "true", "on"].iter().any(|on| v.eq_ignore_ascii_case(on)));
-    LyricsRoute { proxy: lyrics_proxy(server), direct }
+    let proxy = lyrics_proxy(server);
+    let no_key = !keyed && proxy.as_ref().is_some_and(|base| is_official(&format!("{base}v2/lyrics")));
+    LyricsRoute { proxy: proxy.filter(|_| !no_key), direct, no_key }
+}
+
+/// Whether a request to `url` goes to `LYRICS_PROXY`'s own address, whichever way it's
+/// written: parsed, it has to be `LYRICS_PROXY_STREAM` to the letter, so not over plain
+/// HTTP, at another port, or with a login or a query.
+fn is_official(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| u.as_str() == LYRICS_PROXY_STREAM)
+}
+
+/// The access key this build was given for `LYRICS_PROXY`, unmasked (see build.rs).
+fn built_in_key() -> Option<HeaderValue> {
+    let masked: Option<(&[u8], &[u8])> = include!(concat!(env!("OUT_DIR"), "/lyrics_key.rs"));
+    let (masked, pad) = masked?;
+    key_value(&crate::lastfm::unmask_text(masked, std::hint::black_box(pad))?)
+}
+
+/// An access key as its header's value, kept out of what's logged of a request.
+fn key_value(key: &str) -> Option<HeaderValue> {
+    let mut value = HeaderValue::from_str(key).ok()?;
+    value.set_sensitive(true);
+    Some(value)
+}
+
+/// What goes with a request to `url` for `LYRICS_PROXY`: the key, and what this build is, for
+/// the proxy's log. Nothing for any other address, or without a key.
+fn proxy_headers(url: &str, key: Option<&HeaderValue>) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let Some(key) = key.filter(|_| is_official(url)) else { return headers };
+    let version = crate::update::build_version();
+    headers.insert("x-aeri-key", key.clone());
+    headers.insert("x-aeri-client", HeaderValue::from_static("desktop"));
+    headers.insert("x-aeri-platform", HeaderValue::from_static(std::env::consts::OS));
+    headers.insert("x-aeri-arch", HeaderValue::from_static(std::env::consts::ARCH));
+    headers.insert("x-aeri-channel", HeaderValue::from_static(channel(&version, crate::update::release_build())));
+    if let Ok(version) = HeaderValue::from_str(&version) {
+        headers.insert("x-aeri-version", version);
+    }
+    headers
+}
+
+/// The release channel of a build of `version`. `released`: made by the release workflow.
+fn channel(version: &str, released: bool) -> &'static str {
+    if crate::update::is_nightly(version) {
+        "nightly"
+    } else if released {
+        "stable"
+    } else {
+        "dev"
+    }
 }
 
 fn proxy_retry(direct: bool) -> Duration {
@@ -1027,15 +1120,21 @@ enum ProxyAnswer {
     Use,
     /// The request itself is bad (400): the API wouldn't take it either.
     Refused,
+    /// `LYRICS_PROXY` doesn't take this build's key (401, or 403 from what's in front of it):
+    /// ask the API if allowed.
+    KeyRefused,
     /// The proxy couldn't give lyrics (404, 429, 5xx, anything else): ask the API if allowed.
     Fallback,
 }
 
-fn proxy_answer(status: reqwest::StatusCode) -> ProxyAnswer {
+/// `official`: it's `LYRICS_PROXY`'s answer. Any other server was sent no key to refuse.
+fn proxy_answer(status: reqwest::StatusCode, official: bool) -> ProxyAnswer {
     if status == reqwest::StatusCode::OK {
         ProxyAnswer::Use
     } else if status == reqwest::StatusCode::BAD_REQUEST {
         ProxyAnswer::Refused
+    } else if official && matches!(status, reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN) {
+        ProxyAnswer::KeyRefused
     } else {
         ProxyAnswer::Fallback
     }
@@ -2806,17 +2905,179 @@ mod tests {
     #[test]
     fn the_api_is_asked_directly_only_when_switched_on() {
         let built_in = Some(LYRICS_PROXY.to_owned());
-        assert_eq!(lyrics_route(None, None), LyricsRoute { proxy: built_in.clone(), direct: false });
+        assert_eq!(lyrics_route(None, None, true), LyricsRoute { proxy: built_in.clone(), direct: false, no_key: false });
         for on in ["1", "true", "TRUE", "on", " On "] {
-            assert_eq!(lyrics_route(None, Some(on)), LyricsRoute { proxy: built_in.clone(), direct: true }, "{on:?}");
+            assert_eq!(lyrics_route(None, Some(on), true), LyricsRoute { proxy: built_in.clone(), direct: true, no_key: false }, "{on:?}");
         }
         for not in ["", "0", "false", "off", "yes"] {
-            assert!(!lyrics_route(None, Some(not)).direct, "{not:?}");
+            assert!(!lyrics_route(None, Some(not), true).direct, "{not:?}");
         }
-        // No proxy and no switch: Better Lyrics is skipped. With the switch: the API alone.
-        assert_eq!(lyrics_route(Some("off"), None), LyricsRoute { proxy: None, direct: false });
-        assert_eq!(lyrics_route(Some("off"), Some("1")), LyricsRoute { proxy: None, direct: true });
-        assert_eq!(lyrics_route(Some("http://127.0.0.1:9"), Some("1")), LyricsRoute { proxy: Some("http://127.0.0.1:9/".to_owned()), direct: true });
+        // With or without a key, no proxy and no switch: Better Lyrics is skipped. With the
+        // switch: the API alone. And someone's own server is asked either way.
+        for keyed in [true, false] {
+            assert_eq!(lyrics_route(Some("off"), None, keyed), LyricsRoute { proxy: None, direct: false, no_key: false });
+            assert_eq!(lyrics_route(Some("off"), Some("1"), keyed), LyricsRoute { proxy: None, direct: true, no_key: false });
+            for (switch, direct) in [(None, false), (Some("1"), true)] {
+                assert_eq!(lyrics_route(Some("http://127.0.0.1:9"), switch, keyed), LyricsRoute { proxy: Some("http://127.0.0.1:9/".to_owned()), direct, no_key: false });
+            }
+        }
+    }
+
+    #[test]
+    fn a_build_without_a_key_leaves_out_the_built_in_proxy_and_nothing_else() {
+        // Written out, the built-in address is still the built-in proxy.
+        for server in [None, Some("https://lyrics.aerimusic.app"), Some(" HTTPS://Lyrics.AeriMusic.app:443/ ")] {
+            assert!(lyrics_route(server, None, true).proxy.is_some(), "{server:?}");
+            // The API only when switched on: a missing key doesn't turn it on.
+            for (switch, direct) in [(None, false), (Some("0"), false), (Some("1"), true)] {
+                assert_eq!(lyrics_route(server, switch, false), LyricsRoute { proxy: None, direct, no_key: true }, "{server:?} {switch:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_proxys_own_address_is_official() {
+        assert_eq!(LYRICS_PROXY_STREAM, format!("{LYRICS_PROXY}v2/lyrics"));
+        for same in [LYRICS_PROXY_STREAM, "https://lyrics.aerimusic.app:443/v2/lyrics", "HTTPS://LYRICS.AERIMUSIC.APP/v2/lyrics"] {
+            assert!(is_official(same), "{same}");
+        }
+        for other in [
+            "http://lyrics.aerimusic.app/v2/lyrics",
+            "https://lyrics.aerimusic.app:8443/v2/lyrics",
+            "https://aerimusic.app/v2/lyrics",
+            "https://www.lyrics.aerimusic.app/v2/lyrics",
+            "https://lyrics.aerimusic.app./v2/lyrics",
+            "https://lyrics.aerimusic.app.evil.test/v2/lyrics",
+            "https://evil.test/lyrics.aerimusic.app/v2/lyrics",
+            "https://lyrics.aerimusic.app@evil.test/v2/lyrics",
+            "https://me@lyrics.aerimusic.app/v2/lyrics",
+            "https://me:secret@lyrics.aerimusic.app/v2/lyrics",
+            "https://lyrics.aerimusic.app/v2/lyrics/",
+            "https://lyrics.aerimusic.app/v2/lyrics/more",
+            "https://lyrics.aerimusic.app/V2/lyrics",
+            "https://lyrics.aerimusic.app/invalidate",
+            "https://lyrics.aerimusic.app/",
+            "https://lyrics.aerimusic.app/v2/lyrics?",
+            "https://lyrics.aerimusic.app/v2/lyrics?a=b",
+            "https://lyrics.aerimusic.app/v2/lyrics#a",
+            "https://lyrics.api.dacubeking.com/v2/lyrics",
+            "http://127.0.0.1:8787/v2/lyrics",
+            "lyrics.aerimusic.app/v2/lyrics",
+            "",
+        ] {
+            assert!(!is_official(other), "{other}");
+        }
+    }
+
+    /// Made up for these tests.
+    const DUMMY_KEY: &str = "dummy-key-for-tests-0000000000000000";
+
+    #[test]
+    fn the_key_goes_only_to_the_proxys_own_address() {
+        let key = key_value(DUMMY_KEY).unwrap();
+        let headers = proxy_headers(LYRICS_PROXY_STREAM, Some(&key));
+        let sent = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        assert_eq!(headers.len(), 6);
+        assert_eq!(sent("x-aeri-key"), DUMMY_KEY);
+        assert_eq!(sent("x-aeri-client"), "desktop");
+        assert_eq!(sent("x-aeri-version"), crate::update::build_version());
+        assert_eq!((sent("x-aeri-platform"), sent("x-aeri-arch")), (std::env::consts::OS, std::env::consts::ARCH));
+        assert!(["stable", "nightly", "dev"].contains(&sent("x-aeri-channel")));
+        // Not shown where the request is, in a log or an error.
+        assert!(headers["x-aeri-key"].is_sensitive());
+        assert!(!format!("{headers:?}").contains(DUMMY_KEY));
+        // Without a key, or to the API or another server, none of them go.
+        assert!(proxy_headers(LYRICS_PROXY_STREAM, None).is_empty());
+        for other in [format!("{API}v2/lyrics"), "http://127.0.0.1:8787/v2/lyrics".to_owned(), "https://lyrics.aerimusic.app.evil.test/v2/lyrics".to_owned()] {
+            assert!(proxy_headers(&other, Some(&key)).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_channel_goes_by_the_version_and_who_built_it() {
+        assert_eq!(channel("0.5.0", true), "stable");
+        assert_eq!(channel("0.5.0", false), "dev");
+        for version in ["0.5.1-nightly.20261223", "0.5.1-nightly.20261223.2"] {
+            assert_eq!(channel(version, true), "nightly", "{version}");
+        }
+    }
+
+    /// A server on this machine that answers every request with `response`: its address, and
+    /// what each request started with, in lowercase.
+    async fn serve(response: &'static str) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (base, asked) = (format!("http://{}/", listener.local_addr().unwrap()), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        let noted = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut conn, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = conn.read_u8().await else { break };
+                    head.push(byte);
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                // The form too: closing with some of it unread could cut the answer off.
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0);
+                let _ = conn.read_exact(&mut vec![0u8; len]).await;
+                noted.lock().unwrap().push(head);
+                let _ = conn.write_all(response.as_bytes()).await;
+                let _ = conn.shutdown().await;
+            }
+        });
+        (base, asked)
+    }
+
+    /// A client of a build with a key, whichever way the tests were built.
+    fn keyed_client(name: &str, http: reqwest::Client) -> (Client, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-{name}-{}", std::process::id()));
+        let mut client = Client::new(http, &dir);
+        client.proxy_key = key_value(DUMMY_KEY);
+        (client, dir)
+    }
+
+    /// Someone's own server gets no key even from a build that has one, and one that wants a
+    /// login is asked again for the next song, as before.
+    #[tokio::test]
+    async fn another_server_gets_no_key_and_a_401_from_it_is_not_for_good() {
+        let (base, asked) = serve("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let (client, dir) = keyed_client("own-server", reqwest::Client::builder().no_proxy().build().unwrap());
+        assert!(client.proxy_key.is_some());
+        for _ in 0..2 {
+            assert_eq!(client.fetch_stream_proxy(&base, false, &[("videoId", "v".to_owned())]).await.unwrap(), None);
+        }
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        assert!(asked.iter().all(|head| head.starts_with("post /v2/lyrics ") && !head.contains("x-aeri-") && !head.contains(DUMMY_KEY)), "{asked:?}");
+        assert!(!client.key_refused.load(Ordering::Relaxed));
+        // The second client is for the built-in proxy only, so it was never made.
+        assert!(client.no_redirects.get().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The built-in proxy is asked with the client that doesn't follow redirects, and not at all
+    /// once it has refused the key. Both clients' requests end at a server on this machine: it
+    /// stands in for the network's proxy, and connects them to nothing.
+    #[tokio::test]
+    async fn a_refused_key_is_not_sent_again() {
+        const NO: &str = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let ((usual, usual_asked), (alone, alone_asked)) = (serve(NO).await, serve(NO).await);
+        let through = |proxy: &str| reqwest::Client::builder().proxy(reqwest::Proxy::all(proxy).unwrap()).build().unwrap();
+        let (client, dir) = keyed_client("refused-key", through(&usual));
+        client.no_redirects.set(through(&alone)).unwrap();
+        let form = [("videoId", "v".to_owned())];
+        assert_eq!(client.fetch_stream_proxy(LYRICS_PROXY, false, &form).await.unwrap(), None);
+        assert_eq!(alone_asked.lock().unwrap().len(), 1);
+        assert!(alone_asked.lock().unwrap()[0].starts_with("connect lyrics.aerimusic.app:443 "));
+
+        *client.proxy_down.lock().unwrap() = None;
+        client.key_refused.store(true, Ordering::Relaxed);
+        for direct in [false, true] {
+            assert_eq!(client.fetch_stream_proxy(LYRICS_PROXY, direct, &form).await.unwrap(), None);
+        }
+        assert_eq!(alone_asked.lock().unwrap().len(), 1);
+        assert!(usual_asked.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2828,16 +3089,24 @@ mod tests {
         for s in [S::BAD_REQUEST, S::TOO_MANY_REQUESTS, S::FORBIDDEN] {
             assert!(!proxy_down_for(s), "{s}");
         }
-        assert_eq!(proxy_answer(S::BAD_REQUEST), ProxyAnswer::Refused);
+        assert_eq!(proxy_answer(S::BAD_REQUEST, true), ProxyAnswer::Refused);
     }
 
     #[test]
     fn only_a_proxy_stream_is_used_and_a_bad_request_is_not_retried() {
         use reqwest::StatusCode as S;
-        assert_eq!(proxy_answer(S::OK), ProxyAnswer::Use);
-        assert_eq!(proxy_answer(S::BAD_REQUEST), ProxyAnswer::Refused);
-        for s in [S::NOT_FOUND, S::TOO_MANY_REQUESTS, S::BAD_GATEWAY, S::SERVICE_UNAVAILABLE, S::INTERNAL_SERVER_ERROR, S::FORBIDDEN, S::LENGTH_REQUIRED, S::PAYLOAD_TOO_LARGE] {
-            assert_eq!(proxy_answer(s), ProxyAnswer::Fallback, "{s}");
+        for official in [true, false] {
+            assert_eq!(proxy_answer(S::OK, official), ProxyAnswer::Use);
+            assert_eq!(proxy_answer(S::BAD_REQUEST, official), ProxyAnswer::Refused);
+            // A redirect too: the built-in proxy's isn't followed.
+            for s in [S::NOT_FOUND, S::TOO_MANY_REQUESTS, S::BAD_GATEWAY, S::SERVICE_UNAVAILABLE, S::INTERNAL_SERVER_ERROR, S::LENGTH_REQUIRED, S::PAYLOAD_TOO_LARGE, S::FOUND, S::PERMANENT_REDIRECT] {
+                assert_eq!(proxy_answer(s, official), ProxyAnswer::Fallback, "{s}");
+            }
+        }
+        // Only the built-in proxy is sent a key it can refuse.
+        for s in [S::UNAUTHORIZED, S::FORBIDDEN] {
+            assert_eq!(proxy_answer(s, true), ProxyAnswer::KeyRefused, "{s}");
+            assert_eq!(proxy_answer(s, false), ProxyAnswer::Fallback, "{s}");
         }
         assert!(proxy_down_for(S::NOT_FOUND) && proxy_down_for(S::BAD_GATEWAY) && proxy_down_for(S::SERVICE_UNAVAILABLE));
         assert!(!proxy_down_for(S::TOO_MANY_REQUESTS) && !proxy_down_for(S::OK));

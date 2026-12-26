@@ -215,11 +215,13 @@ impl App {
             }
             Action::Enqueue(t) => {
                 let entry = super::jam::host_entry(self, t, false);
-                let start = self.queue.enqueue(entry);
+                let start = if self.queue_up_next { self.queue.enqueue_up_next(entry) } else { self.queue.enqueue(entry) };
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
+                } else if self.queue_up_next {
+                    self.prefetch_next();
                 }
             }
             Action::Go(p) => self.go(p),
@@ -247,7 +249,7 @@ impl App {
                 }
             }
             Action::QueueNext(i) => {
-                if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
+                if self.queue.move_next(i) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -255,10 +257,13 @@ impl App {
                 self.toast(crate::tr!("status-playing-next"));
             }
             Action::QueueClear => {
+                // An album still loading would fill it again.
+                self.queue_pending.clear();
                 if let Some(saved) = self.queue.clear() {
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
                 }
             }
+            Action::RadioChip(mix) => self.pick_radio_chip(mix),
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
@@ -735,12 +740,16 @@ impl App {
         }
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
         let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
-        let start = self.queue.add_many(entries, next);
+        let start = if !next && self.queue_up_next {
+            self.queue.add_many_up_next(entries)
+        } else {
+            self.queue.add_many(entries, next)
+        };
         jam::reorder(self);
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
         if start {
             self.play_current();
-        } else if next {
+        } else if next || self.queue_up_next {
             self.prefetch_next();
         }
     }
@@ -965,15 +974,28 @@ impl App {
         }
         // Not on for a song without lyrics: now playing shows its artwork instead.
         if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
-            self.np_tab = NpTab::Art;
+            // Up next stays when it's beside them.
+            self.np_tab = if self.queue_shown() { NpTab::UpNext } else { NpTab::Art };
         } else {
             (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
         }
     }
 
+    /// Now playing is on the lyrics, and Up next can go beside them (Settings › Appearance,
+    /// with a window wide enough). `queue_open` then says whether it's there.
+    pub(super) fn queue_beside(&self) -> bool {
+        self.np_queue_beside && self.np_beside_fits && self.np_tab == NpTab::Lyrics
+    }
+
+    /// The panel now playing shows: `np_tab`, but Up next on its own while it's beside the
+    /// lyrics and the song has none. The next song's lyrics come back beside it.
+    pub(super) fn np_panel(&self) -> NpTab {
+        if self.queue_open && self.queue_beside() && self.no_lyrics() { NpTab::UpNext } else { self.np_tab }
+    }
+
     /// Open or close now playing, carrying the queue drawer's open state into Up next (#1075).
     pub(super) fn set_np_open(&mut self, open: bool) {
-        if open && !self.np_open {
+        if open && !self.np_open && !self.queue_beside() {
             self.np_tab = np_tab_on_open(self.np_tab, self.queue_open);
         }
         self.np_open = open;
@@ -982,7 +1004,7 @@ impl App {
     /// Now playing open or shut (N), on the panel it was on. Full screen goes with it.
     pub(super) fn toggle_now_playing(&mut self) {
         let (open, tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
-        self.np_tab = if open && !self.np_open { np_tab_on_open(tab, self.queue_open) } else { tab };
+        self.np_tab = if open && !self.np_open && !self.queue_beside() { np_tab_on_open(tab, self.queue_open) } else { tab };
         self.np_open = open;
     }
 
@@ -1000,11 +1022,16 @@ impl App {
 
     /// In now playing the queue is its Up next panel; elsewhere, the side panel.
     pub(super) fn queue_shown(&self) -> bool {
-        if self.np_open { self.np_tab == NpTab::UpNext } else { self.queue_open }
+        if self.np_open { self.np_tab == NpTab::UpNext || (self.queue_open && self.queue_beside()) } else { self.queue_open }
     }
 
     pub(super) fn toggle_queue(&mut self) {
-        (self.np_tab, self.queue_open) = queue_toggled(self.np_open, self.np_tab, self.queue_open);
+        // The lyrics stay when it's beside them.
+        if self.np_open && self.queue_beside() {
+            self.queue_open = !self.queue_open;
+        } else {
+            (self.np_tab, self.queue_open) = queue_toggled(self.np_open, self.np_tab, self.queue_open);
+        }
     }
 
     pub(super) fn nudge_volume(&self, up: bool) {
@@ -1528,7 +1555,7 @@ mod unlike_tests {
         let tracks = [track("audio", Some("video")), track("other", Some("disliked")), track("plain", None)];
         let versions = unlike_versions(&tracks, |id| id == "disliked");
         assert_eq!(versions.stand_ins, HashMap::from([("audio".to_owned(), "video".to_owned())]));
-        assert_eq!(versions.keep, ["disliked".to_owned()].into());
+        assert_eq!(versions.keep, std::collections::HashSet::from(["disliked".to_owned()]));
     }
 }
 

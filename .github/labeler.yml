@@ -2,6 +2,7 @@
 # Shared files support several areas, so they don't trigger a label by themselves.
 # The coverage check reads the hub paths below.
 # hub: src/backend.rs
+# hub: src/dns.rs
 # hub: src/i18n.rs
 # hub: src/innertube.rs
 # hub: src/locale.rs
@@ -29,7 +30,7 @@
           - "src/{airplay,audio,dash,hls,media}.rs"
           - "src/{airplay,audio,hls,media}/**"
           - src/sing/**
-          - "src/{awake,chromecast,destination,heatmap,hook,jsc,lookups,m4a,node,opus,quality,sources,sponsorblock,stream,tv,video,webmusic,ytdlp}.rs"
+          - "src/{awake,chromecast,destination,heatmap,hook,jsc,lookups,m4a,node,opus,quality,sources,sponsorblock,stream,tv,video,waveform,webmusic,ytdlp}.rs"
           - "src/testdata/{flac-16-44.oga,opus-chirp.webm,opus.webm,ramp-16-44.flac,ramp-24-48.m4a,ramp-24-96.flac,ramp-24-96-dash.mp4,vorbis.ogg,vorbis.webm}"
           - "src/ui/{ab_loop,hook_preview,playback,queue,resume,seek_wheel,shuffle,sing,song_sound,volume_wheel}.rs"
           - assets/ejs/**
@@ -54,7 +55,7 @@
 "area: lyrics":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{lyrics,lyrics_cache,translate,turnstile}.rs"
+          - "src/{japanese,lyrics,lyrics_cache,translate,turnstile}.rs"
           - src/testdata/unison-hey-boyyy.json
           - "src/ui/{karaoke,lyric_prefs,lyrics_ask}.rs"
 

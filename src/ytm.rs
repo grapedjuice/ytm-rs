@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::backend::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
-use crate::model::{BrowseLink, Card, Chip, Link, Shelf, ShelfKind, Target, Thumb, Track};
+use crate::model::{BrowseLink, Card, Chip, Link, RadioChip, Shelf, ShelfKind, Target, Thumb, Track};
 use crate::ytmapi::Api;
 use crate::webmusic::Session;
 
@@ -1785,9 +1785,16 @@ fn parse_credits(v: &Value) -> Vec<Credit> {
         .collect()
 }
 
+/// A radio's songs, and the chips for other mixes from the same song.
+#[derive(Default)]
+pub struct Radio {
+    pub tracks: Vec<Track>,
+    pub chips: Vec<RadioChip>,
+}
+
 /// A song's radio, or with `mix` a list's own (an album's, playlist's or artist's, from
-/// its page), as YouTube Music's Start mix plays it.
-pub async fn radio(api: &Api, video_id: &str, mix: Option<&str>, auth: bool, limit: usize) -> anyhow::Result<Vec<Track>> {
+/// its page), as YouTube Music's Start mix plays it, or a chip's (`RadioChip`).
+pub async fn radio(api: &Api, video_id: &str, mix: Option<&str>, auth: bool, limit: usize) -> anyhow::Result<Radio> {
     let body = match mix {
         Some(mix) => json!({ "playlistId": mix, "params": "wAEB", "enablePersistentPlaylistPanel": true, "isAudioOnly": true }),
         None => json!({
@@ -1799,10 +1806,12 @@ pub async fn radio(api: &Api, video_id: &str, mix: Option<&str>, auth: bool, lim
         }),
     };
     let v = api.call("next", body, auth).await?;
-    let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
-        ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
-    let (mut items, mut token) = panel_page(panel);
-    while radio_tracks(&items).count() < limit {
+    let queue = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
+        ["tabRenderer"]["content"]["musicQueueRenderer"];
+    let (mut items, mut token) = panel_page(&queue["content"]["playlistPanelRenderer"]);
+    // A chip's first page is enough: its next ones are mostly the same songs again.
+    let chip = mix.is_some_and(is_chip_mix);
+    while !chip && radio_tracks(&items, chip).count() < limit {
         let Some(t) = token.take() else { break };
         let body = json!({ "continuation": t, "enablePersistentPlaylistPanel": true, "isAudioOnly": true });
         let v = api.call("next", body, auth).await?;
@@ -1813,12 +1822,30 @@ pub async fn radio(api: &Api, video_id: &str, mix: Option<&str>, auth: bool, lim
         items.extend(more);
         token = next;
     }
-    Ok(radio_tracks(&items).cloned().collect())
+    Ok(Radio { tracks: radio_tracks(&items, chip).cloned().collect(), chips: radio_chips(queue) })
 }
 
-/// A radio's songs, without its videos (`is_video`); all of it when it's videos only.
-fn radio_tracks(items: &[(Track, bool)]) -> impl Iterator<Item = &Track> {
-    let songs = items.iter().any(|(_, video)| !video);
+/// The chips over a radio's songs (its `musicQueueRenderer`), without any that play no mix.
+fn radio_chips(queue: &Value) -> Vec<RadioChip> {
+    arr(&queue["subHeaderChipCloud"]["chipCloudRenderer"]["chips"])
+        .iter()
+        .map(|c| &c["chipCloudChipRenderer"])
+        .filter_map(|c| {
+            let mix = c["navigationEndpoint"]["queueUpdateCommand"]["fetchContentsCommand"]["watchEndpoint"]["playlistId"].as_str()?;
+            Some(RadioChip { title: text(&c["text"])?, mix: mix.to_owned(), selected: c["isSelected"].as_bool().unwrap_or(false) })
+        })
+        .collect()
+}
+
+/// Whether a mix is a chip's other than All, whose mix is the song's radio.
+fn is_chip_mix(id: &str) -> bool {
+    id.starts_with("RDAT")
+}
+
+/// A radio's songs, without its videos (`is_video`); all of it when it's videos only, or a
+/// chip's (`chip`), which is mostly videos: each plays as its song, as anywhere else.
+fn radio_tracks(items: &[(Track, bool)], chip: bool) -> impl Iterator<Item = &Track> {
+    let songs = !chip && items.iter().any(|(_, video)| !video);
     items.iter().filter(move |(_, video)| !songs || !video).map(|(t, _)| t)
 }
 
@@ -4700,6 +4727,21 @@ mod tests {
     }
 
     #[test]
+    fn a_radios_chips_each_name_their_mix() {
+        let chip = |title: &str, selected: bool, command: Value| json!({"chipCloudChipRenderer": {"text": {"runs": [{"text": title}]}, "isSelected": selected, "navigationEndpoint": command}});
+        let plays = |mix: &str| json!({"queueUpdateCommand": {"fetchContentsCommand": {"watchEndpoint": {"playlistId": mix, "params": "ggU4"}}}});
+        let queue = json!({"subHeaderChipCloud": {"chipCloudRenderer": {"chips": [
+            chip("All", true, plays("RDAMVMdQw4w9WgXcQ")),
+            chip("Discover", false, plays("RDATiXvdQw4w9WgXcQ")),
+            chip("Not a mix", false, json!({"browseEndpoint": {"browseId": "FEmusic_home"}})),
+        ]}}});
+        let chips = radio_chips(&queue);
+        let shown: Vec<_> = chips.iter().map(|c| (c.title.as_str(), c.mix.as_str(), c.selected)).collect();
+        assert_eq!(shown, [("All", "RDAMVMdQw4w9WgXcQ", true), ("Discover", "RDATiXvdQw4w9WgXcQ", false)]);
+        assert!(radio_chips(&json!({"content": {}})).is_empty());
+    }
+
+    #[test]
     fn radio_item() {
         let v: Value = serde_json::from_str(PANEL_ITEM).unwrap();
         let t = panel_item(&v["playlistPanelVideoRenderer"]).unwrap();
@@ -6273,11 +6315,15 @@ mod tests {
     #[test]
     fn a_radio_is_its_songs_or_its_videos_when_it_has_only_those() {
         let t = |id: &str| Track { id: id.into(), title: id.into(), artists: Vec::new(), ..Default::default() };
-        let ids = |items: &[(Track, bool)]| radio_tracks(items).map(|t| t.id.clone()).collect::<Vec<_>>();
+        let ids = |items: &[(Track, bool)]| radio_tracks(items, false).map(|t| t.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&[(t("a"), false), (t("v"), true), (t("b"), false)]), ["a", "b"]);
         // A music video's radio: music videos only, kept rather than nothing.
         assert_eq!(ids(&[(t("v1"), true), (t("v2"), true)]), ["v1", "v2"]);
         assert!(ids(&[]).is_empty());
+        // A chip's mix keeps its videos among the songs. All's is the song's radio, and an
+        // album's or a playlist's own isn't a chip's.
+        assert_eq!(radio_tracks(&[(t("a"), false), (t("v"), true)], true).count(), 2);
+        assert!(is_chip_mix("RDATiXvdQw4w9WgXcQ") && !is_chip_mix("RDAMVMdQw4w9WgXcQ") && !is_chip_mix("RDAMPLPL1"));
     }
 
     #[test]

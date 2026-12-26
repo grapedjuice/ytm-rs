@@ -115,6 +115,11 @@ pub fn build_version() -> String {
     option_env!("YTM_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")).to_owned()
 }
 
+/// Whether the release workflow built this copy, a nightly included: only it sets `YTM_VERSION`.
+pub fn release_build() -> bool {
+    option_env!("YTM_VERSION").is_some_and(|v| !v.is_empty())
+}
+
 pub fn current_version() -> String {
     std::env::var("YTM_UPDATE_AS").unwrap_or_else(|_| build_version())
 }

@@ -2445,6 +2445,9 @@ fn run(
                 let lead = if at.is_zero() && !s.feed && fading.iter().any(|f| f.waiting.is_some()) {
                     let (ch, rate) = (rodio::Source::channels(&decoder).get() as usize, rodio::Source::sample_rate(&decoder).get());
                     skip_lead(&mut decoder, ch, rate, s.head_in_memory().saturating_sub(LEAD_MARGIN).min(MAX_LEAD))
+                } else if s.is_live() {
+                    // A broadcast is picked up where it is now.
+                    Duration::ZERO
                 } else {
                     // The device it goes on from played on while the output opened here. Only as
                     // far as that's in memory, as above.
@@ -2848,7 +2851,7 @@ fn run(
                     _ => unreachable!(),
                 };
                 seek_seq += 1;
-                if current == 0 {
+                if current == 0 || shared.as_ref().is_some_and(|s| s.is_live()) {
                     continue;
                 }
                 // Wherever a better stream was being placed, it's the new spot that counts.

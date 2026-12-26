@@ -946,6 +946,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     resp = widgets::side_tip(resp, &c.title);
                 }
                 let selected = !app.settings_open && matches!(&c.target, Target::Playlist(id) if app.page == Page::Playlist(id.clone()));
+                let active = widgets::active_state(ui, &c.target);
                 let pinned = matches!(&c.target, Target::Playlist(id) if app.pinned.contains(id));
                 // Under the nav's icons, which centre on their row on a labelled rail.
                 let img_x = if item.rail_labels && t > 0.5 { rect.shrink2(vec2(item.side_margin, 0.0)).center().x } else { rect.left() + icon_x };
@@ -961,7 +962,12 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let play_hovered = play.as_ref().is_some_and(|r| r.hovered());
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || play_hovered, 0.15);
                 let play_on = if play.is_some() { theme::anim_bool(ui.ctx(), resp.id.with("play"), resp.hovered() || play_hovered, 0.12) } else { 0.0 };
-                ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.05 * h + if selected { 0.08 } else { 0.0 }));
+                let base_fill = if selected { 0.08 } else if active.is_some() { 0.06 } else { 0.0 };
+                ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.05 * h + base_fill));
+                if active.is_some() {
+                    let bar = Rect::from_min_max(pos2(rect.left() + 1.0, rect.top() + 11.0), pos2(rect.left() + 4.0, rect.bottom() - 11.0));
+                    ui.painter().rect_filled(bar, 1.5, accent);
+                }
                 if matches!(over, Some(row_drag::Over::Held)) {
                     ui.painter().rect_filled(rect, theme::corner(8.0), theme::with_alpha(accent, 0.18));
                     ui.painter().rect_stroke(rect, theme::corner(8.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
@@ -972,10 +978,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     Target::Album(id) | Target::Playlist(id) => widgets::paint_list_cover(ui, img, &c.thumbs, id, theme::thumb_radius(), 1.0),
                     _ => paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0),
                 }
-                // Its play button's scrim, under the downloaded veil and the pin so both stay
-                // readable; the triangle rides on top of them.
-                if play_on > 0.0 {
-                    ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45 * play_on));
+                // Active playlist scrim + equalizer bars so it stays visible even when the accent
+                // matches the text color (e.g. Dynamic Background) or when the sidebar is collapsed.
+                let scrim = (if active.is_some() { 0.55_f32 } else { 0.0 }).max(0.45 * play_on);
+                if scrim > 0.0 {
+                    ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(scrim));
                 }
                 if let Target::Album(id) | Target::Playlist(id) = &c.target {
                     widgets::download_veil(ui, img, theme::thumb_radius(), id);
@@ -986,6 +993,12 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.painter().circle_filled(at, 8.0, theme::shade(0.8));
                     widgets::icon_turned(ui, at, icon::PIN, 10.0, Color32::WHITE, PIN_TILT);
                 }
+                if let Some(is_playing) = active
+                    && play_on < 1.0
+                {
+                    let eq_col = theme::with_alpha(Color32::WHITE, 1.0 - play_on);
+                    widgets::equalizer(ui, img.shrink(10.0), ui.input(|i| i.time), is_playing, eq_col);
+                }
                 if play_on > 0.0 {
                     widgets::play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, play_on));
                 }
@@ -993,7 +1006,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     let w = full_w - 58.0;
                     // The one the queue was started from, while it plays from it: in the accent,
                     // as the playing song's row is (#486).
-                    let title_col = if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() };
+                    let title_col = if active.is_some() { accent } else { theme::text() };
                     text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
                     // A playlist kept downloaded: marked at the start of its subtitle.
                     let mark_w = if widgets::kept_downloaded(ui, &c.target) { widgets::DOWNLOAD_MARK_W } else { 0.0 };

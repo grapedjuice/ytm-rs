@@ -1955,11 +1955,26 @@ pub async fn new_albums(api: &Api, auth: bool) -> anyhow::Result<Vec<Card>> {
 }
 
 fn grid_cards(sections: &[Value]) -> Vec<Card> {
+    grid_items(sections).into_iter().flat_map(|(_, items)| two_rows(items)).collect()
+}
+
+/// The grids on a page's sections and the items in each. A library page can wrap a grid
+/// in a section item, and a grid can be a grid renderer or one of the shelf view models.
+fn grid_items(sections: &[Value]) -> Vec<(&Value, &[Value])> {
     sections
         .iter()
-        .flat_map(|s| arr(&s["gridRenderer"]["items"]))
-        .filter_map(|i| two_row(&i["musicTwoRowItemRenderer"]))
+        .flat_map(|s| std::iter::once(s).chain(arr(&s["itemSectionRenderer"]["contents"])))
+        .flat_map(|s| {
+            [("gridRenderer", "items"), ("musicGridCarouselShelfViewModel", "contents"), ("musicCarouselShelfRenderer", "contents")]
+                .into_iter()
+                .filter_map(move |(grid, key)| Some((&s[grid], s[grid][key].as_array()?.as_slice())))
+        })
         .collect()
+}
+
+/// The token for the next page of any grid in `sections`.
+fn grid_sections_next(sections: &[Value]) -> Option<String> {
+    grid_items(sections).into_iter().find_map(|(grid, items)| grid_next(grid).or_else(|| item_token(items)))
 }
 
 // ------------------------------------------------------------------------ library
@@ -1968,9 +1983,7 @@ fn grid_cards(sections: &[Value]) -> Vec<Card> {
 /// (that's how music.youtube.com sorts it by recent activity), then every following page.
 async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
     let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
-    let sections = arr(&v["continuationContents"]["sectionListContinuation"]["contents"]);
-    let mut cards = grid_cards(sections);
-    let mut token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
+    let (mut cards, mut token) = saved_page(&v);
     for _ in 0..100 {
         let Some(t) = token.take() else { break };
         // A later page failing keeps the pages already loaded.
@@ -1989,6 +2002,21 @@ async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
         token = next;
     }
     Ok(cards)
+}
+
+/// A saved library page's cards and the token for its next page, in any of the forms
+/// YouTube Music sends it: a continuation section list, appended continuation items, or a
+/// section list on a plain browse response.
+fn saved_page(v: &Value) -> (Vec<Card>, Option<String>) {
+    if v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"].is_array() {
+        return grid_continuation(v);
+    }
+    let sections: &[Value] = if let Some(sections) = v["continuationContents"]["sectionListContinuation"]["contents"].as_array() {
+        sections.as_slice()
+    } else {
+        arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"])
+    };
+    (grid_cards(sections), grid_sections_next(sections))
 }
 
 /// The cards of a grid's next page, and the token for the page after it.
@@ -2011,7 +2039,7 @@ fn grid_next(grid: &Value) -> Option<String> {
 }
 
 fn two_rows(items: &[Value]) -> Vec<Card> {
-    items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect()
+    items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"]).or_else(|| lockup_card(&i["lockupViewModel"]))).collect()
 }
 
 /// The token of a trailing "load more" item: its command, or one of several. A playlist
@@ -2034,7 +2062,7 @@ pub async fn saved_podcasts(api: &Api) -> anyhow::Result<Vec<Card>> {
     let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_library_non_music_audio_list" })).await?;
     let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
     let mut cards = grid_cards(sections);
-    let mut token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
+    let mut token = grid_sections_next(sections);
     for _ in 0..100 {
         let Some(t) = token.take() else { break };
         let Ok(v) = api.call_signed_in("browse", json!({ "continuation": t })).await else { break };
@@ -5365,6 +5393,58 @@ mod tests {
 
         let last = json!({"continuationContents": {"gridContinuation": {"items": [card("VLe")]}}});
         assert_eq!(grid_continuation(&last).1, None);
+    }
+
+    #[test]
+    fn saved_playlist_pages_read_new_wrappers_and_lockup_cards() {
+        let legacy = |id: &str, title: &str| json!({"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": title}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": format!("VL{id}"),
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}}
+        }});
+        let lockup = |id: &str, title: &str| json!({"lockupViewModel": {
+            "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+            "contentId": id,
+            "metadata": {"lockupMetadataViewModel": {"title": {"content": title}}},
+            "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"browseEndpoint": {"browseId": format!("VL{id}"),
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}}}}}
+        }});
+
+        // A library page wraps its grid in an item section.
+        let wrapped = json!({"sectionListContinuation": {"contents": [
+            {"itemSectionRenderer": {"contents": [{"gridRenderer": {
+                "items": [legacy("PLold", "Old playlist")],
+                "continuations": [{"nextContinuationData": {"continuation": "P1"}}]
+            }}]}}
+        ]}});
+        let sections = arr(&wrapped["sectionListContinuation"]["contents"]);
+        let cards = grid_cards(sections);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "Old playlist");
+        assert_eq!(grid_sections_next(sections).as_deref(), Some("P1"));
+
+        // Newer answers use lockup view models and append continuation items.
+        let appended = json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {"continuationItems": [
+            lockup("PLnew", "New playlist"),
+            {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "P2"}}}}
+        ]}}]});
+        let (cards, next) = grid_continuation(&appended);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].target, Target::Playlist("PLnew".into()));
+        assert_eq!(next.as_deref(), Some("P2"));
+
+        // The first page can come in those forms too, not just a section continuation.
+        let (cards, next) = saved_page(&appended);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "New playlist");
+        assert_eq!(next.as_deref(), Some("P2"));
+        let browse = json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {
+            "content": {"sectionListRenderer": {"contents": [{"gridRenderer": {"items": [legacy("PLbrowse", "Browse playlist")]}}]}}
+        }}]}}});
+        let (cards, next) = saved_page(&browse);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "Browse playlist");
+        assert_eq!(next, None);
     }
 
     #[test]

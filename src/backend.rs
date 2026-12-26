@@ -8241,11 +8241,15 @@ mod own_source_tests {
         search_busy: usize,
         /// How long the last of those is in being answered.
         last_busy_after: Duration,
+        /// None of those is answered until all of them are in (or ten seconds have gone
+        /// by), so that downloads that ask at once get one each, however far apart a busy
+        /// machine has them ask: none gets another's too, on asking again.
+        busy_together: bool,
     }
 
     impl Has {
         fn file(file: &[u8], says_secs: u32) -> Self {
-            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, lies_past: None, file_after: Duration::ZERO, cut_short: false, fails: None, retry_after: None, search_hangs: 0, search_busy: 0, last_busy_after: Duration::ZERO }
+            Self { file: file.to_vec(), says_secs, ranges: true, runs_out_after: None, search_after: Duration::ZERO, file_hangs: false, file_status: None, hangs_from: None, says_size: None, lies_past: None, file_after: Duration::ZERO, cut_short: false, fails: None, retry_after: None, search_hangs: 0, search_busy: 0, last_busy_after: Duration::ZERO, busy_together: false }
         }
     }
 
@@ -8273,10 +8277,11 @@ mod own_source_tests {
             let (given, asked) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
             let slow = Arc::new(AtomicBool::new(true));
             let (failed, searched) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let all_in = Arc::new(tokio::sync::Barrier::new(if has.busy_together { has.search_busy } else { 1 }));
             let server = tokio::spawn(async move {
                 loop {
                     let Ok((mut socket, _)) = listener.accept().await else { return };
-                    let (has, log, given, asked, slow, failed, searched) = (has.clone(), log.clone(), given.clone(), asked.clone(), slow.clone(), failed.clone(), searched.clone());
+                    let (has, log, given, asked, slow, failed, searched, all_in) = (has.clone(), log.clone(), given.clone(), asked.clone(), slow.clone(), failed.clone(), searched.clone(), all_in.clone());
                     tokio::spawn(async move {
                         let mut head = Vec::new();
                         while !head.ends_with(b"\r\n\r\n") {
@@ -8299,6 +8304,7 @@ mod own_source_tests {
                                 return std::future::pending::<()>().await;
                             }
                             if n < has.search_busy {
+                                let _ = tokio::time::timeout(Duration::from_secs(10), all_in.wait()).await;
                                 if n + 1 == has.search_busy {
                                     tokio::time::sleep(has.last_busy_after).await;
                                 }
@@ -9641,7 +9647,7 @@ mod own_source_tests {
     /// and it's left out for a while, as one failure, not given up on.
     #[tokio::test]
     async fn downloads_that_meet_one_hiccup_together_all_come_from_the_source() {
-        for (name, has) in [("busy", Has { search_busy: 2, ..Has::file(FLAC, 1) })] {
+        for (name, has) in [("busy", Has { search_busy: 2, busy_together: true, ..Has::file(FLAC, 1) })] {
             let on = AddOn::start(has).await;
             let (song, list) = (blue_monday(Some(1)), [on.source()]);
             let (pool, refusals) = (sources::ForDownload::among(&list), Arc::new(Refusals::default()));
@@ -9675,7 +9681,7 @@ mod own_source_tests {
     #[tokio::test]
     async fn a_download_asks_again_though_another_put_the_source_off_meanwhile() {
         for n in 0..3 {
-            let on = AddOn::start(Has { search_busy: 2, last_busy_after: sources::REST / 2, ..Has::file(FLAC, 1) }).await;
+            let on = AddOn::start(Has { search_busy: 2, busy_together: true, last_busy_after: sources::REST / 2, ..Has::file(FLAC, 1) }).await;
             let (song, list) = (blue_monday(Some(1)), [on.source()]);
             let (pool, refusals) = (sources::ForDownload::among(&list), Arc::new(Refusals::default()));
             let (a, b) = (parts(&format!("apart-a{n}")), parts(&format!("apart-b{n}")));

@@ -162,6 +162,7 @@ fn main() -> eframe::Result {
     init_logging();
     settle_window_system();
     trim_heap_periodically();
+    trim::watch();
     update::clean_portable();
     stream::init_dev_hooks();
     dns::init(&data_dir());

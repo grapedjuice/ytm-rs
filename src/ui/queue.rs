@@ -748,6 +748,23 @@ impl Queue {
         false
     }
 
+    /// The songs added by hand that come right after the current one, by id.
+    pub fn added_to_come(&self) -> Vec<String> {
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        self.entries[from..].iter().take_while(|e| e.queued).map(|e| e.track.id.clone()).collect()
+    }
+
+    /// Mark the songs to come as added by hand through the last of those `ids` names (see
+    /// `added_block`): a queue from another device doesn't say which were. Those before them
+    /// were added there, and go with them.
+    pub fn mark_added(&mut self, ids: &[String]) {
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        let end = added_block(self.entries[from..].iter().map(|e| e.track.id.as_str()), ids).1;
+        for e in &mut self.entries[from..from + end] {
+            e.queued = true;
+        }
+    }
+
     /// Add multiple entries in order right after any previously queued up-next tracks.
     pub fn add_many_up_next(&mut self, entries: Vec<Entry>) -> bool {
         let mut entries = entries.into_iter().map(|e| Entry { queued: true, ..e });
@@ -1152,9 +1169,32 @@ impl Queue {
     }
 }
 
+/// Which of the songs to come (`to_come`, those after the current one) are the ones added by
+/// hand that `added` names. Songs before the first of them are passed over, as they were added
+/// on the other device, and from there it's the run of named songs: the same song further down
+/// is just part of the list. Returns which of `added` are in that run, and where among
+/// `to_come` it ends (0: none is there).
+pub fn added_block<'a>(to_come: impl IntoIterator<Item = &'a str>, added: &[impl AsRef<str>]) -> (Vec<bool>, usize) {
+    let mut found = vec![false; added.len()];
+    let mut end = 0;
+    for (i, id) in to_come.into_iter().enumerate() {
+        match (0..added.len()).find(|&k| !found[k] && added[k].as_ref() == id) {
+            Some(k) => {
+                found[k] = true;
+                end = i + 1;
+            }
+            // Only so many are passed over: a copy far down an unrelated queue would otherwise
+            // make everything before it count as added.
+            None if end > 0 || i >= 20 => break,
+            None => {}
+        }
+    }
+    (found, end)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Entry, JamEntry, Queue, QueueFill, QueueList, RadioChip, Repeat, Track, pauses_in};
+    use super::{added_block, Duration, Entry, JamEntry, Queue, QueueFill, QueueList, RadioChip, Repeat, Track, pauses_in};
 
     #[test]
     fn pauses_in_matches_list_and_elsewhere() {
@@ -2295,6 +2335,34 @@ mod tests {
         let q = queue(&["a", "b"], 1, Repeat::All);
         assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("a"));
         assert!(q.gapless_next(false, &hidden(&["a"])).is_none());
+    }
+
+    #[test]
+    fn a_queue_back_from_elsewhere_keeps_what_was_added() {
+        let mut q = queue(&["now", "p1", "p2"], 0, Repeat::Off);
+        q.enqueue_up_next(track("a"));
+        q.enqueue_up_next(track("b"));
+        assert_eq!(q.added_to_come(), ["a", "b"]);
+        let mut back = queue(&["now", "a", "b", "p1"], 0, Repeat::Off);
+        back.mark_added(&q.added_to_come());
+        back.enqueue_up_next(track("c"));
+        assert_eq!(ids(&back), vec!["now", "a", "b", "c", "p1"]);
+    }
+
+    #[test]
+    fn songs_added_on_the_other_device_stay_ahead_of_the_next_add() {
+        let mut q = queue(&["now", "theirs", "a", "b", "p1", "a"], 0, Repeat::Off);
+        q.mark_added(&["a".to_owned(), "b".to_owned()]);
+        assert_eq!(q.added_to_come(), ["theirs", "a", "b"]);
+        q.enqueue_up_next(track("c"));
+        assert_eq!(ids(&q), vec!["now", "theirs", "a", "b", "c", "p1", "a"]);
+    }
+
+    #[test]
+    fn a_copy_far_down_isnt_a_block_of_added_songs() {
+        let at = |others: usize| added_block(std::iter::repeat_n("p", others).chain(["a"]), &["a"]);
+        assert_eq!(at(20), (vec![true], 21));
+        assert_eq!(at(21), (vec![false], 0));
     }
 
     #[test]

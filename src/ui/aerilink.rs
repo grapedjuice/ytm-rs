@@ -850,9 +850,11 @@ impl App {
             return Err("empty");
         }
         log::info!("link: taking over a queue of {} songs", give.items.len());
+        let added = self.added_by_hand();
         self.phone_gives_way(serial);
         self.phones.settle(Some(give.playing), None);
         self.take_over(give);
+        self.queue.mark_added(&added);
         Ok(())
     }
 

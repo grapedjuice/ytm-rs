@@ -147,7 +147,11 @@ impl App {
             }
             Action::QueueRemove(i) => self.phone_removes(vec![i], crate::tr!("status-removed-queue")),
             Action::QueueRemoveMany(rows) => self.phone_removes(rows, crate::tr!("status-removed-queue")),
-            Action::QueueClear => self.phone_removes((0..self.queue.entries.len()).collect(), crate::tr!("status-cleared-queue")),
+            Action::QueueClear => {
+                // An album still loading would fill it again.
+                self.queue_pending.clear();
+                self.phone_removes((0..self.queue.entries.len()).collect(), crate::tr!("status-cleared-queue"));
+            }
             Action::QueueNext(i) => {
                 self.phone_moves(i, self.queue.index.map_or(0, |c| c + 1));
                 self.toast(crate::tr!("status-playing-next"));
@@ -238,7 +242,17 @@ impl App {
         self.to_phone(Cmd::Move { from: at, to, id });
     }
 
-    /// `tracks` join the phone's queue: after the song playing (`next`), or at the end.
+    /// The songs added by hand that are still to come: by what's known of the phone that
+    /// plays, or of the queue here.
+    pub(super) fn added_by_hand(&self) -> Vec<String> {
+        match &self.phones.place.away {
+            Some(a) if a.giving.is_none() => a.added_to_come(),
+            _ => self.queue.added_to_come(),
+        }
+    }
+
+    /// `tracks` join the phone's queue: after the song playing (`next`), or else at the end of
+    /// it, or with "Add to queue plays next in order" at the end of the songs added by hand.
     /// `false`: there are none it can play, and that's been said.
     pub(in crate::ui) fn phone_adds(&mut self, mut tracks: Vec<Track>, next: bool) -> bool {
         tracks.retain(|t| is_video_id(&t.id));
@@ -247,13 +261,28 @@ impl App {
             self.phone_cant_play();
             return false;
         }
-        if next {
-            // Each goes in right after the current song, so the last first.
+        // Read once: a song the phone refuses doesn't count, and the others still have their place.
+        let end = self.phones.place.away.as_ref().filter(|_| !next && !self.queue_up_next).and_then(Away::end_for_adds);
+        if next || end.is_some() {
+            // Each goes in right after the current song, or to the same place at the end, ahead
+            // of the one before: so the last first.
             tracks.reverse();
         }
         self.phone_knobs();
+        // Songs that go to the end aren't ones the next add waits behind.
+        let marks = self.phones.place.away.as_ref().filter(|_| !next && !self.queue_up_next).map(Away::marks);
         for t in tracks {
-            self.tell_phone(&Cmd::Add { track: Box::new(t), next });
+            let cmds = match self.phones.place.away.as_ref().filter(|_| !next) {
+                Some(away) if self.queue_up_next => away.adds_in_order(t),
+                Some(away) if let Some(to) = end => away.adds_at_end(t, to),
+                _ => vec![Cmd::Add { track: Box::new(t), next }],
+            };
+            for cmd in cmds {
+                self.tell_phone(&cmd);
+            }
+        }
+        if let (Some(marks), Some(away)) = (marks, &mut self.phones.place.away) {
+            away.keep_marks(marks);
         }
         self.show_phone();
         true
@@ -314,6 +343,7 @@ impl App {
             Ok((message, songs, index)) => {
                 log::info!("link: {} songs to play on the phone", songs.len());
                 away.gave(n, songs, index, at, now);
+                away.added_with_queue(self.queue.added_to_come());
                 self.phones.put.from = (self.queue_source.clone(), self.queue_list.clone());
                 self.phones.link.send(serial, &message);
             }
@@ -331,6 +361,7 @@ impl App {
         let Some(p) = self.phones.connected.iter().find(|p| p.serial == serial) else { return };
         let (id, name, last) = (p.id.clone(), p.name.clone(), p.last.clone());
         log::info!("link: the music is on a phone now");
+        let added = self.added_by_hand();
         self.phone_gives_way(serial);
         let at = self.current_at();
         let songs: Vec<Track> = self.queue.around(super::BEFORE, super::AFTER + 1).map(|(_, part)| part.iter().map(|e| e.track.clone()).collect()).unwrap_or_default();
@@ -359,7 +390,11 @@ impl App {
         let songs = Songs { number: 0, items: songs.into_iter().enumerate().collect() };
         self.phones.put = Put { from: (self.queue_source.clone(), self.queue_list.clone()), ..Default::default() };
         self.phones.place.left = None;
-        self.phones.place.away = Some(Away::new(id, name, serial, View::new(said.0, said.1), songs, now));
+        let mut away = Away::new(id, name, serial, View::new(said.0, said.1), songs, now);
+        if moved {
+            away.added_with_queue(added);
+        }
+        self.phones.place.away = Some(away);
         self.phones.link.send(serial, &watch_message(true));
         self.show_phone();
     }
@@ -596,12 +631,14 @@ impl App {
         let mixes = self.queue.mixes();
         let ids = |app: &App| app.queue.entries.iter().map(|e| e.track.id.clone()).collect::<Vec<_>>();
         let before = ids(self);
+        let added = self.added_by_hand();
         self.phones.place.here();
         self.phone_shown_no_more();
         self.phones.place.handing = Some(Handing::new(id, serial, Instant::now()));
         self.audio.status.show_waiting_at(give.pos);
         self.joining = give.playing.then(|| (Instant::now(), speed));
         self.take_over(give);
+        self.queue.mark_added(&added);
         self.joining = None;
         if ids(self) == before {
             (self.queue_source, self.queue_list) = from;
@@ -686,11 +723,13 @@ impl App {
         log::info!("link: the place is here again, without the phone's music");
         let (id, now) = (away.id.clone(), Instant::now());
         let (mut at, dur) = (away.view.pos(now), away.view.shown.dur);
+        let added = self.added_by_hand();
         self.phone_let_go();
         // The room's song comes in its place.
         if self.jam.guest() {
             return;
         }
+        self.queue.mark_added(&added);
         if self.queue.drop_unnamed() {
             at = Duration::ZERO;
         } else {

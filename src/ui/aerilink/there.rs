@@ -8,6 +8,7 @@ use crate::aerilink::{Cmd, There};
 use crate::jam::is_video_id;
 use crate::model::Track;
 use crate::remote::RepeatMode;
+use crate::ui::queue::added_block;
 
 /// How long a phone has to take over what plays, once it was asked to.
 pub(super) const COMES_IN: Duration = Duration::from_secs(15);
@@ -281,6 +282,9 @@ pub(super) struct Away {
     answer_by: Option<Instant>,
     /// The number it was last asked by whether it's there.
     probe: u64,
+    /// The songs added by hand that are still to come there, in their order, as far as it's
+    /// known here. `true`: it doesn't know that one was, which went to it with a queue.
+    added: Vec<(String, bool)>,
 }
 
 /// Whether the phone that's shown is still there.
@@ -295,7 +299,7 @@ pub(super) enum Pulse {
 
 impl Away {
     pub(super) fn new(id: String, name: String, serial: u64, view: View, songs: Songs, now: Instant) -> Self {
-        Self { id, name, reach: Reach::On(serial), view, songs, fresh: true, asked: None, answered: false, changed: 0, taking: None, giving: None, before: None, heard: now, answer_by: None, probe: 0 }
+        Self { id, name, reach: Reach::On(serial), view, songs, fresh: true, asked: None, answered: false, changed: 0, taking: None, giving: None, before: None, heard: now, answer_by: None, probe: 0, added: Vec::new() }
     }
 
     /// It said something, whatever it was.
@@ -349,6 +353,87 @@ impl Away {
         self.serial().filter(|_| self.giving.is_none())
     }
 
+    /// The songs added by hand that are still to come, by id.
+    pub(super) fn added_to_come(&self) -> Vec<String> {
+        self.added.iter().map(|(id, _)| id.clone()).collect()
+    }
+
+    /// A queue goes to it with `ids` added by hand next: it's only told of the songs.
+    pub(super) fn added_with_queue(&mut self, ids: Vec<String>) {
+        self.added = ids.into_iter().map(|id| (id, true)).collect();
+    }
+
+    /// The marks as they are, to put back after adds that aren't ones to wait behind.
+    pub(super) fn marks(&self) -> Vec<(String, bool)> {
+        self.added.clone()
+    }
+
+    pub(super) fn keep_marks(&mut self, marks: Vec<(String, bool)>) {
+        self.added = marks;
+    }
+
+    /// The place songs added at the end of the queue go to: how many there are now, which is
+    /// the last place once one more is in. `None`: a jam's guest only asks its host, and
+    /// can't move songs.
+    pub(super) fn end_for_adds(&self) -> Option<usize> {
+        (!self.view.shown.jam).then_some(self.view.shown.count)
+    }
+
+    /// What adds `track` at the place `to`. The phone's own `add` puts it near the front, so
+    /// it goes in next and then moves there.
+    pub(super) fn adds_at_end(&self, track: Track, to: usize) -> Vec<Cmd> {
+        let from = self.view.shown.index + 1;
+        let id = track.id.clone();
+        vec![Cmd::Add { track: Box::new(track), next: true }, Cmd::Move { from, to, id }]
+    }
+
+    /// Whether the song playing is where it belongs in the songs known here.
+    fn knows_its_songs(&self) -> bool {
+        let s = &self.view.shown;
+        self.songs.at(s.index).is_some_and(|t| s.track.as_ref().is_none_or(|c| c.id == t.id))
+    }
+
+    /// Where the songs added by hand end among those after the current one, leaving out the
+    /// one at `but`: how many places past the current one. See `added_block`.
+    fn added_end(&self, but: Option<usize>) -> usize {
+        let index = self.view.shown.index;
+        let to_come = self.songs.items.iter().filter(|(p, _)| *p > index && Some(*p) != but).map(|(_, t)| t.id.as_str());
+        let added: Vec<&str> = self.added.iter().map(|(id, _)| id.as_str()).collect();
+        added_block(to_come, &added).1
+    }
+
+    /// What adds `track` after the songs added by hand before it. The phone does that by
+    /// itself, except for those it doesn't know were: then it goes in next, and moves down.
+    pub(super) fn adds_in_order(&self, track: Track) -> Vec<Cmd> {
+        // A jam's guest only asks its host, and can't move songs.
+        if self.view.shown.jam || !self.added.iter().any(|(_, unknown)| *unknown) {
+            return vec![Cmd::Add { track: Box::new(track), next: false }];
+        }
+        let end = if self.knows_its_songs() { self.added_end(None) } else { self.added.len() };
+        self.adds_at_end(track, self.view.shown.index + 1 + end)
+    }
+
+    /// Songs added by hand that have played, or are gone, aren't waiting any more. Looked at
+    /// only when the queue here is the one the phone has.
+    fn prune_added(&mut self) {
+        if self.songs.number == 0 || self.songs.number != self.view.shown.queue {
+            return;
+        }
+        let index = self.view.shown.index;
+        let to_come = || self.songs.items.iter().filter(move |(p, _)| *p > index).map(|(_, t)| t.id.as_str());
+        // The first of them plays now, so it isn't waiting, though the same song may be further
+        // down. Not if it's also next: then that's the one added.
+        if let Some(playing) = &self.view.shown.track
+            && self.added.first().is_some_and(|(id, _)| *id == playing.id)
+            && to_come().next() != Some(playing.id.as_str())
+        {
+            self.added.remove(0);
+        }
+        let added: Vec<&str> = self.added.iter().map(|(id, _)| id.as_str()).collect();
+        let mut found = added_block(to_come(), &added).0.into_iter();
+        self.added.retain(|_| found.next() == Some(true));
+    }
+
     /// `cmd` is sent as number `n`: it shows here at once.
     pub(super) fn command(&mut self, n: u64, cmd: &Cmd, now: Instant) {
         self.view.ask(n, cmd, now);
@@ -359,13 +444,21 @@ impl Away {
                 self.view.load(track, *index, Duration::ZERO, now);
                 return;
             }
-            Cmd::Remove { index, .. } => {
+            Cmd::Remove { index, id } => {
+                // Not for the same song further down.
+                let cur = self.view.shown.index;
+                if *index > cur
+                    && (!self.knows_its_songs() || *index <= cur + self.added_end(None))
+                    && let Some(i) = self.added.iter().position(|(a, _)| a == id)
+                {
+                    self.added.remove(i);
+                }
                 self.songs.remove(*index);
                 let s = &mut self.view.shown;
                 s.index -= usize::from(s.index > *index);
                 s.count = s.count.saturating_sub(1);
             }
-            Cmd::Move { from, to, .. } => {
+            Cmd::Move { from, to, id } => {
                 if let Some(track) = self.songs.remove(*from) {
                     self.songs.insert(*to, track);
                 }
@@ -376,9 +469,34 @@ impl Away {
                     i if *from > i && *to <= i => i + 1,
                     i => i,
                 };
+                let next = *index + 1;
+                // It stays one added by hand if it's still with those, and is one if it's moved
+                // to play next.
+                let was = self.added.iter().position(|(a, _)| a == id).map(|i| (i, self.added.remove(i).1));
+                if *to == next {
+                    self.added.insert(0, (id.clone(), was.is_some_and(|(_, unknown)| unknown)));
+                } else if let Some((i, unknown)) = was
+                    && *to > next
+                {
+                    let end = self.added_end(Some(*to));
+                    if !self.knows_its_songs() || *to <= next + end {
+                        let at = if *to == next + end { self.added.len() } else { i.min(self.added.len()) };
+                        self.added.insert(at, (id.clone(), unknown));
+                    }
+                }
+            }
+            // A jam's guest asks its host, who says where it goes.
+            Cmd::Add { .. } if self.view.shown.jam => {}
+            Cmd::Add { track, next: true } => {
+                let s = &mut self.view.shown;
+                self.songs.insert(s.index + 1, (**track).clone());
+                s.count += 1;
+                self.added.insert(0, (track.id.clone(), false));
             }
             // Where it goes, the phone knows.
-            Cmd::Add { .. } | Cmd::Shuffle => {}
+            Cmd::Add { track, next: false } => self.added.push((track.id.clone(), false)),
+            // The order is another one, which only the phone knows.
+            Cmd::Shuffle => self.added.clear(),
             _ => return,
         }
         self.changed = n;
@@ -389,6 +507,7 @@ impl Away {
     /// A new queue, `songs`, was sent as number `n`, to start with the one at `index`.
     pub(super) fn gave(&mut self, n: u64, songs: Vec<Track>, index: usize, pos: Duration, now: Instant) {
         self.giving = None;
+        self.added.clear();
         let count = songs.len();
         let songs = Songs { number: 0, items: songs.into_iter().enumerate().collect() };
         let track = songs.at(index).cloned();
@@ -416,6 +535,7 @@ impl Away {
             self.before = None;
         }
         self.view.hear(said, now);
+        self.prune_added();
     }
 
     /// Its queue came. Not taken if it was changed from here since: it's asked for again.
@@ -427,6 +547,7 @@ impl Away {
         }
         self.songs = Songs { number, items };
         self.fresh = true;
+        self.prune_added();
     }
 
     /// Whether its queue is to be asked for now.
@@ -1031,6 +1152,126 @@ mod tests {
         assert!(!a.wants_songs(now));
         a.hear(There { queue: 8, ..state(4, 4) }, now);
         assert!(a.wants_songs(now) && !a.wants_songs(now));
+    }
+
+    #[test]
+    fn songs_added_in_order_come_after_those_added_before() {
+        let now = Instant::now();
+        let mut a = away(now);
+        let id = |n| song(n).id;
+        // The phone knows what was added through here, and puts the next one after it.
+        assert_eq!(a.adds_in_order(song(20)), [Cmd::Add { track: Box::new(song(20)), next: false }]);
+        // Songs that went to it with the queue, it doesn't know were added.
+        a.added_with_queue(vec![id(4), id(5)]);
+        for n in [20, 21] {
+            for cmd in a.adds_in_order(song(n)) {
+                a.command(1, &cmd, now);
+            }
+        }
+        assert_eq!(shown(&a), (vec![0, 1, 2, 3, 4, 5, 20, 21, 6, 7, 8, 9], 3));
+        assert_eq!(a.added_to_come(), [id(4), id(5), id(20), id(21)]);
+        a.command(2, &Cmd::Remove { index: 4, id: id(4) }, now);
+        assert_eq!(a.added_to_come(), [id(5), id(20), id(21)]);
+        // Those that have played aren't waited behind any more.
+        a.hear(There { track: Some(song(20)), queue: 8, ..state(4, 2) }, now);
+        a.songs(8, vec![(3, song(5)), (4, song(20)), (5, song(21))]);
+        assert_eq!(a.added_to_come(), [id(21)]);
+        assert_eq!(a.adds_in_order(song(22)), [Cmd::Add { track: Box::new(song(22)), next: false }]);
+    }
+
+    /// Its queue here, as the songs' numbers, after `cmds` were sent.
+    fn after(a: &mut Away, cmds: Vec<Cmd>, now: Instant) -> Vec<usize> {
+        for cmd in cmds {
+            a.command(1, &cmd, now);
+        }
+        shown(a).0
+    }
+
+    /// Without "Add to queue plays next in order", a song added from here goes to the end.
+    #[test]
+    fn songs_added_to_the_end_go_after_the_last() {
+        let now = Instant::now();
+        let mut a = away(now);
+        let add = |a: &mut Away, n| {
+            let cmds = a.adds_at_end(song(n), a.end_for_adds().unwrap());
+            after(a, cmds, now)
+        };
+        let cmds = a.adds_at_end(song(20), a.end_for_adds().unwrap());
+        assert_eq!(cmds, [Cmd::Add { track: Box::new(song(20)), next: true }, Cmd::Move { from: 4, to: 10, id: song(20).id }]);
+        assert_eq!(after(&mut a, cmds, now), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20]);
+        // One after another, each after the one before.
+        for n in 21..61 {
+            add(&mut a, n);
+        }
+        assert_eq!(shown(&a).0, (0..10).chain(20..61).collect::<Vec<_>>());
+        // Places are those in play order, shuffled or not, also past what's known of it.
+        let mut a = away(now);
+        a.hear(There { shuffle: true, count: 800, ..state(3, 0) }, now);
+        assert_eq!(a.adds_at_end(song(20), a.end_for_adds().unwrap())[1], Cmd::Move { from: 4, to: 800, id: song(20).id });
+        // A jam's guest can only ask.
+        a.hear(There { jam: true, ..state(3, 0) }, now);
+        assert_eq!(a.end_for_adds(), None);
+    }
+
+    /// An album goes to the end last song first, each to the same place, so a song the phone
+    /// refuses leaves the others where they belong.
+    #[test]
+    fn an_album_with_a_refused_song_lands_at_the_end_in_order() {
+        let now = Instant::now();
+        let mut a = away(now);
+        let to = a.end_for_adds().unwrap();
+        // As the phone does it: it doesn't take 20, and moves only the song that's there.
+        let mut there: Vec<String> = (0..10).map(|n| song(n).id).collect();
+        for n in [22, 21, 20] {
+            let cmds = a.adds_at_end(song(n), to);
+            for cmd in &cmds {
+                match cmd {
+                    Cmd::Add { track, .. } if track.id != song(20).id => there.insert(4, track.id.clone()),
+                    Cmd::Move { from, to, id } if there.get(*from) == Some(id) => {
+                        let moved = there.remove(*from);
+                        there.insert(*to, moved);
+                    }
+                    _ => {}
+                }
+            }
+            after(&mut a, cmds, now);
+        }
+        assert_eq!(there, (0..10).chain([21, 22]).map(|n| song(n).id).collect::<Vec<_>>());
+        // Here they're all shown in order until the phone's queue says otherwise.
+        assert_eq!(shown(&a).0, (0..10).chain(20..23).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn an_add_in_order_goes_after_one_added_on_the_phone() {
+        let now = Instant::now();
+        let mut a = away(now);
+        // C was added on the phone, ahead of the two that went to it with the queue.
+        a.songs(7, [0, 1, 2, 3, 30, 4, 5, 6].into_iter().enumerate().map(|(p, n)| (p, song(n))).collect());
+        a.added_with_queue(vec![song(4).id, song(5).id]);
+        let cmds = a.adds_in_order(song(20));
+        assert_eq!(cmds[1], Cmd::Move { from: 4, to: 7, id: song(20).id });
+        assert_eq!(after(&mut a, cmds, now), [0, 1, 2, 3, 30, 4, 5, 20, 6]);
+        assert_eq!(a.added_to_come(), [song(4).id, song(5).id, song(20).id]);
+    }
+
+    #[test]
+    fn the_same_song_far_down_isnt_one_waiting() {
+        let now = Instant::now();
+        let mut a = away(now);
+        a.added_with_queue(vec![song(4).id, song(5).id]);
+        // 4 plays, and the list has it once more further on.
+        a.hear(There { track: Some(song(4)), queue: 8, ..state(4, 0) }, now);
+        a.songs(8, [0, 1, 2, 3, 4, 5, 6, 7, 4].into_iter().enumerate().map(|(p, n)| (p, song(n))).collect());
+        assert_eq!(a.added_to_come(), [song(5).id]);
+        // 5 has played too: the one far down doesn't stand in for it.
+        a.added_with_queue(vec![song(5).id]);
+        a.hear(There { track: Some(song(5)), queue: 9, ..state(5, 0) }, now);
+        a.songs(9, [0, 1, 2, 3, 4, 5, 6, 7, 5].into_iter().enumerate().map(|(p, n)| (p, song(n))).collect());
+        assert!(a.added_to_come().is_empty());
+        // Nor one that's there twice, with other songs between.
+        a.added_with_queue(vec![song(6).id, song(7).id]);
+        a.songs(9, [0, 1, 2, 3, 4, 5, 6, 8, 9, 7].into_iter().enumerate().map(|(p, n)| (p, song(n))).collect());
+        assert_eq!(a.added_to_come(), [song(6).id]);
     }
 
     #[test]

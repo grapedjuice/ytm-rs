@@ -68,6 +68,8 @@ pub enum Req {
     Playlist { id: String, load: u64, stream: bool },
     Library,
     History,
+    /// The next page of listening history, by its token.
+    HistoryMore(String),
     /// Listen again's own page (the More button on its Home shelf), by its browse params.
     ListenAgain(Option<String>, u64),
     /// The next page of Listen again's own page, by its token.
@@ -229,7 +231,7 @@ impl Req {
             Req::Artist(_) | Req::ArtistReleases { .. } => crate::tr!("ui-artist"),
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
-            Req::History => crate::tr!("nav-history"),
+            Req::History | Req::HistoryMore(_) => crate::tr!("nav-history"),
             Req::ListenAgain(..) | Req::ListenAgainMore(_) => crate::tr!("nav-listen-again"),
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
@@ -289,12 +291,12 @@ impl Req {
     /// listener asked for. Some are asked for without a visit: Home and the library at
     /// launch, the playlists kept downloaded.
     fn browses(&self) -> bool {
-        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore(..) | Req::Mood(_) | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::Playlist { .. } | Req::Library | Req::History | Req::ListenAgain(..) | Req::ListenAgainMore(_) | Req::Uploads)
+        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore(..) | Req::Mood(_) | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::Playlist { .. } | Req::Library | Req::History | Req::HistoryMore(_) | Req::ListenAgain(..) | Req::ListenAgainMore(_) | Req::Uploads)
     }
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::Waveform { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::HistoryMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::Waveform { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -672,7 +674,9 @@ pub enum Resp {
     Artist(ArtistPage),
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
     Library(Library),
-    History(Vec<Track>),
+    History(ytm::HistoryPage),
+    /// The next page of listening history; `token` is the page it was asked by.
+    HistoryMore { token: String, tracks: Vec<Track>, continuation: Option<String> },
     /// Listen again's own page; `params` are those it was asked with.
     ListenAgain { params: Option<String>, asked: u64, page: ytm::ListenAgainPage },
     /// The next page of Listen again's own page; `token` is the page it was asked by.
@@ -822,6 +826,7 @@ impl Resp {
                 | Resp::SearchMore { .. }
                 | Resp::Library(_)
                 | Resp::History(_)
+                | Resp::HistoryMore { .. }
                 | Resp::ListenAgain { .. }
                 | Resp::ListenAgainMore { .. }
                 | Resp::Uploads(_)
@@ -1706,6 +1711,10 @@ impl Backend {
             Req::SearchMore { query, scope, section, token } => Some((query.clone(), *scope, *section, token.clone())),
             _ => None,
         };
+        let history_more = match &req {
+            Req::HistoryMore(token) => Some(token.clone()),
+            _ => None,
+        };
         let listen_again_more = match &req {
             Req::ListenAgainMore(token) => Some(token.clone()),
             _ => None,
@@ -1778,6 +1787,12 @@ impl Backend {
                 let _ = this.tx.send(Resp::SearchMore { query, scope, section, token, tracks: Vec::new(), continuation: None });
             }
             // A failed continuation ends its list where it is, so it stops waiting for one.
+            if let Some(token) = history_more
+                && !matches!(resp, Some(Resp::HistoryMore { .. }))
+            {
+                let _ = this.tx.send(Resp::HistoryMore { token, tracks: Vec::new(), continuation: None });
+                this.wake();
+            }
             if let Some(token) = listen_again_more
                 && !matches!(resp, Some(Resp::ListenAgainMore { .. }))
             {
@@ -1935,6 +1950,10 @@ impl Backend {
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),
+                Req::HistoryMore(token) => {
+                    let page = ytm::history_more(api, &token).await?;
+                    Resp::HistoryMore { token, tracks: page.tracks, continuation: page.continuation }
+                }
                 Req::ListenAgain(params, asked) => {
                     let page = ytm::listen_again(api, params.as_deref(), me).await?;
                     Resp::ListenAgain { params, asked, page }

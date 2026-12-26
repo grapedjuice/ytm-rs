@@ -354,6 +354,13 @@ impl Queue {
         self.index.is_some_and(|i| i + 1 >= self.entries.len())
     }
 
+    /// Whether the queue fills from `id` (its load `load`) and has fewer than `ahead` songs
+    /// still to come, those in `hidden` aside.
+    pub fn runs_low(&self, id: &str, load: u64, ahead: usize, hidden: &Hidden) -> bool {
+        self.fill.as_ref().is_some_and(|f| f.id == id && f.load == load)
+            && self.entries.iter().skip(self.index.map_or(0, |i| i + 1)).filter(|e| !self.skips(hidden, &e.track)).take(ahead).count() < ahead
+    }
+
     /// Whether playback goes past `t`, one of the queue's songs: it's in `hidden`, and not
     /// asked for (`hidden_asked`).
     pub fn skips(&self, hidden: &Hidden, t: &Track) -> bool {
@@ -484,8 +491,8 @@ impl Queue {
         let Some(i) = self.index else { return false };
         if i + 1 < self.entries.len() {
             self.index = Some(i + 1);
-        } else if let Some(fill) = &mut self.fill {
-            fill.ran_out = true;
+        } else if self.fill.is_some() {
+            self.wait_for_more();
             return false;
         } else if self.repeat == Repeat::All && !self.entries.is_empty() {
             self.index = Some(0);
@@ -495,6 +502,13 @@ impl Queue {
         // An explicit song left to finish when those were hidden goes once it has.
         self.drop_explicit();
         !self.current().is_some_and(|t| self.hide_explicit && t.explicit)
+    }
+
+    /// Playback stopped at the end: it goes on with the next songs of a playlist still coming in.
+    pub fn wait_for_more(&mut self) {
+        if let Some(fill) = &mut self.fill {
+            fill.ran_out = true;
+        }
     }
 
     /// Back to the song before: false at the first.
@@ -1860,6 +1874,21 @@ mod tests {
         assert!(q.fill.is_none());
         assert!(q.advance());
         assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn a_queue_runs_low_only_while_it_fills() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(["a", "b", "c", "d"].map(track).into(), 0, filling("PL1", 1));
+        let none = hidden(&[]);
+        assert!(!q.runs_low("PL1", 1, 3, &none) && q.runs_low("PL1", 1, 4, &none));
+        assert!(q.runs_low("PL1", 1, 3, &hidden(&["c"])), "a hidden song won't play");
+        q.advance();
+        assert!(q.runs_low("PL1", 1, 3, &none));
+        assert!(!q.runs_low("PL1", 2, 3, &none) && !q.runs_low("PL2", 1, 3, &none), "another list's or load's");
+        // The last page is in.
+        q.fill_from("PL1", 1, Vec::<Track>::new(), false, true);
+        assert!(!q.runs_low("PL1", 1, 3, &none));
     }
 
     #[test]

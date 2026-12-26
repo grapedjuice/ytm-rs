@@ -14,8 +14,9 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
+use super::history_pages::HistoryPages;
 use super::playback::strip_not_interested;
-use super::{Action, App, Dialog, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HISTORY_LIST, HistoryState, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -458,9 +459,27 @@ impl App {
                 }
                 self.loading = false;
             }
-            Resp::History(h) => {
-                self.history = Some(h);
+            Resp::History(page) => {
+                let pages = HistoryPages::new(&page.tracks, page.continuation);
+                self.history = Some(HistoryState { tracks: page.tracks, pages });
                 self.loading = false;
+            }
+            Resp::HistoryMore { token, tracks, continuation } => {
+                self.history_asked.remove(&token);
+                let next = continuation.as_deref();
+                if let Some(h) = &mut self.history
+                    && let Some(new) = h.pages.answer(&token, &tracks, next)
+                {
+                    h.tracks.extend(new);
+                }
+                if let Some((load, pages)) = &mut self.history_queue
+                    && let Some(new) = pages.answer(&token, &tracks, next)
+                {
+                    let (load, more) = (*load, pages.more());
+                    // Its fill has this load only while the queue is the one started then, whatever
+                    // a Shuffle that found nothing to play has put in `queue_list` since.
+                    self.fill_queue_with(HISTORY_LIST, load, new.into_iter().map(Into::into).collect(), more, true);
+                }
             }
             Resp::ListenAgain { asked, .. } if asked != self.listen_again_asked => {}
             Resp::ListenAgain { params, page, .. } => {
@@ -1391,6 +1410,8 @@ impl App {
                 // A guest's song is the room's to start again (`jam::sync`).
                 if self.ended && !self.jam.guest() {
                     self.park_at_start();
+                    // Or the next page's, of a list still coming in.
+                    self.queue.wait_for_more();
                 }
                 self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
             }
@@ -1429,6 +1450,8 @@ impl App {
         self.sidebar_cache = None;
         self.library = None;
         self.history = None;
+        self.history_queue = None;
+        self.history_asked.clear();
         self.listen_again = None;
         self.uploads = None;
         self.scoped.clear();

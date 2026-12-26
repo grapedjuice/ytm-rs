@@ -2186,17 +2186,48 @@ fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
+/// A page of listening history (`Library > History`), with the token for older plays.
+pub struct HistoryPage {
+    pub tracks: Vec<Track>,
+    pub continuation: Option<String>,
+}
+
 /// Recently played, newest first, each song once.
-pub async fn history(api: &Api) -> anyhow::Result<Vec<Track>> {
+pub async fn history(api: &Api) -> anyhow::Result<HistoryPage> {
     let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_history", "params": "oggECgIIAQ%3D%3D" })).await?;
-    let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
+    Ok(parse_history_page(&v))
+}
+
+/// The next page of listening history, from `token`.
+pub async fn history_more(api: &Api, token: &str) -> anyhow::Result<HistoryPage> {
+    let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
+    Ok(parse_history_page(&v))
+}
+
+/// Reads a page of history in any form it comes in: the first page's groups (Today,
+/// Yesterday...), the next ones', or rows alone. Every group's songs count, whichever of them
+/// has the token.
+fn parse_history_page(v: &Value) -> HistoryPage {
+    let first = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+    let next = &v["continuationContents"]["sectionListContinuation"];
+    let lone = &v["continuationContents"]["musicShelfContinuation"];
+    let appended = arr(&v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"]);
+    let sections = || arr(&first["contents"]).iter().chain(arr(&next["contents"])).chain(appended);
+    let shelves = || sections().map(|s| &s["musicShelfRenderer"]).chain([lone]);
     let mut seen = std::collections::HashSet::new();
-    Ok(arr(sections)
-        .iter()
-        .flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]))
+    let tracks = shelves()
+        .flat_map(|s| arr(&s["contents"]))
+        .chain(appended)
         .filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"]))
         .filter(|t| seen.insert(t.id.clone()))
-        .collect())
+        .collect();
+    // The list's own token goes on with the groups after these; a group's, only with that one.
+    let continuation = [first, next]
+        .into_iter()
+        .find_map(|list| continuation(list).or_else(|| item_token(arr(&list["contents"]))))
+        .or_else(|| item_token(appended))
+        .or_else(|| shelves().filter_map(|s| continuation(s).or_else(|| item_token(arr(&s["contents"])))).next_back());
+    HistoryPage { tracks, continuation }
 }
 
 /// Songs the account uploaded (Library > Uploads on music.youtube.com).
@@ -7074,5 +7105,104 @@ mod podcast_tests {
         assert!(matches!(&mixed_hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Album Song"));
         let mixed_shown = super::parse_home_with(&mixed, true);
         assert!(matches!(&mixed_shown.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
+    }
+
+    #[test]
+    fn history_pages_read_tracks_and_continuation() {
+        let row = |id: &str| {
+            json!({
+                "musicResponsiveListItemRenderer": {
+                    "playlistItemData": {"videoId": id},
+                    "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": format!("Song {id}")}]}}},
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+                    ]
+                }
+            })
+        };
+
+        let first = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {"musicShelfRenderer": {"contents": [row("aaaaaaaaaaa"), row("bbbbbbbbbbb")]}},
+                                        {"musicShelfRenderer": {"contents": [row("aaaaaaaaaaa"), row("ccccccccccc")]}}
+                                    ],
+                                    "continuations": [{"nextContinuationData": {"continuation": "HIST_P2"}}]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let page1 = super::parse_history_page(&first);
+        let ids1: Vec<&str> = page1.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids1, ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+        assert_eq!(page1.continuation.as_deref(), Some("HIST_P2"));
+
+        let sec_cont = json!({
+            "continuationContents": {
+                "sectionListContinuation": {
+                    "contents": [
+                        {"musicShelfRenderer": {"contents": [row("ddddddddddd")]}},
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "HIST_P3"}}}}
+                    ]
+                }
+            }
+        });
+        let page2 = super::parse_history_page(&sec_cont);
+        assert_eq!(page2.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ddddddddddd"]);
+        assert_eq!(page2.continuation.as_deref(), Some("HIST_P3"));
+
+        let shelf_cont = json!({
+            "continuationContents": {
+                "musicShelfContinuation": {
+                    "contents": [row("eeeeeeeeeee")],
+                    "continuations": [{"nextContinuationData": {"continuation": "HIST_P4"}}]
+                }
+            }
+        });
+        let page3 = super::parse_history_page(&shelf_cont);
+        assert_eq!(page3.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["eeeeeeeeeee"]);
+        assert_eq!(page3.continuation.as_deref(), Some("HIST_P4"));
+
+        let appended = json!({
+            "onResponseReceivedActions": [{
+                "appendContinuationItemsAction": {
+                    "continuationItems": [
+                        {"musicShelfRenderer": {"contents": [row("fffffffffff")]}},
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "HIST_P5"}}}}
+                    ]
+                }
+            }]
+        });
+        let page4 = super::parse_history_page(&appended);
+        assert_eq!(page4.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["fffffffffff"]);
+        assert_eq!(page4.continuation.as_deref(), Some("HIST_P5"));
+
+        let last = json!({
+            "continuationContents": {
+                "sectionListContinuation": {
+                    "contents": [{"musicShelfRenderer": {"contents": [row("ggggggggggg")]}}]
+                }
+            }
+        });
+        let page5 = super::parse_history_page(&last);
+        assert_eq!(page5.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ggggggggggg"]);
+        assert_eq!(page5.continuation, None);
+
+        // A group with a token of its own doesn't hide the songs of those after it, and the
+        // list's token is the one that goes on.
+        let mut groups = first.clone();
+        let list = &mut groups["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+        list["contents"][0]["musicShelfRenderer"]["continuations"] = json!([{"nextContinuationData": {"continuation": "TODAY_P2"}}]);
+        let page = super::parse_history_page(&groups);
+        assert_eq!(page.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+        assert_eq!(page.continuation.as_deref(), Some("HIST_P2"));
     }
 }

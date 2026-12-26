@@ -671,14 +671,14 @@ impl App {
                     self.top_up();
                     return;
                 }
+                tracks.retain(|t| !self.hiding.hides(t));
                 if picked {
                     // Its answer's own chips have All selected, whichever it was.
-                    self.queue.take_mix(mix.as_deref());
+                    self.queue.take_mix(mix.as_deref(), &seed, &tracks);
                 } else {
                     self.queue.chips = chips;
                 }
                 let had = self.queue.entries.len();
-                tracks.retain(|t| !self.hiding.hides(t));
                 self.queue.add_radio(&seed, tracks);
                 let grew = self.queue.entries.len() > had;
                 if std::mem::take(&mut self.ended) && grew {

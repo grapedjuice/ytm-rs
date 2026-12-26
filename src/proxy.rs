@@ -98,6 +98,16 @@ pub fn in_use() -> bool {
     }
 }
 
+/// Whether https requests to `host` go through a proxy: `in_use`'s, or the environment's,
+/// which reqwest goes by where Windows has none, except for what `NO_PROXY` sends direct.
+pub fn carries(host: &str) -> bool {
+    match active() {
+        Setting::System if cfg!(windows) && system().is_some() => true,
+        Setting::System => env_proxy_https().is_some() && !no_proxy(host),
+        _ => in_use(),
+    }
+}
+
 /// Whether custom DNS-over-HTTPS is in effect this run (enabled and not superseded by
 /// an external proxy).
 pub fn dns_active() -> bool {
@@ -694,6 +704,7 @@ fn apply_via(b: reqwest::ClientBuilder, s: &Setting, via: Option<url::Url>, dns:
 pub fn pass_to(cmd: &mut std::process::Command) {
     let v = match (active(), RELAY.get()) {
         (_, Some(port)) if needs_relay() => format!("http://127.0.0.1:{port}"),
+        (_, None) if dns_active() => NO_RELAY.to_owned(),
         (Setting::Off, _) => "off".to_owned(),
         (Setting::Custom(u), _) => u.clone(),
         (Setting::System, _) => "system".to_owned(),
@@ -702,6 +713,10 @@ pub fn pass_to(cmd: &mut std::process::Command) {
 }
 
 static RELAY: OnceLock<u16> = OnceLock::new();
+
+/// Where the relay should be but couldn't start, with custom DNS on: a proxy nothing
+/// answers at, so what needs the relay fails visibly rather than use the system's DNS.
+const NO_RELAY: &str = "http://127.0.0.1:9";
 
 /// Whether the sign-in windows (or yt-dlp) need the local CONNECT relay: Chromium can't
 /// sign in to a SOCKS proxy at all, and for an HTTP one it would ask in a box of its own;
@@ -821,14 +836,12 @@ pub fn ytdlp_args() -> Vec<String> {
 /// `v6`: over IPv6 alone, as the app is: it downloads from the URL yt-dlp gets. Not where
 /// it goes through the local relay, which is on IPv4 and sees to that itself (`connect`).
 fn ytdlp_args_for(s: &Setting, via: Option<url::Url>, v6: bool) -> Vec<String> {
-    let v6 = v6 && via.is_none() && !(dns_active() && RELAY.get().is_some());
+    let v6 = v6 && via.is_none() && !dns_active();
     let mut args = match (s, via) {
         (_, Some(p)) if !has_login(&p) => vec!["--proxy".into(), p.to_string()],
-        (_, None) if dns_active() => match RELAY.get() {
-            Some(port) => vec!["--proxy".into(), format!("http://127.0.0.1:{port}")],
-            None if matches!(s, Setting::Off) => vec!["--proxy".into(), String::new()],
-            None => vec![],
-        },
+        (_, None) if dns_active() => {
+            vec!["--proxy".into(), RELAY.get().map_or_else(|| NO_RELAY.to_owned(), |port| format!("http://127.0.0.1:{port}"))]
+        }
         (Setting::Off, None) => vec!["--proxy".into(), String::new()],
         _ => vec![],
     };
@@ -984,14 +997,18 @@ fn env_proxy_any() -> Option<url::Url> {
     env_var(&["HTTPS_PROXY", "https_proxy"]).or_else(|| env_var(&["HTTP_PROXY", "http_proxy"])).or_else(|| env_var(&["ALL_PROXY", "all_proxy"]))
 }
 
+/// The one the environment sets for https, as reqwest picks it.
+fn env_proxy_https() -> Option<url::Url> {
+    env_var(&["HTTPS_PROXY", "https_proxy"]).or_else(|| env_var(&["ALL_PROXY", "all_proxy"]))
+}
+
 /// The first of `names` that's set, even to nothing, as reqwest reads them.
 fn env_var(names: &[&str]) -> Option<url::Url> {
     names.iter().find_map(|k| std::env::var(k).ok()).and_then(|v| parse(&v).ok())
 }
 
 /// The proxy Windows is set to use (Settings › Network › Proxy › Manual), if on.
-/// Setup scripts (PAC) aren't read. Elsewhere, the one the environment sets for
-/// https, as reqwest picks it.
+/// Setup scripts (PAC) aren't read. Elsewhere, the environment's (`env_proxy_https`).
 pub fn system() -> Option<url::Url> {
     #[cfg(windows)]
     {
@@ -1009,7 +1026,7 @@ pub fn system() -> Option<url::Url> {
         parse(&addr).ok()
     }
     #[cfg(not(windows))]
-    env_var(&["HTTPS_PROXY", "https_proxy"]).or_else(|| env_var(&["ALL_PROXY", "all_proxy"]))
+    env_proxy_https()
 }
 
 #[cfg(windows)]

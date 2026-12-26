@@ -995,6 +995,10 @@ pub struct App {
     glass_on: bool,
     /// The app's own title bar: the window buttons square along the top right, not in a notch.
     classic_titlebar: bool,
+    /// Now playing can show Up next in a column beside the lyrics.
+    np_queue_beside: bool,
+    /// Now playing has the room for that, open or not, as of the last frame.
+    np_beside_fits: bool,
     reactive_bg: bool,
     /// Bars along the bottom of now playing that move with the music (off unless switched on).
     visualizer: bool,
@@ -1006,6 +1010,8 @@ pub struct App {
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
     smooth_scroll: bool,
+    /// Playback and animations run at the screen's refresh rate, not 10 to 60 fps.
+    high_refresh: bool,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
     rubber_band: bool,
     /// The progress line's knob shown all the time, not only on hover.
@@ -1832,11 +1838,14 @@ impl App {
             flat_color: get("flat_color").as_deref().and_then(crate::preset::hex),
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
+            np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
+            np_beside_fits: true,
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
             spectrum_running: false,
             spectrum_setting: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
+            high_refresh: get("high_refresh").is_some_and(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
@@ -2969,15 +2978,18 @@ impl eframe::App for App {
         // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
+        // With "High refresh rate" on, whatever plays runs at the screen's rate instead.
         let playing = self.playing();
+        // Not with nothing to show (a jam's empty room): it would be opening forever.
+        let np_shown = self.np_open && self.current().is_some();
         let np_progress = theme::anim_bool_timed(
             ctx,
             "np-open",
-            self.np_open && self.current().is_some(),
+            np_shown,
             self.look().app.np_open_secs,
         )
         .min(1.0);
-        let np_transition = (self.np_open && np_progress < 1.0) || (!self.np_open && np_progress > 0.0);
+        let np_transition = (np_shown && np_progress < 1.0) || (!np_shown && np_progress > 0.0);
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks
@@ -2985,17 +2997,9 @@ impl eframe::App for App {
             if let Some(wait) = self.hidden_wait(playing) {
                 ctx.request_repaint_after(wait);
             }
-        } else if np_transition {
-            pace::repaint_after(ctx, Duration::from_millis(33));
-        } else if playing && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self) {
-            // Browsing with nothing moving but the progress line and the time: the line
-            // moves a few pixels a second, about one a frame at 10 fps.
-            pace::repaint_after(ctx, Duration::from_millis(100));
-        } else if playing {
-            // The progress line and the time glide with the extrapolated position
-            // (`position_smooth`), which needs a frame to show each step: at 4 fps it stepped.
-            // A line a few pixels a second needs no more than the now-playing view's 30.
-            pace::repaint_after(ctx, Duration::from_millis(33));
+        } else if np_transition || playing {
+            let still = !np_transition && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self);
+            pace::repaint_after(ctx, pace::playback_gap(self.high_refresh, still));
         } else if self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -3414,13 +3418,16 @@ impl eframe::App for App {
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);
-        } else if self.cover_clip.is_some() || self.video.is_some() {
-            // Now playing's closed, and its own cleanup only runs while it's drawn.
-            self.drop_cover_clip(now);
-            self.video = None;
-            self.video_frame = None;
-            self.glow = None;
-            self.restore_art();
+        } else {
+            nowplaying::note_beside_room(self, &ctx);
+            if self.cover_clip.is_some() || self.video.is_some() {
+                // Now playing's closed, and its own cleanup only runs while it's drawn.
+                self.drop_cover_clip(now);
+                self.video = None;
+                self.video_frame = None;
+                self.glow = None;
+                self.restore_art();
+            }
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
@@ -3495,7 +3502,7 @@ impl eframe::App for App {
             self.wheel.stop();
         }
         self.autoscroll.tell(ctx);
-        frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
+        frame_pace(raw, std::mem::take(&mut self.full_rate_frame), self.high_refresh);
     }
 
     /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
@@ -3722,9 +3729,11 @@ impl App {
         }
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
+        storage.set_string("np_queue_beside", b(self.np_queue_beside));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
+        storage.set_string("high_refresh", b(self.high_refresh));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
@@ -3768,7 +3777,8 @@ impl App {
         if std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_SAVE_SESSION").is_some() {
             self.lyric_prefs.save(storage);
         }
-        storage.set_string("np_art", b(self.np_tab == NpTab::Art));
+        // Lyrics turned off with Up next beside them leave Up next: they stay off too.
+        storage.set_string("np_art", b(self.np_tab == NpTab::Art || (self.np_queue_beside && self.np_tab == NpTab::UpNext)));
         // Background test runs leave the user's real "last song" alone unless asked, and
         // where long tracks were left.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
@@ -3796,8 +3806,8 @@ const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
 /// asks for more: frames wait for 60 fps unless the listener is doing something that wants
 /// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
-/// run at the screen's rate.
-fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
+/// run at the screen's rate, or "High refresh rate" is on.
+fn frame_pace(raw: &egui::RawInput, full_rate: bool, high_refresh: bool) {
     use egui::Event as E;
     struct State {
         last: Option<std::time::Instant>,
@@ -3811,7 +3821,7 @@ fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
         || geometry_changed
         || mini::moving()
         || raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
-    if !acting && let Some(wait) = state.last.and_then(|l| Duration::from_millis(16).checked_sub(l.elapsed())) {
+    if let Some(wait) = state.last.and_then(|l| pace::hold(high_refresh, acting, l.elapsed())) {
         std::thread::sleep(wait);
     }
     state.last = Some(std::time::Instant::now());

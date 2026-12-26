@@ -4401,6 +4401,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.glass_on, tr!("settings-frosted-glass"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-up-next-beside-lyrics"), Some(tr!("settings-up-next-beside-lyrics-desc")), |ui| {
+            toggle(ui, &mut app.np_queue_beside, tr!("settings-up-next-beside-lyrics"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));
         });
@@ -4418,6 +4422,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-section-motion"), None, None, |ui| {
         setting_row(ui, tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), |ui| {
             anim_speed_stepper(ui, &mut app.anim_speed);
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-high-refresh"), Some(tr!("settings-high-refresh-desc")), |ui| {
+            toggle(ui, &mut app.high_refresh, tr!("settings-high-refresh"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {

@@ -251,6 +251,7 @@ pub struct Saved {
     fill: Option<QueueFill>,
     /// Shuffle as it was: the order to go back to.
     unshuffled: Option<Vec<String>>,
+    chips: Vec<RadioChip>,
     /// What the change left: its songs and the one playing.
     left: Fingerprint,
     /// Pages of the playlist it was filling from that came in since (and whether more
@@ -270,9 +271,9 @@ impl Queue {
         Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, hidden_asked: false, mixed: Default::default(), sel: Default::default(), chips: Vec::new(), pending_plays: Default::default(), played: Default::default() }
     }
 
-    /// The picks from row `from` on move down one: a song joining at or above them.
-    fn picks_inserted(&mut self, from: usize) {
-        let shift = |r: usize| if r >= from { r + 1 } else { r };
+    /// The picks from row `from` on move down `n`: songs joining at or above them.
+    fn picks_inserted(&mut self, from: usize, n: usize) {
+        let shift = |r: usize| if r >= from { r + n } else { r };
         self.sel.rows = self.sel.rows.iter().map(|&r| shift(r)).collect();
         self.sel.anchor = self.sel.anchor.map(shift);
         self.sel.cursor = self.sel.cursor.map(shift);
@@ -681,7 +682,7 @@ impl Queue {
         let mut entry = entry.into();
         entry.queued = true;
         self.note_added(&entry.track.id);
-        self.picks_inserted(at);
+        self.picks_inserted(at, 1);
         self.entries.insert(at, entry);
         if self.index.is_some() {
             return false;
@@ -703,17 +704,27 @@ impl Queue {
             at += 1;
         }
         self.note_added(&entry.track.id);
-        self.picks_inserted(at);
+        self.picks_inserted(at, 1);
         self.entries.insert(at, entry);
         false
     }
 
     /// Add multiple entries in order right after any previously queued up-next tracks.
     pub fn add_many_up_next(&mut self, entries: Vec<Entry>) -> bool {
+        let mut entries = entries.into_iter().map(|e| Entry { queued: true, ..e });
         let mut start = false;
-        for e in entries {
-            start |= self.enqueue_up_next(e);
+        if self.index.is_none() {
+            let Some(first) = entries.next() else { return false };
+            start = self.enqueue(first);
         }
+        // All at once: a long playlist would be gone through again for each of its songs.
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        let at = from + self.entries[from..].iter().take_while(|e| e.queued).count();
+        let entries: Vec<Entry> = entries.collect();
+        let have: HashSet<&str> = self.entries.iter().map(|e| e.track.id.as_str()).collect();
+        self.elsewhere.extend(entries.iter().map(|e| &e.track.id).filter(|id| !have.contains(id.as_str())).cloned());
+        self.picks_inserted(at, entries.len());
+        self.entries.splice(at..at, entries);
         start
     }
 
@@ -804,6 +815,8 @@ impl Queue {
         self.index = self.index.map(|_| 0);
         self.fill = None;
         self.sel.clear();
+        // A chip's mix still on its way would fill it again.
+        self.chips.clear();
         Some(self.left(before))
     }
 
@@ -817,6 +830,7 @@ impl Queue {
         }
         let waiting = self.fill.as_ref().is_some_and(|f| f.ran_out);
         (self.entries, self.elsewhere, self.index, self.fill, self.unshuffled) = (s.entries, s.elsewhere, s.index, s.fill, s.unshuffled);
+        self.chips = s.chips;
         self.mixed.clear();
         self.sel.clear();
         for (tracks, more) in s.pages {
@@ -851,7 +865,7 @@ impl Queue {
     }
 
     fn save(&self) -> Saved {
-        Saved { entries: self.entries.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), unshuffled: self.unshuffled.clone(), left: Default::default(), pages: Vec::new() }
+        Saved { entries: self.entries.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), unshuffled: self.unshuffled.clone(), chips: self.chips.clone(), left: Default::default(), pages: Vec::new() }
     }
 
     fn left(&self, mut before: Saved) -> Saved {
@@ -861,6 +875,19 @@ impl Queue {
 
     fn fingerprint(&self) -> Fingerprint {
         (self.entries.iter().map(|e| (e.track.id.clone(), e.jam_id().map(str::to_owned), e.row.clone())).collect(), self.index)
+    }
+
+    /// Song `i` plays next, as one queued with Play next does: a radio's, playlist's or Smart
+    /// shuffle's song is the listener's from then on. False when it was next already.
+    pub fn move_next(&mut self, i: usize) -> bool {
+        if i >= self.entries.len() || Some(i) == self.index {
+            return false;
+        }
+        let moved = self.move_track(i, self.index.map_or(0, |c| c + 1));
+        let entry = &mut self.entries[self.index.map_or(0, |c| c + 1)];
+        (entry.queued, entry.radio) = (true, false);
+        self.mixed.remove(&entry.track.id);
+        moved
     }
 
     /// Move song `from` to the gap `gap` between songs (0 is above the first), both counted
@@ -890,7 +917,7 @@ impl Queue {
         let gap = gap.min(self.entries.len());
         let entry = entry.into();
         self.note_added(&entry.track.id);
-        self.picks_inserted(gap);
+        self.picks_inserted(gap, 1);
         self.entries.insert(gap, entry);
         if let Some(i) = &mut self.index
             && gap <= *i
@@ -951,14 +978,19 @@ impl Queue {
 
     /// A chip's mix is here, for `add_radio`: the radio songs still to come make way, and the
     /// ones added by hand stay. `mix`: the chip's; `None` when it couldn't be made, and it's
-    /// the song's own radio, the first chip's.
-    pub fn take_mix(&mut self, mix: Option<&str>) {
+    /// the song's own radio, the first chip's. With no song of `tracks` (`seed`'s mix) to join,
+    /// nothing changes.
+    pub fn take_mix(&mut self, mix: Option<&str>, seed: &str, tracks: &[Track]) {
+        let from = self.index.map_or(0, |i| i + 1);
+        let stays: HashSet<&str> = self.entries.iter().enumerate().filter(|(i, e)| *i < from || !e.radio).map(|(_, e)| e.track.id.as_str()).collect();
+        if !tracks.iter().any(|t| t.id != seed && !stays.contains(t.id.as_str()) && !(self.hide_explicit && t.explicit)) {
+            return;
+        }
         for (i, c) in self.chips.iter_mut().enumerate() {
             c.selected = mix.map_or(i == 0, |m| c.mix == m);
         }
         // Songs go from among the ones to come: the picks would follow them across.
         self.sel.clear();
-        let from = self.index.map_or(0, |i| i + 1);
         let mut i = 0;
         self.entries.retain(|e| {
             i += 1;
@@ -1129,6 +1161,18 @@ mod tests {
         assert_eq!(q.current().unwrap().id, playing);
         assert!(!q.entries.iter().any(|e| e.track.id.starts_with('r')), "{:?}", ids(&q));
         assert_eq!(q.entries.len(), 8);
+    }
+
+    #[test]
+    fn a_smart_shuffle_song_moved_to_play_next_stays_with_shuffle_off() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace_shuffled(["a", "b", "c", "d", "e", "f", "g", "h"].map(track).into(), None);
+        q.mix_in(vec![track("r1"), track("r2")]);
+        let at = q.entries.iter().position(|e| e.track.id == "r1").unwrap();
+        assert!(q.move_next(at));
+        q.toggle_shuffle();
+        let left = ids(&q);
+        assert!(left.contains(&"r1") && !left.contains(&"r2"), "{left:?}");
     }
 
     #[test]
@@ -1713,18 +1757,50 @@ mod tests {
         assert_eq!(ids(&q), ["seed", "r1", "mine", "r2", "r3", "last", "r3"]);
 
         // Those played and the one playing stay, and so do the ones added by hand.
-        q.take_mix(Some("discover"));
-        q.add_radio("r1", vec![track("seed"), track("d1"), track("last"), track("r2")]);
+        let mix = vec![track("seed"), track("d1"), track("last"), track("r2")];
+        q.take_mix(Some("discover"), "r1", &mix);
+        q.add_radio("r1", mix);
         assert_eq!(ids(&q), ["seed", "r1", "mine", "last", "r3", "d1", "r2"]);
         assert_eq!((q.current().unwrap().id.as_str(), selected(&q)), ("r1", vec!["discover".to_owned()]));
 
+        // One with nothing new to it leaves the songs to come where they are.
+        for none in [vec![], vec![track("r1"), track("seed"), track("mine")]] {
+            q.take_mix(None, "r1", &none);
+            assert_eq!((ids(&q), selected(&q)), (vec!["seed", "r1", "mine", "last", "r3", "d1", "r2"], vec!["discover".to_owned()]));
+        }
+
+        // Cleared, it has no chips to pick from, and Undo brings them back.
+        let saved = q.clear().unwrap();
+        assert!(q.chips.is_empty());
+        assert_eq!(q.restore(saved, |_| false), Some(false));
+        assert_eq!(selected(&q), ["discover"]);
+
         // One that couldn't be made is the song's own radio.
-        q.take_mix(None);
+        q.take_mix(None, "r1", &[track("d2")]);
         assert_eq!((ids(&q), selected(&q)), (vec!["seed", "r1", "mine", "last", "r3"], vec!["all".to_owned()]));
 
         // Another queue has no radio yet.
         q.replace(vec![track("a")], 0, None);
         assert!(q.chips.is_empty());
+    }
+
+    #[test]
+    fn a_radio_song_moved_to_play_next_is_the_listeners() {
+        let mut q = queue(&["seed"], 0, Repeat::Off);
+        q.add_radio("seed", vec![track("r1"), track("r2"), track("r3")]);
+        assert!(q.move_next(2));
+        assert_eq!(ids(&q), ["seed", "r2", "r1", "r3"]);
+        // One that's next already is too, and the one playing stays as it is.
+        assert!(!q.move_next(1) && !q.move_next(0) && !q.move_next(9));
+        q.enqueue_up_next(track("mine"));
+        assert_eq!(ids(&q), ["seed", "r2", "mine", "r1", "r3"]);
+        q.take_mix(None, "seed", &[track("d1")]);
+        assert_eq!(ids(&q), ["seed", "r2", "mine"]);
+        // One played before comes back after the one playing.
+        q.index = Some(2);
+        assert!(q.move_next(0));
+        assert_eq!((ids(&q), q.index), (vec!["r2", "mine", "seed"], Some(1)));
+        assert!(q.entries[2].queued);
     }
 
     #[test]

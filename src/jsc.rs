@@ -292,7 +292,7 @@ impl Turns {
     /// solves don't wait for it.
     async fn take<T: Send + 'static>(&self, script: Script, job: impl Fn(&Stop) -> anyhow::Result<T> + Send + Sync + 'static) -> anyhow::Result<T> {
         let job = Arc::new(job);
-        let _first = (script == Script::Web).then(|| {
+        let mut first = (script == Script::Web).then(|| {
             self.web.fetch_add(1, Ordering::Relaxed);
             Web(self.web.clone())
         });
@@ -310,8 +310,11 @@ impl Turns {
             });
             let (reply, rx) = oneshot::channel();
             let job = job.clone();
+            let first = first.take();
             std::thread::Builder::new().name("jsc-prepare".into()).spawn(move || {
                 let done = job(&stop);
+                // Before the turn, or the TV one would begin only to make way for it again.
+                drop(first);
                 drop(turn);
                 let _ = reply.send(done);
             })?;

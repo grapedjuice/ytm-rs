@@ -46,7 +46,6 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
     let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
-    let look = app.look();
     let video_only = app.fullscreen && app.video_full;
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
     egui::Area::new(layer().id)
@@ -86,8 +85,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
             }
-            let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
-            let area = rect.shrink2(vec2(pad_x, pad_y));
+            let area = np_area(app, rect);
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -354,23 +352,6 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let title_badge = title_shows_badge(app, wide, video_mode);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
-    // Full screen's header leaves until the pointer moves, and in some themes slides away as it
-    // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
-    // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
-    let near = [header.expand(24.0), song_video_switch_at(app, ui, header).0];
-    let under_pointer = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.iter().any(|r| r.contains(p)));
-    // Not on what's under now playing: the page's own top bar is in the same place.
-    let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|f| f.layer_id == ui.layer_id() && near.iter().any(|r| r.contains_rect(f.rect)));
-    if app.fullscreen && under_pointer {
-        super::pointer_hide::keep(ui.ctx());
-    }
-    let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || egui::Popup::is_any_open(ui.ctx()), now);
-    let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
-    let header = if look.now_playing.header_autohide { header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header))) } else { header };
-    if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
-        fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
-    }
-    np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
     // it, unless this play already chose a side. A music video keeps its own: it's the only
@@ -388,6 +369,23 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         && app.song_video().is_some();
     let switch = look.now_playing.show_video_switch
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+    // Full screen's header leaves until the pointer moves, and in some themes slides away as it
+    // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
+    // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.
+    let near = [header.expand(24.0), if switch { song_video_switch_at(app, ui, header).0 } else { Rect::NOTHING }];
+    let under_pointer = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.iter().any(|r| r.contains(p)));
+    // Not on what's under now playing: the page's own top bar is in the same place.
+    let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|f| f.layer_id == ui.layer_id() && near.iter().any(|r| r.contains_rect(f.rect)));
+    if app.fullscreen && under_pointer {
+        super::pointer_hide::keep(ui.ctx());
+    }
+    let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || egui::Popup::is_any_open(ui.ctx()), now);
+    let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
+    let header = if look.now_playing.header_autohide { header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header))) } else { header };
+    if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
+        fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
+    }
+    np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // Keep the switch in place. Only give up its space while the sliding controls cover it.
     let switch_at = switch.then(|| song_video_switch_at(app, ui, header).0);
     // Its actions (like, download, share…) are for what's heard: a song version
@@ -569,7 +567,8 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if rel.clicked() {
         app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
     }
-    let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
+    // Both this and Lyrics can be on with Settings › Appearance › Up next beside lyrics.
+    let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext || (app.queue_open && app.queue_beside()));
     if up.clicked() {
         app.toggle_queue();
     }
@@ -583,7 +582,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
     });
     if lyr.inner.clicked() {
-        app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+        app.toggle_lyrics();
     }
     focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
     // Sing, left of Lyrics: songs with lyrics or not.
@@ -748,16 +747,17 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
     let state = match prev {
         Some(s) if s.pass == pass => s,
         prev => {
+            let tab = app.np_panel();
             let mut last_panel = prev.map_or(NpTab::Lyrics, |s| s.last_panel);
-            if app.np_tab != NpTab::Art {
-                last_panel = app.np_tab;
+            if tab != NpTab::Art {
+                last_panel = tab;
             }
             // Manually switching into Lyrics opens the panel even while lyrics are loading.
             let mut lyrics_open = prev.is_none_or(|s| s.lyrics_open);
-            if app.np_tab == NpTab::Lyrics && prev.is_some_and(|s| s.tab != NpTab::Lyrics) {
+            if tab == NpTab::Lyrics && prev.is_some_and(|s| s.tab != NpTab::Lyrics) {
                 lyrics_open = true;
             }
-            let want = match app.np_tab {
+            let want = match tab {
                 NpTab::Art => false,
                 NpTab::UpNext | NpTab::Related | NpTab::Comments => true,
                 NpTab::Lyrics => {
@@ -786,7 +786,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
                     open
                 }
             };
-            let next = PanelState { pass, tab: app.np_tab, last_panel, lyrics_open, want };
+            let next = PanelState { pass, tab, last_panel, lyrics_open, want };
             ctx.data_mut(|d| d.insert_temp(state_id, next));
             next
         }
@@ -807,6 +807,63 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
     PanelMotion { tab: state.last_panel, p, panel_vis, art_vis }
 }
 
+/// The cover's share of a view `width` wide, in the usual cover-and-panel layout.
+fn panel_frac(look: &crate::preset::Preset, fullscreen: bool) -> f32 {
+    match look.now_playing.panel_frac {
+        Some([win, full]) => if fullscreen { full } else { win },
+        None if look.cover.layout_in(fullscreen) == crate::preset::Layout::CoverHero => 0.5,
+        None => 0.42,
+    }
+}
+
+/// The space between the lyrics and Up next beside them.
+const BESIDE_GAP: f32 = 20.0;
+
+/// The view split for Up next beside the lyrics.
+struct Beside {
+    /// The cover's share of the view: it gives up 12% of it to the lyrics.
+    cover: f32,
+    /// The queue column's width: 2/5 of the panel at the cover's usual size, and never too
+    /// narrow for a song's cover, title and length.
+    queue: f32,
+    /// Whether that leaves the lyrics a column of their own.
+    fits: bool,
+}
+
+fn beside_split(width: f32, panel_frac: f32) -> Beside {
+    let cover = (panel_frac - 0.12).max(0.25).min(panel_frac);
+    let queue = (0.4 * (width * (1.0 - panel_frac) - 28.0 - BESIDE_GAP)).max(280.0);
+    let fits = width * (1.0 - cover) - 28.0 - BESIDE_GAP - queue >= 300.0;
+    Beside { cover, queue, fits }
+}
+
+/// Whether Up next can go beside the lyrics in `content`: only where the cover is beside
+/// them (not over or under them, and not a video), with room for all three.
+fn beside_fits(app: &App, ctx: &egui::Context, content: Rect) -> bool {
+    use crate::preset::Layout;
+    let look = app.look();
+    let corner = app.fullscreen && look.cover.fullscreen.is_some_and(|f| f.corner_layout);
+    let columns = !corner && !matches!(look.cover.layout_in(app.fullscreen), Layout::Corner | Layout::LyricsOnly);
+    columns && content_wide(ctx, content) && app.shown_video().is_none() && beside_split(content.width(), panel_frac(look, app.fullscreen)).fits
+}
+
+/// Now playing's content, `rect` being the window above the player bar.
+fn np_area(app: &App, rect: Rect) -> Rect {
+    let [pad_x, pad_y] = app.look().now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
+    rect.shrink2(vec2(pad_x, pad_y))
+}
+
+/// While now playing's closed: whether it would have room for Up next beside the lyrics, so
+/// it opens on the right panel after the window is resized.
+pub fn note_beside_room(app: &mut App, ctx: &egui::Context) {
+    if !app.np_queue_beside {
+        return;
+    }
+    let screen = ctx.content_rect();
+    let area = np_area(app, screen.with_max_y(screen.bottom() - app.bar_height()));
+    app.np_beside_fits = beside_fits(app, ctx, np_rects(area, app.fullscreen).1);
+}
+
 /// What's under the header: the video, or the cover and the panel beside it.
 #[allow(clippy::too_many_arguments)]
 fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64) {
@@ -815,6 +872,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let cs = &look.cover;
     let layout = cs.layout_in(app.fullscreen);
     let cover_side = cs.fullscreen.filter(|_| app.fullscreen).and_then(|f| f.side).unwrap_or(cs.side);
+    app.np_beside_fits = beside_fits(app, ui.ctx(), content);
     if let Some(video) = video {
         // Lyrics beside the video, with the video keeping the rest of the view.
         if video_lyrics && app.np_tab == NpTab::Lyrics {
@@ -863,6 +921,17 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         None => col_art,
     };
     let slide = 72.0;
+    let panel_frac = panel_frac(look, app.fullscreen);
+    let split = beside_split(content.width(), panel_frac);
+    let beside = app.np_queue_beside
+        && app.queue_open
+        && panel_tab == NpTab::Lyrics
+        && !no_lyrics
+        && app.np_beside_fits;
+    let beside_k = ui.ctx().animate_bool_with_time(egui::Id::unique("np-beside"), beside, 0.4 * theme::speed());
+    if beside_k > 0.0 && beside_k < 1.0 {
+        ui.ctx().request_repaint();
+    }
     let corner_h = (content.height() * 0.24).clamp(96.0, 190.0);
     // Where the card goes: the cover's column when there is one, else the corner of everything.
     let mut card_at = content;
@@ -921,11 +990,8 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         Rect::from_min_max(pos2(content.left(), (col_panel.bottom() + 12.0).min(content.bottom())), content.max)
     } else {
         // Cover column, on the preset's side; it glides to the center as the panel leaves.
-        let frac = match look.now_playing.panel_frac {
-            Some([win, full]) => if app.fullscreen { full } else { win },
-            None if layout == Layout::CoverHero => 0.5,
-            None => 0.42,
-        };
+        // With Up next beside the lyrics it gives them some of its room.
+        let frac = egui::lerp(panel_frac..=split.cover, beside_k);
         // Tabs in a strip sit over the panel, so it starts below them.
         let col_w = content.width() * frac;
         let col_panel = if cover_side == Side::Right {
@@ -990,6 +1056,19 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         rui.set_clip_rect(clip);
         rui.multiply_opacity(panel_vis * vis);
         match tab {
+            NpTab::Lyrics if beside => {
+                // Lyrics on the left, Up next in a column on the right. (No more than half
+                // while the cover is still making room.)
+                let qw = split.queue.min((r.width() - BESIDE_GAP) * 0.5);
+                let qr = r.with_min_x(r.right() - qw);
+                let lr = r.with_max_x(qr.left() - BESIDE_GAP);
+                let mut lui = rui.new_child(egui::UiBuilder::new().max_rect(lr));
+                lui.set_clip_rect(lr.intersect(rui.clip_rect()));
+                lyrics_panel(app, &mut lui, lr, now, centered);
+                let mut qui = rui.new_child(egui::UiBuilder::new().max_rect(qr));
+                qui.set_clip_rect(qr.intersect(rui.clip_rect()));
+                super::shell::queue_list(app, &mut qui, "np-beside");
+            }
             NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered),
             NpTab::Related => super::related::panel(app, &mut rui, now),
             NpTab::Comments => super::comments::panel(app, &mut rui),
@@ -2979,6 +3058,18 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    /// Both columns have room to be read, or it doesn't split: at the least window size the
+    /// queue's rows had none left for the titles.
+    #[test]
+    fn up_next_goes_beside_the_lyrics_only_with_room_for_both() {
+        use super::beside_split;
+        assert!(!beside_split(876.0, 0.42).fits);
+        assert!(beside_split(1036.0, 0.42).fits);
+        // A theme with a bigger cover needs a wider window.
+        assert!(!beside_split(1000.0, 0.5).fits);
+        assert!(beside_split(1036.0, 0.42).queue >= 280.0);
+    }
+
     #[test]
     fn full_screens_header_leaves_once_nothing_moves_or_holds_it() {
         let ctx = egui::Context::default();

@@ -145,8 +145,10 @@ pub(super) struct ExtrasAsked {
 
 /// One check of the extras for `lyrics`, with romanization and translation shown or not.
 /// `None`: what's settled already covers them. Otherwise what's settled after this check,
-/// and whether to send a request; `needs` says whether any line is missing one. A request
-/// always brings romanization, and its answer replaces the extras in hand.
+/// and whether to send a request; `needs` says whether any line is missing one. An answer
+/// replaces the extras in hand. One for a translation may bring romanization along, but
+/// showing that asks again: only then is the Japanese dictionary fetched. The rest is
+/// answered from what the first one kept on disk.
 fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), roman: bool, translate: bool, needs: impl FnOnce() -> bool) -> Option<(ExtrasAsked, bool)> {
     let kept = asked.filter(|a| a.lyrics == lyrics);
     // Translations in hand while they're off are just not shown.
@@ -155,7 +157,7 @@ fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), ro
     }
     let send = needs();
     let settled = ExtrasAsked {
-        roman: send || roman || kept.is_some_and(|a| a.roman),
+        roman: roman || (!send && kept.is_some_and(|a| a.roman)),
         translate: translate || (!send && kept.is_some_and(|a| a.translate)),
         lyrics,
     };
@@ -207,6 +209,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            roman: romanize,
             translate,
             generation,
         });
@@ -1998,10 +2001,19 @@ mod tests {
         // Translation off keeps what's in hand rather than asking again.
         assert_eq!(frame(&mut asked, "a", true, false), None);
 
-        // A translation request brings romanization along, so turning it on asks nothing.
+        // After a translation, romanization switched on is asked for: the Japanese
+        // dictionary is fetched only while it's showing.
         let mut asked = None;
         assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
         assert_eq!(frame(&mut asked, "a", true, true), None);
+
+        // Romanization, then only translation: that answer replaces the first, so
+        // romanization is asked for again when it's back.
+        let mut asked = None;
+        assert_eq!(frame(&mut asked, "a", true, false), Some(true));
+        assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
 
         // Other lyrics are checked afresh.
         assert_eq!(frame(&mut asked, "b", true, true), Some(true));

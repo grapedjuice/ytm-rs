@@ -439,7 +439,7 @@ mod tests {
     fn client(name: &str) -> Client {
         let dir = std::env::temp_dir().join(format!("ytm-rs-translations-test-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
-        Client { http: reqwest::Client::new(), dir, writes: AtomicU32::new(0) }
+        Client { http: reqwest::Client::new(), dir, simpmusic_unavailable: Default::default(), writes: AtomicU32::new(0) }
     }
 
     fn extras(lines: &[String]) -> Extras {

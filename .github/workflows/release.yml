@@ -62,6 +62,20 @@ jobs:
         # See the script for how the version is picked.
         run: bash .github/scripts/nightly-version.sh
 
+      # Stable releases and nightlies each have their own key for the lyrics proxy. Without it
+      # they'd have no Better Lyrics, so nothing is built, rather than falling back to the
+      # other's. A fork builds without one.
+      - name: Check the lyrics key is set
+        if: github.repository == 'grapedjuice/ytm-rs' && steps.v.outputs.skip != 'true'
+        env:
+          NIGHTLY: ${{ steps.v.outputs.nightly }}
+          LYRICS_PROXY_KEY_DESKTOP_STABLE: ${{ secrets.LYRICS_PROXY_KEY_DESKTOP_STABLE }}
+          LYRICS_PROXY_KEY_DESKTOP_NIGHTLY: ${{ secrets.LYRICS_PROXY_KEY_DESKTOP_NIGHTLY }}
+        run: |
+          if [ -n "$NIGHTLY" ]; then name=LYRICS_PROXY_KEY_DESKTOP_NIGHTLY; else name=LYRICS_PROXY_KEY_DESKTOP_STABLE; fi
+          key=${!name}
+          [ -n "${key//[[:space:]]/}" ] || { echo "::error::the secret $name isn't set"; exit 1; }
+
   # One job per architecture, side by side: each build takes most of the job.
   # ARM64 is cross-compiled on the x64 runner, whose Visual Studio has the ARM64 tools.
   windows:
@@ -112,6 +126,10 @@ jobs:
       # x64 builds for the runner itself, into target\release, where the installer
       # script looks for it.
       - name: Build
+        env:
+          # For this step alone, as in the other jobs: build.rs puts it in the binary. Empty if
+          # this kind of release has none, never the other's.
+          LYRICS_PROXY_KEY: ${{ needs.prepare.outputs.nightly != '' && secrets.LYRICS_PROXY_KEY_DESKTOP_NIGHTLY || needs.prepare.outputs.nightly == '' && secrets.LYRICS_PROXY_KEY_DESKTOP_STABLE || '' }}
         run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) }}
 
       - name: Install Inno Setup
@@ -162,6 +180,8 @@ jobs:
           sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev dpkg-dev
 
       - name: Build
+        env:
+          LYRICS_PROXY_KEY: ${{ needs.prepare.outputs.nightly != '' && secrets.LYRICS_PROXY_KEY_DESKTOP_NIGHTLY || needs.prepare.outputs.nightly == '' && secrets.LYRICS_PROXY_KEY_DESKTOP_STABLE || '' }}
         run: cargo build --release --locked
 
       # OpenSSL is built in (Cargo.toml, #496): a system libssl.so.3 it needed would keep
@@ -264,11 +284,14 @@ jobs:
       # version as copies before 0.4.1 look for it; see linux/arch.sh),
       # which tells you about new versions rather than updating itself.
       - name: Build the Arch package
+        env:
+          LYRICS_PROXY_KEY: ${{ needs.prepare.outputs.nightly != '' && secrets.LYRICS_PROXY_KEY_DESKTOP_NIGHTLY || needs.prepare.outputs.nightly == '' && secrets.LYRICS_PROXY_KEY_DESKTOP_STABLE || '' }}
         run: |
           docker run --rm \
             -v "$PWD:/src" -w /src \
             -e YTM_VERSION \
             -e YTM_LASTFM_API_KEY -e YTM_LASTFM_API_SECRET \
+            -e LYRICS_PROXY_KEY \
             archlinux:latest bash linux/arch.sh "$VERSION"
 
       - uses: actions/upload-artifact@v5
@@ -312,6 +335,8 @@ jobs:
         run: cargo test --locked --target aarch64-apple-darwin
 
       - name: Build
+        env:
+          LYRICS_PROXY_KEY: ${{ needs.prepare.outputs.nightly != '' && secrets.LYRICS_PROXY_KEY_DESKTOP_NIGHTLY || needs.prepare.outputs.nightly == '' && secrets.LYRICS_PROXY_KEY_DESKTOP_STABLE || '' }}
         run: cargo build --release --locked --target ${{ matrix.arch }}-apple-darwin
 
       # The installer: a disk image with the app and an Applications link to drag it

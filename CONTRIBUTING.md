@@ -27,7 +27,9 @@ cargo test --locked
 
 Then run the app and try what you changed. Mention what you tried in the pull request.
 
-Your own builds have Last.fm off, since the API key isn't in the source. To work on it, set `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` to a key of your own from [last.fm/api](https://www.last.fm/api/account/create) before you build. Never commit a key. Cargo keeps a plain copy of both values in its build records under `target/`, so don't share that folder.
+Your own builds have Last.fm off, since the API key isn't in the source. To work on it, set `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` to a key of your own from [last.fm/api](https://www.last.fm/api/account/create) before you build. Never commit a key. Cargo keeps a plain copy of any key you build with in its build records under `target/`, so don't share that folder.
+
+They also have no key for the hosted lyrics proxy (`LYRICS_PROXY_KEY` at build time), which is only for official releases and people the maintainer has given one (see the note in the [README](README.md)). Without it the app doesn't ask that proxy, so the lyrics that come through it (Better Lyrics, BiniLyrics, Legato and Portato) are missing; the other lyrics sources still work. To work on those lyrics, run the app with `YTM_LYRICS_SERVER` set to a proxy of your own, or with `YTM_LYRICS_DIRECT=1` to ask Better Lyrics' own API.
 
 ## Writing the change
 

@@ -4420,6 +4420,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             anim_speed_stepper(ui, &mut app.anim_speed);
         });
         divider(ui);
+        setting_row(ui, tr!("settings-high-refresh"), Some(tr!("settings-high-refresh-desc")), |ui| {
+            toggle(ui, &mut app.high_refresh, tr!("settings-high-refresh"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
             toggle(ui, &mut app.smooth_scroll, tr!("settings-smooth-scrolling"));
         });

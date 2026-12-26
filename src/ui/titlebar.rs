@@ -513,6 +513,15 @@ pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
     drag_strip_with(ui, rect, id, false)
 }
 
+fn mini_background_at(ctx: &egui::Context, strip: &egui::Response, pos: Pos2) -> bool {
+    ctx.layer_id_at(pos) == Some(strip.layer_id) && ctx.viewport(|v| {
+        v.prev_pass.widgets.get_layer(strip.layer_id)
+            .filter(|w| w.enabled && (w.sense.senses_click() || w.sense.senses_drag()) && w.interact_rect.contains(pos))
+            .last()
+            .is_some_and(|w| w.id == strip.id)
+    })
+}
+
 fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::Response {
     // Block widgets underneath (e.g. scrolled track row drag grips) from receiving drags
     // through the title bar, while keeping `titlebar-drag` click-only so buttons drawn on
@@ -521,8 +530,16 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
     let pressed_here = resp.id.with("pressed");
     let (pressed, down, dragging, press) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging(), i.pointer.press_origin()));
+    // A quick drag can cross the click threshold in the very frame of the press.
+    // egui has already cleared the click target then. Check what was under the
+    // press, not where the pointer has since moved (possibly over a button).
+    let quick_drag = id == "mini" && pressed && down && ui.input(|i| !i.pointer.could_any_button_be_click());
     if pressed {
-        let here = resp.is_pointer_button_down_on();
+        let here = if quick_drag {
+            resp.enabled() && press.is_some_and(|p| mini_background_at(ui.ctx(), &resp, p))
+        } else {
+            resp.is_pointer_button_down_on()
+        };
         ui.ctx().data_mut(|d| d.insert_temp(pressed_here, here));
     } else if !down {
         ui.ctx().data_mut(|d| d.remove::<bool>(pressed_here));
@@ -530,7 +547,7 @@ fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::R
     // A press that began in the search box is the field's, whatever the platform's hit test
     // says is on top of it: starting a move there would take the drag text selection needs.
     let in_box = avoid_search && press.is_some_and(|p| in_search_box(ui.ctx(), p));
-    if !in_box && !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+    if !in_box && !resp.double_clicked() && down && (dragging || quick_drag) && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
         // egui-winit skips StartDrag for an unfocused window. The mini player
         // deliberately leaves the other app in front, even on a click.
         #[cfg(target_os = "macos")]
@@ -1740,15 +1757,18 @@ mod tap_tests {
     fn dragging_title_bar_does_not_drag_widgets_underneath() {
         let strip_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 50.0));
         let btn_rect = Rect::from_min_size(pos2(200.0, 5.0), vec2(80.0, 40.0));
-        let run_drag = |start: Pos2, end: Pos2, with_top_button: bool| -> (bool, bool) {
+        let run_drag = |start: Pos2, end: Pos2, with_top_button: bool, quick: bool| -> (bool, bool) {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx, "", &[]);
-            let frames = [
+            let mut frames = [
                 (0.0, vec![]),
                 (0.1, vec![Event::PointerMoved(start), Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]),
                 (0.2, vec![Event::PointerMoved(end)]),
                 (0.3, vec![Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]),
             ];
+            if quick {
+                frames[1].1.push(Event::PointerMoved(end));
+            }
             let mut started_drag = false;
             let mut under_dragged = false;
             for (t, events) in frames {
@@ -1756,7 +1776,7 @@ mod tap_tests {
                 let mut out = ctx.run_ui(raw, |ui| {
                     let under = ui.interact(strip_rect, egui::Id::unique("under-grip"), egui::Sense::DRAG);
                     under_dragged |= under.dragged();
-                    super::drag_strip(ui, strip_rect, "test");
+                    super::drag_strip(ui, strip_rect, "mini");
                     if with_top_button {
                         ui.interact(btn_rect, egui::Id::unique("top-btn"), egui::Sense::CLICK);
                     }
@@ -1770,13 +1790,20 @@ mod tap_tests {
         };
 
         // Dragging empty title bar starts window drag without dragging the row underneath.
-        let (started_drag, under_dragged) = run_drag(pos2(100.0, 20.0), pos2(125.0, 20.0), false);
+        let (started_drag, under_dragged) = run_drag(pos2(100.0, 20.0), pos2(125.0, 20.0), false, false);
         assert!(started_drag);
         assert!(!under_dragged);
 
         // Dragging off a button on top neither starts window drag nor drags the row underneath.
-        let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true);
+        let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true, false);
         assert!(!started_drag);
         assert!(!under_dragged);
+
+        // In the mini player the first move may arrive with the press. Crossing
+        // a playback button in either direction must still respect the origin.
+        let background = pos2(100.0, 20.0);
+        let button = pos2(220.0, 20.0);
+        assert_eq!(run_drag(background, button, true, true), (true, false));
+        assert_eq!(run_drag(button, background, true, true), (false, false));
     }
 }

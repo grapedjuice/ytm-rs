@@ -1,12 +1,16 @@
 #![doc = include_str!("../README.md")]
 
 mod config;
+mod playlists;
 mod platform;
+mod track_list;
 
 use std::{fmt::Debug, time::Duration};
 
 pub use config::*;
+pub use playlists::{Playlist, PlaylistId};
 pub use platform::{Error, MediaControls};
+pub use track_list::{TrackListEntry, TrackListId};
 
 /// The status of media playback.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -19,6 +23,8 @@ pub enum MediaPlayback {
 /// The metadata of a media item.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct MediaMetadata<'a> {
+    /// The item's identity in the track list, when it is one of its entries.
+    pub track_id: Option<TrackListId>,
     pub title: Option<&'a str>,
     pub album: Option<&'a str>,
     pub artist: Option<&'a str>,
@@ -64,6 +70,10 @@ pub enum MediaControlEvent {
     /// ytm-rs: the repeat mode asked for (MPRIS's `LoopStatus`). Once handled, the app
     /// tells `MediaControls::set_loop_status` what it is now. (*MPRIS only*)
     SetLoopStatus(LoopStatus),
+    /// ytm-rs: select a track-list entry by its identity. (*MPRIS only*)
+    GoTo(TrackListId),
+    /// ytm-rs: start playing the playlist with this identity. (*MPRIS only*)
+    ActivatePlaylist(PlaylistId),
 
     /// Bring the media player's user interface to the front using any appropriate mechanism available.
     Raise,

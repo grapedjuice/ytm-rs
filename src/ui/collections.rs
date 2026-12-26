@@ -12,6 +12,13 @@ use super::pages::thousands;
 use super::queue::{Entry, QueueFill, QueueList, Row};
 use super::{App, Dialog};
 
+/// The playlist the queue is playing from, as the OS media controls show it.
+pub(super) struct PlayingPlaylist {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) icon: Option<String>,
+}
+
 /// "Playing from" for a playlist: a podcast's id says it's one, so this holds after a
 /// restart too, before its page is opened again.
 fn playlist_label(id: &str, opened_show: bool) -> &'static str {
@@ -29,6 +36,23 @@ impl App {
         let source = self.queue_source.as_ref().filter(|_| !self.queue.plays_elsewhere())?;
         let (label, name) = self.source_label_and_name(source)?;
         Some((label, name, source.clone()))
+    }
+
+    pub(super) fn playing_playlist(&self) -> Option<PlayingPlaylist> {
+        let (_, playing_name, Target::Playlist(id)) = self.playing_from()? else { return None };
+        let card = self
+            .library
+            .as_ref()
+            .map(|library| library.playlists.as_slice())
+            .or(self.sidebar_cache.as_deref())
+            .and_then(|playlists| {
+                playlists.iter().find(|card| matches!(&card.target, Target::Playlist(playlist) if playlist == &id))
+            });
+        let name = card.map_or(playing_name, |card| card.title.clone());
+        let icon = card
+            .and_then(|card| card.icon_url().map(str::to_owned))
+            .or_else(|| self.lists.get(&id).and_then(|opened| crate::model::pick(&opened.c.thumbs, 120).map(str::to_owned)));
+        Some(PlayingPlaylist { id, name, icon })
     }
 
     pub(super) fn source_label_and_name(&self, source: &Target) -> Option<(&'static str, String)> {

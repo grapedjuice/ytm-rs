@@ -9,9 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, Playlist, SeekDirection, TrackListId};
 
+use crate::model::{Card, Target};
 use crate::ui::Repeat;
+use crate::ui::{Entry, EntryId};
 
 /// How far a seek from the OS without an amount of its own goes (fast forward and rewind).
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -26,7 +28,7 @@ const DRIFT: Duration = Duration::from_secs(1);
 const VOLUME_SETTLE: Duration = Duration::from_millis(500);
 
 /// Linux and the BSDs, where souvlaki goes through MPRIS.
-const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))));
+pub const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))));
 
 /// Play and pause from the OS's media controls go straight to the player, the way psst,
 /// spotify-player and festival handle souvlaki's events, rather than waiting for a frame
@@ -90,6 +92,16 @@ pub struct Media {
     /// Shuffle and repeat as the OS was last told them (only MPRIS shows them).
     shuffle: Option<bool>,
     repeat: Option<LoopStatus>,
+    /// The queue rows last published as the OS's track list, while MPRIS is attached.
+    track_list: Option<Vec<PublishedEntry>>,
+    /// When its songs were last gone through one by one, and whether they went without covers.
+    track_list_seen: (Instant, bool),
+    /// The current row last told to the OS's track list.
+    track_list_current: Option<EntryId>,
+    /// The playlists last published to the OS, while MPRIS is attached.
+    playlists: Option<Vec<PublishedPlaylist>>,
+    /// The active playlist last told to the OS.
+    active_playlist: Option<PublishedPlaylist>,
     #[cfg(windows)]
     thumbbar: Option<Box<std::cell::RefCell<Option<thumbbar::ThumbBar>>>>,
 }
@@ -119,6 +131,11 @@ impl Media {
             track: None,
             shuffle: None,
             repeat: None,
+            track_list: None,
+            track_list_seen: (Instant::now(), false),
+            track_list_current: None,
+            playlists: None,
+            active_playlist: None,
             #[cfg(windows)]
             thumbbar,
         }
@@ -145,6 +162,10 @@ impl Media {
         self.reported = None;
         self.shuffle = None;
         self.repeat = None;
+        self.track_list = None;
+        self.track_list_current = None;
+        self.playlists = None;
+        self.active_playlist = None;
         self.show();
     }
 
@@ -170,8 +191,9 @@ impl Media {
         self.direct.set_open(open);
     }
 
-    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>) {
+    pub fn set_track(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, secs: Option<u32>, id: Option<EntryId>) {
         self.track = Some(Track {
+            track_id: id.map(|id| TrackListId(id.get())),
             title: title.into(),
             artist: artist.into(),
             album: album.map(Into::into),
@@ -206,6 +228,7 @@ impl Media {
             && let Some(controls) = &mut self.controls
         {
             let _ = controls.set_metadata(MediaMetadata {
+                track_id: t.track_id,
                 title: Some(&t.title),
                 artist: Some(&t.artist),
                 album: t.album.as_deref(),
@@ -303,6 +326,123 @@ impl Media {
         }
     }
 
+    /// The play queue, where MPRIS shows it as the track list. The queue is compared
+    /// with what was last sent, so a frame without a change sends nothing: its rows on
+    /// every frame, what's in them (a title that came later) once a second.
+    pub fn sync_queue(&mut self, entries: &[Entry], current: Option<EntryId>) {
+        if !MPRIS {
+            return;
+        }
+        if self.controls.is_none() {
+            self.track_list = None;
+            self.track_list_current = None;
+            return;
+        }
+        let (seen, bare) = self.track_list_seen;
+        let closely = seen.elapsed() >= Duration::from_secs(1);
+        let now_bare = !covers_by_url();
+        if closely || bare != now_bare {
+            self.track_list_seen = (Instant::now(), now_bare);
+        }
+        let list_changed = bare != now_bare
+            || !self.track_list.as_ref().is_some_and(|published| {
+                published.len() == entries.len()
+                    && published.iter().zip(entries).all(|(published, entry)| published.id == entry.id && (!closely || published.track == entry.track))
+            });
+        let current_changed = self.track_list_current != current;
+        if !list_changed && !current_changed {
+            return;
+        }
+
+        self.track_list_current = current;
+
+        if list_changed {
+            self.publish_track_list(entries);
+        } else {
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_track_list_current(current.map(|id| TrackListId(id.get())));
+            }
+        }
+    }
+
+    fn publish_track_list(&mut self, entries: &[Entry]) {
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        {
+            let artists: Vec<String> = entries.iter().map(|entry| entry.track.artist_line()).collect();
+            let covers: Vec<Option<String>> = entries.iter().map(|entry| crate::backend::art_url(&entry.track).filter(|_| covers_by_url())).collect();
+            let listed: Vec<souvlaki::TrackListEntry> = entries
+                .iter()
+                .zip(artists.iter().zip(covers.iter()))
+                .map(|(entry, (artist, cover))| {
+                    souvlaki::TrackListEntry::new(
+                        TrackListId(entry.id.get()),
+                        MediaMetadata {
+                            track_id: None,
+                            title: Some(entry.track.title.as_str()),
+                            artist: Some(artist.as_str()),
+                            album: entry.track.album.as_ref().map(|album| album.name.as_str()),
+                            cover_url: cover.as_deref(),
+                            duration: entry.track.duration.map(|secs| Duration::from_secs(secs as u64)),
+                        },
+                    )
+                })
+                .collect();
+
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_track_list(&listed, self.track_list_current.map(|id| TrackListId(id.get())));
+            }
+        }
+
+        self.track_list = Some(entries.iter().map(|entry| PublishedEntry { id: entry.id, track: entry.track.clone() }).collect());
+    }
+
+    /// The playlists and active playlist, where MPRIS publishes them, without those in
+    /// `hidden`. A frame without a change sends nothing.
+    pub fn sync_playlists(&mut self, cards: &[Card], hidden: &[String], active: Option<Playlist<'_>>) {
+        if !MPRIS {
+            return;
+        }
+        if self.controls.is_none() {
+            self.playlists = None;
+            self.active_playlist = None;
+            return;
+        }
+        let active = active.map(|playlist| Playlist { icon: playlist.icon.filter(|_| covers_by_url()), ..playlist });
+        let list_changed = self.playlists.as_ref().is_none_or(|published| {
+            listed_playlists(cards, hidden).count() != published.len()
+                || published.iter().zip(listed_playlists(cards, hidden)).any(|(published, listed)| {
+                    published.id != listed.id || published.name != listed.name || published.icon.as_deref() != listed.icon
+                })
+        });
+        let active_changed = match (&self.active_playlist, &active) {
+            (None, None) => false,
+            (Some(published), Some(active)) => {
+                published.id != active.id || published.name != active.name || published.icon.as_deref() != active.icon
+            }
+            _ => true,
+        };
+        if !list_changed && !active_changed {
+            return;
+        }
+
+        if list_changed {
+            let listed: Vec<Playlist> = listed_playlists(cards, hidden).collect();
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_playlists(&listed);
+            }
+            self.playlists = Some(listed.iter().map(PublishedPlaylist::from).collect());
+        }
+        if active_changed {
+            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_active_playlist(active.as_ref());
+            }
+            self.active_playlist = active.as_ref().map(PublishedPlaylist::from);
+        }
+    }
+
     /// The OS asked for shuffle: it goes out again on the next sync, changed or not, so a
     /// widget that showed it before the app said no (a jam guest) goes back to what the
     /// app has.
@@ -336,6 +476,7 @@ pub fn repeat_from_os(status: LoopStatus) -> Repeat {
 
 /// The song as the OS was told it.
 struct Track {
+    track_id: Option<TrackListId>,
     title: String,
     artist: String,
     album: Option<String>,
@@ -344,6 +485,42 @@ struct Track {
     /// last song's or a music video's when its stream doesn't say.
     listed: bool,
     len: Option<Duration>,
+}
+
+/// One published queue row, as its later snapshot is compared.
+struct PublishedEntry {
+    id: EntryId,
+    track: crate::model::Track,
+}
+
+/// One published playlist, as its later snapshot is compared.
+struct PublishedPlaylist {
+    id: String,
+    name: String,
+    icon: Option<String>,
+}
+
+impl From<&Playlist<'_>> for PublishedPlaylist {
+    fn from(playlist: &Playlist<'_>) -> Self {
+        Self { id: playlist.id.to_owned(), name: playlist.name.to_owned(), icon: playlist.icon.map(str::to_owned) }
+    }
+}
+
+/// Whether the OS may have the addresses of the queue's and the playlists' covers. It
+/// fetches them itself, past a proxy set in the app (as in `App::show_in_media`).
+fn covers_by_url() -> bool {
+    !crate::covers::hidden() && matches!(crate::proxy::active(), crate::proxy::Setting::System) && !crate::proxy::dns_active()
+}
+
+/// The playlists among `cards`, as the Playlists interface lists them: those in `hidden`
+/// are out of sight in the app too.
+fn listed_playlists<'a>(cards: &'a [Card], hidden: &'a [String]) -> impl Iterator<Item = Playlist<'a>> {
+    let by_url = covers_by_url();
+    cards.iter().filter_map(move |card| match &card.target {
+        Target::Playlist(id) if hidden.contains(id) => None,
+        Target::Playlist(id) => Some(Playlist { id: id.as_str(), name: card.title.as_str(), icon: card.icon_url().filter(|_| by_url) }),
+        Target::Album(_) | Target::Artist(_) | Target::Song(_) => None,
+    })
 }
 
 /// Whether the OS is to take the stream's `len` for a song: only one not `listed` with a

@@ -14,7 +14,7 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HISTORY_LIST, HistoryState, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -445,9 +445,42 @@ impl App {
                 }
                 self.loading = false;
             }
-            Resp::History(h) => {
-                self.history = Some(h);
+            Resp::History(page) => {
+                self.history_loads += 1;
+                self.history = Some(HistoryState { tracks: page.tracks, continuation: page.continuation, used: Default::default(), loading_more: false, load: self.history_loads });
                 self.loading = false;
+            }
+            Resp::HistoryMore { token, tracks, continuation } => {
+                let Some(h) = self.history.as_mut() else { return };
+                // An answer for a page since refreshed or left isn't this list's.
+                if h.continuation.as_deref() != Some(token.as_str()) {
+                    return;
+                }
+                h.loading_more = false;
+                let mut seen: HashSet<String> = h.tracks.iter().map(|t| t.id.clone()).collect();
+                let new_tracks: Vec<Track> = tracks.into_iter().filter(|t| seen.insert(t.id.clone())).collect();
+                let had_new = !new_tracks.is_empty();
+                h.tracks.extend(new_tracks.clone());
+                h.continuation = continuation.filter(|next| had_new && !h.used.contains(next));
+                let load = h.load;
+                let more = h.continuation.is_some();
+                let playing_it = self.queue_list == Some(super::queue::QueueList::History);
+                let entries: Vec<super::queue::Entry> = new_tracks.into_iter().map(super::queue::Entry::from).collect();
+                let saved = match &mut self.undo {
+                    Some(super::undo::Undo::Queue(saved)) => Some(saved),
+                    _ => None,
+                };
+                if let Some(filled) = self.queue.fill_saved(saved, HISTORY_LIST, load, entries, more, playing_it) {
+                    if filled.ran_out {
+                        self.next();
+                    } else if filled.was_at_end && !self.buffering {
+                        self.prefetch_next();
+                    }
+                    self.top_up();
+                }
+                if more && self.queue.fill.as_ref().is_some_and(|f| f.id == HISTORY_LIST && f.load == load) {
+                    self.request_history_more();
+                }
             }
             Resp::ListenAgain { asked, .. } if asked != self.listen_again_asked => {}
             Resp::ListenAgain { params, page, .. } => {

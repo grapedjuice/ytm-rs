@@ -532,6 +532,18 @@ pub struct HomeState {
     pub picks_expanded: bool,
 }
 
+pub(super) const HISTORY_LIST: &str = "FEmusic_history";
+
+/// Listening history loaded so far, the token for older plays, and whether a page is on its way.
+pub struct HistoryState {
+    pub tracks: Vec<Track>,
+    pub continuation: Option<String>,
+    /// The tokens asked for so far: one that comes back again ends the list.
+    pub used: HashSet<String>,
+    pub loading_more: bool,
+    pub load: u64,
+}
+
 /// Listen again's own page: the cards loaded so far, the token for the page after them,
 /// and whether that page is on its way.
 pub struct ListenAgainState {
@@ -729,7 +741,8 @@ pub struct App {
     made_playlists: Vec<(Card, std::time::Instant)>,
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
-    history: Option<Vec<Track>>,
+    history: Option<HistoryState>,
+    history_loads: u64,
     listen_again: Option<ListenAgainState>,
     /// The last request for it: an earlier one's late answer is dropped.
     listen_again_asked: u64,
@@ -1618,6 +1631,7 @@ impl App {
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
+            history_loads: 0,
             listen_again: None,
             listen_again_asked: 0,
             uploads: None,
@@ -2361,6 +2375,17 @@ impl App {
         self.home_stale = true;
         self.home_load = self.next_load();
         self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
+    }
+
+    pub(super) fn request_history_more(&mut self) {
+        let Some(h) = &mut self.history else { return };
+        if h.loading_more {
+            return;
+        }
+        let Some(token) = h.continuation.clone() else { return };
+        h.loading_more = true;
+        h.used.insert(token.clone());
+        self.backend.request(Req::HistoryMore(token));
     }
 
     /// The Show all open on the search page shown.

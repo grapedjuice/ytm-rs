@@ -583,7 +583,7 @@ fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
         }
         Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC).map(|o| (o.c.tracks.as_slice(), false)),
         Page::Library(LibTab::Saved) => app.opened(super::LIBRARY_SONGS).map(|o| (o.c.tracks.as_slice(), false)),
-        Page::Library(LibTab::History) => app.history.as_deref().map(|h| (h, false)),
+        Page::Library(LibTab::History) => app.history.as_ref().map(|h| (h.tracks.as_slice(), false)),
         Page::Library(LibTab::Uploads) => app.uploads.as_deref().map(|u| (u, false)),
         Page::Library(LibTab::Downloads) => app.downloads.as_deref().map(|d| (d, false)),
         _ => None,
@@ -2350,13 +2350,23 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             let Some(h) = &app.history else { return };
             ui.horizontal(|ui| {
-                if !h.is_empty() && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    app.actions.push(Action::Shuffle(h.clone()));
+                if !h.tracks.is_empty() && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                    app.actions.push(Action::Shuffle(h.tracks.clone()));
                 }
-                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h);
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &h.tracks);
             });
             ui.add_space(8.0);
-            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            list(ui, &rows, &app.liked, &h.tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            let mut load = false;
+            if h.continuation.is_some() {
+                let top = ui.cursor().top();
+                widgets::skeleton(ui, now, 1, 48.0);
+                let near = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 600.0..=ui.cursor().top());
+                load = !h.loading_more && ui.is_rect_visible(near);
+            }
+            if load {
+                app.request_history_more();
+            }
         }
         LibTab::Uploads => {
             ui.horizontal(|ui| {

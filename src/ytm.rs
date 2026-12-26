@@ -2186,17 +2186,79 @@ fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
+/// A page of listening history (`Library > History`), with the token for older plays.
+pub struct HistoryPage {
+    pub tracks: Vec<Track>,
+    pub continuation: Option<String>,
+}
+
 /// Recently played, newest first, each song once.
-pub async fn history(api: &Api) -> anyhow::Result<Vec<Track>> {
+pub async fn history(api: &Api) -> anyhow::Result<HistoryPage> {
     let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_history", "params": "oggECgIIAQ%3D%3D" })).await?;
-    let sections = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
+    Ok(parse_history_page(&v))
+}
+
+/// The next page of listening history, from `token`.
+pub async fn history_more(api: &Api, token: &str) -> anyhow::Result<HistoryPage> {
+    let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
+    Ok(parse_history_page(&v))
+}
+
+fn push_history_shelf(shelf: &Value, seen: &mut std::collections::HashSet<String>, tracks: &mut Vec<Track>) -> Option<String> {
+    let items = arr(&shelf["contents"]);
+    for item in items {
+        if let Some(t) = list_item(&item["musicResponsiveListItemRenderer"])
+            && seen.insert(t.id.clone())
+        {
+            tracks.push(t);
+        }
+    }
+    continuation(shelf).or_else(|| item_token(items))
+}
+
+fn parse_history_page(v: &Value) -> HistoryPage {
+    let mut tracks = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    Ok(arr(sections)
-        .iter()
-        .flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]))
-        .filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"]))
-        .filter(|t| seen.insert(t.id.clone()))
-        .collect())
+    let mut token = None;
+    let sec = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+    if !sec.is_null() {
+        let sections = arr(&sec["contents"]);
+        for s in sections {
+            let shelf = &s["musicShelfRenderer"];
+            if !shelf.is_null() {
+                token = token.or_else(|| push_history_shelf(shelf, &mut seen, &mut tracks));
+            }
+        }
+        return HistoryPage { tracks, continuation: token.or_else(|| continuation(sec)).or_else(|| item_token(sections)) };
+    }
+    let appended = arr(&v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"]);
+    if !appended.is_empty() {
+        for item in appended {
+            let shelf = &item["musicShelfRenderer"];
+            if !shelf.is_null() {
+                token = token.or_else(|| push_history_shelf(shelf, &mut seen, &mut tracks));
+            } else if let Some(t) = list_item(&item["musicResponsiveListItemRenderer"])
+                && seen.insert(t.id.clone())
+            {
+                tracks.push(t);
+            }
+        }
+        return HistoryPage { tracks, continuation: token.or_else(|| item_token(appended)) };
+    }
+    let shelf = &v["continuationContents"]["musicShelfContinuation"];
+    if !shelf.is_null() {
+        let next = push_history_shelf(shelf, &mut seen, &mut tracks);
+        return HistoryPage { tracks, continuation: next };
+    }
+    let sec = &v["continuationContents"]["sectionListContinuation"];
+    let sections = arr(&sec["contents"]);
+    for s in sections {
+        let shelf = &s["musicShelfRenderer"];
+        if !shelf.is_null() {
+            token = token.or_else(|| push_history_shelf(shelf, &mut seen, &mut tracks));
+        }
+    }
+    HistoryPage { tracks, continuation: token.or_else(|| continuation(sec)).or_else(|| item_token(sections)) }
 }
 
 /// Songs the account uploaded (Library > Uploads on music.youtube.com).
@@ -6961,5 +7023,95 @@ mod podcast_tests {
         assert!(matches!(&mixed_hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Album Song"));
         let mixed_shown = super::parse_home_with(&mixed, true);
         assert!(matches!(&mixed_shown.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
+    }
+
+    #[test]
+    fn history_pages_read_tracks_and_continuation() {
+        let row = |id: &str| {
+            json!({
+                "musicResponsiveListItemRenderer": {
+                    "playlistItemData": {"videoId": id},
+                    "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": format!("Song {id}")}]}}},
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}]}}}
+                    ]
+                }
+            })
+        };
+
+        let first = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {"musicShelfRenderer": {"contents": [row("aaaaaaaaaaa"), row("bbbbbbbbbbb")]}},
+                                        {"musicShelfRenderer": {"contents": [row("aaaaaaaaaaa"), row("ccccccccccc")]}}
+                                    ],
+                                    "continuations": [{"nextContinuationData": {"continuation": "HIST_P2"}}]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let page1 = super::parse_history_page(&first);
+        let ids1: Vec<&str> = page1.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids1, ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+        assert_eq!(page1.continuation.as_deref(), Some("HIST_P2"));
+
+        let sec_cont = json!({
+            "continuationContents": {
+                "sectionListContinuation": {
+                    "contents": [
+                        {"musicShelfRenderer": {"contents": [row("ddddddddddd")]}},
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "HIST_P3"}}}}
+                    ]
+                }
+            }
+        });
+        let page2 = super::parse_history_page(&sec_cont);
+        assert_eq!(page2.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ddddddddddd"]);
+        assert_eq!(page2.continuation.as_deref(), Some("HIST_P3"));
+
+        let shelf_cont = json!({
+            "continuationContents": {
+                "musicShelfContinuation": {
+                    "contents": [row("eeeeeeeeeee")],
+                    "continuations": [{"nextContinuationData": {"continuation": "HIST_P4"}}]
+                }
+            }
+        });
+        let page3 = super::parse_history_page(&shelf_cont);
+        assert_eq!(page3.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["eeeeeeeeeee"]);
+        assert_eq!(page3.continuation.as_deref(), Some("HIST_P4"));
+
+        let appended = json!({
+            "onResponseReceivedActions": [{
+                "appendContinuationItemsAction": {
+                    "continuationItems": [
+                        {"musicShelfRenderer": {"contents": [row("fffffffffff")]}},
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "HIST_P5"}}}}
+                    ]
+                }
+            }]
+        });
+        let page4 = super::parse_history_page(&appended);
+        assert_eq!(page4.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["fffffffffff"]);
+        assert_eq!(page4.continuation.as_deref(), Some("HIST_P5"));
+
+        let last = json!({
+            "continuationContents": {
+                "sectionListContinuation": {
+                    "contents": [{"musicShelfRenderer": {"contents": [row("ggggggggggg")]}}]
+                }
+            }
+        });
+        let page5 = super::parse_history_page(&last);
+        assert_eq!(page5.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ggggggggggg"]);
+        assert_eq!(page5.continuation, None);
     }
 }

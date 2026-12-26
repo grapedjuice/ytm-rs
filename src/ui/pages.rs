@@ -4401,6 +4401,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.glass_on, tr!("settings-frosted-glass"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-up-next-beside-lyrics"), Some(tr!("settings-up-next-beside-lyrics-desc")), |ui| {
+            toggle(ui, &mut app.np_queue_beside, tr!("settings-up-next-beside-lyrics"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));
         });

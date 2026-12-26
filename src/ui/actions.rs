@@ -952,15 +952,28 @@ impl App {
         }
         // Not on for a song without lyrics: now playing shows its artwork instead.
         if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
-            self.np_tab = NpTab::Art;
+            // Up next stays when it's beside them.
+            self.np_tab = if self.queue_shown() { NpTab::UpNext } else { NpTab::Art };
         } else {
             (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
         }
     }
 
+    /// Now playing is on the lyrics, and Up next can go beside them (Settings › Appearance,
+    /// with a window wide enough). `queue_open` then says whether it's there.
+    pub(super) fn queue_beside(&self) -> bool {
+        self.np_queue_beside && self.np_beside_fits && self.np_tab == NpTab::Lyrics
+    }
+
+    /// The panel now playing shows: `np_tab`, but Up next on its own while it's beside the
+    /// lyrics and the song has none. The next song's lyrics come back beside it.
+    pub(super) fn np_panel(&self) -> NpTab {
+        if self.queue_open && self.queue_beside() && self.no_lyrics() { NpTab::UpNext } else { self.np_tab }
+    }
+
     /// Open or close now playing, carrying the queue drawer's open state into Up next (#1075).
     pub(super) fn set_np_open(&mut self, open: bool) {
-        if open && !self.np_open {
+        if open && !self.np_open && !self.queue_beside() {
             self.np_tab = np_tab_on_open(self.np_tab, self.queue_open);
         }
         self.np_open = open;
@@ -969,7 +982,7 @@ impl App {
     /// Now playing open or shut (N), on the panel it was on. Full screen goes with it.
     pub(super) fn toggle_now_playing(&mut self) {
         let (open, tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
-        self.np_tab = if open && !self.np_open { np_tab_on_open(tab, self.queue_open) } else { tab };
+        self.np_tab = if open && !self.np_open && !self.queue_beside() { np_tab_on_open(tab, self.queue_open) } else { tab };
         self.np_open = open;
     }
 
@@ -987,11 +1000,16 @@ impl App {
 
     /// In now playing the queue is its Up next panel; elsewhere, the side panel.
     pub(super) fn queue_shown(&self) -> bool {
-        if self.np_open { self.np_tab == NpTab::UpNext } else { self.queue_open }
+        if self.np_open { self.np_tab == NpTab::UpNext || (self.queue_open && self.queue_beside()) } else { self.queue_open }
     }
 
     pub(super) fn toggle_queue(&mut self) {
-        (self.np_tab, self.queue_open) = queue_toggled(self.np_open, self.np_tab, self.queue_open);
+        // The lyrics stay when it's beside them.
+        if self.np_open && self.queue_beside() {
+            self.queue_open = !self.queue_open;
+        } else {
+            (self.np_tab, self.queue_open) = queue_toggled(self.np_open, self.np_tab, self.queue_open);
+        }
     }
 
     pub(super) fn nudge_volume(&self, up: bool) {

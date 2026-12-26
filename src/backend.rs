@@ -2776,8 +2776,17 @@ impl Backend {
                 give_up(found);
                 return Ok(());
             }
+            let found = found?;
+            // A live stream opened ahead falls behind the broadcast (`stream_usable` rejects it),
+            // so don't start polling its playlist in the background.
+            if matches!(&found, Found::Url(_, s) if matches!(s.media, stream::Media::LiveHls(_))) {
+                if let Some((_, old)) = prefetched.take() {
+                    old.cancel();
+                }
+                return Ok(());
+            }
             log::debug!("prefetch {video_id}{}", if restored.is_some() { " (last session's song)" } else { "" });
-            let shared = self.start_stream(&video_id, found?, true);
+            let shared = self.start_stream(&video_id, found, true);
             if let Some((_, old)) = prefetched.replace((video_id.clone(), shared.clone())) {
                 old.cancel();
             }
@@ -3330,7 +3339,7 @@ impl Backend {
             self.audio.status.wanted_gen.load(Ordering::Relaxed) == after
                 && self.audio.status.staged_gen.load(Ordering::Acquire) == generation
         };
-        if !still_staged() {
+        if !still_staged() || self.audio.status.is_live(after) {
             return Ok(());
         }
         let mut song = self.song_version(listed, song_of, PREFETCH_SONG_WAIT).await;
@@ -3363,6 +3372,12 @@ impl Backend {
             },
         };
         if !still_staged() {
+            self.cancel_if_not_current(&shared);
+            return Ok(());
+        }
+        // A live stream has no fixed start and falls behind the broadcast if opened ahead of
+        // time; normal end-of-track advance opens it fresh at the live edge.
+        if shared.is_live() {
             self.cancel_if_not_current(&shared);
             return Ok(());
         }

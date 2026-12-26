@@ -1421,7 +1421,7 @@ impl App {
         let jam = self.jam.active().then_some(Duration::from_secs(1));
         // MPRIS widgets count the position on themselves: now and then, it's checked for
         // drift (`media.rs`, `sync`). Windows and macOS keep it themselves.
-        let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some())
+        let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some() && !self.is_live())
             .then_some(Duration::from_secs(5));
         [self.scrobble_wait(), sleep, buffering, jam, mpris].into_iter().flatten().min()
     }
@@ -2780,15 +2780,17 @@ impl eframe::App for App {
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
+        let live = self.is_live();
         if let Some(m) = &mut self.media {
             // Play and pause from the OS skip the frame while they'd do what `toggle` does.
             m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
             // Not for a song shown without loading, while the last one may still be stopping.
             if self.resume_at.is_none() {
-                m.sync_length(self.audio.status.stream_duration(self.generation));
+                m.sync_length(self.audio.status.stream_duration(self.generation), live);
             }
             // A song not loaded yet is at its start point; the player may still be stopping.
-            m.sync(playing, self.buffering, self.resume_at.unwrap_or_else(|| self.audio.status.position()));
+            let pos = (!live).then(|| self.resume_at.unwrap_or_else(|| self.audio.status.position()));
+            m.sync(playing, self.buffering, pos);
             if let Some(wait) = m.sync_volume(self.audio.volume()) {
                 ctx.request_repaint_after(wait);
             }

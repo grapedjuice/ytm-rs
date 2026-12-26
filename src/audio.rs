@@ -146,6 +146,8 @@ pub struct AudioStatus {
     pub carry_gen: AtomicU64,
     /// Generation the engine last started, set once its length is in.
     started_gen: AtomicU64,
+    /// Generation of the active live stream (0 when none or not live).
+    live_gen: AtomicU64,
     /// How long that one takes to fade in over the song before it (ms), 0 for none.
     fade_in_ms: AtomicU32,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
@@ -300,6 +302,12 @@ impl AudioStatus {
         }
         let d = self.stream_ms.load(Ordering::Relaxed);
         (d > 0).then(|| Duration::from_millis(d))
+    }
+
+    /// Whether the song asked for as `generation` is a live stream, once it has started
+    /// (paused too).
+    pub fn is_live(&self, generation: u64) -> bool {
+        generation != 0 && self.live_gen.load(Ordering::Acquire) == generation
     }
 
     /// What the audio of the song asked for as `generation` is, once it has started
@@ -2362,8 +2370,11 @@ fn run(
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
                     cast.track_ready();
                 }
-                // 0 means the stream didn't say; keep the length the UI already knows.
-                if s.length_ms() > 0 {
+                // Live streams have no finite length; clear any duration the UI put in.
+                // Otherwise 0 means the stream didn't say; keep the length the UI already knows.
+                if s.is_live() {
+                    status.duration_ms.store(0, Ordering::Relaxed);
+                } else if s.length_ms() > 0 {
                     status.duration_ms.store(s.length_ms(), Ordering::Relaxed);
                 }
                 length = status.duration();
@@ -2385,6 +2396,7 @@ fn run(
                 status.publish_info(generation, &s, rate);
                 status.mark_listen(generation);
                 status.fade_in_ms.store(fade_in, Ordering::Relaxed);
+                status.live_gen.store(if s.is_live() { generation } else { 0 }, Ordering::Release);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::Started { generation });
@@ -2397,8 +2409,9 @@ fn run(
                     && !player.empty()
                     && status.gapless.load(Ordering::Relaxed)
                     && !status.hushed.load(Ordering::Relaxed)
-                    && queued.is_none())
-                    .then(|| shared.as_ref().map(|c| c.failed_flag()))
+                    && queued.is_none()
+                    && !s.is_live())
+                    .then(|| shared.as_ref().filter(|c| !c.is_live()).map(|c| c.failed_flag()))
                     .flatten();
                 let Some(prev_failed) = prev_failed else {
                     if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &s)) {
@@ -2456,13 +2469,14 @@ fn run(
                 tail = None;
                 ending_sent = false;
                 prepare_sent = false;
-                let dur_ms = if q.shared.length_ms() > 0 { q.shared.length_ms() } else { q.fallback_duration_ms };
+                let dur_ms = if q.shared.is_live() { 0 } else if q.shared.length_ms() > 0 { q.shared.length_ms() } else { q.fallback_duration_ms };
                 status.duration_ms.store(dur_ms, Ordering::Relaxed);
                 length = status.duration();
                 show_norm(&status, Some(&q.shared));
                 status.stream_ms.store(q.shared.length_ms(), Ordering::Relaxed);
                 status.publish_info(q.generation, &q.shared, q.rate);
                 status.mark_listen(q.generation);
+                status.live_gen.store(if q.shared.is_live() { q.generation } else { 0 }, Ordering::Release);
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
@@ -2670,6 +2684,7 @@ fn run(
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
                 fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: Some((Instant::now(), left)), outro });
                 current = 0;
+                status.live_gen.store(0, Ordering::Release);
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
@@ -2717,6 +2732,7 @@ fn run(
                     fading.clear();
                 }
                 current = 0;
+                status.live_gen.store(0, Ordering::Release);
                 prepared_seek = Prepared::default();
                 // Also stops a seek still waiting on this download.
                 if let Some(old) = shared.take() {
@@ -3075,6 +3091,7 @@ fn run(
                     prepared_seek = Prepared::default();
                     status.duration_ms.store(new.length_ms(), Ordering::Relaxed);
                     status.stream_ms.store(new.length_ms(), Ordering::Relaxed);
+                    status.live_gen.store(0, Ordering::Release);
                     length = Some(Duration::from_millis(new.length_ms()));
                     (quiet_from, tail) = (None, None);
                     status.publish_info(current, &new, rate);
@@ -3098,7 +3115,7 @@ fn run(
             // podcast feed's file: the ads its host puts in make it run longer than YouTube
             // Music's length, so it plays to its real end.
             let crossfade = Duration::from_millis(status.crossfade_ms.load(Ordering::Relaxed) as u64).mul_f32(speed.get());
-            let fades = !crossfade.is_zero() && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed);
+            let fades = !crossfade.is_zero() && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed && !s.is_live());
             // Where its music ends is looked for a while before, once it's all here: a
             // second decoder then never waits on (or steers) the download. (Long mixes,
             // never kept whole, end as before.)
@@ -3142,7 +3159,7 @@ fn run(
                 && !status.hushed.load(Ordering::Relaxed)
                 && let Some(d) = length
                 && pos + stage_before >= d
-                && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed)
+                && shared.as_ref().is_some_and(|s| s.error().is_none() && !s.feed && !s.is_live())
             {
                 prepare_sent = true;
                 let _ = events.send(AudioEvent::PrepareNext { generation: current });
@@ -3182,6 +3199,7 @@ fn run(
                 };
                 let _ = events.send(event);
                 current = 0;
+                status.live_gen.store(0, Ordering::Release);
                 shared = None;
                 status.playing.store(false, Ordering::Relaxed);
                 wake();
@@ -3461,6 +3479,20 @@ mod tests {
         assert!(status.started(2));
         status.playing.store(false, Ordering::Relaxed);
         assert!(!status.started(2));
+    }
+
+    #[test]
+    fn a_live_stream_stays_marked_while_paused_and_clears_for_other_generations() {
+        let status = AudioStatus::default();
+        assert!(!status.is_live(0));
+        status.live_gen.store(2, Ordering::Release);
+        status.playing.store(false, Ordering::Relaxed);
+        assert!(status.is_live(2));
+        assert!(!status.is_live(0));
+        assert!(!status.is_live(1));
+        assert!(!status.is_live(3));
+        status.live_gen.store(0, Ordering::Release);
+        assert!(!status.is_live(2));
     }
 
     #[test]

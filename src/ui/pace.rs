@@ -93,10 +93,10 @@ pub(super) fn playback_gap(high_refresh: bool, still: bool) -> Duration {
 
 /// The least time between frames nobody is clicking, typing or scrolling for. With "High
 /// refresh rate" the screen sets the pace, through vsync or [`frame`]: waiting for a time of
-/// our own as well would miss some of its refreshes. The 2 ms only stop a screen without
-/// vsync from drawing as fast as it can; it's less than a refresh up to 480 Hz.
+/// our own as well would miss some of its refreshes. The 1 ms only stops a screen without
+/// vsync from drawing as fast as it can; it's less than a refresh on any screen there is.
 fn least_gap(high_refresh: bool) -> Duration {
-    Duration::from_millis(if high_refresh { 2 } else { 16 })
+    Duration::from_millis(if high_refresh { 1 } else { 16 })
 }
 
 /// How much longer a frame has to wait, `since` the last one. `acting`: the listener is
@@ -122,7 +122,7 @@ mod tests {
     /// Frames begin one refresh apart: nothing of ours may ask one to wait past the next.
     #[test]
     fn high_refresh_leaves_the_pace_to_the_screen() {
-        for hz in [60.0, 75.0, 120.0, 144.0, 165.0, 240.0, 360.0, 480.0] {
+        for hz in [60.0, 75.0, 120.0, 144.0, 165.0, 240.0, 360.0, 540.0, 750.0] {
             let refresh = Duration::from_secs_f64(1.0 / hz);
             assert_eq!(hold(true, false, refresh), None, "{hz} Hz");
             for still in [false, true] {
@@ -133,8 +133,8 @@ mod tests {
 
     #[test]
     fn high_refresh_without_vsync_is_still_held() {
-        assert_eq!(hold(true, false, Duration::ZERO), Some(MS(2)));
-        assert_eq!(hold(true, false, MS(1)), Some(MS(1)));
+        assert_eq!(hold(true, false, Duration::ZERO), Some(MS(1)));
+        assert_eq!(hold(true, false, MS(1)), None);
     }
 
     #[test]

@@ -3238,9 +3238,10 @@ impl Backend {
         // Starting mid-song needs the seekable decoder (it waits for every fragment
         // header); from the top, the non-seekable one starts sooner. A live stream has no
         // place to go back to: it's picked up where the broadcast is now.
+        // One that goes on from another device is always partway in by now, unless it's live.
         let live = shared.is_live();
         let at = if live { std::time::Duration::ZERO } else { at };
-        let seek = !at.is_zero();
+        let seek = !at.is_zero() || (!live && self.audio.status.joins(generation));
         let shared2 = shared.clone();
         // Refused before it started: it opens again, from the next source in line.
         let reopen = (self.clone(), listed.to_owned(), report);
@@ -3249,7 +3250,9 @@ impl Backend {
         let open = move || -> anyhow::Result<(crate::audio::TrackDecoder, std::time::Duration)> {
             let mut d = stream::decoder(shared.clone(), seek)?;
             let mut place = |at| rodio::Source::try_seek(&mut d, at).map_err(|e| anyhow::anyhow!("seek: {e}"));
-            let mut at = at;
+            // It has played on there while this loaded (a live broadcast is just where it is).
+            let length = Some(shared.length_ms()).filter(|ms| *ms > 0).map(std::time::Duration::from_millis);
+            let mut at = if live { at } else { status.joined_at(generation, at, length) };
             if let Some(now) = status.carried_at(generation).filter(|_| !live) {
                 at = join_preview(now, shared.length_ms(), || status.carried_at(generation), place)?;
             } else if seek {

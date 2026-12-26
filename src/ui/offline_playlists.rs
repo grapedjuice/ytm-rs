@@ -245,7 +245,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
         }
     });
     // The song playing, clicked in the list the queue plays from: it pauses or resumes.
-    let toggles = picked.is_some_and(|i| app.playing_song().is(&tracks[i].id)) && app.resume_at.is_none() && !app.click_replays();
+    let toggles = picked.is_some_and(|i| app.playing_song().is(&tracks[i].id)) && (app.resume_at.is_none() || app.phone_plays()) && !app.click_replays();
     if toggles {
         app.actions.push(Action::TogglePlay);
     } else if play_all || picked.is_some() {

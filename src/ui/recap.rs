@@ -140,12 +140,17 @@ fn wanted(app: &App) -> Request {
     Request { period: app.recap.period, scope, account, hidden: app.hiding.artists.keys().cloned().collect() }
 }
 
-/// The song an open story plays, its sound on or off: the top one. None in a jam, or for a
-/// hidden song. The history doesn't say which songs are explicit: with those hidden, none
-/// plays by itself.
+/// The song an open story plays, its sound on or off: the top one. None for a hidden song.
 pub(super) fn story_song(app: &App) -> Option<Track> {
-    app.recap.story.as_ref().filter(|_| !app.jam.active() && !app.hide_explicit)?;
+    app.recap.story.as_ref().filter(|_| story_sounds(app.jam.active(), app.phone_plays(), app.hide_explicit))?;
     Some(app.recap.stats()?.top_songs.first()?.song.track()).filter(|t| !app.hiding.hides(t))
+}
+
+/// Whether a story plays a song at all: not in a jam, nor while a phone plays the music, which
+/// it would play over. The history doesn't say which songs are explicit: with those hidden, none
+/// plays by itself.
+fn story_sounds(jam: bool, on_phone: bool, hide_explicit: bool) -> bool {
+    !jam && !on_phone && !hide_explicit
 }
 
 /// The songs a list on the page shows, and plays.
@@ -1038,5 +1043,17 @@ pub fn overlays(app: &mut App, ctx: &egui::Context) {
         share::story(app, ctx);
     } else if app.recap.studio {
         share::studio(app, ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::story_sounds;
+
+    #[test]
+    fn a_story_is_silent_while_a_phone_plays() {
+        assert!(story_sounds(false, false, false));
+        assert!(!story_sounds(false, true, false));
+        assert!(!story_sounds(true, false, false) && !story_sounds(false, false, true));
     }
 }

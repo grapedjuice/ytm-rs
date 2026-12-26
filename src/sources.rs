@@ -269,6 +269,22 @@ pub fn loaded() -> bool {
     CURRENT.read().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
+/// Whether the list in use is the one that was saved. False if none was, or if it couldn't
+/// be read: what's missing from it then wasn't removed by anyone.
+pub fn as_saved() -> bool {
+    AS_SAVED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+static AS_SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether there may be a saved list that couldn't be read. Nothing but the user's own hand
+/// may save another in its place.
+pub fn lost() -> bool {
+    LOST.load(std::sync::atomic::Ordering::Acquire)
+}
+
+static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn set_current(list: &[UserSource]) {
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(list.into());
     STATE.clear();
@@ -292,29 +308,44 @@ pub fn changes() -> u64 {
 
 /// Read the saved list and put it to use. One that's missing or damaged is an empty list.
 pub fn load(data_dir: &Path) -> Vec<UserSource> {
-    let list = read(data_dir);
+    let saved = read(data_dir);
+    // Before it's in use: who sees the list sees this.
+    LOST.store(saved.is_err(), std::sync::atomic::Ordering::Release);
+    let saved = saved.unwrap_or_else(|e| {
+        log::warn!("sources: the saved list can't be read, starting with none: {e:#}");
+        None
+    });
+    AS_SAVED.store(saved.is_some(), std::sync::atomic::Ordering::Release);
+    let list = saved.unwrap_or_default();
     set_current(&list);
     list
 }
 
 /// Save the list, in the user's order, and put it to use.
 pub fn save(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
-    store(data_dir, list)?;
+    store(data_dir, list, as_saved())?;
+    AS_SAVED.store(true, std::sync::atomic::Ordering::Release);
+    LOST.store(false, std::sync::atomic::Ordering::Release);
     set_current(list);
     Ok(())
 }
 
-fn read(data_dir: &Path) -> Vec<UserSource> {
-    let Some(bytes) = crate::vault::get(VAULT, data_dir) else { return Vec::new() };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-        log::warn!("sources: the saved list can't be read, starting with none");
-        Vec::new()
-    })
+/// `None`: nothing saved. An error: there may be something, but nothing that can be read.
+fn read(data_dir: &Path) -> anyhow::Result<Option<Vec<UserSource>>> {
+    let Some(bytes) = crate::vault::read(VAULT, data_dir)? else { return Ok(None) };
+    // Not what's wrong with it: that would name what's in it.
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| anyhow::anyhow!("it's damaged"))
 }
 
 /// An empty list too is saved as one (`[]`), not by deleting what was: a delete the
 /// credential store failed would leave the old list there, to come back on the next start.
-fn store(data_dir: &Path, list: &[UserSource]) -> anyhow::Result<()> {
+/// If it's not what was saved that was changed (`as_saved`), but nothing or a list that couldn't
+/// be read, nobody removed what's missing from it, and a phone is to keep that. That comes first:
+/// the list is never there without it.
+fn store(data_dir: &Path, list: &[UserSource], as_saved: bool) -> anyhow::Result<()> {
+    if !as_saved {
+        crate::aerilink::drop_saved_sources(data_dir)?;
+    }
     crate::vault::set(VAULT, data_dir, &serde_json::to_vec(list)?)
 }
 
@@ -340,6 +371,20 @@ fn class_of_ip(ip: IpAddr) -> Class {
             None if v6.is_loopback() || v6.segments()[0] & 0xfe00 == 0xfc00 => Class::Local,
             None if v6.segments()[0] & 0xffc0 == 0xfe80 || v6.is_unspecified() || v6.is_multicast() => Class::Never,
             None => Class::Public,
+        },
+    }
+}
+
+/// Whether something at `ip` is on this computer or its own network, which is where Aeri Link
+/// takes connections from: loopback, private and link-local addresses. Narrower than a local
+/// source (100.64.0.0/10 can be strangers at the same provider), and wider (nothing is
+/// fetched from a link-local address).
+pub fn nearby(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => nearby(IpAddr::V4(v4)),
+            None => v6.is_loopback() || v6.segments()[0] & 0xfe00 == 0xfc00 || v6.segments()[0] & 0xffc0 == 0xfe80,
         },
     }
 }
@@ -447,6 +492,26 @@ fn normalize(pasted: &str) -> Result<Url, AddError> {
         (Class::Public, "http") => Err(AddError::Insecure),
         _ => Ok(u),
     }
+}
+
+/// Whether an address is of this computer itself: on a phone, it would mean the phone.
+pub fn on_this_computer(url: &str) -> bool {
+    match Url::parse(url).ok().as_ref().and_then(Url::host) {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+        Some(url::Host::Domain(name)) => {
+            let name = tidy(name);
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
+/// Whether an address from a paired phone may be tried as a source (`check`) at all: written
+/// as `normalize` leaves it, since its id is a hash of just that text, and not of this
+/// computer itself.
+pub fn may_sync(url: &str) -> bool {
+    url.len() <= 2048 && !on_this_computer(url) && normalize(url).is_ok_and(|u| u.as_str() == url)
 }
 
 /// `{base}/{segments}`, each segment a single one whatever it holds ("/" and "?"
@@ -745,7 +810,7 @@ fn flag(v: &Value) -> Option<bool> {
 
 /// A name a source gave, fit to show: no control characters, none that turn the text
 /// around it the other way, not endless.
-fn shown(s: &str, most: usize) -> String {
+pub fn shown(s: &str, most: usize) -> String {
     let turns = |c: char| matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     s.chars().filter(|&c| !c.is_control() && !turns(c)).collect::<String>().trim().chars().take(most).collect()
 }
@@ -3672,13 +3737,13 @@ mod tests {
     fn the_list_is_saved_in_order_and_survives_damage() {
         let dir = std::env::temp_dir().join(format!("ytm-rs-sources-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(read(&dir).is_empty(), "nothing saved yet");
+        assert!(matches!(read(&dir), Ok(None)), "nothing saved yet");
         let list = vec![
             UserSource { url: "https://example.com/t0ken?key=s3cret".into(), name: "Second, listed first".into(), id: "b".into(), enabled: false, allow_downloads: true },
             UserSource { url: "http://127.0.0.1:8080/".into(), name: "First".into(), id: "a".into(), enabled: true, allow_downloads: false },
         ];
-        store(&dir, &list).unwrap();
-        assert_eq!(read(&dir), list);
+        store(&dir, &list, true).unwrap();
+        assert_eq!(read(&dir).unwrap().as_deref(), Some(&list[..]));
         // Not in a file anyone else could read the token from. Where the vault keeps
         // it in a file (tests leave the desktop's keyring alone, `vault`), that's one
         // only this user can read: by its mode, or on Windows, where files have none,
@@ -3698,15 +3763,27 @@ mod tests {
         }
         for damaged in [&b"not json"[..], b"{\"url\":1}", b"[{\"name\":\"no url\"}]", b"\xff\xfe", b""] {
             crate::vault::set(VAULT, &dir, damaged).unwrap();
-            assert!(read(&dir).is_empty());
+            assert!(read(&dir).is_err(), "that's not the same as nothing");
         }
-        store(&dir, &list[..1]).unwrap();
-        assert_eq!(read(&dir), &list[..1]);
-        store(&dir, &[]).unwrap();
+        // Changed, it leaves what was noted for a phone alone. Saved in place of one that can't be
+        // read, it doesn't: the phone would take the others for removed.
+        std::fs::write(dir.join("link.json"), "{}").unwrap();
+        crate::vault::set("link-sources", &dir, b"{}").unwrap();
+        for as_saved in [true, false] {
+            store(&dir, &list[..1], as_saved).unwrap();
+            assert_eq!(read(&dir).unwrap().as_deref(), Some(&list[..1]));
+            assert_eq!(crate::aerilink::saved_sources(&dir).is_some(), as_saved);
+        }
+        crate::vault::delete("link-sources", &dir);
+        store(&dir, &[], true).unwrap();
         // Saved as an empty list, not left to a delete that may not take.
         assert_eq!(crate::vault::get(VAULT, &dir).as_deref(), Some(&b"[]"[..]), "an empty list is saved as one");
-        assert!(read(&dir).is_empty());
+        assert!(read(&dir).unwrap().is_some_and(|l| l.is_empty()));
         crate::vault::delete(VAULT, &dir);
+        // There, but it can't be opened.
+        let name: String = format!("{VAULT} ({})", dir.display()).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        std::fs::create_dir(dir.join(format!("{name}.secret"))).unwrap();
+        assert!(read(&dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

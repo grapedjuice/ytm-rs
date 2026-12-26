@@ -98,10 +98,19 @@ impl App {
         } else {
             a
         };
+        // While a phone plays the music, they go to it.
+        let a = if self.phone_plays() {
+            match self.phone_action(a) {
+                Some(a) => a,
+                None => return,
+            }
+        } else {
+            a
+        };
         match a {
             // Clicking the song that's already playing pauses/resumes it, not restart it —
             // unless it's clicked in another list than the queue's, which plays it again from there.
-            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && self.resume_at.is_none() && !self.click_replays() => {
+            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && (self.resume_at.is_none() || self.phone_plays()) && !self.click_replays() => {
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
@@ -723,6 +732,12 @@ impl App {
         if tracks.is_empty() {
             return;
         }
+        if self.queue_is_phones() && self.queue.index.is_some() {
+            if !self.phone_is_gone() && self.phone_adds(tracks, next) {
+                self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
+            }
+            return;
+        }
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
         let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
         let start = if !next && self.queue_up_next {
@@ -914,11 +929,13 @@ impl App {
         }
     }
 
-    /// Plays on `to` from now on, `name` saying which it is while it isn't found.
+    /// Plays on `to` from now on, `name` saying which it is while it isn't found. Music that's
+    /// on a phone comes back to it, also when it was the one picked already.
     pub(super) fn set_destination(&mut self, to: crate::destination::Destination, name: String) {
         self.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
         self.destination = to;
         self.destination_name = name;
+        self.back_from_phone();
     }
 
     /// The keyboard shortcut for it (Settings > Keyboard shortcuts): jump between the two
@@ -927,7 +944,10 @@ impl App {
     /// back: the toast says so rather than that it's playing there.
     pub(super) fn toggle_pinned_device(&mut self) {
         use crate::destination::Destination;
-        let Some((to, name)) = next_pin(&self.destination, self.pinned_a.clone(), self.pinned_b.clone()) else {
+        // On a phone it's playing through neither: the first one is next.
+        let on_phone = self.phone_place().is_some();
+        let playing = if on_phone { None } else { Some(&self.destination) };
+        let Some((to, name)) = next_pin(playing, self.pinned_a.clone(), self.pinned_b.clone()) else {
             return;
         };
         let said = match &to {
@@ -1072,12 +1092,12 @@ pub(super) fn picked_track(a: &Action) -> Option<Track> {
 
 /// The pinned device a switch goes to: the one the app isn't playing through. With one
 /// pin or none, or the same device pinned twice, there is nowhere to go.
-fn next_pin(current: &crate::destination::Destination, a: Option<super::Pin>, b: Option<super::Pin>) -> Option<super::Pin> {
+fn next_pin(current: Option<&crate::destination::Destination>, a: Option<super::Pin>, b: Option<super::Pin>) -> Option<super::Pin> {
     let (Some(a), Some(b)) = (a, b) else { return None };
     if a.0 == b.0 {
         return None;
     }
-    if *current == a.0 { Some(b) } else { Some(a) }
+    if current == Some(&a.0) { Some(b) } else { Some(a) }
 }
 
 /// Whether a link to it opens for others: an uploaded album's or artist's page opens
@@ -1569,14 +1589,15 @@ mod pinned_device_tests {
         let card = |id: &str| (Destination::Local(Some(id.to_owned())), id.to_owned());
         let (a, b) = (card("a"), card("b"));
         // Playing through A: to B. Playing through B, or the system's default: to A.
-        assert_eq!(next_pin(&Destination::Local(Some("a".into())), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("b".into()))));
-        assert_eq!(next_pin(&Destination::Local(Some("b".into())), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
-        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(Some("a".into()))), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("b".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(Some("b".into()))), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(None)), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
         // One pin or none: nowhere to go.
-        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), None), None);
-        assert_eq!(next_pin(&Destination::Local(None), None, None), None);
+        assert_eq!(next_pin(None, Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(None)), Some(a.clone()), None), None);
+        assert_eq!(next_pin(Some(&Destination::Local(None)), None, None), None);
         // The same card pinned twice, as saved by hand: nowhere to go either.
-        assert_eq!(next_pin(&Destination::Local(Some("a".into())), Some(a.clone()), Some(a.clone())), None);
-        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some((a.0.clone(), "other name".into()))), None);
+        assert_eq!(next_pin(Some(&Destination::Local(Some("a".into()))), Some(a.clone()), Some(a.clone())), None);
+        assert_eq!(next_pin(Some(&Destination::Local(None)), Some(a.clone()), Some((a.0.clone(), "other name".into()))), None);
     }
 }

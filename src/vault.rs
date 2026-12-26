@@ -255,6 +255,21 @@ mod either {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     static REFUSED: Refused = Refused::new();
 
+    /// Whether the store may hold a secret it failed to hand over. On Linux it's often not
+    /// there at all, and what was saved is in the file.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    fn may_hold(e: &anyhow::Error) -> bool {
+        !cfg!(target_os = "linux") || locked(e)
+    }
+
+    /// Whether it's the Secret Service that's locked. One with no default keyring gives the
+    /// same error around another: it has looked in all the others by then, and found nothing.
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub fn locked(e: &anyhow::Error) -> bool {
+        matches!(e.downcast_ref(), Some(keyring::Error::NoStorageAccess(e)) if format!("{e:?}") != "NoResult")
+    }
+
+    /// An error: there may be one, but it can't be read.
     pub fn get(key: &str, dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         // The file first: `set` removes it whenever the store takes a save, so one that's
         // there holds a save the store refused, newer than what the store kept (Google's
@@ -265,12 +280,16 @@ mod either {
             return Ok(Some(s));
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        if use_store() && !REFUSED.has(key) {
+        if use_store() {
+            anyhow::ensure!(!REFUSED.has(key), "the Keychain refused it before");
             match super::store::get(key) {
                 Ok(Some(s)) => return Ok(Some(s)),
                 Ok(None) => {}
                 Err(e) => {
                     REFUSED.note(key);
+                    if may_hold(&e) {
+                        return Err(e);
+                    }
                     log::debug!("credential store unavailable: {e:#}");
                 }
             }
@@ -306,9 +325,14 @@ mod either {
 
 use either as backend;
 
-/// The secret saved under `name`, if any.
+/// The secret saved under `name`, if any. An error: there may be one, but it can't be read.
+pub fn read(name: &str, data_dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    backend::get(&key(name, data_dir), data_dir)
+}
+
+/// The secret saved under `name`, if any that can be read.
 pub fn get(name: &str, data_dir: &Path) -> Option<Vec<u8>> {
-    backend::get(&key(name, data_dir), data_dir).unwrap_or_else(|e| {
+    read(name, data_dir).unwrap_or_else(|e| {
         log::warn!("couldn't read {name} from the credential store: {e:#}");
         None
     })
@@ -321,6 +345,35 @@ pub fn set(name: &str, data_dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
 pub fn delete(name: &str, data_dir: &Path) {
     if let Err(e) = backend::delete(&key(name, data_dir), data_dir) {
         log::warn!("couldn't delete {name} from the credential store: {e:#}");
+    }
+}
+
+#[cfg(all(test, any(windows, target_os = "linux", target_os = "macos")))]
+mod answers {
+    /// Named as the Secret Service's own are, which are made in a crate of the keyring's.
+    #[derive(Debug)]
+    enum Answer {
+        Locked,
+        NoResult,
+        Prompt,
+    }
+
+    impl std::fmt::Display for Answer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("no secret")
+        }
+    }
+
+    impl std::error::Error for Answer {}
+
+    #[test]
+    fn no_default_keyring_isnt_a_locked_one() {
+        let locked = |e: keyring::Error| super::either::locked(&e.into());
+        assert!(locked(keyring::Error::NoStorageAccess(Box::new(Answer::Locked))));
+        assert!(locked(keyring::Error::NoStorageAccess(Box::new(Answer::Prompt))));
+        assert!(!locked(keyring::Error::NoStorageAccess(Box::new(Answer::NoResult))));
+        assert!(!locked(keyring::Error::PlatformFailure(Box::new(Answer::Locked))));
+        assert!(!locked(keyring::Error::NoEntry));
     }
 }
 

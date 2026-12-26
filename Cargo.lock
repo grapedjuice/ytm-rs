@@ -8694,6 +8694,7 @@ dependencies = [
  "global-hotkey",
  "hkdf",
  "hmac",
+ "if-addrs",
  "image",
  "keyring",
  "ksni",

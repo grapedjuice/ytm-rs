@@ -222,6 +222,7 @@ settings-reverb-hall = Hall
 settings-reverb-big-hall = Big hall
 settings-bass-desc = Lifts the lows, on top of the equalizer. Only you hear it: downloads don't get it.
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
+settings-playback-speed-phone-note = Your phone is playing, at its own speed and without these effects. They're back when the music plays on this computer.
 
 ## Remembered songs: those with an equalizer, speed and effects of their own.
 
@@ -474,6 +475,69 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
+# The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
+settings-link-phone = Aeri on your phone
+# A name, like the app's own.
+settings-link = Aeri Link
+settings-link-desc = Play on this computer or a phone you pair, control either from the other and keep both in sync, on your home network.
+settings-link-pair = Pair a phone
+settings-link-pair-desc = Get a code to type on the phone. Both need to be on the same network.
+settings-link-show-code = Show code
+# A notice once a phone typed the code. { $name } is the phone's name.
+settings-link-paired = Paired with { $name }.
+# Under a paired phone's name: it's connected at this moment, or when it last was.
+settings-link-here-now = Connected now
+settings-link-here-moment = Last here a moment ago
+settings-link-here-minutes =
+    { $count ->
+        [one] Last here { $count } minute ago
+       *[other] Last here { $count } minutes ago
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] Last here { $count } hour ago
+       *[other] Last here { $count } hours ago
+    }
+settings-link-here-days =
+    { $count ->
+        [one] Last here { $count } day ago
+       *[other] Last here { $count } days ago
+    }
+# The button beside a paired phone's name: it has to be paired again to connect after this.
+settings-link-forget = Forget
+# A notice after that, when it couldn't be saved. { $name } is the phone's name.
+settings-link-not-forgotten = Couldn't forget { $name } for good, so it will be back the next time Aeri starts.
+# The heading above the paired phones in the "Play on" menu, where a click moves the music to one.
+settings-link-your-phone = Your phone
+# There, under the name of a phone that isn't connected. "It" is the phone.
+settings-link-open-there = Open Aeri on it to connect
+# There, under the name of the phone that plays, while the connection to it is lost.
+settings-link-reconnecting = Reconnecting…
+# The player bar's "Play on" button then. { $name } is the phone's name.
+settings-link-reconnecting-to = Reconnecting to { $name }…
+# A notice when the phone { $name } didn't take over the music: it plays on here.
+settings-link-not-moved = Couldn't move the music to { $name }
+# A notice when the music, which plays on the phone { $name }, didn't come back to this computer.
+settings-link-not-back = Couldn't bring the music back from { $name }
+# A notice when a song that's a file on this computer was to play on the phone { $name }.
+settings-link-cant-play = { $name } can't play files from this computer
+# In place of its title, a song that only exists on the phone { $name }, which plays it.
+settings-link-their-song = A song on { $name }
+# The sources are the ones added under Playback › Sources. { $name } is the phone's name.
+settings-link-share-sources = Share my sources with { $name }
+settings-link-share-sources-desc = Sends your sources' addresses, with any key in them, to { $name } over the encrypted connection.
+# After the line above, for sources whose address is of this computer itself.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] { $count } source on this computer itself is left out.
+       *[other] { $count } sources on this computer itself are left out.
+    }
+# A notice when sources arrived from the phone { $name }.
+settings-link-sources-added =
+    { $count ->
+        [one] Added { $count } source from { $name }. It's on, but not used for downloads.
+       *[other] Added { $count } sources from { $name }. They're on, but not used for downloads.
+    }
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.

@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn high_refresh_without_vsync_is_still_held() {
         assert_eq!(hold(true, false, Duration::ZERO), Some(MS(1)));
-        assert_eq!(hold(true, false, MS(1)), None);
+        assert_eq!(hold(true, false, Duration::from_micros(400)), Some(Duration::from_micros(600)));
     }
 
     #[test]

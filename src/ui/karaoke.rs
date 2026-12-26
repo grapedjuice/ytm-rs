@@ -1667,7 +1667,7 @@ impl View {
         let view_h = rect.height();
         // The pill shows a line whole when it fits with the margin its clip band keeps
         // (`pill_lyrics`) clear of the edge fade; a taller one pages through it row by row.
-        let fits = |h: f32| f.own.follow && h + 12.0 <= view_h;
+        let fits = |h: f32| f.own.follow && h + (12.0 - cfg.padding * 2.0).max(0.0) <= view_h;
         if f.soft {
             // The line being sung stays at the centre of the view: a height change moves
             // that centre by half of it, so the scroll moves by the same half.
@@ -2001,7 +2001,7 @@ impl View {
             if on {
                 // The pill shows a line that fits it whole; a taller one scrolls through
                 // its window row by row, showing the row being sung.
-                active_h = if f.own.follow && !fits(b.height) { b.height.min(line_h) } else { b.height };
+                active_h = if f.own.follow && !fits(b.height) { b.height.min(line_h + cfg.padding * 2.0) } else { b.height };
             }
             let (past_t, up_t) = if richsync { (&cfg.past, &cfg.upcoming) } else { (&cfg.past_lines, &cfg.upcoming_lines) };
             let is_past = match first_active {

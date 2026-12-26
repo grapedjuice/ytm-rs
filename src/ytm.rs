@@ -2204,61 +2204,30 @@ pub async fn history_more(api: &Api, token: &str) -> anyhow::Result<HistoryPage>
     Ok(parse_history_page(&v))
 }
 
-fn push_history_shelf(shelf: &Value, seen: &mut std::collections::HashSet<String>, tracks: &mut Vec<Track>) -> Option<String> {
-    let items = arr(&shelf["contents"]);
-    for item in items {
-        if let Some(t) = list_item(&item["musicResponsiveListItemRenderer"])
-            && seen.insert(t.id.clone())
-        {
-            tracks.push(t);
-        }
-    }
-    continuation(shelf).or_else(|| item_token(items))
-}
-
+/// Reads a page of history in any form it comes in: the first page's groups (Today,
+/// Yesterday...), the next ones', or rows alone. Every group's songs count, whichever of them
+/// has the token.
 fn parse_history_page(v: &Value) -> HistoryPage {
-    let mut tracks = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut token = None;
-    let sec = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
-    if !sec.is_null() {
-        let sections = arr(&sec["contents"]);
-        for s in sections {
-            let shelf = &s["musicShelfRenderer"];
-            if !shelf.is_null() {
-                token = token.or_else(|| push_history_shelf(shelf, &mut seen, &mut tracks));
-            }
-        }
-        return HistoryPage { tracks, continuation: token.or_else(|| continuation(sec)).or_else(|| item_token(sections)) };
-    }
+    let first = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+    let next = &v["continuationContents"]["sectionListContinuation"];
+    let lone = &v["continuationContents"]["musicShelfContinuation"];
     let appended = arr(&v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"]);
-    if !appended.is_empty() {
-        for item in appended {
-            let shelf = &item["musicShelfRenderer"];
-            if !shelf.is_null() {
-                token = token.or_else(|| push_history_shelf(shelf, &mut seen, &mut tracks));
-            } else if let Some(t) = list_item(&item["musicResponsiveListItemRenderer"])
-                && seen.insert(t.id.clone())
-            {
-                tracks.push(t);
-            }
-        }
-        return HistoryPage { tracks, continuation: token.or_else(|| item_token(appended)) };
-    }
-    let shelf = &v["continuationContents"]["musicShelfContinuation"];
-    if !shelf.is_null() {
-        let next = push_history_shelf(shelf, &mut seen, &mut tracks);
-        return HistoryPage { tracks, continuation: next };
-    }
-    let sec = &v["continuationContents"]["sectionListContinuation"];
-    let sections = arr(&sec["contents"]);
-    for s in sections {
-        let shelf = &s["musicShelfRenderer"];
-        if !shelf.is_null() {
-            token = token.or_else(|| push_history_shelf(shelf, &mut seen, &mut tracks));
-        }
-    }
-    HistoryPage { tracks, continuation: token.or_else(|| continuation(sec)).or_else(|| item_token(sections)) }
+    let sections = || arr(&first["contents"]).iter().chain(arr(&next["contents"])).chain(appended);
+    let shelves = || sections().map(|s| &s["musicShelfRenderer"]).chain([lone]);
+    let mut seen = std::collections::HashSet::new();
+    let tracks = shelves()
+        .flat_map(|s| arr(&s["contents"]))
+        .chain(appended)
+        .filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"]))
+        .filter(|t| seen.insert(t.id.clone()))
+        .collect();
+    // The list's own token goes on with the groups after these; a group's, only with that one.
+    let continuation = [first, next]
+        .into_iter()
+        .find_map(|list| continuation(list).or_else(|| item_token(arr(&list["contents"]))))
+        .or_else(|| item_token(appended))
+        .or_else(|| shelves().filter_map(|s| continuation(s).or_else(|| item_token(arr(&s["contents"])))).next_back());
+    HistoryPage { tracks, continuation }
 }
 
 /// Songs the account uploaded (Library > Uploads on music.youtube.com).
@@ -7113,5 +7082,14 @@ mod podcast_tests {
         let page5 = super::parse_history_page(&last);
         assert_eq!(page5.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["ggggggggggg"]);
         assert_eq!(page5.continuation, None);
+
+        // A group with a token of its own doesn't hide the songs of those after it, and the
+        // list's token is the one that goes on.
+        let mut groups = first.clone();
+        let list = &mut groups["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+        list["contents"][0]["musicShelfRenderer"]["continuations"] = json!([{"nextContinuationData": {"continuation": "TODAY_P2"}}]);
+        let page = super::parse_history_page(&groups);
+        assert_eq!(page.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+        assert_eq!(page.continuation.as_deref(), Some("HIST_P2"));
     }
 }

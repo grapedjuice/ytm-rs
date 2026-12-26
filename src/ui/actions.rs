@@ -125,18 +125,12 @@ impl App {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
                 let fill = self.page_fill(&tracks);
-                if fill.as_ref().is_some_and(|f| f.id == super::HISTORY_LIST) {
-                    self.request_history_more();
-                }
                 self.play_list_filling(self.listed(tracks), i, fill);
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
                 let fill = self.page_fill(&tracks);
-                if fill.as_ref().is_some_and(|f| f.id == super::HISTORY_LIST) {
-                    self.request_history_more();
-                }
                 self.play_shuffled(self.listed(tracks), fill);
             }
             Action::TogglePlay => self.toggle(),
@@ -634,11 +628,14 @@ impl App {
         !super::queue::pauses_in(self.page_queue_list().as_ref(), self.queue_list.as_ref(), self.queue.plays_elsewhere())
     }
 
-    /// `tracks` are all of the playlist or history on screen that's still coming in: the rest follows.
-    fn page_fill(&self, tracks: &[Track]) -> Option<QueueFill> {
-        if self.page == Page::Library(super::LibTab::History) {
-            let h = self.history.as_ref().filter(|h| h.continuation.is_some() && h.tracks.len() == tracks.len())?;
-            return Some(QueueFill { id: super::HISTORY_LIST.to_owned(), load: h.load, ran_out: false });
+    /// `tracks` are all of the playlist on screen that's still coming in, or of the history so
+    /// far: the rest follows.
+    fn page_fill(&mut self, tracks: &[Track]) -> Option<QueueFill> {
+        if self.page == Page::Library(LibTab::History) {
+            let pages = self.history.as_ref().filter(|h| h.pages.more() && h.tracks.len() == tracks.len())?.pages.clone();
+            let load = self.next_load();
+            self.history_queue = Some((load, pages));
+            return Some(QueueFill { id: super::HISTORY_LIST.to_owned(), load, ran_out: false });
         }
         let id = self.page_list().filter(|id| self.receiving(id))?;
         let o = self.opened(id).filter(|o| o.c.tracks.len() == tracks.len())?;

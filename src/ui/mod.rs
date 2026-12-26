@@ -22,6 +22,7 @@ mod dialogs;
 mod edge_fade;
 mod find;
 mod hidden;
+mod history_pages;
 mod hotkeys;
 mod integrations;
 mod jam;
@@ -86,6 +87,7 @@ use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
 use crate::ytm::Scope;
+use history_pages::HistoryPages;
 use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
 use queue::Queue;
 use shuffle::{shuffle, shuffle_to_play};
@@ -535,14 +537,13 @@ pub struct HomeState {
 
 pub(super) const HISTORY_LIST: &str = "FEmusic_history";
 
-/// Listening history loaded so far, the token for older plays, and whether a page is on its way.
+/// How many songs a queue started from the history still has to come when it asks for more.
+const HISTORY_AHEAD: usize = 50;
+
+/// The History tab: the songs loaded so far, and its place in the pages.
 pub struct HistoryState {
     pub tracks: Vec<Track>,
-    pub continuation: Option<String>,
-    /// The tokens asked for so far: one that comes back again ends the list.
-    pub used: HashSet<String>,
-    pub loading_more: bool,
-    pub load: u64,
+    pub pages: HistoryPages,
 }
 
 /// Listen again's own page: the cards loaded so far, the token for the page after them,
@@ -743,7 +744,8 @@ pub struct App {
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<HistoryState>,
-    history_loads: u64,
+    /// The place in the history of the queue started from it, with that queue's fill.
+    history_queue: Option<(u64, HistoryPages)>,
     listen_again: Option<ListenAgainState>,
     /// The last request for it: an earlier one's late answer is dropped.
     listen_again_asked: u64,
@@ -1632,7 +1634,7 @@ impl App {
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
-            history_loads: 0,
+            history_queue: None,
             listen_again: None,
             listen_again_asked: 0,
             uploads: None,
@@ -2378,15 +2380,22 @@ impl App {
         self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
     }
 
+    /// The History tab is near its end.
     pub(super) fn request_history_more(&mut self) {
-        let Some(h) = &mut self.history else { return };
-        if h.loading_more {
-            return;
+        if let Some(token) = self.history.as_mut().and_then(|h| h.pages.ask()) {
+            self.backend.request(Req::HistoryMore(token));
         }
-        let Some(token) = h.continuation.clone() else { return };
-        h.loading_more = true;
-        h.used.insert(token.clone());
-        self.backend.request(Req::HistoryMore(token));
+    }
+
+    /// Every frame: a queue started from the history gets older songs as it runs low, not the
+    /// whole history at once.
+    fn sync_history_queue(&mut self) {
+        if let Some((load, pages)) = &mut self.history_queue
+            && self.queue.runs_low(HISTORY_LIST, *load, HISTORY_AHEAD)
+            && let Some(token) = pages.ask()
+        {
+            self.backend.request(Req::HistoryMore(token));
+        }
     }
 
     /// The Show all open on the search page shown.
@@ -2795,6 +2804,7 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.sync_history_queue();
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.

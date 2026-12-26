@@ -2357,11 +2357,11 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             ui.add_space(8.0);
             list(ui, &rows, &app.liked, &h.tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
             let mut load = false;
-            if h.continuation.is_some() {
+            if h.pages.more() {
                 let top = ui.cursor().top();
                 widgets::skeleton(ui, now, 1, 48.0);
                 let near = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 600.0..=ui.cursor().top());
-                load = !h.loading_more && ui.is_rect_visible(near);
+                load = ui.is_rect_visible(near);
             }
             if load {
                 app.request_history_more();

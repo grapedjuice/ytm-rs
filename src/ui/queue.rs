@@ -354,6 +354,12 @@ impl Queue {
         self.index.is_some_and(|i| i + 1 >= self.entries.len())
     }
 
+    /// Whether the queue fills from `id` (its load `load`) and has fewer than `ahead` songs
+    /// still to come.
+    pub fn runs_low(&self, id: &str, load: u64, ahead: usize) -> bool {
+        self.fill.as_ref().is_some_and(|f| f.id == id && f.load == load) && self.entries.len().saturating_sub(self.index.map_or(0, |i| i + 1)) < ahead
+    }
+
     /// Whether playback goes past `t`, one of the queue's songs: it's in `hidden`, and not
     /// asked for (`hidden_asked`).
     pub fn skips(&self, hidden: &Hidden, t: &Track) -> bool {
@@ -1860,6 +1866,19 @@ mod tests {
         assert!(q.fill.is_none());
         assert!(q.advance());
         assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn a_queue_runs_low_only_while_it_fills() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(["a", "b", "c", "d"].map(track).into(), 0, filling("PL1", 1));
+        assert!(!q.runs_low("PL1", 1, 3) && q.runs_low("PL1", 1, 4));
+        q.advance();
+        assert!(q.runs_low("PL1", 1, 3));
+        assert!(!q.runs_low("PL1", 2, 3) && !q.runs_low("PL2", 1, 3), "another list's or load's");
+        // The last page is in.
+        q.fill_from("PL1", 1, Vec::<Track>::new(), false, true);
+        assert!(!q.runs_low("PL1", 1, 3));
     }
 
     #[test]

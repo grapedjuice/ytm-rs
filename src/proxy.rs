@@ -89,13 +89,22 @@ fn has_proxy(s: &Setting) -> bool {
     }
 }
 
-/// Whether https requests go through a proxy this run: one set here, the system's, or the
-/// environment's, which reqwest goes by where Windows has none. (`HTTP_PROXY` isn't for https.)
+/// Whether requests go through a proxy this run: one set here, or the system's.
 pub fn in_use() -> bool {
     match active() {
         Setting::Custom(_) => true,
-        Setting::System => system().or_else(env_proxy_https).is_some(),
+        Setting::System => system().is_some(),
         Setting::Off => false,
+    }
+}
+
+/// Whether https requests to `host` go through a proxy: `in_use`'s, or the environment's,
+/// which reqwest goes by where Windows has none, except for what `NO_PROXY` sends direct.
+pub fn carries(host: &str) -> bool {
+    match active() {
+        Setting::System if cfg!(windows) && system().is_some() => true,
+        Setting::System => env_proxy_https().is_some() && !no_proxy(host),
+        _ => in_use(),
     }
 }
 

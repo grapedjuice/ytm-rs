@@ -383,8 +383,11 @@ fn class_of_addrs(addrs: impl IntoIterator<Item = IpAddr>) -> Class {
 /// let in. Nor through a proxy, which looks names up itself.
 async fn place(state: &State, url: &Url) -> Class {
     let class = class_of(url);
-    let (Class::Public, "https", Some(url::Host::Domain(name)), false) = (class, url.scheme(), url.host(), crate::proxy::in_use()) else { return class };
+    let (Class::Public, "https", Some(url::Host::Domain(name))) = (class, url.scheme(), url.host()) else { return class };
     let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if crate::proxy::carries(&name) {
+        return class;
+    }
     if let Some(known) = fresh(&state.inner().places, &name) {
         return known;
     }
@@ -2139,7 +2142,7 @@ mod tests {
         let url = Url::parse("https://music.example.com/t0ken").unwrap();
         keep(&mut state.inner().places, "music.example.com", Instant::now() + REMEMBER, Class::Local);
         // (Through a proxy the name is the proxy's to look up, and nothing is local by it.)
-        assert_eq!(place(&state, &url).await, if crate::proxy::in_use() { Class::Public } else { Class::Local });
+        assert_eq!(place(&state, &url).await, if crate::proxy::carries("music.example.com") { Class::Public } else { Class::Local });
         // What says where it is isn't looked up, and plain http never is.
         assert_eq!(place(&state, &Url::parse("https://192.168.1.5/a").unwrap()).await, Class::Local);
         assert_eq!(place(&state, &Url::parse("https://8.8.8.8/a").unwrap()).await, Class::Public);

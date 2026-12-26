@@ -716,6 +716,8 @@ impl App {
             Some(_) if self.jam.active() => self.set_sleep(None),
             Some(Sleep::At(at)) if at <= std::time::Instant::now() => {
                 self.sleep = None;
+                // Nor does a list still coming in play on when its next songs arrive.
+                self.queue.started();
                 // The audio thread's pause doesn't hold back a song still loading: it would
                 // start once it came. Call it off, to wait where it was for Play.
                 if self.buffering {

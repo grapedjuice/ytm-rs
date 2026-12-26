@@ -463,8 +463,9 @@ impl App {
                     && let Some(new) = pages.answer(&token, &tracks, next)
                 {
                     let (load, more) = (*load, pages.more());
-                    let playing_it = self.queue_list == Some(super::queue::QueueList::History);
-                    self.fill_queue_with(HISTORY_LIST, load, new.into_iter().map(Into::into).collect(), more, playing_it);
+                    // Its fill has this load only while the queue is the one started then, whatever
+                    // a Shuffle that found nothing to play has put in `queue_list` since.
+                    self.fill_queue_with(HISTORY_LIST, load, new.into_iter().map(Into::into).collect(), more, true);
                 }
             }
             Resp::ListenAgain { asked, .. } if asked != self.listen_again_asked => {}

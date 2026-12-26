@@ -640,8 +640,8 @@ impl App {
         match undo {
             Undo::Queue(_) if self.jam.guest() => self.toast(crate::tr!("jam-host-only-queue")),
             Undo::Queue(saved) => {
-                let (source, list) = (&self.queue_source, &self.queue_list);
-                let playing_it = |id: &str| matches!(source, Some(Target::Playlist(p)) if p == id) || (id == HISTORY_LIST && *list == Some(queue::QueueList::History));
+                let source = &self.queue_source;
+                let playing_it = |id: &str| id == HISTORY_LIST || matches!(source, Some(Target::Playlist(p)) if p == id);
                 let Some(go_on) = self.queue.restore(saved, playing_it) else {
                     return self.toast(crate::tr!("status-queue-changed"));
                 };

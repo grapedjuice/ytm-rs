@@ -2,11 +2,11 @@
 //! told, what its commands do, moving the music between the two (`there.rs` and `place.rs` have
 //! what's on the phone), what's kept the same on both, and its part of Settings › Connections.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use egui::Ui;
@@ -15,7 +15,6 @@ use serde_json::{Map, Value, json};
 use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, saved_sources, valid_artist};
 use crate::audio::Normalize;
 use crate::model::Track;
-use crate::preset;
 use crate::remote::RepeatMode;
 use crate::sources::{AddError, UserSource, shown};
 
@@ -33,8 +32,8 @@ mod there;
 
 /// How long a change made here rests before it's looked at: a slider may still be moving.
 const REST: Duration = Duration::from_millis(1500);
-/// How often all that's kept the same is looked at, for what `Seen` doesn't tell: a theme's
-/// file that was changed or deleted by hand.
+/// How often all that's kept the same is looked at, whether or not `Seen` told of a change.
+/// The first look is as soon as there's a phone.
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long the app waits as it closes for its settings to be on the disk.
 const SAVED_IN: Duration = Duration::from_secs(1);
@@ -47,8 +46,7 @@ const AFTER: usize = 500;
 const SETTLE: Duration = Duration::from_millis(400);
 /// This far (ms) from where playing on would have brought it, the position was moved.
 const MOVED: u64 = 1000;
-/// The most themes and sources there can be with a phone's among them.
-const THEMES: usize = 300;
+/// The most sources there can be with a phone's among them.
 const SOURCES: usize = 50;
 /// How much of a message the items in it may take (bytes): the rest is for what's around them.
 const ITEMS: usize = LARGE - 64 * 1024;
@@ -167,13 +165,9 @@ enum SourceTimes {
     Read,
 }
 
-/// A theme's file as it was last read: its time and size, and its hash.
-type ThemeFile = (Option<SystemTime>, u64, String);
-
 /// What's kept the same as it was a frame ago, as far as a change of it is seen at no cost.
 #[derive(Clone)]
 struct Seen {
-    themes: u64,
     sound: (Eq, bool, Normalize),
     /// Held on to, so whoever changes it makes a new one.
     hidden: Arc<Hidden>,
@@ -184,7 +178,6 @@ impl Seen {
     /// The kinds that may have changed since `before`.
     fn changed(&self, before: &Seen) -> impl Iterator<Item = Kind> {
         let changed = [
-            (Kind::Themes, self.themes != before.themes),
             (Kind::Sound, self.sound != before.sound),
             (Kind::Hidden, !Arc::ptr_eq(&self.hidden, &before.hidden)),
             (Kind::Sources, self.sources != before.sources),
@@ -214,7 +207,6 @@ pub(super) struct Phones {
     changed: BTreeMap<Kind, (u64, Instant)>,
     /// The number the settings hold of the last `link.json` (see `Ledger::hold`).
     stamp: u64,
-    themes: HashMap<String, ThemeFile>,
     answered: Arc<Mutex<Vec<Answered>>>,
     source_times: SourceTimes,
     /// What phones said about their sources before this computer's own were read.
@@ -573,7 +565,6 @@ impl App {
     /// Every frame: note what was changed here since the last one, and when.
     fn notice_changes(&mut self) {
         let now = Seen {
-            themes: preset::changes(),
             sound: (self.usual_sound().eq, self.eq_no_clip, self.normalize),
             hidden: Arc::clone(&self.hiding),
             sources: crate::sources::changes(),
@@ -1076,13 +1067,13 @@ impl App {
     /// Send a phone the things it asked for.
     fn put_to_phone(&mut self, serial: u64, kind: Kind, ids: &[String]) {
         self.look_for_changes(kind);
-        let values = if kind == Kind::Themes { BTreeMap::new() } else { self.values(kind) };
-        let (dir, since) = (self.themes_dir(), self.phones.since(serial, kind));
+        let values = self.values(kind);
+        let since = self.phones.since(serial, kind);
         let Some(ledger) = &self.phones.ledger else { return };
         let send = |items: Vec<Value>| self.phones.link.send(serial, &json!({ "t": "put", "kind": kind.key(), "items": items }));
         let (mut items, mut size, mut sent) = (Vec::new(), 0, 0);
         for id in ids {
-            let value = if kind == Kind::Themes { theme_value(&dir, id) } else { values.get(id).cloned() };
+            let value = values.get(id).cloned();
             let item = match (value, ledger.at(kind, id, since), ledger.deleted(kind, id, since)) {
                 (Some(data), Some(at), _) => json!({ "id": id, "at": at, "data": data }),
                 (None, _, Some(at)) => json!({ "id": id, "at": at, "del": true }),
@@ -1130,7 +1121,6 @@ impl App {
         }
         log::info!("link: {} {} from the phone", items.len(), kind.key());
         match kind {
-            Kind::Themes => self.take_themes(&items),
             Kind::Sound => self.take_sound(&items),
             Kind::Hidden => self.change_hidden(|h| take_hidden(h, &items)),
             Kind::Sources => return self.take_sources(serial, items),
@@ -1163,65 +1153,16 @@ impl App {
     }
 
     /// What there is here of `kind` that's kept the same, each with its hash.
-    fn hashes(&mut self, kind: Kind) -> BTreeMap<String, String> {
-        if kind != Kind::Themes {
-            return self.values(kind).into_iter().map(|(id, value)| (id, hash(&value.to_string()))).collect();
-        }
-        let dir = self.themes_dir();
-        let known = std::mem::take(&mut self.phones.themes);
-        for p in preset::installed().into_iter().filter(|p| can_share(kind, &p.id)) {
-            let path = dir.join(format!("{}.json", p.id));
-            let before = known.get(&p.id);
-            let file = match std::fs::metadata(&path) {
-                Ok(m) => {
-                    let (time, size) = (m.modified().ok(), m.len());
-                    match before {
-                        Some(b) if (b.0, b.1) == (time, size) => Some(b.clone()),
-                        _ => std::fs::read_to_string(&path).ok().map(|text| (time, size, hash(&text))),
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(_) => None,
-            };
-            // One that can't be read just now is as it was.
-            if let Some(file) = file.or_else(|| before.cloned()) {
-                self.phones.themes.insert(p.id.clone(), file);
-            }
-        }
-        self.phones.themes.iter().map(|(id, (_, _, hash))| (id.clone(), hash.clone())).collect()
+    fn hashes(&self, kind: Kind) -> BTreeMap<String, String> {
+        self.values(kind).into_iter().map(|(id, value)| (id, hash(&value.to_string()))).collect()
     }
 
-    /// The same, each with its value: all but the themes, whose files are read as they're sent.
+    /// The same, each with its value.
     fn values(&self, kind: Kind) -> BTreeMap<String, Value> {
         match kind {
-            Kind::Themes => BTreeMap::new(),
             Kind::Sound => sound_values(self.usual_sound().eq, self.eq_no_clip, self.normalize),
             Kind::Hidden => hidden_values(&self.hiding),
             Kind::Sources => source_values(&crate::sources::current()),
-        }
-    }
-
-    /// Themes are installed, as from Settings › Themes, but not changed to.
-    fn take_themes(&mut self, items: &[Item]) {
-        let dir = self.themes_dir();
-        for item in items {
-            let Some(file) = item.data.as_ref().and_then(|d| d.get("file")).and_then(Value::as_str) else { continue };
-            let new = !preset::is_installed(&item.id);
-            if (new && preset::installed().len() >= THEMES) || super::theme_store::id_in(file).as_deref() != Some(item.id.as_str()) {
-                log::info!("link: theme {} left out", item.id);
-                continue;
-            }
-            // Here already, word for word.
-            if !new && std::fs::read_to_string(dir.join(format!("{}.json", item.id))).is_ok_and(|text| text == file) {
-                continue;
-            }
-            match preset::install(&dir, file) {
-                Ok(_) => {
-                    self.phones.themes.remove(&item.id);
-                    self.theme_replaced(&item.id);
-                }
-                Err(e) => log::info!("link: theme {} not installed: {e:?}", item.id),
-            }
         }
     }
 
@@ -1355,15 +1296,6 @@ impl App {
             self.toast(tr!("settings-link-sources-added", count = added, name = answered.from.as_str()));
         }
     }
-}
-
-/// A theme's value: the whole of its file.
-fn theme_value(dir: &std::path::Path, id: &str) -> Option<Value> {
-    if !preset::is_installed(id) {
-        return None;
-    }
-    let file = std::fs::read_to_string(dir.join(format!("{id}.json"))).ok()?;
-    Some(json!({ "file": file }))
 }
 
 /// Each as the settings save it.
@@ -1521,7 +1453,7 @@ mod tests {
     #[test]
     fn a_change_here_is_seen_at_the_next_frame() {
         let changed = |a: &Seen, b: &Seen| b.changed(a).collect::<Vec<_>>();
-        let before = Seen { themes: 1, sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1 };
+        let before = Seen { sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1 };
         let mut now = before.clone();
         assert!(changed(&before, &now).is_empty());
         // As `App::change_hidden` does it: with this one held, it can't be changed in place.
@@ -1529,7 +1461,7 @@ mod tests {
         assert_eq!(changed(&before, &now), [Kind::Hidden]);
         now.sound.0.gains[3] = 2.0;
         assert_eq!(changed(&before, &now), [Kind::Sound, Kind::Hidden]);
-        let all = Seen { themes: 2, sources: 2, ..now };
+        let all = Seen { sources: 2, ..now };
         assert_eq!(changed(&before, &all), Kind::ALL);
     }
 

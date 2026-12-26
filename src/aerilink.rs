@@ -1541,7 +1541,6 @@ pub fn take_message(n: u64) -> Value {
 /// Whether an item of `kind` can have this id.
 fn valid_item(kind: Kind, id: &str) -> bool {
     match kind {
-        Kind::Themes => crate::preset::valid_id(id) && !crate::preset::is_builtin(id),
         Kind::Sound => SOUND.contains(&id),
         Kind::Hidden => match id.split_once(':') {
             Some(("s", song)) => crate::jam::is_video_id(song),

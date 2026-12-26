@@ -1,7 +1,7 @@
 //! What Aeri Link keeps the same on this computer and a paired phone, and when each of it
 //! last changed.
 //!
-//! Nothing else in the app notes when a theme was installed or a song hidden. So this keeps
+//! Nothing else in the app notes when the equalizer was changed or a song hidden. So this keeps
 //! a hash and a time for every item, and looks at them all now and then: one whose hash is
 //! new or different changed since the last look. The hashes are only ever compared with this
 //! app's own, so a phone needn't write a value the same way.
@@ -11,8 +11,8 @@
 //! guess from one. That part is kept in the credential store, as the list itself is.
 //!
 //! What it says is here has to be on the disk before it is: if the app ended in between, what
-//! a phone sent last would look deleted at the next start, and go from the phone too. Themes
-//! and sources are saved as they come. The rest is in the settings (`app.ron`), so `link.json`
+//! a phone sent last would look deleted at the next start, and go from the phone too. Sources
+//! are saved as they come. The rest is in the settings (`app.ron`), so `link.json`
 //! waits for those (`hold`, `settle`). Both hold the same number, too: settings that weren't
 //! saved together with it say nothing of what was deleted (`settings_had`).
 //!
@@ -46,8 +46,6 @@ pub const MAX_ITEMS: usize = 20_000;
 /// The kinds of things kept the same, by the names a phone calls them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
-    /// Installed themes, but not which one is in use, nor that one was removed.
-    Themes,
     /// The equalizer and the loudness setting.
     Sound,
     /// Songs and artists hidden from their menus.
@@ -57,11 +55,10 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Themes, Kind::Sound, Kind::Hidden, Kind::Sources];
+    pub const ALL: [Kind; 3] = [Kind::Sound, Kind::Hidden, Kind::Sources];
 
     pub fn key(self) -> &'static str {
         match self {
-            Kind::Themes => "themes",
             Kind::Sound => "sound",
             Kind::Hidden => "hidden",
             Kind::Sources => "sources",
@@ -440,9 +437,9 @@ impl Ledger {
                 tell.push(id.clone());
             }
         }
-        // One that isn't told about is kept for good: without it, a theme removed here would
-        // come back from the phone, which still has it, and something that's no use here would
-        // be asked for again each time a phone connects.
+        // One that isn't told about is kept for good: without it, it would come back from the
+        // phone, which still has it, and something that's no use here would be asked for again
+        // each time a phone connects.
         if kind.deletes() {
             let before = marks.len();
             marks.retain(|_, m| !m.del || m.unfit || now.saturating_sub(m.at) < DELETED_FOR);
@@ -659,9 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn deletions_are_forgotten_in_time_and_a_removed_theme_is_not() {
+    fn deletions_are_forgotten_in_time_where_they_are_told() {
         let mut l = Ledger::default();
-        for kind in [Kind::Hidden, Kind::Themes] {
+        for kind in [Kind::Hidden, Kind::Sound] {
             l.walk(kind, &items(&[("x", "X")]), NOW);
             l.walk(kind, &items(&[]), NOW + 1);
             l.walk(kind, &items(&[]), NOW + 179 * DAY);
@@ -669,12 +666,12 @@ mod tests {
             l.walk(kind, &items(&[]), NOW + 181 * DAY);
         }
         assert!(l.kinds[&Kind::Hidden].is_empty());
-        // A theme's removal is this computer's own: never told, and the phone's copy of it
-        // isn't fetched, unless it changed since.
-        assert!(told(&l, Kind::Themes).is_empty());
-        assert!(l.wanted(Kind::Themes, &times(&[("x", 0)]), 0).is_empty());
-        assert!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64)]), 0).is_empty());
-        assert_eq!(l.wanted(Kind::Themes, &times(&[("x", NOW as i64 + 2)]), 0), ["x"]);
+        // A removal that isn't told stays this computer's own: the phone's copy isn't
+        // fetched, unless it changed since.
+        assert!(told(&l, Kind::Sound).is_empty());
+        assert!(l.wanted(Kind::Sound, &times(&[("x", 0)]), 0).is_empty());
+        assert!(l.wanted(Kind::Sound, &times(&[("x", NOW as i64)]), 0).is_empty());
+        assert_eq!(l.wanted(Kind::Sound, &times(&[("x", NOW as i64 + 2)]), 0), ["x"]);
     }
 
     #[test]
@@ -701,24 +698,24 @@ mod tests {
     #[test]
     fn what_neither_changed_is_left_to_the_phone() {
         let mut l = Ledger::default();
-        l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
-        assert!(l.wanted(Kind::Themes, &times(&[("midnight", 0)]), 0).is_empty());
-        assert_eq!(accepts(&l, Kind::Themes, "midnight", 0, false, NOW, 0), None);
+        l.walk(Kind::Sound, &items(&[("eq", "1")]), NOW);
+        assert!(l.wanted(Kind::Sound, &times(&[("eq", 0)]), 0).is_empty());
+        assert_eq!(accepts(&l, Kind::Sound, "eq", 0, false, NOW, 0), None);
         // It settled on one, whichever it was, and stamped it.
-        assert_eq!(l.wanted(Kind::Themes, &times(&[("midnight", 5)]), 0), ["midnight"]);
-        assert_eq!(accepts(&l, Kind::Themes, "midnight", 5, false, NOW, 0), Some(5));
+        assert_eq!(l.wanted(Kind::Sound, &times(&[("eq", 5)]), 0), ["eq"]);
+        assert_eq!(accepts(&l, Kind::Sound, "eq", 5, false, NOW, 0), Some(5));
     }
 
     #[test]
     fn a_deletion_is_only_taken_where_it_means_something() {
         let mut l = Ledger::default();
         l.walk(Kind::Hidden, &items(&[("s:a", "A")]), NOW);
-        l.walk(Kind::Themes, &items(&[("midnight", "one")]), NOW);
+        l.walk(Kind::Sound, &items(&[("eq", "1")]), NOW);
         // Nothing here to delete, or a kind that keeps its own.
         assert!(l.wanted(Kind::Hidden, &times(&[("s:x", -5)]), 0).is_empty());
         assert_eq!(accepts(&l, Kind::Hidden, "s:x", 5, true, NOW, 0), None);
-        assert!(l.wanted(Kind::Themes, &times(&[("midnight", -5)]), 0).is_empty());
-        assert_eq!(accepts(&l, Kind::Themes, "midnight", 5, true, NOW, 0), None);
+        assert!(l.wanted(Kind::Sound, &times(&[("eq", -5)]), 0).is_empty());
+        assert_eq!(accepts(&l, Kind::Sound, "eq", 5, true, NOW, 0), None);
         assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", -5)]), 0), ["s:a"]);
         // Even i64's own lowest, which has no positive of its own.
         assert_eq!(l.wanted(Kind::Hidden, &times(&[("s:a", i64::MIN)]), 0), ["s:a"]);
@@ -967,6 +964,21 @@ mod tests {
         assert_eq!(accepts(&l, Kind::Hidden, "s:more", 1, false, NOW, 0), None);
         // What's here already still changes.
         assert_eq!(accepts(&l, Kind::Hidden, "s:a", 1, false, NOW, 0), Some(1));
+    }
+
+    #[test]
+    fn a_file_with_notes_of_themes_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(format!("ytm-aerilink-themes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = r#"{"v":1,"id":"0123456789abcdef","stamp":3,"themes":{"ink":{"h":"ab","at":5}},"sound":{"eq":{"h":"cd","at":6}},"hidden":{"s:a":{"at":7,"del":true}}}"#;
+        std::fs::write(dir.join(FILE), text).unwrap();
+        let l = Ledger::load(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((l.id.as_str(), l.stamp, l.unsaved), ("0123456789abcdef", 3, false));
+        assert_eq!(l.kinds.keys().copied().collect::<Vec<_>>(), [Kind::Sound, Kind::Hidden]);
+        assert_eq!(told(&l, Kind::Sound), times(&[("eq", 6)]));
+        assert_eq!(told(&l, Kind::Hidden), times(&[("s:a", -7)]));
     }
 
     #[test]

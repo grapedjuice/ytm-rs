@@ -220,18 +220,6 @@ fn a_deletion_another_phone_tells_late_is_from_before_as_well() {
 }
 
 #[test]
-fn a_removed_theme_stays_removed_when_another_phone_has_it() {
-    let mut desk = Side::new(&[(Kind::Themes, &[("ink", "v1"), ("sea", "mine")])], 0);
-    desk.look(START);
-    desk.remove(Kind::Themes, "ink", START + MINUTE);
-    let mut phone = Side::new(&[(Kind::Themes, &[("ink", "v1")])], 0);
-    talk(&mut phone, &mut desk, START + DAY, START + DAY);
-    assert_eq!(desk.ids(Kind::Themes), ["sea"]);
-    // Nothing is lost by that: it stays where it is.
-    assert_eq!(phone.ids(Kind::Themes), ["ink", "sea"]);
-}
-
-#[test]
 fn imported_settings_delete_nothing_elsewhere_and_stand() {
     let mut phone = Side::new(&[(Kind::Hidden, &[ONE, TWO]), (Kind::Sound, &[("eq", "0")])], 0);
     let mut desk = Side::new(&[(Kind::Hidden, &[]), (Kind::Sound, &[("eq", "0")])], 0);

@@ -373,7 +373,7 @@ impl Fake {
     }
 }
 
-const ALL: [&str; 9] = ["remote", "play", "speed", "come", "control", "themes", "sound", "hidden", "sources"];
+const ALL: [&str; 8] = ["remote", "play", "speed", "come", "control", "sound", "hidden", "sources"];
 
 #[tokio::test]
 async fn a_phone_pairs_and_connects() {
@@ -388,7 +388,7 @@ async fn a_phone_pairs_and_connects() {
     let mut phone = desk.session(PHONE, &key, &ALL).await;
     let (serial, kinds) = desk.opened().await;
     // Sources aren't switched on for it here.
-    assert_eq!(kinds, [Kind::Themes, Kind::Sound, Kind::Hidden]);
+    assert_eq!(kinds, [Kind::Sound, Kind::Hidden]);
     phone.say(json!({ "t": "cmd", "n": 1, "k": "pause" })).await;
     assert_eq!(desk.asked().await, Ask::Cmd { n: 1, cmd: Cmd::Pause { moved: false } });
     {
@@ -645,7 +645,7 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     assert_eq!(caps, json!(ALL));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
-    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..8]).await;
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
     let (mut kinds, mut closed) = (None, false);
     while kinds.is_none() || !closed {
         match desk.event().await {
@@ -654,11 +654,23 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
             _ => panic!("something else happened"),
         }
     }
-    assert_eq!(kinds.unwrap(), [Kind::Themes, Kind::Sound, Kind::Hidden]);
+    assert_eq!(kinds.unwrap(), [Kind::Sound, Kind::Hidden]);
     phone.say(json!({ "t": "list", "kind": "sources", "items": {} })).await;
     phone.say(json!({ "t": "list", "kind": "hidden", "items": { "s:dQw4w9WgXcQ": -5, "s:no": 1, "a:UC123": 7, "x": 1 } })).await;
     let times = BTreeMap::from([("a:UC123".to_owned(), 7), ("s:dQw4w9WgXcQ".to_owned(), -5)]);
     assert_eq!(desk.asked().await, Ask::List { kind: Kind::Hidden, times });
+}
+
+#[tokio::test]
+async fn an_older_phone_that_offers_themes_gets_nothing_for_them() {
+    let desk = desk().await;
+    desk.knows(PHONE, [1; 32], false);
+    let mut phone = desk.session(PHONE, &[1; 32], &["themes", "sound", "hidden"]).await;
+    assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden]);
+    // What it still says of them is passed over, and what comes after is read.
+    phone.say(json!({ "t": "list", "kind": "themes", "items": {} })).await;
+    phone.say(json!({ "t": "list", "kind": "hidden", "items": {} })).await;
+    assert_eq!(desk.asked().await, Ask::List { kind: Kind::Hidden, times: BTreeMap::new() });
 }
 
 #[tokio::test]
@@ -707,13 +719,13 @@ async fn sources_are_kept_the_same_since_both_share_them() {
     let start = crate::unix_ms();
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     let first = desk.since().await;
-    assert_eq!((first.of(Kind::Hidden), first.of(Kind::Themes)), (1, 1));
+    assert_eq!((first.of(Kind::Hidden), first.of(Kind::Sound)), (1, 1));
     assert!(first.of(Kind::Sources) >= start);
     // It stays that way from one connection to the next.
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.since().await, first);
     // Until one of them doesn't: then it starts anew.
-    let _phone = desk.session(PHONE, &[1; 32], &ALL[..8]).await;
+    let _phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
     assert_eq!(desk.since().await.sources, 0);
     std::thread::sleep(Duration::from_millis(20));
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
@@ -1368,7 +1380,6 @@ fn a_queue_handed_over_is_read_without_what_isnt_a_song() {
 #[test]
 fn only_items_there_can_be_are_kept_the_same() {
     for (kind, good, bad) in [
-        (Kind::Themes, &["midnight-sun", "my-theme-2"][..], &["", "../x", "a/b", "C:\\x", "Up", crate::preset::DEFAULT_ID][..]),
         (Kind::Sound, &["eq", "normalize"][..], &["eq_other", "volume", ""][..]),
         (Kind::Hidden, &["s:dQw4w9WgXcQ", "a:UCabc-_1"][..], &["dQw4w9WgXcQ", "s:short", "a:", "a:x y", "b:dQw4w9WgXcQ"][..]),
         (Kind::Sources, &["0123456789abcdef", "order"][..], &["0123456789ABCDEF", "https://x", ""][..]),

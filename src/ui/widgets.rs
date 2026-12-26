@@ -4,6 +4,7 @@
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 
 use super::Action;
+use super::edge_fade::EdgeFade;
 use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
 use crate::theme::{self, icon};
 use crate::ytm::SongRating;
@@ -1438,7 +1439,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         let back = crate::preset::colour_or(&cl.play_color, accent).map_or(theme::shade(rest_a), |c| theme::with_alpha(c, rest_a));
         let back = if cl.play_hover_accent { theme::lerp_color(back, accent, ph) } else { back };
         if let Some(g) = look.glass.card_play {
-            crate::shader::frost(ui.painter(), Rect::from_center_size(center, prect.size() + Vec2::splat(4.0 * ph)), crate::shader::Frost { look: g, radius: 999.0, opacity: h, fade: 0.0 });
+            crate::shader::frost(ui.painter(), Rect::from_center_size(center, prect.size() + Vec2::splat(4.0 * ph)), crate::shader::Frost { look: g, radius: 999.0, opacity: h * shelf_fade(ui, center.x), fade: 0.0 });
         }
         let play_r = (prect.width() / 2.0 + 2.0 * ph) * (1.0 + (cl.play_hover_scale - 1.0) * ph);
         if !cl.play_bare {
@@ -3067,22 +3068,6 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
     (res, clicked)
 }
 
-/// Aligned starts for complete viewport pages, with a full final page.
-fn shelf_page_starts(count: usize, visible: usize) -> Vec<usize> {
-    let visible = visible.max(1);
-    let last = count.saturating_sub(visible);
-    let mut starts = vec![0];
-    let mut next = visible;
-    while next < last {
-        starts.push(next);
-        next += visible;
-    }
-    if last > *starts.last().unwrap() {
-        starts.push(last);
-    }
-    starts
-}
-
 fn shelf_offset_target(stops: &[f32], from: f32, nudge: i32) -> f32 {
     if nudge > 0 {
         stops.iter().copied().find(|&s| s > from + 0.5).unwrap_or(*stops.last().unwrap())
@@ -3091,67 +3076,71 @@ fn shelf_offset_target(stops: &[f32], from: f32, nudge: i32) -> f32 {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32 {
-    let stops: Vec<f32> = starts.iter().map(|&s| s as f32 * step).collect();
-    shelf_offset_target(&stops, from, nudge)
-}
+/// The most of a shelf's edge its cards fade out over, in points.
+const EDGE_FADE: f32 = 88.0;
 
-struct MixedLayout {
+struct ShelfLayout {
+    /// Where each card starts.
     xs: Vec<f32>,
+    /// Where the arrows stop: at the first card not whole on the page before, and last with
+    /// the last card against the right edge.
     stops: Vec<f32>,
-    page_widths: Vec<f32>,
+    /// At each stop, the room left of the first whole card and right of the last one, where
+    /// the next card peeks in.
+    rooms: Vec<[f32; 2]>,
     content_width: f32,
 }
 
-/// Whole-card page stops and exact per-page viewport widths for a mixed-width shelf so no
-/// card is ever sliced on the left or right edge when resting at a page stop.
-fn mixed_page_layout(widths: &[f32], gap: f32, full: f32) -> MixedLayout {
-    if widths.is_empty() {
-        return MixedLayout { xs: Vec::new(), stops: vec![0.0], page_widths: vec![0.0], content_width: 0.0 };
-    }
+fn shelf_layout(widths: &[f32], gap: f32, full: f32) -> ShelfLayout {
     let mut xs = Vec::with_capacity(widths.len());
     let mut x = 0.0;
     for &w in widths {
         xs.push(x);
         x += w + gap;
     }
-    let natural_width = (x - gap).max(0.0);
-    // Start of the final page: walk back from the last card while whole cards fit in `full`.
-    let mut last_start = widths.len() - 1;
-    while last_start > 0 && natural_width - xs[last_start - 1] <= full + 0.5 {
-        last_start -= 1;
-    }
-    let mut stops = Vec::new();
-    let mut page_widths = Vec::new();
+    let content_width = (x - gap).max(0.0);
+    // The nudge keeps cards sized to fit exactly (Quick picks) from scrolling by a rounding error.
+    let last = if content_width - full > 0.5 { content_width - full } else { 0.0 };
+    let (mut stops, mut rooms) = (Vec::new(), Vec::new());
     let mut i = 0;
-    loop {
-        if i >= last_start {
-            stops.push(xs[last_start]);
-            page_widths.push((natural_width - xs[last_start]).min(full));
-            break;
-        }
-        stops.push(xs[i]);
+    while i < xs.len() && xs[i] < last - 0.5 {
         let mut j = i + 1;
-        while j < widths.len() && xs[j] + widths[j] <= xs[i] + full + 0.5 {
+        while j < xs.len() && xs[j] + widths[j] <= xs[i] + full + 0.5 {
             j += 1;
         }
-        let end_x = xs[j - 1] + widths[j - 1];
-        page_widths.push((end_x - xs[i]).min(full));
+        stops.push(xs[i]);
+        rooms.push([0.0, (xs[i] + full - xs[j - 1] - widths[j - 1]).max(0.0)]);
         i = j;
     }
-    let content_width = natural_width.max(*stops.last().unwrap() + *page_widths.last().unwrap());
-    MixedLayout { xs, stops, page_widths, content_width }
+    stops.push(last);
+    let whole = xs.iter().find(|&&x| x >= last - 0.5);
+    rooms.push([whole.map_or(0.0, |x| (x - last).max(0.0)), 0.0]);
+    ShelfLayout { xs, stops, rooms, content_width }
 }
 
-fn page_width_for(stops: &[f32], page_widths: &[f32], offset: f32, fallback: f32) -> f32 {
-    // Latch to the nearest page's whole-card width instead of falling back to `full` on
-    // tiny scroll offsets, so trackpad/inertia jitter never flickers cut-off cards at the edge.
-    stops
-        .iter()
-        .zip(page_widths)
-        .min_by(|(a, _), (b, _)| (*a - offset).abs().total_cmp(&(*b - offset).abs()))
-        .map_or(fallback, |(_, &w)| w)
+impl ShelfLayout {
+    fn last_stop(&self) -> f32 {
+        *self.stops.last().unwrap()
+    }
+
+    /// How far in from the left and right edges the cards fade, scrolled to `at`. At a stop
+    /// that's the room beside the whole cards, so none of them is dimmed. On the way to the
+    /// next the zones grow and shrink with it, and none is wider than what's out of sight on
+    /// its side: at either end there's nothing to fade.
+    fn fade(&self, at: f32) -> [f32; 2] {
+        let last = self.last_stop();
+        let at = at.clamp(0.0, last);
+        let next = self.stops.partition_point(|&s| s <= at).min(self.stops.len() - 1);
+        let from = next.saturating_sub(1);
+        let (a, b) = (self.stops[from], self.stops[next]);
+        let t = if b > a { (at - a) / (b - a) } else { 0.0 };
+        let moved = (at - a).min(b - at);
+        let hidden = [at, last - at];
+        std::array::from_fn(|side| {
+            let rest = |i: usize| self.rooms[i][side].min(EDGE_FADE);
+            egui::lerp(rest(from)..=rest(next), t).max(moved).min(EDGE_FADE).min(hidden[side])
+        })
+    }
 }
 
 fn shelf_arrows_id(id: &str) -> egui::Id {
@@ -3181,53 +3170,19 @@ pub fn shelf_visible(full: f32, item_width: f32, gap: f32) -> usize {
     ((full + gap) / (item_width + gap) + 1e-3).floor().max(1.0) as usize
 }
 
-/// Horizontal scroller that animates between aligned pages of cards or song columns.
+/// Horizontal scroller that animates between pages of cards or song columns. What doesn't
+/// fit whole peeks in at the edge and fades out there, a hint that there's more.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
-    let step = item_width + gap;
-    let full = ui.available_width();
-    let visible = shelf_visible(full, item_width, gap);
-    // Only whole cards or columns show: one cut off at the edge looks broken, not like a
-    // hint that there's more (the arrows say that).
-    let viewport = (visible as f32 * step - gap).min(full);
-    let starts = shelf_page_starts(count, visible);
-    let stops: Vec<f32> = starts.iter().map(|&s| s as f32 * step).collect();
-    let page_widths = vec![viewport; stops.len()];
-    let xs: Vec<f32> = (0..count).map(|i| i as f32 * step).collect();
-    let last_start = *starts.last().unwrap();
-    // Give the last page enough trailing room to land exactly on its first item.
-    let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
-    h_scroll_with(ui, id, nudge, full, content_width, &xs, &stops, &page_widths, count > visible, add)
+    h_scroll_widths(ui, id, nudge, &vec![item_width; count], gap, add)
 }
 
-/// Horizontal scroller supporting mixed card widths in a single shelf without cutting off cards.
+/// [`h_scroll`] with cards of different widths in one shelf.
 pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
-    if widths.is_empty() {
-        return h_scroll(ui, id, nudge, 0, 1.0, gap, add);
-    }
-    if widths.iter().all(|&w| (w - widths[0]).abs() < 0.1) {
-        return h_scroll(ui, id, nudge, widths.len(), widths[0], gap, add);
-    }
     let full = ui.available_width();
-    let layout = mixed_page_layout(widths, gap, full);
-    h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn h_scroll_with<R>(
-    ui: &mut Ui,
-    id: &str,
-    nudge: i32,
-    full: f32,
-    content_width: f32,
-    xs: &[f32],
-    stops: &[f32],
-    page_widths: &[f32],
-    has_more: bool,
-    add: impl FnOnce(&mut Ui) -> R,
-) -> (R, bool) {
+    let layout = shelf_layout(widths, gap, full);
     let sid = egui::Id::unique(("hscroll", id));
     let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
-    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
+    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, &layout, add);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
     if was != arrows {
         ui.ctx().request_repaint();
@@ -3235,23 +3190,29 @@ fn h_scroll_with<R>(
     (inner, reached_end)
 }
 
+fn shelf_fade_id() -> egui::Id {
+    egui::Id::unique("shelf-fade")
+}
+
+/// How much shows at `x` of the shelf being laid out, 0 to 1. Only for what the GPU draws
+/// itself: everything else on it is dimmed once it's all there.
+fn shelf_fade(ui: &Ui, x: f32) -> f32 {
+    ui.ctx().data(|d| d.get_temp::<EdgeFade>(shelf_fade_id())).map_or(1.0, |f| f.k(x))
+}
+
 /// How far past a shelf's end its end card's shadow may show: about the page's left margin.
 const SHADOW_ROOM: f32 = 28.0;
 
-#[allow(clippy::too_many_arguments)]
 fn scroll_strip<R>(
     ui: &mut Ui,
     sid: egui::Id,
     reveal: Option<usize>,
     nudge: i32,
     full: f32,
-    content_width: f32,
-    xs: &[f32],
-    stops: &[f32],
-    page_widths: &[f32],
-    has_more: bool,
+    layout: &ShelfLayout,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (R, (bool, bool), bool) {
+    let (stops, last_stop, content_width) = (&layout.stops, layout.last_stop(), layout.content_width);
     let anim_id = sid.with("anim");
     // ScrollArea hashes its id_salt once more. Read that same ID, or left clicks
     // always appear to start from zero.
@@ -3272,14 +3233,14 @@ fn scroll_strip<R>(
     let mut go = None;
     if nudge != 0 {
         let t = shelf_offset_target(stops, target.unwrap_or(current), nudge);
-        reached_end = nudge > 0 && has_more && (t - *stops.last().unwrap()).abs() < 0.5;
+        reached_end = nudge > 0 && stops.len() > 1 && (t - last_stop).abs() < 0.5;
         go = Some(t);
     }
     // An item asked into view leads the shelf, or is on its last page.
     if let Some(index) = reveal
-        && let Some(&x) = xs.get(index)
+        && let Some(&x) = layout.xs.get(index)
     {
-        go = Some(x.min(*stops.last().unwrap()));
+        go = Some(x.min(last_stop));
     }
     if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
@@ -3290,7 +3251,6 @@ fn scroll_strip<R>(
             d.remove::<f32>(coast_id);
         });
     }
-    // Clip to whole cards for the active/target page rather than falling back to `full`.
     let size_id = sid.with("size");
     let mut held = None;
     // The shelf's own drag would take an up-and-down swipe too and the page wouldn't move,
@@ -3307,16 +3267,14 @@ fn scroll_strip<R>(
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
-    let viewport = page_width_for(stops, page_widths, target.unwrap_or(current), full);
-    let drag_max = (content_width - viewport).max(0.0);
     match drag {
         ShelfDrag::Move(dx) => {
             (target, coast) = (None, None);
             stop_glide(ui.ctx());
-            held = Some((current - dx).clamp(0.0, drag_max));
+            held = Some((current - dx).clamp(0.0, last_stop));
         }
         ShelfDrag::Coast(dx) => {
-            let c = (current - dx).clamp(0.0, drag_max);
+            let c = (current - dx).clamp(0.0, last_stop);
             ui.ctx().animate_value_with_time(anim_id, current, 0.0);
             coast = Some(c);
             ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
@@ -3326,7 +3284,7 @@ fn scroll_strip<R>(
     use egui::scroll_area::{DragScroll, ScrollSource};
     let mut area = egui::ScrollArea::horizontal()
         .id_salt(sid)
-        .max_width(viewport)
+        .max_width(full)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
     if let Some(x) = held {
@@ -3347,7 +3305,13 @@ fn scroll_strip<R>(
         let right = if start + content_width - clip.right() < 0.5 { clip.right() + SHADOW_ROOM } else { clip.right() };
         ui.set_clip_rect(Rect::from_x_y_ranges(left..=right, clip.y_range()).intersect(page_clip));
         ui.set_min_width(content_width);
-        add(ui)
+        let fade = EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: layout.fade(clip.left() - start), band: 4.0 };
+        let first = ui.painter().add(egui::Shape::Noop);
+        ui.ctx().data_mut(|d| d.insert_temp(shelf_fade_id(), fade));
+        let inner = add(ui);
+        ui.ctx().data_mut(|d| d.remove::<EdgeFade>(shelf_fade_id()));
+        fade.apply(ui.ctx(), ui.layer_id(), first);
+        inner
     }).inner);
     ui.ctx().data_mut(|d| {
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
@@ -3675,28 +3639,85 @@ mod file_cover_tests {
 
 #[cfg(test)]
 mod shelf_scroll_tests {
-    use super::{mixed_page_layout, page_width_for, shelf_offset_target, shelf_page_starts, shelf_page_target};
+    use super::{EDGE_FADE, ShelfLayout, shelf_layout, shelf_offset_target};
+    use crate::ui::edge_fade::EdgeFade;
+
+    /// How much of each point of a card shows on a shelf `full` wide scrolled to `at`: the
+    /// least of it, and None for a card that isn't whole on it.
+    fn shown(l: &ShelfLayout, widths: &[f32], full: f32, at: f32) -> Vec<Option<f32>> {
+        let fade = EdgeFade { axis: 0, range: [0.0, full], zones: l.fade(at), band: 4.0 };
+        l.xs.iter().zip(widths).map(|(x, w)| {
+            let (a, b) = (x - at, x - at + w);
+            (a > -0.5 && b < full + 0.5).then(|| fade.k(a.max(0.0)).min(fade.k(b.min(full))))
+        }).collect()
+    }
 
     #[test]
-    fn mixed_width_shelves_stop_on_whole_cards_without_cutting_any() {
+    fn mixed_width_shelves_stop_on_whole_cards_and_end_on_the_last() {
         let widths = [180.0, 320.0, 180.0, 320.0, 180.0, 320.0];
-        let layout = mixed_page_layout(&widths, 18.0, 900.0);
-        assert_eq!(layout.stops, [0.0, 734.0]);
-        assert_eq!(layout.page_widths, [716.0, 856.0]);
+        let layout = shelf_layout(&widths, 18.0, 900.0);
         assert_eq!(layout.content_width, 1590.0);
-        assert_eq!(shelf_offset_target(&layout.stops, 0.0, 1), 734.0);
-        assert_eq!(shelf_offset_target(&layout.stops, 734.0, -1), 0.0);
+        // The last card against the right edge, and the one cut on the left peeking in.
+        assert_eq!(layout.stops, [0.0, 690.0]);
+        assert_eq!(layout.rooms, [[0.0, 184.0], [44.0, 0.0]]);
+        assert_eq!(shelf_offset_target(&layout.stops, 0.0, 1), 690.0);
+        assert_eq!(shelf_offset_target(&layout.stops, 690.0, -1), 0.0);
+    }
 
-        // Micro scroll offsets keep the page's whole-card width instead of snapping to `full`.
-        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 0.0, 900.0), 716.0);
-        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 12.0, 900.0), 716.0);
-        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 733.0, 900.0), 856.0);
+    #[test]
+    fn every_card_is_whole_and_undimmed_at_some_stop() {
+        let mixed = [180.0, 320.0, 180.0, 180.0, 320.0, 320.0, 180.0, 320.0, 180.0];
+        for full in (330..1700).step_by(7).map(|w| w as f32) {
+            for widths in [&[176.0; 14][..], &[176.0; 3], &mixed, &mixed[..4]] {
+                let l = shelf_layout(widths, 18.0, full);
+                assert!(l.stops.windows(2).all(|s| s[1] > s[0] + 0.5), "{full}: {:?}", l.stops);
+                assert_eq!(l.last_stop(), (l.content_width - full).max(0.0));
+                let mut seen = vec![false; widths.len()];
+                for &at in &l.stops {
+                    for (i, k) in shown(&l, widths, full, at).into_iter().enumerate() {
+                        let Some(k) = k else { continue };
+                        assert!(k > 0.999, "{full} at {at}: card {i} shows {k}");
+                        seen[i] = true;
+                    }
+                }
+                assert!(seen.iter().all(|s| *s), "{full}: {seen:?}");
+            }
+        }
+    }
 
-        // Four cards: last page starts on card 1 (320, 180, 320) instead of leaving card 3 alone or slicing card 0.
-        let four = mixed_page_layout(&widths[..4], 18.0, 900.0);
-        assert_eq!(four.stops, [0.0, 198.0]);
-        assert_eq!(four.page_widths, [716.0, 856.0]);
-        assert_eq!(four.content_width, 1054.0);
+    #[test]
+    fn the_fade_follows_the_scroll_without_a_jump() {
+        let widths = [176.0; 14];
+        let l = shelf_layout(&widths, 18.0, 500.0);
+        // Two whole cards, their gap and 112 points of a third.
+        assert_eq!(l.fade(0.0), [0.0, EDGE_FADE]);
+        assert_eq!(l.fade(l.stops[1]), [0.0, EDGE_FADE]);
+        // At the end, only the card cut on the left.
+        assert_eq!(l.fade(l.last_stop()), [EDGE_FADE, 0.0]);
+        let mut was = l.fade(0.0);
+        for at in 0..=l.last_stop() as i32 {
+            let now = l.fade(at as f32);
+            assert!(was.iter().zip(now).all(|(a, b)| (a - b).abs() <= 2.0), "at {at}: from {was:?} to {now:?}");
+            assert!(now[0] <= at as f32 && now[1] <= l.last_stop() - at as f32, "at {at}: {now:?}");
+            was = now;
+        }
+        // Between stops both edges fade.
+        assert_eq!(l.fade((l.stops[1] + l.stops[2]) / 2.0), [EDGE_FADE; 2]);
+    }
+
+    #[test]
+    fn a_shelf_that_fits_exactly_has_no_fade_at_rest() {
+        // Quick picks: columns as wide as makes three of them fill the page.
+        let col = (1000.0 + 16.0) / 3.0 - 16.0;
+        let l = shelf_layout(&[col; 7], 16.0, 1000.0);
+        assert_eq!(l.stops.len(), 3);
+        for (stop, columns) in l.stops.iter().zip([0.0, 3.0, 4.0]) {
+            assert!((stop - columns * (col + 16.0)).abs() < 0.01, "{:?}", l.stops);
+            assert!(l.fade(*stop).iter().all(|z| *z < 0.01));
+        }
+        // All of it on show: nowhere to go.
+        assert_eq!(shelf_layout(&[col; 3], 16.0, 1000.0).stops, [0.0]);
+        assert_eq!(shelf_layout(&[], 16.0, 1000.0).stops, [0.0]);
     }
 
     #[test]
@@ -3707,23 +3728,22 @@ mod shelf_scroll_tests {
 
     #[test]
     fn arrows_visit_aligned_pages_in_both_directions() {
-        let pages = shelf_page_starts(14, 5);
-        assert_eq!(pages, [0, 5, 9]);
+        // Five whole cards of 180 and most of a sixth.
+        let l = shelf_layout(&[180.0; 14], 18.0, 1100.0);
+        assert_eq!(l.stops, [0.0, 5.0 * 198.0, 14.0 * 198.0 - 18.0 - 1100.0]);
         let mut target = 0.0;
         for direction in [1, 1, -1] {
-            target = shelf_page_target(&pages, 198.0, target, direction);
+            target = shelf_offset_target(&l.stops, target, direction);
         }
         assert_eq!(target, 5.0 * 198.0);
-        assert_eq!(shelf_page_target(&pages, 198.0, 0.0, -1), 0.0);
+        assert_eq!(shelf_offset_target(&l.stops, 0.0, -1), 0.0);
     }
 
     #[test]
-    fn short_final_page_is_filled_without_overscrolling() {
-        assert_eq!(shelf_page_starts(4, 3), [0, 1]);
-        assert_eq!(shelf_page_starts(3, 3), [0]);
-        assert_eq!(shelf_page_starts(1, 3), [0]);
-        // The old last page is between new page starts after more picks arrive.
-        assert_eq!(shelf_page_target(&shelf_page_starts(11, 3), 436.0, 2.0 * 436.0, 1), 3.0 * 436.0);
+    fn the_old_end_goes_on_when_more_cards_arrive() {
+        let old = shelf_layout(&[420.0; 5], 16.0, 1292.0);
+        let new = shelf_layout(&[420.0; 11], 16.0, 1292.0);
+        assert_eq!(shelf_offset_target(&new.stops, old.last_stop(), 1), 3.0 * 436.0);
     }
 }
 
@@ -4015,17 +4035,36 @@ mod shelf_touch_tests {
     }
 
     #[test]
-    fn a_card_wider_than_the_page_dragged_aside_can_be_sent_back() {
+    fn a_card_wider_than_the_page_can_be_seen_to_its_end_and_sent_back() {
         let mut p = Page::new(false);
         (p.count, p.card) = (1, 1000.0);
         p.idle(3);
-        assert_eq!(p.arrows, (false, false));
+        assert_eq!(p.arrows, (false, true));
         p.drag(LEFT, p.on(0, 600.0), vec2(-150.0, 0.0), 4);
         p.idle(90);
-        assert_eq!(p.arrows, (true, false), "dragged aside");
+        assert!(p.seen().shelf[0] > 100.0 && p.arrows.0, "dragged aside");
         p.nudge = -1;
         p.idle(90);
-        assert_eq!(p.arrows, (false, false), "sent back");
+        assert_eq!((p.seen().shelf[0], p.arrows), (0.0, (false, true)), "sent back");
+        p.nudge = 1;
+        p.idle(90);
+        assert_eq!(p.arrows, (true, false), "its end");
+    }
+
+    #[test]
+    fn a_card_peeking_in_at_the_edge_is_clicked_like_any_other() {
+        let mut p = Page::new(false);
+        // Cards are 160 apart, so the fifth is cut; at the end, one on the left is.
+        let shelf = p.cards[0].left();
+        p.drag(LEFT, p.on(0, shelf + 4.0 * 160.0 + 40.0), vec2(0.0, 0.0), 1);
+        assert_eq!(p.clicks, 1);
+        for _ in 0..5 {
+            p.nudge = 1;
+            p.idle(90);
+        }
+        assert!(p.seen().shelf[0] % 160.0 > 1.0, "no card is cut on the left: {:?}", p.seen());
+        p.drag(LEFT, p.on(0, shelf + 60.0), vec2(0.0, 0.0), 1);
+        assert_eq!(p.clicks, 2);
     }
 
     #[test]

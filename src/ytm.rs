@@ -2854,9 +2854,9 @@ fn speed_dials() -> std::sync::RwLockWriteGuard<'static, std::collections::HashM
     SPEED_DIAL.write().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The key a card's pin toggle is kept under: its target, whose kind tells apart the ids
-/// that could repeat.
-fn speed_dial_key(target: &Target) -> String {
+/// The key a card's pin toggle or Not interested is kept under: its target, whose kind tells
+/// apart the ids that could repeat.
+pub fn target_key(target: &Target) -> String {
     match target {
         Target::Song(t) => format!("v:{}", t.id),
         Target::Album(id) => format!("b:{id}"),
@@ -2868,7 +2868,7 @@ fn speed_dial_key(target: &Target) -> String {
 /// Whether the item is pinned to the Speed dial, as the last Listen again card that showed
 /// it said; `None`: no card has carried a pin toggle for it, so its menu offers none.
 pub fn speed_dial(target: &Target) -> Option<bool> {
-    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&speed_dial_key(target)).map(|t| t.pinned)
+    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&target_key(target)).map(|t| t.pinned)
 }
 
 /// [`speed_dial`] for a song's menu, which knows the song by its id.
@@ -2884,7 +2884,7 @@ pub fn forget_speed_dial() {
 /// Keep a card's pin toggle, if its menu carries one: only Listen again's do.
 fn note_speed_dial(target: &Target, menu: &Value) {
     if let Some(t) = parse_speed_dial(menu) {
-        speed_dials().insert(speed_dial_key(target), t);
+        speed_dials().insert(target_key(target), t);
     }
 }
 
@@ -2909,7 +2909,7 @@ fn parse_speed_dial(menu: &Value) -> Option<SpeedDial> {
 /// Pin a Listen again item to the Speed dial, or unpin it, by the toggle its card's menu
 /// carried. Already as asked: nothing to do.
 pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool) -> anyhow::Result<()> {
-    let key = speed_dial_key(target);
+    let key = target_key(target);
     let (toggle, token) = {
         let toggles = SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner());
         let toggle = toggles.get(&key).ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Speed dial pin for this item"))?;
@@ -2927,6 +2927,20 @@ pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool) -> anyhow:
     {
         t.pinned = pinned;
     }
+    Ok(())
+}
+
+/// The token behind Not interested among a menu's `items`. It's told by its icon: its name
+/// comes in the language asked for.
+fn not_interested_token(items: &Value) -> Option<String> {
+    let entry = arr(items).iter().map(|i| &i["menuServiceItemRenderer"]).find(|i| i["icon"]["iconType"] == "NOT_INTERESTED")?;
+    entry["serviceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str().map(str::to_owned)
+}
+
+/// Tell YouTube Music to stop recommending the item whose menu carried `token`.
+pub async fn send_not_interested(api: &Api, token: &str) -> anyhow::Result<()> {
+    let v = api.call_signed_in("feedback", json!({ "feedbackTokens": [token] })).await?;
+    anyhow::ensure!(v["feedbackResponses"][0]["isProcessed"] == true, "YouTube Music didn't take the change");
     Ok(())
 }
 
@@ -3102,9 +3116,19 @@ fn grid_shelf(g: &Value, include_videos: bool) -> Option<Shelf> {
             return None;
         })
         .to_owned();
+    let mut not_interested = std::collections::HashMap::new();
     let cards: Vec<Card> = arr(&g["contents"])
         .iter()
-        .filter_map(|i| lockup_card(&i["lockupViewModel"]))
+        .filter_map(|i| {
+            let r = &i["lockupViewModel"];
+            let card = lockup_card(r)?;
+            // A lockup's menu is the popup its ⋮ button opens.
+            let menu = &r["metadata"]["lockupMetadataViewModel"]["menuButton"]["buttonViewModel"]["onTap"]["innertubeCommand"]["openPopupAction"]["popup"]["menuPopupRenderer"];
+            if let Some(token) = not_interested_token(&menu["items"]) {
+                not_interested.insert(target_key(&card.target), token);
+            }
+            Some(card)
+        })
         .collect();
     let cards = if include_videos {
         cards
@@ -3128,6 +3152,7 @@ fn grid_shelf(g: &Value, include_videos: bool) -> Option<Shelf> {
         own: false,
         speed_dial,
         more,
+        not_interested: not_interested.into(),
         kind: ShelfKind::Cards(cards),
     })
 }
@@ -3292,16 +3317,33 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     if items.is_empty() && speed_dial {
         items = raw.iter().collect();
     }
+    let mut not_interested = std::collections::HashMap::new();
+    let mut note = |target: &Target, r: &Value| {
+        if let Some(token) = not_interested_token(&r["menu"]["menuRenderer"]["items"]) {
+            not_interested.insert(target_key(target), token);
+        }
+    };
+    let mut song = |r: &Value, read: fn(&Value) -> Option<Track>| {
+        let t = read(r)?;
+        note(&Target::Song(t.clone()), r);
+        Some(t)
+    };
     let kind = if show_podcasts && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
-        let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
+        let tracks: Vec<Track> = items.iter().filter_map(|i| song(&i["musicMultiRowListItemRenderer"], episode)).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(3);
         ShelfKind::Songs { tracks, rows, episodes: true }
     } else if items.iter().any(|i| !i["musicResponsiveListItemRenderer"].is_null()) {
-        let tracks: Vec<Track> = items.iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect();
+        let tracks: Vec<Track> = items.iter().filter_map(|i| song(&i["musicResponsiveListItemRenderer"], list_item)).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(4);
         ShelfKind::Songs { tracks, rows, episodes: false }
     } else {
-        ShelfKind::Cards(items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect())
+        let cards = items.iter().filter_map(|i| {
+            let r = &i["musicTwoRowItemRenderer"];
+            let card = two_row(r)?;
+            note(&card.target, r);
+            Some(card)
+        });
+        ShelfKind::Cards(cards.collect())
     };
     let empty = match &kind {
         ShelfKind::Cards(c) => c.is_empty(),
@@ -3309,7 +3351,7 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     };
     // Only a card shelf is drawn in two rows, so the flag says what is drawn.
     let speed_dial = speed_dial && matches!(&kind, ShelfKind::Cards(_));
-    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, speed_dial, more, kind })
+    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, speed_dial, more, not_interested: not_interested.into(), kind })
 }
 
 /// The browse page a navigation endpoint opens, when it opens one.
@@ -6292,6 +6334,77 @@ mod tests {
         assert_eq!(speed_dial(&Target::Artist("UCspeedpin02".into())), None);
         assert_eq!(speed_dial_song("speedpin002"), None);
         assert_eq!(speed_dial(&Target::Album("MPREb_nopin".into())), None);
+    }
+
+    /// Not interested in a Home item's menu, after the pin toggle and before the artist's own
+    /// entry, with the Undo its toast carries.
+    fn not_interested_items(token: &str) -> Value {
+        let mut items = pin_menu("KEEP", Value::Null)["menuRenderer"]["items"].take();
+        items.as_array_mut().unwrap().extend([
+            json!({"menuServiceItemRenderer": {"icon": {"iconType": "NOT_INTERESTED"}, "text": {"runs": [{"text": "Kein Interesse"}]},
+                "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": token, "actions": [{"openPopupAction": {"popup": {"notificationActionRenderer": {
+                    "actionButton": {"buttonRenderer": {"command": {"feedbackEndpoint": {"feedbackToken": "undo"}}}}}}}}]}}}}),
+            json!({"menuServiceItemRenderer": {"icon": {"iconType": "REMOVE_CIRCLE"},
+                "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "artist"}}}}),
+        ]);
+        items
+    }
+
+    #[test]
+    fn not_interested_is_told_by_its_icon_among_a_menus_items() {
+        assert_eq!(not_interested_token(&not_interested_items("tok")).as_deref(), Some("tok"));
+        // Neither the pin, the bookmark nor the artist's entry is it.
+        assert_eq!(not_interested_token(&pin_menu("KEEP", Value::Null)["menuRenderer"]["items"]), None);
+        let mut others = not_interested_items("tok");
+        others.as_array_mut().unwrap().remove(2);
+        assert_eq!(not_interested_token(&others), None);
+        // One without a token does nothing, so it isn't offered.
+        assert_eq!(not_interested_token(&json!([{"menuServiceItemRenderer": {"icon": {"iconType": "NOT_INTERESTED"}}}])), None);
+        assert_eq!(not_interested_token(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_home_shelf_keeps_not_interested_for_the_items_that_carry_it() {
+        let carousel = |items: Value| json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Shelf"}]}}}, "contents": items}});
+        let menu = |token: &str| json!({"menuRenderer": {"items": not_interested_items(token)}});
+        let page = |id: &str, kind: &str| json!({"browseEndpoint": {"browseId": id,
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": kind}}}});
+        let card = |nav: Value, menu: Value| json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Card"}]}, "navigationEndpoint": nav, "menu": menu}});
+        let parsed = shelf(&carousel(json!([
+            card(page("VLPLother", "MUSIC_PAGE_TYPE_PLAYLIST"), menu("playlist")),
+            card(page("MPREb_a", "MUSIC_PAGE_TYPE_ALBUM"), menu("album")),
+            card(page("UCa", "MUSIC_PAGE_TYPE_ARTIST"), menu("artist card")),
+            card(json!({"watchEndpoint": {"videoId": "songcard001"}}), menu("song")),
+            // Your own playlist's menu has no such entry.
+            card(page("VLPLown", "MUSIC_PAGE_TYPE_PLAYLIST"), pin_menu("KEEP", Value::Null)),
+        ])), true).unwrap();
+        let token = |t: Target| parsed.not_interested.get(&target_key(&t)).map(String::as_str);
+        assert_eq!(token(Target::Playlist("PLother".into())), Some("playlist"));
+        assert_eq!(token(Target::Album("MPREb_a".into())), Some("album"));
+        assert_eq!(token(Target::Artist("UCa".into())), Some("artist card"));
+        assert_eq!(token(Target::Song(Track { id: "songcard001".into(), ..Default::default() })), Some("song"));
+        assert_eq!(token(Target::Playlist("PLown".into())), None);
+        assert_eq!(parsed.not_interested.len(), 4);
+        // The account's, so not in the Home kept on disk.
+        let kept: Shelf = serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
+        assert!(kept.not_interested.is_empty());
+
+        // Quick picks' rows.
+        let mut r = row(QUICK_PICK);
+        r["menu"] = menu("row");
+        let id = list_item(&r).unwrap().id;
+        let picks = shelf(&carousel(json!([{"musicResponsiveListItemRenderer": r}])), true).unwrap();
+        assert_eq!(picks.not_interested.get(&format!("v:{id}")).map(String::as_str), Some("row"));
+
+        // The Speed dial's lockups, whose menu is a popup behind their ⋮.
+        let grid = json!({"contents": [{"lockupViewModel": {
+            "contentType": "LOCKUP_CONTENT_TYPE_SPEED_DIAL",
+            "metadata": {"lockupMetadataViewModel": {"title": {"content": "Mix"}, "menuButton": {"buttonViewModel": {"onTap": {"innertubeCommand": {
+                "openPopupAction": {"popup": {"menuPopupRenderer": {"items": not_interested_items("lockup")}}}}}}}}},
+            "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"watchPlaylistEndpoint": {"playlistId": "RD1"}}}}}
+        }}]});
+        assert_eq!(grid_shelf(&grid, true).unwrap().not_interested.get("p:RD1").map(String::as_str), Some("lockup"));
     }
 
     #[test]

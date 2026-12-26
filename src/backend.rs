@@ -206,6 +206,8 @@ pub enum Req {
     SaveToLibrary { target: Target, save: bool },
     /// Pin a Listen again item to the Speed dial (`pin`), or unpin it.
     SpeedDial { target: Target, pin: bool },
+    /// Stop recommending a Home item, by the token its menu carried.
+    NotInterested { target: Target, token: String },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
     Logout,
@@ -275,6 +277,7 @@ impl Req {
             Req::SaveToLibrary { save: false, .. } => crate::tr!("ui-remove-library"),
             Req::SpeedDial { pin: true, .. } => crate::tr!("widget-pin-speed-dial"),
             Req::SpeedDial { pin: false, .. } => crate::tr!("widget-unpin-speed-dial"),
+            Req::NotInterested { .. } => crate::tr!("widget-not-interested"),
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
@@ -791,6 +794,9 @@ pub enum Resp {
     SearchForgotten,
     /// A Speed dial pin taken (true) or removed (false).
     SpeedDialChanged { pinned: bool },
+    /// YouTube Music won't recommend it any more (`ok`), so it goes from Home, or the
+    /// request failed and it can be asked again.
+    NotInterested { target: Target, ok: bool },
     Error(String),
     /// A request failed because YouTube Music can't be reached at all (no connection):
     /// one plain message for all of them, not each one's error (#353). `browsing`: it only
@@ -839,6 +845,7 @@ impl Resp {
                 | Resp::Related { .. }
                 | Resp::Suggestions { .. }
                 | Resp::SpeedDialChanged { .. }
+                | Resp::NotInterested { .. }
                 | Resp::RemovedFromLibrary { .. }
         )
     }
@@ -1716,6 +1723,10 @@ impl Backend {
             Req::Subscribe { channel_id, on } => Some((channel_id.clone(), *on)),
             _ => None,
         };
+        let not_interested = match &req {
+            Req::NotInterested { target, .. } => Some(target.clone()),
+            _ => None,
+        };
         let this = self.clone();
         let t0 = std::time::Instant::now();
         let epoch = self.api.epoch();
@@ -1778,6 +1789,13 @@ impl Backend {
             {
                 let _ = this.tx.send(Resp::ArtistReleases { id, asked, shelf, page: None });
                 this.wake();
+            }
+            // However it failed, the item can be marked again. (Another account's sign-in
+            // clears what waits, so nothing is said of the last one's.)
+            if let Some(target) = not_interested
+                && !matches!(resp, Some(Resp::NotInterested { .. }))
+            {
+                this.send_as_of(Resp::NotInterested { target, ok: false }, epoch);
             }
             let radio_failed = radio_ask.filter(|_| !matches!(resp, Some(Resp::Radio { .. })));
             if resp.is_some() || kept.is_some() || radio_failed.is_some() {
@@ -2499,6 +2517,10 @@ impl Backend {
                 Req::SpeedDial { target, pin } => {
                     ytm::set_speed_dial(api, &target, pin).await?;
                     Resp::SpeedDialChanged { pinned: pin }
+                }
+                Req::NotInterested { target, token } => {
+                    ytm::send_not_interested(api, &token).await?;
+                    Resp::NotInterested { target, ok: true }
                 }
                 Req::Subscribe { channel_id, on } => {
                     let result = ytm::set_subscribed(api, &channel_id, on).await;

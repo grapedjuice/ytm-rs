@@ -1,6 +1,6 @@
 //! What clicks and keys ask for: the actions pages queue up, and keyboard shortcuts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::backend::{LinkUse, Req, UnlikeVersions};
@@ -539,7 +539,18 @@ impl App {
                     self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }
-            Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),
+            Action::SpeedDial(target, pin) => {
+                if pin {
+                    // Wanted on Home after all.
+                    self.not_interested.gone.remove(&crate::ytm::target_key(&target));
+                }
+                self.backend.request(Req::SpeedDial { target, pin });
+            }
+            Action::NotInterested(target, token) => {
+                if self.not_interested.start(&target) {
+                    self.backend.request(Req::NotInterested { target, token });
+                }
+            }
             Action::Subscribe(on) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-subscribe"));
@@ -1148,6 +1159,55 @@ impl Subscriptions {
             (_, Some(&(on, at))) if asked < at => on,
             _ => says,
         }
+    }
+}
+
+/// Home items marked Not interested this session, by `ytm::target_key`.
+#[derive(Default)]
+pub(super) struct NotInterested {
+    /// Sent, and not answered yet.
+    running: HashSet<String>,
+    /// Taken: kept off Home should a later answer still have them.
+    pub(super) gone: HashSet<String>,
+}
+
+impl NotInterested {
+    /// Starts one, unless it's already on its way for the item.
+    pub(super) fn start(&mut self, target: &Target) -> bool {
+        self.running.insert(crate::ytm::target_key(target))
+    }
+
+    /// Its answer. One that failed can be started again.
+    pub(super) fn finish(&mut self, target: &Target, ok: bool) {
+        let key = crate::ytm::target_key(target);
+        self.running.remove(&key);
+        if ok {
+            self.gone.insert(key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod not_interested_tests {
+    use super::{NotInterested, Target};
+
+    #[test]
+    fn an_item_is_sent_once_until_its_answer() {
+        let (mix, other) = (Target::Playlist("PL1".into()), Target::Playlist("PL2".into()));
+        let mut n = NotInterested::default();
+        assert!(n.start(&mix));
+        assert!(!n.start(&mix), "a second click while it's on its way");
+        assert!(n.start(&other), "another item meanwhile");
+        // Failed: still on Home, and it can be tried again.
+        n.finish(&mix, false);
+        assert!(n.gone.is_empty());
+        assert!(n.start(&mix));
+        n.finish(&mix, true);
+        assert!(n.gone.contains("p:PL1"));
+        assert!(!n.start(&other), "still waiting for its own answer");
+        // What another account's sign-in does.
+        n = Default::default();
+        assert!(n.gone.is_empty() && n.start(&other));
     }
 }
 

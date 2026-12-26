@@ -452,6 +452,7 @@ impl App {
                 self.loading = false;
             }
             Resp::HistoryMore { token, tracks, continuation } => {
+                self.history_asked.remove(&token);
                 let next = continuation.as_deref();
                 if let Some(h) = &mut self.history
                     && let Some(new) = h.pages.answer(&token, &tracks, next)
@@ -1392,6 +1393,8 @@ impl App {
                 // A guest's song is the room's to start again (`jam::sync`).
                 if self.ended && !self.jam.guest() {
                     self.park_at_start();
+                    // Or the next page's, of a list still coming in.
+                    self.queue.wait_for_more();
                 }
                 self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
             }
@@ -1430,6 +1433,7 @@ impl App {
         self.library = None;
         self.history = None;
         self.history_queue = None;
+        self.history_asked.clear();
         self.listen_again = None;
         self.uploads = None;
         self.scoped.clear();

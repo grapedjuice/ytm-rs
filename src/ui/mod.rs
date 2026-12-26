@@ -746,6 +746,8 @@ pub struct App {
     history: Option<HistoryState>,
     /// The place in the history of the queue started from it, with that queue's fill.
     history_queue: Option<(u64, HistoryPages)>,
+    /// The pages of it on their way: the tab and the queue can want the same one.
+    history_asked: HashSet<String>,
     listen_again: Option<ListenAgainState>,
     /// The last request for it: an earlier one's late answer is dropped.
     listen_again_asked: u64,
@@ -1635,6 +1637,7 @@ impl App {
             library_requested: std::time::Instant::now(),
             history: None,
             history_queue: None,
+            history_asked: Default::default(),
             listen_again: None,
             listen_again_asked: 0,
             uploads: None,
@@ -2383,6 +2386,12 @@ impl App {
     /// The History tab is near its end.
     pub(super) fn request_history_more(&mut self) {
         if let Some(token) = self.history.as_mut().and_then(|h| h.pages.ask()) {
+            self.ask_history(token);
+        }
+    }
+
+    fn ask_history(&mut self, token: String) {
+        if self.history_asked.insert(token.clone()) {
             self.backend.request(Req::HistoryMore(token));
         }
     }
@@ -2391,10 +2400,10 @@ impl App {
     /// whole history at once.
     fn sync_history_queue(&mut self) {
         if let Some((load, pages)) = &mut self.history_queue
-            && self.queue.runs_low(HISTORY_LIST, *load, HISTORY_AHEAD)
+            && self.queue.runs_low(HISTORY_LIST, *load, HISTORY_AHEAD, &self.hiding)
             && let Some(token) = pages.ask()
         {
-            self.backend.request(Req::HistoryMore(token));
+            self.ask_history(token);
         }
     }
 

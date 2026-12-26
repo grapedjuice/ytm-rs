@@ -9,7 +9,7 @@ use crate::model::{Target, Track};
 use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
-use super::queue::{QueueFill, QueueList};
+use super::queue::{Entry, QueueFill, QueueList};
 use super::undo::Undo;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
@@ -124,14 +124,12 @@ impl App {
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                let fill = self.page_fill(&tracks);
-                self.play_list_filling(self.listed(tracks), i, fill);
+                self.play_page(tracks, |app, tracks, fill| app.play_list_filling(tracks, i, fill));
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                let fill = self.page_fill(&tracks);
-                self.play_shuffled(self.listed(tracks), fill);
+                self.play_page(tracks, Self::play_shuffled);
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
@@ -626,6 +624,19 @@ impl App {
     /// queue becomes this list, rather than pausing it: the queue plays from somewhere else.
     pub(super) fn click_replays(&self) -> bool {
         !super::queue::pauses_in(self.page_queue_list().as_ref(), self.queue_list.as_ref(), self.queue.plays_elsewhere())
+    }
+
+    /// `play` the page's `tracks`, with what's still to come of them.
+    fn play_page(&mut self, tracks: Vec<Track>, play: impl FnOnce(&mut Self, Vec<Entry>, Option<QueueFill>)) {
+        let was = self.history_queue.take();
+        let fill = self.page_fill(&tracks);
+        let tracks = self.listed(tracks);
+        play(self, tracks, fill);
+        // None of them could play: the queue there was goes on.
+        let started = |(load, _): &(u64, _)| self.queue.fill.as_ref().is_some_and(|f| f.load == *load);
+        if !self.history_queue.as_ref().is_some_and(started) {
+            self.history_queue = was;
+        }
     }
 
     /// `tracks` are all of the playlist on screen that's still coming in, or of the history so

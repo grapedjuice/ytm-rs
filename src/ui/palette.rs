@@ -185,7 +185,7 @@ struct Entry {
     group: Group,
     label: String,
     /// Dim beside it: its shortcut, or the category a setting is in.
-    detail: &'static str,
+    detail: String,
     glyph: char,
     /// A playlist's cover, shown instead of the glyph.
     cover: Vec<Thumb>,
@@ -266,7 +266,7 @@ pub(super) fn shortcut(app: &mut App, ctx: &egui::Context) {
 /// Everything it offers right now.
 fn entries(app: &App) -> Vec<Entry> {
     let mut out = Vec::new();
-    let mut add = |group, cmd, label: &str, detail, glyph| out.push(Entry { cmd, group, label: label.to_owned(), detail, glyph, cover: Vec::new() });
+    let mut add = |group, cmd, label: &str, detail: &str, glyph| out.push(Entry { cmd, group, label: label.to_owned(), detail: detail.to_owned(), glyph, cover: Vec::new() });
     for (_, page) in START_PAGES {
         // Not the account's Library signed out, nor Podcasts hidden.
         if start_page(&page, app.logged_in, app.show_podcasts) == page {
@@ -301,9 +301,10 @@ fn entries(app: &App) -> Vec<Entry> {
     if song {
         let playing = app.playing();
         add(Group::Actions, act(Act::TogglePlay), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, crate::tr!("settings-space"), if playing { icon::PAUSE } else { icon::PLAY });
-        add(Group::Actions, act(Act::Next), crate::tr!("player-next-song"), "Ctrl + →", icon::SKIP_FORWARD);
-        add(Group::Actions, act(Act::Prev), crate::tr!("player-previous-song"), "Ctrl + ←", icon::SKIP_BACK);
-        add(Group::Actions, act(Act::Shuffle), if app.queue.shuffled() { crate::tr!("player-shuffle-off") } else { crate::tr!("player-shuffle-on") }, "", icon::SHUFFLE);
+        let cmd = if cfg!(target_os = "macos") { crate::tr!("settings-cmd") } else { crate::tr!("settings-ctrl") };
+        add(Group::Actions, act(Act::Next), crate::tr!("player-next-song"), &format!("{cmd} + →"), icon::SKIP_FORWARD);
+        add(Group::Actions, act(Act::Prev), crate::tr!("player-previous-song"), &format!("{cmd} + ←"), icon::SKIP_BACK);
+        add(Group::Actions, act(Act::Shuffle), if app.queue.shuffled() { crate::tr!("player-shuffle-off") } else { crate::tr!("player-shuffle-on") }, "S", icon::SHUFFLE);
         add(Group::Actions, act(Act::Like), if app.heard_liked() { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, "+", icon::HEART);
         add(Group::Actions, act(Act::Lyrics), crate::tr!("settings-lyrics-and-now-playing"), "L", icon::MIC_VOCAL);
         let (label, glyph) = if app.fullscreen { (crate::tr!("player-exit-full-screen"), icon::SHRINK) } else { (crate::tr!("player-full-screen"), icon::EXPAND) };
@@ -325,7 +326,7 @@ fn entries(app: &App) -> Vec<Entry> {
     };
     add(Group::Actions, act(Act::Repeat), label, "", glyph);
     add(Group::Actions, act(Act::Queue), if app.queue_shown() { crate::tr!("player-hide-queue") } else { crate::tr!("player-show-queue") }, "Q", icon::LIST_MUSIC);
-    add(Group::Actions, act(Act::Mini), crate::tr!("settings-mini-player"), "Ctrl + M", icon::PICTURE_IN_PICTURE);
+    add(Group::Actions, act(Act::Mini), crate::tr!("settings-mini-player"), &format!("{} + M", crate::tr!("settings-ctrl")), icon::PICTURE_IN_PICTURE);
     let jam = match (app.jam.active(), app.jam.is_host()) {
         (false, _) => crate::tr!("jam-start"),
         (true, true) => crate::tr!("jam-end"),
@@ -541,7 +542,7 @@ fn results(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
     let query = query.trim();
     if !query.is_empty() {
         let label = tr!("palette-search-for", query = query);
-        list.push(Entry { cmd: Command::Search(query.to_owned()), group: Group::Search, label, detail: "", glyph: icon::SEARCH, cover: Vec::new() });
+        list.push(Entry { cmd: Command::Search(query.to_owned()), group: Group::Search, label, detail: String::new(), glyph: icon::SEARCH, cover: Vec::new() });
     }
     list.extend(unsure);
     list
@@ -685,7 +686,7 @@ fn heading(ui: &mut Ui, label: &str) {
 
 fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_pressed: Option<bool>) -> (egui::Response, bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
-    let name = [e.label.as_str(), e.detail, e.group.label()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+    let name = [e.label.as_str(), e.detail.as_str(), e.group.label()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, &name));
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
@@ -713,7 +714,7 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     let detail_w = if e.detail.is_empty() {
         0.0
     } else {
-        ui.painter().text(pos2(rect.right() - 12.0, mid), Align2::RIGHT_CENTER, e.detail, theme::regular(12.5), theme::text_faint()).width() + 16.0
+        ui.painter().text(pos2(rect.right() - 12.0, mid), Align2::RIGHT_CENTER, &e.detail, theme::regular(12.5), theme::text_faint()).width() + 16.0
     };
     let x = rect.left() + 42.0;
     let g = widgets::galley(ui, &e.label, theme::regular(14.0), theme::text(), rect.right() - 12.0 - detail_w - x);
@@ -792,7 +793,7 @@ mod tests {
     use super::*;
 
     fn entry(group: Group, label: &str) -> Entry {
-        Entry { cmd: Command::Search(label.to_owned()), group, label: label.to_owned(), detail: "", glyph: icon::PLAY, cover: Vec::new() }
+        Entry { cmd: Command::Search(label.to_owned()), group, label: label.to_owned(), detail: String::new(), glyph: icon::PLAY, cover: Vec::new() }
     }
 
     fn labels(list: &[Entry]) -> Vec<&str> {

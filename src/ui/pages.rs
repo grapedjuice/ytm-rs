@@ -3023,6 +3023,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_storage(app, ui);
         }
         SettingsTab::Shortcuts => {
+            #[cfg(not(target_os = "macos"))]
             settings_section(ui, tab.label(), None, None, |ui| {
                 super::hotkeys::settings_rows(app, ui, &[crate::hotkeys::Cmd::OpenSettings]);
             });
@@ -4440,13 +4441,17 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     });
 }
 
-/// Settings › Appearance › Zoom: the size of everything, as Ctrl + plus / minus sets it.
+fn zoom_desc(mac: bool) -> &'static str {
+    if mac { tr!("settings-zoom-desc-mac") } else { tr!("settings-zoom-desc") }
+}
+
+/// Settings › Appearance › Zoom: the size of everything, as Ctrl/Cmd + plus / minus sets it.
 fn settings_zoom(ui: &mut Ui) {
     const STEPS: [f32; 9] = [0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
     let pct = |z: f32| format!("{}%", (z * 100.0).round() as i32);
     let zoom = ui.ctx().zoom_factor();
     let mut pick = None;
-    setting_row(ui, tr!("settings-zoom"), Some(tr!("settings-zoom-desc")), |ui| {
+    setting_row(ui, tr!("settings-zoom"), Some(zoom_desc(cfg!(target_os = "macos"))), |ui| {
         let btn = dropdown_button(ui, &pct(zoom), 120.0, tr!("settings-zoom"));
         widgets::menu_popup(&btn).show(|ui| {
             widgets::menu_body(ui, 120.0);
@@ -5203,36 +5208,58 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The fixed in-window shortcut rows shown in Settings › Keyboard shortcuts.
+/// `mac`: use macOS modifier names (`Cmd`, `Option`) and include the app menu's `Cmd + ,`.
+fn shortcut_rows(mac: bool) -> Vec<(&'static str, [&'static str; 3], usize)> {
+    let cmd = if mac { tr!("settings-cmd") } else { tr!("settings-ctrl") };
+    let alt = if mac { tr!("settings-option") } else { tr!("settings-alt") };
+    let one = |k| ([k, "", ""], 1);
+    let two = |a, b| ([a, b, ""], 2);
+    let three = |a, b, c| ([a, b, c], 3);
+    let mut keys = Vec::with_capacity(26);
+    keys.extend([
+        (tr!("settings-play-pause"), one(tr!("settings-space"))),
+        (tr!("settings-next-previous-song"), two(cmd, "→ / ←")),
+        (tr!("settings-next-previous-song"), two(tr!("settings-shift"), "N / P")),
+        (tr!("settings-volume-up-down"), two(cmd, "↑ / ↓")),
+        (tr!("settings-shortcut-seek"), one("← / →")),
+        (tr!("settings-shortcut-jump"), one("0 – 9")),
+        (tr!("settings-shortcut-like"), one("+")),
+        (tr!("settings-shortcut-shuffle"), one("S")),
+    ]);
+    if mac {
+        // The Mac app menu binds Settings… to Cmd+, so the fixed table shows it once here.
+        keys.push((tr!("settings-shortcut-open-settings"), two(cmd, ",")));
+    }
+    keys.extend([
+        (tr!("settings-shortcut-command-palette"), two(cmd, "K")),
+        (tr!("settings-search"), two(cmd, "F")),
+        (tr!("settings-shortcut-find-in-list"), three(cmd, tr!("settings-shift"), "F")),
+        (tr!("settings-shortcut-now-playing"), one("N")),
+        (tr!("settings-lyrics-and-now-playing"), one("L")),
+        (tr!("settings-shortcut-queue"), one("Q")),
+        (tr!("settings-shortcut-full-screen"), one("F / F11")),
+        (tr!("settings-shortcut-video-fill"), one("Z")),
+        // Stays Ctrl+M on macOS too: Cmd+M is Window › Minimize.
+        (tr!("settings-mini-player-on-off"), two(tr!("settings-ctrl"), "M")),
+        (tr!("settings-back-forward"), two(alt, "← / →")),
+        (tr!("settings-shortcut-back-forward-mouse"), one(tr!("settings-side-buttons"))),
+        (tr!("settings-refresh-the-page"), if mac { two(cmd, "R") } else { one(tr!("settings-f5-ctrl-r")) }),
+        (tr!("settings-zoom-in-out"), two(cmd, "+ / −")),
+        (tr!("settings-shortcut-zoom-reset"), two(cmd, "0")),
+        (tr!("settings-shortcut-leave"), one(tr!("settings-esc"))),
+        (tr!("settings-shortcut-undo"), two(cmd, "Z")),
+        (tr!("settings-shortcut-quit"), two(cmd, "Q")),
+    ]);
+    keys.into_iter().map(|(what, (caps, len))| (what, caps, len)).collect()
+}
+
 /// The fixed in-window shortcuts, below the editable ones.
 fn settings_shortcuts(ui: &mut Ui) {
     settings_section(ui, tr!("settings-other-keyboard-shortcuts"), None, None, |ui| {
-        let keys: &[(&str, &[&str])] = &[
-            (tr!("settings-play-pause"), &[tr!("settings-space")]),
-            (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),
-            (tr!("settings-next-previous-song"), &[tr!("settings-shift"), "N / P"]),
-            (tr!("settings-volume-up-down"), &[tr!("settings-ctrl"), "↑ / ↓"]),
-            (tr!("settings-shortcut-seek"), &["← / →"]),
-            (tr!("settings-shortcut-jump"), &["0 – 9"]),
-            (tr!("settings-shortcut-like"), &["+"]),
-            (tr!("settings-shortcut-command-palette"), &[tr!("settings-ctrl"), "K"]),
-            (tr!("settings-search"), &[tr!("settings-ctrl"), "F"]),
-            (tr!("settings-shortcut-find-in-list"), &[tr!("settings-ctrl"), tr!("settings-shift"), "F"]),
-            (tr!("settings-shortcut-now-playing"), &["N"]),
-            (tr!("settings-lyrics-and-now-playing"), &["L"]),
-            (tr!("settings-shortcut-queue"), &["Q"]),
-            (tr!("settings-shortcut-full-screen"), &["F / F11"]),
-            (tr!("settings-shortcut-video-fill"), &["Z"]),
-            (tr!("settings-mini-player-on-off"), &[tr!("settings-ctrl"), "M"]),
-            (tr!("settings-back-forward"), &[tr!("settings-alt"), "← / →"]),
-            (tr!("settings-shortcut-back-forward-mouse"), &[tr!("settings-side-buttons")]),
-            (tr!("settings-refresh-the-page"), &[tr!("settings-f5-ctrl-r")]),
-            (tr!("settings-zoom-in-out"), &[tr!("settings-ctrl"), "+ / −"]),
-            (tr!("settings-shortcut-zoom-reset"), &[tr!("settings-ctrl"), "0"]),
-            (tr!("settings-shortcut-leave"), &[tr!("settings-esc")]),
-            (tr!("settings-shortcut-undo"), &[tr!("settings-ctrl"), "Z"]),
-            (tr!("settings-shortcut-quit"), &[tr!("settings-ctrl"), "Q"]),
-        ];
-        for (i, (what, combo)) in keys.iter().enumerate() {
+        let keys = shortcut_rows(cfg!(target_os = "macos"));
+        for (i, (what, caps, len)) in keys.iter().enumerate() {
+            let combo = &caps[..*len];
             if !filter_show(ui, &format!("{what} {}", combo.join(" "))) {
                 continue;
             }
@@ -7517,5 +7544,46 @@ mod source_settings_tests {
             // Nothing that says where to get one.
             assert!(!text.contains("example") && !text.contains("www"), "{text:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_table_tests {
+    use super::{shortcut_rows, zoom_desc};
+
+    fn find_combo(rows: &[(&str, [&str; 3], usize)], label: &str) -> Vec<String> {
+        rows.iter().find(|(l, ..)| *l == label).map(|(_, caps, len)| caps[..*len].iter().map(|s| (*s).to_owned()).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn macos_shortcut_table_uses_cmd_option_and_keeps_ctrl_m() {
+        let mac = shortcut_rows(true);
+        let cmd = crate::tr!("settings-cmd");
+        let opt = crate::tr!("settings-option");
+        assert_eq!(find_combo(&mac, crate::tr!("settings-next-previous-song")), [cmd, "→ / ←"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-volume-up-down")), [cmd, "↑ / ↓"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-shortcut-command-palette")), [cmd, "K"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-search")), [cmd, "F"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-refresh-the-page")), [cmd, "R"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-back-forward")), [opt, "← / →"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-shortcut-undo")), [cmd, "Z"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-shortcut-quit")), [cmd, "Q"]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-shortcut-open-settings")), [cmd, ","]);
+        assert_eq!(find_combo(&mac, crate::tr!("settings-shortcut-shuffle")), ["S"]);
+        // Mini player stays Ctrl+M because Cmd+M is Window › Minimize on macOS.
+        assert_eq!(find_combo(&mac, crate::tr!("settings-mini-player-on-off")), [crate::tr!("settings-ctrl"), "M"]);
+        assert!(zoom_desc(true).contains(cmd));
+    }
+
+    #[test]
+    fn non_mac_shortcut_table_uses_ctrl_alt_and_includes_shuffle() {
+        let other = shortcut_rows(false);
+        assert_eq!(find_combo(&other, crate::tr!("settings-next-previous-song")), [crate::tr!("settings-ctrl"), "→ / ←"]);
+        assert_eq!(find_combo(&other, crate::tr!("settings-volume-up-down")), [crate::tr!("settings-ctrl"), "↑ / ↓"]);
+        assert_eq!(find_combo(&other, crate::tr!("settings-refresh-the-page")), [crate::tr!("settings-f5-ctrl-r")]);
+        assert_eq!(find_combo(&other, crate::tr!("settings-back-forward")), [crate::tr!("settings-alt"), "← / →"]);
+        assert_eq!(find_combo(&other, crate::tr!("settings-shortcut-shuffle")), ["S"]);
+        assert!(find_combo(&other, crate::tr!("settings-shortcut-open-settings")).is_empty());
+        assert!(zoom_desc(false).contains(crate::tr!("settings-ctrl")));
     }
 }

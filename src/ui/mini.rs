@@ -2636,7 +2636,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let cy = top + 192.0;
     let cx = cr.center().x;
     let spos = pos2(cx - 104.0, cy);
-    if button(ui, spos, icon::SHUFFLE, 16.0, crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+    if button(ui, spos, icon::SHUFFLE, 16.0, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-shuffle"), key = "S"), app.queue.shuffled()) {
         app.toggle_shuffle();
     }
     if app.queue.shuffled() {

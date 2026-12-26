@@ -86,7 +86,7 @@ impl App {
     }
 
     /// Have the phone that plays do `cmd`. `false`: none does, so it's to be done here.
-    pub(in crate::ui) fn to_phone(&mut self, cmd: Cmd) -> bool {
+    pub(in crate::ui) fn ask_phone(&mut self, cmd: Cmd) -> bool {
         if !self.phone_plays() {
             return false;
         }
@@ -111,7 +111,7 @@ impl App {
         let Some(away) = &self.phones.place.away else { return false };
         let s = &away.view.shown;
         let cmd = if s.playing || s.loading { Cmd::Pause { moved: false } } else { Cmd::Play };
-        self.to_phone(cmd)
+        self.ask_phone(cmd)
     }
 
     /// What `a` asks for is the phone's to do: `None`, and it's asked to. Anything else comes
@@ -142,7 +142,7 @@ impl App {
             Action::QueueJump(i) => {
                 if let Some((index, id)) = song(self, i) {
                     self.drop_pending_play();
-                    self.to_phone(Cmd::Jump { index, id });
+                    self.ask_phone(Cmd::Jump { index, id });
                 }
             }
             Action::QueueRemove(i) => self.phone_removes(vec![i], crate::tr!("status-removed-queue")),
@@ -182,7 +182,7 @@ impl App {
                 let id = track.id.clone();
                 if self.phone_adds(vec![track], true) {
                     if to != next {
-                        self.to_phone(Cmd::Move { from: next, to, id });
+                        self.ask_phone(Cmd::Move { from: next, to, id });
                     }
                     self.toast(crate::tr!("status-added-queue"));
                 }
@@ -190,16 +190,16 @@ impl App {
             Action::LikeHeard { like, video_id, generation } => {
                 if generation == self.generation && self.playing_id() == Some(video_id.as_str()) {
                     self.ratings.invalidate(&video_id);
-                    self.to_phone(Cmd::Like(like));
+                    self.ask_phone(Cmd::Like(like));
                 }
             }
             Action::Dislike(t) if self.playing_id() == Some(t.id.as_str()) => {
                 self.ratings.invalidate(&t.id);
-                self.to_phone(Cmd::Dislike(true));
+                self.ask_phone(Cmd::Dislike(true));
             }
             Action::RemoveDislike(id) if self.playing_id() == Some(id.as_str()) => {
                 self.ratings.invalidate(&id);
-                self.to_phone(Cmd::Dislike(false));
+                self.ask_phone(Cmd::Dislike(false));
             }
             // The setting is for what plays here next.
             Action::ToggleVideo => {
@@ -239,7 +239,7 @@ impl App {
         }
         let (Some(&at), Some(&to)) = (places.get(from), places.get(if gap > from { gap - 1 } else { gap })) else { return };
         let id = self.queue.entries[from].track.id.clone();
-        self.to_phone(Cmd::Move { from: at, to, id });
+        self.ask_phone(Cmd::Move { from: at, to, id });
     }
 
     /// The songs added by hand that are still to come: by what's known of the phone that

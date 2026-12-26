@@ -728,7 +728,7 @@ impl App {
             Some(Sleep::At(_)) if self.phone_plays() && !self.phone_hears() => {}
             Some(Sleep::At(at)) if at <= std::time::Instant::now() => {
                 self.sleep = None;
-                if self.to_phone(crate::aerilink::Cmd::Pause { moved: false }) {
+                if self.ask_phone(crate::aerilink::Cmd::Pause { moved: false }) {
                     return;
                 }
                 // The audio thread's pause doesn't hold back a song still loading: it would
@@ -755,7 +755,7 @@ impl App {
     /// late or twice, and the media controls' while one plays.
     pub(super) fn set_playing(&mut self, on: bool) {
         use crate::aerilink::Cmd;
-        if self.to_phone(if on { Cmd::Play } else { Cmd::Pause { moved: false } }) {
+        if self.ask_phone(if on { Cmd::Play } else { Cmd::Pause { moved: false } }) {
             return;
         }
         if self.queue.index.is_none() || self.jam.guest() {
@@ -1831,7 +1831,7 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Skip);
         }
-        if self.to_phone(crate::aerilink::Cmd::Next) {
+        if self.ask_phone(crate::aerilink::Cmd::Next) {
             return;
         }
         if !self.advance_skipping_hidden() {
@@ -1874,7 +1874,7 @@ impl App {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Prev);
         }
-        if self.to_phone(crate::aerilink::Cmd::Prev) {
+        if self.ask_phone(crate::aerilink::Cmd::Prev) {
             return;
         }
         if self.audio.status.position() > Duration::from_secs(3) {
@@ -1888,7 +1888,7 @@ impl App {
 
     pub(super) fn seek_to(&mut self, at: Duration) {
         self.seek_wheel_seeked(at.as_secs_f32());
-        if self.to_phone(crate::aerilink::Cmd::Seek(at)) {
+        if self.ask_phone(crate::aerilink::Cmd::Seek(at)) {
             return;
         }
         if self.resume_at.is_some() {
@@ -1928,7 +1928,7 @@ impl App {
         if self.jam.guest() {
             return self.toast(crate::tr!("jam-host-only-shuffle"));
         }
-        if self.to_phone(crate::aerilink::Cmd::Shuffle) {
+        if self.ask_phone(crate::aerilink::Cmd::Shuffle) {
             return;
         }
         // An order of the host's own, which By listener would undo.

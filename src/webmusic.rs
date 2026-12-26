@@ -411,11 +411,16 @@ impl Session {
         }
     }
 
+    /// YouTube Music's account menu (`account/account_menu`), signed in as this session.
+    pub async fn account_menu(&self, http: &reqwest::Client) -> anyhow::Result<Value> {
+        let body = json!({"context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}});
+        self.post(http, "https://music.youtube.com", "account/account_menu", ("67", VERSION, UA), body).await
+    }
+
     /// Whether the account has YouTube Music Premium, from its account menu on
     /// music.youtube.com (`music_premium_in_menu`).
     async fn has_music_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
-        let body = json!({"context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}});
-        let resp = self.post(http, "https://music.youtube.com", "account/account_menu", ("67", VERSION, UA), body).await?;
+        let resp = self.account_menu(http).await?;
         music_premium_in_menu(&resp).ok_or_else(|| anyhow::anyhow!("no account menu"))
     }
 
@@ -528,6 +533,36 @@ pub enum PremiumFrom {
     Music,
 }
 
+fn find_all<'a>(v: &'a Value, key: &str) -> Vec<&'a Value> {
+    fn walk<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(o) => {
+                for (k, v) in o {
+                    if k == key {
+                        out.push(v);
+                    }
+                    walk(v, key, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| walk(v, key, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(v, key, &mut out);
+    out
+}
+
+/// Whether YouTube Music's account menu (`account/account_menu`) is for a signed-in
+/// account: signed-in menus carry `activeAccountHeaderRenderer`, signed-out ones do not.
+/// `None` when `menu` isn't an account menu at all.
+pub fn menu_signed_in(menu: &Value) -> Option<bool> {
+    if find_all(menu, "multiPageMenuRenderer").is_empty() {
+        return None;
+    }
+    Some(!find_all(menu, "activeAccountHeaderRenderer").is_empty())
+}
+
 /// Whether YouTube Music's account menu (`account/account_menu`) is a member's: signed
 /// in, with no "Get Music Premium" entry (icon `UNLIMITED`, browse id `SPunlimited`,
 /// `/music_premium`) and with "Paid memberships" (icon `MONETIZATION_ON`, browse id
@@ -535,37 +570,15 @@ pub enum PremiumFrom {
 /// translated titles. Both are asked for: a country without Music Premium offers no
 /// upgrade either. `None` when `menu` isn't an account menu at all.
 fn music_premium_in_menu(menu: &Value) -> Option<bool> {
-    fn all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
-        match v {
-            Value::Object(o) => {
-                for (k, v) in o {
-                    if k == key {
-                        out.push(v);
-                    }
-                    all(v, key, out);
-                }
-            }
-            Value::Array(a) => a.iter().for_each(|v| all(v, key, out)),
-            _ => {}
-        }
-    }
-    let find = |key: &str| {
-        let mut out = Vec::new();
-        all(menu, key, &mut out);
-        out
-    };
-    if find("multiPageMenuRenderer").is_empty() {
-        return None;
-    }
-    if find("activeAccountHeaderRenderer").is_empty() {
+    if !menu_signed_in(menu)? {
         return Some(false);
     }
-    let links = find("compactLinkRenderer");
+    let links = find_all(menu, "compactLinkRenderer");
     let icon = |icon: &str| links.iter().any(|l| l["icon"]["iconType"] == icon);
-    let browse = find("browseEndpoint");
+    let browse = find_all(menu, "browseEndpoint");
     let page = |id: &str, path: &str| {
         browse.iter().any(|b| b["browseId"] == id || b["canonicalBaseUrl"].as_str().is_some_and(|u| u.starts_with(path)))
-            || find("url").iter().any(|u| u.as_str().is_some_and(|u| u.contains(path)))
+            || find_all(menu, "url").iter().any(|u| u.as_str().is_some_and(|u| u.contains(path)))
     };
     let upgrade = icon("UNLIMITED") || page("SPunlimited", "/music_premium");
     let member = icon("MONETIZATION_ON") || page("SPmemberships", "/paid_memberships");
@@ -685,6 +698,17 @@ mod tests {
         assert_eq!(music_premium_in_menu(&account_menu(false, &[MEMBERSHIPS])), Some(false));
         // Not an account menu.
         assert_eq!(music_premium_in_menu(&json!({"responseContext": {}})), None);
+    }
+
+    #[test]
+    fn signed_in_is_read_from_the_account_menu() {
+        const SETTINGS: (&str, &str, &str) = ("SETTINGS", "", "");
+        assert_eq!(menu_signed_in(&account_menu(true, &[SETTINGS])), Some(true));
+        assert_eq!(menu_signed_in(&account_menu(true, &[])), Some(true));
+        assert_eq!(menu_signed_in(&account_menu(false, &[SETTINGS])), Some(false));
+        assert_eq!(menu_signed_in(&account_menu(false, &[])), Some(false));
+        assert_eq!(menu_signed_in(&json!({"responseContext": {}})), None);
+        assert_eq!(menu_signed_in(&json!({})), None);
     }
 
     #[test]

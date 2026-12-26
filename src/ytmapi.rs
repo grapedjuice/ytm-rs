@@ -805,26 +805,92 @@ impl Api {
             .await?;
         let set_cookies: Vec<String> = resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok().map(str::to_owned)).collect();
         // Checking the current session: keep what Google replaced while answering.
-        if let Some(a) = self.account().filter(|a| a.cookie == cookie) {
-            self.keep(&a, set_cookies.iter().map(String::as_str));
+        let checking = self.account().filter(|a| a.cookie == cookie);
+        if let Some(a) = &checking {
+            self.keep(a, set_cookies.iter().map(String::as_str));
         }
         let html = resp.error_for_status()?.text().await?;
-        anyhow::ensure!(html.contains("\"USER_SESSION_ID\":\""), NotSignedIn);
-        // `datasyncId` is "<page>||<user>" for a brand channel and "<user>||" for the
-        // account's own channel; requests for a brand channel name it in X-Goog-PageId.
-        let datasync = between(&html, "\"datasyncId\":\"", "\"").and_then(|d| d.split_once("||"));
-        let page_id = datasync.and_then(|(page, user)| (!user.is_empty()).then(|| page.to_owned()));
-        let user = datasync.map(|(page, user)| if user.is_empty() { page } else { user }).filter(|u| !u.is_empty()).map(str::to_owned);
-        let session_index = between(&html, "\"SESSION_INDEX\":\"", "\"").and_then(|s| s.parse().ok()).unwrap_or(0);
-        let mut session = Session::new(cookie.to_owned(), session_index, page_id);
-        // Keep any cookies Google rotated in this response on a brand-new sign-in too.
-        if let Some(updated) = session.updated(set_cookies.iter().map(String::as_str)) {
-            session = updated;
+        let has_marker = html.contains("\"USER_SESSION_ID\":\"");
+        let (mut session, menu_signed_in, menu_visitor) = if has_marker {
+            // `datasyncId` is "<page>||<user>" for a brand channel and "<user>||" for the
+            // account's own channel; requests for a brand channel name it in X-Goog-PageId.
+            let datasync = between(&html, "\"datasyncId\":\"", "\"").and_then(|d| d.split_once("||"));
+            let page_id = datasync.and_then(|(page, user)| (!user.is_empty()).then(|| page.to_owned()));
+            let user = datasync.map(|(page, user)| if user.is_empty() { page } else { user }).filter(|u| !u.is_empty()).map(str::to_owned);
+            let session_index = between(&html, "\"SESSION_INDEX\":\"", "\"").and_then(|s| s.parse().ok()).unwrap_or(0);
+            let mut session = Session::new(cookie.to_owned(), session_index, page_id);
+            session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|v| !v.is_empty()).map(str::to_owned);
+            session.user = user;
+            (session, None, None)
+        } else {
+            // The results page doesn't always carry `USER_SESSION_ID` for a signed-in
+            // session (#1352); ask YouTube Music's account menu before rejecting it.
+            let mut candidate = Session::new(cookie.to_owned(), 0, None);
+            if let Some(updated) = candidate.updated(set_cookies.iter().map(String::as_str)) {
+                candidate = updated;
+            }
+            let (signed_in, visitor) = match candidate.account_menu(&crate::proxy::http()).await {
+                Ok(menu) => {
+                    let signed_in = webmusic::menu_signed_in(&menu);
+                    if signed_in.is_none() {
+                        log::warn!("account menu fallback returned no account menu");
+                    }
+                    (signed_in, response_visitor(&menu).map(str::to_owned))
+                }
+                Err(e) => {
+                    log::warn!("account menu fallback failed: {e:#}");
+                    (None, None)
+                }
+            };
+            (candidate, signed_in, visitor)
+        };
+        let menu_cookies = session.take_replaced();
+        if let Some(a) = &checking
+            && !menu_cookies.is_empty()
+        {
+            self.keep(a, menu_cookies.iter().map(String::as_str));
+        }
+        match cookie_check(has_marker, menu_signed_in) {
+            CookieCheck::ResultsPage => {
+                // Keep any cookies Google rotated in this response on a brand-new sign-in too.
+                if let Some(updated) = session.updated(set_cookies.iter().map(String::as_str)) {
+                    session = updated;
+                }
+            }
+            CookieCheck::AccountMenu => {
+                if let Some(updated) = session.updated(menu_cookies.iter().map(String::as_str)) {
+                    session = updated;
+                }
+                session.visitor_data = menu_visitor;
+                log::info!("results page had no USER_SESSION_ID; confirmed sign-in via account menu");
+            }
+            CookieCheck::NotSignedIn => anyhow::bail!(NotSignedIn),
         }
         anyhow::ensure!(session.has_auth_cookie(), crate::tr!("backend-cookie-no-sapisid"));
-        session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|v| !v.is_empty()).map(str::to_owned);
-        session.user = user;
         Ok(session)
+    }
+}
+
+/// How [`Api::session_from_cookie`] decided whether a cookie is signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CookieCheck {
+    /// The youtube.com results page carried `USER_SESSION_ID`.
+    ResultsPage,
+    /// The results page lacked `USER_SESSION_ID`, but YouTube Music's account menu confirmed sign-in.
+    AccountMenu,
+    /// Neither showed a signed-in session.
+    NotSignedIn,
+}
+
+/// The results page's own marker is enough; only when it's missing does YouTube Music's
+/// account menu decide whether the cookie is signed in.
+fn cookie_check(has_marker: bool, menu_signed_in: Option<bool>) -> CookieCheck {
+    if has_marker {
+        CookieCheck::ResultsPage
+    } else if menu_signed_in == Some(true) {
+        CookieCheck::AccountMenu
+    } else {
+        CookieCheck::NotSignedIn
     }
 }
 
@@ -1220,6 +1286,16 @@ mod tests {
         assert_eq!(between(html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\""), Some("1.20261006.10.00"));
         assert_eq!(between(html, "\"VISITOR_DATA\":\"", "\""), Some("Cgt4eXo%3D"));
         assert_eq!(between(html, "\"MISSING\":\"", "\""), None);
+    }
+
+    #[test]
+    fn cookie_check_falls_back_to_the_account_menu() {
+        assert_eq!(cookie_check(true, None), CookieCheck::ResultsPage);
+        assert_eq!(cookie_check(true, Some(false)), CookieCheck::ResultsPage);
+        assert_eq!(cookie_check(true, Some(true)), CookieCheck::ResultsPage);
+        assert_eq!(cookie_check(false, Some(true)), CookieCheck::AccountMenu);
+        assert_eq!(cookie_check(false, Some(false)), CookieCheck::NotSignedIn);
+        assert_eq!(cookie_check(false, None), CookieCheck::NotSignedIn);
     }
 
     #[test]

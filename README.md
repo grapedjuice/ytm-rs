@@ -280,6 +280,15 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 
 Found a bug or have an idea? [Open an issue](https://github.com/grapedjuice/ytm-rs/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/grapedjuice/ytm-rs/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to Aeri](CONTRIBUTING.md) for how. So are translations: see [Translating Aeri](TRANSLATING.md).
 
+> [!CAUTION]
+> **The lyrics proxy is for Aeri only**
+>
+> The lyrics proxy at `lyrics.aerimusic.app` is a private service that I pay for. It's there for official Aeri releases.
+>
+> **Don't use it in anything else unless I've given you direct permission and an API key of your own.** That includes forks, other apps, scripts and personal projects.
+>
+> The code is open source, so you're welcome to run your own copy with your own accounts. The license covers the code, not my server.
+
 ## License
 
 Aeri is licensed under [GPL-3.0](LICENSE).

@@ -250,6 +250,19 @@ pub fn http_alone() -> reqwest::Client {
     build_for(circuit, via, family)
 }
 
+/// One like `http` that doesn't follow redirects: for a request with headers meant only for
+/// the address it's sent to, which reqwest would send on to wherever a redirect points.
+pub fn http_no_redirects() -> reqwest::Client {
+    let (circuit, via, family) = WAYS.shared(|s| (s.circuit, s.via.clone(), s.family.clone()));
+    no_redirects_for(circuit, via, family)
+}
+
+fn no_redirects_for(n: u32, via: Option<url::Url>, family: Option<Arc<OneFamily>>) -> reqwest::Client {
+    let build = |b: reqwest::ClientBuilder| b.redirect(reqwest::redirect::Policy::none()).build();
+    // Where `build_for` falls back to reqwest's default client, this can't: that one follows them.
+    build(builder_for(n, via, family)).or_else(|_| build(reqwest::Client::builder())).expect("a plain HTTP client")
+}
+
 /// What a request's connection went over, for the log: never the address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Over {
@@ -611,6 +624,11 @@ impl std::error::Error for ConnectionRefused {}
 
 /// `via`: the proxy the active setting resolved to. `family`: the one Google is reached in.
 fn build_for(n: u32, via: Option<url::Url>, family: Option<Arc<OneFamily>>) -> reqwest::Client {
+    builder_for(n, via, family).redirect(redirects()).build().unwrap_or_default()
+}
+
+/// `build_for`, but for what it does with redirects.
+fn builder_for(n: u32, via: Option<url::Url>, family: Option<Arc<OneFamily>>) -> reqwest::ClientBuilder {
     let apply = |via| apply_via(reqwest::Client::builder(), active(), via, crate::dns::resolver());
     let b = match (n, via) {
         (1.., Some(plain)) => {
@@ -625,11 +643,7 @@ fn build_for(n: u32, via: Option<url::Url>, family: Option<Arc<OneFamily>>) -> r
         Some(family) => b.dns_resolver(Arc::new(Lookup(family))),
         None => b,
     };
-    waits(b)
-        .redirect(redirects())
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")
-        .build()
-        .unwrap_or_default()
+    waits(b).user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")
 }
 
 /// Whether the proxy can be asked for another exit: a SOCKS proxy without a sign-in
@@ -1199,6 +1213,16 @@ mod tests {
             // A name only the proxy would take.
             assert_eq!(client.get("http://example.invalid/").send().await.unwrap().text().await.unwrap(), "ok");
         }
+    }
+
+    /// The client for requests whose headers are for one address alone stops at a redirect,
+    /// and still goes through the user's proxy.
+    #[tokio::test]
+    async fn a_client_without_redirects_stops_at_one() {
+        // The proxy here answers once: a second request, to where the redirect points, would fail.
+        let via = parse(&serve_once("HTTP/1.1 307 Temporary Redirect\r\nLocation: http://elsewhere.invalid/\r\nContent-Length: 0\r\n\r\n").await.to_string()).ok();
+        let resp = no_redirects_for(1, via, None).get("http://example.invalid/").send().await.unwrap();
+        assert_eq!((resp.status().as_u16(), resp.url().as_str()), (307, "http://example.invalid/"));
     }
 
     #[test]

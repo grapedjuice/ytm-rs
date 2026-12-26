@@ -997,6 +997,11 @@ pub struct App {
     classic_titlebar: bool,
     /// Now playing can show Up next in a column beside the lyrics.
     np_queue_beside: bool,
+    /// The player bar leaves while now playing shows lyrics (`nowplaying::tuck_bar`), how far
+    /// out of the window it is (0..1), and when something last held it there.
+    lyrics_hide_bar: bool,
+    bar_away: f32,
+    bar_held: f64,
     /// Now playing has the room for that, open or not, as of the last frame.
     np_beside_fits: bool,
     reactive_bg: bool,
@@ -1839,6 +1844,9 @@ impl App {
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
+            lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
+            bar_away: 0.0,
+            bar_held: 0.0,
             np_beside_fits: true,
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
@@ -2528,6 +2536,11 @@ impl App {
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
 
+    /// What now playing leaves the player bar at its bottom.
+    fn np_bar_height(&self) -> f32 {
+        if self.fullscreen { 0.0 } else { self.bar_height() * (1.0 - self.bar_away) }
+    }
+
     pub(super) fn open_manual_lyrics_dialog(&mut self) {
         let Some(track) = self.playing_track().cloned() else { return };
         let secs = track
@@ -3174,10 +3187,12 @@ impl eframe::App for App {
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
         let over_np = (!self.fullscreen && np > 0.001).then(|| {
-            let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
+            let bar = nowplaying::bar_layer();
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
+        nowplaying::tuck_bar(self, &ctx, now);
+        let tucked = egui::vec2(0.0, self.bar_height() * self.bar_away);
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
         let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
@@ -3216,7 +3231,7 @@ impl eframe::App for App {
                     }
                     match over_np {
                         Some(layer) => {
-                            let r = ui.max_rect();
+                            let r = ui.max_rect().translate(tucked);
                             let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
                             bar.painter().add(frame.paint(r));
                             bar_layer_state(&ctx, layer, r);
@@ -3377,7 +3392,7 @@ impl eframe::App for App {
                 shell::macos_sidebar_button(self, ui, r);
             }
         }
-        if let Some(r) = floating_slot {
+        if let Some(r) = floating_slot.map(|r| r.translate(tucked)) {
             let mut builder = egui::UiBuilder::new().max_rect(r);
             if let Some(layer) = over_np {
                 builder = builder.layer_id(layer);
@@ -3730,6 +3745,7 @@ impl App {
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
+        storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));

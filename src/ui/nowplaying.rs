@@ -25,6 +25,39 @@ pub fn layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("now-playing"))
 }
 
+/// The player bar's own, while now playing is up.
+pub fn bar_layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"))
+}
+
+/// Settings › Appearance › Hide the player bar in lyrics: it slides out of the window, and
+/// back when the pointer is where it was or the keyboard gets to it. Full screen has no bar.
+pub(super) fn tuck_bar(app: &mut App, ctx: &egui::Context, now: f64) {
+    let on = app.lyrics_hide_bar && app.np_open && !app.fullscreen && app.np_tab == NpTab::Lyrics && app.current().is_some() && !app.no_lyrics() && app.shown_video().is_none();
+    let screen = ctx.content_rect();
+    let place = screen.with_min_y(screen.bottom() - app.bar_height());
+    let (over, down) = ctx.input(|i| (i.pointer.hover_pos().is_some_and(|p| place.contains(p)), i.pointer.any_down()));
+    let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|f| f.layer_id == bar_layer());
+    // A drag along the seek line can leave the bar, and its menus open above it. Neither
+    // brings it back from the lyrics' own.
+    let in_use = app.bar_away < 1.0 && (down || egui::Popup::is_any_open(ctx));
+    let left = bar_stays(&mut app.bar_held, !on || over || focused || in_use, now);
+    if left > 0.0 && on {
+        // An idle window draws nothing more by itself: come back when it's time.
+        ctx.request_repaint_after(Duration::from_secs_f64(left + 0.02));
+    }
+    app.bar_away = theme::anim_bool(ctx, "np-bar-away", left <= 0.0, 0.3).clamp(0.0, 1.0);
+}
+
+/// How many more seconds the bar stays: as long as full screen's controls, from when it was
+/// last `held` (`since`).
+fn bar_stays(since: &mut f64, held: bool, now: f64) -> f64 {
+    if held {
+        *since = now;
+    }
+    (super::pointer_hide::STILL_SECS - (now - *since)).max(0.0)
+}
+
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // A spring's overshoot isn't for this: past its place it would leave a gap at the bottom.
     let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
@@ -44,7 +77,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // and around a floating bar it shows the whole way.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
+    let content_h = screen.height() - app.np_bar_height();
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let video_only = app.fullscreen && app.video_full;
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
@@ -116,7 +149,7 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
     // A video takes the middle instead of the cover.
     let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now).art_vis };
     let (_, content) = np_rects(area, app.fullscreen);
-    Some(BehindPanel { beside: content_wide(ctx, content), vis })
+    Some(BehindPanel { beside: content_wide(app, ctx, content), vis })
 }
 
 /// Now playing's background laid out over `rect`, drawn only inside `clip`.
@@ -272,7 +305,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
 fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
     let bars = app.audio.status.spectrum();
     // On the content's bottom edge: the player bar covers the backdrop below it.
-    let bottom = if app.fullscreen { rect.bottom() } else { rect.bottom() - app.bar_height() };
+    let bottom = rect.bottom() - app.np_bar_height();
     let (gap, max_h) = (4.0, rect.height() * 0.22);
     let w = (rect.width() - gap * (bars.len() + 1) as f32) / bars.len() as f32;
     let color = theme::with_alpha(app.accent_color(), 0.35);
@@ -347,7 +380,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let video_mode = video.is_some();
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
-    let wide = content_wide(ui.ctx(), content);
+    let wide = content_wide(app, ui.ctx(), content);
     // Whether the title under the cover (or video) can show the quality pill beside the name.
     let title_badge = title_shows_badge(app, wide, video_mode);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
@@ -844,7 +877,7 @@ fn beside_fits(app: &App, ctx: &egui::Context, content: Rect) -> bool {
     let look = app.look();
     let corner = app.fullscreen && look.cover.fullscreen.is_some_and(|f| f.corner_layout);
     let columns = !corner && !matches!(look.cover.layout_in(app.fullscreen), Layout::Corner | Layout::LyricsOnly);
-    columns && content_wide(ctx, content) && app.shown_video().is_none() && beside_split(content.width(), panel_frac(look, app.fullscreen)).fits
+    columns && content_wide(app, ctx, content) && app.shown_video().is_none() && beside_split(content.width(), panel_frac(look, app.fullscreen)).fits
 }
 
 /// Now playing's content, `rect` being the window above the player bar.
@@ -898,8 +931,8 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let window_w = ui.ctx().content_rect().width();
     // The cover gliding between its two places (wide layouts): a gentle S-curve.
     let glide = p * p * (3.0 - 2.0 * p);
-    let portrait = portrait_layout(ui.ctx(), content);
-    let wide = content_wide(ui.ctx(), content);
+    let portrait = portrait_layout(app, ui.ctx(), content);
+    let wide = content_wide(app, ui.ctx(), content);
     let narrow = !portrait && !wide;
     let corner = wide && layout == Layout::Corner;
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
@@ -1139,11 +1172,12 @@ fn np_rects(area: Rect, fullscreen: bool) -> (Rect, Rect) {
 }
 
 /// Whether the cover stacks over the panel in `content` (a portrait monitor, or a tall,
-/// narrow window). It's kept across frames so a window resized near the line doesn't flip.
-fn portrait_layout(ctx: &egui::Context, content: Rect) -> bool {
+/// narrow window). It's kept across frames so a window resized near the line doesn't flip, and
+/// measured without the room the player bar leaves (`tuck_bar`), so that doesn't flip it either.
+fn portrait_layout(app: &App, ctx: &egui::Context, content: Rect) -> bool {
     let id = egui::Id::unique("np-portrait");
     let was = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let now = is_portrait(content.size(), was);
+    let now = is_portrait(content.size() - vec2(0.0, app.bar_height() * app.bar_away), was);
     if now != was {
         ctx.data_mut(|d| d.insert_temp(id, now));
     }
@@ -1195,8 +1229,8 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
 }
 
 /// Room for lyrics beside something else.
-fn content_wide(ctx: &egui::Context, area: Rect) -> bool {
-    !portrait_layout(ctx, area) && area.width() >= 860.0
+fn content_wide(app: &App, ctx: &egui::Context, area: Rect) -> bool {
+    !portrait_layout(app, ctx, area) && area.width() >= 860.0
 }
 
 /// Upper pixel bound imposed by the theme on the artwork size; by the window's width
@@ -1856,7 +1890,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
     let related = app.np_tab == NpTab::Related;
     let side = app.np_tab == NpTab::UpNext || related || comments;
-    let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
+    let queue_w = if side && content.width() > 900.0 && !portrait_layout(app, ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
     let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
     let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
@@ -3058,6 +3092,18 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bar_leaves_the_lyrics_once_nothing_holds_it() {
+        use {super::bar_stays, crate::ui::pointer_hide::STILL_SECS};
+        let mut since = 0.0;
+        // Held for as long as it takes, then its time starts over.
+        assert_eq!(bar_stays(&mut since, true, 100.0), STILL_SECS);
+        assert_eq!(bar_stays(&mut since, false, 101.0), STILL_SECS - 1.0);
+        assert_eq!(bar_stays(&mut since, false, 200.0), 0.0);
+        // And comes back at once.
+        assert_eq!(bar_stays(&mut since, true, 201.0), STILL_SECS);
+    }
+
     /// Both columns have room to be read, or it doesn't split: at the least window size the
     /// queue's rows had none left for the titles.
     #[test]

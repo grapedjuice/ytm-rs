@@ -8731,6 +8731,7 @@ dependencies = [
  "rusty_mp3",
  "serde",
  "serde_json",
+ "serde_yaml_ng",
  "sha1 0.10.7",
  "sha2",
  "skrifa",

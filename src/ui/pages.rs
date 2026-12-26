@@ -217,7 +217,7 @@ fn offline(app: &mut App, ui: &mut Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         super::vector::lucide(ui, super::vector::WIFI_OFF, rect.center(), 56.0, theme::text_dim());
         ui.add_space(18.0);
-        let heading = if crate::proxy::in_use() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
+        let heading = if crate::proxy::in_use() || crate::proxy::dns_active() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
         ui.label(RichText::new(heading).font(theme::bold(20.0)).color(theme::text()));
         ui.add_space(8.0);
         ui.add(egui::Label::new(RichText::new(super::offline_text(false)).color(theme::text_dim())).wrap());
@@ -803,22 +803,39 @@ fn cards_shelf_buttons(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Acti
     clicked
 }
 
+fn speed_dial_songs(cards: &[&Card]) -> Vec<Track> {
+    cards
+        .iter()
+        .filter_map(|c| match &c.target {
+            Target::Song(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
-/// columns scroll sideways as one shelf; its History opens Library › History and its More
-/// Listen again's own page. Its ⋮ hides the section like any other Home shelf. On a page
-/// too wide for two rows to reach its edge the cards go in one row instead. With widescreen
-/// video cards on, a column holds two videos or two square cards, so both rows share one
-/// scroll position and every page stop is a whole column.
+/// columns scroll sideways as one shelf; its Shuffle plays the shelf's songs in random
+/// order, its History opens Library › History and its More Listen again's own page. Its ⋮
+/// hides the section like any other Home shelf. On a page too wide for two rows to reach
+/// its edge the cards go in one row instead. With widescreen video cards on, a column
+/// holds two videos or two square cards, so both rows share one scroll position and every
+/// page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
 fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], more_params: Option<&str>, widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
-    let buttons = [HeaderButton::new(crate::tr!("nav-history")), HeaderButton::new(crate::tr!("player-more"))];
+    let buttons = [
+        HeaderButton { glyph: Some(icon::SHUFFLE), ..HeaderButton::new(crate::tr!("ui-shuffle")) },
+        HeaderButton::new(crate::tr!("nav-history")),
+        HeaderButton::new(crate::tr!("player-more")),
+    ];
+    let start = usize::from(!cards.iter().any(|c| matches!(c.target, Target::Song(_))));
     let ((l, r), clicked) = arrive::item(ui, g, 0, 10.0, |ui| {
-        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons, hide)
+        widgets::shelf_header_buttons(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), &buttons[start..], hide)
     });
-    match clicked {
-        Some(0) => acts.push(Action::Go(Page::Library(LibTab::History))),
-        Some(1) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
+    match clicked.map(|i| i + start) {
+        Some(0) => acts.push(Action::Shuffle(speed_dial_songs(cards))),
+        Some(1) => acts.push(Action::Go(Page::Library(LibTab::History))),
+        Some(2) => acts.push(Action::Go(Page::ListenAgain(more_params.map(str::to_owned)))),
         _ => {}
     }
     let nudge = r as i32 - l as i32;
@@ -2873,6 +2890,9 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if app.proxy_saved != *crate::proxy::active() {
         why.push(tr!("settings-proxy-restart-desc"));
     }
+    if app.dns_saved != *crate::dns::active() {
+        why.push(tr!("settings-dns-restart-desc"));
+    }
     why
 }
 
@@ -3272,6 +3292,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-double-click-play"), Some(tr!("settings-double-click-play-desc")), |ui| {
             toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-queue-up-next"), Some(tr!("settings-queue-up-next-desc")), |ui| {
+            toggle(ui, &mut app.queue_up_next, tr!("settings-queue-up-next"));
         });
     });
     settings_section(ui, tr!("settings-section-between-songs"), None, None, |ui| {
@@ -4022,6 +4046,11 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             setting_row(ui, tr!("settings-roman-only"), Some(tr!("settings-roman-only-desc")), |ui| {
                 toggle(ui, &mut app.roman_only, tr!("settings-roman-only"));
             });
+            divider(ui);
+            let label = tr!("settings-skip-romanization");
+            setting_row(ui, label, Some(tr!("settings-skip-romanization-desc")), |ui| {
+                language_exceptions(ui, label, &mut app.lyric_prefs.skip_romanization);
+            });
         }
         divider(ui);
         setting_row(ui, tr!("settings-translation"), Some(tr!("settings-translation-desc")), |ui| {
@@ -4045,7 +4074,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         divider(ui);
         let label = tr!("settings-skip-translation");
         setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
-            translation_exceptions(ui, label, &mut app.lyric_prefs);
+            language_exceptions(ui, label, &mut app.lyric_prefs.skip_translation);
         });
         divider(ui);
         setting_row(ui, tr!("settings-translation-size"), Some(tr!("settings-translation-size-desc")), |ui| {
@@ -4325,6 +4354,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
         });
+        divider(ui);
+        setting_row(ui, tr!("settings-waveform-seek-bar"), Some(tr!("settings-waveform-seek-bar-desc")), |ui| {
+            toggle(ui, &mut app.waveform_seek_bar, tr!("settings-waveform-seek-bar"));
+        });
         // Where the app draws the title bar itself: Windows, and Linux where it's asked to.
         if super::titlebar::custom() {
             divider(ui);
@@ -4368,6 +4401,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.glass_on, tr!("settings-frosted-glass"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-up-next-beside-lyrics"), Some(tr!("settings-up-next-beside-lyrics-desc")), |ui| {
+            toggle(ui, &mut app.np_queue_beside, tr!("settings-up-next-beside-lyrics"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));
         });
@@ -4385,6 +4422,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-section-motion"), None, None, |ui| {
         setting_row(ui, tr!("settings-animation-speed"), Some(tr!("settings-animation-speed-desc")), |ui| {
             anim_speed_stepper(ui, &mut app.anim_speed);
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-high-refresh"), Some(tr!("settings-high-refresh-desc")), |ui| {
+            toggle(ui, &mut app.high_refresh, tr!("settings-high-refresh"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
@@ -4453,7 +4494,7 @@ impl LyricsLanguage {
 }
 
 /// Keep the menu open for several picks. The interface language changes only on restart.
-fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_prefs::Prefs) {
+fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections::BTreeSet<&'static str>) {
     static LANGUAGES: std::sync::OnceLock<Vec<LyricsLanguage>> = std::sync::OnceLock::new();
     let languages = LANGUAGES.get_or_init(|| {
         let mut names: Vec<_> = super::lyric_prefs::source_languages().map(|(code, key)| {
@@ -4464,7 +4505,6 @@ fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_pre
         names.sort_by_cached_key(|lang| lang.name.to_lowercase());
         names
     });
-    let selected = &mut prefs.skip_translation;
     let names = languages.iter().filter(|lang| selected.contains(lang.code)).map(|lang| lang.name.as_str()).collect::<Vec<_>>().join(", ");
     let button = dropdown_button(ui, if names.is_empty() { crate::tr!("ui-none") } else { &names }, 210.0, label);
     widgets::menu_popup(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -5391,6 +5431,61 @@ fn network(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
     }
     divider(ui);
+    let same_dns = |a: &crate::dns::Setting, b: &crate::dns::Setting| std::mem::discriminant(a) == std::mem::discriminant(b);
+    let mut pick_dns = None;
+    let dns_desc = if cfg!(target_os = "macos") { tr!("settings-dns-desc-macos") } else { tr!("settings-dns-desc") };
+    setting_row(ui, tr!("settings-dns"), Some(dns_desc), |ui| {
+        let btn = dropdown_button(ui, app.dns_mode.label(), 220.0, tr!("settings-dns"));
+        widgets::menu_popup(&btn).show(|ui| {
+            widgets::menu_body(ui, 220.0);
+            for s in crate::dns::Setting::choices() {
+                if option_row(ui, s.label(), same_dns(&s, &app.dns_mode)).clicked() {
+                    pick_dns = Some(s);
+                    ui.close();
+                }
+            }
+        });
+    });
+    if let Some(s) = pick_dns {
+        app.dns_error = None;
+        *app.proxy_test.lock().unwrap() = None;
+        app.dns_mode = s.clone();
+        if !matches!(s, crate::dns::Setting::Custom(_)) {
+            match crate::dns::save(app.backend.data_dir(), &s) {
+                Ok(()) => app.dns_saved = s,
+                Err(e) => app.dns_error = Some(format!("{e:#}")),
+            }
+        }
+    }
+    if matches!(app.dns_mode, crate::dns::Setting::Custom(_)) && filter_hit(tr!("settings-dns-address")) {
+        divider(ui);
+        ui.add_space(12.0);
+        super::text_field(ui, tr!("settings-dns-address"), &mut app.dns_url, false, "https://cloudflare-dns.com/dns-query");
+        ui.add_space(10.0);
+        let custom = crate::dns::Setting::Custom(app.dns_url.trim().to_owned());
+        let saved = app.dns_saved == custom;
+        let mut save = false;
+        ui.horizontal(|ui| {
+            save = pill(ui, if saved { tr!("settings-saved") } else { tr!("settings-save") }, None, !saved).clicked() && !saved;
+            ui.add_space(8.0);
+            widgets::note(ui, tr!("settings-dns-custom-note"), theme::regular(12.5), theme::text_dim());
+        });
+        if save {
+            match crate::dns::save(app.backend.data_dir(), &custom) {
+                Ok(()) => {
+                    app.dns_saved = custom;
+                    app.dns_error = None;
+                }
+                Err(e) => app.dns_error = Some(format!("{e:#}")),
+            }
+        }
+        ui.add_space(12.0);
+    }
+    if let Some(e) = &app.dns_error {
+        ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
+        ui.add_space(8.0);
+    }
+    divider(ui);
     let result = app.proxy_test.lock().unwrap().clone();
     let desc = match &result {
         Some(Some((_, msg))) => msg.clone(),
@@ -5405,10 +5500,14 @@ fn network(app: &mut App, ui: &mut Ui) {
                 Setting::Custom(_) => Setting::Custom(app.proxy_url.trim().to_owned()),
                 other => other.clone(),
             };
+            let d = match &app.dns_mode {
+                crate::dns::Setting::Custom(_) => crate::dns::Setting::Custom(app.dns_url.trim().to_owned()),
+                other => other.clone(),
+            };
             let (slot, b) = (app.proxy_test.clone(), app.backend.clone());
             *slot.lock().unwrap() = Some(None);
             app.backend.spawn(async move {
-                let out = match proxy::test(&s).await {
+                let out = match proxy::test(&s, &d).await {
                     Ok(t) => (true, tr!("settings-test-working", ms = t.as_millis() as u64)),
                     Err(e) => (false, tr!("settings-test-failed", error = format!("{e:#}"))),
                 };
@@ -6966,7 +7065,7 @@ mod eq_preset_tests {
 
 #[cfg(test)]
 mod speed_dial_tests {
-    use super::{CARD, CARD_WIDE, Card, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
+    use super::{CARD, CARD_WIDE, Card, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_songs, speed_dial_two_rows, speed_dial_wide};
 
     fn item(video: bool) -> Card {
         Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None }
@@ -7046,6 +7145,16 @@ mod speed_dial_tests {
         assert!(speed_dial_two_rows(&widths, row, 18.0));
         assert!(!speed_dial_two_rows(&widths, shelf_width(9), 18.0));
         assert!(!speed_dial_two_rows(&[CARD_WIDE], shelf_width(6), 18.0));
+    }
+
+    /// Shuffle plays the shelf's songs, not its artists, albums and playlists.
+    #[test]
+    fn shuffle_takes_only_the_songs() {
+        let song = |id: &str| Card { target: Target::Song(Track { id: id.into(), ..Default::default() }), ..item(false) };
+        let (a, artist, b) = (song("a"), Card { target: Target::Artist("UC1".into()), ..item(false) }, song("b"));
+        let ids: Vec<String> = speed_dial_songs(&[&a, &artist, &b]).into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert!(speed_dial_songs(&[&artist]).is_empty());
     }
 }
 

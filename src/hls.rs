@@ -21,7 +21,7 @@ use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters, Decoder, DecoderO
 use symphonia::core::formats::Packet;
 use symphonia::default::codecs::AacDecoder;
 
-use crate::stream::StreamReader;
+use crate::stream::{LiveBuffer, StreamReader};
 
 pub(crate) struct MediaPlaylist {
     pub segments: Vec<(f64, String)>,
@@ -130,6 +130,8 @@ pub struct HlsSource {
     reader: StreamReader,
     /// Each segment's start (s), from the playlist.
     starts: Arc<[f64]>,
+    /// Live HLS segment queue (when playing an unbounded live stream).
+    live: Option<Arc<LiveBuffer>>,
     /// The segment being read, its bytes, and where its next frame starts.
     seg: usize,
     data: Bytes,
@@ -149,9 +151,7 @@ pub struct HlsSource {
 }
 
 impl HlsSource {
-    /// Reads the first segment for the stream's format, so it opens once that's here.
-    pub fn new(mut reader: StreamReader, starts: Arc<[f64]>, duration_ms: u64) -> anyhow::Result<Self> {
-        let data = reader.block_at(0)?;
+    fn from_first_segment(reader: StreamReader, data: Bytes, starts: Arc<[f64]>, live: Option<Arc<LiveBuffer>>, duration_ms: u64) -> anyhow::Result<Self> {
         let (off, base) = id3(&data);
         let first = (off..data.len().min(off + 4096)).find_map(|o| adts_at(&data, o)).ok_or_else(|| anyhow::anyhow!("no AAC frames in the first HLS segment"))?;
         let (rate, channels) = (first.rate, first.channels);
@@ -162,6 +162,7 @@ impl HlsSource {
         Ok(Self {
             reader,
             starts,
+            live,
             seg: 0,
             data,
             off,
@@ -175,6 +176,18 @@ impl HlsSource {
             skip: 0,
             duration: (duration_ms > 0).then(|| Duration::from_millis(duration_ms)),
         })
+    }
+
+    /// Reads the first segment for the stream's format, so it opens once that's here.
+    pub fn new(mut reader: StreamReader, starts: Arc<[f64]>, duration_ms: u64) -> anyhow::Result<Self> {
+        let data = reader.block_at(0)?;
+        Self::from_first_segment(reader, data, starts, None, duration_ms)
+    }
+
+    /// Opens a live HLS stream from its first arriving segment.
+    pub fn new_live(reader: StreamReader, live: Arc<LiveBuffer>) -> anyhow::Result<Self> {
+        let data = live.pop()?.ok_or_else(|| anyhow::anyhow!("live HLS stream ended before its first segment"))?;
+        Self::from_first_segment(reader, data, Arc::from([]), Some(live), 0)
     }
 
     /// Makes segment `k` the one being read, from its first frame; returns its start
@@ -204,10 +217,16 @@ impl HlsSource {
             match resync {
                 Some(i) if self.off < self.data.len() => self.off = i,
                 _ => {
-                    if self.seg + 1 >= self.starts.len() {
-                        return None;
+                    if let Some(live) = &self.live {
+                        self.data = live.pop().ok().flatten()?;
+                        let (off, _) = id3(&self.data);
+                        self.off = off;
+                    } else {
+                        if self.seg + 1 >= self.starts.len() {
+                            return None;
+                        }
+                        self.load(self.seg + 1)?;
                     }
-                    self.load(self.seg + 1)?;
                 }
             }
         }
@@ -269,6 +288,9 @@ impl rodio::Source for HlsSource {
         self.duration
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        if self.live.is_some() {
+            return Err(rodio::source::SeekError::NotSupported { underlying_source: std::any::type_name::<Self>() });
+        }
         let t = pos.as_secs_f64();
         let failed = || rodio::source::SeekError::Other(Arc::new(std::io::Error::other("the download stopped")));
         let mut k = self.starts.partition_point(|&s| s <= t).saturating_sub(1);
@@ -400,6 +422,39 @@ mod tests {
         }
     }
 
+    /// Signed out: a live stream is told from a song, and 30 s of it plays.
+    /// `cargo test --release -- --ignored live_stream_live --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_stream_live() {
+        use rodio::Source;
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-hls-test"));
+        let vd = api.visitor_data(false).await.unwrap();
+        let http = reqwest::Client::new();
+        let e = crate::innertube::audio_stream(&http, "rFZHOHl-L8A", &vd, crate::innertube::Want::Opus).await.err().unwrap();
+        assert!(e.is::<crate::innertube::OnlyLive>(), "{e:#}");
+        let s = crate::innertube::hls_audio(&http, "rFZHOHl-L8A", &vd).await.unwrap();
+        let live = s.live.unwrap();
+        let media = crate::stream::Media::LiveHls(Box::new(crate::stream::LiveHls {
+            media_url: live.media_url,
+            media_sequence: live.media_sequence,
+            target_duration_s: live.target_duration_s,
+            initial_segments: s.segments.into_iter().map(|(_, url)| url).collect(),
+            transport_stream: live.transport_stream,
+        }));
+        let shared = crate::stream::Shared::live(s.loudness_db);
+        let download = tokio::spawn(crate::stream::download(http, media, crate::innertube::UA.to_owned(), shared.clone(), None));
+        let samples = tokio::task::spawn_blocking(move || {
+            let source = crate::stream::decoder(shared, true).unwrap();
+            let second = source.channels().get() as usize * source.sample_rate().get() as usize;
+            source.take(30 * second).filter(|s| *s != 0.0).count() as f64 / second as f64
+        });
+        let secs = tokio::time::timeout(Duration::from_secs(90), samples).await.expect("it stalled").unwrap();
+        download.abort();
+        println!("{secs:.1} s of sound");
+        assert!(secs > 25.0);
+    }
+
     /// Signed out: plays a song's HLS audio end to end, and seeks in it.
     /// `cargo test --release -- --ignored hls_stream_live --nocapture`
     #[tokio::test]
@@ -433,5 +488,24 @@ mod tests {
         let left = d.count() as f64 / (ch * rate) as f64;
         println!("after a seek to 100 s: {left:.2} s left");
         assert!((left - (s.duration_ms as f64 / 1000.0 - 100.0)).abs() < 0.1, "{left} s left");
+    }
+
+    #[test]
+    fn live_hls_reads_arriving_segments_and_blocks_seek() {
+        use rodio::Source;
+        let shared = crate::stream::Shared::live(None);
+        let live = shared.live.clone().unwrap();
+        let seg0 = Bytes::from([id3_tag(0), frame(10)].concat());
+        let seg1 = Bytes::from([id3_tag(90_000), frame(10)].concat());
+        live.push(seg0);
+        let mut src = HlsSource::new_live(StreamReader::new(shared.clone()), live.clone()).unwrap();
+        assert_eq!(src.total_duration(), None);
+        assert!(src.try_seek(Duration::from_secs(5)).is_err());
+        live.push(seg1);
+        live.finish();
+        // Both arriving segments' ADTS payloads are read in order without stopping at segment 0.
+        assert_eq!(src.next_payload().as_deref(), Some(&[0x21; 10][..]));
+        assert_eq!(src.next_payload().as_deref(), Some(&[0x21; 10][..]));
+        assert_eq!(src.next_payload(), None);
     }
 }

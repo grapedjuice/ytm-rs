@@ -509,7 +509,7 @@ impl From<&Playlist<'_>> for PublishedPlaylist {
 /// Whether the OS may have the addresses of the queue's and the playlists' covers. It
 /// fetches them itself, past a proxy set in the app (as in `App::show_in_media`).
 fn covers_by_url() -> bool {
-    !crate::covers::hidden() && matches!(crate::proxy::active(), crate::proxy::Setting::System)
+    !crate::covers::hidden() && matches!(crate::proxy::active(), crate::proxy::Setting::System) && !crate::proxy::dns_active()
 }
 
 /// The playlists among `cards`, as the Playlists interface lists them: those in `hidden`

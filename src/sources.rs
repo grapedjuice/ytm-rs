@@ -383,13 +383,22 @@ fn class_of_addrs(addrs: impl IntoIterator<Item = IpAddr>) -> Class {
 /// let in. Nor through a proxy, which looks names up itself.
 async fn place(state: &State, url: &Url) -> Class {
     let class = class_of(url);
-    let (Class::Public, "https", Some(url::Host::Domain(name)), false) = (class, url.scheme(), url.host(), crate::proxy::in_use()) else { return class };
+    let (Class::Public, "https", Some(url::Host::Domain(name))) = (class, url.scheme(), url.host()) else { return class };
     let name = name.trim_end_matches('.').to_ascii_lowercase();
+    if crate::proxy::carries(&name) {
+        return class;
+    }
     if let Some(known) = fresh(&state.inner().places, &name) {
         return known;
     }
-    let found = match tokio::time::timeout(CONNECT, tokio::net::lookup_host((name.as_str(), 0))).await {
-        Ok(Ok(addrs)) => class_of_addrs(addrs.map(|a| a.ip())),
+    let look_up = async {
+        match crate::dns::resolver().filter(|_| crate::proxy::dns_active()) {
+            Some(dns) => dns.lookup(&name).await,
+            None => Ok(tokio::net::lookup_host((name.as_str(), 0)).await?.map(|a| a.ip()).collect()),
+        }
+    };
+    let found = match tokio::time::timeout(CONNECT, look_up).await {
+        Ok(Ok(addrs)) => class_of_addrs(addrs),
         // Not found, or not in time: the request that follows says so.
         _ => return Class::Public,
     };
@@ -530,8 +539,20 @@ impl reqwest::dns::Resolve for Only {
         let kind = self.kind;
         let any = self.proxy.as_deref() == Some(tidy(name.as_str()).as_str());
         Box::pin(async move {
-            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let addrs: Vec<SocketAddr> = found.filter(|a| any || class_of_ip(a.ip()) == kind).collect();
+            let found: Vec<SocketAddr> = if !any
+                && crate::proxy::dns_active()
+                && let Some(r) = crate::dns::resolver()
+            {
+                r.lookup(name.as_str())
+                    .await
+                    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?
+                    .into_iter()
+                    .map(|ip| SocketAddr::new(ip, 0))
+                    .collect()
+            } else {
+                tokio::net::lookup_host((name.as_str(), 0)).await?.collect()
+            };
+            let addrs: Vec<SocketAddr> = found.into_iter().filter(|a| any || class_of_ip(a.ip()) == kind).collect();
             if addrs.is_empty() {
                 return Err("no address a source may use".into());
             }
@@ -553,9 +574,11 @@ fn client(class: Class) -> Option<reqwest::Client> {
             .connect_timeout(CONNECT)
             // (Only so that nothing hangs for good: what asks has a shorter limit of its own.)
             .read_timeout(BUDGET)
-            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")))
-            .dns_resolver(Arc::new(Only { kind: class, proxy: proxy_name().filter(|_| !local).map(str::to_owned) }));
+            .user_agent(concat!("Aeri/", env!("CARGO_PKG_VERSION")));
         let b = if local { b.no_proxy() } else { crate::proxy::apply(b) };
+        // Set after `proxy::apply` so DoH doesn't replace `Only`'s address-class guard;
+        // `Only` itself asks DoH when it's active, as `place` did.
+        let b = b.dns_resolver(Arc::new(Only { kind: class, proxy: proxy_name().filter(|_| !local).map(str::to_owned) }));
         // Each test has a runtime of its own, which a kept connection wouldn't outlive.
         let b = if cfg!(test) { b.pool_max_idle_per_host(0) } else { b };
         b.build().ok()
@@ -2119,7 +2142,7 @@ mod tests {
         let url = Url::parse("https://music.example.com/t0ken").unwrap();
         keep(&mut state.inner().places, "music.example.com", Instant::now() + REMEMBER, Class::Local);
         // (Through a proxy the name is the proxy's to look up, and nothing is local by it.)
-        assert_eq!(place(&state, &url).await, if crate::proxy::in_use() { Class::Public } else { Class::Local });
+        assert_eq!(place(&state, &url).await, if crate::proxy::carries("music.example.com") { Class::Public } else { Class::Local });
         // What says where it is isn't looked up, and plain http never is.
         assert_eq!(place(&state, &Url::parse("https://192.168.1.5/a").unwrap()).await, Class::Local);
         assert_eq!(place(&state, &Url::parse("https://8.8.8.8/a").unwrap()).await, Class::Public);

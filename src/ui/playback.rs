@@ -145,8 +145,9 @@ pub(super) struct ExtrasAsked {
 
 /// One check of the extras for `lyrics`, with romanization and translation shown or not.
 /// `None`: what's settled already covers them. Otherwise what's settled after this check,
-/// and whether to send a request; `needs` says whether any line is missing one. A request
-/// always brings romanization, and its answer replaces the extras in hand.
+/// and whether to send a request; `needs` says whether any line is missing one. An answer
+/// replaces the extras in hand. One for a translation doesn't ask for romanization,
+/// so showing that asks again: only then is the Japanese dictionary fetched.
 fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), roman: bool, translate: bool, needs: impl FnOnce() -> bool) -> Option<(ExtrasAsked, bool)> {
     let kept = asked.filter(|a| a.lyrics == lyrics);
     // Translations in hand while they're off are just not shown.
@@ -155,7 +156,7 @@ fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), ro
     }
     let send = needs();
     let settled = ExtrasAsked {
-        roman: send || roman || kept.is_some_and(|a| a.roman),
+        roman: roman || (!send && kept.is_some_and(|a| a.roman)),
         translate: translate || (!send && kept.is_some_and(|a| a.translate)),
         lyrics,
     };
@@ -165,6 +166,10 @@ fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), ro
 impl App {
     pub fn current(&self) -> Option<&Track> {
         self.queue.current()
+    }
+
+    pub(super) fn romanize_lyrics(&self, lyrics: &Lyrics) -> bool {
+        self.show_roman && !self.lyric_prefs.skips_romanization(lyrics.language.as_deref())
     }
 
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
@@ -190,9 +195,10 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target_for(l.language.as_deref()).to_owned();
+        let romanize = self.romanize_lyrics(l);
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone());
-        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, self.show_roman, translate, || needs_extras(l, &target, self.show_roman, translate)) else {
+        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, || needs_extras(l, &target, romanize, translate)) else {
             return;
         };
         let generation = self.lyrics_extras_gen + 1;
@@ -202,6 +208,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            roman: romanize,
             translate,
             generation,
         });
@@ -494,6 +501,19 @@ impl App {
         self.radio_asks += 1;
         self.radio_pending = Some(self.radio_asks);
         self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
+    }
+
+    /// A chip over Up next: its mix takes the place of the radio songs to come once it's
+    /// here (`Queue::take_mix`), so they stay when it can't be fetched.
+    pub(super) fn pick_radio_chip(&mut self, mix: String) {
+        let Some(seed) = self.current().cloned() else { return };
+        self.ask_radio(seed, Some(mix.clone()));
+        self.radio_chip = Some((self.radio_asks, mix));
+    }
+
+    /// The mix of the chip picked last, while it's on its way.
+    pub(super) fn radio_chip_pending(&self) -> Option<&str> {
+        self.radio_chip.as_ref().filter(|(ask, _)| self.radio_pending == Some(*ask)).map(|(_, mix)| mix.as_str())
     }
 
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
@@ -1075,8 +1095,8 @@ impl App {
         let Some(track) = self.current().cloned() else { return };
         let Some(id) = self.queue.current_entry().map(|entry| entry.id) else { return };
         let Some(m) = &mut self.media else { return };
-        // Windows fetches a cover URL on its own, through its own proxy setting only.
-        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
+        // Windows fetches a cover URL on its own, using its own proxy and DNS settings only.
+        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System) && !crate::proxy::dns_active();
         let art = if crate::covers::hidden() { None } else { backend::art_url(&track) };
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration, Some(id));
         if !by_url && let Some(url) = art {
@@ -1113,6 +1133,25 @@ impl App {
     /// What plays' "Most replayed" graph, when YouTube has one made for `secs` of it.
     pub(super) fn heatmap(&self, secs: f32) -> Option<&crate::heatmap::Heatmap> {
         self.heatmaps.get(self.playing_id()?)?.as_ref().filter(|h| h.fits(secs))
+    }
+
+    /// Have what plays measured for its seek bars, once a run, if they show that.
+    pub(super) fn request_waveform(&mut self) {
+        if !self.waveform_seek_bar || self.waveform_asked == Some(self.generation) || self.song_lookup() || !self.audio.status.started(self.generation) {
+            return;
+        }
+        let Some(id) = self.playing_id().filter(|id| !self.waveforms.contains_key(*id)).map(str::to_owned) else { return };
+        // A few kB each.
+        if self.waveforms.len() >= 500 {
+            self.waveforms.clear();
+        }
+        self.waveform_asked = Some(self.generation);
+        self.backend.request(Req::Waveform { video_id: id });
+    }
+
+    /// The shape of what plays, when it's been measured for `secs` of it.
+    pub(super) fn waveform(&self, secs: f32) -> Option<&crate::waveform::Waveform> {
+        self.waveforms.get(self.playing_id()?)?.as_ref().filter(|w| self.waveform_seek_bar && w.fits(secs))
     }
 
     /// How many people like what plays on YouTube, once known and when not hidden.
@@ -1962,10 +2001,19 @@ mod tests {
         // Translation off keeps what's in hand rather than asking again.
         assert_eq!(frame(&mut asked, "a", true, false), None);
 
-        // A translation request brings romanization along, so turning it on asks nothing.
+        // After a translation, romanization switched on is asked for: the Japanese
+        // dictionary is fetched only while it's showing.
         let mut asked = None;
         assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
         assert_eq!(frame(&mut asked, "a", true, true), None);
+
+        // Romanization, then only translation: that answer replaces the first, so
+        // romanization is asked for again when it's back.
+        let mut asked = None;
+        assert_eq!(frame(&mut asked, "a", true, false), Some(true));
+        assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
 
         // Other lyrics are checked afresh.
         assert_eq!(frame(&mut asked, "b", true, true), Some(true));

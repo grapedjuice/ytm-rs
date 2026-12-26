@@ -552,6 +552,14 @@ mod tests {
         assert_eq!(upper_in("de", "Schließen"), "SCHLIESSEN");
     }
 
+    /// Recap hands over an hour of the 12-hour clock; Turkish writes the 24-hour one.
+    #[test]
+    fn turkish_hours_are_of_the_24_hour_clock() {
+        for (id, h, expected) in [("recap-hour-am", 12, "00:00"), ("recap-hour-am", 9, "09:00"), ("recap-hour-am", 10, "10:00"), ("recap-hour-pm", 12, "12:00"), ("recap-hour-pm", 1, "13:00"), ("recap-hour-pm", 11, "23:00")] {
+            assert_eq!(lookup("tr-TR", id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected);
+        }
+    }
+
     #[test]
     fn counts_round_into_the_next_unit() {
         let en = |n| count_in("en-US", n);

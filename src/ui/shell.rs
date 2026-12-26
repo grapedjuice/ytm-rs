@@ -2065,6 +2065,9 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 const SEEK_LIP: f32 = 6.0;
 /// How high YouTube's "Most replayed" graph rises over the progress line, shown in full.
 const HEAT_H: f32 = 36.0;
+/// How much of the song's shape can be clicked before it's pointed at: what now playing
+/// leaves empty at its bottom edge.
+const WAVE_GRAB: f32 = 20.0;
 /// How long Alt is held on its own before the graph shows: not for a quick Alt+Tab.
 const ALT_WAIT: f64 = 0.25;
 
@@ -2262,7 +2265,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // click on it seeks there.
     let heat = (!above && !at_bottom && total > 0.0).then(|| app.heatmap(total).cloned()).flatten();
     let heat_id = ui.scope_id().with("heat-shown");
-    let heat_was = if heat.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
+    // The song's shape stands over the same line in now playing, and elsewhere rises while
+    // it's pointed at (Settings › Appearance).
+    let wave = (!above && !at_bottom && total > 0.0).then(|| app.waveform(total).cloned()).flatten();
+    let heat_was = if heat.is_some() || wave.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
     let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP.max(HEAT_H * heat_was)), pos2(track_rect.right(), edge_y));
     let lip_resp = (!above && !at_bottom && total > 0.0).then(|| {
         let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
@@ -2308,7 +2314,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let open = heat.is_some() && on_bar && (was_open || alt);
     ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
     let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };
-    ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown));
+    let wave_open = wave.is_some() && !open && (app.np_open || pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged));
+    let wave_shown = if wave.is_some() { theme::anim_bool(ui.ctx(), "wave-shown", wave_open, 0.2) } else { 0.0 };
+    // How far up either of them is, and how much of that takes the pointer: in now playing
+    // the shape is always up, and not pointed at it leaves the page's last row its clicks.
+    let risen = heat_shown.max(wave_shown);
+    ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown.max(wave_shown * h.max(WAVE_GRAB / HEAT_H))));
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
@@ -2337,6 +2348,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // Over the page and now playing, as the knob (drawn after it, on top).
         let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
         paint_heat(&over, heat, line, filled.right(), heat_shown, progress_color);
+    }
+    if let Some(wave) = wave.filter(|_| wave_shown > 0.0) {
+        let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
+        let tall = Rect::from_x_y_ranges(line.x_range(), line.top() - 2.0 - (HEAT_H - 2.0) * wave_shown..=line.top() - 2.0);
+        smooth_vgradient(&over, tall.with_min_y(line.top() - (HEAT_H + 20.0) * wave_shown).with_max_y(line.top()), Color32::TRANSPARENT, theme::with_alpha(theme::bg(), 0.92 * wave_shown));
+        widgets::paint_wave(&over, &wave, tall, egui::Align::Max, filled.right(), (progress_color, theme::with_alpha(theme::text(), 0.45)), wave_shown);
     }
     if (h > 0.0 || always) && total > 0.0 {
         if progress_thumb {
@@ -2378,7 +2395,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
             // Above the graph, when that's up; at its most replayed part, saying so.
-            let tip = pos2(p.x, line.top() - 16.0 - HEAT_H * heat_shown);
+            let tip = pos2(p.x, line.top() - 16.0 - HEAT_H * risen);
             let tip_text = crate::preset::colour(&chrome.tip_text).unwrap_or(Color32::WHITE);
             let at_peak = heat.as_ref().and_then(|h| h.peak).is_some_and(|k| heat_shown > 0.5 && (egui::lerp(line.x_range(), k) - p.x).abs() <= 10.0);
             let time = fmt_time(t as u32);
@@ -3318,6 +3335,39 @@ fn queue_area(ui: &Ui, salt: &str, at: (Option<usize>, Option<String>), n: usize
 /// Room under the last song for the pick bar.
 const PICK_BAR_ROOM: f32 = 64.0;
 
+/// The chips over a radio's songs, in one row that scrolls sideways: each puts another mix
+/// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's.
+fn radio_chips(app: &mut App, ui: &mut Ui, pad: f32, salt: &str) {
+    if app.queue.chips.is_empty() || app.jam.guest() {
+        return;
+    }
+    ui.add_space(6.0);
+    let pending = app.radio_chip_pending();
+    let mut picked = None;
+    ui.scope(|ui| {
+        // A plain mouse wheel scrolls it too.
+        ui.style_mut().always_scroll_the_only_direction = true;
+        egui::ScrollArea::horizontal()
+            .id_salt(("radio-chips", salt))
+            .auto_shrink([false, true])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    for c in &app.queue.chips {
+                        let on = pending.map_or(c.selected, |mix| c.mix == mix);
+                        if widgets::chip(ui, &c.title, on).clicked() && !on {
+                            picked = Some(c.mix.clone());
+                        }
+                    }
+                });
+            });
+    });
+    if let Some(mix) = picked {
+        app.actions.push(Action::RadioChip(mix));
+    }
+}
+
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
@@ -3339,6 +3389,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     if app.jam.is_host() {
         super::jam::order_row(app, ui, q.side_pad);
     }
+    radio_chips(app, ui, q.side_pad, salt);
     ui.add_space(6.0);
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
     // The space under the current song, and the pick bar's.

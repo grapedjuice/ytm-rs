@@ -19,6 +19,7 @@ mod theme_store;
 mod theme_updates;
 mod dev;
 mod dialogs;
+mod edge_fade;
 mod find;
 mod hidden;
 mod hotkeys;

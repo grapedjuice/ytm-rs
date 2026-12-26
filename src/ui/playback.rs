@@ -146,9 +146,8 @@ pub(super) struct ExtrasAsked {
 /// One check of the extras for `lyrics`, with romanization and translation shown or not.
 /// `None`: what's settled already covers them. Otherwise what's settled after this check,
 /// and whether to send a request; `needs` says whether any line is missing one. An answer
-/// replaces the extras in hand. One for a translation may bring romanization along, but
-/// showing that asks again: only then is the Japanese dictionary fetched. The rest is
-/// answered from what the first one kept on disk.
+/// replaces the extras in hand. One for a translation doesn't ask for romanization,
+/// so showing that asks again: only then is the Japanese dictionary fetched.
 fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), roman: bool, translate: bool, needs: impl FnOnce() -> bool) -> Option<(ExtrasAsked, bool)> {
     let kept = asked.filter(|a| a.lyrics == lyrics);
     // Translations in hand while they're off are just not shown.

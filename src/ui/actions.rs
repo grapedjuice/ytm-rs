@@ -240,7 +240,7 @@ impl App {
                 }
             }
             Action::QueueNext(i) => {
-                if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
+                if self.queue.move_next(i) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -248,6 +248,8 @@ impl App {
                 self.toast(crate::tr!("status-playing-next"));
             }
             Action::QueueClear => {
+                // An album still loading would fill it again.
+                self.queue_pending.clear();
                 if let Some(saved) = self.queue.clear() {
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));
                 }

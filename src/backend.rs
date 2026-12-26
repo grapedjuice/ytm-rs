@@ -2750,8 +2750,9 @@ impl Backend {
             }
         };
         let found = PREFETCH_WANT.scope(want, self.find_stream(&video_id, ask.map(|song| Ask { song, turn: SourceTurn::Next, held: Held::default() }), &moot)).await;
+        // (Nor for a live stream, which may never finish.)
         if !matches!(found, Ok(Found::Own(_)))
-            && let Some(s) = playing
+            && let Some(s) = playing.filter(|s| !s.is_live())
         {
             s.finished().await;
         }
@@ -2816,6 +2817,10 @@ impl Backend {
     /// The shape of `video_id`, the song playing: waits for all of it to have downloaded.
     async fn waveform(&self, video_id: &str) -> anyhow::Result<Option<crate::waveform::Waveform>> {
         let playing = || self.current.lock().unwrap().as_ref().filter(|(id, _)| id == video_id).map(|(_, s)| s.clone());
+        // A song that followed on without a gap may be about to be noted as the one playing.
+        if playing().is_none() {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
         let mut shared = playing().ok_or_else(|| anyhow::anyhow!("not playing any more"))?;
         loop {
             shared.finished().await;

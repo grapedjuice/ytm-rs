@@ -65,6 +65,9 @@ fn spread(values: &[f32], n: usize) -> Vec<f32> {
 /// Measures the song in `shared`, all of which is in memory. `None` for one that's silent,
 /// longer than `LONGEST`, or no longer kept whole. Takes a moment: not on the UI's thread.
 pub fn measure(shared: Arc<Shared>) -> anyhow::Result<Option<Waveform>> {
+    // Reading a live stream here would take its sound from the player. It has a shape once
+    // it's over and a song like any other.
+    anyhow::ensure!(!shared.is_live(), "it's live");
     if !shared.is_complete() || Duration::from_millis(shared.length_ms()) > LONGEST {
         return Ok(None);
     }
@@ -82,7 +85,9 @@ pub fn measure(shared: Arc<Shared>) -> anyhow::Result<Option<Waveform>> {
         if n == 0 {
             break;
         }
-        if windows.len() == most || shared.cancelled() {
+        // Stopped partway, which says nothing about the song: measured again another time.
+        anyhow::ensure!(!shared.cancelled(), "it stopped playing");
+        if windows.len() == most {
             return Ok(None);
         }
         windows.push((sum / n as f32).sqrt());
@@ -147,6 +152,11 @@ mod tests {
         assert_eq!(measure(wav(2, |_| 0.0)).unwrap(), None);
         let long = Shared::from_bytes(include_bytes!("testdata/opus.webm").to_vec(), 3_600_000, None);
         assert_eq!(measure(long).unwrap(), None);
+    }
+
+    #[test]
+    fn a_live_stream_is_asked_again_another_time() {
+        assert!(measure(Shared::live(None)).is_err());
     }
 
     #[test]

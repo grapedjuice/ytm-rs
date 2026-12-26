@@ -84,7 +84,8 @@ impl Client {
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    /// `roman`: romanization is showing, so the Japanese dictionary may be fetched for it.
+    /// `roman`: romanization is showing, so the Japanese dictionary may be fetched for it, and
+    /// Google asked. Without it, a line has one only where it came along.
     pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, roman: bool, translate: bool) -> Option<Extras> {
         // Distinct non-empty lines only; choruses repeat.
         let mut uniq: Vec<&str> = Vec::new();
@@ -99,8 +100,12 @@ impl Client {
         let ja = crate::japanese::japanese_lines(lang, &uniq);
         let local = self.japanese(&uniq, &ja, roman).await;
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
-        // A romanization-only result must not satisfy a later request for translations.
-        let suffix = if translate { "" } else { "_roman_only" };
+        // A result with only one of the two must not satisfy a later request for both.
+        let suffix = match (roman, translate) {
+            (true, true) => "",
+            (_, false) => "_roman_only",
+            (false, true) => "_trans_only",
+        };
         let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}{suffix}"))));
         let hash = lines_hash(lines);
         if let Some(mut e) = self.load(&file, hash, lines.len(), SystemTime::now()) {
@@ -112,6 +117,7 @@ impl Client {
             }
             return Some(e);
         }
+        let romanize = roman;
         let mut roman: Vec<Option<String>> = local;
         let mut trans: Vec<Option<String>> = vec![None; uniq.len()];
         let mut complete = true;
@@ -137,7 +143,7 @@ impl Client {
 
         // Google for the rest.
         let need_roman: Vec<usize> = (0..uniq.len()).filter(|&i| roman[i].is_none() && non_latin(uniq[i])).collect();
-        if !need_roman.is_empty() {
+        if romanize && !need_roman.is_empty() {
             let texts: Vec<&str> = need_roman.iter().map(|&i| uniq[i]).collect();
             // Kanji alone looks Chinese; the rest of the song says it's Japanese.
             let rl = if need_roman.iter().all(|&i| ja[i]) { "ja".to_owned() } else { romanization_language(lang, &texts) };

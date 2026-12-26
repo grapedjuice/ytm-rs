@@ -16,6 +16,8 @@ mod renderer;
 mod rtss;
 mod airplay;
 mod chromecast;
+mod pull;
+mod sonos;
 mod art;
 mod audio;
 mod awake;

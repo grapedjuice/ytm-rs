@@ -391,13 +391,14 @@ fn unzoomed() -> f32 {
 impl Place {
     /// The window's place now, once the platform has said. Wayland never tells apps
     /// where their windows are (nor lets them move them): there only the size counts.
-    fn current(ctx: &egui::Context) -> Option<Place> {
+    /// Without a position, keep its size and carry over the last one from memory.
+    fn current(ctx: &egui::Context, last: Option<Pos2>) -> Option<Place> {
         let ppp = ctx.pixels_per_point();
         let size = ctx.content_rect().size();
         let zoom = ctx.zoom_factor();
         ctx.input(|i| {
             let vp = i.viewport();
-            let pos = vp.outer_rect.map_or(Pos2::ZERO, |r| r.min * ppp);
+            let pos = vp.outer_rect.map_or(last.unwrap_or(Pos2::ZERO), |r| r.min * ppp);
             Some(Place { x: pos.x, y: pos.y, w: size.x, h: size.y, scale: vp.native_pixels_per_point?, zoom })
         })
     }
@@ -626,6 +627,9 @@ pub struct Mini {
     chrome_at: f64,
     /// The strip's (or the pill's) last place.
     place: Option<Place>,
+    /// The window's last known outer corner in physical pixels, carried over when the
+    /// platform doesn't report one that frame (Wayland, or briefly on X11).
+    last_pos: Option<Pos2>,
     /// Picture in picture's.
     video_place: Option<Place>,
     /// The full window's, from before it shrank, and whether it was maximized.
@@ -686,6 +690,16 @@ pub struct Mini {
 
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let place = get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
+            // A pill saved narrower (before it had the card's button) keeps its right
+            // edge, so one in the corner doesn't reopen partly off the screen.
+            let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
+            // Saved as the pill's own corner, whatever room its window has around it.
+            let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
+            clamp_size(Place { x, y, ..p })
+        });
+        let video_place = get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok());
+        let last_pos = place.or(video_place).map(|p| pos2(p.x, p.y));
         Mini {
             #[cfg(target_os = "macos")]
             full_prevents_activation: None,
@@ -724,15 +738,9 @@ impl Mini {
             lyric_h: 0.0,
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
-            place: get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
-                // A pill saved narrower (before it had the card's button) keeps its right
-                // edge, so one in the corner doesn't reopen partly off the screen.
-                let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                // Saved as the pill's own corner, whatever room its window has around it.
-                let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
-                clamp_size(Place { x, y, ..p })
-            }),
-            video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
+            place,
+            last_pos,
+            video_place,
             full: None,
             was_maximized: false,
             switch: None,
@@ -1248,6 +1256,9 @@ impl Mini {
     /// Once a frame: drive a switch, note the strip's place, keep the size limits right.
     /// `fullscreen`: the app's own full screen, which winit doesn't know of.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
+        if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+            self.last_pos = Some(outer.min * ctx.pixels_per_point());
+        }
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
@@ -1269,7 +1280,7 @@ impl Mini {
         if self.showing()
             && !minimized
             && !maximized
-            && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
+            && let Some(p) = Place::current(ctx, self.last_pos).filter(|p| p.w >= width_limits().0 - 1.0)
         {
             let p = self.unlifted(ctx, clamp_size(p));
             self.set_place(p);
@@ -1297,7 +1308,8 @@ impl Mini {
                 let down = ctx.input(|i| i.viewport().maximized != Some(true));
                 // Its normal place, at once: closing before the next step still saves it.
                 if down {
-                    self.full = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), true));
+                    let here = Place::current(ctx, self.last_pos);
+                    self.full = here.map(|p| (self.full_place(p, frame(ctx)), true));
                 }
                 (down || waited > 0.5).then_some(Step::Resize)
             }
@@ -1305,7 +1317,7 @@ impl Mini {
             #[cfg(target_os = "macos")]
             Step::Restore => {
                 titlebar::set_mini(false);
-                let now_place = Place::current(ctx);
+                let now_place = Place::current(ctx, self.last_pos);
                 Some(self.restore_full(ctx, now_place, frame(ctx)))
             }
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
@@ -1320,7 +1332,7 @@ impl Mini {
                     None => ctx.input(|i| i.viewport().maximized == Some(true)),
                 };
                 if done || waited > 0.4 {
-                    log::info!("{}: {:?}{}", if to_mini { "mini player" } else { "full window" }, Place::current(ctx), if done { "" } else { " (timed out)" });
+                    log::info!("{}: {:?}{}", if to_mini { "mini player" } else { "full window" }, Place::current(ctx, self.last_pos), if done { "" } else { " (timed out)" });
                     self.on = to_mini;
                     if !to_mini {
                         self.restored_max = self.full.take().filter(|(_, max)| *max).map(|(p, _)| p);
@@ -1386,7 +1398,7 @@ impl Mini {
         if self.repaired.is_none() && !too_small(ctx.content_rect().size()) {
             return;
         }
-        self.repaired = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), false));
+        self.repaired = Place::current(ctx, self.last_pos).map(|p| (self.full_place(p, frame(ctx)), false));
     }
 
     /// A full window below its minimum size grows to it, kept on its monitor. Windows
@@ -1423,7 +1435,7 @@ impl Mini {
         if std::env::var_os("YTM_BACKGROUND").is_some() {
             return;
         }
-        if let (Some(here), Some(area)) = (Place::current(ctx), (self.screens.work_area)()) {
+        if let (Some(here), Some(area)) = (Place::current(ctx, self.last_pos), (self.screens.work_area)()) {
             let outer = (target + frame(ctx)) * here.scale * here.zoom;
             let at = pos2(here.x, here.y);
             let to = at.min(area.max - outer).max(area.min);
@@ -1435,7 +1447,7 @@ impl Mini {
 
     /// Move and size the window for the new mode; the step to wait in after.
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
-        let now_place = Place::current(ctx);
+        let now_place = Place::current(ctx, self.last_pos);
         let full_frame = frame(ctx);
         let hide_frame = cfg!(target_os = "macos") || pill_now();
         let frame = if to_mini && hide_frame { Vec2::ZERO } else { full_frame };
@@ -3399,6 +3411,27 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_missing_outer_rect_keeps_the_size_and_last_position() {
+        let ctx = egui::Context::default();
+        let size = vec2(292.0, 58.0);
+        let at = pos2(1200.0, 800.0);
+        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+        let info = egui::ViewportInfo {
+            outer_rect: None,
+            inner_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            native_pixels_per_point: Some(1.0),
+            ..Default::default()
+        };
+        raw.viewports.insert(egui::ViewportId::ROOT, info);
+        let mut out = ctx.run_ui(raw, |ui| {
+            let p = Place::current(ui.ctx(), Some(at)).expect("the size is still a place");
+            assert_eq!((p.x, p.y), (at.x, at.y));
+            assert_eq!((p.w, p.h), (size.x, size.y));
+        });
+        out.textures_delta.clear();
     }
 
     #[test]

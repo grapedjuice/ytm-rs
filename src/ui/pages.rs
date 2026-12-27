@@ -3910,6 +3910,37 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
+            divider(ui);
+            let mut as_ogg = crate::downloads::opus_as_ogg();
+            let prompt_id = egui::Id::unique("opus-to-ogg-prompt");
+            setting_row(ui, tr!("settings-opus-as-ogg"), Some(tr!("settings-opus-as-ogg-desc")), |ui| {
+                if toggle(ui, &mut as_ogg, tr!("settings-opus-as-ogg")).changed() {
+                    crate::downloads::set_opus_as_ogg(as_ogg);
+                    let count = if as_ogg { crate::downloads::count_opus_ext("opus") } else { 0 };
+                    ui.data_mut(|d| d.insert_temp(prompt_id, count));
+                }
+            });
+            let count = if as_ogg { ui.data(|d| d.get_temp::<usize>(prompt_id)).unwrap_or(0) } else { 0 };
+            if count > 0 {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    ui.label(
+                        egui::RichText::new(tr!("settings-opus-as-ogg-prompt", count = count))
+                            .font(theme::regular(12.5))
+                            .color(theme::text_dim()),
+                    );
+                    if pill(ui, tr!("settings-opus-as-ogg-rename"), None, true).clicked() {
+                        let renamed = crate::downloads::rename_opus_ext("opus", "ogg");
+                        ui.data_mut(|d| d.insert_temp(prompt_id, 0usize));
+                        app.toast(tr!("settings-opus-as-ogg-renamed", count = renamed));
+                    }
+                    if pill(ui, tr!("settings-opus-as-ogg-keep"), None, false).clicked() {
+                        ui.data_mut(|d| d.insert_temp(prompt_id, 0usize));
+                    }
+                });
+                ui.add_space(4.0);
+            }
         }
     });
 }

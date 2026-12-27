@@ -481,7 +481,7 @@ fn clamp_size(p: Place) -> Place {
 
 /// Adjust a saved pill's horizontal origin when `PILL_WINDOW.x` changes across updates:
 /// keep the left edge on the left side of the monitor, the right edge on the right side,
-/// and the center in the middle, clamped to the work area when known.
+/// and the center in the middle, clamped to `area` when the pill is on that monitor.
 fn adjust_pill_x(x: f32, old_w_px: f32, new_w_px: f32, scale: f32, area: Option<Rect>) -> f32 {
     let delta = old_w_px - new_w_px;
     if let Some(area) = area {
@@ -490,8 +490,8 @@ fn adjust_pill_x(x: f32, old_w_px: f32, new_w_px: f32, scale: f32, area: Option<
         let shifted = x + align * delta;
         let max_x = (area.right() - new_w_px).max(area.left());
         shifted.clamp(area.left(), max_x)
-    } else if delta < 0.0 && x < -delta + MARGIN * scale {
-        // Without work_area (e.g. X11), avoid shifting a left-edge pill off-screen.
+    } else if delta < 0.0 && x >= 0.0 && x < -delta + MARGIN * scale {
+        // Without work_area (e.g. X11 or another monitor), avoid shifting a primary left-edge pill off-screen.
         x
     } else {
         x + delta
@@ -941,7 +941,13 @@ impl Mini {
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         // The pill's own corner: the room around it in its window isn't part of its place.
-        let strip = self.place.map(|p| if pill_active() { Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), ..p } } else { p });
+        let strip = self.place.map(|p| {
+            if pill_active() {
+                Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), w: self.saved_pill_w.unwrap_or(p.w), ..p }
+            } else {
+                p
+            }
+        });
         for (key, place) in [(strip_key, &strip), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
                 storage.set_string(key, serde_json::to_string(p).unwrap_or_default());
@@ -1486,7 +1492,12 @@ impl Mini {
                 && let Some(p) = self.place.as_mut()
             {
                 let ppp = p.scale * p.zoom;
-                p.x = adjust_pill_x(p.x, old_w * ppp, PILL_WINDOW.x * ppp, p.scale, (self.screens.work_area)());
+                let old_w_px = old_w * ppp;
+                let pill_center = pos2(p.x + old_w_px * 0.5, p.y + (PILL_PAD + PILL_HEIGHT * 0.5) * ppp);
+                // `work_area` belongs to the full window's monitor: ignore it if the pill was
+                // saved on another monitor so it isn't pulled onto the main one.
+                let area = (self.screens.work_area)().filter(|a| a.contains(pill_center));
+                p.x = adjust_pill_x(p.x, old_w_px, PILL_WINDOW.x * ppp, p.scale, area);
             }
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
@@ -3362,6 +3373,11 @@ mod tests {
         // Without work_area (X11 fallback): left-edge pill doesn't shift off-screen, right-edge still shifts.
         assert_eq!(adjust_pill_x(18.0, old_w, new_w, 1.0, None), 18.0);
         assert_eq!(adjust_pill_x(right_old, old_w, new_w, 1.0, None), right_old + (old_w - new_w));
+        // Second monitor (outside main `area`): stays on its own monitor instead of clamping into `area`.
+        let second_x = 1920.0 + 1600.0;
+        let second_area = Some(area).filter(|a| a.contains(pos2(second_x + old_w * 0.5, 500.0)));
+        assert!(second_area.is_none());
+        assert_eq!(adjust_pill_x(second_x, old_w, new_w, 1.0, second_area), second_x + (old_w - new_w));
     }
 
     #[test]

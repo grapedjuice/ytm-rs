@@ -709,6 +709,36 @@ impl Queue {
         super::shuffle_with_mode(rest, done, self.shuffle_mode, |e| &e.track);
     }
 
+    /// Freshly shuffle the upcoming songs without turning shuffle off or losing the original order.
+    /// Explicitly queued, jam-added, and Smart shuffle songs stay in their slots.
+    pub fn reshuffle(&mut self) {
+        if !self.shuffled() {
+            return;
+        }
+        self.sel.clear();
+        let cur = self.index.filter(|&i| i < self.entries.len());
+        let next = cur.map_or(0, |c| c + 1);
+        if next + 1 >= self.entries.len() {
+            return;
+        }
+        let upcoming: Vec<Entry> = self.entries.drain(next..).collect();
+        let (pinned, rest): (Vec<_>, Vec<_>) = upcoming.into_iter().partition(|e| e.queued || e.jam.is_some());
+        let is_mixed: Vec<bool> = rest.iter().map(|e| self.mixed.contains(&e.track.id)).collect();
+        let mut pool: Vec<Entry> = rest.iter().zip(&is_mixed).filter(|(_, mixed)| !**mixed).map(|(e, _)| e.clone()).collect();
+        if pool.len() > 1 {
+            super::shuffle(&mut pool, &self.entries[..next], |e| &e.track);
+        }
+        let mut pool_iter = pool.into_iter();
+        self.entries.extend(pinned);
+        for (entry, mixed) in rest.into_iter().zip(is_mixed) {
+            if mixed {
+                self.entries.push(entry);
+            } else if let Some(next_entry) = pool_iter.next() {
+                self.entries.push(next_entry);
+            }
+        }
+    }
+
     /// Put the songs in `order` (ids, of the songs shuffle started with and those that came
     /// in since), the song playing in its place there, so what comes after it plays next.
     /// Songs that joined while shuffled (Play next, Add to queue, autoplay) stay beside it:

@@ -487,6 +487,11 @@ impl Wheel {
         if self.qt {
             return delta as f32 / 120.0;
         }
+        // The extension rounds a slight move down to 0: part of the swipe, but not its notch.
+        if delta == 0 {
+            self.last = self.last.map(|(_, counted)| (now, counted));
+            return 0.0;
+        }
         let up = -(delta as f32);
         let Some((came, counted)) = self.last else {
             self.last = Some((now, now));
@@ -733,6 +738,20 @@ mod tests {
         // A wheel turned briskly.
         assert_eq!(sum(40, -1), 20.0);
         assert_eq!(sum(40, 1), -20.0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_swipe_down_over_the_icon_counts_though_its_slight_moves_come_as_0() {
+        let sum = |apart, deltas: &[i32]| turned(false, apart, deltas).iter().sum::<f32>();
+        // A quick one, slight at both ends.
+        let quick = [0, 0, 1, 1, 1, 1, 1, 1, 0, 0];
+        assert_eq!(sum(8, &quick), -1.0);
+        assert_eq!(sum(16, &quick), -1.0);
+        // The 0s in a longer one don't stop it from counting on, nor make a wheel of it.
+        let long = [&[0, 0][..], &[1, 0].repeat(14), &[0]].concat();
+        assert_eq!(sum(8, &long), -2.0);
+        assert_eq!(sum(8, &[0; 20]), 0.0);
     }
 
     #[cfg(target_os = "linux")]

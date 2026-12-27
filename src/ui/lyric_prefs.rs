@@ -137,13 +137,13 @@ impl Prefs {
         &self.target
     }
 
-    /// Fallback translation language to try when the source omitted or misreported its
-    /// language metadata and the lyrics turn out to already be in `target_for(language)`.
+    /// The other of the two languages, to try when the source omitted or misreported its
+    /// language and the lyrics turn out to already be in `target_for(language)`. `None`
+    /// without a fallback language picked.
     pub fn fallback_for(&self, language: Option<&str>) -> Option<&str> {
         let target = self.target_for(language);
-        self.fallback_target
-            .as_deref()
-            .filter(|fb| !fb.is_empty() && !base_language(fb).eq_ignore_ascii_case(base_language(target)))
+        let fallback = self.fallback_target.as_deref().filter(|fb| !fb.is_empty())?;
+        [fallback, self.target.as_str()].into_iter().find(|l| !base_language(l).eq_ignore_ascii_case(base_language(target)))
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
@@ -360,7 +360,8 @@ mod tests {
 
         p.fallback_target = Some("en".into());
         assert_eq!(p.target_for(Some("tr")), "en");
-        assert_eq!(p.fallback_for(Some("tr")), None);
+        // Tagged Turkish but found to be English already: Turkish after all.
+        assert_eq!(p.fallback_for(Some("tr")), Some("tr"));
         assert_eq!(p.target_for(Some("TR-TR")), "en");
         assert_eq!(p.target_for(Some("en")), "tr");
         assert_eq!(p.fallback_for(Some("en")), Some("en"));

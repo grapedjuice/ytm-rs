@@ -1,6 +1,6 @@
 //! The listening history kept on this computer: every play, how much of it was heard,
-//! and how it ended, for stats to be worked out from later. Nothing here leaves the
-//! computer.
+//! and how it ended, for stats to be worked out from later. It stays on the computer unless
+//! it's shared with a phone (Aeri Link).
 //!
 //! A play is a row in `history.db` (SQLite, in the data folder), written on its own
 //! thread: the UI only sends messages. A row goes in as `open` when the song starts and
@@ -290,9 +290,17 @@ impl History {
         self.changes.load(Ordering::Acquire)
     }
 
-    /// Plays from another device (Aeri Link), to go in unless they're here already.
+    /// Plays from another device (Aeri Link), to go in unless they're here already. Turned
+    /// off, none are taken in.
     pub fn merge(&self, plays: Vec<Play>) {
-        let _ = self.tx.send(Msg::Merge(plays));
+        if self.on {
+            let _ = self.tx.send(Msg::Merge(plays));
+        }
+    }
+
+    /// Whether plays are recorded.
+    pub fn on(&self) -> bool {
+        self.on
     }
 
     /// Turned off, the play going on isn't kept either.
@@ -742,7 +750,11 @@ fn merge(db: &mut Connection, plays: &[Play]) -> anyhow::Result<usize> {
         if here.is_some() {
             continue;
         }
-        upsert_song(&tx, &p.song)?;
+        // A song that's here keeps what it has: the other device may know less of it.
+        let known = tx.query_row("SELECT 1 FROM songs WHERE id = ?1", [&p.song.id], |_| Ok(())).optional()?;
+        if known.is_none() {
+            upsert_song(&tx, &p.song)?;
+        }
         tx.execute(
             "INSERT INTO plays (song_id, account, started_ms, utc_offset_min, length_ms, heard_ms, ended, ended_ms, context, context_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![p.song.id, p.account, p.started_ms as i64, p.utc_offset_min, length(&p.song), p.heard_ms as i64, p.ended, p.ended_ms.map(|at| at as i64), p.context.as_ref().map(|(kind, _)| kind.as_str()), p.context.as_ref().and_then(|(_, id)| id.as_deref())],
@@ -1010,6 +1022,22 @@ mod tests {
     }
 
     #[test]
+    fn a_play_from_elsewhere_leaves_a_song_thats_here_as_it_is() {
+        let dir = temp_dir();
+        let here = Song { id: "a".into(), title: "Song".into(), artists: vec![(Some("UC1".into()), "Artist".into())], album: Some((Some("MPRE1".into()), "Album".into())), length_ms: Some(200_000), art: None };
+        let less = Song { title: String::new(), artists: vec![(None, "Someone".into())], album: None, ..here.clone() };
+        let new = Song { id: "b".into(), ..here.clone() };
+        let mut db = open(&dir).unwrap();
+        let id = begin(&mut db, &here, None, None, 5).unwrap();
+        finish(&db, id, 30_000, End::Done).unwrap();
+        assert_eq!(merge(&mut db, &[play(&less, 6, 100_000), play(&new, 7, 100_000)]).unwrap(), 2);
+        drop(db);
+        let all = super::plays(&dir).unwrap().unwrap();
+        assert_eq!(all.iter().map(|p| &p.song).collect::<Vec<_>>(), [&here, &here, &new]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn plays_that_come_in_are_noted_as_a_change() {
         let dir = temp_dir();
         let status = Arc::new(AudioStatus::default());
@@ -1018,6 +1046,19 @@ mod tests {
         h.merge(vec![play(&song("b"), 6, 100_000)]);
         quit(&mut h);
         assert!(h.changes() > before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn turned_off_no_plays_come_in() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status, false);
+        let before = h.changes();
+        h.merge(vec![play(&song("b"), 6, 100_000)]);
+        quit(&mut h);
+        assert_eq!(h.changes(), before);
+        assert!(plays(&open(&dir).unwrap()).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

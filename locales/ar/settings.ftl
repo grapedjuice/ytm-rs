@@ -656,7 +656,6 @@ settings-audio-cache-limit = مساحة الأغاني المشغَّلة
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = المستخدم { $used } من { $limit }
 settings-history = الاحتفاظ بسجل الاستماع
-settings-history-desc = يسجّل ما تشغّله ومقدار ما تسمعه، لإحصاءات الاستماع. يبقى على هذا الجهاز ولا يُرسل إلى أي مكان. عند إيقافه لا يُسجَّل شيء جديد.
 settings-history-data = سجل الاستماع
 settings-clear-history = مسح السجل
 settings-export-history = تصدير السجل

@@ -33,7 +33,7 @@ mod tests;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -385,6 +385,8 @@ struct Shared {
     sessions: Mutex<Vec<Session>>,
     /// Where this computer is reached, as it's typed on a phone that doesn't list it.
     reached_at: Mutex<Vec<String>>,
+    /// Whether the app keeps the listening history: off, it's shared with no phone.
+    keeps_plays: AtomicBool,
     /// One long sum at a time (`compute`).
     sums: Arc<Semaphore>,
     state: watch::Sender<State>,
@@ -531,8 +533,19 @@ impl Shared {
         Some(Known {
             key: BASE64.decode(&phone.key).ok().filter(|k| k.len() == 32)?,
             share_sources: phone.share_sources,
-            share_plays: phone.share_plays,
+            share_plays: phone.share_plays && self.keeps_plays.load(Ordering::Acquire),
         })
+    }
+
+    /// The listening history is switched on or off. The connections of the phones it's shared
+    /// with end, and the next ones say so from the start.
+    fn keep_plays(&self, on: bool) {
+        let mut sessions = lock(&self.sessions);
+        if self.keeps_plays.swap(on, Ordering::AcqRel) == on {
+            return;
+        }
+        let phones = lock(&self.phones);
+        sessions.retain(|s| !phones.iter().any(|p| p.id == s.phone && p.share_plays));
     }
 
     /// A phone proved itself: its connection takes the place of any it had. `sources` and `plays`:
@@ -555,11 +568,14 @@ impl Shared {
                 (true, 0) => crate::unix_ms(),
                 (true, since) => since,
             };
-            phone.plays_since = match (plays, phone.plays_since) {
-                (false, _) => 0,
-                (true, 0) => crate::unix_ms(),
-                (true, since) => since,
-            };
+            // With the history switched off here, it's left as it was for when it's on again.
+            if self.keeps_plays.load(Ordering::Acquire) {
+                phone.plays_since = match (plays, phone.plays_since) {
+                    (false, _) => 0,
+                    (true, 0) => crate::unix_ms(),
+                    (true, since) => since,
+                };
+            }
             Since { paired: phone.added, sources: phone.sources_since, plays: phone.plays_since }
         };
         sessions.retain(|s| s.phone != id);
@@ -588,12 +604,14 @@ pub struct Link {
     running: Option<(Arc<Shared>, oneshot::Sender<()>, std::thread::JoinHandle<()>)>,
     events: Receiver<Event>,
     event_tx: Sender<Event>,
+    /// What `keep_plays` was last told, to start with.
+    keeps_plays: bool,
 }
 
 impl Default for Link {
     fn default() -> Self {
         let (event_tx, events) = unbounded();
-        Self { running: None, events, event_tx }
+        Self { running: None, events, event_tx, keeps_plays: false }
     }
 }
 
@@ -617,6 +635,7 @@ impl Link {
             code: Mutex::default(),
             sessions: Mutex::default(),
             reached_at: Mutex::default(),
+            keeps_plays: AtomicBool::new(self.keeps_plays),
             sums: Arc::new(Semaphore::new(1)),
             state: watch::Sender::default(),
             events: self.event_tx.clone(),
@@ -776,6 +795,14 @@ impl Link {
                 log::warn!("link: phones not saved: {e:#}");
             }
         });
+    }
+
+    /// Whether the app keeps the listening history, before it starts and whenever that changes.
+    pub fn keep_plays(&mut self, on: bool) {
+        self.keeps_plays = on;
+        if let Some(shared) = self.shared() {
+            shared.keep_plays(on);
+        }
     }
 
     /// A new code to pair a phone with, in place of any before.

@@ -449,6 +449,8 @@ impl App {
             }
             return;
         }
+        // Before it starts, and at every change: with the history off, none of it is shared.
+        self.phones.link.keep_plays(self.listening.on());
         if !self.phones.link.is_running() {
             let dir = self.backend.data_dir().to_owned();
             let stamp = self.phones.stamp;
@@ -1058,10 +1060,14 @@ impl App {
     }
 
     /// Whether the plays in the history are known, so that they can be kept the same with a
-    /// phone. `None`: not yet, they're still being read. `Some(false)`: the history can't be
+    /// phone. `None`: not yet, they're still being read. `Some(false)`: the history is switched
+    /// off, so nothing of it is told, sent or taken in, and nothing noted of it. Or it can't be
     /// read, so its plays are left out of it all until the next start, rather than all look
     /// deleted.
     fn plays_known(&mut self) -> Option<bool> {
+        if !self.listening.on() {
+            return Some(false);
+        }
         let changes = self.listening.changes();
         let read = match &mut self.phones.plays {
             PlaysRead::Reading(read) => match read.try_recv() {
@@ -1289,7 +1295,7 @@ impl App {
         // history finds them there and the same.
         if let PlaysRead::Ready(here) = &mut self.phones.plays {
             for (id, value) in fresh {
-                here.hashes.insert(id.clone(), hash(&value.to_string()));
+                here.hashes.insert(id.clone(), play_hash(&id));
                 Arc::make_mut(&mut here.items).insert(id, value);
             }
         }
@@ -1472,7 +1478,13 @@ fn read_plays(dir: &Path, changes: u64) -> Result<PlaysHere, ()> {
     Ok(play_items(plays.unwrap_or_default(), changes))
 }
 
-/// The plays, each by the id it's told apart by, with the hash of what it is.
+/// A play's hash, of its id alone: a song's details can be put differently here than on the
+/// phone, which is no change to the play.
+fn play_hash(id: &str) -> String {
+    hash(id)
+}
+
+/// The plays, each by the id it's told apart by, with its hash.
 fn play_items(list: Vec<crate::history::Play>, changes: u64) -> PlaysHere {
     let mut items = BTreeMap::new();
     for p in list {
@@ -1480,7 +1492,7 @@ fn play_items(list: Vec<crate::history::Play>, changes: u64) -> PlaysHere {
         let Some(id) = play_id(p.started_ms, &p.song.id) else { continue };
         items.insert(id, p.value());
     }
-    let hashes = items.iter().map(|(id, value)| (id.clone(), hash(&value.to_string()))).collect();
+    let hashes = items.keys().map(|id| (id.clone(), play_hash(id))).collect();
     PlaysHere { items: Arc::new(items), hashes, changes }
 }
 
@@ -1821,8 +1833,13 @@ mod tests {
         // One of a song that isn't on YouTube stays here.
         let here = play_items(vec![play("dQw4w9WgXcQ", 5), play("not a video id", 6)], 1);
         assert_eq!(here.items.keys().collect::<Vec<_>>(), [&"p:5:dQw4w9WgXcQ".to_owned()]);
-        assert_eq!(here.hashes["p:5:dQw4w9WgXcQ"], hash(&here.items["p:5:dQw4w9WgXcQ"].to_string()));
+        assert_eq!(here.hashes["p:5:dQw4w9WgXcQ"], play_hash("p:5:dQw4w9WgXcQ"));
         assert_eq!(here.changes, 1);
+        // The same play of a song that's put differently hasn't changed.
+        let mut other = play("dQw4w9WgXcQ", 5);
+        other.song.title = "Another title".into();
+        other.song.artists = vec![(None, "Someone".into())];
+        assert_eq!(play_items(vec![other], 2).hashes, here.hashes);
         // What goes over is one of a phone's own: it reads the same play back.
         let play = play("dQw4w9WgXcQ", 5);
         assert_eq!(crate::history::Play::of(&here.items["p:5:dQw4w9WgXcQ"]), Some(play));

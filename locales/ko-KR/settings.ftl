@@ -649,7 +649,6 @@ settings-audio-cache-limit = 재생한 곡용 공간
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } 중 { $used } 사용
 settings-history = 재생 기록 유지
-settings-history-desc = 재생한 곡과 얼마나 들었는지를 기록해 청취 통계에 사용합니다. 이 컴퓨터에만 남고 어디로도 전송되지 않습니다. 끄면 새 기록이 남지 않습니다.
 settings-history-data = 재생 기록
 settings-clear-history = 기록 지우기
 settings-export-history = 기록 내보내기

@@ -167,6 +167,7 @@ fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
         code: Mutex::default(),
         sessions: Mutex::default(),
         reached_at: Mutex::default(),
+        keeps_plays: AtomicBool::new(true),
         sums: Arc::new(Semaphore::new(1)),
         state: watch::Sender::default(),
         events,
@@ -699,6 +700,48 @@ async fn plays_come_over_as_they_are() {
     desk.knows_plays(PHONE, [1; 32]);
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden, Kind::Plays]);
+}
+
+#[tokio::test]
+async fn no_plays_while_the_history_is_off() {
+    let desk = desk().await;
+    desk.shared.keep_plays(false);
+    desk.knows_plays(PHONE, [1; 32]);
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden]);
+    // Plays sent all the same don't get to the app: what it hears next is what came after.
+    phone.say(json!({ "t": "put", "kind": "plays", "items": [{ "id": "p:6:aaaaaaaaaaa", "at": 9, "del": true }] })).await;
+    phone.say(json!({ "t": "list", "kind": "hidden", "items": {} })).await;
+    assert_eq!(desk.asked().await, Ask::List { kind: Kind::Hidden, times: BTreeMap::new() });
+    // It's still shared with the phone, for when the history is on again.
+    assert!(lock(&desk.shared.phones)[0].share_plays);
+}
+
+#[tokio::test]
+async fn switching_the_history_ends_only_what_shares_it() {
+    const OTHER: &str = "ffeeddccbbaa9988";
+    let desk = desk().await;
+    desk.knows_plays(PHONE, [1; 32]);
+    desk.knows(OTHER, [2; 32], false);
+    let mut sharing = desk.session(PHONE, &[1; 32], &ALL).await;
+    let first = desk.since().await;
+    let _other = desk.session(OTHER, &[2; 32], &ALL).await;
+    desk.since().await;
+    let connected = || lock(&desk.shared.sessions).iter().map(|s| s.phone.clone()).collect::<Vec<_>>();
+    // Told what it was already, nothing ends.
+    desk.shared.keep_plays(true);
+    assert_eq!(connected(), [PHONE, OTHER]);
+    desk.shared.keep_plays(false);
+    assert_eq!(connected(), [OTHER]);
+    assert!(sharing.rest().await.is_empty());
+    // Connected while it's off, since when it's shared is left as it was.
+    let mut sharing = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.since().await.plays, first.plays);
+    // Back on, things go on from where they were.
+    desk.shared.keep_plays(true);
+    assert!(sharing.rest().await.is_empty());
+    let _sharing = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.since().await, first);
 }
 
 #[test]

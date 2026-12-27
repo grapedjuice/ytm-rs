@@ -31,6 +31,12 @@ mod moving;
 pub use moving::{Moved, Offer};
 
 #[derive(Clone, Serialize, Deserialize)]
+struct ListCopy {
+    list: String,
+    path: PathBuf,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     path: PathBuf,
     duration_ms: u64,
@@ -51,6 +57,9 @@ struct Entry {
     /// The album or playlist whose folder it was saved in (`ListFolder::id`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     list: Option<String>,
+    /// Other albums or playlists (`per_list`) whose folders also have a copy of this song.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copies: Vec<ListCopy>,
     /// The playlists kept downloaded (Liked Music too) it's on disk for, when none of it
     /// was the listener's asking. Empty: downloaded by hand, or before this was kept, and
     /// only ever deleted by hand.
@@ -355,7 +364,12 @@ fn settled(path: &Path) -> PathBuf {
 
 /// `find`, with the index in hand.
 fn there(st: &State, e: &Entry) -> Option<PathBuf> {
-    [Some(&e.path), st.moved.get(&e.path)].into_iter().flatten().find(|p| p.is_file()).cloned()
+    std::iter::once(&e.path)
+        .chain(e.copies.iter().map(|c| &c.path))
+        .flat_map(|p| [Some(p), st.moved.get(p)])
+        .flatten()
+        .find(|p| p.is_file())
+        .cloned()
 }
 
 /// One write to a downloaded file at a time: a lyrics retag, a save replacing it, or its
@@ -660,7 +674,15 @@ pub fn show_list(id: &str, tracks: &[Track]) {
     std::thread::spawn(move || {
         let (own, files) = {
             let st = STATE.read().unwrap();
-            let own: Vec<PathBuf> = st.index.values().filter(|e| e.list.as_deref() == Some(id.as_str())).map(|e| e.path.clone()).collect();
+            let own: Vec<PathBuf> = st
+                .index
+                .values()
+                .flat_map(|e| {
+                    let primary = (e.list.as_deref() == Some(id.as_str())).then(|| e.path.clone());
+                    let copies = e.copies.iter().filter(|c| c.list == id).map(|c| c.path.clone());
+                    primary.into_iter().chain(copies)
+                })
+                .collect();
             let files: Vec<PathBuf> = tracks.iter().filter_map(|t| entry_for(&st, t)).map(|e| e.path.clone()).collect();
             (own, files)
         };
@@ -829,7 +851,7 @@ pub fn any_listed(tracks: &[Track]) -> bool {
 /// Whether songs were saved in the album or playlist `id`'s own folder, as last looked.
 pub fn has_list_folder(id: &str) -> bool {
     let st = STATE.read().unwrap();
-    st.index.iter().any(|(song, e)| e.list.as_deref() == Some(id) && !st.gone.contains(song))
+    st.index.iter().any(|(song, e)| (e.list.as_deref() == Some(id) || e.copies.iter().any(|c| c.list == id)) && !st.gone.contains(song))
 }
 
 /// A downloaded song of the album or playlist `id` whose file is here, so its cover can
@@ -843,7 +865,7 @@ pub fn song_of_list(id: &str) -> Option<String> {
 /// album. The same one each time, so the cover doesn't change from frame to frame.
 fn list_song<'a>(index: &'a HashMap<String, Entry>, gone: &HashSet<String>, id: &str) -> Option<&'a str> {
     let on_album = |e: &Entry| e.track.as_ref().or(e.song.as_ref()).and_then(|t| t.album.as_ref()).and_then(|a| a.id.as_deref()) == Some(id);
-    let of_list = |e: &Entry| e.list.as_deref() == Some(id) || e.kept_for.iter().any(|l| l == id) || on_album(e);
+    let of_list = |e: &Entry| e.list.as_deref() == Some(id) || e.copies.iter().any(|c| c.list == id) || e.kept_for.iter().any(|l| l == id) || on_album(e);
     index.iter().filter(|(song, e)| !gone.contains(*song) && of_list(e)).map(|(song, _)| song.as_str()).min()
 }
 
@@ -1617,20 +1639,72 @@ fn save_as(t: &Track, ext: &str, duration_ms: u64, loudness_db: Option<f32>, sta
     {
         let mut st = STATE.write().unwrap();
         // Saved again, it stays the song version of the videos it was already.
-        let (mut first, mut videos, kept_for) = st.index.get(&t.id).map(|e| (e.stands_for.clone(), e.videos.clone(), e.kept_for.clone())).unwrap_or_default();
+        let (mut first, mut videos, copies, kept_for) = st.index.get(&t.id).map(|e| (e.stands_for.clone(), e.videos.clone(), e.copies.clone(), e.kept_for.clone())).unwrap_or_default();
         if let Some(v) = stands_for {
             add_video(&mut first, &mut videos, &v);
         }
         let song = first.is_some().then(|| t.clone());
         let track = Some(t.clone());
         st.gone.remove(&t.id);
-        st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list, kept_for });
+        st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list, copies, kept_for });
         st.saved.push(t.id.clone());
         st.relink();
     }
     drop(_writing);
     write_index();
     Ok(path)
+}
+
+/// Copy an already-downloaded song into `list`'s own folder when `per_list` is enabled
+/// and that folder doesn't already have it. Returns the new path if copied.
+pub fn copy_to_list(t: &Track, list: &ListFolder) -> anyhow::Result<Option<PathBuf>> {
+    let _staying = MOVING.read().unwrap_or_else(|e| e.into_inner());
+    let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let (song_id, src, folder, taken) = {
+        let st = STATE.read().unwrap();
+        let Some((song_id, e)) = st.index.get_key_value(&t.id).or_else(|| {
+            t.music_video.then(|| st.by_video.get(&t.id)).flatten().into_iter().flatten().find_map(|id| st.index.get_key_value(id))
+        }) else {
+            return Ok(None);
+        };
+        if e.list.as_deref() == Some(list.id.as_str())
+            || e.copies.iter().any(|c| c.list == list.id && [Some(&c.path), st.moved.get(&c.path)].into_iter().flatten().any(|p| p.is_file()))
+        {
+            return Ok(None);
+        }
+        let Some(src) = there(&st, e) else {
+            return Ok(None);
+        };
+        let dirs = folders(&st.index);
+        let folder = list_dir(&dirs, &st.folder, list);
+        let taken: Vec<PathBuf> = std::iter::once(&e.path).chain(e.copies.iter().map(|c| &c.path)).cloned().collect();
+        (song_id.clone(), src, folder, taken)
+    };
+    std::fs::create_dir_all(&folder)?;
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("m4a");
+    let stem = src.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| file_stem(t));
+    let mut path = folder.join(format!("{stem}.{ext}"));
+    let mut n = 2;
+    while path.exists() && !taken.contains(&path) {
+        path = folder.join(format!("{stem} ({n}).{ext}"));
+        n += 1;
+    }
+    let part = path.with_extension(format!("{ext}.part"));
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = std::fs::copy(&src, &part).and_then(|_| std::fs::rename(&part, &path)) {
+        let _ = std::fs::remove_file(&part);
+        return Err(e.into());
+    }
+    {
+        let mut st = STATE.write().unwrap();
+        if let Some(e) = st.index.get_mut(&song_id) {
+            e.copies.retain(|c| c.list != list.id);
+            e.copies.push(ListCopy { list: list.id.clone(), path: path.clone() });
+        }
+    }
+    drop(_writing);
+    write_index();
+    Ok(Some(path))
 }
 
 /// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
@@ -1647,20 +1721,27 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
 
 /// `delete`, with `WRITING` held and the index left to the caller to save.
 fn delete_held(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
-    let (path, shared) = {
+    let (path, paths) = {
         let st = STATE.read().unwrap();
         let Some(e) = st.index.get(video_id) else {
             return Ok(None);
         };
-        let path = there(&st, e).unwrap_or_else(|| e.path.clone());
-        let at = |e: &Entry| e.path == path || st.moved.get(&e.path) == Some(&path);
-        let shared = st.index.iter().any(|(id, e)| id != video_id && at(e));
-        (path, shared)
+        let primary = there(&st, e).unwrap_or_else(|| e.path.clone());
+        let resolved = |p: &PathBuf| [Some(p), st.moved.get(p)].into_iter().flatten().find(|q| q.is_file()).cloned().unwrap_or_else(|| p.clone());
+        let all_paths: Vec<PathBuf> = std::iter::once(&e.path)
+            .chain(e.copies.iter().map(|c| &c.path))
+            .map(resolved)
+            .filter(|p| {
+                let at = |other: &Entry| other.path == *p || st.moved.get(&other.path) == Some(p) || other.copies.iter().any(|c| c.path == *p || st.moved.get(&c.path) == Some(p));
+                !st.index.iter().any(|(id, other)| id != video_id && at(other))
+            })
+            .collect();
+        (primary, all_paths)
     };
     // Another song's file now has this name (this one's was moved away, and that one saved
     // in its place): only the entry goes.
-    if !shared {
-        match std::fs::remove_file(&path) {
+    for p in &paths {
+        match std::fs::remove_file(p) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
@@ -1854,7 +1935,14 @@ fn list_dir(dirs: &HashSet<(PathBuf, Option<String>)>, root: &Path, list: &ListF
 
 /// The folders songs are in, each with the list it's for (none: not a list's).
 fn folders(index: &HashMap<String, Entry>) -> HashSet<(PathBuf, Option<String>)> {
-    index.values().filter_map(|e| Some((e.path.parent()?.to_path_buf(), e.list.clone()))).collect()
+    index
+        .values()
+        .flat_map(|e| {
+            let primary = e.path.parent().map(|p| (p.to_path_buf(), e.list.clone()));
+            let copies = e.copies.iter().filter_map(|c| Some((c.path.parent()?.to_path_buf(), Some(c.list.clone()))));
+            primary.into_iter().chain(copies)
+        })
+        .collect()
 }
 
 /// The same folder: on Windows, whatever the case of its letters.
@@ -2624,7 +2712,7 @@ mod tests {
     }
 
     fn entry(path: PathBuf, list: Option<&str>) -> Entry {
-        Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned), kept_for: Vec::new() }
+        Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned), copies: Vec::new(), kept_for: Vec::new() }
     }
 
     /// An album's or playlist's cover stands in from one of its downloaded songs: saved in
@@ -2812,6 +2900,24 @@ mod tests {
         assert_eq!((path("a"), path("c")), (Some(a.clone()), Some(c.clone())));
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!((written["c"].list.as_deref(), written["a"].list.as_deref()), (Some("PL1"), None));
+
+        // Copying an already-downloaded song to another list's folder places a copy there
+        // without changing the primary entry, and deleting removes both files.
+        let c_copy = copy_to_list(&song("c", "C"), &mix("PL2")).unwrap().unwrap();
+        assert_eq!(c_copy.parent(), Some(&*music.join("Mix (2)")));
+        assert!(c.is_file() && c_copy.is_file());
+        assert_eq!(copy_to_list(&song("c", "C"), &mix("PL1")).unwrap(), None);
+        assert_eq!(copy_to_list(&song("c", "C"), &mix("PL2")).unwrap(), None);
+        let copy_d = copy_to_list(&song("a", "Same"), &mix("PL3")).unwrap().unwrap();
+        assert!(has_list_folder("PL3") && copy_d.is_file());
+        assert_eq!(delete("a").unwrap(), Some(a.clone()));
+        assert!(!a.exists() && !copy_d.exists() && !has_list_folder("PL3"));
+        // Re-save "a" so the rest of the test's assertions on "a" stay intact.
+        let a = save(&song("a", "Same"), b"not mp4", 61_000, None, None, Some("va".into()), None).unwrap();
+        link_video("a", "vb");
+        link_video("a", "vc");
+        link_video("a", "vd");
+        let _ = &a;
         assert!(any_listed(&[song("x", "X"), song("c", "C")]) && !all_listed(&[song("x", "X"), song("c", "C")]));
         // A row's mark: the song itself, or a music video whose song version is downloaded.
         let video = |id: &str| Track { music_video: true, ..song(id, "V") };

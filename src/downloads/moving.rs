@@ -72,7 +72,7 @@ fn survey(state: &RwLock<State>, music: &Path) -> Option<Survey> {
         if st.default_name != DEFAULT_NAMES[1] || !same_dir(&st.folder, &from) {
             return None;
         }
-        st.index.values().map(|e| e.path.clone()).collect()
+        st.index.values().flat_map(|e| std::iter::once(e.path.clone()).chain(e.copies.iter().map(|c| c.path.clone()))).collect()
     };
     let link = std::fs::symlink_metadata(&from).ok()?.is_symlink();
     // A link to a folder that's away fails here too. What a file manager leaves in a folder
@@ -263,6 +263,11 @@ fn record(state: &RwLock<State>, moved: HashMap<PathBuf, PathBuf>) {
     for e in st.index.values_mut() {
         if let Some(new) = moved.get(&e.path) {
             e.path.clone_from(new);
+        }
+        for c in &mut e.copies {
+            if let Some(new) = moved.get(&c.path) {
+                c.path.clone_from(new);
+            }
         }
     }
     // Only those that moved: a file that stayed and is deleted later is gone.

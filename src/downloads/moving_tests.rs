@@ -47,7 +47,7 @@ impl Place {
 
     /// A state with these songs (id and path) recorded, the folder by its old name.
     fn state(&self, songs: &[(&str, PathBuf)]) -> RwLock<State> {
-        let entry = |p: &PathBuf| Entry { path: p.clone(), duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: None, kept_for: Vec::new() };
+        let entry = |p: &PathBuf| Entry { path: p.clone(), duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: None, copies: Vec::new(), kept_for: Vec::new() };
         let state = self.with_index(songs.iter().map(|(id, p)| ((*id).to_owned(), entry(p))).collect());
         assert!(save_index(&state, false));
         state

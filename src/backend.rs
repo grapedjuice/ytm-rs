@@ -1271,6 +1271,20 @@ impl DownloadQueue {
         self.wanted.get(id)?.iter().find_map(|k| self.runs.iter().find(|r| &r.key == k)?.folder.clone())
     }
 
+    /// Every distinct folder of an active run that wants `id`.
+    fn folders_for(&self, id: &str) -> Vec<crate::downloads::ListFolder> {
+        let mut out: Vec<crate::downloads::ListFolder> = Vec::new();
+        let Some(keys) = self.wanted.get(id) else { return out };
+        for k in keys {
+            if let Some(f) = self.runs.iter().find(|r| &r.key == k && !r.cancelled).and_then(|r| r.folder.as_ref())
+                && !out.iter().any(|existing| existing.id == f.id)
+            {
+                out.push(f.clone());
+            }
+        }
+        out
+    }
+
     /// The next song to download, or none: then the worker asking stops.
     fn next(&mut self) -> Option<Track> {
         let next = self.waiting.pop_front();
@@ -4062,19 +4076,33 @@ impl Backend {
             Some(Target::Album(id) | Target::Playlist(id)) => Some(id.clone()),
             _ => None,
         };
+        let is_album = matches!(target, Some(Target::Album(_)));
+        let list_title = title.clone();
+        let list_key = key.clone();
         // Each song once. Looking for their files is disk work.
-        let (listed, todo) = tokio::task::spawn_blocking(move || {
+        let (listed, todo, folder) = tokio::task::spawn_blocking(move || {
             let mut seen = std::collections::HashSet::new();
             let listed: Vec<Track> = tracks.into_iter().filter(|t| seen.insert(t.id.clone())).collect();
-            let todo: Vec<Track> = listed.iter().filter(|t| !is_downloaded(t)).cloned().collect();
-            (listed, todo)
+            // An album or playlist of its own, not a selection, with the setting on.
+            let folder = list_key.as_ref().filter(|_| crate::downloads::per_list()).map(|id| {
+                crate::downloads::ListFolder::of(id, &list_title, is_album, &listed, crate::downloads::per_artist())
+            });
+            let mut todo = Vec::new();
+            for t in &listed {
+                if is_downloaded(t) {
+                    if let Some(ref list_folder) = folder
+                        && let Err(e) = crate::downloads::copy_to_list(t, list_folder)
+                    {
+                        log::warn!("download {}: couldn't copy to {}: {e:#}", t.id, list_folder.name);
+                    }
+                } else {
+                    todo.push(t.clone());
+                }
+            }
+            (listed, todo, folder)
         })
         .await?;
         let skipped = listed.len() - todo.len();
-        // An album or playlist of its own, not a selection, with the setting on.
-        let folder = key.as_ref().filter(|_| crate::downloads::per_list()).map(|id| {
-            crate::downloads::ListFolder::of(id, &title, matches!(target, Some(Target::Album(_))), &listed, crate::downloads::per_artist())
-        });
         let kept_as = kept.as_ref().map(|k| self.kept_as(&k.id));
         let theirs = {
             let mut q = self.batch.lock().unwrap();
@@ -4143,17 +4171,23 @@ impl Backend {
             let this = self.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 let _kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-                let kept_only = {
+                let (kept_only, extra_folders) = {
                     let mut q = this.batch.lock().unwrap();
                     let kept_only = q.kept_only(&t.id);
+                    let extra_folders = if result.is_ok() { q.folders_for(&t.id) } else { Vec::new() };
                     q.finish(&t, &result.as_ref().map(Option::is_some));
                     let _ = this.tx.send(q.snapshot());
-                    kept_only
+                    (kept_only, extra_folders)
                 };
-                match (result, kept_only) {
+                match (&result, kept_only) {
                     (Ok(Some(saved)), Some(lists)) if saved.new => crate::downloads::tag_kept(&saved.id, &saved.path, &lists),
-                    (Ok(_), None) => crate::downloads::clear_kept(&[t.id]),
+                    (Ok(_), None) => crate::downloads::clear_kept(std::slice::from_ref(&t.id)),
                     _ => {}
+                }
+                for f in extra_folders {
+                    if let Err(e) = crate::downloads::copy_to_list(&t, &f) {
+                        log::warn!("download {}: couldn't copy to {}: {e:#}", t.id, f.name);
+                    }
                 }
             })
             .await;
@@ -7083,6 +7117,18 @@ mod download_queue_tests {
         assert_eq!(q.more_workers(), 0);
         while q.next().is_some() {}
         assert_eq!(q.workers, DOWNLOADS_AT_ONCE.min(3) - 1);
+    }
+
+    #[test]
+    fn folders_for_collects_distinct_active_run_folders() {
+        let mut q = DownloadQueue::default();
+        let folder = |id: &str| Some(crate::downloads::ListFolder { id: id.into(), name: id.into(), artist: None });
+        q.add(Some("PL1".into()), "PL1".into(), 1, songs(&["1"]), folder("PL1"), None);
+        q.add(Some("PL2".into()), "PL2".into(), 1, songs(&["1"]), folder("PL2"), None);
+        q.add(Some("PL3".into()), "PL3".into(), 1, songs(&["1"]), folder("PL3"), None);
+        q.cancel("PL3");
+        let ids: Vec<String> = q.folders_for("1").into_iter().map(|f| f.id).collect();
+        assert_eq!(ids, ["PL1", "PL2"]);
     }
 
     #[test]

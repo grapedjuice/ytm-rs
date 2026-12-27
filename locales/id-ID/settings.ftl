@@ -474,7 +474,7 @@ settings-link-pair = Pasangkan ponsel
 settings-link-pair-desc = Dapatkan kode untuk diketik di ponsel. Keduanya harus di jaringan yang sama.
 settings-link-show-code = Tampilkan kode
 # A notice once a phone typed the code. { $name } is the phone's name.
-settings-link-paired = Dipaskan dengan { $name }.
+settings-link-paired = Dipadankan dengan { $name }.
 # Under a paired phone's name: it's connected at this moment, or when it last was.
 settings-link-here-now = Terhubung sekarang
 settings-link-here-moment = Terakhir di sini sesaat lalu

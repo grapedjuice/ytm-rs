@@ -131,6 +131,8 @@ recap-date-year = { $month } { $day }, { $year }
 recap-date-range = { $from } – { $to }
 recap-hour-am = { $h ->
             [12] 00:00
+            [10] 10:00
+            [11] 11:00
            *[other] 0{ $h }:00
         }
 recap-hour-pm = { $h ->

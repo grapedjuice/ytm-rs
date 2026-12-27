@@ -20,7 +20,7 @@ pub const MAX_BYTES: u64 = 1 << 20;
 /// The preferences a settings file holds, by their key in the app's saved settings.
 pub const KEYS: &[&str] = &[
     // Playback
-    "autoplay", "double_click_to_play", "queue_up_next", "keep_queued_on_play", "hide_disconnected_outputs", "smart_shuffle", "smart_shuffle_enabled", "shuffle_mode", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
+    "autoplay", "double_click_to_play", "queue_up_next", "keep_queued_on_play", "hide_disconnected_outputs", "smart_shuffle", "smart_shuffle_enabled", "smart_shuffle_every", "shuffle_mode", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
     "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "music_premium", "play_songs", "show_video", "video_quality",
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "podcast_speed", "keep_pitch", "reverb_room", "sing_on", "sing_level", "sing_model",
@@ -52,7 +52,7 @@ pub const KEYS: &[&str] = &[
 /// The preferences saved as a number. The rest are saved as 1 or 0, apart from
 /// `TEXT` and the few that `fits` names.
 const NUMBERS: &[&str] = &[
-    "volume_step", "video_quality", "crossfade_secs", "balance", "bg_speed", "bg_brightness", "lyric_offset", "lyric_trim_word",
+    "smart_shuffle_every", "volume_step", "video_quality", "crossfade_secs", "balance", "bg_speed", "bg_brightness", "lyric_offset", "lyric_trim_word",
     "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity",
     "ratings_unlike_hold_ms", "audio_cache_gb", "sing_level",
 ];
@@ -323,6 +323,7 @@ mod tests {
         };
         for (k, v) in [
             ("autoplay", "yes"),
+            ("smart_shuffle_every", "lots"),
             ("crossfade_secs", "NaN"),
             ("balance", "lots"),
             ("eq_gains", "1,x,3"),
@@ -337,6 +338,7 @@ mod tests {
         let fine = [
             ("autoplay", "0"),
             ("shuffle_mode", "random"),
+            ("smart_shuffle_every", "5"),
             ("crossfade_secs", "5"),
             ("bg_speed", "1.25"),
             ("eq_gains", "0,-3.5,2"),

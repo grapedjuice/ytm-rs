@@ -3423,6 +3423,12 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-queue-up-next"), Some(tr!("settings-queue-up-next-desc")), |ui| {
             toggle(ui, &mut app.queue_up_next, tr!("settings-queue-up-next"));
         });
+        if cfg!(target_os = "linux") {
+            divider(ui);
+            setting_row(ui, tr!("settings-hide-disconnected-outputs"), Some(tr!("settings-hide-disconnected-outputs-desc")), |ui| {
+                toggle(ui, &mut app.hide_disconnected_outputs, tr!("settings-hide-disconnected-outputs"));
+            });
+        }
     });
     settings_section(ui, tr!("settings-section-between-songs"), None, None, |ui| {
         // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
@@ -5892,7 +5898,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             Destination::Local(id) => id.as_deref(),
             Destination::Remote { .. } => None,
         };
-        app.output_devices = crate::audio::output_devices(card);
+        app.output_devices = crate::audio::output_devices_filtered(card, app.hide_disconnected_outputs);
         destination::discover();
         // The time first: reading it inside `data_mut` would wait on the lock it holds.
         let now = popup.ctx().input(|i| i.time);
@@ -6026,7 +6032,7 @@ fn pinned_device_picker(app: &mut App, ui: &mut Ui, slot: Slot) {
             Some((Destination::Local(id), _)) => id.as_deref(),
             _ => None,
         };
-        app.pin_devices = crate::audio::output_devices(card);
+        app.pin_devices = crate::audio::output_devices_filtered(card, app.hide_disconnected_outputs);
     }
     let mut pick: Option<Option<(Destination, String)>> = None;
     widgets::menu_popup(&btn).show(|ui| {

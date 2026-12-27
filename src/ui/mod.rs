@@ -884,6 +884,7 @@ pub struct App {
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
     queue_up_next: bool,
+    hide_disconnected_outputs: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -1763,6 +1764,7 @@ impl App {
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             queue_up_next: get("queue_up_next").is_some_and(|v| v == "1"),
+            hide_disconnected_outputs: get("hide_disconnected_outputs").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
@@ -3724,6 +3726,7 @@ impl App {
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("queue_up_next", b(self.queue_up_next));
+        storage.set_string("hide_disconnected_outputs", b(self.hide_disconnected_outputs));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_mode", self.shuffle_mode.key().to_owned());
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));

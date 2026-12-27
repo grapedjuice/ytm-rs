@@ -312,7 +312,8 @@ jobs:
   linux-arm64:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
-    runs-on: ubuntu-24.04-arm
+    # The oldest supported Ubuntu ARM runner, so the binary runs on older glibc (e.g. Debian 12) too.
+    runs-on: ubuntu-22.04-arm
     timeout-minutes: 120
     continue-on-error: true
     env:

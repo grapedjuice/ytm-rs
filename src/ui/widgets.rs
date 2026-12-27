@@ -729,6 +729,11 @@ pub fn custom_icon_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&
     pill_button(ui, label, None, Some(&draw), primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
 }
 
+/// A labeled [`pill`] with a custom-painted vector icon on the left.
+pub fn custom_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&Ui, Pos2, Color32)) -> Response {
+    pill_button(ui, label, None, Some(&draw), primary, true, None, 0.0).0
+}
+
 /// How wide `pill` draws this label, for centering a row of them.
 pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
@@ -2340,6 +2345,8 @@ pub struct RowOpts {
     pub liked: bool,
     /// In the queue: who or what added the song, as shown ("Added by Sam").
     pub added: Option<String>,
+    /// Mark the `added` label with the Smart shuffle vector icon and accent color.
+    pub smart_shuffle: bool,
     /// Choosing a match for the Spotify transfer: a click picks the song and its cover plays it.
     pub pick: bool,
     /// Selecting songs: a checkbox leads the row; `Some(true)` when this one is picked.
@@ -2827,7 +2834,28 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
-        artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+        if o.smart_shuffle
+            && let Some(label) = o.added.as_deref()
+        {
+            let icon_size = 12.5;
+            let icon_gap = 4.0;
+            let icon_x = x + mark_w + icon_size / 2.0;
+            super::vector::lucide(ui, super::vector::SMART_SHUFFLE, pos2(icon_x, cy + 10.0), icon_size, o.accent);
+            let text_x = x + mark_w + icon_size + icon_gap;
+            let room = (title_w - mark_w - icon_size - icon_gap).max(0.0);
+            let font = theme::regular(13.0);
+            let label_g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), o.accent);
+            ui.painter().galley(pos2(text_x, cy + 2.0), label_g.clone(), o.accent);
+            if let Some(rest) = sub.strip_prefix(label)
+                && !rest.is_empty()
+            {
+                let rest_x = text_x + label_g.size().x;
+                let rest_room = (room - label_g.size().x).max(0.0);
+                artist_text(ui, pos2(rest_x, cy + 2.0), rest, links, video_id, font, dim, rest_room, acts);
+            }
+        } else {
+            artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+        }
     }
     if let Some(ax) = artist_x {
         // Its own column: the names still link, and it stops before the next column.
@@ -5169,6 +5197,7 @@ mod double_click_tests {
             time: 0.0,
             liked: false,
             added: None,
+            smart_shuffle: false,
             pick: false,
             selected,
             focused: None,

@@ -2851,8 +2851,44 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     };
     let (outer, inner) = transport_dx(tight);
     let ends = fold < 4;
-    if ends && ctl(ui, -outer, icon::SHUFFLE, crate::tr!("ui-shuffle"), app.queue.shuffled(), 18.0) {
-        app.toggle_shuffle();
+    if ends {
+        let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
+        let mode = if app.queue.shuffled() {
+            if smart_ok && app.smart_shuffle { super::ShuffleState::Smart } else { super::ShuffleState::On }
+        } else {
+            super::ShuffleState::Off
+        };
+        let active = mode != super::ShuffleState::Off;
+        let tip = match (mode, smart_ok) {
+            (super::ShuffleState::Off, _) => crate::tr!("settings-shuffle-tip-off"),
+            (super::ShuffleState::On, true) => crate::tr!("settings-shuffle-tip-on-smart"),
+            (super::ShuffleState::On, false) => crate::tr!("settings-shuffle-tip-on"),
+            (super::ShuffleState::Smart, _) => crate::tr!("settings-shuffle-tip-smart"),
+        };
+        let r = transport_button(center, -outer, 18.0, spread);
+        let size = 18.0 * spread[1];
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        let resp = if mode == super::ShuffleState::Smart {
+            let resp = child.interact(r, ui.scope_id().with("smart-shuffle-btn"), Sense::click());
+            let resp = named(resp, tip).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+            let fg = accent.lerp_to_gamma(theme::text(), h * 0.25);
+            super::vector::lucide(&child, super::vector::SMART_SHUFFLE, r.center(), size, fg);
+            resp
+        } else {
+            icon_button(&mut child, icon::SHUFFLE, size, tip, active)
+        };
+        if active {
+            ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 2.0).min(dot_floor)), 2.0, accent);
+        }
+        if resp.clicked() {
+            let next = match (mode, smart_ok) {
+                (super::ShuffleState::Off, _) => super::ShuffleState::On,
+                (super::ShuffleState::On, true) => super::ShuffleState::Smart,
+                (super::ShuffleState::On, false) | (super::ShuffleState::Smart, _) => super::ShuffleState::Off,
+            };
+            app.actions.push(Action::SetShuffleMode(next));
+        }
     }
     if ctl(ui, -inner, icon::SKIP_BACK, crate::tr!("ui-previous"), false, 22.0) {
         app.prev();
@@ -3498,12 +3534,13 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             }
             let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
             // A jam's songs say who added them, and Smart shuffle's say so.
-            let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
-                Some(name) => Some(crate::tr!("player-added-by", name = name)),
-                None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
+            let (added, smart_shuffle) = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
+                Some(name) => (Some(crate::tr!("player-added-by", name = name)), false),
+                None if queue_state.is_mixed(&t.id) => (Some(crate::tr!("settings-smart-shuffle").to_owned()), true),
+                None => (None, false),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), focused: Some(queue_state.sel.is_focused(i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
+            let o = widgets::RowOpts { current, added, smart_shuffle, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), focused: Some(queue_state.sel.is_focused(i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
             // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
             // toggles, and with Double-click to play highlights it alone: the playing row

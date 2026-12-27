@@ -1967,6 +1967,62 @@ impl App {
         self.top_up();
         self.prefetch_next();
     }
+
+    /// Set the active queue's 3-state shuffle mode (Off / On / Smart), preserving jam,
+    /// connected phone, album-unplayed, ran-out, top-up, and prefetch behavior from `toggle_shuffle`.
+    pub(super) fn set_shuffle_mode(&mut self, mode: super::ShuffleState) {
+        if self.jam.guest() {
+            return self.toast(crate::tr!("jam-host-only-shuffle"));
+        }
+        let want_shuffled = mode != super::ShuffleState::Off;
+        if self.phone_plays() {
+            if want_shuffled != self.queue.shuffled() {
+                self.ask_phone(crate::aerilink::Cmd::Shuffle);
+            }
+            return;
+        }
+        // An order of the host's own, which By listener would undo.
+        self.jam.order = super::jam::Order::Added;
+        let unplayed_only = self.shuffle_unplayed_albums && matches!(&self.queue_source, Some(crate::model::Target::Album(_)));
+        let mode = if mode == super::ShuffleState::Smart && !self.smart_shuffle_enabled {
+            super::ShuffleState::On
+        } else {
+            mode
+        };
+        match mode {
+            super::ShuffleState::Off => {
+                if self.queue.shuffled() {
+                    self.queue.toggle_shuffle_with_history(unplayed_only);
+                } else {
+                    self.queue.drop_mixed();
+                }
+            }
+            super::ShuffleState::On => {
+                self.smart_shuffle = false;
+                self.queue.drop_mixed();
+                if !self.queue.shuffled() {
+                    self.queue.toggle_shuffle_with_history(unplayed_only);
+                }
+            }
+            super::ShuffleState::Smart => {
+                if self.smart_shuffle && self.queue.shuffled() {
+                    return;
+                }
+                self.smart_shuffle = true;
+                if !self.queue.shuffled() {
+                    self.queue.toggle_shuffle_with_history(unplayed_only);
+                }
+                self.smart_mix();
+            }
+        }
+        // Waiting at the end for a playlist's next page, with songs after this one now.
+        if !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {
+            return self.next();
+        }
+        // Off can leave the song playing last, so autoplay's songs are wanted now.
+        self.top_up();
+        self.prefetch_next();
+    }
 }
 
 /// Drops music videos from the loaded Home feed when "Show music videos on Home" is

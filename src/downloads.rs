@@ -534,6 +534,7 @@ pub fn count_opus_ext(ext: &str) -> usize {
 pub fn rename_opus_ext(from: &str, to: &str) -> usize {
     let _staying = MOVING.read().unwrap_or_else(|e| e.into_inner());
     let _one = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut renamed = 0usize;
     {
         let mut st = STATE.write().unwrap_or_else(|e| e.into_inner());
@@ -562,6 +563,7 @@ pub fn rename_opus_ext(from: &str, to: &str) -> usize {
             }
         }
     }
+    drop(_writing);
     if renamed > 0 {
         write_index();
     }

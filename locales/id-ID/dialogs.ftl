@@ -114,7 +114,7 @@ dialog-move-downloads-from = Folder lama
 dialog-move-downloads-to = Folder baru
 dialog-move-downloads = Pindahkan ke Aeri
 dialog-move-downloads-keep = Tetap pakai folder lama
-dialog-move-downloads-moving = Memindahkan musikmu…
+dialog-move-downloads-moving = Memindahkan musik Anda…
 # The code to pair a phone by, from Settings › Connections › Aeri on your phone.
 dialog-pair-phone-title = Pasangkan ponsel
 dialog-pair-phone-body = Di ponsel Anda, buka Pengaturan › Komputer dan ketik kode ini. Berfungsi selama dua menit.

@@ -126,8 +126,8 @@ recap-month-9 = Sep
 recap-month-10 = Okt
 recap-month-11 = Nov
 recap-month-12 = Des
-recap-date = { $month } { $day }
-recap-date-year = { $month } { $day }, { $year }
+recap-date = { $day } { $month }
+recap-date-year = { $day } { $month } { $year }
 recap-date-range = { $from } – { $to }
 recap-hour-am = { $h ->
             [12] 00:00

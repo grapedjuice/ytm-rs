@@ -313,7 +313,7 @@ settings-translation-size-desc = Membesarkan atau mengecilkan baris terjemahan d
 settings-quick-line-changes = Pindah baris cepat
 settings-quick-line-changes-desc = Baris berikutnya langsung pindah ke tempatnya dengan cepat, ala Better Lyrics. Jika mati, tiap tema menggerakkan barisnya dengan kecepatannya sendiri.
 settings-lyrics-full-frame-rate = Lirik sesuai refresh rate layar
-settings-lyrics-full-frame-rate-desc = Lirik yang tersinkron beranimasi secepat refresh rate layarmu, misalnya 144 fps di monitor 144 Hz, bukan 60. Lebih mulus di layar cepat, tapi kerja CPU dan grafis lebih berat.
+settings-lyrics-full-frame-rate-desc = Lirik yang tersinkron beranimasi secepat refresh rate layar Anda, misalnya 144 fps di monitor 144 Hz, bukan 60. Lebih mulus di layar cepat, tapi kerja CPU dan grafis lebih berat.
 
 ## Lyrics timing
 
@@ -338,11 +338,11 @@ settings-higher = Naik
 ## Appearance
 
 settings-mode-desc-windows = Halaman terang atau gelap, di tema apa pun. Sistem mengikuti mode aplikasi Windows. Layar Sedang diputar tetap gelap, di atas sampul album.
-settings-mode-desc = Halaman terang atau gelap, di tema apa pun. Sistem mengikuti pengaturan sistemmu. Layar Sedang diputar tetap gelap, di atas sampul album.
+settings-mode-desc = Halaman terang atau gelap, di tema apa pun. Sistem mengikuti pengaturan sistem Anda. Layar Sedang diputar tetap gelap, di atas sampul album.
 settings-mode = Mode
 settings-accent-desc-file = Mengikuti warna di theme.conf: aksen, teks, dan jika perlu, latar belakang. Simpan filenya dan aplikasi ikut berubah dalam beberapa detik. wallust atau pywal juga bisa menulisnya.
 settings-accent-desc-windows = Warna tema, warna aksen Windows Anda, file warna, atau warna pilihan Anda sendiri.
-settings-accent-desc = Warna tema, file warna, atau warna pilihanmu sendiri.
+settings-accent-desc = Warna tema, file warna, atau warna pilihan Anda sendiri.
 settings-accent-colour = Warna aksen
 settings-edit-file = Edit file
 settings-custom-accent-colour = Warna aksen kustom
@@ -394,7 +394,7 @@ settings-visualizer-desc = Batang di bawah Sedang diputar bergerak mengikuti mus
 settings-dim-bright-covers = Redupkan sampul terang
 settings-dim-bright-covers-desc = Gelapkan latar belakang jika sampul album terang, agar lirik dan judul di atasnya tetap nyaman dibaca. Sampul gelap dibiarkan apa adanya.
 settings-font = Font
-settings-font-desc = Untuk seluruh aplikasi dan lirik. Font apa pun yang terpasang di PC ini bisa dipakai, misalnya yang dibuat khusus untuk bahasamu.
+settings-font-desc = Untuk seluruh aplikasi dan lirik. Font apa pun yang terpasang di PC ini bisa dipakai, misalnya yang dibuat khusus untuk bahasa Anda.
 settings-themes = Tema
 settings-themes-included-note = Setiap tema menata ulang latar belakang, lirik, sampul, bilah pemutar, dan bagian lain aplikasi, dan semua pengaturan di atas berfungsi di semuanya. Aeri menyertakan kedua tema ini, dan Anda dapat memasang lainnya di bawah.
 settings-zoom = Zoom
@@ -474,7 +474,7 @@ settings-link-pair = Pasangkan ponsel
 settings-link-pair-desc = Dapatkan kode untuk diketik di ponsel. Keduanya harus di jaringan yang sama.
 settings-link-show-code = Tampilkan kode
 # A notice once a phone typed the code. { $name } is the phone's name.
-settings-link-paired = Dipadankan dengan { $name }.
+settings-link-paired = Dipasangkan dengan { $name }.
 # Under a paired phone's name: it's connected at this moment, or when it last was.
 settings-link-here-now = Terhubung sekarang
 settings-link-here-moment = Terakhir di sini sesaat lalu
@@ -621,7 +621,7 @@ settings-rtss-restart-desc = Pengaturan overlay RTSS berlaku mulai pemulaian ber
 ## Downloads
 
 settings-downloads = Unduhan
-settings-downloads-note = Unduh lagu dari menunya, atau satu album dan playlist utuh dari halamannya. Disimpan dengan kualitas terbaik yang didapat akunmu, lengkap dengan sampul, dan diputar dari file-nya, bahkan tanpa internet.
+settings-downloads-note = Unduh lagu dari menunya, atau satu album dan playlist utuh dari halamannya. Disimpan dengan kualitas terbaik yang didapat akun Anda, lengkap dengan sampul, dan diputar dari file-nya, bahkan tanpa internet.
 settings-download-folder = Folder unduhan
 settings-change = Ubah
 settings-open = Buka

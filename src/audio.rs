@@ -2090,10 +2090,20 @@ pub struct OutputDevice {
 /// The connected output devices, by the names Windows' sound settings show. `picked`, the
 /// one picked in settings, is listed even where it'd be left out (see `offered`).
 pub fn output_devices(picked: Option<&str>) -> Vec<OutputDevice> {
+    output_devices_filtered(picked, false)
+}
+
+/// Like [`output_devices`], optionally hiding disconnected Linux HDMI/DisplayPort ALSA
+/// outputs whose `/proc/asound/card*/eld#*` reports `monitor_present 0`.
+pub fn output_devices_filtered(picked: Option<&str>, hide_disconnected: bool) -> Vec<OutputDevice> {
     let Ok(all) = rodio::cpal::default_host().output_devices() else { return Vec::new() };
+    let disconnected = if hide_disconnected { disconnected_alsa() } else { DisconnectedAlsa::default() };
     let all = all
         .filter_map(|d| {
             let id = device_id(&d)?;
+            if picked != Some(id.as_str()) && should_hide_alsa(&id, &disconnected) {
+                return None;
+            }
             let desc = d.description().ok()?;
             // "Speakers (Realtek(R) Audio)" rather than just "Speakers".
             let name = desc.extended().next().unwrap_or(desc.name()).to_owned();
@@ -2101,6 +2111,98 @@ pub fn output_devices(picked: Option<&str>) -> Vec<OutputDevice> {
         })
         .collect();
     offered(all, picked)
+}
+
+#[derive(Default)]
+struct DisconnectedAlsa {
+    /// HDMI/DP-only cards where every `eld#*` reports `monitor_present 0`: hide every PCM on the card.
+    cards: std::collections::HashSet<String>,
+    /// Hybrid cards (both analog and HDMI playback PCMs) where every `eld#*` reports
+    /// `monitor_present 0`: hide only `alsa:hdmi:` PCMs so analog outputs stay visible.
+    hdmi_only: std::collections::HashSet<String>,
+}
+
+fn alsa_card_id(id: &str) -> Option<&str> {
+    let pcm = id.strip_prefix("alsa:")?;
+    pcm.split("CARD=").nth(1)?.split(',').next().filter(|s| !s.is_empty())
+}
+
+fn should_hide_alsa(id: &str, disc: &DisconnectedAlsa) -> bool {
+    let Some(card) = alsa_card_id(id) else { return false };
+    if disc.cards.contains(card) {
+        return true;
+    }
+    disc.hdmi_only.contains(card) && id.strip_prefix("alsa:").is_some_and(|pcm| pcm.starts_with("hdmi:"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn eld_monitor_present(text: &str) -> bool {
+    text.lines().any(|l| l.trim().strip_prefix("monitor_present").is_some_and(|v| v.trim() == "1"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn pcm_is_hdmi(info: &str) -> bool {
+    info.lines().any(|l| {
+        let Some(val) = l.trim().strip_prefix("id:").or_else(|| l.trim().strip_prefix("name:")) else { return false };
+        let lower = val.trim().to_ascii_lowercase();
+        lower.contains("hdmi") || lower.contains("displayport") || lower.split_whitespace().any(|w| w == "dp")
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn disconnected_alsa_from(root: &std::path::Path) -> DisconnectedAlsa {
+    let mut out = DisconnectedAlsa::default();
+    let Ok(entries) = std::fs::read_dir(root) else { return out };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.starts_with("card") || !name[4..].bytes().all(|b| b.is_ascii_digit()) || name.len() == 4 {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(card_id) = std::fs::read_to_string(dir.join("id")) else { continue };
+        let card_id = card_id.trim();
+        if card_id.is_empty() {
+            continue;
+        }
+        let Ok(children) = std::fs::read_dir(&dir) else { continue };
+        let mut saw_eld = false;
+        let mut any_present = false;
+        let mut has_non_hdmi_playback = false;
+        for child in children.flatten() {
+            let cname = child.file_name();
+            let Some(cname) = cname.to_str() else { continue };
+            if cname.starts_with("eld#") {
+                saw_eld = true;
+                if std::fs::read_to_string(child.path()).is_ok_and(|s| eld_monitor_present(&s)) {
+                    any_present = true;
+                }
+            } else if cname.starts_with("pcm")
+                && cname.ends_with('p')
+                && std::fs::read_to_string(child.path().join("info")).is_ok_and(|s| !pcm_is_hdmi(&s))
+            {
+                has_non_hdmi_playback = true;
+            }
+        }
+        if saw_eld && !any_present {
+            if has_non_hdmi_playback {
+                out.hdmi_only.insert(card_id.to_owned());
+            } else {
+                out.cards.insert(card_id.to_owned());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn disconnected_alsa() -> DisconnectedAlsa {
+    disconnected_alsa_from(std::path::Path::new("/proc/asound"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn disconnected_alsa() -> DisconnectedAlsa {
+    DisconnectedAlsa::default()
 }
 
 /// What of `all` to offer, by name. Linux's ALSA lists each output many ways (#337): its
@@ -4468,6 +4570,47 @@ mod tests {
         assert!(largest_step(&out) < 0.03, "{}", largest_step(&out));
         // The old spot has faded out and is done.
         assert!(fading.iter().all(|f| f.player.empty()));
+    }
+
+    #[test]
+    fn disconnected_hdmi_outputs_are_hidden_without_hiding_analog_or_connected_ones() {
+        let root = std::env::temp_dir().join(format!("aeri-asound-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // card0: HDMI-only GPU with no monitor plugged in -> hide all PCMs on card0.
+        std::fs::create_dir_all(root.join("card0/pcm3p")).unwrap();
+        std::fs::write(root.join("card0/id"), "NVidia\n").unwrap();
+        std::fs::write(root.join("card0/eld#0.0"), "monitor_present\t\t0\neld_valid\t\t0\n").unwrap();
+        std::fs::write(root.join("card0/pcm3p/info"), "id: HDMI 0\nname: HDMI 0\n").unwrap();
+        // card1: HDMI-only GPU WITH a monitor plugged in -> keep all PCMs.
+        std::fs::create_dir_all(root.join("card1/pcm3p")).unwrap();
+        std::fs::write(root.join("card1/id"), "AMD\n").unwrap();
+        std::fs::write(root.join("card1/eld#0.0"), "monitor_present\t\t0\n").unwrap();
+        std::fs::write(root.join("card1/eld#0.1"), "monitor_present\t\t1\n").unwrap();
+        std::fs::write(root.join("card1/pcm3p/info"), "id: HDMI 0\nname: HDMI 0\n").unwrap();
+        // card2: Hybrid card (analog + disconnected HDMI) -> hide only `hdmi:`, keep analog.
+        std::fs::create_dir_all(root.join("card2/pcm0p")).unwrap();
+        std::fs::create_dir_all(root.join("card2/pcm3p")).unwrap();
+        std::fs::write(root.join("card2/id"), "PCH\n").unwrap();
+        std::fs::write(root.join("card2/eld#0.0"), "monitor_present\t\t0\n").unwrap();
+        std::fs::write(root.join("card2/pcm0p/info"), "id: ALC287 Analog\nname: ALC287 Analog\n").unwrap();
+        std::fs::write(root.join("card2/pcm3p/info"), "id: HDMI 0\nname: HDMI 0\n").unwrap();
+        // card3: Analog/USB card with no ELD files -> never hidden.
+        std::fs::create_dir_all(root.join("card3/pcm0p")).unwrap();
+        std::fs::write(root.join("card3/id"), "USB\n").unwrap();
+        std::fs::write(root.join("card3/pcm0p/info"), "id: USB Audio\nname: USB Audio\n").unwrap();
+
+        let disc = disconnected_alsa_from(&root);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(should_hide_alsa("alsa:sysdefault:CARD=NVidia", &disc));
+        assert!(should_hide_alsa("alsa:hdmi:CARD=NVidia,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:hdmi:CARD=AMD,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:sysdefault:CARD=AMD", &disc));
+        assert!(should_hide_alsa("alsa:hdmi:CARD=PCH,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:front:CARD=PCH,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:sysdefault:CARD=PCH", &disc));
+        assert!(!should_hide_alsa("alsa:front:CARD=USB,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:pipewire", &disc));
     }
 }
 

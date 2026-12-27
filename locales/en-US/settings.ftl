@@ -668,6 +668,8 @@ settings-no-opus = When a song has no Opus
 settings-no-opus-desc = A few songs only come as AAC.
 settings-no-opus-aac = Save it as AAC
 settings-no-opus-skip = Skip it
+settings-opus-as-ogg = Save Opus downloads as .ogg
+settings-opus-as-ogg-desc = Use the .ogg file extension instead of .opus for better compatibility with other players. No conversion happens; audio, cover art, metadata, and lyrics stay identical.
 
 ## Network
 

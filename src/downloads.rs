@@ -512,6 +512,17 @@ pub fn set_opus_only(on: bool) {
     STATE.write().unwrap().opus_only = on;
 }
 
+static OPUS_AS_OGG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Save Opus downloads with the `.ogg` extension instead of `.opus` (same Ogg Opus container).
+pub fn opus_as_ogg() -> bool {
+    OPUS_AS_OGG.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_opus_as_ogg(on: bool) {
+    OPUS_AS_OGG.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn file_lyrics() -> FileLyrics {
     STATE.read().unwrap().file_lyrics
 }
@@ -1064,7 +1075,7 @@ impl Container {
     fn of_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()? {
             "m4a" => Some(Self::M4a),
-            "opus" => Some(Self::Opus),
+            "opus" | "ogg" => Some(Self::Opus),
             "mp3" => Some(Self::Mp3),
             "flac" => Some(Self::Flac),
             "wav" => Some(Self::Wav),
@@ -1094,7 +1105,7 @@ impl Container {
     fn ext(self) -> &'static str {
         match self {
             Self::M4a => "m4a",
-            Self::Opus => "opus",
+            Self::Opus => if opus_as_ogg() { "ogg" } else { "opus" },
             Self::Mp3 => "mp3",
             Self::Flac => "flac",
             Self::Wav => "wav",

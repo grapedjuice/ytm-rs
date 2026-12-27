@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   labeler:
-    name: Area label coverage
+    name: Area label coverage and translation progress
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -32,6 +32,11 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: .github/scripts
       - run: node .github/scripts/check-labeler.cjs
+
+      # Only to read: a language with messages missing doesn't fail. Also when a step above did.
+      - name: Translation progress
+        if: ${{ !cancelled() }}
+        run: node .github/scripts/translations.cjs >> "$GITHUB_STEP_SUMMARY"
 
   test:
     strategy:

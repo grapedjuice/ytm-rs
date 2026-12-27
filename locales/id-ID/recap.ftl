@@ -14,7 +14,7 @@ recap-all-time = Sepanjang waktu
 recap-this-account = Akun ini
 recap-this-computer = Semua orang di PC ini
 recap-play-story = Putar cerita
-recap-share-card = Bagikan kartu
+recap-share-card = Kartu untuk dibagikan
 recap-error = Riwayat mendengarkan tidak dapat dibaca
 recap-empty = Belum ada yang diputar pada rentang ini
 recap-empty-all = Belum ada yang diputar
@@ -169,7 +169,7 @@ recap-format-discord = Discord
 recap-format-cassette = Kaset
 recap-format-poster = Festival
 recap-format-mosaic = Peta sampul
-recap-format-fingerprint = Rekaman
+recap-format-fingerprint = Piringan hitam
 recap-look-cover = Dari sampul
 recap-look-paper = Kertas hangat
 recap-look-obsidian = Obsidian mono
@@ -185,7 +185,7 @@ recap-card-blank-tape = Tidak ada di kaset ini
 recap-top-artists = Artis teratas
 recap-top-songs = Lagu teratas
 recap-card-led-by = dipimpin oleh { $artist }
-recap-card-record = Alur untuk setiap hari kerja, lebih tebal di tempat Anda mendengarkan
+recap-card-record = Satu alur untuk tiap hari, lebih tebal saat Anda mendengarkan
 recap-card-loudest = Paling keras pada { $hour }
 recap-hours-unit = { $n ->
        *[other] jam
@@ -227,8 +227,8 @@ recap-story-top-song = Paling banyak { $title }: { $plays ->
     }
 recap-story-stride = Anda paling keras pada
 recap-story-no-rhythm = Ritme Anda muncul setelah Anda mendengarkan sedikit lebih banyak.
-recap-story-late = malam hari, pukul 22.00 sampai 04.00
-recap-story-daytime = siang hari, pukul 08.00 sampai 18.00
+recap-story-late = malam hari, pukul 22:00 sampai 04:00
+recap-story-daytime = siang hari, pukul 08:00 sampai 18:00
 recap-story-in-full = { $period ->
         [week] 7 hari terakhir Anda, selengkapnya
         [month] 30 hari terakhir Anda, selengkapnya

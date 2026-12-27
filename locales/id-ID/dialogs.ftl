@@ -125,5 +125,6 @@ dialog-pair-phone-new = Kode baru
 # { $address } is where the phone reaches this computer, such as "192.168.1.20", or several of them, separated by commas.
 dialog-pair-phone-address =
     { $count ->
-       *[other] Jika perangkat ini tidak tercantum di ponsel Anda, ketik alamat ini di sana: { $address }
+        [1] Jika perangkat ini tidak tercantum di ponsel Anda, ketik alamat ini di sana: { $address }
+       *[other] Jika perangkat ini tidak tercantum di ponsel Anda, ketik salah satu alamat ini di sana: { $address }
     }

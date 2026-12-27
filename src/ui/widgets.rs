@@ -2597,7 +2597,13 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
-    let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit));
+    // Keep the pointing-hand cursor during a press before a drag actually starts: the row's
+    // drag grip (`Sense::DRAG`) steals `hovered()` on mouse-down, which otherwise flashes the
+    // cursor back to the default arrow on click or right-click.
+    if resp.hovered() || (hovered && pointer_on(&resp)) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };

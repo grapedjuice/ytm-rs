@@ -3509,6 +3509,14 @@ impl eframe::App for App {
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx);
 
+        // While a popup menu is open, clicks outside it only dismiss the menu rather than
+        // activating background controls, so keep the default arrow outside the popup layer.
+        if egui::Popup::is_any_open(&ctx)
+            && ctx.input(|i| i.pointer.latest_pos()).is_some_and(|p| ctx.layer_id_at(p).is_none_or(|l| l.order < egui::Order::Foreground))
+        {
+            ctx.set_cursor_icon(egui::CursorIcon::Default);
+        }
+
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::window_buttons(&ctx);

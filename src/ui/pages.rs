@@ -3467,6 +3467,28 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 app.queue.drop_mixed();
             }
         });
+        if app.smart_shuffle_enabled {
+            divider(ui);
+            setting_row(ui, tr!("settings-smart-shuffle-interval"), Some(tr!("settings-smart-shuffle-interval-desc")), |ui| {
+                let mut changed = false;
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // `setting_row` lays controls out right-to-left, so emit `+`, label, then `−`.
+                if ui.add_enabled(app.smart_shuffle_every < 10, egui::Button::new("+").min_size(vec2(28.0, 28.0))).clicked() {
+                    app.smart_shuffle_every = (app.smart_shuffle_every + 1).min(10);
+                    changed = true;
+                }
+                let label = tr!("settings-smart-shuffle-interval-songs", count = app.smart_shuffle_every);
+                ui.label(egui::RichText::new(label).font(theme::semibold(13.0)).color(theme::text()));
+                if ui.add_enabled(app.smart_shuffle_every > 1, egui::Button::new("−").min_size(vec2(28.0, 28.0))).clicked() {
+                    app.smart_shuffle_every = app.smart_shuffle_every.saturating_sub(1).max(1);
+                    changed = true;
+                }
+                if changed && app.smart_shuffle && app.queue.shuffled() {
+                    app.queue.drop_mixed();
+                    app.smart_mix();
+                }
+            });
+        }
         divider(ui);
         setting_row(ui, tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), |ui| {
             toggle(ui, &mut app.keep_screen_on, tr!("settings-keep-screen-on"));

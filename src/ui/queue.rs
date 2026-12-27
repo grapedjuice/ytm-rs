@@ -251,6 +251,7 @@ pub struct Queue {
 }
 
 /// Smart shuffle mixes one song in after every this many.
+#[cfg(test)]
 const MIX_EVERY: usize = 3;
 
 /// The queue as it was before a removal or a clear, for Undo: it comes back only onto
@@ -1049,14 +1050,21 @@ impl Queue {
     /// Smart shuffle: `tracks` (a radio's) mixed into what's still to come while shuffled,
     /// one after every `MIX_EVERY` songs past the next one (it may be loading already),
     /// without songs already queued. They go again with shuffle (see `drop_mixed`).
+    #[cfg(test)]
     pub fn mix_in(&mut self, tracks: Vec<Track>) {
+        self.mix_in_every(tracks, MIX_EVERY);
+    }
+
+    /// Same as [`mix_in`], using a custom spacing (`1..=10` songs between recommendations).
+    pub fn mix_in_every(&mut self, tracks: Vec<Track>, every: usize) {
         let Some(i) = self.index.filter(|_| self.unshuffled.is_some()) else { return };
+        let step = every.clamp(1, 10);
         // Songs land in among the ones to come: the picks would follow them across.
         self.sel.clear();
         let mut have: std::collections::HashSet<String> = self.entries.iter().map(|e| e.track.id.clone()).collect();
         let mut at = i + 1;
         for t in tracks.into_iter().filter(|t| !(self.hide_explicit && t.explicit) && have.insert(t.id.clone())) {
-            at += MIX_EVERY;
+            at += step;
             if at > self.entries.len() {
                 break;
             }
@@ -1374,6 +1382,23 @@ mod tests {
         assert_eq!(q.current().unwrap().id, playing);
         assert!(!q.entries.iter().any(|e| e.track.id.starts_with('r')), "{:?}", ids(&q));
         assert_eq!(q.entries.len(), 8);
+    }
+
+    #[test]
+    fn smart_shuffle_mix_in_every_respects_interval_and_clamps() {
+        let songs: Vec<Track> = ["a", "b", "c", "d", "e", "f", "g", "h"].map(track).into();
+        let mut q = Queue::new(Repeat::Off);
+        q.replace_shuffled(songs.clone(), None);
+        q.mix_in_every(vec![track("r1"), track("r2"), track("r3")], 2);
+        let mixed: Vec<usize> = q.entries.iter().enumerate().filter(|(_, e)| e.track.id.starts_with('r')).map(|(i, _)| i).collect();
+        assert_eq!(mixed, [3, 6, 9], "{:?}", ids(&q));
+
+        // Values below 1 clamp to 1.
+        let mut q = Queue::new(Repeat::Off);
+        q.replace_shuffled(songs, None);
+        q.mix_in_every(vec![track("r1"), track("r2")], 0);
+        let mixed: Vec<usize> = q.entries.iter().enumerate().filter(|(_, e)| e.track.id.starts_with('r')).map(|(i, _)| i).collect();
+        assert_eq!(mixed, [2, 4], "{:?}", ids(&q));
     }
 
     #[test]

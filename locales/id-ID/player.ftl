@@ -59,7 +59,10 @@ player-more = Selengkapnya
 player-less = Lebih sedikit
 player-volume-level = Volume { $percent }%
 player-speed-pitch-details = { $name } · { $details }
-player-pitch-semitones = { $pitch } seminada
+player-pitch-semitones =
+    { $count ->
+       *[other] { $pitch } seminada
+    }
 player-reverb-amount = Reverb { $percent }%
 player-bass-amount = Bass +{ $percent }%
 # Ready-made sounds in the speed button's card, named as such versions of songs are online.

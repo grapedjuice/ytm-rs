@@ -550,6 +550,15 @@ mod tests {
     }
 
     #[test]
+    fn indonesian_counts_use_the_other_form() {
+        for (id, expected) in [("status-plays", "1 pemutaran"), ("status-plays", "5 pemutaran"), ("status-subscribers", "1 pengikut"), ("status-subscribers", "5 pengikut")] {
+            let (count, shown) = if expected.starts_with('1') { (1_u64, "1") } else { (5_u64, "5") };
+            let args = FluentArgs::from_iter([("count", arg(count)), ("shown", arg(shown))]);
+            assert_eq!(lookup("id-ID", id, Some(&args)), expected, "{id} for {count}");
+        }
+    }
+
+    #[test]
     fn decimals_take_the_languages_mark() {
         assert_eq!(decimal_in("de", "1.5"), "1,5");
         assert_eq!(decimal_in("fr", "2.4M"), "2,4M");

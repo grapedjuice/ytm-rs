@@ -58,8 +58,14 @@ status-episodes = { $count ->
    *[other] { $count } episode
 }
 # { $shown } is { $count } written short: "1.2M".
-status-plays = { $shown } pemutaran
-status-subscribers = { $shown } subscriber
+status-plays =
+    { $count ->
+       *[other] { $shown } pemutaran
+    }
+status-subscribers =
+    { $count ->
+       *[other] { $shown } pengikut
+    }
 status-monthly-audience = { $count ->
    *[other] { $shown } pendengar bulanan
     }

@@ -831,17 +831,8 @@ impl Api {
             if let Some(updated) = session.updated(set_cookies.iter().map(String::as_str)) {
                 session = updated;
             }
-            match session.account_menu(&crate::proxy::http()).await {
-                Ok(menu) => {
-                    let check = match webmusic::menu_signed_in(&menu) {
-                        Some(true) => MenuCheck::SignedIn,
-                        Some(false) => MenuCheck::SignedOut,
-                        None => MenuCheck::NotAnAccountMenu,
-                    };
-                    (Some(check), response_visitor(&menu).map(str::to_owned), response_datasync(&menu).map(str::to_owned), None)
-                }
-                Err(e) => (Some(menu_error_kind(&e)), None, None, Some(e)),
-            }
+            let (check, visitor, datasync, error) = check_menu(&session, &crate::proxy::http()).await;
+            (Some(check), visitor, datasync, error)
         };
         let menu_cookies = session.take_replaced();
         if let Some(a) = &checking
@@ -916,8 +907,29 @@ enum MenuCheck {
     NotAnAccountMenu,
     /// The request was rejected with HTTP 401.
     Unauthorized,
+    /// The cookies have no SAPISID, so the menu can't be asked.
+    NoAuthCookie,
     /// Any other request failure (timeout, 429, 5xx, network error).
     Failed,
+}
+
+/// Ask YouTube Music's account menu whether `session` is signed in: the outcome, the
+/// reply's visitor data and raw `datasyncId`, and the error if the request failed.
+async fn check_menu(session: &Session, http: &reqwest::Client) -> (MenuCheck, Option<String>, Option<String>, Option<anyhow::Error>) {
+    if !session.has_auth_cookie() {
+        return (MenuCheck::NoAuthCookie, None, None, None);
+    }
+    match session.account_menu(http).await {
+        Ok(menu) => {
+            let check = match webmusic::menu_signed_in(&menu) {
+                Some(true) => MenuCheck::SignedIn,
+                Some(false) => MenuCheck::SignedOut,
+                None => MenuCheck::NotAnAccountMenu,
+            };
+            (check, response_visitor(&menu).map(str::to_owned), response_datasync(&menu).map(str::to_owned), None)
+        }
+        Err(e) => (menu_error_kind(&e), None, None, Some(e)),
+    }
 }
 
 /// Classify a failed `account/account_menu` request: only HTTP 401 means signed out.
@@ -936,7 +948,7 @@ enum CookieCheck {
     ResultsPage,
     /// The results page lacked `USER_SESSION_ID`, but YouTube Music's account menu confirmed sign-in.
     AccountMenu,
-    /// Confirmed signed out (signed-out menu or HTTP 401).
+    /// Confirmed signed out (signed-out menu, HTTP 401 or cookies without SAPISID).
     NotSignedIn,
     /// Fallback couldn't decide; propagate as an ordinary error so `check_session` won't sign out.
     Error,
@@ -950,7 +962,7 @@ fn cookie_check(has_marker: bool, menu: Option<MenuCheck>) -> CookieCheck {
     } else {
         match menu {
             Some(MenuCheck::SignedIn) => CookieCheck::AccountMenu,
-            Some(MenuCheck::SignedOut | MenuCheck::Unauthorized) => CookieCheck::NotSignedIn,
+            Some(MenuCheck::SignedOut | MenuCheck::Unauthorized | MenuCheck::NoAuthCookie) => CookieCheck::NotSignedIn,
             Some(MenuCheck::NotAnAccountMenu | MenuCheck::Failed) | None => CookieCheck::Error,
         }
     }
@@ -1402,6 +1414,15 @@ mod tests {
         let kind = menu_error_kind(&err);
         assert_eq!(kind, MenuCheck::Unauthorized);
         assert_eq!(cookie_check(false, Some(kind)), CookieCheck::NotSignedIn);
+    }
+
+    #[tokio::test]
+    async fn cookie_check_menu_no_auth_cookie() {
+        let session = Session::new("SID=x; HSID=y".to_owned(), 0, None);
+        let (check, _, _, error) = check_menu(&session, &reqwest::Client::new()).await;
+        assert_eq!(check, MenuCheck::NoAuthCookie);
+        assert!(error.is_none());
+        assert_eq!(cookie_check(false, Some(check)), CookieCheck::NotSignedIn);
     }
 
     #[tokio::test]

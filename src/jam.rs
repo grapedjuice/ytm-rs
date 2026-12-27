@@ -338,12 +338,15 @@ impl RoomState {
 
 /// A song from another member of the room, who could send anything: only a YouTube
 /// video ID, which ends up in file names, and only pictures from YouTube's own image
-/// hosts over https, which are fetched and handed to the system's media controls.
-fn peer_track(mut t: Track) -> Option<Track> {
+/// hosts over https, which are fetched and handed to the system's media controls. Its length
+/// is a day at most, so that it can be counted in milliseconds. A paired phone's songs are
+/// held to the same.
+pub fn peer_track(mut t: Track) -> Option<Track> {
     if !is_video_id(&t.id) || t.stands_for.as_deref().is_some_and(|v| !is_video_id(v)) {
         return None;
     }
     t.thumbs.retain(|th| youtube_image(&th.url));
+    t.duration = t.duration.map(|secs| secs.min(86_400));
     Some(t)
 }
 
@@ -608,6 +611,8 @@ mod tests {
         let song = |id: &str, thumb: &str| Track { id: id.into(), thumbs: vec![crate::model::Thumb { url: thumb.into(), width: 60, height: 60 }], ..Default::default() };
         let ok = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
         assert!(peer_track(song("dQw4w9WgXcQ", ok)).is_some_and(|t| t.thumbs.len() == 1));
+        let lasting = |secs| peer_track(Track { duration: Some(secs), ..song("dQw4w9WgXcQ", ok) }).unwrap().duration;
+        assert_eq!((lasting(213), lasting(u32::MAX)), (Some(213), Some(86_400)));
         // An ID that would be a path, or anything that isn't a video ID.
         for id in ["../../../../x", r"C:\Windows\x", r"\\host\share\x", "/tmp/ytmrs-poc", "dQw4w9WgXcQ/", "short", ""] {
             assert!(peer_track(song(id, ok)).is_none(), "{id}");

@@ -1941,8 +1941,11 @@ pub(super) fn tempo_parts(t: Tempo) -> impl Iterator<Item = String> {
 /// while the song plays with a sound of its own. Opens sliders for them.
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
-    let changed = !jam && app.tempo_changed();
-    let own = app.song_sound.is_own();
+    let unused = super::pages::tempo_unused(jam, app.phone_plays());
+    let changed = unused.is_none() && app.tempo_changed();
+    let remembered = app.song_sound.is_own();
+    // In a jam the song's equalizer is still heard.
+    let own = remembered && !app.phone_plays();
     let name = crate::tr!("settings-playback-speed");
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
@@ -1977,14 +1980,14 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         widgets::menu_body(ui, 248.0);
         let pad = 10.0;
         ui.add_space(6.0);
-        if jam {
+        if let Some(why) = unused {
             ui.horizontal(|ui| {
                 ui.add_space(pad);
-                ui.add(egui::Label::new(egui::RichText::new(p::tempo_in_jam()).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(why).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
             });
             ui.add_space(6.0);
         }
-        ui.add_enabled_ui(!jam, |ui| {
+        ui.add_enabled_ui(unused.is_none(), |ui| {
             let now = app.sound().tempo;
             for pair in Vibe::ALL.chunks(2) {
                 card_chips(ui, pair, |v| (v.label(), v.tempo(now) == now), |v| app.set_tempo(v.tempo(now)));
@@ -2007,7 +2010,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             card_chips(ui, &crate::audio::reverb::RoomSize::ALL, |room| (room.label(), room == now), |room| app.reverb_room = room);
             widgets::menu_divider(ui);
             ui.add_enabled_ui(app.current().is_some(), |ui| {
-                let mut on = own;
+                let mut on = remembered;
                 if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), None).changed() {
                     app.set_song_remembered(on);
                 }
@@ -2455,7 +2458,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let show_dislike = app.rating_settings.player_button;
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
     // A disliked song keeps its red thumb: it's all that shows it, and the menu can't take it back.
-    let disliked = show_dislike && app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
+    let disliked = show_dislike && app.heard_disliked();
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
     // How wide the longer of the title and byline really is, buttons excluded: without the
     // album that follows the artists (see below), and with it when they leave room for some.
@@ -2936,13 +2939,23 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // Where the music plays: network speakers' kind, its name saying which, lit only while
     // the music goes (or is on its way) to them. Not found yet, or let go of while nothing
-    // plays, they're only what's picked.
+    // plays, they're only what's picked. A phone that plays, or is about to, comes before both.
     if fold < 1 {
+        use super::aerilink::PhoneIs;
+        let phone = app.phone_place();
         let kind = app.destination.kind();
-        let mut lit = false;
-        let name = match kind {
-            None => crate::tr!("settings-output-device").to_owned(),
-            Some(_) => {
+        let mut lit = phone.is_some();
+        let name = match (&phone, kind) {
+            (Some(p), _) => {
+                let to = p.name.as_str();
+                match p.is {
+                    PhoneIs::Coming => crate::tr!("settings-connecting-to", name = to),
+                    PhoneIs::Reconnecting => crate::tr!("settings-link-reconnecting-to", name = to),
+                    PhoneIs::Place | PhoneIs::NotIt => crate::tr!("settings-playing-on", name = to),
+                }
+            }
+            (None, None) => crate::tr!("settings-output-device").to_owned(),
+            (None, Some(_)) => {
                 use crate::audio::RemoteState;
                 let to = super::pages::destination_label(app);
                 let to = to.as_str();
@@ -2960,7 +2973,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 }
             }
         };
-        let out = right_btn(ui, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), &name, lit);
+        // The icon font has no phone: it's drawn over a button whose own icon is a character
+        // that shows nothing. The same button, so that the menu opened from it stays open.
+        const BLANK: char = '\u{200b}';
+        let glyph = if phone.is_some() { BLANK } else { kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon) };
+        let out = right_btn(ui, glyph, &name, lit);
+        if phone.is_some() {
+            super::pages::phone_icon(ui, out.rect.center(), size, theme::with_alpha(theme::text(), bar_rest));
+        }
         let opened = out.clicked();
         let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
         super::pages::play_on_menu(app, opened, popup, 320.0);
@@ -3033,9 +3053,16 @@ pub fn unmute_id() -> egui::Id {
     egui::Id::unique("unmute")
 }
 
-/// What volume normalization does to the song playing, for its setting. None while it's off.
+/// Whether a phone plays the music, so that nothing of its sound is this computer's.
+pub(super) fn on_phone(app: &App) -> bool {
+    use super::aerilink::PhoneIs;
+    app.phone_place().is_some_and(|p| matches!(p.is, PhoneIs::Place | PhoneIs::Reconnecting))
+}
+
+/// What volume normalization does to the song playing, for its setting. None while it's off,
+/// or a phone plays.
 pub(super) fn normalization_note(app: &App) -> Option<String> {
-    if app.normalize == crate::audio::Normalize::Off {
+    if app.normalize == crate::audio::Normalize::Off || on_phone(app) {
         return None;
     }
     Some(match app.audio.normalization() {
@@ -3336,9 +3363,11 @@ fn queue_area(ui: &Ui, salt: &str, at: (Option<usize>, Option<String>), n: usize
 const PICK_BAR_ROOM: f32 = 64.0;
 
 /// The chips over a radio's songs, in one row that scrolls sideways: each puts another mix
-/// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's.
+/// in the place of the radio songs to come. Not for a jam's guest, whose queue is the host's,
+/// nor while a phone plays, whose queue is its own.
 fn radio_chips(app: &mut App, ui: &mut Ui, pad: f32, salt: &str) {
-    if app.queue.chips.is_empty() || app.jam.guest() {
+    let theirs = app.jam.guest() || app.phone_plays();
+    if app.queue.chips_shown(theirs).is_empty() {
         return;
     }
     ui.add_space(6.0);

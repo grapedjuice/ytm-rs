@@ -123,3 +123,16 @@ dialog-move-downloads-to = New folder
 dialog-move-downloads = Move to Aeri
 dialog-move-downloads-keep = Keep the old folder
 dialog-move-downloads-moving = Moving your music…
+# The code to pair a phone by, from Settings › Connections › Aeri on your phone.
+dialog-pair-phone-title = Pair a phone
+dialog-pair-phone-body = On your phone, open Settings › Computer and type this code. It works for two minutes.
+# { $time } counts down, such as "1:45".
+dialog-pair-phone-left = { $time } left
+dialog-pair-phone-out = That code has run out.
+dialog-pair-phone-new = New code
+# { $address } is where the phone reaches this computer, such as "192.168.1.20", or several of them, separated by commas.
+dialog-pair-phone-address =
+    { $count ->
+        [one] If your phone doesn't list this computer, type this address there: { $address }
+       *[other] If your phone doesn't list this computer, type one of these addresses there: { $address }
+    }

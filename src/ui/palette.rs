@@ -311,7 +311,7 @@ fn entries(app: &App) -> Vec<Entry> {
         // What's heard, as the player bar's song menu has it: a song version standing in
         // for a music video.
         if let Some(t) = app.playing_track() {
-            let disliked = app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike);
+            let disliked = app.heard_disliked();
             for (a, label, glyph) in song_acts(t, app.logged_in, disliked, SongFile::of(t)) {
                 add(Group::Actions, act(a), label, "", glyph);
             }
@@ -777,7 +777,7 @@ fn run_command(app: &mut App, ctx: &egui::Context, cmd: Command) {
             Act::AddToPlaylist | Act::Dislike | Act::Artist | Act::Album | Act::CopyLink | Act::SongInfo | Act::Download | Act::Radio => {
                 // The song playing now: another may have started since the palette opened.
                 let Some(t) = app.playing_track().cloned() else { return };
-                let disliked = app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike);
+                let disliked = app.heard_disliked();
                 let file = SongFile::of(&t);
                 if let Some(action) = song_action(a, t, app.logged_in, disliked, file) {
                     app.actions.push(action);

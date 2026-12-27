@@ -49,6 +49,8 @@ pub enum AudioCmd {
     Pause,
     Resume,
     Stop,
+    /// `Stop`, for a song that waits to start from there: the position stays at it.
+    StopAt(Duration),
     /// Another song is on its way: with crossfade on, fade this one out instead of
     /// stopping it, and fade the next one in when it starts.
     Handoff,
@@ -113,6 +115,37 @@ pub enum AudioEvent {
     /// couldn't be served). Reopening the song there resolves a fresh stream.
     Interrupted { generation: u64, at: Duration, failure: stream::DownloadFailure },
     Error(String),
+}
+
+/// What another device plays, while the app shows and controls that in place of its own player,
+/// which is stopped then (`AudioStatus::show_elsewhere`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Elsewhere {
+    pub playing: bool,
+    /// Where the song was at `at`. It's counted on from there, at `speed`, while it plays.
+    pub pos: Duration,
+    pub at: Instant,
+    /// Zero while it isn't known.
+    pub length: Duration,
+    pub speed: f32,
+    pub volume: f32,
+}
+
+impl Elsewhere {
+    pub fn position(&self, now: Instant) -> Duration {
+        let on = if self.playing { now.saturating_duration_since(self.at).mul_f32(self.speed.max(0.0)) } else { Duration::ZERO };
+        let pos = self.pos + on;
+        if self.length.is_zero() { pos } else { pos.min(self.length) }
+    }
+}
+
+/// A song that goes on here from another device, which plays it until it has started here.
+#[derive(Clone, Copy, Debug)]
+pub struct Joining {
+    pub generation: u64,
+    /// When it was where the play was asked to start from, and how fast it goes on there.
+    pub at: Instant,
+    pub speed: f32,
 }
 
 static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -219,9 +252,57 @@ pub struct AudioStatus {
     /// The speed and pitch of the song the app is on. Another song comes with its own
     /// (`AudioHandle::use_speed`); one still fading out keeps the one it had.
     speed: std::sync::Mutex<Arc<tempo::Speed>>,
+    /// What's shown in place of the player here, which doesn't know of it: what's asked for
+    /// below (`is_playing`, `position`, `duration`, `speed`) is answered from it, as the
+    /// volume is, while the fields stay the player's own.
+    elsewhere: std::sync::Mutex<Option<Elsewhere>>,
+    joining: std::sync::Mutex<Option<Joining>>,
 }
 
 impl AudioStatus {
+    /// Another device plays, and that's shown from now on. `None`: the player here is again.
+    pub fn show_elsewhere(&self, what: Option<Elsewhere>) {
+        *self.elsewhere.lock().unwrap() = what;
+    }
+
+    pub fn elsewhere(&self) -> Option<Elsewhere> {
+        *self.elsewhere.lock().unwrap()
+    }
+
+    /// The play asked for next (`Joining::generation`) goes on from another device.
+    pub fn join(&self, what: Joining) {
+        *self.joining.lock().unwrap() = Some(what);
+    }
+
+    /// The song waits at `pos`, or loads to start there: shown at once, as the player may be
+    /// busy opening another output. Only while nothing plays here, which would count on.
+    pub fn show_waiting_at(&self, pos: Duration) {
+        self.set_position(pos.as_millis() as u64);
+    }
+
+    /// Whether the play `generation` goes on from another device.
+    pub fn joins(&self, generation: u64) -> bool {
+        self.joining.lock().unwrap().is_some_and(|j| j.generation == generation)
+    }
+
+    /// Where the play `generation`, asked for from `at`, is to start by now: there, or where
+    /// the other device has got to since if it goes on from one. Not past the end of the song,
+    /// which is `length` long if that's known. Asked again with that, it counts on from there.
+    pub fn joined_at(&self, generation: u64, at: Duration, length: Option<Duration>) -> Duration {
+        /// So much of the song is left at least.
+        const LEFT: Duration = Duration::from_millis(500);
+        let mut joining = self.joining.lock().unwrap();
+        let Some(j) = joining.as_mut().filter(|j| j.generation == generation) else { return at };
+        let since = std::mem::replace(&mut j.at, Instant::now());
+        let there = at + j.at.saturating_duration_since(since).mul_f32(j.speed.max(0.0));
+        length.map_or(there, |l| there.min(l.saturating_sub(LEFT)).max(at))
+    }
+
+    /// Whether music plays: here, or on the device that's shown.
+    pub fn is_playing(&self) -> bool {
+        self.elsewhere().map_or_else(|| self.playing.load(Ordering::Relaxed), |e| e.playing)
+    }
+
     /// Not connecting to the speakers, nor playing on them, any more: the menu says neither.
     /// Why they failed, if they did, still holds.
     fn remote_gone(&self) {
@@ -232,6 +313,10 @@ impl AudioStatus {
     }
 
     pub fn speed(&self) -> f32 {
+        self.elsewhere().map_or_else(|| self.own_speed(), |e| e.speed)
+    }
+
+    fn own_speed(&self) -> f32 {
         self.speed.lock().unwrap().get()
     }
 
@@ -240,7 +325,7 @@ impl AudioStatus {
     }
 
     pub fn position(&self) -> Duration {
-        Duration::from_millis(self.position_ms.load(Ordering::Relaxed))
+        self.elsewhere().map_or_else(|| Duration::from_millis(self.position_ms.load(Ordering::Relaxed)), |e| e.position(Instant::now()))
     }
 
     /// Where the hook preview playing is in its song, if it's all there is to hear: no song
@@ -267,6 +352,9 @@ impl AudioStatus {
     /// Position extrapolated to now while playing, so progress moves smoothly between
     /// the engine's 100 ms updates.
     pub fn position_smooth(&self) -> Duration {
+        if let Some(e) = self.elsewhere() {
+            return e.position(Instant::now());
+        }
         let pos = self.position_ms.load(Ordering::Relaxed);
         if !self.playing.load(Ordering::Relaxed) {
             return Duration::from_millis(pos);
@@ -276,6 +364,10 @@ impl AudioStatus {
     }
 
     pub fn duration(&self) -> Option<Duration> {
+        self.elsewhere().map_or_else(|| self.own_duration(), |e| Some(e.length).filter(|l| !l.is_zero()))
+    }
+
+    fn own_duration(&self) -> Option<Duration> {
         let d = self.duration_ms.load(Ordering::Relaxed);
         (d > 0).then(|| Duration::from_millis(d))
     }
@@ -319,12 +411,12 @@ impl AudioStatus {
     /// How far the speakers run behind the position (the output buffer), on the song's
     /// clock: more of the song at a faster speed.
     fn output_latency(&self) -> Duration {
-        Duration::from_millis(self.latency_ms.load(Ordering::Relaxed) as u64).mul_f32(self.speed())
+        Duration::from_millis(self.latency_ms.load(Ordering::Relaxed) as u64).mul_f32(self.own_speed())
     }
 
     /// Delay that timed lyrics still need to allow for on the published clock.
     pub fn lyric_latency(&self) -> Duration {
-        if self.cast_clock.load(Ordering::Relaxed) { Duration::ZERO } else { self.output_latency() }
+        if self.cast_clock.load(Ordering::Relaxed) || self.elsewhere().is_some() { Duration::ZERO } else { self.output_latency() }
     }
 
     fn playback_position(&self, decoded: Duration, from: Duration) -> Duration {
@@ -770,7 +862,13 @@ impl AudioHandle {
         let _ = self.tx.send(cmd);
     }
 
+    /// What the slider shows: this computer's, a speaker's, or that of the device whose
+    /// playing is shown.
     pub fn volume(&self) -> f32 {
+        self.status.elsewhere().map_or_else(|| self.volume_here(), |e| e.volume)
+    }
+
+    fn volume_here(&self) -> f32 {
         f32::from_bits(self.status.volume.load(Ordering::Relaxed))
     }
 
@@ -779,9 +877,10 @@ impl AudioHandle {
         self.status.remote.lock().unwrap().clone()
     }
 
-    /// The app's own volume, to save: not a speaker's, while one's is on the slider.
+    /// The app's own volume, to save: not a speaker's, or another device's, while one's is on
+    /// the slider.
     pub fn own_volume(&self) -> f32 {
-        self.status.kept().unwrap_or_else(|| self.volume())
+        self.status.kept().unwrap_or_else(|| self.volume_here())
     }
 
     pub fn set_normalize(&self, level: Normalize) {
@@ -803,7 +902,7 @@ impl AudioHandle {
             let moved = |v: f32| if on { v.cbrt() } else { v.powi(3) };
             match self.status.kept() {
                 Some(v) => self.status.keep(Some(moved(v))),
-                None => self.status.volume.store(moved(self.volume()).to_bits(), Ordering::Relaxed),
+                None => self.status.volume.store(moved(self.volume_here()).to_bits(), Ordering::Relaxed),
             }
         }
         self.send(AudioCmd::Refresh);
@@ -844,7 +943,12 @@ impl AudioHandle {
         self.status.skip_silence.store(on, Ordering::Relaxed);
     }
 
+    /// While another device's playing is shown, that one's: who shows it passes it on.
     pub fn set_volume(&self, v: f32) {
+        if let Some(e) = &mut *self.status.elsewhere.lock().unwrap() {
+            e.volume = v;
+            return;
+        }
         self.status.volume.store(v.to_bits(), Ordering::Relaxed);
         self.send(AudioCmd::Volume(v));
     }
@@ -1174,6 +1278,13 @@ fn skip_lead(src: &mut impl Iterator<Item = f32>, channels: usize, rate: u32, ma
         }
     }
     Duration::from_secs(1) * skipped as u32 / rate
+}
+
+/// Drops the next `by` of `src`, in whole frames. Returns how much went.
+fn skip(src: &mut impl Iterator<Item = f32>, channels: usize, rate: u32, by: Duration) -> Duration {
+    let frames = (by.as_secs_f64() * rate as f64) as usize;
+    let gone = src.take(frames * channels).count() / channels.max(1);
+    Duration::from_secs_f64(gone as f64 / rate.max(1) as f64)
 }
 
 impl Drop for Fading {
@@ -2334,8 +2445,16 @@ fn run(
                 let lead = if at.is_zero() && !s.feed && fading.iter().any(|f| f.waiting.is_some()) {
                     let (ch, rate) = (rodio::Source::channels(&decoder).get() as usize, rodio::Source::sample_rate(&decoder).get());
                     skip_lead(&mut decoder, ch, rate, s.head_in_memory().saturating_sub(LEAD_MARGIN).min(MAX_LEAD))
-                } else {
+                } else if s.is_live() {
+                    // A broadcast is picked up where it is now.
                     Duration::ZERO
+                } else {
+                    // The device it goes on from played on while the output opened here. Only as
+                    // far as that's in memory, as above.
+                    let (ch, rate) = (rodio::Source::channels(&decoder).get() as usize, rodio::Source::sample_rate(&decoder).get());
+                    let length = Some(s.length_ms()).filter(|ms| *ms > 0).map(Duration::from_millis);
+                    let on = status.joined_at(generation, at, length).saturating_sub(at);
+                    if on.is_zero() { on } else { skip(&mut decoder, ch, rate, on.min(s.in_memory_from(at).saturating_sub(LEAD_MARGIN))) }
                 };
                 let crossfade = status.crossfade_ms.load(Ordering::Relaxed);
                 let mut style = CrossfadeStyle::from_bits(status.crossfade_style.load(Ordering::Relaxed));
@@ -2366,7 +2485,7 @@ fn run(
                 if s.length_ms() > 0 {
                     status.duration_ms.store(s.length_ms(), Ordering::Relaxed);
                 }
-                length = status.duration();
+                length = status.own_duration();
                 quiet_from = None;
                 tail = None;
                 if let Some(old) = shared.replace(s.clone())
@@ -2458,7 +2577,7 @@ fn run(
                 prepare_sent = false;
                 let dur_ms = if q.shared.length_ms() > 0 { q.shared.length_ms() } else { q.fallback_duration_ms };
                 status.duration_ms.store(dur_ms, Ordering::Relaxed);
-                length = status.duration();
+                length = status.own_duration();
                 show_norm(&status, Some(&q.shared));
                 status.stream_ms.store(q.shared.length_ms(), Ordering::Relaxed);
                 status.publish_info(q.generation, &q.shared, q.rate);
@@ -2674,8 +2793,8 @@ fn run(
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
             }
-            Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
-                if matches!(cmd, AudioCmd::Stop) {
+            Ok(cmd @ (AudioCmd::Stop | AudioCmd::StopAt(_) | AudioCmd::Handoff)) => {
+                if !matches!(cmd, AudioCmd::Handoff) {
                     status.preview_seq.fetch_add(1, Ordering::Relaxed);
                     end_preview(&mut preview, &mut leaving, &status);
                 }
@@ -2723,7 +2842,7 @@ fn run(
                     old.cancel();
                 }
                 status.playing.store(false, Ordering::Relaxed);
-                status.set_position(0);
+                status.set_position(if let AudioCmd::StopAt(at) = cmd { at.as_millis() as u64 } else { 0 });
             }
             Ok(cmd @ (AudioCmd::Seek(_) | AudioCmd::SeekLive { .. })) => {
                 let (pos, live) = match cmd {
@@ -3553,6 +3672,69 @@ mod tests {
         let mut from = None;
         assert!(!silent_tail(&mut from, 0.0, s(190), None));
         assert!(!silent_tail(&mut from, 0.0, s(195), None));
+    }
+
+    /// Another device's playing is shown in place of the player's here, whose own state stays
+    /// what it is, and so does the volume that's saved.
+    #[test]
+    fn what_plays_elsewhere_is_shown_and_the_player_keeps_its_own() {
+        let s = Duration::from_secs;
+        let status = AudioStatus::default();
+        status.duration_ms.store(200_000, Ordering::Relaxed);
+        status.set_position(7000);
+        let (tx, sent) = unbounded();
+        let audio = AudioHandle { tx, status: Arc::new(status) };
+        audio.set_volume(0.5);
+        assert!(matches!(sent.try_recv(), Ok(AudioCmd::Volume(_))));
+        let status = &audio.status;
+        let at = Instant::now().checked_sub(s(10)).unwrap();
+        let there = Elsewhere { playing: true, pos: s(30), at, length: s(60), speed: 2.0, volume: 0.25 };
+        status.show_elsewhere(Some(there));
+        assert!(status.is_playing() && !status.playing.load(Ordering::Relaxed));
+        // Counted on by its speed, and not past its end.
+        assert!((status.position().as_secs_f32() - 50.0).abs() < 0.5 && (status.position_smooth().as_secs_f32() - 50.0).abs() < 0.5);
+        assert_eq!((status.duration(), status.speed(), audio.volume()), (Some(s(60)), 2.0, 0.25));
+        assert_eq!(there.position(at + s(100)), s(60));
+        assert_eq!(Elsewhere { length: Duration::ZERO, ..there }.position(at + s(100)), s(230));
+        // Not started here, whatever plays there.
+        status.started_gen.store(2, Ordering::Release);
+        assert!(!status.started(2));
+        // Turned there, not here, and what's saved is this computer's.
+        audio.set_volume(0.75);
+        assert_eq!((audio.volume(), audio.own_volume()), (0.75, 0.5));
+        assert!(sent.try_recv().is_err());
+        // Paused it stands still.
+        status.show_elsewhere(Some(Elsewhere { playing: false, ..there }));
+        assert_eq!((status.is_playing(), status.position()), (false, s(30)));
+        status.show_elsewhere(None);
+        assert_eq!((status.position(), status.duration(), audio.volume()), (s(7), Some(s(200)), 0.5));
+        // It comes back from further on than it was here.
+        status.show_waiting_at(s(31));
+        assert_eq!((status.position(), status.position_smooth()), (s(31), s(31)));
+    }
+
+    /// A song that goes on from another device starts where that has got to while it loaded:
+    /// only the play it's for, and not past its end.
+    #[test]
+    fn a_song_from_elsewhere_starts_where_it_is_by_then() {
+        let s = Duration::from_secs;
+        let status = AudioStatus::default();
+        assert_eq!(status.joined_at(3, s(30), None), s(30));
+        status.join(Joining { generation: 3, at: Instant::now().checked_sub(s(4)).unwrap(), speed: 1.5 });
+        assert!(status.joins(3) && !status.joins(4));
+        assert_eq!(status.joined_at(4, s(30), Some(s(200))), s(30));
+        assert!((status.joined_at(3, s(30), Some(s(200))).as_secs_f32() - 36.0).abs() < 0.5);
+        // Once more as it starts: only what has gone by since.
+        assert!((status.joined_at(3, s(36), Some(s(200))).as_secs_f32() - 36.0).abs() < 0.5);
+        let late = || status.join(Joining { generation: 3, at: Instant::now().checked_sub(s(4)).unwrap(), speed: 1.5 });
+        late();
+        assert_eq!(status.joined_at(3, s(30), Some(s(33))), Duration::from_millis(32_500));
+        late();
+        assert_eq!(status.joined_at(3, s(30), Some(s(20))), s(30));
+        let mut samples = (0..1000).map(|n| n as f32);
+        assert_eq!(skip(&mut samples, 2, 100, Duration::from_millis(500)), Duration::from_millis(500));
+        assert_eq!(samples.next(), Some(100.0));
+        assert_eq!(skip(&mut samples, 2, 100, Duration::ZERO), Duration::ZERO);
     }
 
     #[test]

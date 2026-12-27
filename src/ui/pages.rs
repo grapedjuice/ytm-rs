@@ -5209,9 +5209,11 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
         }
     });
     if let Some(nightly) = channel {
+        app.update_dismissed = None;
         app.set_update_nightly(nightly);
     }
     if check && let Some(u) = &app.updater {
+        app.update_dismissed = None;
         u.check();
     }
     if restart {

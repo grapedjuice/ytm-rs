@@ -49,7 +49,7 @@ pkgver=0.0.0
 pkgrel=1
 pkgdesc='Aeri, a native YouTube Music client'
 arch=('x86_64')
-url='https://github.com/grapedjuice/ytm-rs'
+url='https://github.com/grapedjuice/aeri'
 license=('GPL-3.0-only' 'Apache-2.0')
 # The libraries it links. The window's libraries are loaded at run time: GTK brings
 # Wayland's, EGL and most of X11's, but not libxkbcommon-x11, without which the app

@@ -1,6 +1,18 @@
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+
 const TRUSTED_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const NEEDS_DECISION = 'status: needs decision';
 const WAITING_ON_AUTHOR = 'status: waiting on author';
+const VOUCHED = 'vouched';
+
+// The workflow checks out main, so a pull request can't add its own author to the list.
+function isVouched(login) {
+  return readFileSync(resolve(__dirname, '../vouched.txt'), 'utf8')
+    .split('\n')
+    .map(line => line.trim().toLowerCase())
+    .includes(login.toLowerCase());
+}
 
 function kindLabel(body) {
   const kind = body?.replace(/<!--[\s\S]*?-->/g, '')
@@ -16,6 +28,7 @@ module.exports = async ({ github, context }) => {
   const add = kind ? [kind] : [];
   const remove = [];
 
+  if (isVouched(pull.user.login)) add.push(VOUCHED);
   if (action === 'opened' && kind !== 'bug' && !TRUSTED_ASSOCIATIONS.has(pull.author_association)) {
     add.push(NEEDS_DECISION);
   }

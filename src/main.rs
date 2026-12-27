@@ -14,6 +14,7 @@ mod raster;
 mod recap;
 mod renderer;
 mod rtss;
+mod aerilink;
 mod airplay;
 mod chromecast;
 mod art;

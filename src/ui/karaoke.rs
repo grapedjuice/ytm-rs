@@ -31,6 +31,8 @@ use crate::lyrics::{Line, Lyrics, Part, Sync, UnisonCredit};
 use crate::preset::{AgentAlign, Fill, Instrumental, LetterWave, LyricStyle, Timing, Weight, WordBounce};
 use crate::theme;
 
+use super::edge_fade::EdgeFade;
+
 // ------------------------------------------------------------------ easing
 
 /// A CSS `cubic-bezier()` timing function.
@@ -1667,7 +1669,7 @@ impl View {
         let view_h = rect.height();
         // The pill shows a line whole when it fits with the margin its clip band keeps
         // (`pill_lyrics`) clear of the edge fade; a taller one pages through it row by row.
-        let fits = |h: f32| f.own.follow && h + 12.0 <= view_h;
+        let fits = |h: f32| f.own.follow && h + (12.0 - cfg.padding * 2.0).max(0.0) <= view_h;
         if f.soft {
             // The line being sung stays at the centre of the view: a height change moves
             // that centre by half of it, so the scroll moves by the same half.
@@ -1710,9 +1712,10 @@ impl View {
             new_lyric = true;
         }
         // How far down its line the singing is: the latest sung word's row, or for a
-        // line-synced line, as far as its time has gone.
+        // line-synced line, as far as its time has gone. `pad` is the padding above and below
+        // the text to leave out of that.
         let line_h = cfg.line_h();
-        let row_y = |i: usize, time: f64| -> Option<f32> {
+        let row_y = |i: usize, time: f64, pad: f32| -> Option<f32> {
             let b = &layout.blocks[i];
             if time < b.start {
                 return None;
@@ -1720,25 +1723,28 @@ impl View {
             let mut timed = b.words.iter().filter(|w| !w.line_synced && !w.bg).peekable();
             Some(if timed.peek().is_none() {
                 // At its end a line-synced line is on its last row, not one past it.
-                (b.height * ((time - b.start) / b.dur.max(0.001)).clamp(0.0, 1.0) as f32).min((b.height - line_h).max(0.0))
+                let text_h = b.height - pad * 2.0;
+                pad + (text_h * ((time - b.start) / b.dur.max(0.001)).clamp(0.0, 1.0) as f32).min((text_h - line_h).max(0.0))
             } else {
-                timed.filter(|w| w.start <= time).map(|w| w.pos.y).fold(0.0, f32::max)
+                timed.filter(|w| w.start <= time).map(|w| w.pos.y).fold(pad, f32::max)
             })
         };
         // A line taller than the view pages down with the singing.
         let sung_y = |i: usize| -> Option<f32> {
             let b = &layout.blocks[i];
-            if b.height <= view_h { None } else { row_y(i, scroll_time) }
+            if b.height <= view_h { None } else { row_y(i, scroll_time, 0.0) }
         };
         // The pill's window moves on to a row once it is lit, not ahead of the highlight,
         // so the row still being sung isn't scrolled out of it. A line that fits the
         // pill whole (two rows, say) stays whole instead, with no row half cut off.
-        let follow_y = |i: usize| if fits(layout.blocks[i].height) { 0.0 } else { row_y(i, t).unwrap_or(0.0) };
+        let follow_y = |i: usize| if fits(layout.blocks[i].height) { 0.0 } else { row_y(i, t, cfg.padding).unwrap_or(cfg.padding) };
         // The pill follows the sung row so the active part stays in the middle of its
         // window; the bigger views keep the whole line centred.
         let follow_line = if f.own.follow { active.iter().copied().rev().find(|&i| layout.blocks[i].start <= scroll_time) } else { None };
         let page = if let Some(i) = follow_line {
-            Some((i, (follow_y(i) / line_h) as i32))
+            // Counted from the text's top, a hair early: with the padding taken off again, a
+            // row's own top can round to just above it.
+            Some((i, ((follow_y(i) - cfg.padding * 0.9999) / line_h) as i32))
         } else {
             active.last().and_then(|&i| sung_y(i).map(|y| (i, (y / line_h) as i32)))
         };
@@ -2001,7 +2007,7 @@ impl View {
             if on {
                 // The pill shows a line that fits it whole; a taller one scrolls through
                 // its window row by row, showing the row being sung.
-                active_h = if f.own.follow && !fits(b.height) { b.height.min(line_h) } else { b.height };
+                active_h = if f.own.follow && !fits(b.height) { b.height.min(line_h + cfg.padding * 2.0) } else { b.height };
             }
             let (past_t, up_t) = if richsync { (&cfg.past, &cfg.upcoming) } else { (&cfg.past_lines, &cfg.upcoming_lines) };
             let is_past = match first_active {
@@ -2523,116 +2529,34 @@ impl Xf {
     }
 }
 
-/// Lines fade out over the top and bottom edges of the view instead of being cut off
-/// there. Geometry crossing an edge zone is sliced into thin horizontal bands, each
-/// dimmed by its own height, so the fade is smooth and reaches zero exactly at the edge
-/// (per-vertex alpha alone interpolates across a glyph and leaves a visible cut).
+/// Lines fade out over the top and bottom edges of the view instead of being cut off there.
 fn fade_edges(ctx: &egui::Context, layer: egui::LayerId, from: ShapeIdx, rect: Rect, size: f32) {
     let zone = (size * 1.6).min(rect.height() * 0.15).max(1.0);
-    let edge = EdgeFade { rect, zone };
+    let edge = EdgeFade { axis: 1, range: [rect.top(), rect.bottom()], zones: [zone; 2], band: 2.0 };
     ctx.graphics_mut(|g| {
         let list = g.entry(layer);
         for i in from.0..list.next_idx().0 {
-            list.mutate_shape(ShapeIdx(i), |c| edge.shape(&mut c.shape));
+            list.mutate_shape(ShapeIdx(i), |c| fade_shape(&edge, &mut c.shape));
         }
     });
 }
 
-struct EdgeFade {
-    rect: Rect,
-    zone: f32,
-}
-
-impl EdgeFade {
-    fn k(&self, y: f32) -> f32 {
-        let s = |d: f32| {
-            let x = (d / self.zone).clamp(0.0, 1.0);
-            x * x * (3.0 - 2.0 * x)
-        };
-        s(y - self.rect.top()) * s(self.rect.bottom() - y)
-    }
-
-    fn shape(&self, shape: &mut Shape) {
-        match shape {
-            Shape::Mesh(m) => {
-                let (top, bottom) = (self.rect.top() + self.zone, self.rect.bottom() - self.zone);
-                if m.vertices.iter().any(|v| v.pos.y < top || v.pos.y > bottom) {
-                    *m = Arc::new(self.mesh(m));
-                }
-            }
-            Shape::Rect(r) => {
-                let f = self.k(r.rect.center().y);
-                r.fill = r.fill.gamma_multiply(f);
-                r.stroke.color = r.stroke.color.gamma_multiply(f);
-            }
-            Shape::Text(t) => t.opacity_factor *= self.k(t.pos.y + t.galley.size().y / 2.0),
-            Shape::Vec(v) => v.iter_mut().for_each(|s| self.shape(s)),
-            _ => {}
-        }
-    }
-
-    fn mesh(&self, m: &Mesh) -> Mesh {
-        use egui::epaint::Vertex;
-        const BAND: f32 = 2.0;
-        let (r, z) = (self.rect, self.zone);
-        let mut cuts = Vec::new();
-        for (a, b) in [(r.top(), r.top() + z), (r.bottom() - z, r.bottom())] {
-            let n = ((b - a) / BAND).ceil().max(1.0) as usize;
-            cuts.extend((0..=n).map(|i| a + (b - a) * i as f32 / n as f32));
-        }
-        let lerp = |a: &Vertex, b: &Vertex, t: f32| Vertex {
-            pos: a.pos + (b.pos - a.pos) * t,
-            uv: a.uv + (b.uv - a.uv) * t,
-            color: a.color.lerp_to_gamma(b.color, t),
-        };
-        // The part of a polygon on one side of a horizontal line.
-        let clip = |poly: &[Vertex], y: f32, keep_below: bool, kept: &mut Vec<Vertex>| {
-            let inside = |v: &Vertex| if keep_below { v.pos.y >= y } else { v.pos.y <= y };
-            kept.clear();
-            for i in 0..poly.len() {
-                let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
-                if inside(a) {
-                    kept.push(*a);
-                }
-                if inside(a) != inside(b) {
-                    kept.push(lerp(a, b, (y - a.pos.y) / (b.pos.y - a.pos.y)));
-                }
-            }
-        };
-        let mut out = Mesh::with_texture(m.texture_id);
-        let (mut ys, mut below, mut piece): (Vec<f32>, Vec<Vertex>, Vec<Vertex>) = (Vec::new(), Vec::new(), Vec::new());
-        for tri in m.indices.as_chunks::<3>().0 {
-            let poly = [m.vertices[tri[0] as usize], m.vertices[tri[1] as usize], m.vertices[tri[2] as usize]];
-            let lo = poly.iter().map(|v| v.pos.y).fold(f32::INFINITY, f32::min);
-            let hi = poly.iter().map(|v| v.pos.y).fold(f32::NEG_INFINITY, f32::max);
-            if hi <= r.top() || lo >= r.bottom() {
-                continue;
-            }
-            // Clear of both edge zones: nothing to cut or dim.
-            if lo >= r.top() + z && hi <= r.bottom() - z {
-                let base = out.vertices.len() as u32;
-                out.vertices.extend_from_slice(&poly);
-                out.indices.extend([base, base + 1, base + 2]);
-                continue;
-            }
-            ys.clear();
-            ys.push(lo.max(r.top()));
-            ys.extend(cuts.iter().copied().filter(|&y| y > lo && y < hi));
-            ys.push(hi.min(r.bottom()));
-            for w in ys.windows(2) {
-                clip(&poly, w[0], true, &mut below);
-                clip(&below, w[1], false, &mut piece);
-                if piece.len() < 3 {
-                    continue;
-                }
-                let base = out.vertices.len() as u32;
-                out.vertices.extend(piece.iter().map(|v| Vertex { color: v.color.gamma_multiply(self.k(v.pos.y)), ..*v }));
-                for i in 1..piece.len() as u32 - 1 {
-                    out.indices.extend([base, base + i, base + i + 1]);
-                }
+fn fade_shape(edge: &EdgeFade, shape: &mut Shape) {
+    match shape {
+        Shape::Mesh(m) => {
+            let (top, bottom) = (edge.range[0] + edge.zones[0], edge.range[1] - edge.zones[1]);
+            if m.vertices.iter().any(|v| v.pos.y < top || v.pos.y > bottom) {
+                *m = Arc::new(edge.mesh(m));
             }
         }
-        out
+        Shape::Rect(r) => {
+            let f = edge.k(r.rect.center().y);
+            r.fill = r.fill.gamma_multiply(f);
+            r.stroke.color = r.stroke.color.gamma_multiply(f);
+        }
+        Shape::Text(t) => t.opacity_factor *= edge.k(t.pos.y + t.galley.size().y / 2.0),
+        Shape::Vec(v) => v.iter_mut().for_each(|s| fade_shape(edge, s)),
+        _ => {}
     }
 }
 
@@ -4654,6 +4578,67 @@ mod tests {
         let seen = run(&long, &[1.05, 12.5]);
         assert!((seen[0].0 - line_h).abs() < 0.5, "a tall line should show a row at a time: {}", seen[0].0);
         assert!(seen[1].1 > seen[0].1 + line_h, "a tall line didn't roll on: {} → {}", seen[0].1, seen[1].1);
+    }
+
+    /// The pill's line padding moves nothing it scrolls through: a line too tall for it turns
+    /// to the same row at the same time as without, with the row being sung in the middle.
+    #[test]
+    fn the_pill_centers_the_sung_row_of_a_padded_tall_line() {
+        let ctx = shot_ctx();
+        let style = crate::preset::pill_lyrics();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(245.0, 54.0));
+        let line_h = 13.0 * style.line_height;
+        // Frames from just before a line of `n` words 0.3 s apart, starting at 1 s, to its end:
+        // its rows, each word's, and at each frame the height shown and the middle of the view,
+        // from the top of the line's text.
+        let run = |n: i32, sync: Sync, padding: f32| {
+            let words: Vec<Part> = (0..n).map(|k| Part { start: 1000 + k * 300, dur: 280, text: format!("word{k} "), bg: false }).collect();
+            let text = words.iter().map(|p| p.text.as_str()).collect::<String>().trim_end().to_owned();
+            let parts = if sync == Sync::Word { words } else { vec![] };
+            let lyrics = Lyrics { lines: vec![Line { start: 1000, dur: n * 300, text, parts, ..Default::default() }], sync, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+            let own = Own { size: Some(13.0), anchor: Some(0.5), padding: Some(padding), follow: true, active_row: true, next_line: false, ..Own::default() };
+            // The view runs this far ahead of the song.
+            let ahead = if sync == Sync::Word { RICHSYNC_OFFSET } else { LINE_OFFSET };
+            let mut view = View::default();
+            let seen: Vec<(f64, f32, f32)> = (0..n * 18 + 30)
+                .map(|k| {
+                    let t = 0.5 + (k as f64 + 0.5) / 60.0;
+                    let input = egui::RawInput { time: Some(100.0 + t), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+                    let mut active_h = 0.0;
+                    let mut out = ctx.run_ui(input, |ui| {
+                        let f = Frame { lyrics: &lyrics, key: 1, roman: vec![None], trans: vec![None], roman_only: true, t: t - ahead, playing: true, now: 100.0 + t, rect, style, accent: Color32::RED, centered: false, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                        active_h = view.show(ui, f).active_h;
+                    });
+                    out.textures_delta.clear();
+                    let layout = view.layout.as_ref().unwrap();
+                    (t, active_h, view.scroll_top + rect.height() * 0.5 - layout.pad_top - layout.blocks[0].top - padding)
+                })
+                .collect();
+            let b = &view.layout.as_ref().unwrap().blocks[0];
+            // When each word starts, and its row.
+            let rows: Vec<(f64, f32)> = b.words.iter().map(|w| (w.start, ((w.pos.y - padding) / line_h).round())).collect();
+            (((b.height - padding * 2.0) / line_h).round(), rows, seen)
+        };
+        for sync in [Sync::Word, Sync::Line] {
+            let (rows, word_rows, seen) = run(40, sync, 6.0);
+            let (_, _, bare) = run(40, sync, 0.0);
+            assert!(rows >= 3.0, "{sync:?}: only {rows} rows");
+            for (&(t, h, mid), &(_, _, bare_mid)) in seen.iter().zip(&bare) {
+                assert!(t < 1.0 || (h - line_h - 12.0).abs() < 0.5, "{sync:?}: a tall line should show a row at a time: {h}");
+                let row = if sync == Sync::Word { word_rows.iter().rfind(|w| w.0 <= t).map_or(0.0, |w| w.1) } else { ((t - 1.0) / 12.0 * rows as f64).floor().max(0.0) as f32 };
+                let want = (row + 0.5) * line_h;
+                // A word's box can sit part of a pixel off the middle of its row.
+                assert!((mid - want).abs() < 1.0, "{sync:?} at {t:.2} s: row {row} is {} px off the middle", want - mid);
+                assert!((mid - bare_mid).abs() < 0.5, "{sync:?} at {t:.2} s: {mid} with padding, {bare_mid} without");
+            }
+        }
+        // Two rows and their padding still fit: shown whole and centered from start to end.
+        let two = (2..40).find(|&n| run(n, Sync::Word, 6.0).0 == 2.0).expect("no line of two rows");
+        for sync in [Sync::Word, Sync::Line] {
+            for (t, h, mid) in run(two, sync, 6.0).2 {
+                assert!((t < 1.0 || (h - 2.0 * line_h - 12.0).abs() < 0.5) && (mid - line_h).abs() < 0.5, "{sync:?} at {t:.2} s: {h} px shown, the middle at {mid}");
+            }
+        }
     }
 
     /// With the next line previewed, the mini card keeps an earlier line in view while it is

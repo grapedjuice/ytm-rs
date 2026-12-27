@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/aeri/releases";
+const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/aeri/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/grapedjuice/aeri/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -113,6 +113,11 @@ const NIGHTLY: &str = "-nightly.";
 /// (`0.4.1-nightly.20261126` from Cargo.toml's 0.4.0), or Cargo.toml's.
 pub fn build_version() -> String {
     option_env!("YTM_VERSION").filter(|v| !v.is_empty()).unwrap_or(env!("CARGO_PKG_VERSION")).to_owned()
+}
+
+/// Whether the release workflow built this copy, a nightly included: only it sets `YTM_VERSION`.
+pub fn release_build() -> bool {
+    option_env!("YTM_VERSION").is_some_and(|v| !v.is_empty())
 }
 
 pub fn current_version() -> String {

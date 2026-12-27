@@ -1734,6 +1734,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         let name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
         let lresp = named(lresp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+        super::ratings::likes_tip(&lresp, &t.id, None, gesture.hint);
         let lh = theme::anim_bool(&ctx, lresp.id.with("h"), lresp.hovered(), 0.15);
         let pop = theme::anim_bool(&ctx, ("liked", &t.id), liked, 0.3);
         ui.painter().circle_filled(lpos, 16.0, theme::glass(0.1 * lh));
@@ -2238,7 +2239,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_view.reset();
         app.mini.pill_lyric_h = 0.0;
     }
-    let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
+    let target_h = if app.mini.pill_lyric_h > 0.0 { app.mini.pill_lyric_h.min(area.height()) } else { area.height() };
     let band_h = ui.ctx().animate_value_with_time(egui::Id::unique(("pill-lyric-band", key)), target_h, 0.2);
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -2262,7 +2263,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             deco_scale: 1.0,
             size: Some(13.0),
             anchor: Some(0.5),
-            padding: Some(0.0),
+            padding: Some(if app.mini.next_line { 0.0 } else { 6.0 }),
             // Light mode gets black ink instead of a dark backdrop behind the style's white.
             ink: theme::light().then_some(Color32::BLACK),
             follow: true,
@@ -2612,6 +2613,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
         let lresp = named(lresp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+        super::ratings::likes_tip(&lresp, &t.id, None, gesture.hint);
         let lh = theme::anim_bool(&ctx, lresp.id.with("h"), lresp.hovered(), 0.15);
         let pop = theme::anim_bool(&ctx, ("liked", &t.id), liked, 0.3);
         ui.painter().circle_filled(lpos, 16.0, theme::glass(0.1 * lh));

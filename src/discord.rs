@@ -219,7 +219,7 @@ impl Presence {
     fn url(&self, page: Page) -> Option<String> {
         match page {
             Page::None => None,
-            Page::Song => Some(format!("https://music.youtube.com/watch?v={}", self.video_id)),
+            Page::Song => (!self.video_id.is_empty()).then(|| format!("https://music.youtube.com/watch?v={}", self.video_id)),
             Page::Artist => self.artist_id.as_ref().map(|id| format!("https://music.youtube.com/channel/{id}")),
             Page::Album => self.album_id.as_ref().map(|id| format!("https://music.youtube.com/browse/{id}")),
             Page::Jam => self.jam.clone(),
@@ -647,7 +647,7 @@ mod tests {
     fn badge_can_be_the_picked_app_icon() {
         let prefs = Prefs { badge: BadgeShows::AppIcon, ..Prefs::default() };
         let a = serde_json::to_value(activity(&Card::new(&song(), &prefs))).unwrap();
-        assert_eq!(a["assets"]["small_image"], "https://aerimusic.app/badge/vinyl.png");
+        assert_eq!(a["assets"]["small_image"], "https://aerimusic.app/badge/vinyl.png?v=2");
         assert_eq!(a["assets"]["small_text"], APP_NAME);
         // Renamed, it's named that way.
         let c = Card::new(&song(), &Prefs { app_name: "Tunes".into(), ..prefs });
@@ -661,6 +661,7 @@ mod tests {
             let url = v.badge_url();
             assert!(std::path::Path::new(&format!("site/badge/{}.png", v.id)).exists(), "{url}");
             assert_eq!(crate::appicon::Variant::by_badge_url(&url).map(|b| b.id), Some(v.id));
+            assert!(url.contains(".png?v="), "{url}");
             assert!(url.len() <= 256);
         }
     }
@@ -748,6 +749,15 @@ mod tests {
         assert_eq!(c.lines[1].as_ref().and_then(|l| l.url.as_deref()), Some(ARTIST_URL));
         assert_eq!(c.art_url.as_deref(), Some(SONG_URL));
         assert_eq!(c.buttons, vec![("View artist", ARTIST_URL.to_owned())]);
+    }
+
+    #[test]
+    fn a_song_without_an_id_has_no_link() {
+        let prefs = Prefs { links: [true, true], art_link: true, buttons: [Page::Song, Page::None], ..Prefs::default() };
+        let c = Card::new(&Presence { video_id: String::new(), ..song() }, &prefs);
+        assert_eq!(c.lines[0], Some(Line { text: "Believer".into(), url: None }));
+        assert_eq!(c.art_url, None);
+        assert!(c.buttons.is_empty());
     }
 
     #[test]

@@ -3507,6 +3507,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
     // click itself is read inside, where it's borrowed.
+    let phone_plays = app.phone_plays();
     let mut picked_click = None;
     let mut played_click = false;
     area.show(ui, |ui| {
@@ -3566,7 +3567,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             acts.push(Action::QueueInsert { gap, track });
         }
         // Room under the last song for the pick bar or floating Reshuffle pill, so it scrolls clear.
-        let show_reshuffle = !picking && queue_state.shuffled() && movable && queue_state.index.map_or(queue.len(), |i| i + 1) + 1 < queue.len();
+        let show_reshuffle = !picking && !phone_plays && queue_state.shuffled() && movable && queue_state.index.map_or(queue.len(), |i| i + 1) + 1 < queue.len();
         if picking {
             ui.add_space(PICK_BAR_ROOM);
         } else if show_reshuffle {
@@ -3578,7 +3579,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     } else if played_click {
         app.queue.sel.focused = None;
     }
-    let show_reshuffle = !picking && app.queue.shuffled() && !app.jam.guest() && app.queue.index.map_or(app.queue.entries.len(), |i| i + 1) + 1 < app.queue.entries.len();
+    let show_reshuffle = !picking && !phone_plays && app.queue.shuffled() && !app.jam.guest() && app.queue.index.map_or(app.queue.entries.len(), |i| i + 1) + 1 < app.queue.entries.len();
     if picking {
         pick_bar(app, ui.ctx(), ui.max_rect(), salt);
     } else if show_reshuffle {

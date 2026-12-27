@@ -722,16 +722,14 @@ impl Queue {
             return;
         }
         let upcoming: Vec<Entry> = self.entries.drain(next..).collect();
-        let (pinned, rest): (Vec<_>, Vec<_>) = upcoming.into_iter().partition(|e| e.queued || e.jam.is_some());
-        let is_mixed: Vec<bool> = rest.iter().map(|e| self.mixed.contains(&e.track.id)).collect();
-        let mut pool: Vec<Entry> = rest.iter().zip(&is_mixed).filter(|(_, mixed)| !**mixed).map(|(e, _)| e.clone()).collect();
+        let fixed: Vec<bool> = upcoming.iter().map(|e| e.queued || e.jam.is_some() || self.mixed.contains(&e.track.id)).collect();
+        let mut pool: Vec<Entry> = upcoming.iter().zip(&fixed).filter(|(_, f)| !**f).map(|(e, _)| e.clone()).collect();
         if pool.len() > 1 {
-            super::shuffle(&mut pool, &self.entries[..next], |e| &e.track);
+            super::shuffle_with_mode(&mut pool, &self.entries[..next], self.shuffle_mode, |e| &e.track);
         }
         let mut pool_iter = pool.into_iter();
-        self.entries.extend(pinned);
-        for (entry, mixed) in rest.into_iter().zip(is_mixed) {
-            if mixed {
+        for (entry, is_fixed) in upcoming.into_iter().zip(fixed) {
+            if is_fixed {
                 self.entries.push(entry);
             } else if let Some(next_entry) = pool_iter.next() {
                 self.entries.push(next_entry);
@@ -2590,5 +2588,28 @@ mod tests {
         taken.restore_queued(queued);
         let kept: Vec<String> = taken.queued_to_come().into_iter().map(|e| e.track.id).collect();
         assert_eq!(kept, vec!["q_next", "q_end"]);
+    }
+
+    #[test]
+    fn reshuffle_keeps_queued_jam_and_smart_shuffle_slots_in_place() {
+        let mut q = queue(&["now", "p1", "p2", "p3", "p4", "p5"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        // Put a Smart shuffle song at index 2, a jam song at index 4, and a queued song at the end.
+        let smart_t = track("smart");
+        q.mixed.insert(smart_t.id.clone());
+        q.entries.insert(2, smart_t.into());
+        let jam_e = Entry::new(track("jam"), Some(JamEntry::new("guest".into(), Some("Sam".into()))));
+        q.entries.insert(4, jam_e);
+        let mut queued_e: Entry = track("queued_end").into();
+        queued_e.queued = true;
+        q.entries.push(queued_e);
+
+        let end_idx = q.entries.len() - 1;
+        q.reshuffle();
+
+        assert_eq!(q.entries[0].track.id, "now");
+        assert_eq!(q.entries[2].track.id, "smart");
+        assert_eq!(q.entries[4].track.id, "jam");
+        assert_eq!(q.entries[end_idx].track.id, "queued_end");
     }
 }

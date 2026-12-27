@@ -58,7 +58,7 @@ const NUMBERS: &[&str] = &[
 ];
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
-    "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
+    "shuffle_mode", "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
     "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_weight",
     "lyric_look", "lyric_font", "update_channel", "sing_model",
 ];
@@ -336,6 +336,7 @@ mod tests {
         assert_eq!(with("lyric_providers", &"x".repeat(MAX_TEXT + 1)), Err(Bad::Value("lyric_providers".to_owned())));
         let fine = [
             ("autoplay", "0"),
+            ("shuffle_mode", "random"),
             ("crossfade_secs", "5"),
             ("bg_speed", "1.25"),
             ("eq_gains", "0,-3.5,2"),

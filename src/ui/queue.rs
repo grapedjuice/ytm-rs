@@ -224,6 +224,8 @@ pub struct Queue {
     pub fill: Option<QueueFill>,
     /// Explicit songs are hidden: none join, and a queue started with some leaves them out.
     pub hide_explicit: bool,
+    /// How shuffled queues order tracks.
+    pub shuffle_mode: super::shuffle::ShuffleMode,
     /// It was started from a hidden artist's own page or album: their songs in it play,
     /// though not those that join after.
     pub hidden_asked: bool,
@@ -269,7 +271,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, hidden_asked: false, mixed: Default::default(), sel: Default::default(), chips: Vec::new(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, shuffle_mode: Default::default(), hidden_asked: false, mixed: Default::default(), sel: Default::default(), chips: Vec::new(), pending_plays: Default::default(), played: Default::default() }
     }
 
     /// The picks from row `from` on move down `n`: songs joining at or above them.
@@ -686,7 +688,7 @@ impl Queue {
             self.entries = history;
         }
         let (done, rest) = self.entries.split_at_mut(next);
-        super::shuffle(rest, done, |e| &e.track);
+        super::shuffle_with_mode(rest, done, self.shuffle_mode, |e| &e.track);
     }
 
     /// Put the songs in `order` (ids, of the songs shuffle started with and those that came
@@ -1125,7 +1127,7 @@ impl Queue {
             // Mixed into what's still to come, past the next song (it may be loading already).
             let from = self.index.map_or(0, |i| i + if was_at_end { 1 } else { 2 }).min(self.entries.len());
             let (done, rest) = self.entries.split_at_mut(from);
-            super::shuffle(rest, done, |e| &e.track);
+            super::shuffle_with_mode(rest, done, self.shuffle_mode, |e| &e.track);
         }
         Some(Filled { ran_out, was_at_end })
     }

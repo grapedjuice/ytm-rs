@@ -288,6 +288,7 @@ impl Queue {
         self.sel.rows = self.sel.rows.iter().map(|&r| shift(r)).collect();
         self.sel.anchor = self.sel.anchor.map(shift);
         self.sel.cursor = self.sel.cursor.map(shift);
+        self.sel.focused = self.sel.focused.map(shift);
     }
 
     /// Row `i` goes: it isn't picked any more, and the songs after it move up a row.
@@ -297,6 +298,7 @@ impl Queue {
         self.sel.rows = self.sel.rows.iter().map(|&r| shift(r)).collect();
         self.sel.anchor = self.sel.anchor.filter(|&r| r != i).map(shift);
         self.sel.cursor = self.sel.cursor.filter(|&r| r != i).map(shift);
+        self.sel.focused = self.sel.focused.filter(|&r| r != i).map(shift);
     }
 
     /// The songs in another order (`move_track`): each pick follows its song, as the one
@@ -311,6 +313,7 @@ impl Queue {
         self.sel.rows = self.sel.rows.iter().map(|&r| follow(r)).collect();
         self.sel.anchor = self.sel.anchor.map(follow);
         self.sel.cursor = self.sel.cursor.map(follow);
+        self.sel.focused = self.sel.focused.map(follow);
     }
 
     pub fn shuffled(&self) -> bool {
@@ -525,11 +528,12 @@ impl Queue {
         });
         self.index = index;
         // A picked song taken out isn't picked any more, and the picks after it move up.
-        if !self.sel.rows.is_empty() {
+        if !dropped.is_empty() && (!self.sel.rows.is_empty() || self.sel.anchor.is_some() || self.sel.cursor.is_some() || self.sel.focused.is_some()) {
             let moves = |r: usize| r - dropped.iter().filter(|&&d| d < r).count();
             self.sel.rows = self.sel.rows.iter().filter(|r| dropped.binary_search(r).is_err()).map(|&r| moves(r)).collect();
             self.sel.anchor = self.sel.anchor.filter(|r| dropped.binary_search(r).is_err()).map(moves);
             self.sel.cursor = self.sel.cursor.filter(|r| dropped.binary_search(r).is_err()).map(moves);
+            self.sel.focused = self.sel.focused.filter(|r| dropped.binary_search(r).is_err()).map(moves);
         }
     }
 

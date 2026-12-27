@@ -22,6 +22,8 @@ const FILE: &str = "offline-playlists.json";
 pub(super) struct Snapshots {
     login: String,
     channels: BTreeMap<String, BTreeMap<String, Playlist>>,
+    #[serde(skip)]
+    rev: u64,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -44,6 +46,10 @@ pub(super) struct PendingPlay {
 }
 
 impl Snapshots {
+    pub(super) fn revision(&self) -> u64 {
+        self.rev
+    }
+
     pub(super) fn track_map(&self) -> std::collections::HashMap<String, Track> {
         let mut map = std::collections::HashMap::new();
         for playlists in self.channels.values() {
@@ -108,7 +114,8 @@ impl App {
         let scope = self.backend.playlist_cache_scope();
         let login = scope.as_ref().map_or("", |(login, _)| login.as_str());
         if self.offline_playlists.login != login {
-            self.offline_playlists = Snapshots { login: login.to_owned(), ..Snapshots::default() };
+            let next_rev = self.offline_playlists.rev.wrapping_add(1);
+            self.offline_playlists = Snapshots { login: login.to_owned(), rev: next_rev, ..Snapshots::default() };
             self.offline_playlists.store(self.backend.data_dir());
         }
         self.offline_playlist_scope = scope;
@@ -127,6 +134,7 @@ impl App {
             return;
         }
         playlists.insert(id.to_owned(), playlist);
+        self.offline_playlists.rev = self.offline_playlists.rev.wrapping_add(1);
         self.offline_playlists.store(self.backend.data_dir());
     }
 
@@ -142,6 +150,7 @@ impl App {
                 self.offline_playlist = None;
                 self.offline_play_pending = None;
             }
+            self.offline_playlists.rev = self.offline_playlists.rev.wrapping_add(1);
             self.offline_playlists.store(self.backend.data_dir());
         }
     }
@@ -280,6 +289,7 @@ mod tests {
             channels: BTreeMap::from([("channel-1".into(), BTreeMap::from([
                 ("playlist-1".into(), Playlist { title: "Private".into(), author: String::new(), thumbs: Vec::new(), tracks: Vec::new() }),
             ]))]),
+            rev: 0,
         };
         let bytes = serde_json::to_vec(&snapshots).unwrap();
         let snapshots: Snapshots = serde_json::from_slice(&bytes).unwrap();

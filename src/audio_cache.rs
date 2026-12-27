@@ -76,11 +76,16 @@ pub fn dir(data_dir: &Path) -> PathBuf {
     data_dir.join(DIR)
 }
 
+fn valid_id(video_id: &str) -> bool {
+    !video_id.is_empty()
+        && video_id.len() <= 64
+        && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// `video_id`'s file, for an id that's one: letters, digits, `-` and `_` only, so no name
 /// reaches outside the folder.
 fn path(data_dir: &Path, video_id: &str) -> Option<PathBuf> {
-    let ok = !video_id.is_empty() && video_id.len() <= 64 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    ok.then(|| dir(data_dir).join(format!("{video_id}{EXT}")))
+    valid_id(video_id).then(|| dir(data_dir).join(format!("{video_id}{EXT}")))
 }
 
 /// Whether a copy of `video_id` is kept (readable or not: `open` says).
@@ -139,7 +144,15 @@ pub fn list(data_dir: &Path) -> Vec<Header> {
             if p.extension().is_none_or(|e| e != "cache") {
                 continue;
             }
-            if let Some(header) = header_of(&p) {
+            let Some(stem) = p.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !valid_id(stem) {
+                continue;
+            }
+            if let Some(header) = header_of(&p)
+                && header.video_id == stem
+            {
                 out.push(header);
             }
         }
@@ -154,8 +167,18 @@ pub fn list(data_dir: &Path) -> Vec<Header> {
 fn header_of(path: &Path) -> Option<Header> {
     use std::io::Read;
     let mut f = std::fs::File::open(path).ok()?;
-    let mut buf = vec![0u8; TAG.len() + 4 + MAX_HEADER + 16];
-    let mut n = 0;
+    let mut prefix = [0u8; TAG.len() + 4];
+    f.read_exact(&mut prefix).ok()?;
+    if !prefix.starts_with(TAG.as_slice()) {
+        return None;
+    }
+    let len = u32::from_le_bytes(prefix[TAG.len()..].try_into().ok()?) as usize;
+    if len > MAX_HEADER {
+        return None;
+    }
+    let mut buf = vec![0u8; TAG.len() + 4 + len + 16];
+    buf[..TAG.len() + 4].copy_from_slice(&prefix);
+    let mut n = TAG.len() + 4;
     while n < buf.len() {
         match f.read(&mut buf[n..]) {
             Ok(0) => break,
@@ -586,6 +609,7 @@ mod tests {
         std::fs::write(dir(&d).join("older.cache"), encode(&h1, &mp4(64))).unwrap();
         std::fs::write(dir(&d).join("newer.cache"), encode(&h2, &mp4(64))).unwrap();
         std::fs::write(dir(&d).join("garbage.cache"), b"not a cache file").unwrap();
+        std::fs::write(dir(&d).join("wrong-name.cache"), encode(&h1, &mp4(64))).unwrap();
         let got = list(&d);
         assert_eq!(got.len(), 2);
         assert_eq!(got[0].video_id, "newer");

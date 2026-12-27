@@ -393,6 +393,36 @@ fn row_artists(song: &[Link], album: Option<&[Link]>, column: bool) -> (bool, bo
     (album.is_some_and(|a| by_album_artists(song, a)), column && album.is_none())
 }
 
+fn cached_song_list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], drag: &mut Option<RowDrag>, acts: &mut Vec<Action>) {
+    ui.push_id("cached-songs", |ui| {
+        let drag_list = egui::Id::unique("cached-songs");
+        let g = arrive::group(ui, "cached-songs");
+        let plays_col = tracks.iter().any(|t| t.plays.is_some());
+        let dur_w = widgets::list_dur_w(tracks);
+        widgets::visible_rows(ui, tracks.len(), |ui, i| {
+            let t = &tracks[i];
+            ui.push_id(&t.id, |ui| {
+                row_drag::grip(ui, drag, drag_list, i, t);
+                let (album_artists, artist_col) = row_artists(&t.artists, None, rows.artist_column);
+                let o = RowOpts {
+                    selected: None,
+                    remove: None,
+                    plays_col,
+                    dur_w,
+                    album_artists,
+                    artist_col,
+                    ..rows.opts(liked, t, Some(i + 1), true)
+                };
+                let resp = arrive::item(ui, g, i, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, None, acts));
+                if widgets::row_click(ui, &resp, rows.transfer_pick, false, false).play {
+                    acts.push(rows.play(Action::Play(tracks.to_vec(), i)));
+                }
+            });
+        });
+        row_drag::carry(ui, drag, drag_list);
+    });
+}
+
 /// A long song list; only the rows on screen are built. Clicking one plays `tracks` from it,
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
@@ -2443,31 +2473,61 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
             }
             if app.audio_cache {
-                let headers = crate::audio_cache::list(app.backend.data_dir());
+                let data_dir = app.backend.data_dir();
+                let headers = crate::audio_cache::list(data_dir);
                 if !headers.is_empty() {
-                    let mut meta = app.offline_playlists.track_map();
-                    if let Some(t) = app.queue.current() {
-                        meta.entry(t.id.clone()).or_insert_with(|| t.clone());
+                    struct CachedSongs {
+                        data_dir: std::path::PathBuf,
+                        rev: u64,
+                        current_id: Option<String>,
+                        headers: Vec<(String, u64, u64)>,
+                        tracks: Vec<Track>,
                     }
-                    let cached: Vec<Track> = headers
-                        .into_iter()
-                        .map(|h| {
-                            meta.remove(&h.video_id).unwrap_or_else(|| Track {
-                                id: h.video_id.clone(),
-                                title: h.video_id,
-                                artists: Vec::new(),
-                                album: None,
-                                duration: (h.duration_ms > 0).then_some((h.duration_ms / 1000) as u32),
-                                thumbs: Vec::new(),
-                                track_nr: None,
-                                plays: None,
-                                music_video: false,
-                                video: false,
-                                explicit: false,
-                                stands_for: None,
-                            })
-                        })
-                        .collect();
+                    thread_local! {
+                        static CACHE: std::cell::RefCell<Option<CachedSongs>> = const { std::cell::RefCell::new(None) };
+                    }
+                    let rev = app.offline_playlists.revision();
+                    let current_id = app.queue.current().map(|t| t.id.clone());
+                    let header_key: Vec<(String, u64, u64)> = headers.iter().map(|h| (h.video_id.clone(), h.saved_at, h.duration_ms)).collect();
+                    let cached = CACHE.with(|cell| {
+                        let mut slot = cell.borrow_mut();
+                        let hit = slot.as_ref().is_some_and(|c| {
+                            c.data_dir == data_dir && c.rev == rev && c.current_id == current_id && c.headers == header_key
+                        });
+                        if !hit {
+                            let mut meta = app.offline_playlists.track_map();
+                            if let Some(t) = app.queue.current() {
+                                meta.entry(t.id.clone()).or_insert_with(|| t.clone());
+                            }
+                            let tracks: Vec<Track> = headers
+                                .into_iter()
+                                .map(|h| {
+                                    meta.remove(&h.video_id).unwrap_or_else(|| Track {
+                                        id: h.video_id.clone(),
+                                        title: h.video_id,
+                                        artists: Vec::new(),
+                                        album: None,
+                                        duration: (h.duration_ms > 0).then_some((h.duration_ms / 1000) as u32),
+                                        thumbs: Vec::new(),
+                                        track_nr: None,
+                                        plays: None,
+                                        music_video: false,
+                                        video: false,
+                                        explicit: false,
+                                        stands_for: None,
+                                    })
+                                })
+                                .collect();
+                            *slot = Some(CachedSongs {
+                                data_dir: data_dir.to_path_buf(),
+                                rev,
+                                current_id,
+                                headers: header_key,
+                                tracks,
+                            });
+                        }
+                        slot.as_ref().unwrap().tracks.clone()
+                    });
                     ui.add_space(20.0);
                     ui.label(
                         RichText::new(crate::tr!("nav-cached-songs"))
@@ -2477,14 +2537,14 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                            app.actions.push(play_all(&app.find, &app.page, &cached));
+                            app.actions.push(Action::Play(cached.clone(), 0));
                         }
                         if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
                             app.actions.push(Action::Shuffle(cached.clone()));
                         }
                     });
                     ui.add_space(8.0);
-                    list(ui, &rows, &app.liked, &cached, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+                    cached_song_list(ui, &rows, &app.liked, &cached, &mut app.row_drag, &mut app.actions);
                 }
             }
         }

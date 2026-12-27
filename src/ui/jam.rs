@@ -386,6 +386,22 @@ fn on_event(app: &mut App, e: Event) {
 
 // ------------------------------------------------------------------------ host
 
+/// Whether the host should send periodic or drift position ticks while playing.
+/// Live streams play at the broadcast's live edge, not a seekable offset.
+fn sends_position_ticks(buffering: bool, live: bool) -> bool {
+    !buffering && !live
+}
+
+/// Whether a guest drifted far enough from the host to seek. Never for a live
+/// stream, whose position is local listening time rather than a broadcast offset.
+fn guest_needs_seek(live: bool, off_ms: i64, fading: bool) -> bool {
+    if live {
+        return false;
+    }
+    let most = if fading { FADE_DRIFT } else { MAX_DRIFT };
+    off_ms.unsigned_abs() > most.as_millis() as u64
+}
+
 /// The part of the queue the room sees, the playing song's position, and a signature
 /// of what would be sent: it runs every frame, so the state itself is only built
 /// (`host_state`) when the signature changed.
@@ -396,6 +412,7 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
     let vid = app.current().map(|t| t.id.clone()).unwrap_or_default();
     let (pos, playing) = match app.resume_at {
         Some(at) => (at, false),
+        None if app.is_live() => (Duration::ZERO, app.playing()),
         None => (app.audio.status.position(), app.playing()),
     };
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -434,6 +451,7 @@ fn host_send(app: &mut App) {
         let index = app.queue.index.unwrap_or(0) - range.start;
         host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick, app.jam.guest_waiting, app.jam.plays_now())
     });
+    let live = app.is_live();
     let s = &mut app.jam;
     let Some(conn) = &s.conn else { return };
     if let Some(state) = state {
@@ -451,8 +469,9 @@ fn host_send(app: &mut App) {
         s.sent = Some((tick, now));
         return;
     }
-    // A song still loading has no real position yet: send once it plays.
-    if app.buffering {
+    // A song still loading has no real position yet: send once it plays. Live streams
+    // don't send position ticks either.
+    if !sends_position_ticks(app.buffering, live) {
         return;
     }
     let Some((sent, at)) = &s.sent else { return };
@@ -573,7 +592,8 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Toggle => app.toggle(),
         Cmd::Skip => app.next(),
         Cmd::Prev => app.prev(),
-        Cmd::Seek { pos } => app.apply(Action::Seek(pos as f32 / 1000.0)),
+        Cmd::Seek { pos } if !app.is_live() => app.apply(Action::Seek(pos as f32 / 1000.0)),
+        Cmd::Seek { .. } => {}
         Cmd::Jump { index } => {
             if let Some(i) = jump_target(app.jam.sent_from, index, app.queue.entries.len()) {
                 app.queue.index = Some(i);
@@ -896,14 +916,16 @@ fn sync(app: &mut App) {
     if tick.playing != app.playing() {
         app.audio.send(if tick.playing { AudioCmd::Resume } else { AudioCmd::Pause });
     }
+    let live = app.is_live();
     let pos = app.audio.status.position_smooth();
     let off = pos.as_millis() as i64 - target.as_millis() as i64;
-    log::debug!("jam: {off:+} ms from the host (at {} ms, host {} ms)", pos.as_millis(), target.as_millis());
+    if !live {
+        log::debug!("jam: {off:+} ms from the host (at {} ms, host {} ms)", pos.as_millis(), target.as_millis());
+    }
     // A seek ends a crossfade: until ours is over, only a host that went elsewhere in
     // the song is followed. `guest_follow` lines up once it's done.
     let fading = app.jam.fading.is_some_and(|until| Instant::now() < until);
-    let most = if fading { FADE_DRIFT } else { MAX_DRIFT };
-    if off.unsigned_abs() > most.as_millis() as u64 {
+    if guest_needs_seek(live, off, fading) {
         log::info!("jam: {off:+} ms from the host, seeking");
         app.audio.send(if tick.playing { AudioCmd::SeekLive { pos: target, at: Instant::now() } } else { AudioCmd::Seek(target) });
     }
@@ -928,7 +950,9 @@ fn guest_follow(app: &mut App) {
         app.jam.load_started = None;
         let took = t.elapsed().as_millis() as u64;
         app.jam.load_ms = ((app.jam.load_ms + took.min(8000)) / 2).max(200);
-        if let Some((tick, at)) = &app.jam.last {
+        if !app.is_live()
+            && let Some((tick, at)) = &app.jam.last
+        {
             let off = app.audio.status.position().as_millis() as i64 - tick.position_at(*at).as_millis() as i64;
             log::info!("jam: song started after {took} ms, {off:+} ms from the host");
         }
@@ -992,7 +1016,8 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
         Action::QueueRemove(_) | Action::QueueNext(_) => app.toast(crate::tr!("jam-host-only-queue")),
         Action::QueueClear => app.toast(crate::tr!("jam-host-only-queue")),
         Action::QueueMove { .. } => app.toast(crate::tr!("jam-host-only-queue")),
-        Action::Seek(secs) => request(app, Cmd::Seek { pos: (secs.max(0.0) * 1000.0) as u64 }),
+        Action::Seek(secs) if !app.is_live() => request(app, Cmd::Seek { pos: (secs.max(0.0) * 1000.0) as u64 }),
+        Action::Seek(_) => {}
         Action::TogglePlay => request(app, Cmd::Toggle),
         a => return Some(a),
     }
@@ -1617,5 +1642,19 @@ mod play_now_tests {
         guest.play_now = true;
         assert!(!guest.plays_now());
         assert!(adds(&play_cmd(&guest, Some("other"), song("new"), false), "new"));
+    }
+
+    #[test]
+    fn live_streams_skip_jam_position_ticks_and_drift_seeks() {
+        assert!(!sends_position_ticks(true, false));
+        assert!(!sends_position_ticks(false, true));
+        assert!(!sends_position_ticks(true, true));
+        assert!(sends_position_ticks(false, false));
+        assert!(!guest_needs_seek(true, 60_000, false));
+        assert!(!guest_needs_seek(true, -60_000, true));
+        assert!(!guest_needs_seek(false, 200, false));
+        assert!(guest_needs_seek(false, 500, false));
+        assert!(!guest_needs_seek(false, 500, true));
+        assert!(guest_needs_seek(false, 4_000, true));
     }
 }

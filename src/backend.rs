@@ -125,9 +125,11 @@ pub enum Req {
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `roman` and
-    /// `translate`: which of them is showing. `generation` comes back with the answer, so
-    /// one about lines the lyrics no longer are is never shown.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, roman: bool, translate: bool, generation: u64 },
+    /// `translate`: which of them is showing. `fallback_target`: used when the lyrics
+    /// are detected to already be in `target` despite missing or wrong provider metadata.
+    /// `generation` comes back with the answer, so one about lines the lyrics no longer
+    /// are is never shown.
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, fallback_target: Option<String>, roman: bool, translate: bool, generation: u64 },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -727,7 +729,9 @@ pub enum Resp {
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
-    LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras, generation: u64 },
+    /// `asked_target` is the requested target before any detected-language fallback; `target`
+    /// is the language actually used.
+    LyricsExtras { video_id: String, source: String, asked_target: String, target: String, extras: crate::translate::Extras, generation: u64 },
     /// `None`: there's no cover to take colours from (the song has none, or it couldn't
     /// be fetched).
     Art { key: String, art: Option<Art> },
@@ -2139,10 +2143,11 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target, roman, translate, generation } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, fallback_target, roman, translate, generation } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target, roman, translate).await else { return Ok(None) };
-                    Resp::LyricsExtras { video_id, source, target, extras, generation }
+                    let asked_target = target;
+                    let Some((target, extras)) = self.translate.extras(&key, &lines, lang.as_deref(), &asked_target, fallback_target.as_deref(), roman, translate).await else { return Ok(None) };
+                    Resp::LyricsExtras { video_id, source, asked_target, target, extras, generation }
                 }
                 Req::Art { key, url } => {
                     let art = async {

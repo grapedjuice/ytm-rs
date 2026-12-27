@@ -1177,8 +1177,8 @@ pub struct App {
     manual_lyrics_gen: u64,
     /// Custom-lyrics saves and resets per song, so a late answer doesn't undo a newer one.
     lyric_edits: lyrics_ask::LyricEdits,
-    /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
-    lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
+    /// Romanization/translation for one source's lines.
+    lyrics_extras: Option<LyricsExtras>,
     /// Which extras are in hand or not needed for the shown lyrics, so each is requested once.
     extras_asked: Option<playback::ExtrasAsked>,
     /// Bumped by every extras request, and when the shown lyrics change under one still on
@@ -1442,6 +1442,14 @@ mod recent_search_tests {
         assert_eq!(searches[0], (RECENT_SEARCHES - 1).to_string());
         assert!(!searches.contains(&"first".to_owned()));
     }
+}
+
+struct LyricsExtras {
+    video_id: String,
+    source: String,
+    asked_target: String,
+    target: String,
+    extras: crate::translate::Extras,
 }
 
 impl App {

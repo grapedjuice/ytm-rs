@@ -659,11 +659,11 @@ impl App {
                 }
                 Err(e) => log::debug!("waveform {video_id}: {e}"),
             },
-            Resp::LyricsExtras { video_id, source, target, extras, generation } => {
+            Resp::LyricsExtras { video_id, source, asked_target, target, extras, generation } => {
                 // The lyrics may have been picked anew (or reset) while this was on its
                 // way, so an answer about the ones shown before is dropped.
                 if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
-                    self.lyrics_extras = Some((video_id, source, target, extras));
+                    self.lyrics_extras = Some(super::LyricsExtras { video_id, source, asked_target, target, extras });
                 }
             }
             Resp::Art { key, art } => {

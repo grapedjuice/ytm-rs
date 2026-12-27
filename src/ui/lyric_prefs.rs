@@ -137,6 +137,15 @@ impl Prefs {
         &self.target
     }
 
+    /// The other of the two languages, to try when the source omitted or misreported its
+    /// language and the lyrics turn out to already be in `target_for(language)`. `None`
+    /// without a fallback language picked.
+    pub fn fallback_for(&self, language: Option<&str>) -> Option<&str> {
+        let target = self.target_for(language);
+        let fallback = self.fallback_target.as_deref().filter(|fb| !fb.is_empty())?;
+        [fallback, self.target.as_str()].into_iter().find(|l| !base_language(l).eq_ignore_ascii_case(base_language(target)))
+    }
+
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         let order: Vec<String> = self.order.iter().map(|(p, on)| if *on { p.key().to_owned() } else { format!("d_{}", p.key()) }).collect();
         storage.set_string("lyric_providers", order.join(","));
@@ -351,10 +360,14 @@ mod tests {
 
         p.fallback_target = Some("en".into());
         assert_eq!(p.target_for(Some("tr")), "en");
+        // Tagged Turkish but found to be English already: Turkish after all.
+        assert_eq!(p.fallback_for(Some("tr")), Some("tr"));
         assert_eq!(p.target_for(Some("TR-TR")), "en");
         assert_eq!(p.target_for(Some("en")), "tr");
+        assert_eq!(p.fallback_for(Some("en")), Some("en"));
         assert_eq!(p.target_for(Some("ja")), "tr");
         assert_eq!(p.target_for(None), "tr");
+        assert_eq!(p.fallback_for(None), Some("en"));
 
         let mut storage = Strings::default();
         p.save(&mut storage);

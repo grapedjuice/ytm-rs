@@ -1131,6 +1131,8 @@ impl Mini {
         self.pinned = on;
         if self.active() {
             set_level(ctx, on);
+            #[cfg(all(target_os = "linux", not(test)))]
+            hypr_sync_request(true, on);
         }
     }
 
@@ -1568,6 +1570,8 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
         }
+        #[cfg(all(target_os = "linux", not(test)))]
+        hypr_sync_request(mini, mini && self.pinned);
         self.limits_scale = Some(ctx.pixels_per_point());
     }
 }
@@ -3069,6 +3073,161 @@ fn close_window(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct HyprState {
+    floated_by_us: bool,
+    pinned_by_us: bool,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+struct HyprPlan {
+    set_floating: Option<bool>,
+    toggle_pin: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl HyprState {
+    /// Decide what Hyprland float/pin actions to dispatch given the window's current
+    /// `(floating, pinned)` state and whether mini mode / pinning is desired.
+    /// Tracks whether we were the ones who floated or pinned the window so pre-existing
+    /// floating or pinned windows are left untouched on exit.
+    fn plan(&mut self, floating: bool, pinned: bool, mini: bool, want_pin: bool) -> HyprPlan {
+        let mut set_floating = None;
+        let mut toggle_pin = false;
+        if mini {
+            if !floating {
+                set_floating = Some(true);
+                self.floated_by_us = true;
+            }
+            if want_pin {
+                if !pinned {
+                    toggle_pin = true;
+                    self.pinned_by_us = true;
+                }
+            } else if pinned && self.pinned_by_us {
+                toggle_pin = true;
+                self.pinned_by_us = false;
+            }
+        } else {
+            if self.pinned_by_us {
+                self.pinned_by_us = false;
+                if pinned {
+                    toggle_pin = true;
+                }
+            }
+            if self.floated_by_us {
+                self.floated_by_us = false;
+                if floating {
+                    set_floating = Some(false);
+                }
+            }
+        }
+        HyprPlan { set_floating, toggle_pin }
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+static LAST_HYPR_TARGET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_sync_request(mini: bool, pin: bool) {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let want = if !mini {
+        0u8
+    } else if pin {
+        2
+    } else {
+        1
+    };
+    if LAST_HYPR_TARGET.swap(want, std::sync::atomic::Ordering::Relaxed) != want {
+        std::thread::spawn(hypr_apply_latest);
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_client_flags() -> Option<(bool, bool)> {
+    let out = std::process::Command::new("hyprctl")
+        .args(["clients", "-j"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let clients: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let c = clients.as_array()?.iter().find(|c| c.get("class").and_then(|v| v.as_str()) == Some("ytm-rs"))?;
+    let floating = c.get("floating").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pinned = c.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+    Some((floating, pinned))
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_dispatch(cmd: &str, arg: Option<&str>) -> bool {
+    let mut c = std::process::Command::new("hyprctl");
+    c.arg("dispatch").arg(cmd);
+    if let Some(arg) = arg {
+        c.arg(arg);
+    }
+    c.stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"ok")
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_set_floating(floating: bool) {
+    let (classic, lua) = if floating {
+        ("setfloating", "hl.dsp.window.float({ action = \"set\", window = \"class:ytm-rs\" })")
+    } else {
+        ("settiled", "hl.dsp.window.float({ action = \"unset\", window = \"class:ytm-rs\" })")
+    };
+    if !hypr_dispatch(classic, Some("class:ytm-rs")) {
+        hypr_dispatch(lua, None);
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_toggle_pin() {
+    if !hypr_dispatch("pin", Some("class:ytm-rs")) {
+        hypr_dispatch("hl.dsp.window.pin({ window = \"class:ytm-rs\" })", None);
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_apply_latest() {
+    // Serialize transitions so rapid mini-player/pin toggles cannot leave the window half-updated.
+    static HYPR_LOCK: std::sync::Mutex<HyprState> = std::sync::Mutex::new(HyprState {
+        floated_by_us: false,
+        pinned_by_us: false,
+    });
+    let mut state = HYPR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let target = LAST_HYPR_TARGET.load(std::sync::atomic::Ordering::Relaxed);
+    let (mini, want_pin) = (target != 0, target == 2);
+    let Some((floating, pinned)) = hypr_client_flags() else { return };
+    let plan = state.plan(floating, pinned, mini, want_pin);
+    if mini {
+        if let Some(f) = plan.set_floating {
+            hypr_set_floating(f);
+        }
+        if plan.toggle_pin {
+            if plan.set_floating != Some(true) || hypr_client_flags().is_some_and(|(f, _)| f) {
+                hypr_toggle_pin();
+            } else {
+                state.pinned_by_us = false;
+            }
+        }
+    } else {
+        if plan.toggle_pin {
+            hypr_toggle_pin();
+        }
+        if let Some(f) = plan.set_floating {
+            hypr_set_floating(f);
+        }
+    }
+}
+
 /// The song's length in seconds: its stream's, else what it's listed with, else 0.
 /// The song's cover at `art`, dissolving from the last song's (see [`super::cover_fade`]).
 fn cover(ui: &mut Ui, place: &str, art: Rect, t: &crate::model::Track, radius: f32) {
@@ -3649,6 +3808,27 @@ mod tests {
         spaces_ex_style(true, own, &mut saved);
         assert_eq!(spaces_ex_style(false, own, &mut saved), None);
         assert_eq!(saved, None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hyprland_preserves_preexisting_float_and_respects_pin() {
+        // Tiled window entering mini with pin on: floats and pins, then restores both on exit.
+        let mut st = HyprState::default();
+        assert_eq!(st.plan(false, false, true, true), HyprPlan { set_floating: Some(true), toggle_pin: true });
+        assert_eq!(st.plan(true, true, false, false), HyprPlan { set_floating: Some(false), toggle_pin: true });
+
+        // Already-floating window: does not get tiled on exit.
+        let mut st = HyprState::default();
+        assert_eq!(st.plan(true, false, true, true), HyprPlan { set_floating: None, toggle_pin: true });
+        assert_eq!(st.plan(true, true, false, false), HyprPlan { set_floating: None, toggle_pin: true });
+
+        // Entering mini with pin off: floats without pinning; toggling pin in mini works; exit untiles.
+        let mut st = HyprState::default();
+        assert_eq!(st.plan(false, false, true, false), HyprPlan { set_floating: Some(true), toggle_pin: false });
+        assert_eq!(st.plan(true, false, true, true), HyprPlan { set_floating: None, toggle_pin: true });
+        assert_eq!(st.plan(true, true, true, false), HyprPlan { set_floating: None, toggle_pin: true });
+        assert_eq!(st.plan(true, false, false, false), HyprPlan { set_floating: Some(false), toggle_pin: false });
     }
 
     #[test]

@@ -491,9 +491,19 @@ impl App {
         self.tray_wait &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
         if want && self.tray.is_none() {
-            let c = ctx.clone();
+            let (c, audio) = (ctx.clone(), self.audio.clone());
+            let wake = move || c.request_repaint();
+            let show = wake.clone();
+            let turn = move |by: f32| {
+                let vol = audio.volume();
+                let to = (vol + by).clamp(0.0, 1.0);
+                if to != vol {
+                    audio.set_volume(to);
+                    show();
+                }
+            };
             self.tray_error = None;
-            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, move || c.request_repaint()) {
+            match crate::tray::Tray::new(crate::appicon::get(self.app_icon), self.tray_wait, wake, turn) {
                 Ok(t) => {
                     self.tray = Some(t);
                     self.tray_wait = true;
@@ -575,6 +585,8 @@ impl App {
                 toggle_window(self);
             }
         }
+        #[cfg(target_os = "linux")]
+        crate::tray::VOLUME_STEP.store(self.volume_step, std::sync::atomic::Ordering::Relaxed);
         let shown = shown(self);
         // "Pause" while a song is starting too, as the media controls have it.
         let playing = self.playing() || self.buffering;

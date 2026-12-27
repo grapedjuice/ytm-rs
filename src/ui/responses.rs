@@ -1494,6 +1494,7 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.queue_list = None;
+        self.played_search = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);

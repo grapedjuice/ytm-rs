@@ -20,7 +20,24 @@ use crate::ytm::{Scope, Spelling};
 const CARD: f32 = 180.0;
 const CARD_WIDE: f32 = 320.0;
 
+fn page_still_loading(app: &App) -> bool {
+    match &app.page {
+        Page::Playlist(id) | Page::Album(id) => app.opened(id).is_none() || app.lists.loading(id),
+        Page::Artist(id) => app.artist.as_ref().is_none_or(|a| a.id != *id),
+        Page::Search(q) => shown_results(&app.search, &app.scoped, q, app.scope_for(q)).is_none(),
+        Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC).is_none() || app.lists.loading(super::LIKED_MUSIC),
+        Page::Library(LibTab::History) => app.history.is_none(),
+        Page::Library(LibTab::Uploads) => app.uploads.is_none(),
+        Page::Library(LibTab::Downloads) => app.offline_playlist.is_none() && app.downloads.is_none(),
+        _ => false,
+    }
+}
+
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+    if app.scroll_to_song.as_ref().is_some_and(|(p, _)| p != &app.page) {
+        app.scroll_to_song = None;
+    }
+    widgets::set_scroll_to_song(ui.ctx(), app.scroll_to_song.as_ref().map(|(_, id)| id.as_str()));
     arrive::page(ui.ctx(), app.page_changed);
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
     let rise = app.look().app.page_rise_px * (1.0 - t);
@@ -73,6 +90,11 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(40.0 + insets[1]);
     });
     app.page_scrolled = out.state.clamped_offset().y;
+    if app.scroll_to_song.is_some() && (widgets::scroll_to_song_consumed(ui.ctx()) || !page_still_loading(app)) {
+        app.scroll_to_song = None;
+    }
+    // Always clear the temp target once the page finishes so the queue drawer never consumes it.
+    widgets::set_scroll_to_song(ui.ctx(), None);
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
@@ -410,6 +432,14 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let n = shown.as_ref().map_or(tracks.len(), |s| s.len());
     // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
     let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
+    if let Some(target_id) = widgets::scroll_to_song_target(ui)
+        && let Some(k) = (0..n).find(|&k| {
+            let i = shown.as_ref().map_or(k, |s| s[k]);
+            tracks[i].id == target_id
+        })
+    {
+        widgets::try_scroll_to_list_index(ui, top, k);
+    }
     let g = arrive::group(ui, ("list", page));
     let own_artists = album.map(page_artists);
     widgets::visible_rows(ui, n, |ui, k| {

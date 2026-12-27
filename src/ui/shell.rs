@@ -3355,7 +3355,7 @@ fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
 
 /// "Playing from playlist", and its name, which opens it.
 fn playing_from(app: &mut App, ui: &mut Ui) {
-    let Some((label, name, target)) = app.playing_from() else { return };
+    let Some((label, name, origin)) = app.playing_from() else { return };
     ui.label(egui::RichText::new(label).font(theme::regular(12.5)).color(theme::text_dim()));
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
@@ -3366,9 +3366,7 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
         ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text()));
     }
     if resp.clicked() {
-        // Liked Music is Library › Songs, where it was played from.
-        let liked = matches!(&target, Target::Playlist(id) if id == super::lists::LIKED_MUSIC);
-        app.actions.push(if liked { Action::Go(Page::Library(LibTab::Songs)) } else { Action::Open(target) });
+        app.actions.push(Action::OpenPlayingFrom(origin));
     }
     ui.add_space(8.0);
 }

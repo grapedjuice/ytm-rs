@@ -265,7 +265,16 @@ pub(super) fn queue_float_layer() -> egui::LayerId {
 }
 
 /// User intents collected while drawing; applied after the frame's UI pass.
+/// Where the current queue was started from, for the "Playing from" header link.
+#[derive(Clone, PartialEq)]
+pub enum PlayingOrigin {
+    Target(Target),
+    Page(Page),
+    OfflinePlaylist(String),
+}
+
 pub enum Action {
+    OpenPlayingFrom(PlayingOrigin),
     Play(Vec<Track>, usize),
     /// The songs a list was narrowed to: they stay the whole queue, however much more of
     /// the list comes in.
@@ -662,6 +671,10 @@ pub struct App {
     queue_list: Option<queue::QueueList>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
+    played_search: Option<String>,
+    /// Song id to scroll into view once its list is drawn (e.g. after clicking "Playing from"),
+    /// paired with the destination page so it can never jump another page.
+    scroll_to_song: Option<(Page, String)>,
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
     play_pending: Option<(Target, bool)>,
@@ -1637,6 +1650,8 @@ impl App {
             queue_source: None,
             queue_list: None,
             played_title: None,
+            played_search: None,
+            scroll_to_song: None,
             play_pending: None,
             play_failed: false,
             queue_pending: Vec::new(),
@@ -2217,6 +2232,7 @@ impl App {
             return;
         }
         self.settings_open = false;
+        self.scroll_to_song = None;
         if matches!(page, Page::Search(_)) {
             self.search_all = None;
         }

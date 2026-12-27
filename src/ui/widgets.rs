@@ -2448,6 +2448,49 @@ pub fn set_double_click_to_play(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(double_click_id(), on));
 }
 
+fn scroll_to_song_id() -> egui::Id {
+    egui::Id::unique("scroll-to-song")
+}
+
+/// Share a pending "scroll to playing song" target with lists and track rows.
+pub fn set_scroll_to_song(ctx: &egui::Context, id: Option<&str>) {
+    ctx.data_mut(|d| match id {
+        Some(id) => {
+            d.insert_temp(scroll_to_song_id(), id.to_owned());
+        }
+        None => {
+            d.remove_temp::<String>(scroll_to_song_id());
+        }
+    });
+}
+
+/// Read the pending "scroll to playing song" id, if any.
+pub fn scroll_to_song_target(ui: &Ui) -> Option<String> {
+    ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id()))
+}
+
+/// Whether the pending "scroll to playing song" target was consumed during this frame.
+pub fn scroll_to_song_consumed(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<String>(scroll_to_song_id()).is_none())
+}
+
+/// Scroll a virtualized list (`visible_rows`) to row `index` and consume the pending target.
+pub fn try_scroll_to_list_index(ui: &mut Ui, top: f32, index: usize) {
+    ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+    let h = row_height(ui);
+    let rect = Rect::from_min_size(pos2(ui.cursor().left(), top + index as f32 * h), vec2(ui.available_width(), h));
+    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+}
+
+/// If `track_id` matches the pending "scroll to playing song" target, scroll `rect` into
+/// view and consume the target.
+fn try_scroll_to_row(ui: &mut Ui, track_id: &str, rect: Rect) {
+    if ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id())).as_deref() == Some(track_id) {
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
+}
+
 pub fn double_click_to_play(ui: &Ui) -> bool {
     ui.data(|d| d.get_temp::<bool>(double_click_id())).unwrap_or(false)
 }
@@ -2608,6 +2651,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         None => &crate::preset::active().app.row_look,
     };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
+    try_scroll_to_row(ui, &t.id, rect);
     if !ui.is_rect_visible(rect) {
         return base;
     }

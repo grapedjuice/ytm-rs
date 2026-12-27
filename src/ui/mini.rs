@@ -2540,7 +2540,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             from_ui.multiply_opacity(1.0 - tt);
             let ui = &mut from_ui;
             match app.playing_from() {
-                Some((label, name, target)) => {
+                Some((label, name, origin)) => {
                     text_at(ui, pos2(l, head - 16.0), label, theme::regular(11.0), theme::text_faint(), head_w);
                     let (nr, elided) = widgets::text_at_elided(ui, pos2(l, head - 1.0), &name, theme::semibold(13.0), theme::text(), head_w);
                     let sense = if live { Sense::click() } else { Sense::hover() };
@@ -2551,10 +2551,8 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
                         ui.painter().hline(nr.x_range(), nr.bottom(), egui::Stroke::new(1.0, theme::text()));
                     }
                     if resp.clicked() {
-                        // Liked Music is Library › Songs, where it was played from.
-                        let liked = matches!(&target, crate::model::Target::Playlist(id) if id == super::lists::LIKED_MUSIC);
                         app.actions.push(Action::Mini(false));
-                        app.actions.push(if liked { Action::Go(super::Page::Library(super::LibTab::Songs)) } else { Action::Open(target) });
+                        app.actions.push(Action::OpenPlayingFrom(origin));
                     }
                 }
                 None => {

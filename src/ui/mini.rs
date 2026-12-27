@@ -389,6 +389,19 @@ fn unzoomed() -> f32 {
     1.0
 }
 
+/// When the platform hasn't reported `outer_rect` yet (e.g. X11 mid-switch),
+/// `Place::current` falls back to `0,0`. Keep the previous position so a
+/// transient missing rect never clobbers the pill's saved corner.
+fn keep_reported_pos(mut current: Place, has_outer_rect: bool, previous: Option<Place>) -> Place {
+    if !has_outer_rect
+        && let Some(prev) = previous
+    {
+        current.x = prev.x;
+        current.y = prev.y;
+    }
+    current
+}
+
 impl Place {
     /// The window's place now, once the platform has said. Wayland never tells apps
     /// where their windows are (nor lets them move them): there only the size counts.
@@ -1305,7 +1318,8 @@ impl Mini {
             && !maximized
             && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
         {
-            let p = self.unlifted(ctx, clamp_size(p));
+            let has_outer_rect = ctx.input(|i| i.viewport().outer_rect.is_some());
+            let p = keep_reported_pos(self.unlifted(ctx, clamp_size(p)), has_outer_rect, self.place);
             self.set_place(p);
         }
         // Full screen fills the monitor whatever the zoom: no minimum then.
@@ -3947,5 +3961,23 @@ mod tests {
         save_pill(&dir, false).unwrap();
         assert!(!pill_saved(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pill_with_no_reported_position_keeps_its_last_place() {
+        let saved = Place { x: 1600.0, y: 900.0, w: 320.0, h: 64.0, scale: 1.0, zoom: 1.0 };
+        let zeroed = Place { x: 0.0, y: 0.0, w: 320.0, h: 64.0, scale: 1.0, zoom: 1.0 };
+
+        // Missing outer_rect: keep the saved corner, never overwrite with 0,0.
+        let kept = keep_reported_pos(zeroed, false, Some(saved));
+        assert_eq!((kept.x, kept.y), (1600.0, 900.0));
+
+        // Reported outer_rect: accept the new position (even if it really is 0,0).
+        let moved = keep_reported_pos(zeroed, true, Some(saved));
+        assert_eq!((moved.x, moved.y), (0.0, 0.0));
+
+        // No previous place (e.g. first frame on Wayland): keep size and 0,0.
+        let first = keep_reported_pos(zeroed, false, None);
+        assert_eq!((first.x, first.y, first.w, first.h), (0.0, 0.0, 320.0, 64.0));
     }
 }

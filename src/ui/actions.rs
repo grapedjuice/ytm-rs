@@ -1,6 +1,6 @@
 //! What clicks and keys ask for: the actions pages queue up, and keyboard shortcuts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::backend::{LinkUse, Req, UnlikeVersions};
@@ -9,7 +9,7 @@ use crate::model::{Target, Track};
 use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
-use super::queue::{QueueFill, QueueList};
+use super::queue::{Entry, QueueFill, QueueList};
 use super::undo::Undo;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
@@ -133,14 +133,12 @@ impl App {
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                let fill = self.page_fill(&tracks);
-                self.play_list_filling(self.listed(tracks), i, fill);
+                self.play_page(tracks, |app, tracks, fill| app.play_list_filling(tracks, i, fill));
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                let fill = self.page_fill(&tracks);
-                self.play_shuffled(self.listed(tracks), fill);
+                self.play_page(tracks, Self::play_shuffled);
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
@@ -548,7 +546,18 @@ impl App {
                     self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }
-            Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),
+            Action::SpeedDial(target, pin) => {
+                if pin {
+                    // Wanted on Home after all.
+                    self.not_interested.gone.remove(&crate::ytm::target_key(&target));
+                }
+                self.backend.request(Req::SpeedDial { target, pin });
+            }
+            Action::NotInterested(target, token) => {
+                if self.not_interested.start(&target) {
+                    self.backend.request(Req::NotInterested { target, token });
+                }
+            }
             Action::Subscribe(on) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-subscribe"));
@@ -637,8 +646,28 @@ impl App {
         !super::queue::pauses_in(self.page_queue_list().as_ref(), self.queue_list.as_ref(), self.queue.plays_elsewhere())
     }
 
-    /// `tracks` are all of the playlist on screen that's still coming in: the rest follows.
-    fn page_fill(&self, tracks: &[Track]) -> Option<QueueFill> {
+    /// `play` the page's `tracks`, with what's still to come of them.
+    fn play_page(&mut self, tracks: Vec<Track>, play: impl FnOnce(&mut Self, Vec<Entry>, Option<QueueFill>)) {
+        let was = self.history_queue.take();
+        let fill = self.page_fill(&tracks);
+        let tracks = self.listed(tracks);
+        play(self, tracks, fill);
+        // None of them could play: the queue there was goes on.
+        let started = |(load, _): &(u64, _)| self.queue.fill.as_ref().is_some_and(|f| f.load == *load);
+        if !self.history_queue.as_ref().is_some_and(started) {
+            self.history_queue = was;
+        }
+    }
+
+    /// `tracks` are all of the playlist on screen that's still coming in, or of the history so
+    /// far: the rest follows.
+    fn page_fill(&mut self, tracks: &[Track]) -> Option<QueueFill> {
+        if self.page == Page::Library(LibTab::History) {
+            let pages = self.history.as_ref().filter(|h| h.pages.more() && h.tracks.len() == tracks.len())?.pages.clone();
+            let load = self.next_load();
+            self.history_queue = Some((load, pages));
+            return Some(QueueFill { id: super::HISTORY_LIST.to_owned(), load, ran_out: false });
+        }
         let id = self.page_list().filter(|id| self.receiving(id))?;
         let o = self.opened(id).filter(|o| o.c.tracks.len() == tracks.len())?;
         Some(QueueFill { id: id.to_owned(), load: o.load, ran_out: false })
@@ -1168,6 +1197,55 @@ impl Subscriptions {
             (_, Some(&(on, at))) if asked < at => on,
             _ => says,
         }
+    }
+}
+
+/// Home items marked Not interested this session, by `ytm::target_key`.
+#[derive(Default)]
+pub(super) struct NotInterested {
+    /// Sent, and not answered yet.
+    running: HashSet<String>,
+    /// Taken: kept off Home should a later answer still have them.
+    pub(super) gone: HashSet<String>,
+}
+
+impl NotInterested {
+    /// Starts one, unless it's already on its way for the item.
+    pub(super) fn start(&mut self, target: &Target) -> bool {
+        self.running.insert(crate::ytm::target_key(target))
+    }
+
+    /// Its answer. One that failed can be started again.
+    pub(super) fn finish(&mut self, target: &Target, ok: bool) {
+        let key = crate::ytm::target_key(target);
+        self.running.remove(&key);
+        if ok {
+            self.gone.insert(key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod not_interested_tests {
+    use super::{NotInterested, Target};
+
+    #[test]
+    fn an_item_is_sent_once_until_its_answer() {
+        let (mix, other) = (Target::Playlist("PL1".into()), Target::Playlist("PL2".into()));
+        let mut n = NotInterested::default();
+        assert!(n.start(&mix));
+        assert!(!n.start(&mix), "a second click while it's on its way");
+        assert!(n.start(&other), "another item meanwhile");
+        // Failed: still on Home, and it can be tried again.
+        n.finish(&mix, false);
+        assert!(n.gone.is_empty());
+        assert!(n.start(&mix));
+        n.finish(&mix, true);
+        assert!(n.gone.contains("p:PL1"));
+        assert!(!n.start(&other), "still waiting for its own answer");
+        // What another account's sign-in does.
+        n = Default::default();
+        assert!(n.gone.is_empty() && n.start(&other));
     }
 }
 

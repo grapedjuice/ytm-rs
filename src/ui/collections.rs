@@ -602,6 +602,11 @@ impl App {
     fn fill_queue(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
         let tracks: Vec<Entry> = tracks.into_iter().zip(set_ids.into_iter().chain(std::iter::repeat(None))).map(|(t, s)| Entry::listed(t, id, s)).collect();
         let playing_it = self.queue_source == Some(Target::Playlist(id.to_owned()));
+        self.fill_queue_with(id, load, tracks, more, playing_it);
+    }
+
+    /// As `Queue::fill_from`, going on to them if playback was waiting.
+    pub(super) fn fill_queue_with(&mut self, id: &str, load: u64, tracks: Vec<Entry>, more: bool, playing_it: bool) {
         let saved = match &mut self.undo {
             Some(super::undo::Undo::Queue(saved)) => Some(saved),
             _ => None,

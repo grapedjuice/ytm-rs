@@ -20,8 +20,10 @@ mod theme_store;
 mod theme_updates;
 mod dev;
 mod dialogs;
+mod edge_fade;
 mod find;
 mod hidden;
+mod history_pages;
 mod hotkeys;
 mod integrations;
 mod jam;
@@ -86,6 +88,7 @@ use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
 use crate::ytm::Scope;
+use history_pages::HistoryPages;
 use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
 use queue::Queue;
 use shuffle::{shuffle, shuffle_to_play};
@@ -338,6 +341,8 @@ pub enum Action {
     HideInSidebar(String, bool),
     /// Pin a Listen again card to the Speed dial (true), or unpin it.
     SpeedDial(Target, bool),
+    /// Stop recommending a Home item, by the token its menu carried.
+    NotInterested(Target, String),
     /// Ask which playlists to add songs to.
     AddToPlaylist(Vec<Track>),
     /// Add a song to the playlist picked last, without asking.
@@ -535,6 +540,17 @@ pub struct HomeState {
     pub picks_expanded: bool,
 }
 
+pub(super) const HISTORY_LIST: &str = "FEmusic_history";
+
+/// How many songs a queue started from the history still has to come when it asks for more.
+const HISTORY_AHEAD: usize = 50;
+
+/// The History tab: the songs loaded so far, and its place in the pages.
+pub struct HistoryState {
+    pub tracks: Vec<Track>,
+    pub pages: HistoryPages,
+}
+
 /// Listen again's own page: the cards loaded so far, the token for the page after them,
 /// and whether that page is on its way.
 pub struct ListenAgainState {
@@ -710,6 +726,7 @@ pub struct App {
     home_stale: bool,
     /// The Home last asked for is a mood's, not the plain feed (kept for the next launch).
     home_mood: bool,
+    not_interested: actions::NotInterested,
     explore: Option<Explore>,
     /// The country picked for Explore's charts, until the app closes. None: Settings' own.
     charts_country: Option<String>,
@@ -738,7 +755,11 @@ pub struct App {
     made_playlists: Vec<(Card, std::time::Instant)>,
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
-    history: Option<Vec<Track>>,
+    history: Option<HistoryState>,
+    /// The place in the history of the queue started from it, with that queue's fill.
+    history_queue: Option<(u64, HistoryPages)>,
+    /// The pages of it on their way: the tab and the queue can want the same one.
+    history_asked: HashSet<String>,
     listen_again: Option<ListenAgainState>,
     /// The last request for it: an earlier one's late answer is dropped.
     listen_again_asked: u64,
@@ -1633,6 +1654,8 @@ impl App {
             made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
+            history_queue: None,
+            history_asked: Default::default(),
             listen_again: None,
             listen_again_asked: 0,
             uploads: None,
@@ -1984,6 +2007,7 @@ impl App {
             smoke: None,
             zoom: 1.0,
             home_mood: false,
+            not_interested: actions::NotInterested::default(),
         };
         app.queue.hide_explicit = hide_explicit;
         app.find.hide_explicit = hide_explicit;
@@ -2084,9 +2108,7 @@ impl App {
             app.sidebar_cache = Some(c.playlists).filter(|p| !p.is_empty());
         }
         // Last launch's Home, so it shows at once; the request above replaces it.
-        if let Some(c) = std::fs::read(app.backend.data_dir().join(HOME_CACHE))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
+        if let Some(c) = HomeCache::load(app.backend.data_dir())
             .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && c.videos == app.home_videos && !c.shelves.is_empty())
         {
             app.home = Some(HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
@@ -2376,6 +2398,30 @@ impl App {
         self.home_stale = true;
         self.home_load = self.next_load();
         self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
+    }
+
+    /// The History tab is near its end.
+    pub(super) fn request_history_more(&mut self) {
+        if let Some(token) = self.history.as_mut().and_then(|h| h.pages.ask()) {
+            self.ask_history(token);
+        }
+    }
+
+    fn ask_history(&mut self, token: String) {
+        if self.history_asked.insert(token.clone()) {
+            self.backend.request(Req::HistoryMore(token));
+        }
+    }
+
+    /// Every frame: a queue started from the history gets older songs as it runs low, not the
+    /// whole history at once.
+    fn sync_history_queue(&mut self) {
+        if let Some((load, pages)) = &mut self.history_queue
+            && self.queue.runs_low(HISTORY_LIST, *load, HISTORY_AHEAD, &self.hiding)
+            && let Some(token) = pages.ask()
+        {
+            self.ask_history(token);
+        }
     }
 
     /// The Show all open on the search page shown.
@@ -2784,6 +2830,7 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.sync_history_queue();
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
@@ -3883,29 +3930,97 @@ fn us() -> String {
 }
 
 impl HomeCache {
+    fn load(dir: &std::path::Path) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(dir.join(HOME_CACHE)).ok()?).ok()
+    }
+
     /// Writes it (`None` removes it) off the UI thread. A write started later always wins,
     /// and a half-written file is never left behind.
     pub(super) fn store(dir: &std::path::Path, cache: Option<Self>) {
-        static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        static WRITTEN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
-        let n = STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        let path = dir.join(HOME_CACHE);
-        std::thread::spawn(move || {
-            let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-            if *written > n {
-                return;
-            }
-            *written = n;
-            match cache.and_then(|c| serde_json::to_vec(&c).ok()) {
-                Some(json) => {
-                    let tmp = path.with_extension("json.tmp");
-                    let _ = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path));
-                }
-                None => {
-                    let _ = std::fs::remove_file(&path);
-                }
+        let dir = dir.to_owned();
+        Self::in_turn(move || Self::write(&dir, cache));
+    }
+
+    /// Takes an item marked Not interested out of the saved Home, whichever Home is shown:
+    /// a mood's isn't the one saved. One left with no shelves is removed.
+    pub(super) fn take_out(dir: &std::path::Path, target: &Target) {
+        let (dir, gone) = (dir.to_owned(), HashSet::from([crate::ytm::target_key(target)]));
+        Self::in_turn(move || {
+            if let Some(mut cache) = Self::load(&dir) {
+                playback::strip_not_interested(&mut cache.shelves, &gone);
+                Self::write(&dir, Some(cache).filter(|c| !c.shelves.is_empty()));
             }
         });
+    }
+
+    /// Runs `work` on a thread of its own once the one started before it is done, so what
+    /// changes the saved Home sees the last write.
+    fn in_turn(work: impl FnOnce() + Send + 'static) {
+        static LAST: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let before = last.take();
+        *last = Some(std::thread::spawn(move || {
+            if let Some(before) = before {
+                let _ = before.join();
+            }
+            work();
+        }));
+    }
+
+    fn write(dir: &std::path::Path, cache: Option<Self>) {
+        let path = dir.join(HOME_CACHE);
+        match cache.and_then(|c| serde_json::to_vec(&c).ok()) {
+            Some(json) => {
+                let tmp = path.with_extension("json.tmp");
+                let _ = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &path));
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod home_cache_tests {
+    use super::HomeCache;
+    use crate::model::{Card, Chip, Shelf, ShelfKind, Target};
+
+    /// The saved Home once every change asked for so far is made.
+    fn saved(dir: &std::path::Path) -> Option<HomeCache> {
+        let (done, wait) = std::sync::mpsc::channel();
+        HomeCache::in_turn(move || done.send(()).unwrap());
+        wait.recv().unwrap();
+        HomeCache::load(dir)
+    }
+
+    /// The saved Home changes by itself, so a mood's feed on show is neither needed nor saved.
+    #[test]
+    fn not_interested_goes_from_the_saved_home() {
+        let dir = std::env::temp_dir().join(format!("ytm-home-cache-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let playlist = |id: &str| Target::Playlist(id.into());
+        let shelf = |title: &str, ids: &[&str]| {
+            let cards = ids.iter().map(|id| Card { title: (*id).into(), subtitle: String::new(), thumbs: vec![], target: playlist(id), round: false, links: vec![], album: None }).collect();
+            Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind: ShelfKind::Cards(cards) }
+        };
+        let chips = vec![Chip { title: "Relax".into(), params: Some("p".into()), selected: false }];
+        let home = HomeCache { logged_in: true, hl: "ja".into(), gl: "JP".into(), videos: true, chips: chips.clone(), shelves: vec![shelf("Mixes", &["a", "b"]), shelf("Only a", &["a"])] };
+        // Asked for right after a write: it's that write's Home it changes.
+        HomeCache::store(&dir, Some(home));
+        HomeCache::take_out(&dir, &playlist("a"));
+        let c = saved(&dir).unwrap();
+        assert_eq!(c.shelves, [shelf("Mixes", &["b"])]);
+        // Still the feed it was, in the language and with the settings it came in.
+        assert_eq!((c.logged_in, c.hl.as_str(), c.gl.as_str(), c.videos, c.chips), (true, "ja", "JP", true, chips));
+
+        HomeCache::take_out(&dir, &playlist("b"));
+        assert!(saved(&dir).is_none());
+        assert!(!dir.join(super::HOME_CACHE).exists(), "an empty Home stayed");
+        // Nothing saved (signed out meanwhile): nothing comes back.
+        HomeCache::take_out(&dir, &playlist("b"));
+        assert!(saved(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

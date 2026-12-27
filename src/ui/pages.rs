@@ -324,7 +324,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
         acts.push(Action::PlayAll(tracks.iter().copied().cloned().collect()));
     }
     let nudge = r as i32 - l as i32;
-    // Columns of about 360 that fill the width exactly, as the shelf shows whole ones only.
+    // Columns of about 360 that fill the width exactly, so the shelf rests on whole ones.
     let avail = ui.available_width();
     let cols = ((avail + 16.0) / (360.0 + 16.0)).round().max(1.0);
     let col_w = ((avail + 16.0) / cols - 16.0).max(1.0);
@@ -583,7 +583,7 @@ fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
         }
         Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC).map(|o| (o.c.tracks.as_slice(), false)),
         Page::Library(LibTab::Saved) => app.opened(super::LIBRARY_SONGS).map(|o| (o.c.tracks.as_slice(), false)),
-        Page::Library(LibTab::History) => app.history.as_deref().map(|h| (h, false)),
+        Page::Library(LibTab::History) => app.history.as_ref().map(|h| (h.tracks.as_slice(), false)),
         Page::Library(LibTab::Uploads) => app.uploads.as_deref().map(|u| (u, false)),
         Page::Library(LibTab::Downloads) => app.downloads.as_deref().map(|d| (d, false)),
         _ => None,
@@ -713,6 +713,8 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         let mut hide = false;
         let id = format!("{:?}", ("home", i, &s.title, chip));
         let title = home_label(&s.title);
+        // For the menus of this shelf's items: no other page offers it.
+        ui.data_mut(|d| d.insert_temp(widgets::not_interested_id(), s.not_interested.clone()));
         match &s.kind {
             ShelfKind::Cards(cards) => {
                 let cards: Vec<&Card> = cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
@@ -738,6 +740,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
             hide_title = Some(s.title.clone());
         }
     }
+    ui.data_mut(|d| d.remove::<widgets::NotInterested>(widgets::not_interested_id()));
     if let Some(t) = hide_title {
         app.hidden_home.push(t);
     }
@@ -818,8 +821,7 @@ fn speed_dial_songs(cards: &[&Card]) -> Vec<Track> {
 /// order, its History opens Library › History and its More Listen again's own page. Its ⋮
 /// hides the section like any other Home shelf. On a page too wide for two rows to reach
 /// its edge the cards go in one row instead. With widescreen video cards on, a column
-/// holds two videos or two square cards, so both rows share one scroll position and every
-/// page stop is a whole column.
+/// holds two videos or two square cards, so both rows share one scroll position.
 #[allow(clippy::too_many_arguments)]
 fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], more_params: Option<&str>, widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
@@ -2350,13 +2352,23 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             let Some(h) = &app.history else { return };
             ui.horizontal(|ui| {
-                if !h.is_empty() && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    app.actions.push(Action::Shuffle(h.clone()));
+                if !h.tracks.is_empty() && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                    app.actions.push(Action::Shuffle(h.tracks.clone()));
                 }
-                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h);
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &h.tracks);
             });
             ui.add_space(8.0);
-            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            list(ui, &rows, &app.liked, &h.tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            let mut load = false;
+            if h.pages.more() {
+                let top = ui.cursor().top();
+                widgets::skeleton(ui, now, 1, 48.0);
+                let near = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 600.0..=ui.cursor().top());
+                load = ui.is_rect_visible(near);
+            }
+            if load {
+                app.request_history_more();
+            }
         }
         LibTab::Uploads => {
             ui.horizontal(|ui| {
@@ -7207,7 +7219,7 @@ mod speed_dial_tests {
     }
 
     /// Both rows sit in the same columns, so they scroll as one: one scroller, one offset,
-    /// and every page stop is a column's start in the top row and the bottom row alike.
+    /// and the same cut at the edges in the top row and the bottom row alike.
     #[test]
     fn widescreen_rows_share_their_columns() {
         let (song, video) = (item(false), item(true));

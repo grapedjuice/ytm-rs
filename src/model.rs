@@ -311,6 +311,10 @@ pub struct Shelf {
     /// The page the header's More button opens. Listen again's is its longer list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<BrowseLink>,
+    /// The token behind each item's Not interested, for those whose menu here carries one, by
+    /// `ytm::target_key`. They're this account's and this answer's: never kept on disk.
+    #[serde(skip)]
+    pub not_interested: std::sync::Arc<std::collections::HashMap<String, String>>,
     pub kind: ShelfKind,
 }
 
@@ -330,7 +334,7 @@ mod quick_picks_tests {
 
     fn shelf(title: &str, songs: bool) -> Shelf {
         let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4, episodes: false } } else { ShelfKind::Cards(vec![]) };
-        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, kind }
+        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind }
     }
 
     #[test]

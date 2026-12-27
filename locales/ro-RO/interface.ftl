@@ -43,6 +43,7 @@ ui-duration-minutes = { $minutes } min
 ui-duration-minutes-seconds = { $minutes } min, { $seconds } s
 ui-duration-hours = { $hours } h
 ui-duration-hours-minutes = { $hours } h, { $minutes } min
+ui-upload-date = Data încărcării
 ui-now-playing = În redare
 ui-open-now-playing = Deschide ecranul de redare
 ui-close-now-playing = Închide ecranul de redare

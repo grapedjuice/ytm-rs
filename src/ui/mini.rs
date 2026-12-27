@@ -53,10 +53,10 @@ const CREDIT_SECS: f64 = 6.0;
 /// would take the clicks meant for what's around the pill.
 pub(super) const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
-const PILL_OPEN: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
+const PILL_OPEN: f32 = 368.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
-/// As wide as the open pill, so it only grows up or down.
-const CARD_SIZE: Vec2 = vec2(PILL_OPEN, 252.0);
+/// Fixed width for the expanded card on Windows so widening the hover pill doesn't bloat it.
+const CARD_SIZE: Vec2 = vec2(316.0, 252.0);
 const CARD_RADIUS: f32 = 22.0;
 /// The card header's height: where its lyrics begin while the top bar shows, and how far
 /// the bar slides to leave the card.
@@ -308,10 +308,11 @@ fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
 }
 
 /// The card in the pill's window `r`: from the pill `up` to the window's top, or down to
-/// its bottom.
-fn card_rect(r: Rect, up: bool) -> Rect {
+/// its bottom, anchored to the same screen edge as the pill.
+fn card_rect(r: Rect, up: bool, alignment: f32) -> Rect {
+    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - CARD_SIZE.x, alignment);
     let top = r.top() + 1.0 + if up { 0.0 } else { PILL_PAD };
-    Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, top), CARD_SIZE)
+    Rect::from_min_size(pos2(left, top), CARD_SIZE)
 }
 
 /// The room above and below this mini player in its window, in points: the pill's.
@@ -478,6 +479,25 @@ fn clamp_size(p: Place) -> Place {
     Place { w: p.w.clamp(min, max), h, ..p }
 }
 
+/// Adjust a saved pill's horizontal origin when `PILL_WINDOW.x` changes across updates:
+/// keep the left edge on the left side of the monitor, the right edge on the right side,
+/// and the center in the middle, clamped to `area` when the pill is on that monitor.
+fn adjust_pill_x(x: f32, old_w_px: f32, new_w_px: f32, scale: f32, area: Option<Rect>) -> f32 {
+    let delta = old_w_px - new_w_px;
+    if let Some(area) = area {
+        let space = (area.width() - old_w_px).max(1.0);
+        let align = ((x - area.left()) / space).clamp(0.0, 1.0);
+        let shifted = x + align * delta;
+        let max_x = (area.right() - new_w_px).max(area.left());
+        shifted.clamp(area.left(), max_x)
+    } else if delta < 0.0 && x >= 0.0 && x < -delta + MARGIN * scale {
+        // Without work_area (e.g. X11 or another monitor), avoid shifting a primary left-edge pill off-screen.
+        x
+    } else {
+        x + delta
+    }
+}
+
 /// The inner size (points) for a window going to `target` at the app's zoom now. The full
 /// window keeps its size in pixels; the mini player keeps its size in points, in its limits,
 /// as its height is set in points. Kept in pixels, a strip saved at 100% came out short at
@@ -626,6 +646,9 @@ pub struct Mini {
     chrome_at: f64,
     /// The strip's (or the pill's) last place.
     place: Option<Place>,
+    /// Saved pill width from an older build whose `PILL_WINDOW.x` differed, resolved once
+    /// `work_area` is known on first open so left-corner pills don't shift off-screen.
+    saved_pill_w: Option<f32>,
     /// Picture in picture's.
     video_place: Option<Place>,
     /// The full window's, from before it shrank, and whether it was maximized.
@@ -686,6 +709,15 @@ pub struct Mini {
 
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let mut saved_pill_w = None;
+        let place = get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
+            if pill_active() && (p.w - PILL_WINDOW.x).abs() > 0.5 {
+                saved_pill_w = Some(p.w);
+            }
+            // Saved as the pill's own corner, whatever room its window has around it.
+            let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
+            clamp_size(Place { y, ..p })
+        });
         Mini {
             #[cfg(target_os = "macos")]
             full_prevents_activation: None,
@@ -724,14 +756,8 @@ impl Mini {
             lyric_h: 0.0,
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
-            place: get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
-                // A pill saved narrower (before it had the card's button) keeps its right
-                // edge, so one in the corner doesn't reopen partly off the screen.
-                let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                // Saved as the pill's own corner, whatever room its window has around it.
-                let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
-                clamp_size(Place { x, y, ..p })
-            }),
+            place,
+            saved_pill_w,
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
             full: None,
             was_maximized: false,
@@ -915,7 +941,13 @@ impl Mini {
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         // The pill's own corner: the room around it in its window isn't part of its place.
-        let strip = self.place.map(|p| if pill_active() { Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), ..p } } else { p });
+        let strip = self.place.map(|p| {
+            if pill_active() {
+                Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), w: self.saved_pill_w.unwrap_or(p.w), ..p }
+            } else {
+                p
+            }
+        });
         for (key, place) in [(strip_key, &strip), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
                 storage.set_string(key, serde_json::to_string(p).unwrap_or_default());
@@ -1457,6 +1489,18 @@ impl Mini {
         if to_mini {
             self.up_next_lift = None;
             self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
+            if pill_now()
+                && let Some(old_w) = self.saved_pill_w.take()
+                && let Some(p) = self.place.as_mut()
+            {
+                let ppp = p.scale * p.zoom;
+                let old_w_px = old_w * ppp;
+                let pill_center = pos2(p.x + old_w_px * 0.5, p.y + (PILL_PAD + PILL_HEIGHT * 0.5) * ppp);
+                // `work_area` belongs to the full window's monitor: ignore it if the pill was
+                // saved on another monitor so it isn't pulled onto the main one.
+                let area = (self.screens.work_area)().filter(|a| a.contains(pill_center));
+                p.x = adjust_pill_x(p.x, old_w_px, PILL_WINDOW.x * ppp, p.scale, area);
+            }
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
                 (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
@@ -1895,7 +1939,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
     let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
     ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up));
+    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up, alignment));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
@@ -3464,11 +3508,38 @@ mod tests {
         // end: the window is the same for both.
         let pill = pill_rect(win, PILL_OPEN, 1.0);
         assert_eq!(pill.top() - win.top(), win.bottom() - pill.bottom());
-        let (up, down) = (card_rect(win, true), card_rect(win, false));
+        let (up, down) = (card_rect(win, true, 1.0), card_rect(win, false, 1.0));
         assert_eq!((up.top(), down.top()), (win.top() + 1.0, pill.top()));
+        assert_eq!(up.right(), win.right() - 1.0);
+        assert_eq!(card_rect(win, true, 0.0).left(), win.left() + 1.0);
         if CARD {
             assert_eq!((up.bottom(), down.top(), down.bottom()), (pill.bottom(), pill.top(), win.bottom() - 1.0));
         }
+    }
+
+    #[test]
+    fn saved_narrower_pill_stays_on_screen_at_either_edge() {
+        let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        let (old_w, new_w) = (292.0, 370.0);
+        // Left corner: stays near the left edge instead of shifting 60 px off-screen.
+        let left_x = adjust_pill_x(18.0, old_w, new_w, 1.0, Some(area));
+        assert!(left_x >= 0.0 && (left_x - 18.0).abs() < 2.0, "left_x={left_x}");
+        // Right corner: shifts left so the right edge stays flush with the screen.
+        let right_old = 1920.0 - 18.0 - old_w;
+        let right_x = adjust_pill_x(right_old, old_w, new_w, 1.0, Some(area));
+        assert!(((right_x + new_w) - (right_old + old_w)).abs() < 2.0, "right_x={right_x}");
+        // Middle of the edge: stays centered.
+        let mid_old = (1920.0 - old_w) / 2.0;
+        let mid_x = adjust_pill_x(mid_old, old_w, new_w, 1.0, Some(area));
+        assert!(((mid_x + new_w / 2.0) - 960.0).abs() < 1.0, "mid_x={mid_x}");
+        // Without work_area (X11 fallback): left-edge pill doesn't shift off-screen, right-edge still shifts.
+        assert_eq!(adjust_pill_x(18.0, old_w, new_w, 1.0, None), 18.0);
+        assert_eq!(adjust_pill_x(right_old, old_w, new_w, 1.0, None), right_old + (old_w - new_w));
+        // Second monitor (outside main `area`): stays on its own monitor instead of clamping into `area`.
+        let second_x = 1920.0 + 1600.0;
+        let second_area = Some(area).filter(|a| a.contains(pos2(second_x + old_w * 0.5, 500.0)));
+        assert!(second_area.is_none());
+        assert_eq!(adjust_pill_x(second_x, old_w, new_w, 1.0, second_area), second_x + (old_w - new_w));
     }
 
     #[test]

@@ -4656,7 +4656,7 @@ fn language_picker(
 }
 
 fn song_info_matches(code: &str, label: &str, english: &str, filter: &str) -> bool {
-    filter.is_empty() || code.eq_ignore_ascii_case(filter)
+    filter.is_empty() || code.to_ascii_lowercase().starts_with(filter)
         || super::find::fold(label).contains(filter) || super::find::fold(english).contains(filter)
 }
 
@@ -7059,6 +7059,7 @@ mod settings_search_tests {
         assert!(song_info_matches("de", "German (Deutsch)", "German", "deutsch"));
         assert!(song_info_matches("DE", "Germania", "Germany", "de"));
         assert!(song_info_matches("DE", "Germania", "Germany", "germany"));
+        assert!(song_info_matches("zh-CN", "Chinese (Simplified)", "Chinese (Simplified)", "zh"));
         assert!(song_info_matches("pt-BR", "Português (Brasil)", "Portuguese (Brazil)", "pt-br"));
         assert!(!song_info_matches("RO", "România", "Romania", "germany"));
     }

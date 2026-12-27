@@ -1,9 +1,9 @@
 [package]
 name = "ytm-rs"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/grapedjuice/ytm-rs"
+repository = "https://github.com/grapedjuice/aeri"
 description = "Native YouTube Music client"
 
 [dependencies]
@@ -61,6 +61,9 @@ rusty_mp3 = "1.2.5"
 unicode-bidi = "0.3"
 # Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
 unicode-segmentation = "1.13.3"
+# Japanese lyrics in rōmaji (japanese.rs): a line's words and their readings in context.
+# Its dictionary (IPADIC, 47 MB) is fetched the first time it's needed, not built in.
+lindera = { version = "7.4.2", default-features = false, features = ["mmap"] }
 # System-wide media shortcuts (hotkeys.rs).
 global-hotkey = "0.9"
 # The interface in the listener's language, from locales/, built in (i18n.rs).
@@ -77,6 +80,8 @@ liblzma = { version = "0.4.9", features = ["static"] }
 # AirPlay speakers (airplay.rs): finding them on the network (only with Settings ›
 # Network › Allow local network scan on).
 mdns-sd = "0.22.0"
+# This computer's own addresses, for Aeri Link (aerilink.rs); already here for mdns-sd.
+if-addrs = "0.15.0"
 # Chromecast speakers' control channel is TLS (chromecast.rs); already here for reqwest.
 native-tls = "0.2"
 # AirPlay 2's transient pairing (SRP over RFC 5054's 3072-bit group) and its
@@ -102,7 +107,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"] }
 # Windows Credential Manager, for the Google and Spotify sign-ins.
 keyring = { version = "3.6.3", features = ["windows-native"] }
-windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The audio thread at the system's audio priority, so playback doesn't break up when the CPU is busy.
 cpal = { version = "0.18.2", features = ["realtime"] }
 
@@ -172,6 +177,7 @@ winresource = "0.1.31"
 # souvlaki with its Linux media controls sending changes as they happen, not one a
 # second (#144), and advancing MPRIS Position while playing (#735): see the ytm-rs notes
 # in vendor/souvlaki/src/platform/mpris/dbus/controls.rs and interfaces.rs.
+# A volume set over MPRIS reads back at once (#1385): see the ytm-rs note in interfaces.rs.
 # They also show and set shuffle and repeat (MPRIS Shuffle and LoopStatus): see the ytm-rs
 # notes in vendor/souvlaki/src/lib.rs and vendor/souvlaki/src/platform/mpris/dbus/interfaces.rs.
 # On Windows, detaching removes the seek handler too, so turning the media controls off

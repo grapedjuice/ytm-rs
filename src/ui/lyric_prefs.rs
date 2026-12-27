@@ -13,6 +13,7 @@ pub struct Prefs {
     pub target: String,
     /// Used when the lyrics are already in `target`.
     pub fallback_target: Option<String>,
+    pub skip_romanization: BTreeSet<&'static str>,
     pub skip_translation: BTreeSet<&'static str>,
     pub global_offset: f32,
     pub word_trim: f32,
@@ -36,6 +37,14 @@ pub struct Prefs {
 pub const TEXT_SCALE: (f32, f32, f32) = (0.6, 1.8, 0.1);
 /// … and of the translation size setting.
 pub const DECO_SCALE: (f32, f32, f32) = (0.6, 2.0, 0.1);
+
+/// Only skip a language identified by the selected lyrics source.
+fn excluded(languages: &BTreeSet<&str>, language: Option<&str>) -> bool {
+    language.is_some_and(|tag| {
+        let base = base_language(tag);
+        languages.iter().any(|code| code.eq_ignore_ascii_case(base))
+    })
+}
 
 impl Prefs {
     pub fn load(get: &dyn Fn(&str) -> Option<String>) -> Self {
@@ -78,13 +87,17 @@ impl Prefs {
             order.insert(at, (*p, !p.is_netease()));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
-        let skipped = get("lyric_skip_languages").unwrap_or_default();
-        let skipped: BTreeSet<_> = skipped.split(',').collect();
+        let skipped = |key: &str| {
+            let saved = get(key).unwrap_or_default();
+            let codes: BTreeSet<_> = saved.split(',').collect();
+            source_languages().map(|(base, _)| base).filter(|base| codes.contains(base)).collect()
+        };
         Self {
             order,
             target: get("lyric_lang").filter(|l| !l.is_empty()).unwrap_or_else(|| "en".into()),
             fallback_target: get("lyric_fallback_lang").filter(|l| !l.is_empty()),
-            skip_translation: source_languages().map(|(base, _)| base).filter(|base| skipped.contains(base)).collect(),
+            skip_romanization: skipped("lyric_skip_romanization"),
+            skip_translation: skipped("lyric_skip_languages"),
             global_offset: num("lyric_offset"),
             word_trim: num("lyric_trim_word"),
             line_trim: num("lyric_trim_line"),
@@ -104,12 +117,12 @@ impl Prefs {
         }
     }
 
-    /// Only skip a language identified by the selected lyrics source.
     pub fn skips_translation(&self, language: Option<&str>) -> bool {
-        language.is_some_and(|tag| {
-            let base = base_language(tag);
-            self.skip_translation.iter().any(|code| code.eq_ignore_ascii_case(base))
-        })
+        excluded(&self.skip_translation, language)
+    }
+
+    pub fn skips_romanization(&self, language: Option<&str>) -> bool {
+        excluded(&self.skip_romanization, language)
     }
 
     /// Translation language for lyrics in `language`: uses `fallback_target` when the source
@@ -129,6 +142,7 @@ impl Prefs {
         storage.set_string("lyric_providers", order.join(","));
         storage.set_string("lyric_lang", self.target.clone());
         storage.set_string("lyric_fallback_lang", self.fallback_target.clone().unwrap_or_default());
+        storage.set_string("lyric_skip_romanization", self.skip_romanization.iter().copied().collect::<Vec<_>>().join(","));
         storage.set_string("lyric_skip_languages", self.skip_translation.iter().copied().collect::<Vec<_>>().join(","));
         storage.set_string("lyric_offset", format!("{:.1}", self.global_offset));
         storage.set_string("lyric_trim_word", format!("{:.1}", self.word_trim));
@@ -291,6 +305,24 @@ mod tests {
             self.0.remove(key);
         }
         fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn romanization_exceptions_are_independent_of_translation() {
+        let mut p = Prefs::load(&|k| (k == "lyric_skip_languages").then(|| "hi".into()));
+        assert!(!p.skips_romanization(Some("hi")));
+        p.skip_romanization.insert("bn");
+        let mut storage = Strings::default();
+        p.save(&mut storage);
+        let back = Prefs::load(&|k| storage.0.get(k).cloned());
+        for lang in ["bn", "BN-BD", "bn_IN"] {
+            assert!(back.skips_romanization(Some(lang)));
+            assert!(!back.skips_translation(Some(lang)));
+        }
+        assert!(back.skips_translation(Some("hi")));
+        for lang in [None, Some("und"), Some("hi"), Some("bnn")] {
+            assert!(!back.skips_romanization(lang));
+        }
     }
 
     #[test]

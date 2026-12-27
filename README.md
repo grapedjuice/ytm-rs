@@ -6,26 +6,26 @@
   <p>Aeri used to be called ytm-rs. This repository, the command and some file names still use that name.</p>
 
   <p>
-    <a href="https://github.com/grapedjuice/ytm-rs/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/ytm-rs?style=flat-square&color=ff4e45" alt="Latest release"></a>
-    <a href="https://github.com/grapedjuice/ytm-rs/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/ytm-rs/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
+    <a href="https://github.com/grapedjuice/aeri/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/aeri?style=flat-square&color=ff4e45" alt="Latest release"></a>
+    <a href="https://github.com/grapedjuice/aeri/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/aeri/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/ytm-rs?style=flat-square&color=333" alt="License: GPL-3.0"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/aeri?style=flat-square&color=333" alt="License: GPL-3.0"></a>
     <a href="https://ko-fi.com/grapedjuice"><img src="https://img.shields.io/badge/Ko--fi-support-ff4e45?style=flat-square&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
     <a href="https://discord.gg/wj9ycNgHV6"><img src="https://img.shields.io/badge/Discord-join-5865f2?style=flat-square&logo=discord&logoColor=white" alt="Join the Discord"></a>
   </p>
 
   <p>
     <a href="https://aerimusic.app/">Website</a> ·
-    <a href="https://github.com/grapedjuice/ytm-rs/releases/latest">Download</a> ·
+    <a href="https://github.com/grapedjuice/aeri/releases/latest">Download</a> ·
     <a href="#features">Features</a> ·
     <a href="#installation">Installation</a> ·
     <a href="#building-from-source">Build from source</a> ·
-    <a href="https://github.com/grapedjuice/ytm-rs/discussions">Discussions</a> ·
+    <a href="https://github.com/grapedjuice/aeri/discussions">Discussions</a> ·
     <a href="https://discord.gg/wj9ycNgHV6">Discord</a>
   </p>
 
   <p>
-    <a href="https://trendshift.io/repositories/297103?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-297103" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/297103" alt="grapedjuice%2Fytm-rs | Trendshift" width="250" height="55"/></a>
+    <a href="https://trendshift.io/repositories/297103?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-297103" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/297103" alt="grapedjuice%2Faeri | Trendshift" width="250" height="55"/></a>
   </p>
 </div>
 
@@ -125,7 +125,7 @@ Community themes live on [themes.aerimusic.app](https://themes.aerimusic.app), w
 
 ## Installation
 
-Downloads for every platform are on the [latest release](https://github.com/grapedjuice/ytm-rs/releases/latest). Once installed, Aeri keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
+Downloads for every platform are on the [latest release](https://github.com/grapedjuice/aeri/releases/latest). Once installed, Aeri keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
 
 File names below start with `aeri`. Each file is also there under the app's old name, starting with `ytm-rs`, so that older versions can update; the two are the same. Releases from before the rename have only the old names.
 
@@ -163,7 +163,7 @@ Sign-ins are kept in your login Keychain. Jam links don't open the app on macOS 
 <summary><b>Linux</b></summary>
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/grapedjuice/ytm-rs/main/linux/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/grapedjuice/aeri/main/linux/install.sh | sh
 ```
 
 This installs Aeri for your user (no root) in `~/.local/lib/ytm-rs`, with a `ytm-rs` command and an app menu entry. If WebKitGTK, other required libraries or desktop-file-utils (which lets the browser open jam links in the app) are missing, it installs them too (that step asks for your password). You can also download `aeri-<version>-linux-x86_64.tar.gz`, extract it and run `./install.sh`.
@@ -216,8 +216,8 @@ Sign-ins are still kept by the system (Credential Manager, Keychain or your keyr
 You need the [Rust toolchain](https://rustup.rs/).
 
 ```sh
-git clone https://github.com/grapedjuice/ytm-rs.git
-cd ytm-rs
+git clone https://github.com/grapedjuice/aeri.git
+cd aeri
 ```
 
 <details open>
@@ -269,7 +269,7 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 ## Notes
 
 - The interface and audio playback are native. Google and Spotify sign-in open temporary system webview windows (WebView2 on Windows).
-- Lyrics come from the providers Better Lyrics uses (Better Lyrics, Unison, LRCLib and others), so availability depends on the track. Translations come from the lyrics when included, otherwise from Unison or Google Translate; machine translations and romanization can be rough.
+- Lyrics come from the providers Better Lyrics uses (Better Lyrics, Unison, LRCLib and others), so availability depends on the track. Translations come from the lyrics when included, otherwise from Unison or Google Translate; machine translations and romanization can be rough. Japanese is romanized on your PC, with a dictionary ytm-rs downloads once (about 10 MB) the first time romanization is on for a Japanese song.
 - The first song after launch can take about 5 seconds to start while the app prepares YouTube's player. After that, songs start instantly.
 - Premium-only and age-restricted songs play through your signed-in account. With YouTube Premium they play natively; without it, age-restricted songs fall back to `yt-dlp`, which uses Node.js. If Node.js isn't installed, Aeri downloads it once (about 35 MB) the first time it's needed.
 - No audio goes through the Listen together relay. It only passes along what's playing and where; every listener streams the song from YouTube Music themselves.
@@ -278,7 +278,16 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 
 ## Contributing
 
-Found a bug or have an idea? [Open an issue](https://github.com/grapedjuice/ytm-rs/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/grapedjuice/ytm-rs/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to Aeri](CONTRIBUTING.md) for how. So are translations: see [Translating Aeri](TRANSLATING.md).
+Found a bug or have an idea? [Open an issue](https://github.com/grapedjuice/aeri/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/grapedjuice/aeri/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to Aeri](CONTRIBUTING.md) for how. So are translations: see [Translating Aeri](TRANSLATING.md).
+
+> [!CAUTION]
+> **The lyrics proxy is for Aeri only**
+>
+> The lyrics proxy at `lyrics.aerimusic.app` is a private service that I pay for. It's there for official Aeri releases.
+>
+> **Don't use it in anything else unless I've given you direct permission and an API key of your own.** That includes forks, other apps, scripts and personal projects.
+>
+> The code is open source, so you're welcome to run your own copy with your own accounts. The license covers the code, not my server.
 
 ## License
 
@@ -292,15 +301,16 @@ Aeri is licensed under [GPL-3.0](LICENSE).
 - Listen together runs on a small relay built with [workers-rs](https://github.com/cloudflare/workers-rs) on Cloudflare Durable Objects.
 - The animated background is based on Kawarp from [Better Lyrics](https://github.com/better-lyrics), and the theme presets are adapted from the Better Lyrics theme store, with credit to each theme's creators.
 - Recognize song fingerprints audio with code from [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
+- Japanese romanization reads lyrics with [Lindera](https://github.com/lindera/lindera) and the IPADIC dictionary, with words from [UniDic](https://clrd.ninjal.ac.jp/unidic/) (BSD license) that IPADIC doesn't have.
 - Fonts: Inter, DM Sans, Google Sans Flex, Figtree and Instrument Sans (SIL OFL 1.1). Icons: Lucide.
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=grapedjuice%2Fytm-rs&type=date&legend=bottom-right">
+<a href="https://www.star-history.com/?repos=grapedjuice%2Faeri&type=date&legend=bottom-right">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=grapedjuice/ytm-rs&type=date&legend=bottom-right" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=grapedjuice/aeri&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=grapedjuice/aeri&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=grapedjuice/aeri&type=date&legend=bottom-right" />
  </picture>
 </a>
 
@@ -308,8 +318,8 @@ Aeri is licensed under [GPL-3.0](LICENSE).
 
 Thanks to everyone who has sent code, features and fixes to Aeri.
 
-<a href="https://github.com/grapedjuice/ytm-rs/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=grapedjuice/ytm-rs&columns=20&max=60" alt="Contributors" />
+<a href="https://github.com/grapedjuice/aeri/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=grapedjuice/aeri&columns=20&max=60" alt="Contributors" />
 </a>
 
-See everyone on the [contributors page](https://github.com/grapedjuice/ytm-rs/graphs/contributors).
+See everyone on the [contributors page](https://github.com/grapedjuice/aeri/graphs/contributors).

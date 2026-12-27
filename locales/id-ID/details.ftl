@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube tidak merespons dengan benar
 backend-offline = Tidak dapat menghubungi YouTube Music. Lagu yang sudah diunduh tetap dapat diputar dari Koleksi › Unduhan.
 backend-offline-in-downloads = Tidak dapat menghubungi YouTube Music. Lagu yang sudah diunduh tetap dapat diputar.
 backend-offline-proxy = Tidak dapat menghubungi YouTube Music melalui proxy (Pengaturan › Jaringan › Proxy). Lagu yang sudah diunduh tetap dapat diputar.
+backend-offline-dns = Tidak dapat menghubungi YouTube Music dengan pengaturan DNS over HTTPS Anda (Pengaturan › Jaringan › DNS over HTTPS). Lagu yang sudah diunduh tetap dapat diputar.
 backend-unreachable = tidak dapat menghubungi YouTube Music
 backend-stream-refused = Belakangan ini YouTube menolak setiap stream yang tersedia untuk lagu ini; coba lagi nanti
 backend-tool-downloading = { $name } masih diunduh; coba lagi sebentar lagi

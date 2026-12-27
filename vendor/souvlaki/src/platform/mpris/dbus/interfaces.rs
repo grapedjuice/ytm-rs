@@ -163,9 +163,17 @@ where
                     Ok(state.volume)
                 }
             })
+            // ytm-rs: a set volume reads back at once, not once the app sends it back, so
+            // steps from the last one (a volume key's) all count (#1385).
             .set({
+                let state = state.clone();
                 let event_handler = event_handler.clone();
                 move |_, _, volume: f64| {
+                    if !volume.is_finite() {
+                        return Ok(None);
+                    }
+                    let volume = volume.clamp(0.0, 1.0);
+                    state.lock().unwrap().volume = volume;
                     (event_handler.lock().unwrap())(MediaControlEvent::SetVolume(volume));
                     Ok(Some(volume))
                 }

@@ -790,6 +790,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.clear_shuffle();
     // The host's rows replace the guest's: nothing of theirs stays picked.
     app.queue.sel.clear();
+    app.queue.chips.clear();
     app.play_pending = None;
     app.queue_pending.clear();
     app.jam.play_now = state.play_now;

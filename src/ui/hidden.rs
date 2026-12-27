@@ -113,9 +113,10 @@ impl Hidden {
         }
     }
 
-    /// Each hidden artist once: an id, and the name.
+    /// Each hidden artist once: an id, and the name. (By any id whose main one isn't here: a
+    /// paired phone may have sent them apart.)
     pub fn artist_list(&self) -> Vec<(&String, &str)> {
-        self.artists.iter().filter(|(id, (_, main))| *id == main).map(|(id, (name, _))| (id, name.as_str())).collect()
+        self.artists.iter().filter(|(id, (_, main))| *id == main || !self.artists.contains_key(main)).map(|(id, (name, _))| (id, name.as_str())).collect()
     }
 }
 

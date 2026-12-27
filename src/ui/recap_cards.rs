@@ -815,7 +815,7 @@ fn draw_stacked(c: &mut Canvas, pos: Pos2, lines: &[(String, f32)], color: Color
 }
 
 fn upper_text(c: &mut Canvas, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) -> Rect {
-    c.text(pos, align, &text.to_uppercase(), st(size, W::Bold, color).spaced(size * 0.05))
+    c.text(pos, align, &crate::i18n::upper(text), st(size, W::Bold, color).spaced(size * 0.05))
 }
 
 // ------------------------------------------------------------------ share cards
@@ -934,7 +934,7 @@ fn cassette(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
     c.fill(spine, 0.0, pal.accent);
     let ink = ink_on(pal.accent);
     let (n, unit) = amount(s);
-    let text = format!("{} {unit}   {}", crate::i18n::grouped(n), period_title(s)).to_uppercase();
+    let text = crate::i18n::upper(&format!("{} {unit}   {}", crate::i18n::grouped(n), period_title(s)));
     let style = c.fit(&text, st(58.0, W::Heavy, ink), size.y - 140.0, 24.0);
     let len = c.measure(&text, style);
     c.text_down(pos2(spine.center().x + len.y / 2.0, 70.0), &text, style);
@@ -983,7 +983,7 @@ fn lineup(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
     upper_text(c, pos2(pad, pad - 10.0), Align2::LEFT_TOP, &period_title(s), 32.0, pal.ink);
     upper_text(c, pos2(size.x - pad, pad - 10.0), Align2::RIGHT_TOP, &date_range(s.first_day, s.last_day), 32.0, pal.ink);
     let (n, unit) = amount(s);
-    let title = format!("{} {unit}", crate::i18n::grouped(n)).to_uppercase();
+    let title = crate::i18n::upper(&format!("{} {unit}", crate::i18n::grouped(n)));
     let style = c.fit(&title, st(330.0, W::Heavy, pal.ink).spaced(-6.0), width + 20.0, 80.0);
     c.text(pos2(mid, 150.0 + style.size * 0.42), Align2::CENTER_CENTER, &title, style);
 

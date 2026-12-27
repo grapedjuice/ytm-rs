@@ -1021,7 +1021,7 @@ pub struct NowPlayingStyle {
     pub fullscreen_panel_frac: Option<f32>,
     /// Padding around everything in full screen, px, in place of the usual.
     pub fullscreen_padding: Option<[f32; 2]>,
-    /// In full screen the header slides away until the pointer moves.
+    /// In full screen the header slides away as it fades, until the pointer moves.
     pub header_autohide: bool,
     /// The cover's play button: its size, and a bare glyph with no disc.
     pub cover_play_px: f32,

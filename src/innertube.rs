@@ -138,6 +138,50 @@ pub async fn timed_lyrics(http: &reqwest::Client, browse_id: &str) -> anyhow::Re
     Ok(answer.error_for_status()?.json().await?)
 }
 
+/// The day a video was uploaded, in days since 1970-01-01 (`None`: YouTube doesn't say).
+/// In music.youtube.com's player answer, also for a video it won't play. Needs no
+/// sign-in.
+pub async fn upload_date(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Option<i64>> {
+    use crate::webmusic::{UA, VERSION};
+    let body = json!({
+        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}},
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+    let answer: Value = http
+        .post("https://music.youtube.com/youtubei/v1/player")
+        .query(&[("prettyPrint", "false"), ("fields", "microformat/microformatDataRenderer(uploadDate,publishDate)")])
+        .header("User-Agent", UA)
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", VERSION)
+        .header("Origin", "https://music.youtube.com")
+        .timeout(std::time::Duration::from_secs(8))
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(parse_upload_date(&answer))
+}
+
+fn parse_upload_date(answer: &Value) -> Option<i64> {
+    let dates = &answer["microformat"]["microformatDataRenderer"];
+    ["uploadDate", "publishDate"].iter().find_map(|k| calendar_day(dates[k].as_str()?))
+}
+
+/// "2009-10-24" or "2009-10-24T23:57:33-07:00" as a day since 1970-01-01: the date as
+/// written, whatever its time zone.
+fn calendar_day(date: &str) -> Option<i64> {
+    let date = date.split('T').next()?;
+    let mut parts = date.split('-').map(|p| p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse::<u32>().ok())?);
+    let (y, m, d) = (i64::from(parts.next()??), parts.next()??, parts.next()??);
+    let day = crate::recap::days_from_civil(y, m, d);
+    // A month 13 or a February 30 comes back as another date.
+    (date.len() == 10 && parts.next().is_none() && crate::recap::civil_from_days(day) == (y, m, d)).then_some(day)
+}
+
 /// Opus (itag 251, about 130-160 kbps) when the song has it and `want` takes it, else AAC.
 pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, want: Want) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &VISIONOS).await?;
@@ -169,20 +213,58 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
                 bitrate: bitrate(f),
             })
         })
-        .ok_or_else(|| anyhow::anyhow!("no audio stream in {client_label} player response"))
+        .ok_or_else(|| {
+            // A broadcast still running has no file to it yet, only its playlist.
+            if resp["videoDetails"]["isLive"] == true { OnlyLive.into() } else { anyhow::anyhow!("no audio stream in {client_label} player response") }
+        })
+}
+
+/// It's a live stream, which `hls_audio` plays.
+#[derive(Debug)]
+pub struct OnlyLive;
+
+impl std::fmt::Display for OnlyLive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a live stream, not a file")
+    }
+}
+
+impl std::error::Error for OnlyLive {}
+
+/// Metadata for a live HLS audio stream whose media playlist keeps growing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HlsLive {
+    pub media_url: String,
+    /// Media sequence number of the first segment in `HlsStream::segments`.
+    pub media_sequence: u64,
+    pub target_duration_s: f64,
+    /// True when the playlist comes from a muxed MPEG-TS variant rather than audio-only ADTS.
+    pub transport_stream: bool,
 }
 
 /// The AAC stream as HLS segments: what plays where YouTube cuts the visionOS player's
-/// progressive URLs off at 1 MiB without a PO token (see `hls.rs`).
+/// progressive URLs off at 1 MiB without a PO token (see `hls.rs`), or for live broadcasts.
 pub struct HlsStream {
     /// Each segment's start (s) and URL.
     pub segments: Vec<(f64, String)>,
     pub duration_ms: u64,
     pub loudness_db: Option<f32>,
+    pub live: Option<HlsLive>,
+}
+
+/// Parsed HLS media playlist metadata and segments.
+#[derive(Debug, PartialEq)]
+pub(crate) struct HlsPlaylist {
+    pub segments: Vec<(f64, String)>,
+    pub duration_s: f64,
+    pub media_sequence: u64,
+    pub target_duration_s: f64,
+    pub ended: bool,
 }
 
 /// HLS audio: itag 234, the AAC-LC of itag 140. (233, HE-AAC, needs SBR, which
-/// Symphonia's decoder doesn't do.)
+/// Symphonia's decoder doesn't do.) Falls back to the lowest-bandwidth muxed variant
+/// for live streams that don't list a separate audio rendition.
 pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<HlsStream> {
     let resp = player(http, video_id, visitor_data).await?;
     let master_url = resp["streamingData"]["hlsManifestUrl"].as_str().ok_or_else(|| anyhow::anyhow!("no HLS manifest in visionOS player response"))?;
@@ -194,12 +276,37 @@ pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &st
     let aac = audio_format(formats, 140);
     let track = aac.and_then(|f| f["audioTrack"]["id"].as_str());
     let master = get(master_url.to_owned()).await?;
-    let media_url = hls_audio_playlist(&master, "234", track).ok_or_else(|| anyhow::anyhow!("no AAC audio (234) in the HLS manifest"))?;
-    let (segments, listed) = hls_segments(&get(media_url).await?);
-    anyhow::ensure!(!segments.is_empty(), "empty HLS audio playlist");
-    let duration_ms = aac.and_then(|f| f["approxDurationMs"].as_str()?.parse().ok()).unwrap_or((listed * 1000.0) as u64);
-    log::info!("visionOS: {video_id} HLS itag 234 ({} segments)", segments.len());
-    Ok(HlsStream { segments, duration_ms, loudness_db: loudness(&resp, aac.unwrap_or(&Value::Null)) })
+    let (media_url, transport_stream) = match hls_audio_playlist(&master, "234", track) {
+        Some(url) => (url, false),
+        None => (hls_muxed_playlist(&master).ok_or_else(|| anyhow::anyhow!("no AAC audio (234) in the HLS manifest"))?, true),
+    };
+    let playlist = hls_playlist(&get(media_url.clone()).await?);
+    anyhow::ensure!(!playlist.segments.is_empty(), "empty HLS audio playlist");
+    let loudness_db = loudness(&resp, aac.unwrap_or(&Value::Null));
+    if !playlist.ended {
+        // Start near the live edge (last 3 segments) so playback begins immediately without
+        // trailing far behind the broadcast, while keeping enough buffer to ride out jitter.
+        let keep = playlist.segments.len().min(3);
+        let skip = playlist.segments.len() - keep;
+        let segments = playlist.segments.into_iter().skip(skip).collect::<Vec<_>>();
+        let media_sequence = playlist.media_sequence + skip as u64;
+        log::info!("visionOS: {video_id} live HLS (seq {media_sequence}, {} initial segments, ts={transport_stream})", segments.len());
+        return Ok(HlsStream {
+            segments,
+            duration_ms: 0,
+            loudness_db,
+            live: Some(HlsLive {
+                media_url,
+                media_sequence,
+                target_duration_s: playlist.target_duration_s,
+                transport_stream,
+            }),
+        });
+    }
+    anyhow::ensure!(!transport_stream, "no AAC audio (234) in the HLS manifest");
+    let duration_ms = aac.and_then(|f| f["approxDurationMs"].as_str()?.parse().ok()).unwrap_or((playlist.duration_s * 1000.0) as u64);
+    log::info!("visionOS: {video_id} HLS itag 234 ({} segments)", playlist.segments.len());
+    Ok(HlsStream { segments: playlist.segments, duration_ms, loudness_db, live: None })
 }
 
 /// The URI of an HLS master playlist's audio rendition in `group`: the one of `track`
@@ -215,20 +322,59 @@ fn hls_audio_playlist(master: &str, group: &str, track: Option<&str>) -> Option<
     Some(uri[..uri.find('"')?].to_owned())
 }
 
-/// A media playlist's segments, each one's start (s, the `#EXTINF` durations before it)
-/// and URL, and their length in all.
-fn hls_segments(media: &str) -> (Vec<(f64, String)>, f64) {
-    let (mut out, mut at, mut dur) = (Vec::new(), 0.0, 0.0);
+/// The lowest-bandwidth `#EXT-X-STREAM-INF` variant URI in a master playlist.
+fn hls_muxed_playlist(master: &str) -> Option<String> {
+    let mut best: Option<(u64, String)> = None;
+    let mut pending_bw: Option<u64> = None;
+    for line in master.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let bw = rest
+                .split(',')
+                .find_map(|p| p.trim().strip_prefix("BANDWIDTH="))
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(u64::MAX);
+            pending_bw = Some(bw);
+        } else if !line.is_empty() && !line.starts_with('#') && let Some(bw) = pending_bw.take()
+            && best.as_ref().is_none_or(|(b, _)| bw < *b)
+        {
+            best = Some((bw, line.to_owned()));
+        }
+    }
+    best.map(|(_, url)| url)
+}
+
+/// Parses an HLS media playlist, including sequence number, target duration, and `#EXT-X-ENDLIST`.
+pub(crate) fn hls_playlist(media: &str) -> HlsPlaylist {
+    let (mut segments, mut at, mut dur) = (Vec::new(), 0.0, 0.0);
+    let mut media_sequence = 0;
+    let mut target_duration_s = 5.0;
+    let mut ended = false;
     for line in media.lines().map(str::trim) {
-        if let Some(d) = line.strip_prefix("#EXTINF:") {
+        if let Some(seq) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            media_sequence = seq.trim().parse().unwrap_or(0);
+        } else if let Some(td) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            if let Ok(v) = td.trim().parse::<f64>() && v.is_finite() && v > 0.0 {
+                target_duration_s = v;
+            }
+        } else if line == "#EXT-X-ENDLIST" {
+            ended = true;
+        } else if let Some(d) = line.strip_prefix("#EXTINF:") {
             dur = d.split(',').next().and_then(|d| d.trim().parse().ok()).unwrap_or(0.0);
         } else if !line.is_empty() && !line.starts_with('#') {
-            out.push((at, line.to_owned()));
+            segments.push((at, line.to_owned()));
             at += dur;
             dur = 0.0;
         }
     }
-    (out, at)
+    HlsPlaylist { segments, duration_s: at, media_sequence, target_duration_s, ended }
+}
+
+/// A media playlist's segments, each one's start (s, the `#EXTINF` durations before it)
+/// and URL, and their length in all.
+#[cfg(test)]
+fn hls_segments(media: &str) -> (Vec<(f64, String)>, f64) {
+    let p = hls_playlist(media);
+    (p.segments, p.duration_s)
 }
 
 /// A video's H.264 in fragmented MP4, the only video this app decodes.
@@ -471,6 +617,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn upload_dates_are_the_day_as_written() {
+        let day = crate::recap::days_from_civil(2009, 10, 24);
+        assert_eq!(calendar_day("2009-10-24T23:57:33-07:00"), Some(day));
+        assert_eq!(calendar_day("2009-10-24"), Some(day));
+        assert!(calendar_day("2024-02-29").is_some());
+        for bad in ["", "T", "2009", "2009-10", "2009-13-01", "2009-00-10", "2009-10-00", "2023-02-29", "2009-1-2", "2009-10-24-1", "2009-+1-24", "-009-10-24", "Oct 24, 2009", "4294967295-10-24"] {
+            assert_eq!(calendar_day(bad), None, "{bad}");
+        }
+
+        let answer = |dates: Value| json!({"microformat": {"microformatDataRenderer": dates}});
+        assert_eq!(parse_upload_date(&answer(json!({"uploadDate": "2009-10-24T23:57:33-07:00", "publishDate": "2010-01-01"}))), Some(day));
+        assert_eq!(parse_upload_date(&answer(json!({"uploadDate": "soon", "publishDate": "2009-10-24"}))), Some(day));
+        assert_eq!(parse_upload_date(&answer(json!({"uploadDate": 20091024}))), None);
+        // A video that's gone.
+        assert_eq!(parse_upload_date(&json!({})), None);
+    }
+
+    #[test]
     fn no_text_of_an_error_page_is_logged() {
         let denied = r#"{"error": {"code": 403, "message": "Your IP 203.0.113.7", "status": "PERMISSION_DENIED"}}"#;
         assert_eq!(error_page(denied), format!("PERMISSION_DENIED, {} bytes", denied.len()));
@@ -508,6 +672,11 @@ mod tests {
         // A duration that doesn't read counts as 0 s: the song still plays.
         let odd = "#EXTM3U\n#EXTINF:7.0,\nhttps://s/0\n#EXTINF:abc,\nhttps://s/1\n#EXTINF:5.0,\nhttps://s/2\n#EXT-X-ENDLIST\n";
         assert_eq!(hls_segments(odd), (vec![(0.0, "https://s/0".to_owned()), (7.0, "https://s/1".to_owned()), (7.0, "https://s/2".to_owned())], 12.0));
+        let live = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:42\n#EXTINF:5.0,\nhttps://s/42\n#EXTINF:5.0,\nhttps://s/43\n";
+        let parsed = hls_playlist(live);
+        assert_eq!((parsed.media_sequence, parsed.target_duration_s, parsed.ended), (42, 6.0, false));
+        assert_eq!(parsed.segments.len(), 2);
+        assert_eq!(hls_muxed_playlist(master).as_deref(), Some("https://m/video.m3u8"));
     }
 
     #[test]

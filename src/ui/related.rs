@@ -150,6 +150,7 @@ mod tests {
             own: false,
             speed_dial: false,
             more: None,
+            not_interested: Default::default(),
             kind: ShelfKind::Cards(Vec::new()),
         }
     }

@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube didn't respond properly
 backend-offline = Can't reach YouTube Music. Downloaded songs still play, from Library › Downloads.
 backend-offline-in-downloads = Can't reach YouTube Music. Downloaded songs still play.
 backend-offline-proxy = Can't reach YouTube Music through the proxy (Settings › Network › Proxy). Downloaded songs still play.
+backend-offline-dns = Can't reach YouTube Music using your DNS over HTTPS setting (Settings › Network › DNS over HTTPS). Downloaded songs still play.
 backend-unreachable = can't reach YouTube Music
 backend-stream-refused = YouTube refused each stream it had for this song lately; try again later
 backend-tool-downloading = { $name } is still downloading; try again in a moment

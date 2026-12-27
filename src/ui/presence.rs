@@ -229,7 +229,8 @@ fn name_field(ui: &mut Ui, name: &mut String) {
 fn example(app_icon: &'static str) -> Presence {
     let now = crate::unix_ms() as i64;
     Presence {
-        video_id: String::new(),
+        // Only for its links to be there: this one is never sent.
+        video_id: "example".into(),
         title: crate::tr!("discord-song-title").into(),
         artist: crate::tr!("ui-artist").into(),
         artist_id: None,

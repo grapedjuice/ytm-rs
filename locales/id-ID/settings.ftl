@@ -629,6 +629,19 @@ settings-proxy-timed-out = proxy tidak merespons tepat waktu.
 settings-proxy-sign-in-refused = proxy tidak menerima nama pengguna atau kata sandi.
 settings-proxy-not-found = tidak dapat menemukan alamat proxy tersebut.
 settings-proxy-restart-desc = Pengaturan proxy baru dipakai mulai dari peluncuran berikutnya.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Cari alamat server lewat HTTPS sebagai pengganti DNS sistem. Diabaikan saat proxy aktif.
+settings-dns-desc-macos = Cari alamat server lewat HTTPS sebagai pengganti DNS sistem. Diabaikan saat proxy aktif; jendela login di macOS tetap memakai DNS sistem.
+settings-dns-system = Pakai DNS sistem
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = URL DNS-over-HTTPS
+settings-dns-custom-note = Alamat server DNS-over-HTTPS RFC 8484 apa saja (https://).
+# Under the DNS URL, when it isn't a valid DoH address.
+settings-dns-not-an-address = alamat tersebut bukan URL DNS-over-HTTPS, contoh: https://1.1.1.1/dns-query
+settings-dns-scheme = gunakan alamat https://
+settings-dns-no-host = alamat memerlukan host
+settings-dns-restart-desc = Pengaturan DNS baru dipakai mulai dari peluncuran berikutnya.
 
 ## Storage
 

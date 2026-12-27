@@ -20,7 +20,7 @@ pub const MAX_BYTES: u64 = 1 << 20;
 /// The preferences a settings file holds, by their key in the app's saved settings.
 pub const KEYS: &[&str] = &[
     // Playback
-    "autoplay", "double_click_to_play", "smart_shuffle", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
+    "autoplay", "double_click_to_play", "queue_up_next", "smart_shuffle", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
     "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "music_premium", "play_songs", "show_video", "video_quality",
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "podcast_speed", "keep_pitch", "reverb_room", "sing_on", "sing_level", "sing_model",
@@ -37,9 +37,9 @@ pub const KEYS: &[&str] = &[
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
-    "smooth_scroll", "rubber_band", "seek_knob_always", "quality_badge", "centered_search_bar", "artist_column", "hide_covers", "time_left", "sidebar_collapsed", "np_art",
+    "high_refresh", "smooth_scroll", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside",
     // Lyrics
-    "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_offset",
+    "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_offset",
     "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",
     // Window, mini player, tray
     "close_to_tray", "tray_click_plays", "window_on_top", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
@@ -59,7 +59,7 @@ const NUMBERS: &[&str] = &[
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
     "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
-    "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_weight",
+    "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_weight",
     "lyric_look", "lyric_font", "update_channel", "sing_model",
 ];
 /// No text preference comes close to this long.
@@ -183,7 +183,8 @@ impl App {
                 }
             }
             Picked::Import(Err(bad)) => self.toast(bad.say()),
-            Picked::Import(Ok(settings)) => {
+            Picked::Import(Ok(mut settings)) => {
+                from_elsewhere(&mut settings);
                 for (k, v) in &settings {
                     storage.set_string(k, v.clone());
                 }
@@ -194,6 +195,15 @@ impl App {
                 self.restart(ctx);
             }
         }
+    }
+}
+
+/// Mark imported settings as none the paired phones know of, if there's something in them that's
+/// kept the same with those: what's missing was deleted by nobody, and mustn't go from a phone.
+fn from_elsewhere(settings: &mut BTreeMap<String, String>) {
+    let kept_the_same = ["hidden_tracks", "hidden_song_titles", "hidden_artists", "eq", "eq_gains", "eq_no_clip", "normalize"];
+    if kept_the_same.iter().any(|k| settings.contains_key(*k)) {
+        settings.insert(crate::aerilink::STAMP.to_owned(), crate::aerilink::IMPORTED.to_string());
     }
 }
 
@@ -227,6 +237,7 @@ mod tests {
         let saved: BTreeMap<&str, &str> = BTreeMap::from([
             ("theme", "midnight"),
             ("lyric_skip_languages", "de,ro"),
+            ("lyric_skip_romanization", "bn"),
             ("eq_gains", "1,2,3"),
             ("lyric_pins", "{\"song\":\"pinned\"}"),
             ("lyric_song_offsets", "{\"song\":0.5}"),
@@ -242,17 +253,18 @@ mod tests {
             ("autostart", "tray"),
             ("jam_name", "Me"),
             ("remote_enabled", "1"),
+            ("link_enabled", "1"),
             ("pinned_a", "wasapi:desk-card"),
             ("pinned_a_name", "Desk Speakers"),
             ("pinned_b", "wasapi:usb-headset"),
             ("pinned_b_name", "USB Headset"),
         ]);
         let text = export(|k| saved.get(k).map(|v| (*v).to_owned()));
-        for kept_out in ["account_cache", "recent_searches", "quiet song", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
+        for kept_out in ["account_cache", "recent_searches", "quiet song", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "link_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
-        assert_eq!(back, BTreeMap::from([("eq_gains".to_owned(), "1,2,3".to_owned()), ("theme".to_owned(), "midnight".to_owned()), ("lyric_skip_languages".to_owned(), "de,ro".to_owned())]));
+        assert_eq!(back, BTreeMap::from([("eq_gains".to_owned(), "1,2,3".to_owned()), ("theme".to_owned(), "midnight".to_owned()), ("lyric_skip_languages".to_owned(), "de,ro".to_owned()), ("lyric_skip_romanization".to_owned(), "bn".to_owned())]));
     }
 
     #[test]
@@ -261,12 +273,25 @@ mod tests {
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
             "account_cache", "session", "window", "egui", "download_dir", "download_default", "download_move_asked", "output_device", "output_device_name", "autostart", "jam_name",
-            "remote_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
+            "remote_enabled", "link_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
             "mini_x11", "pinned_a", "pinned_a_name", "pinned_b", "pinned_b_name",
         ];
         for k in KEYS {
             assert!(!never.contains(k), "{k}");
         }
+    }
+
+    #[test]
+    fn imported_settings_are_none_a_phone_knows_of() {
+        // A number in the file is of another computer's, or of long ago.
+        let text = r#"{"app":"ytm-rs settings","version":1,"settings":{"hidden_tracks":"[]","link_stamp":"7"}}"#;
+        let mut settings = parse(text).unwrap();
+        assert!(!settings.contains_key("link_stamp"));
+        from_elsewhere(&mut settings);
+        assert_eq!(settings["link_stamp"].parse(), Ok(crate::aerilink::IMPORTED));
+        let mut settings = BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]);
+        from_elsewhere(&mut settings);
+        assert_eq!(settings.len(), 1);
     }
 
     #[test]

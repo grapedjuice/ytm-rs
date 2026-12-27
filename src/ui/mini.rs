@@ -1568,6 +1568,13 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
         }
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            static LAST_HYPR_MINI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if LAST_HYPR_MINI.swap(mini, std::sync::atomic::Ordering::Relaxed) != mini {
+                std::thread::spawn(move || hypr_sync(mini));
+            }
+        }
         self.limits_scale = Some(ctx.pixels_per_point());
     }
 }
@@ -3063,6 +3070,84 @@ fn close_window(app: &mut App, ctx: &egui::Context) {
     match CLOSE {
         CloseButton::LikeFullWindow => ctx.send_viewport_cmd(ViewportCommand::Close),
         CloseButton::Expand => app.actions.push(Action::Mini(false)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn hypr_client_flags() -> Option<(bool, bool)> {
+    let out = std::process::Command::new("hyprctl")
+        .args(["clients", "-j"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let clients: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let c = clients.as_array()?.iter().find(|c| c.get("class").and_then(|v| v.as_str()) == Some("ytm-rs"))?;
+    let floating = c.get("floating").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pinned = c.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+    Some((floating, pinned))
+}
+
+#[cfg(target_os = "linux")]
+fn hypr_dispatch(cmd: &str, arg: Option<&str>) -> bool {
+    let mut c = std::process::Command::new("hyprctl");
+    c.arg("dispatch").arg(cmd);
+    if let Some(arg) = arg {
+        c.arg(arg);
+    }
+    c.stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"ok")
+}
+
+#[cfg(target_os = "linux")]
+fn hypr_set_floating(floating: bool) {
+    let (classic, lua) = if floating {
+        ("setfloating", "hl.dsp.window.float({ action = \"set\", window = \"class:ytm-rs\" })")
+    } else {
+        ("settiled", "hl.dsp.window.float({ action = \"unset\", window = \"class:ytm-rs\" })")
+    };
+    if !hypr_dispatch(classic, Some("class:ytm-rs")) {
+        hypr_dispatch(lua, None);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn hypr_toggle_pin() {
+    if !hypr_dispatch("pin", Some("class:ytm-rs")) {
+        hypr_dispatch("hl.dsp.window.pin({ window = \"class:ytm-rs\" })", None);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn hypr_sync(mini: bool) {
+    // Serialize transitions so rapid mini-player toggles cannot leave the window half-updated.
+    static HYPR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = HYPR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if mini {
+        if let Some((floating, _)) = hypr_client_flags()
+            && !floating
+        {
+            hypr_set_floating(true);
+        }
+        if let Some((floating, pinned)) = hypr_client_flags()
+            && floating
+            && !pinned
+        {
+            hypr_toggle_pin();
+        }
+    } else {
+        if let Some((_, pinned)) = hypr_client_flags()
+            && pinned
+        {
+            hypr_toggle_pin();
+        }
+        if let Some((floating, _)) = hypr_client_flags()
+            && floating
+        {
+            hypr_set_floating(false);
+        }
     }
 }
 

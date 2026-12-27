@@ -825,6 +825,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         Some(crate::update::State::Available { version, .. }) => (Some(version), true),
         _ => (None, false),
     };
+    let ready = ready.filter(|v| app.update_dismissed.as_deref() != Some(v.as_str()));
     // Settings' row, however tall the theme makes it, the transfer card and the update's:
     // the list ends above them rather than run under them.
     // Each card is 6 pt and the gap egui leaves below its row, then the card: the transfer's
@@ -1070,7 +1071,27 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("Aeri {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
             }
-            if resp.clicked() && available {
+            let mut dismiss = false;
+            if a > 0.5 && widgets::pointer_on(&resp) {
+                let x = Rect::from_center_size(pos2(rect.right() - 15.0, rect.top() + 15.0), Vec2::splat(20.0));
+                let xr = named(ui.interact(x, resp.id.with("dismiss"), Sense::click()), crate::tr!("window-dismiss"))
+                    .on_hover_text(crate::tr!("window-dismiss"))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if xr.hovered() {
+                    ui.painter().circle_filled(x.center(), 10.0, theme::glass(0.18));
+                }
+                icon_at(ui, x.center(), icon::X, 12.0, if xr.hovered() { theme::text() } else { theme::with_alpha(theme::text(), 0.72) });
+                dismiss |= xr.clicked();
+            }
+            widgets::context_popup(&resp).show(|ui| {
+                widgets::menu_body(ui, 150.0);
+                if widgets::menu_action(ui, Some(icon::X), crate::tr!("window-dismiss")) {
+                    dismiss = true;
+                }
+            });
+            if dismiss {
+                app.update_dismissed = Some(v.clone());
+            } else if resp.clicked() && available {
                 app.notes_dialog = Some(super::notes::NotesDialog { version: v.clone(), ready: true });
             } else {
                 restart = resp.clicked();

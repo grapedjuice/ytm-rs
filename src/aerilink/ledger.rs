@@ -989,14 +989,14 @@ mod tests {
         let many: BTreeMap<String, String> = (0..MAX_ITEMS + 1).map(|i| (format!("p:{i}:dQw4w9WgXcQ"), i.to_string())).collect();
         assert!(l.walk(Kind::Plays, &many, NOW).is_empty());
         // More than anything else that's kept the same still comes in.
-        assert_eq!(l.wanted(Kind::Plays, &times(&[("p:new:dQw4w9WgXcQ".into(), 1)]), 0), ["p:new:dQw4w9WgXcQ"]);
+        assert_eq!(l.wanted(Kind::Plays, &times(&[("p:new:dQw4w9WgXcQ", 1)]), 0), ["p:new:dQw4w9WgXcQ"]);
         // Cleared here: nothing is told of it, and what was played there stays there.
         l.walk(Kind::Plays, &items(&[]), NOW + 1);
         assert!(told(&l, Kind::Plays).is_empty());
         let theirs: BTreeMap<String, i64> = many.keys().map(|id| (id.clone(), 1)).collect();
         assert!(l.wanted(Kind::Plays, &theirs, 0).is_empty());
         // And what was played since still has room, rather than the lot that was cleared taking it.
-        assert_eq!(l.wanted(Kind::Plays, &times(&[("p:new:dQw4w9WgXcQ".into(), 1)]), 0), ["p:new:dQw4w9WgXcQ"]);
+        assert_eq!(l.wanted(Kind::Plays, &times(&[("p:new:dQw4w9WgXcQ", 1)]), 0), ["p:new:dQw4w9WgXcQ"]);
         assert_eq!(accepts(&l, Kind::Plays, "p:new:dQw4w9WgXcQ", 1, false, NOW, 0), Some(1));
     }
 

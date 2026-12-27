@@ -388,7 +388,7 @@ async fn a_phone_pairs_and_connects() {
     let mut phone = desk.session(PHONE, &key, &ALL).await;
     let (serial, kinds) = desk.opened().await;
     // Sources aren't switched on for it here.
-    assert_eq!(kinds, [Kind::Sound, Kind::Hidden]);
+    assert_eq!(kinds, [Kind::Sound, Kind::Hidden, Kind::Plays]);
     phone.say(json!({ "t": "cmd", "n": 1, "k": "pause" })).await;
     assert_eq!(desk.asked().await, Ask::Cmd { n: 1, cmd: Cmd::Pause { moved: false } });
     {
@@ -689,19 +689,28 @@ fn a_play_is_told_apart_by_when_it_started_and_its_song() {
 async fn plays_come_over_as_they_are() {
     let desk = desk().await;
     desk.knows(PHONE, [1; 32], false);
-    let mut phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden, Kind::Plays]);
+}
+
+#[test]
+fn a_play_comes_as_its_id_names_it() {
     let play = json!({ "started_ms": 5, "video_id": "dQw4w9WgXcQ", "title": "Song", "artists": ["Artist"], "heard_ms": 100_000, "length_ms": 200_000, "ended": "done" });
-    phone.say(json!({
-        "t": "put", "kind": "plays", "items": [
-            { "id": "p:5:dQw4w9WgXcQ", "at": 9, "data": play },
+    // An id that isn't a play's is dropped; a deleted one goes on to the ledger, which has no
+    // deletions of plays.
+    assert_eq!(
+        read(json!({ "t": "put", "kind": "plays", "items": [
+            { "id": "p:5:dQw4w9WgXcQ", "at": 9, "data": play.clone() },
             { "id": "p:x:dQw4w9WgXcQ", "at": 9, "data": play },
             { "id": "p:6:aaaaaaaaaaa", "at": 9, "del": true },
-        ],
-    })).await;
-    assert_eq!(
-        desk.asked().await,
-        Ask::Put { kind: Kind::Plays, items: vec![Item { id: "p:5:dQw4w9WgXcQ".to_owned(), at: When::told(9, 0, crate::unix_ms()), data: Some(play) }] }
+        ] })),
+        Some(Ask::Put {
+            kind: Kind::Plays,
+            items: vec![
+                Item { id: "p:5:dQw4w9WgXcQ".into(), at: 9.into(), data: Some(play) },
+                Item { id: "p:6:aaaaaaaaaaa".into(), at: 9.into(), data: None },
+            ],
+        })
     );
 }
 

@@ -1081,7 +1081,7 @@ impl App {
             let (tx, read) = bounded(1);
             let b = self.backend.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(read_plays(&b.data_dir(), changes));
+                let _ = tx.send(read_plays(b.data_dir(), changes));
                 b.wake();
             });
             self.phones.plays = PlaysRead::Reading(read);
@@ -1264,7 +1264,7 @@ impl App {
         let (mut taken, mut plays, mut fresh) = (Vec::new(), Vec::new(), Vec::new());
         for item in items {
             // The play has to be the one its id names, or it's no use here.
-            let play = item.data.as_ref().and_then(|v| crate::history::Play::of(v));
+            let play = item.data.as_ref().and_then(crate::history::Play::of);
             let id = play.as_ref().and_then(|p| play_id(p.started_ms, &p.song.id));
             if id.as_deref() != Some(item.id.as_str()) {
                 taken.push((item.id, item.at, true));

@@ -937,8 +937,8 @@ mod tests {
         assert!(!skipped(10_000, End::Stopped.word()), "it went on to a phone, or nothing came after it");
     }
 
-    /// The play `id` of `song`, heard for `heard`, ended `done`, as one from another device.
-    fn play(id: &str, song: &Song, started_ms: u64, heard_ms: u64) -> Play {
+    /// The play of `song`, heard for `heard`, ended `done`, as one from another device.
+    fn play(song: &Song, started_ms: u64, heard_ms: u64) -> Play {
         Play {
             song: song.clone(),
             started_ms,
@@ -977,7 +977,7 @@ mod tests {
             assert!(Play::of(&line).is_none(), "{}", line);
         }
         // Held to what it may be: no end of the world, no cover from elsewhere.
-        let held = Play::of(&serde_json::json!({ "started_ms": 1, "video_id": "dQw4w9WgXcQ", "title": "\u{202e}Song\u{7}", "artists": ["Artist"], "utc_offset_min": 99_999, "heard_ms": 9_000_000_000, "ended": "whatever", "art": "http://not.ours/x.jpg" })).unwrap();
+        let held = Play::of(&serde_json::json!({ "started_ms": 1, "video_id": "dQw4w9WgXcQ", "title": "\u{202e}Song\u{7}", "artists": ["Artist"], "utc_offset_min": 99_999, "heard_ms": 9_000_000_000u64, "ended": "whatever", "art": "http://not.ours/x.jpg" })).unwrap();
         assert_eq!((held.song.title.as_str(), held.utc_offset_min, held.heard_ms, held.ended.as_str(), held.song.art.as_deref()), ("Song", 1080, 604_800_000, "stopped", None));
     }
 
@@ -988,25 +988,24 @@ mod tests {
             let mut db = open(&dir).unwrap();
             let id = begin(&mut db, &song("a"), None, None, 5).unwrap();
             finish(&db, id, 30_000, End::Done).unwrap();
-            let same = play("a", &song("a"), 5, 30_000);
-            let other = play("b", &song("b"), 6, 100_000);
+            let same = play(&song("a"), 5, 30_000);
+            let other = play(&song("b"), 6, 100_000);
             assert_eq!(merge(&mut db, &[same, other]).unwrap(), 1);
         }
-        let db = open(&dir).unwrap();
-        let mut q = db.prepare("SELECT song_id, started_ms, heard_ms, ended, context FROM plays ORDER BY started_ms").unwrap();
-        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
-        assert_eq!(rows, [("a".into(), 5, 30_000, "done".into(), None), ("b".into(), 6, 100_000, "done".into(), Some("album".into()))]);
+        {
+            let db = open(&dir).unwrap();
+            let mut q = db.prepare("SELECT song_id, started_ms, heard_ms, ended, context FROM plays ORDER BY started_ms").unwrap();
+            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+            assert_eq!(rows, [("a".into(), 5, 30_000, "done".into(), None), ("b".into(), 6, 100_000, "done".into(), Some("album".into()))]);
+        }
         // What's here already, as one from another device: nothing new comes of it.
-        drop(db);
-        let mut db = open(&dir).unwrap();
-        assert_eq!(merge(&mut db, &[play("b", &song("b"), 6, 100_000)]).unwrap(), 0);
-        drop(db);
+        assert_eq!(merge(&mut open(&dir).unwrap(), &[play(&song("b"), 6, 100_000)]).unwrap(), 0);
         // The whole of it reads back as it went in.
-        let all = plays(&dir).unwrap().unwrap();
+        let all = super::plays(&dir).unwrap().unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!((all[1].song.id.as_str(), all[1].started_ms, all[1].heard_ms, all[1].ended.as_str(), all[1].context.as_ref().map(|(kind, _)| kind.as_str())), ("b", 6, 100_000, "done", Some("album")));
         // Nothing is read where there's no history.
-        assert_eq!(plays(&dir.join("nowhere")).unwrap(), None);
+        assert_eq!(super::plays(&dir.join("nowhere")).unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1016,7 +1015,7 @@ mod tests {
         let status = Arc::new(AudioStatus::default());
         let mut h = History::start(&dir, status, true);
         let before = h.changes();
-        h.merge(vec![play("b", &song("b"), 6, 100_000)]);
+        h.merge(vec![play(&song("b"), 6, 100_000)]);
         quit(&mut h);
         assert!(h.changes() > before);
         let _ = std::fs::remove_dir_all(&dir);

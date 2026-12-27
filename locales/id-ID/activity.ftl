@@ -37,7 +37,7 @@ status-song-sound-forgotten =
     }
 status-queue-changed = Antrean telah berubah, sehingga tidak dapat dibatalkan
 status-video-unavailable = Video ini tidak dapat ditampilkan
-status-upload-deleted = Dihapus dari unggahan kamu
+status-upload-deleted = Dihapus dari unggahan Anda
 status-disliked = Lagu ditandai tidak suka
 status-dislike-failed = Gagal menandai lagu tidak suka
 status-undisliked = Tanda tidak suka dihapus

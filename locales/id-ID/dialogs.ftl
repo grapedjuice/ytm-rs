@@ -109,7 +109,7 @@ dialog-export-json = Simpan sebagai JSON…
 dialog-export-extension = Gunakan ekstensi file .{ $extension } untuk format ini.
 
 dialog-move-downloads-title = ytm-rs sekarang bernama Aeri
-dialog-move-downloads-body = Musik yang kamu unduh ada di folder lama. Pindahkan ke folder baru?
+dialog-move-downloads-body = Musik yang Anda unduh ada di folder lama. Pindahkan ke folder baru?
 dialog-move-downloads-from = Folder lama
 dialog-move-downloads-to = Folder baru
 dialog-move-downloads = Pindahkan ke Aeri

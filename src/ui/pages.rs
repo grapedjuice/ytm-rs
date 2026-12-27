@@ -1864,10 +1864,15 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 } else {
                     0.0
                 };
-                let run_extra = if run.is_some() { 90.0 } else { 0.0 };
-                // Play + optional Resume + Shuffle + up to 4 icon buttons (Select, Library, Download, More),
-                // their 10 px gaps, and the 16 px margin before `find_tools` (+ 8 px rounding slack).
-                play_w + resume_w + shuffle_w + 4.0 * 38.0 + 5.0 * 10.0 + run_extra + 24.0
+                let download_w = match run {
+                    Some((.., true)) => widgets::pill_width(ui, crate::tr!("ui-stopping"), None),
+                    Some((done, total, false)) => widgets::pill_width(ui, &tr!("ui-download-progress", done = done, total = total), Some(icon::X)),
+                    None => 38.0,
+                };
+                // Play + optional Resume + Shuffle + up to 3 icon buttons (Select, Library, More)
+                // + Download (38 px icon or active progress pill), their 10 px gaps, and the 16 px
+                // margin before `find_tools` (+ 8 px rounding slack).
+                play_w + resume_w + shuffle_w + 3.0 * 38.0 + download_w + 5.0 * 10.0 + 24.0
             } else {
                 820.0
             };

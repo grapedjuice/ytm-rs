@@ -2788,7 +2788,7 @@ impl eframe::App for App {
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         theme::set_rubber_band(ctx, self.rubber_band);
-        if theme::set_always_show_scrollbars(self.always_show_scrollbars) {
+        if theme::set_always_show_scrollbars(self.always_show_scrollbars) && self.chrome_applied.is_some() {
             self.chrome_applied = Some(String::new());
         }
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());

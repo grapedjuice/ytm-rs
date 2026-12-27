@@ -398,6 +398,13 @@ impl Ledger {
         super::saves::later(move || crate::vault::delete(VAULT, &dir));
     }
 
+    /// The same for the listening history alone, which is kept in `link.json` with the rest.
+    pub fn forget_plays(&mut self, data_dir: &Path) {
+        self.kinds.remove(&Kind::Plays);
+        self.unsaved = true;
+        self.save(data_dir);
+    }
+
     /// Whether there were any sources here at the last look.
     pub fn has_sources(&self) -> bool {
         self.kinds.get(&Kind::Sources).is_some_and(|marks| marks.iter().any(|(id, m)| !m.del && id != super::ORDER))
@@ -483,14 +490,20 @@ impl Ledger {
         }
     }
 
+    /// How many items of `kind` are held here (not deleted): the room there is for more. A
+    /// deleted one doesn't take room, so a history that was cleared or trimmed must not keep
+    /// what was played since from coming over. Counted by whoever asks for many items in a row,
+    /// rather than once for each of them.
+    pub fn held(&self, kind: Kind) -> usize {
+        self.kinds.get(&kind).map_or(0, |m| m.values().filter(|m| !m.del).count())
+    }
+
     /// Of what a phone has (`times`, as it told them), what to ask it for: what's later than
     /// ours, and what isn't here at all, or was deleted here before `since`. With neither ever
     /// changed (both at 0) nothing is asked for: the phone settles those, and tells.
     pub fn wanted(&self, kind: Kind, theirs: &BTreeMap<String, i64>, since: u64) -> Vec<String> {
         let marks = self.kinds.get(&kind);
-        // A deleted one doesn't take room: a history that was cleared or trimmed must not keep
-        // what was played since from coming over.
-        let mut room = kind.limit().saturating_sub(marks.map_or(0, |m| m.values().filter(|m| !m.del).count()));
+        let mut room = kind.limit().saturating_sub(self.held(kind));
         theirs
             .iter()
             .filter(|(id, at)| {
@@ -516,12 +529,13 @@ impl Ledger {
     }
 
     /// When an item a phone sent changed, if that's to be taken: it's later than ours, or
-    /// isn't here and there's room for it with the `coming` ones that are taken along with it.
+    /// isn't here and there's room for it with the `coming` ones that are taken along with it,
+    /// `held` being how many are held here ([Ledger::held]), counted once for a whole message.
     /// Ours counts as it does to that phone (`since`). One from a clock that runs ahead changed
     /// now, and so did one that isn't later than what it takes the place of, which only didn't
     /// count there: whoever else knows of that hears that this came after it.
     #[allow(clippy::too_many_arguments)]
-    pub fn accepts(&self, kind: Kind, id: &str, when: When, del: bool, now: u64, coming: usize, since: u64) -> Option<When> {
+    pub fn accepts(&self, kind: Kind, id: &str, when: When, del: bool, now: u64, held: usize, coming: usize, since: u64) -> Option<When> {
         let when = if when.at > now + AHEAD { When { at: now, ..when } } else { when };
         if del && !kind.deletes() {
             return None;
@@ -532,7 +546,7 @@ impl Ledger {
                 let when = if mine.at > 0 && mine.at >= when.at { When::now(Some(mine), now) } else { when };
                 newer.then_some(when)
             }
-            None => (!del && self.kinds.get(&kind).map_or(0, |m| m.values().filter(|m| !m.del).count()) + coming < kind.limit()).then_some(when),
+            None => (!del && held + coming < kind.limit()).then_some(when),
         }
     }
 
@@ -592,7 +606,7 @@ mod tests {
     }
 
     fn accepts(l: &Ledger, kind: Kind, id: &str, at: u64, del: bool, now: u64, coming: usize) -> Option<u64> {
-        l.accepts(kind, id, at.into(), del, now, coming, 0).map(|when| when.at)
+        l.accepts(kind, id, at.into(), del, now, l.held(kind), coming, 0).map(|when| when.at)
     }
 
     /// Everything `from` has that `to` wants, taken as it is.
@@ -600,7 +614,7 @@ mod tests {
         let ids = to.wanted(kind, &told(from, kind), 0);
         for id in &ids {
             let m = &from.kinds[&kind][id];
-            let at = to.accepts(kind, id, m.at.into(), m.del, now, 0, 0).expect("wanted, so taken");
+            let at = to.accepts(kind, id, m.at.into(), m.del, now, to.held(kind), 0, 0).expect("wanted, so taken");
             to.taken(kind, id, (!m.del).then_some(m.h.as_str()), at, false);
         }
         ids
@@ -998,6 +1012,27 @@ mod tests {
         // And what was played since still has room, rather than the lot that was cleared taking it.
         assert_eq!(l.wanted(Kind::Plays, &times(&[("p:new:dQw4w9WgXcQ", 1)]), 0), ["p:new:dQw4w9WgXcQ"]);
         assert_eq!(accepts(&l, Kind::Plays, "p:new:dQw4w9WgXcQ", 1, false, NOW, 0), Some(1));
+    }
+
+    #[test]
+    fn a_first_sync_of_twenty_thousand_plays_is_taken_in_one_go() {
+        // A history worth of plays, as a first sync of it arrives. Every item of a message asks
+        // whether to take it, so counting what's held for each one would make this take minutes;
+        // the one asking counts once and passes it on instead.
+        let many: BTreeMap<String, String> = (0..20_000).map(|i| (format!("p:{i}:dQw4w9WgXcQ"), i.to_string())).collect();
+        let theirs: BTreeMap<String, i64> = many.keys().map(|id| (id.clone(), 1)).collect();
+        let mut l = Ledger::default();
+        assert_eq!(l.wanted(Kind::Plays, &theirs, 0).len(), 20_000);
+        let (held, mut coming) = (l.held(Kind::Plays), 0);
+        for (id, h) in &many {
+            let when = l.accepts(Kind::Plays, id, 1.into(), false, NOW, held, coming, 0).expect("it was asked for");
+            l.taken(Kind::Plays, id, Some(h), when, false);
+            coming += 1;
+        }
+        assert_eq!(l.held(Kind::Plays), 20_000);
+        assert_eq!(told(&l, Kind::Plays).len(), 20_000);
+        // What's here already isn't asked for again.
+        assert!(l.wanted(Kind::Plays, &theirs, 0).is_empty());
     }
 
     #[test]

@@ -147,7 +147,7 @@ fn a_sources_address_is_held_to_whats_typed_in() {
 // ---- a phone ----
 
 fn pocket(id: &str, key: [u8; 32], share_sources: bool) -> Phone {
-    Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources, sources_since: 0 }
+    Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources, sources_since: 0, share_plays: false, plays_since: 0 }
 }
 
 struct Desk {
@@ -197,6 +197,11 @@ impl Desk {
     /// A phone that paired before, under `key`.
     fn knows(&self, id: &str, key: [u8; 32], share_sources: bool) {
         lock(&self.shared.phones).push(pocket(id, key, share_sources));
+    }
+
+    /// A phone that paired before, under `key`, whose listening history is shared with it.
+    fn knows_plays(&self, id: &str, key: [u8; 32]) {
+        lock(&self.shared.phones).push(Phone { share_plays: true, ..pocket(id, key, false) });
     }
 
     async fn event(&self) -> Event {
@@ -387,8 +392,8 @@ async fn a_phone_pairs_and_connects() {
 
     let mut phone = desk.session(PHONE, &key, &ALL).await;
     let (serial, kinds) = desk.opened().await;
-    // Sources aren't switched on for it here.
-    assert_eq!(kinds, [Kind::Sound, Kind::Hidden, Kind::Plays]);
+    // Neither the sources nor the listening history is switched on for it here.
+    assert_eq!(kinds, [Kind::Sound, Kind::Hidden]);
     phone.say(json!({ "t": "cmd", "n": 1, "k": "pause" })).await;
     assert_eq!(desk.asked().await, Ask::Cmd { n: 1, cmd: Cmd::Pause { moved: false } });
     {
@@ -642,7 +647,9 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     let mut phone = desk.dial(PHONE, &[1; 32]).await.unwrap();
     phone.hello(&["sources"]).await;
     let caps = phone.hear().await.unwrap()["caps"].clone();
-    assert_eq!(caps, json!(ALL));
+    // The sources are switched on for it here, the listening history isn't.
+    let said: Vec<&str> = ALL.iter().copied().filter(|c| *c != "plays").collect();
+    assert_eq!(caps, json!(said));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
     let mut phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
@@ -688,7 +695,8 @@ fn a_play_is_told_apart_by_when_it_started_and_its_song() {
 #[tokio::test]
 async fn plays_come_over_as_they_are() {
     let desk = desk().await;
-    desk.knows(PHONE, [1; 32], false);
+    // The listening history is shared with it, on this side and on the phone's.
+    desk.knows_plays(PHONE, [1; 32]);
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden, Kind::Plays]);
 }

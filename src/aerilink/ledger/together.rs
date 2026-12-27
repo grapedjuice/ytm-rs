@@ -95,7 +95,7 @@ impl Side {
             let value = from.here[&kind].get(&id);
             let at = if value.is_some() { from.ledger.at(kind, &id, there) } else { from.ledger.deleted(kind, &id, there) };
             let when = When::told(at.expect("it was told"), from.ahead - self.ahead, now);
-            let when = self.ledger.accepts(kind, &id, when, value.is_none(), now, 0, here).expect("it was asked for");
+            let when = self.ledger.accepts(kind, &id, when, value.is_none(), now, self.ledger.held(kind), 0, here).expect("it was asked for");
             self.take(kind, &id, value, when);
             heard = true;
         }

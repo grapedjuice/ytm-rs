@@ -133,6 +133,11 @@ struct Phone {
     /// Since when both sides share their sources (ms since 1970). 0: they don't.
     #[serde(default)]
     sources_since: u64,
+    #[serde(default)]
+    share_plays: bool,
+    /// Since when both sides share their listening history (ms since 1970). 0: they don't.
+    #[serde(default)]
+    plays_since: u64,
 }
 
 /// Since when things are kept the same with a phone (ms since 1970, by this computer's clock).
@@ -140,12 +145,26 @@ struct Phone {
 pub struct Since {
     paired: u64,
     sources: u64,
+    plays: u64,
 }
 
 impl Since {
     pub fn of(self, kind: Kind) -> u64 {
-        if kind == Kind::Sources { self.paired.max(self.sources) } else { self.paired }
+        match kind {
+            Kind::Sources => self.paired.max(self.sources),
+            Kind::Plays => self.paired.max(self.plays),
+            _ => self.paired,
+        }
     }
+}
+
+/// A phone as this app knows it while it proves itself: the key of its pairing, and what's
+/// shared with it.
+#[derive(Clone, PartialEq)]
+struct Known {
+    key: Vec<u8>,
+    share_sources: bool,
+    share_plays: bool,
 }
 
 /// A paired phone, for the list in Settings.
@@ -155,6 +174,7 @@ pub struct PhoneInfo {
     pub name: String,
     pub last_seen: u64,
     pub share_sources: bool,
+    pub share_plays: bool,
     /// The connection it has now.
     pub here: Option<u64>,
 }
@@ -441,7 +461,7 @@ impl Shared {
                 // what changes until then would count as from before that.
                 let now = crate::unix_ms();
                 for p in &mut list {
-                    (p.added, p.sources_since) = (p.added.min(now), p.sources_since.min(now));
+                    (p.added, p.sources_since, p.plays_since) = (p.added.min(now), p.sources_since.min(now), p.plays_since.min(now));
                 }
                 *lock(&self.phones) = list;
             }
@@ -504,17 +524,21 @@ impl Shared {
         })
     }
 
-    /// The key a phone paired with, and whether sources are shared with it.
-    fn known(&self, id: &str) -> Option<(Vec<u8>, bool)> {
+    /// The key a phone paired with, and what's shared with it.
+    fn known(&self, id: &str) -> Option<Known> {
         let phones = lock(&self.phones);
         let phone = phones.iter().find(|p| p.id == id)?;
-        Some((BASE64.decode(&phone.key).ok().filter(|k| k.len() == 32)?, phone.share_sources))
+        Some(Known {
+            key: BASE64.decode(&phone.key).ok().filter(|k| k.len() == 32)?,
+            share_sources: phone.share_sources,
+            share_plays: phone.share_plays,
+        })
     }
 
-    /// A phone proved itself: its connection takes the place of any it had. `sources`: both
-    /// share theirs in it. They start anew if they weren't in the one before. `None` if it was
-    /// forgotten, or sharing sources with it changed, while it did.
-    fn begin(&self, id: &str, name: &str, known: &(Vec<u8>, bool), sources: bool) -> Option<Begun> {
+    /// A phone proved itself: its connection takes the place of any it had. `sources` and `plays`:
+    /// both sides share theirs in it. They start anew if they weren't in the one before. `None` if
+    /// it was forgotten, or sharing either with it changed, while it did.
+    fn begin(&self, id: &str, name: &str, known: &Known, sources: bool, plays: bool) -> Option<Begun> {
         let (out, to_send) = mpsc::unbounded_channel();
         let (open, closed) = oneshot::channel();
         let serial = serial();
@@ -531,7 +555,12 @@ impl Shared {
                 (true, 0) => crate::unix_ms(),
                 (true, since) => since,
             };
-            Since { paired: phone.added, sources: phone.sources_since }
+            phone.plays_since = match (plays, phone.plays_since) {
+                (false, _) => 0,
+                (true, 0) => crate::unix_ms(),
+                (true, since) => since,
+            };
+            Since { paired: phone.added, sources: phone.sources_since, plays: phone.plays_since }
         };
         sessions.retain(|s| s.phone != id);
         let waiting = Arc::<AtomicUsize>::default();
@@ -674,7 +703,7 @@ impl Link {
         let here: HashMap<String, u64> = lock(&shared.sessions).iter().map(|s| (s.phone.clone(), s.serial)).collect();
         lock(&shared.phones)
             .iter()
-            .map(|p| PhoneInfo { id: p.id.clone(), name: p.name.clone(), last_seen: p.last_seen, share_sources: p.share_sources, here: here.get(&p.id).copied() })
+            .map(|p| PhoneInfo { id: p.id.clone(), name: p.name.clone(), last_seen: p.last_seen, share_sources: p.share_sources, share_plays: p.share_plays, here: here.get(&p.id).copied() })
             .collect()
     }
 
@@ -691,6 +720,11 @@ impl Link {
     /// Whether there's a phone the sources are shared with.
     pub fn shares_sources(&self) -> bool {
         self.shared().is_some_and(|s| lock(&s.phones).iter().any(|p| p.share_sources))
+    }
+
+    /// Whether there's a phone the listening history is shared with.
+    pub fn shares_plays(&self) -> bool {
+        self.shared().is_some_and(|s| lock(&s.phones).iter().any(|p| p.share_plays))
     }
 
     /// Forget a phone: its key goes, and its connection at once.
@@ -718,6 +752,22 @@ impl Link {
         let Some((shared, ..)) = &self.running else { return };
         if let Some(p) = lock(&shared.phones).iter_mut().find(|p| p.id == id) {
             (p.share_sources, p.sources_since) = (on, 0);
+        }
+        lock(&shared.sessions).retain(|s| s.phone != id);
+        let shared = shared.clone();
+        saves::later(move || {
+            if let Err(e) = shared.save_phones() {
+                log::warn!("link: phones not saved: {e:#}");
+            }
+        });
+    }
+
+    /// Share the listening history with a phone or stop to. Its connection ends, and the next
+    /// one says so from the start.
+    pub fn share_plays(&self, id: &str, on: bool) {
+        let Some((shared, ..)) = &self.running else { return };
+        if let Some(p) = lock(&shared.phones).iter_mut().find(|p| p.id == id) {
+            (p.share_plays, p.plays_since) = (on, 0);
         }
         lock(&shared.sessions).retain(|s| s.phone != id);
         let shared = shared.clone();
@@ -1227,7 +1277,7 @@ async fn pair_phone(first: &Said, read: &mut OwnedReadHalf, write: &mut OwnedWri
     if !shared.use_code(code) {
         return Err(refuse(write, "closed").await);
     }
-    let phone = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: crate::unix_ms(), last_seen: crate::unix_secs(), share_sources: false, sources_since: 0 };
+    let phone = Phone { id: id.clone(), name: name.clone(), key: BASE64.encode(key), added: crate::unix_ms(), last_seen: crate::unix_secs(), share_sources: false, sources_since: 0, share_plays: false, plays_since: 0 };
     wipe(&mut key);
     if let Err(e) = shared.add_phone(phone) {
         log::warn!("link: phone {id} not saved: {e:#}");
@@ -1354,7 +1404,7 @@ struct Proven {
     mouth: Mouth,
     id: String,
     name: String,
-    known: (Vec<u8>, bool),
+    known: Known,
     caps: Caps,
 }
 
@@ -1364,7 +1414,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let theirs = Start { n: bytes(first, "n", 32..=32)?, e: bytes(first, "e", 384..=384)? };
     let Some(known) = shared.known(&id) else { return Err(refuse(&mut write, "unpaired").await) };
     let (mut r, n) = (random()?, random()?);
-    let mut key = known.0.clone();
+    let mut key = known.key.clone();
     let (ours, keys) = compute(shared, move || {
         let ours = Start { n, e: half(&r) };
         let keys = meet(&r, &theirs.e).map(|mut dh| {
@@ -1383,7 +1433,11 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let mut mouth = Mouth { write, cipher: Cipher::with(d2p, p2d), last: Instant::now() };
     let mut ear = Ear { read, cipher: Cipher::with(d2p, p2d), raw: Vec::new(), plain: Vec::new() };
     let mut caps = vec!["remote", "play", "speed", "come", "control"];
-    caps.extend(Kind::ALL.into_iter().filter(|k| *k != Kind::Sources || known.1).map(Kind::key));
+    caps.extend(Kind::ALL.into_iter().filter(|k| match k {
+        Kind::Sources => known.share_sources,
+        Kind::Plays => known.share_plays,
+        _ => true,
+    }).map(Kind::key));
     let hello = json!({ "t": "hello", "app": "desktop", "ver": env!("CARGO_PKG_VERSION"), "name": shared.name, "now": crate::unix_ms(), "caps": caps });
     mouth.say(&hello.to_string()).await?;
     // Nothing counts until the phone's own hello has opened: only then is it who it says.
@@ -1407,7 +1461,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
 async fn talk(link: Proven, shared: &Arc<Shared>) -> Result<(), End> {
     let Proven { mut ear, mut mouth, id, name, known, caps } = link;
     let mut state = shared.state.subscribe();
-    let Begun { serial, since, mut to_send, waiting, closed } = shared.begin(&id, &name, &known, caps.kinds.contains(&Kind::Sources)).ok_or(End::Closed)?;
+    let Begun { serial, since, mut to_send, waiting, closed } = shared.begin(&id, &name, &known, caps.kinds.contains(&Kind::Sources), caps.kinds.contains(&Kind::Plays)).ok_or(End::Closed)?;
     drop(known);
     log::info!("link: phone {id} connected ({} kinds shared)", caps.kinds.len());
     keep_phones(shared);

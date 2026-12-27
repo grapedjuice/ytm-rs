@@ -333,13 +333,18 @@ impl Phones {
             self.changed.clear();
             // Its connection ended with it. Nothing more is looked at for it.
             self.connected.clear();
-        } else if !self.link.shares_sources() {
-            ledger.forget_sources(data_dir);
+            // Nothing's left to read, and what's being read now is of no use either.
+            self.source_times = SourceTimes::Read;
         } else {
-            return;
+            if !self.link.shares_sources() {
+                ledger.forget_sources(data_dir);
+                // Nothing's left to read, and what's being read now is of no use either.
+                self.source_times = SourceTimes::Read;
+            }
+            if !self.link.shares_plays() {
+                ledger.forget_plays(data_dir);
+            }
         }
-        // Nothing's left to read, and what's being read now is of no use either.
-        self.source_times = SourceTimes::Read;
     }
 }
 
@@ -1097,8 +1102,9 @@ impl App {
         if kind == Kind::Sources && !(self.phones.link.shares_sources() && self.sources_known() == Some(true)) {
             return;
         }
-        // The plays, only once they've been read: without them everything would look deleted.
-        if kind == Kind::Plays && self.plays_known() != Some(true) {
+        // The plays likewise, and only once they've been read: without them everything would
+        // look deleted.
+        if kind == Kind::Plays && !(self.phones.link.shares_plays() && self.plays_known() == Some(true)) {
             return;
         }
         let here = self.hashes(kind);
@@ -1185,8 +1191,9 @@ impl App {
         self.look_for_changes(kind);
         let (now, since) = (crate::unix_ms(), self.phones.since(serial, kind));
         let Some(ledger) = &self.phones.ledger else { return };
-        let mut coming = 0;
-        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now, coming, since) {
+        // Counted once for the whole message: one item of it is not the time to go over them all.
+        let (held, mut coming) = (ledger.held(kind), 0);
+        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now, held, coming, since) {
             Some(at) => {
                 item.at = at;
                 coming += 1;
@@ -1382,10 +1389,11 @@ impl App {
         let before = list.clone();
         let (mut taken, mut added, mut away) = (Vec::new(), 0_u32, false);
         let Some(ledger) = &self.phones.ledger else { return };
+        let held = ledger.held(Kind::Sources);
         for (id, at, answer) in answered.sources {
             match answer {
                 // It changed here while it was asked.
-                _ if ledger.accepts(Kind::Sources, &id, at, false, now, 0, answered.since).is_none() => continue,
+                _ if ledger.accepts(Kind::Sources, &id, at, false, now, held, 0, answered.since).is_none() => continue,
                 // Not marked: asked for again the next time the phone connects.
                 Err(AddError::Unreachable) => {
                     away = true;
@@ -1402,7 +1410,7 @@ impl App {
             }
             taken.push((id, at, true));
         }
-        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, 0, answered.since).is_some()) {
+        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, held, 0, answered.since).is_some()) {
             put_in_order(&mut list, &ids);
             // With one still to come it's asked for again as well: it has that one's place.
             if !away {
@@ -1584,6 +1592,16 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                         app.phones.forget_times(app.backend.data_dir());
                     }
                 });
+                divider(ui);
+                let title = tr!("settings-link-share-plays", name = phone.name.as_str());
+                let desc = tr!("settings-link-share-plays-desc", name = phone.name.as_str());
+                let mut share = phone.share_plays;
+                setting_row(ui, &title, Some(&desc), |ui| {
+                    if toggle(ui, &mut share, &title).changed() {
+                        app.phones.link.share_plays(&phone.id, share);
+                        app.phones.forget_times(app.backend.data_dir());
+                    }
+                });
                 if forget {
                     app.forget_phone(&phone.id);
                 }
@@ -1597,6 +1615,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
             });
             if sync {
                 app.sync_now();
+                app.toast(tr!("settings-link-sync-done"));
             }
         }
     });

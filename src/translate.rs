@@ -197,7 +197,9 @@ impl Client {
             let texts: Vec<&str> = order.iter().map(|&i| uniq[i]).collect();
             match self.translate(&texts, target).await {
                 Ok((out, detected)) => {
-                    detected_lang = detected;
+                    // A few lines Unison left as they are (names, "la la") don't say what
+                    // the song is in.
+                    detected_lang = detected.filter(|_| speaks_for_song(need_trans.len(), uniq.len()));
                     for (k, &i) in order.iter().enumerate() {
                         trans[i] = out.get(k).cloned().flatten().filter(|t| !t.eq_ignore_ascii_case(uniq[i]));
                     }
@@ -278,6 +280,11 @@ impl Client {
         let v = self.call(&[("sl", "auto"), ("tl", target), ("dt", "t")], &lines.join(BATCH_SEPARATOR)).await?;
         parse_google_translate(&v, lines.len())
     }
+}
+
+/// Whether the language found in `asked` of a song's `all` lines is the song's: they're most of it.
+fn speaks_for_song(asked: usize, all: usize) -> bool {
+    asked * 2 > all
 }
 
 type UnisonRow = (Option<String>, Option<String>);
@@ -530,6 +537,16 @@ mod tests {
         let (rows, all_unneeded) = parse_unison_rows(&mixed, 2).unwrap();
         assert!(!all_unneeded);
         assert_eq!(rows[0].0.as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn a_few_leftover_lines_dont_say_what_the_song_is_in() {
+        // An English song put into German, two lines left that read the same in both.
+        assert!(!speaks_for_song(2, 30));
+        assert!(!speaks_for_song(15, 30));
+        // A German song with an English line or two, or Unison not answering at all.
+        assert!(speaks_for_song(28, 30));
+        assert!(speaks_for_song(1, 1));
     }
 
     #[test]

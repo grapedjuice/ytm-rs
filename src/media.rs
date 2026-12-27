@@ -32,6 +32,8 @@ const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios
 /// spotify-player and festival handle souvlaki's events, rather than waiting for a frame
 /// of the window: one that's covered or in the tray can be held back for up to a second
 /// (Xwayland under GNOME, #144). Only while the plain player is what they'd reach anyway.
+/// The volume goes the same way (#1385), and always: `AudioHandle::set_volume` knows whose
+/// it is, this computer's or a phone's.
 #[derive(Clone)]
 pub struct Direct {
     audio: crate::audio::AudioHandle,
@@ -49,9 +51,16 @@ impl Direct {
         self.open.store(open, Ordering::Relaxed);
     }
 
-    /// Handles `ev` if it's play or pause and those are the player's: whether it did.
+    /// Handles `ev` if it's the volume, or play or pause and those are the player's:
+    /// whether it did.
     fn handle(&self, ev: &MediaControlEvent) -> bool {
         use crate::audio::AudioCmd;
+        if let MediaControlEvent::SetVolume(v) = *ev {
+            if let Some(v) = volume_from_os(v) {
+                self.audio.set_volume(v);
+            }
+            return true;
+        }
         if !self.open.load(Ordering::Relaxed) {
             return false;
         }
@@ -416,7 +425,7 @@ pub fn seek_target(ev: &MediaControlEvent, pos: Duration, len: Duration) -> Opti
 }
 
 /// The slider's volume for one the OS asked for, which can be anything.
-pub fn volume_from_os(v: f64) -> Option<f32> {
+fn volume_from_os(v: f64) -> Option<f32> {
     v.is_finite().then(|| v.clamp(0.0, 1.0) as f32)
 }
 
@@ -494,6 +503,22 @@ mod tests {
         assert_eq!(volume_from_os(1.7), Some(1.0));
         assert_eq!(volume_from_os(-0.2), Some(0.0));
         assert_eq!(volume_from_os(f64::NAN), None);
+    }
+
+    #[test]
+    fn the_os_sets_the_volume_without_waiting_for_the_window() {
+        let (audio, cmds) = crate::audio::AudioHandle::unplayed();
+        let direct = Direct::new(audio.clone());
+        // Nothing loaded, or a jam guest: play waits for the window, the volume doesn't (#1385).
+        direct.set_open(false);
+        assert!(!direct.handle(&MediaControlEvent::Play));
+        assert!(direct.handle(&MediaControlEvent::SetVolume(0.25)));
+        assert_eq!(audio.volume(), 0.25);
+        assert!(matches!(cmds.try_recv(), Ok(crate::audio::AudioCmd::Volume(v)) if v == 0.25));
+        // One that's no volume changes nothing.
+        assert!(direct.handle(&MediaControlEvent::SetVolume(f64::NAN)));
+        assert_eq!(audio.volume(), 0.25);
+        assert!(cmds.try_recv().is_err());
     }
 
     #[test]

@@ -578,6 +578,13 @@ mod tests {
     }
 
     #[test]
+    fn indonesian_hours_are_of_the_24_hour_clock() {
+        for (id, h, expected) in [("recap-hour-am", 12, "00:00"), ("recap-hour-am", 9, "09:00"), ("recap-hour-am", 10, "10:00"), ("recap-hour-pm", 12, "12:00"), ("recap-hour-pm", 1, "13:00"), ("recap-hour-pm", 11, "23:00")] {
+            assert_eq!(lookup("id-ID", id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected);
+        }
+    }
+
+    #[test]
     fn counts_round_into_the_next_unit() {
         let en = |n| count_in("en-US", n);
         assert_eq!(en(999), "999");

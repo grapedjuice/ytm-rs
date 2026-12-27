@@ -145,6 +145,14 @@ impl App {
                 self.played_search = None;
                 self.play_page(tracks, Self::play_shuffled);
             }
+            Action::ShuffleWithMode(tracks, smart) => {
+                self.smart_shuffle = smart && self.smart_shuffle_enabled;
+                self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
+                self.played_search = None;
+                self.play_page(tracks, Self::play_shuffled);
+            }
+            Action::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
             // Kept already: at once. A playlist that isn't starts with its first page.

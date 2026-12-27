@@ -644,7 +644,7 @@ mod tests {
     fn badge_can_be_the_picked_app_icon() {
         let prefs = Prefs { badge: BadgeShows::AppIcon, ..Prefs::default() };
         let a = serde_json::to_value(activity(&Card::new(&song(), &prefs))).unwrap();
-        assert_eq!(a["assets"]["small_image"], "https://aerimusic.app/badge/vinyl.png");
+        assert_eq!(a["assets"]["small_image"], "https://aerimusic.app/badge/vinyl.png?v=2");
         assert_eq!(a["assets"]["small_text"], APP_NAME);
         // Renamed, it's named that way.
         let c = Card::new(&song(), &Prefs { app_name: "Tunes".into(), ..prefs });
@@ -658,6 +658,7 @@ mod tests {
             let url = v.badge_url();
             assert!(std::path::Path::new(&format!("site/badge/{}.png", v.id)).exists(), "{url}");
             assert_eq!(crate::appicon::Variant::by_badge_url(&url).map(|b| b.id), Some(v.id));
+            assert!(url.contains(".png?v="), "{url}");
             assert!(url.len() <= 256);
         }
     }

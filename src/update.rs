@@ -1246,6 +1246,15 @@ name=io.github.grapedjuice.ytm-rs
         }
     }
 
+    #[test]
+    fn appimage_asset_name_uses_aarch64() {
+        assert_eq!(asset_name("aeri", Kind::AppImage, "0.5.1", "linux", "aarch64"), "aeri-0.5.1-linux-aarch64.AppImage");
+        assert_eq!(
+            asset_name("aeri", Kind::AppImage, "0.5.1-nightly.20261226", "linux", "aarch64"),
+            "aeri-0.5.1-nightly.20261226-linux-aarch64.AppImage"
+        );
+    }
+
     /// The app's own name first, and the old one where a release has no other.
     #[test]
     fn a_release_is_read_by_either_name() {

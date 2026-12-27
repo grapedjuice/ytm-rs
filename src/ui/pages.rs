@@ -2439,9 +2439,54 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             if songs.is_empty() {
                 ui.add_space(20.0);
                 ui.label(RichText::new(crate::tr!("nav-no-downloads")).color(theme::text_dim()));
-                return;
+            } else {
+                list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
             }
-            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+            if app.audio_cache {
+                let headers = crate::audio_cache::list(app.backend.data_dir());
+                if !headers.is_empty() {
+                    let mut meta = app.offline_playlists.track_map();
+                    if let Some(t) = app.queue.current() {
+                        meta.entry(t.id.clone()).or_insert_with(|| t.clone());
+                    }
+                    let cached: Vec<Track> = headers
+                        .into_iter()
+                        .map(|h| {
+                            meta.remove(&h.video_id).unwrap_or_else(|| Track {
+                                id: h.video_id.clone(),
+                                title: h.video_id,
+                                artists: Vec::new(),
+                                album: None,
+                                duration: (h.duration_ms > 0).then_some((h.duration_ms / 1000) as u32),
+                                thumbs: Vec::new(),
+                                track_nr: None,
+                                plays: None,
+                                music_video: false,
+                                video: false,
+                                explicit: false,
+                                stands_for: None,
+                            })
+                        })
+                        .collect();
+                    ui.add_space(20.0);
+                    ui.label(
+                        RichText::new(crate::tr!("nav-cached-songs"))
+                            .font(theme::semibold(16.0))
+                            .color(theme::text()),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                            app.actions.push(play_all(&app.find, &app.page, &cached));
+                        }
+                        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                            app.actions.push(Action::Shuffle(cached.clone()));
+                        }
+                    });
+                    ui.add_space(8.0);
+                    list(ui, &rows, &app.liked, &cached, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+                }
+            }
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {

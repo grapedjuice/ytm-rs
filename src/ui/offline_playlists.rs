@@ -44,6 +44,18 @@ pub(super) struct PendingPlay {
 }
 
 impl Snapshots {
+    pub(super) fn track_map(&self) -> std::collections::HashMap<String, Track> {
+        let mut map = std::collections::HashMap::new();
+        for playlists in self.channels.values() {
+            for playlist in playlists.values() {
+                for track in &playlist.tracks {
+                    map.entry(track.id.clone()).or_insert_with(|| track.clone());
+                }
+            }
+        }
+        map
+    }
+
     pub(super) fn load(dir: &Path, scope: Option<&(String, String)>) -> Self {
         let Some((login, _)) = scope else { return Self::default() };
         std::fs::read(dir.join(FILE)).ok()

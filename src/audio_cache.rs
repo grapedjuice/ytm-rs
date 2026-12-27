@@ -115,6 +115,58 @@ pub fn decode(data: &[u8]) -> Option<(Header, usize)> {
     audio_magic(&data[start..]).then_some((header, start))
 }
 
+/// Every song kept in the cache, newest `saved_at` first. Reads only each file's
+/// header, and the folder again only when it changed: this is called while the page
+/// is drawn, so the audio itself is never read.
+pub fn list(data_dir: &Path) -> Vec<Header> {
+    type Lists = HashMap<PathBuf, (std::time::SystemTime, Vec<Header>)>;
+    static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
+    let dir = dir(data_dir);
+    let stamp = std::fs::metadata(&dir)
+        .and_then(|m| m.modified())
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let mut guard = LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    let lists = guard.get_or_insert_with(HashMap::new);
+    if let Some((seen, cached)) = lists.get(&dir)
+        && *seen == stamp
+    {
+        return cached.clone();
+    }
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().is_none_or(|e| e != "cache") {
+                continue;
+            }
+            if let Some(header) = header_of(&p) {
+                out.push(header);
+            }
+        }
+    }
+    out.sort_by_key(|h| std::cmp::Reverse(h.saved_at));
+    lists.insert(dir, (stamp, out.clone()));
+    out
+}
+
+/// A kept song's header, read from the start of its file: the audio after it is left
+/// where it is. `None` for a file that isn't one of these.
+fn header_of(path: &Path) -> Option<Header> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut buf = vec![0u8; TAG.len() + 4 + MAX_HEADER + 16];
+    let mut n = 0;
+    while n < buf.len() {
+        match f.read(&mut buf[n..]) {
+            Ok(0) => break,
+            Ok(k) => n += k,
+            Err(_) => return None,
+        }
+    }
+    buf.truncate(n);
+    decode(&buf).map(|(header, _)| header)
+}
+
 /// `video_id`'s audio, as a complete stream buffer, if it's kept. `want_premium`: the
 /// Premium stream is what playing it would get now, so a copy of the other one isn't
 /// taken (it stays, should Premium go).
@@ -513,5 +565,31 @@ mod tests {
         assert_eq!(cap_bytes(1), 1 << 30);
         assert_eq!(cap_bytes(10), 10 << 30);
         assert_eq!(cap_bytes(3), 2 << 30, "one not offered is the default");
+    }
+
+    #[test]
+    fn list_reads_headers_newest_first_and_skips_garbage() {
+        let d = data_dir("list");
+        std::fs::create_dir_all(dir(&d)).unwrap();
+        let h1 = Header {
+            video_id: "older".into(),
+            codec: "opus".into(),
+            itag: Some(251),
+            kbps: Some(128),
+            sample_rate: Some(48000),
+            duration_ms: 1000,
+            loudness_db: None,
+            premium: false,
+            saved_at: 100,
+        };
+        let h2 = Header { video_id: "newer".into(), saved_at: 200, ..h1.clone() };
+        std::fs::write(dir(&d).join("older.cache"), encode(&h1, &mp4(64))).unwrap();
+        std::fs::write(dir(&d).join("newer.cache"), encode(&h2, &mp4(64))).unwrap();
+        std::fs::write(dir(&d).join("garbage.cache"), b"not a cache file").unwrap();
+        let got = list(&d);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].video_id, "newer");
+        assert_eq!(got[1].video_id, "older");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -110,7 +110,7 @@ recap-month-10 = 10月
 recap-month-11 = 11月
 recap-month-12 = 12月
 recap-date = { $month }{ $day }日
-recap-date-year = { $month }{ $day }日，{ $year }年
+recap-date-year = { $year }年{ $month }{ $day }日
 recap-date-range = { $from } – { $to }
 recap-hour-am = 上午 { $h } 點
 recap-hour-pm = 下午 { $h } 點
@@ -184,7 +184,7 @@ recap-story-in-full = { $period ->
         [week] 過去 7 天的全部聆聽
         [month] 過去 30 天的全部聆聽
         [year] { $year } 年的全部聆聽
-       *[all] 你的全部聆聽記錄
+       *[all] 你的全部聆聽紀錄
     }
 recap-story-with-2 = 由 { $a } 和 { $b } 最多。
 recap-story-with-3 = 由 { $a }、{ $b } 和 { $c } 最多。

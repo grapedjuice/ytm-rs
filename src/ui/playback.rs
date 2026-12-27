@@ -253,9 +253,10 @@ impl App {
         self.playing_track().map(|t| t.id.as_str())
     }
 
-    /// Whether the current play is a live stream, once it has started (paused too).
+    /// Whether the current play is a live stream, once it has started (paused too). Not
+    /// while a phone plays, whose song this computer's player knows nothing of.
     pub(super) fn is_live(&self) -> bool {
-        self.audio.status.is_live(self.generation)
+        !self.phone_plays() && self.audio.status.is_live(self.generation)
     }
 
     /// What the audio playing here is (codec, bitrate, where it came from), once the song

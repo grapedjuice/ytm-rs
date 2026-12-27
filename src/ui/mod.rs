@@ -896,6 +896,7 @@ pub struct App {
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
     queue_up_next: bool,
+    keep_queued_on_play: bool,
     hide_disconnected_outputs: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
@@ -1777,6 +1778,7 @@ impl App {
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             queue_up_next: get("queue_up_next").is_some_and(|v| v == "1"),
+            keep_queued_on_play: get("keep_queued_on_play").is_some_and(|v| v == "1"),
             hide_disconnected_outputs: get("hide_disconnected_outputs").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
@@ -3740,6 +3742,7 @@ impl App {
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("queue_up_next", b(self.queue_up_next));
+        storage.set_string("keep_queued_on_play", b(self.keep_queued_on_play));
         storage.set_string("hide_disconnected_outputs", b(self.hide_disconnected_outputs));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_mode", self.shuffle_mode.key().to_owned());
@@ -4138,6 +4141,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// Songs the user explicitly queued (`Entry::queued`), kept across restarts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queued: Vec<String>,
     /// Started from a hidden artist's own page or album (`Queue::hidden_asked`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden_asked: bool,

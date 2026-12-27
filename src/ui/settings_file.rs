@@ -20,7 +20,7 @@ pub const MAX_BYTES: u64 = 1 << 20;
 /// The preferences a settings file holds, by their key in the app's saved settings.
 pub const KEYS: &[&str] = &[
     // Playback
-    "autoplay", "double_click_to_play", "queue_up_next", "hide_disconnected_outputs", "smart_shuffle", "smart_shuffle_enabled", "shuffle_mode", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
+    "autoplay", "double_click_to_play", "queue_up_next", "keep_queued_on_play", "hide_disconnected_outputs", "smart_shuffle", "smart_shuffle_enabled", "shuffle_mode", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
     "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "music_premium", "play_songs", "show_video", "video_quality",
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "podcast_speed", "keep_pitch", "reverb_room", "sing_on", "sing_level", "sing_model",

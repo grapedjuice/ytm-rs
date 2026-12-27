@@ -435,11 +435,30 @@ impl App {
         self.play_list_as(tracks, start, fill, Start::Usual);
     }
 
+    fn queued_to_keep(&self) -> Vec<Entry> {
+        if self.keep_queued_on_play && !self.jam.active() {
+            self.queue.queued_to_come()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn requeue_kept(&mut self, mut queued: Vec<Entry>) {
+        if let Some(cur) = self.queue.current() {
+            let cur_id = cur.id.clone();
+            queued.retain(|e| e.track.id != cur_id);
+        }
+        if !queued.is_empty() {
+            self.queue.add_many(queued, true);
+        }
+    }
+
     fn play_list_as(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>, how: Start) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
         let queued = super::jam::to_come(self);
+        let kept = self.queued_to_keep();
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
@@ -452,6 +471,7 @@ impl App {
         }
         if played {
             super::jam::requeue(self, queued);
+            self.requeue_kept(kept);
         }
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
@@ -465,17 +485,23 @@ impl App {
     /// A kept playlist starts in its saved order even if shuffle was on.
     pub(super) fn play_offline_list(&mut self, tracks: Vec<Track>, start: usize) {
         let queued = super::jam::to_come(self);
+        let kept = self.queued_to_keep();
         let played = self.queue.replace(tracks, start, None);
         if played {
             self.note_hidden_asked();
             super::jam::requeue(self, queued);
+            self.requeue_kept(kept);
         }
         self.start_queue(played, Start::Kept);
     }
 
     /// Just `t`, for its radio to follow: the radio's order is its own, so shuffle goes off.
     pub(super) fn play_for_radio(&mut self, t: Track) {
+        let kept = self.queued_to_keep();
         let played = self.queue.replace(vec![t], 0, None);
+        if played {
+            self.requeue_kept(kept);
+        }
         self.start_queue(played, Start::Usual);
     }
 
@@ -490,7 +516,9 @@ impl App {
         // starts a song's radio) does the same rather than starting it over.
         // (Not on a phone, which is given a whole queue, or one song at a time.)
         let seed = if self.playing_song().is(&t.id) && !self.phone_plays() {
+            let kept = self.queued_to_keep();
             let Some(cur) = self.queue.keep_current() else { return };
+            self.requeue_kept(kept);
             super::jam::queue_replaced(self);
             self.queue_source = None;
             self.queue_list = None;
@@ -540,6 +568,7 @@ impl App {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
         let queued = super::jam::to_come(self);
+        let kept = self.queued_to_keep();
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
             self.note_hidden_asked();
@@ -549,6 +578,7 @@ impl App {
         }
         if played {
             super::jam::requeue(self, queued);
+            self.requeue_kept(kept);
             super::jam::queue_came_back(self);
         }
         if hidden {
@@ -617,6 +647,7 @@ impl App {
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
         self.queue.restore_mixed(s.mixed);
+        self.queue.restore_queued(s.queued);
         self.queue.hidden_asked = s.hidden_asked;
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
@@ -852,6 +883,7 @@ impl App {
             index,
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
+            queued: self.queue.saved_queued(),
             hidden_asked: self.queue.hidden_asked,
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration().map_or(0, |d| d.as_millis() as u64),

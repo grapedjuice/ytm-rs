@@ -3283,6 +3283,21 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.resume_on_open, tr!("settings-resume-on-open"));
         });
         divider(ui);
+        let title = tr!("settings-shuffle-mode");
+        setting_row(ui, title, Some(tr!("settings-shuffle-mode-desc")), |ui| {
+            let btn = dropdown_button(ui, app.shuffle_mode.label(), 160.0, title);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for mode in super::ShuffleMode::ALL {
+                    if option_row(ui, mode.label(), mode == app.shuffle_mode).clicked() {
+                        app.shuffle_mode = mode;
+                        app.queue.shuffle_mode = mode;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-shuffle-unplayed-albums"), Some(tr!("settings-shuffle-unplayed-albums-desc")), |ui| {
             toggle(ui, &mut app.shuffle_unplayed_albums, tr!("settings-shuffle-unplayed-albums"));
         });

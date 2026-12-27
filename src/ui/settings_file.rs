@@ -20,7 +20,7 @@ pub const MAX_BYTES: u64 = 1 << 20;
 /// The preferences a settings file holds, by their key in the app's saved settings.
 pub const KEYS: &[&str] = &[
     // Playback
-    "autoplay", "double_click_to_play", "queue_up_next", "smart_shuffle", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
+    "autoplay", "double_click_to_play", "queue_up_next", "smart_shuffle", "shuffle_mode", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
     "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "music_premium", "play_songs", "show_video", "video_quality",
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "podcast_speed", "keep_pitch", "reverb_room", "sing_on", "sing_level", "sing_model",
@@ -58,7 +58,7 @@ const NUMBERS: &[&str] = &[
 ];
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
-    "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
+    "shuffle_mode", "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
     "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_weight",
     "lyric_look", "lyric_font", "update_channel", "sing_model",
 ];
@@ -336,6 +336,7 @@ mod tests {
         assert_eq!(with("lyric_providers", &"x".repeat(MAX_TEXT + 1)), Err(Bad::Value("lyric_providers".to_owned())));
         let fine = [
             ("autoplay", "0"),
+            ("shuffle_mode", "random"),
             ("crossfade_secs", "5"),
             ("bg_speed", "1.25"),
             ("eq_gains", "0,-3.5,2"),

@@ -91,7 +91,7 @@ use crate::ytm::Scope;
 use history_pages::HistoryPages;
 use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
 use queue::Queue;
-use shuffle::{shuffle, shuffle_to_play};
+use shuffle::{ShuffleMode, shuffle_to_play, shuffle_with_mode};
 use dev::{dev_screenshot, dev_var};
 use dialogs::text_field;
 pub use queue::Repeat;
@@ -978,6 +978,7 @@ pub struct App {
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
+    shuffle_mode: ShuffleMode,
     shuffle_unplayed_albums: bool,
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
@@ -1548,6 +1549,7 @@ impl App {
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
         backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
+        let shuffle_mode = get("shuffle_mode").map_or_else(Default::default, |v| ShuffleMode::from_key(&v));
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
         crate::listenbrainz::init(backend.data_dir());
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
@@ -1870,6 +1872,7 @@ impl App {
             radio_top_up: None,
             radio_chip: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
+            shuffle_mode,
             shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,
@@ -2033,6 +2036,7 @@ impl App {
             not_interested: actions::NotInterested::default(),
         };
         app.queue.hide_explicit = hide_explicit;
+        app.queue.shuffle_mode = shuffle_mode;
         app.find.hide_explicit = hide_explicit;
         app.find.hiding = Arc::clone(&app.hiding);
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
@@ -3688,6 +3692,7 @@ impl App {
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("queue_up_next", b(self.queue_up_next));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
+        storage.set_string("shuffle_mode", self.shuffle_mode.key().to_owned());
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {

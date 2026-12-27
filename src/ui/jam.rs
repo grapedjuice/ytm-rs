@@ -653,7 +653,7 @@ pub fn shuffle_once(app: &mut App) {
     // The songs to come come back in another order: nothing stays picked.
     app.queue.sel.clear();
     let (done, rest) = app.queue.entries.split_at_mut(from);
-    super::shuffle(rest, done, |e| &e.track);
+    super::shuffle_with_mode(rest, done, app.queue.shuffle_mode, |e| &e.track);
     app.queue.clear_shuffle();
     app.jam.order = Order::Added;
     app.jam.next = None;

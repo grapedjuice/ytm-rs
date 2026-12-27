@@ -3616,7 +3616,7 @@ fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
             } else {
                 theme::menu_fill_solid()
             };
-            let shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: theme::shade(0.45) };
+            let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: theme::shade(0.22) };
             ui.painter().add(shadow.as_shape(rect, egui::CornerRadius::same((h / 2.0) as u8)));
             ui.painter().rect(
                 rect,

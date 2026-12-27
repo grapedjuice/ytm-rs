@@ -66,7 +66,7 @@ jobs:
       # they'd have no Better Lyrics, so nothing is built, rather than falling back to the
       # other's. A fork builds without one.
       - name: Check the lyrics key is set
-        if: github.repository == 'grapedjuice/ytm-rs' && steps.v.outputs.skip != 'true'
+        if: github.repository == 'grapedjuice/aeri' && steps.v.outputs.skip != 'true'
         env:
           NIGHTLY: ${{ steps.v.outputs.nightly }}
           LYRICS_PROXY_KEY_DESKTOP_STABLE: ${{ secrets.LYRICS_PROXY_KEY_DESKTOP_STABLE }}

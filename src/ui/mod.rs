@@ -1042,6 +1042,7 @@ pub struct App {
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
     smooth_scroll: bool,
+    always_show_scrollbars: bool,
     /// Playback and animations run at the screen's refresh rate, not 10 to 60 fps.
     high_refresh: bool,
     /// Whether scrolling with the trackpad pulls a page past its ends and springs it back (macOS only).
@@ -1912,6 +1913,7 @@ impl App {
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
             high_refresh: get("high_refresh").is_some_and(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
+            always_show_scrollbars: get("always_show_scrollbars").is_some_and(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
             waveform_seek_bar: get("waveform_seek_bar").is_some_and(|v| v == "1"),
@@ -2813,6 +2815,9 @@ impl eframe::App for App {
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         theme::set_rubber_band(ctx, self.rubber_band);
+        if theme::set_always_show_scrollbars(self.always_show_scrollbars) && self.chrome_applied.is_some() {
+            self.chrome_applied = Some(String::new());
+        }
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         self.mini.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
@@ -3840,6 +3845,7 @@ impl App {
         storage.set_string("dim_bright", b(self.dim_bright));
         storage.set_string("high_refresh", b(self.high_refresh));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
+        storage.set_string("always_show_scrollbars", b(self.always_show_scrollbars));
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
         storage.set_string("waveform_seek_bar", b(self.waveform_seek_bar));

@@ -2755,14 +2755,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
             // Named on hover like the bar's other buttons, but not over "hold to remove".
             // With how many like it, when that's the count for the version the heart rates.
-            let likes = app.playing_likes().filter(|_| app.playing_id() == Some(t.id.as_str()));
-            let lresp = if gesture.hint {
-                lresp
-            } else if let Some(n) = likes {
-                lresp.on_hover_text(crate::tr!("player-likes", shown = crate::i18n::count(n)))
-            } else {
-                lresp.on_hover_text(like_name)
-            };
+            let rated = if app.playing_id() == Some(t.id.as_str()) { t.id.as_str() } else { "" };
+            // What plays has its count already: screen readers get it without the pointer there.
+            let likes = app.playing_likes().filter(|_| !rated.is_empty()).map(super::ratings::likes_text);
+            super::ratings::likes_tip(&lresp, rated, Some(likes.as_deref().unwrap_or(like_name)), gesture.hint);
             let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
             let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
             ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));

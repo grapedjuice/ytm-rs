@@ -2,6 +2,7 @@
 //! after a dropped download, SponsorBlock, the art and lyrics that follow a song, and
 //! the session kept across launches and devices.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -1221,11 +1222,14 @@ impl App {
             return;
         }
         let Some(id) = self.playing_id().filter(|id| crate::jam::is_video_id(id) && !self.heatmaps.contains_key(*id)).map(str::to_owned) else { return };
-        // A few hundred bytes each: a long run's worth is let go at once.
-        if self.heatmaps.len() >= 500 {
-            self.heatmaps.clear();
-            self.likes.clear();
-        }
+        self.request_watch_info(id);
+    }
+
+    /// Ask for the "Most replayed" graph and like count of the video `id`, which aren't known.
+    pub(super) fn request_watch_info(&mut self, id: String) {
+        let playing = self.playing_id().map(str::to_owned);
+        make_room(&mut self.heatmaps, playing.as_deref());
+        make_room(&mut self.likes, playing.as_deref());
         self.heatmaps.insert(id.clone(), None);
         self.likes.insert(id.clone(), None);
         self.backend.request(Req::Heatmap { video_id: id });
@@ -1997,10 +2001,28 @@ pub(super) fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 
+/// A few hundred bytes an entry: a long run's worth is let go at once, all but `playing`'s,
+/// which is on screen.
+fn make_room<T>(map: &mut HashMap<String, T>, playing: Option<&str>) {
+    if map.len() >= 500 {
+        map.retain(|id, _| Some(id.as_str()) == playing);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
+    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    #[test]
+    fn a_full_map_is_let_go_but_for_what_plays() {
+        let mut map: HashMap<String, u32> = (0..499).map(|i| (i.to_string(), i)).collect();
+        make_room(&mut map, Some("7"));
+        assert_eq!(map.len(), 499);
+        map.insert("499".into(), 499);
+        make_room(&mut map, Some("7"));
+        assert_eq!(map.into_iter().collect::<Vec<_>>(), [("7".to_owned(), 7)]);
+    }
 
     /// Last session's song, paused: fetched ahead as Play will ask for it. As the song version
     /// that was playing, when it goes on partway in; from the top, looked up as ever.

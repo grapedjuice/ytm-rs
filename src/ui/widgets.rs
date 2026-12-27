@@ -721,12 +721,12 @@ pub fn pill_at_least(ui: &mut Ui, label: &str, glyph: Option<char>, primary: boo
 
 /// A 38×38 round icon button matching [`pill`], with a hover tooltip.
 pub fn icon_pill(ui: &mut Ui, label: &str, glyph: char, primary: bool) -> Response {
-    pill_button(ui, label, Some(glyph), None, primary, false, None, 0.0).0.on_hover_text(label)
+    pill_button(ui, label, Some(glyph), None, primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
 }
 
 /// A 38×38 round icon button matching [`pill`] with a custom-painted vector icon and hover tooltip.
 pub fn custom_icon_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&Ui, Pos2, Color32)) -> Response {
-    pill_button(ui, label, None, Some(&draw), primary, false, None, 0.0).0.on_hover_text(label)
+    pill_button(ui, label, None, Some(&draw), primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
 }
 
 /// How wide `pill` draws this label, for centering a row of them.

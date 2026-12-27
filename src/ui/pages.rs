@@ -1847,9 +1847,30 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             });
             ui.add_space(16.0);
             let compact = app.compact_collection_actions;
+            let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
+            // Played partway and left for something else: on from the song it got
+            // to. Not from its first, which is Play's.
+            let resume_idx = (!is_album && widgets::active_state(ui, &target).is_none())
+                .then(|| app.left_lists.at(id).and_then(|at| tracks.iter().position(|t| t.id == at)).filter(|&i| i > 0))
+                .flatten();
             // The most these buttons take (Save to library's the widest); below that, the
             // find box takes a line of its own.
-            let buttons_w = if compact { 495.0 } else { 820.0 };
+            let buttons_w = if compact {
+                let play_w = widgets::pill_width(ui, crate::tr!("ui-play"), Some(icon::PLAY))
+                    .max(widgets::pill_width(ui, crate::tr!("ui-pause"), Some(icon::PAUSE)));
+                let shuffle_w = widgets::pill_width(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE));
+                let resume_w = if resume_idx.is_some() {
+                    widgets::pill_width(ui, crate::tr!("ui-resume"), Some(icon::HISTORY)) + 10.0
+                } else {
+                    0.0
+                };
+                let run_extra = if run.is_some() { 90.0 } else { 0.0 };
+                // Play + optional Resume + Shuffle + up to 4 icon buttons (Select, Library, Download, More),
+                // their 10 px gaps, and the 16 px margin before `find_tools` (+ 8 px rounding slack).
+                play_w + resume_w + shuffle_w + 4.0 * 38.0 + 5.0 * 10.0 + run_extra + 24.0
+            } else {
+                820.0
+            };
             let sort_w = if is_album { 0.0 } else if compact { SORT_W_COMPACT } else { SORT_W };
             let tools_w = super::find::BOX_W + sort_w;
             let beside = full >= buttons_w + tools_w;
@@ -1859,13 +1880,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 let width = if beside { full - tools_w - 16.0 } else { full };
                 ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-                    let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
                     play_pill(ui, acts, &target, || (!tracks.is_empty()).then(|| play_all(find, page, tracks)));
-                    // Played partway and left for something else: on from the song it got
-                    // to. Not from its first, which is Play's.
-                    if !is_album
-                        && widgets::active_state(ui, &target).is_none()
-                        && let Some(i) = app.left_lists.at(id).and_then(|at| tracks.iter().position(|t| t.id == at)).filter(|&i| i > 0)
+                    if let Some(i) = resume_idx
                         && pill(ui, crate::tr!("ui-resume"), Some(icon::HISTORY), false).on_hover_text(tr!("ui-resume-from", title = tracks[i].title.as_str())).clicked()
                     {
                         acts.push(Action::Play(tracks.clone(), i));

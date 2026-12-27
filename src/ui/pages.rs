@@ -4545,8 +4545,23 @@ struct LyricsLanguage {
 }
 
 impl LyricsLanguage {
-    fn new(code: &'static str, name: String) -> Self {
-        Self { code, folded: super::find::fold(&name), name }
+    fn new(code: &'static str, key: &str, localized: &str) -> Self {
+        // One choice covers all regions. Keep its label localized, but let people
+        // search in English or in the language's own script too.
+        fn without_region(name: &str) -> &str {
+            name.split(['(', '（']).next().unwrap_or(name).trim()
+        }
+        let name = without_region(localized).to_owned();
+        let mut folded = super::find::fold(&name);
+        if let Some(&(_, english, native)) = crate::locale::language(key) {
+            for alias in [english, native].map(without_region) {
+                if !alias.is_empty() && alias != name {
+                    folded.push('\n');
+                    folded.push_str(&super::find::fold(alias));
+                }
+            }
+        }
+        Self { code, name, folded }
     }
 
     fn matches(&self, filter: &str) -> bool {
@@ -4559,9 +4574,7 @@ fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections
     static LANGUAGES: std::sync::OnceLock<Vec<LyricsLanguage>> = std::sync::OnceLock::new();
     let languages = LANGUAGES.get_or_init(|| {
         let mut names: Vec<_> = super::lyric_prefs::source_languages().map(|(code, key)| {
-            // The song info picker distinguishes regions, but these choices cover all of them.
-            let name = crate::i18n::content_language_name(key);
-            LyricsLanguage::new(code, name.split(['(', '（']).next().unwrap_or(&name).trim().to_owned())
+            LyricsLanguage::new(code, key, &crate::i18n::content_language_name(key))
         }).collect();
         names.sort_by_cached_key(|lang| lang.name.to_lowercase());
         names
@@ -7037,14 +7050,31 @@ mod settings_search_tests {
 
     #[test]
     fn lyrics_language_search_ignores_accents_and_accepts_codes() {
-        let ro = LyricsLanguage::new("ro", "Română".into());
-        let de = LyricsLanguage::new("de", "Germană".into());
+        let ro = LyricsLanguage::new("ro", "ro", "Română");
+        let de = LyricsLanguage::new("de", "de", "Germană");
         assert!(ro.matches("romana"));
         assert!(ro.matches(&super::super::find::fold("MÂNĂ")));
         assert!(de.matches("germana"));
         assert!(de.matches("de"));
         assert!(de.matches(""));
         assert!(!de.matches("romana"));
+    }
+
+    #[test]
+    fn lyrics_exceptions_accept_native_and_english_names_without_changing_the_label() {
+        use super::super::find::fold;
+        let ro = LyricsLanguage::new("ro", "ro", "Romanian");
+        assert!(ro.matches(&fold("ROMÂNĂ")));
+        assert!(ro.matches("romana"));
+        assert_eq!(ro.name, "Romanian");
+        let ja = LyricsLanguage::new("ja", "ja", "Japoneză");
+        for query in ["日本語", "Japanese", "japoneza", "ja"] {
+            assert!(ja.matches(&fold(query)), "{query}");
+        }
+        let zh = LyricsLanguage::new("zh", "zh-CN", "Chinese (Simplified)");
+        assert!(zh.matches("中文"));
+        assert_eq!(zh.name, "Chinese");
+        assert!(!zh.matches("simplified"));
     }
 
     use super::settings_words as words;

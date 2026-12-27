@@ -4,8 +4,8 @@ Thanks for helping out! Bug reports, ideas, fixes, features and translations are
 
 ## Issues and questions
 
-- **Bugs and ideas:** [open an issue](https://github.com/grapedjuice/ytm-rs/issues/new/choose) with the bug report or feature request form. For a bug, say what you did, what you expected and what happened, plus your OS and the app's version. A screenshot, clip or log helps a lot.
-- **Questions:** not sure something is a bug, or want to show your setup? Use [Discussions](https://github.com/grapedjuice/ytm-rs/discussions).
+- **Bugs and ideas:** [open an issue](https://github.com/grapedjuice/aeri/issues/new/choose) with the bug report or feature request form. For a bug, say what you did, what you expected and what happened, plus your OS and the app's version. A screenshot, clip or log helps a lot.
+- **Questions:** not sure something is a bug, or want to show your setup? Use [Discussions](https://github.com/grapedjuice/aeri/discussions).
 - Search the open issues first: your bug or idea may already be there.
 
 ## Before you start on code
@@ -55,7 +55,7 @@ Pull requests get a `size:` label from the lines they change and `area:` labels 
 - **`status: parked`** means the change is on hold until it fits into a larger plan.
 - **`status: waiting on author`** means a reviewer asked for changes. The label clears when the pull request author pushes an update.
 
-[Issues not sorted yet](https://github.com/grapedjuice/ytm-rs/issues?q=is%3Aissue+is%3Aopen+no%3Alabel) · [Pull requests ready for review](https://github.com/grapedjuice/ytm-rs/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+review%3Anone+-label%3A%22status%3A+needs+decision%22+-label%3A%22status%3A+parked%22+-label%3A%22status%3A+waiting+on+author%22) · [Small pull requests](https://github.com/grapedjuice/ytm-rs/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+label%3A%22size%3A+XS%22%2C%22size%3A+S%22+-label%3A%22area%3A+translations%22)
+[Issues not sorted yet](https://github.com/grapedjuice/aeri/issues?q=is%3Aissue+is%3Aopen+no%3Alabel) · [Pull requests ready for review](https://github.com/grapedjuice/aeri/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+review%3Anone+-label%3A%22status%3A+needs+decision%22+-label%3A%22status%3A+parked%22+-label%3A%22status%3A+waiting+on+author%22) · [Small pull requests](https://github.com/grapedjuice/aeri/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+label%3A%22size%3A+XS%22%2C%22size%3A+S%22+-label%3A%22area%3A+translations%22)
 
 ## Translations
 

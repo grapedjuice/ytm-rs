@@ -1548,7 +1548,22 @@ fn valid_item(kind: Kind, id: &str) -> bool {
             _ => false,
         },
         Kind::Sources => id == ORDER || valid_id(id),
+        Kind::Plays => play_of(id).is_some(),
     }
+}
+
+/// A play's id as it goes across: `p:` + when it started (ms since 1970) + `:` + the song's
+/// video id. `None`: the song isn't one on YouTube, so the play stays on the device it was
+/// heard on.
+pub fn play_id(at: u64, video: &str) -> Option<String> {
+    crate::jam::is_video_id(video).then(|| format!("p:{at}:{video}"))
+}
+
+/// The play an id names: when it started (ms since 1970) and the song's video id.
+fn play_of(id: &str) -> Option<(u64, &str)> {
+    let (at, video) = id.strip_prefix("p:")?.split_once(':')?;
+    let at = at.parse().ok()?;
+    crate::jam::is_video_id(video).then_some((at, video))
 }
 
 /// Whether this can be an artist's channel id.

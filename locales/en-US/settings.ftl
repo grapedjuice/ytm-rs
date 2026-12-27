@@ -538,6 +538,9 @@ settings-link-sources-added =
         [one] Added { $count } source from { $name }. It's on, but not used for downloads.
        *[other] Added { $count } sources from { $name }. They're on, but not used for downloads.
     }
+# The button that sends what has changed here and asks for what has changed there, in everything the phones keep the same.
+settings-link-sync = Sync now
+settings-link-sync-desc = Send the phones what has changed here, and ask for what has changed there, now rather than as it happens.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.

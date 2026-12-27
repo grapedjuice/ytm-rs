@@ -42,6 +42,9 @@ const DELETED_FOR: u64 = 180 * 24 * 60 * 60 * 1000;
 const AHEAD: u64 = 10 * 60 * 1000;
 /// The most items of one kind that are kept, whatever a phone sends.
 pub const MAX_ITEMS: usize = 20_000;
+/// The most plays that are kept: a year or more of listening is more than [MAX_ITEMS] of
+/// anything else.
+pub const MAX_PLAYS: usize = 100_000;
 
 /// The kinds of things kept the same, by the names a phone calls them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,16 +55,20 @@ pub enum Kind {
     Hidden,
     /// The user's own audio sources. Only with a phone it's switched on for.
     Sources,
+    /// The plays of the listening history, each once. Nothing deleted on one side goes from the
+    /// other: what was played on it stays there, and clearing it only clears it there.
+    Plays,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Sound, Kind::Hidden, Kind::Sources];
+    pub const ALL: [Kind; 4] = [Kind::Sound, Kind::Hidden, Kind::Sources, Kind::Plays];
 
     pub fn key(self) -> &'static str {
         match self {
             Kind::Sound => "sound",
             Kind::Hidden => "hidden",
             Kind::Sources => "sources",
+            Kind::Plays => "plays",
         }
     }
 
@@ -72,6 +79,14 @@ impl Kind {
     /// Whether something deleted on one device goes from the other too.
     pub fn deletes(self) -> bool {
         matches!(self, Kind::Hidden | Kind::Sources)
+    }
+
+    /// The most items of this kind that are kept.
+    pub fn limit(self) -> usize {
+        match self {
+            Kind::Plays => MAX_PLAYS,
+            _ => MAX_ITEMS,
+        }
     }
 }
 
@@ -473,7 +488,9 @@ impl Ledger {
     /// changed (both at 0) nothing is asked for: the phone settles those, and tells.
     pub fn wanted(&self, kind: Kind, theirs: &BTreeMap<String, i64>, since: u64) -> Vec<String> {
         let marks = self.kinds.get(&kind);
-        let mut room = MAX_ITEMS.saturating_sub(marks.map_or(0, BTreeMap::len));
+        // A deleted one doesn't take room: a history that was cleared or trimmed must not keep
+        // what was played since from coming over.
+        let mut room = kind.limit().saturating_sub(marks.map_or(0, |m| m.values().filter(|m| !m.del).count()));
         theirs
             .iter()
             .filter(|(id, at)| {
@@ -515,7 +532,7 @@ impl Ledger {
                 let when = if mine.at > 0 && mine.at >= when.at { When::now(Some(mine), now) } else { when };
                 newer.then_some(when)
             }
-            None => (!del && self.kinds.get(&kind).map_or(0, BTreeMap::len) + coming < MAX_ITEMS).then_some(when),
+            None => (!del && self.kinds.get(&kind).map_or(0, |m| m.values().filter(|m| !m.del).count()) + coming < kind.limit()).then_some(when),
         }
     }
 
@@ -964,6 +981,23 @@ mod tests {
         assert_eq!(accepts(&l, Kind::Hidden, "s:more", 1, false, NOW, 0), None);
         // What's here already still changes.
         assert_eq!(accepts(&l, Kind::Hidden, "s:a", 1, false, NOW, 0), Some(1));
+    }
+
+    #[test]
+    fn a_historys_plays_have_room_of_their_own() {
+        let mut l = Ledger::default();
+        let many: BTreeMap<String, String> = (0..MAX_ITEMS + 1).map(|i| (format!("p:{i}:dQw4w9WgXcQ"), i.to_string())).collect();
+        assert!(l.walk(Kind::Plays, &many, NOW).is_empty());
+        // More than anything else that's kept the same still comes in.
+        assert_eq!(l.wanted(Kind::Plays, &times(&[("p:new:dQw4w9WgXcQ".into(), 1)]), 0), ["p:new:dQw4w9WgXcQ"]);
+        // Cleared here: nothing is told of it, and what was played there stays there.
+        l.walk(Kind::Plays, &items(&[]), NOW + 1);
+        assert!(told(&l, Kind::Plays).is_empty());
+        let theirs: BTreeMap<String, i64> = many.keys().map(|id| (id.clone(), 1)).collect();
+        assert!(l.wanted(Kind::Plays, &theirs, 0).is_empty());
+        // And what was played since still has room, rather than the lot that was cleared taking it.
+        assert_eq!(l.wanted(Kind::Plays, &times(&[("p:new:dQw4w9WgXcQ".into(), 1)]), 0), ["p:new:dQw4w9WgXcQ"]);
+        assert_eq!(accepts(&l, Kind::Plays, "p:new:dQw4w9WgXcQ", 1, false, NOW, 0), Some(1));
     }
 
     #[test]

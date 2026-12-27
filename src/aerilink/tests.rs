@@ -373,7 +373,7 @@ impl Fake {
     }
 }
 
-const ALL: [&str; 8] = ["remote", "play", "speed", "come", "control", "sound", "hidden", "sources"];
+const ALL: [&str; 9] = ["remote", "play", "speed", "come", "control", "sound", "hidden", "sources", "plays"];
 
 #[tokio::test]
 async fn a_phone_pairs_and_connects() {
@@ -671,6 +671,38 @@ async fn an_older_phone_that_offers_themes_gets_nothing_for_them() {
     phone.say(json!({ "t": "list", "kind": "themes", "items": {} })).await;
     phone.say(json!({ "t": "list", "kind": "hidden", "items": {} })).await;
     assert_eq!(desk.asked().await, Ask::List { kind: Kind::Hidden, times: BTreeMap::new() });
+}
+
+#[test]
+fn a_play_is_told_apart_by_when_it_started_and_its_song() {
+    for id in ["p:5:dQw4w9WgXcQ", "p:1766500000000:dQw4w9WgXcQ"] {
+        assert!(valid_item(Kind::Plays, id), "{id}");
+    }
+    for id in ["p:1:notaVideoId!", "p:dQw4w9WgXcQ", "p:1:dQw4w9WgXcQ:x", "x:1:dQw4w9WgXcQ", "p::dQw4w9WgXcQ", "p:x:dQw4w9WgXcQ"] {
+        assert!(!valid_item(Kind::Plays, id), "{id}");
+    }
+    assert_eq!(play_id(5, "dQw4w9WgXcQ").as_deref(), Some("p:5:dQw4w9WgXcQ"));
+    assert!(play_id(5, "not a video id").is_none());
+}
+
+#[tokio::test]
+async fn plays_come_over_as_they_are() {
+    let desk = desk().await;
+    desk.knows(PHONE, [1; 32], false);
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden, Kind::Plays]);
+    let play = json!({ "started_ms": 5, "video_id": "dQw4w9WgXcQ", "title": "Song", "artists": ["Artist"], "heard_ms": 100_000, "length_ms": 200_000, "ended": "done" });
+    phone.say(json!({
+        "t": "put", "kind": "plays", "items": [
+            { "id": "p:5:dQw4w9WgXcQ", "at": 9, "data": play },
+            { "id": "p:x:dQw4w9WgXcQ", "at": 9, "data": play },
+            { "id": "p:6:aaaaaaaaaaa", "at": 9, "del": true },
+        ],
+    })).await;
+    assert_eq!(
+        desk.asked().await,
+        Ask::Put { kind: Kind::Plays, items: vec![Item { id: "p:5:dQw4w9WgXcQ".to_owned(), at: When::told(9, 0, crate::unix_ms()), data: Some(play) }] }
+    );
 }
 
 #[tokio::test]

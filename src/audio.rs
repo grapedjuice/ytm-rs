@@ -2115,11 +2115,13 @@ pub fn output_devices_filtered(picked: Option<&str>, hide_disconnected: bool) ->
 
 #[derive(Default)]
 struct DisconnectedAlsa {
-    /// HDMI/DP-only cards where every `eld#*` reports `monitor_present 0`: hide every PCM on the card.
+    /// HDMI/DP-only cards (by card id and card number) where every `eld#*` reports
+    /// `monitor_present 0`: hide every PCM on the card.
     cards: std::collections::HashSet<String>,
-    /// Hybrid cards (both analog and HDMI playback PCMs) where every `eld#*` reports
-    /// `monitor_present 0`: hide only `alsa:hdmi:` PCMs so analog outputs stay visible.
-    hdmi_only: std::collections::HashSet<String>,
+    /// Hybrid cards (both analog and HDMI playback PCMs, by card id and card number) where
+    /// every `eld#*` reports `monitor_present 0`: hide `alsa:hdmi:` and any PCM whose `DEV=`
+    /// matches one of the card's HDMI playback devices (e.g. `plughw:CARD=2,DEV=3`).
+    hdmi_devs: std::collections::HashMap<String, std::collections::HashSet<String>>,
 }
 
 fn alsa_card_id(id: &str) -> Option<&str> {
@@ -2127,12 +2129,18 @@ fn alsa_card_id(id: &str) -> Option<&str> {
     pcm.split("CARD=").nth(1)?.split(',').next().filter(|s| !s.is_empty())
 }
 
+fn alsa_dev_id(id: &str) -> Option<&str> {
+    let pcm = id.strip_prefix("alsa:")?;
+    pcm.split("DEV=").nth(1)?.split(',').next().filter(|s| !s.is_empty())
+}
+
 fn should_hide_alsa(id: &str, disc: &DisconnectedAlsa) -> bool {
     let Some(card) = alsa_card_id(id) else { return false };
     if disc.cards.contains(card) {
         return true;
     }
-    disc.hdmi_only.contains(card) && id.strip_prefix("alsa:").is_some_and(|pcm| pcm.starts_with("hdmi:"))
+    let Some(devs) = disc.hdmi_devs.get(card) else { return false };
+    id.strip_prefix("alsa:").is_some_and(|pcm| pcm.starts_with("hdmi:")) || alsa_dev_id(id).is_some_and(|d| devs.contains(d))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -2159,6 +2167,7 @@ fn disconnected_alsa_from(root: &std::path::Path) -> DisconnectedAlsa {
         if !name.starts_with("card") || !name[4..].bytes().all(|b| b.is_ascii_digit()) || name.len() == 4 {
             continue;
         }
+        let card_num = &name[4..];
         let dir = entry.path();
         let Ok(card_id) = std::fs::read_to_string(dir.join("id")) else { continue };
         let card_id = card_id.trim();
@@ -2169,6 +2178,7 @@ fn disconnected_alsa_from(root: &std::path::Path) -> DisconnectedAlsa {
         let mut saw_eld = false;
         let mut any_present = false;
         let mut has_non_hdmi_playback = false;
+        let mut hdmi_devs = std::collections::HashSet::new();
         for child in children.flatten() {
             let cname = child.file_name();
             let Some(cname) = cname.to_str() else { continue };
@@ -2177,18 +2187,25 @@ fn disconnected_alsa_from(root: &std::path::Path) -> DisconnectedAlsa {
                 if std::fs::read_to_string(child.path()).is_ok_and(|s| eld_monitor_present(&s)) {
                     any_present = true;
                 }
-            } else if cname.starts_with("pcm")
-                && cname.ends_with('p')
-                && std::fs::read_to_string(child.path().join("info")).is_ok_and(|s| !pcm_is_hdmi(&s))
+            } else if let Some(dev_num) = cname.strip_prefix("pcm").and_then(|s| s.strip_suffix('p'))
+                && !dev_num.is_empty()
+                && dev_num.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(info) = std::fs::read_to_string(child.path().join("info"))
             {
-                has_non_hdmi_playback = true;
+                if pcm_is_hdmi(&info) {
+                    hdmi_devs.insert(dev_num.to_owned());
+                } else {
+                    has_non_hdmi_playback = true;
+                }
             }
         }
         if saw_eld && !any_present {
             if has_non_hdmi_playback {
-                out.hdmi_only.insert(card_id.to_owned());
+                out.hdmi_devs.insert(card_id.to_owned(), hdmi_devs.clone());
+                out.hdmi_devs.insert(card_num.to_owned(), hdmi_devs);
             } else {
                 out.cards.insert(card_id.to_owned());
+                out.cards.insert(card_num.to_owned());
             }
         }
     }
@@ -4604,13 +4621,35 @@ mod tests {
 
         assert!(should_hide_alsa("alsa:sysdefault:CARD=NVidia", &disc));
         assert!(should_hide_alsa("alsa:hdmi:CARD=NVidia,DEV=0", &disc));
+        assert!(should_hide_alsa("alsa:plughw:CARD=0,DEV=3", &disc));
         assert!(!should_hide_alsa("alsa:hdmi:CARD=AMD,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:plughw:CARD=1,DEV=3", &disc));
         assert!(!should_hide_alsa("alsa:sysdefault:CARD=AMD", &disc));
         assert!(should_hide_alsa("alsa:hdmi:CARD=PCH,DEV=0", &disc));
+        assert!(should_hide_alsa("alsa:plughw:CARD=2,DEV=3", &disc));
+        assert!(should_hide_alsa("alsa:plughw:CARD=PCH,DEV=3", &disc));
         assert!(!should_hide_alsa("alsa:front:CARD=PCH,DEV=0", &disc));
+        assert!(!should_hide_alsa("alsa:plughw:CARD=2,DEV=0", &disc));
         assert!(!should_hide_alsa("alsa:sysdefault:CARD=PCH", &disc));
         assert!(!should_hide_alsa("alsa:front:CARD=USB,DEV=0", &disc));
         assert!(!should_hide_alsa("alsa:pipewire", &disc));
+
+        // End-to-end through `offered`: `plughw:CARD=<num>,DEV=<dev>` must not slip back in
+        // under the same name once `hdmi:CARD=<name>` is filtered out.
+        let raw = vec![
+            OutputDevice { id: "alsa:hdmi:CARD=NVidia,DEV=0".into(), name: "HDA NVidia, HDMI 0".into() },
+            OutputDevice { id: "alsa:plughw:CARD=0,DEV=3".into(), name: "HDA NVidia, HDMI 0".into() },
+            OutputDevice { id: "alsa:hdmi:CARD=AMD,DEV=0".into(), name: "HDA AMD, HDMI 0".into() },
+            OutputDevice { id: "alsa:plughw:CARD=1,DEV=3".into(), name: "HDA AMD, HDMI 0".into() },
+            OutputDevice { id: "alsa:hdmi:CARD=PCH,DEV=0".into(), name: "HDA Intel PCH, HDMI 0".into() },
+            OutputDevice { id: "alsa:plughw:CARD=2,DEV=3".into(), name: "HDA Intel PCH, HDMI 0".into() },
+            OutputDevice { id: "alsa:front:CARD=PCH,DEV=0".into(), name: "HDA Intel PCH, ALC287 Analog".into() },
+            OutputDevice { id: "alsa:plughw:CARD=2,DEV=0".into(), name: "HDA Intel PCH, ALC287 Analog".into() },
+            OutputDevice { id: "alsa:front:CARD=USB,DEV=0".into(), name: "USB Audio".into() },
+        ];
+        let filtered: Vec<_> = raw.into_iter().filter(|d| !should_hide_alsa(&d.id, &disc)).collect();
+        let names: Vec<_> = offered(filtered, None).into_iter().map(|d| d.name).collect();
+        assert_eq!(names, vec!["HDA AMD, HDMI 0", "HDA Intel PCH, ALC287 Analog", "USB Audio"]);
     }
 }
 

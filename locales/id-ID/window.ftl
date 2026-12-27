@@ -61,6 +61,7 @@ widget-hide-from-sidebar = Sembunyikan dari bilah samping
 widget-show-in-sidebar = Tampilkan di bilah samping
 widget-pin-speed-dial = Sematkan ke Dengarkan lagi
 widget-unpin-speed-dial = Lepas sematan dari Dengarkan lagi
+widget-not-interested = Tidak tertarik
 widget-show-in-folder = Tampilkan di folder
 widget-delete-download = Hapus dari folder unduhan
 palette-pages = Halaman

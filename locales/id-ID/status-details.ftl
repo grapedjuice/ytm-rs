@@ -29,6 +29,7 @@ status-library-saved = Disimpan ke koleksi
 status-library-removed = Dihapus dari koleksi
 status-speed-dial-pinned = Disematkan ke Dengarkan lagi
 status-speed-dial-unpinned = Sematan dilepas dari Dengarkan lagi
+status-not-interested = Dihapus dari Beranda
 status-artist-hidden = { $name } disembunyikan. Tampilkan lagi di Pengaturan › Konten & rating.
 status-hidden-from-sidebar = Disembunyikan dari bilah samping. Tampilkan lagi dari menunya di Koleksi › Playlist.
 status-unsubscribed = Unsubscribe

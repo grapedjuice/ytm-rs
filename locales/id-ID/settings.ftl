@@ -95,6 +95,8 @@ settings-keep-screen-on = Biarkan layar tetap menyala saat musik diputar
 settings-keep-screen-on-desc = Saat lagu diputar, aplikasi meminta sistem agar layar tetap menyala, seperti saat memutar video musik. Bagaimanapun, musik meminta komputer agar tidak tidur.
 settings-double-click-play = Klik dua kali untuk memutar lagu
 settings-double-click-play-desc = Klik sekali pada lagu di daftar memilihnya, bukan memutarnya; klik dua kali untuk memutar.
+settings-queue-up-next = Tambahkan ke antrean diputar berikutnya
+settings-queue-up-next-desc = Lagu yang ditambahkan ke antrean ditempatkan di depan lagu playlist dan putar otomatis yang tersisa, sesuai urutan Anda menambahkannya.
 settings-hide-explicit-songs = Sembunyikan lagu eksplisit
 settings-hide-explicit-songs-desc = Lagu bertanda E tidak ditampilkan di daftar lagu, hasil pencarian, antrean, dan putar otomatis. Lagu yang sedang diputar tetap dilanjutkan hingga selesai.
 settings-hidden-artists = Artis tersembunyi
@@ -217,7 +219,9 @@ settings-reverb-room-size = Ukuran ruangan
 settings-reverb-room = Ruangan
 settings-reverb-hall = Aula
 settings-reverb-big-hall = Aula besar
+settings-bass-desc = Mengangkat bass, di atas equalizer. Hanya Anda yang mendengarnya: unduhan tidak mendapatkannya.
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
+settings-playback-speed-phone-note = Ponsel Anda yang memutar, dengan kecepatannya sendiri dan tanpa efek ini. Efek kembali saat musik diputar di komputer ini.
 settings-remembered-songs = Lagu yang diingat
 settings-remembered-eq = Equalizer: { $preset }
 settings-remembered-forget = Lupakan
@@ -274,6 +278,8 @@ settings-skip-non-music-parts-desc = Lompati bagian percakapan, skit, dan jeda s
 
 settings-romanization = Romanisasi
 settings-romanization-desc = Aksara Jepang, Korea, Mandarin, Kiril, dan lainnya ditampilkan dalam huruf Latin. Sinkron dengan lirik kalau sumbernya menyediakan.
+settings-skip-romanization = Jangan romanisasi bahasa ini
+settings-skip-romanization-desc = Pertahankan aksara aslinya saat sumber lirik mengenali salah satu bahasa ini. Terjemahan tetap berfungsi.
 settings-roman-only = Hanya lirik yang diromanisasi
 settings-roman-only-desc = Tampilkan romanisasi sebagai pengganti setiap baris. Pertahankan yang asli jika romanisasi tidak tersedia.
 settings-translation = Terjemahan
@@ -344,6 +350,8 @@ settings-accent-coloured-controls = Kontrol berwarna aksen
 settings-accent-coloured-controls-desc = Tombol putar dan slider volume pakai warna aksen, sama kayak garis progres.
 settings-always-show-seek-knob = Selalu tampilkan seek bar
 settings-always-show-seek-knob-desc = Kenop pada garis progres selalu ditampilkan, bukan hanya saat kursor diarahkan, pada tema yang memiliki kenop.
+settings-waveform-seek-bar = Garis progres gelombang suara
+settings-waveform-seek-bar-desc = Lihat seberapa keras lagu sepanjang jalannya, di atas garis progres di Sedang diputar, dan di tempat lain saat Anda mengarahkan kursor ke garisnya. Muncul setelah lagu diunduh.
 settings-quality-badge = Kualitas di samping judul lagu
 settings-quality-badge-desc = Tampilkan lencana kualitas audio di samping judul lagu, bukan di header Sedang diputar.
 settings-centered-search-bar = Bilah pencarian di tengah
@@ -364,6 +372,8 @@ settings-brighter = Lebih terang
 settings-darker = Lebih gelap
 settings-animation-speed = Kecepatan animasi
 settings-animation-speed-desc = Seberapa cepat halaman, menu, dan panel bergerak serta memudar masuk. Lirik tetap mengikuti tempo lagu. 100% adalah bawaan tema.
+settings-high-refresh = Laju penyegaran tinggi
+settings-high-refresh-desc = Pemutaran dan animasi berjalan secepat layar Anda menyegarkan, seperti 120 fps. Memakai daya lebih saat jendela terlihat.
 settings-smooth-scrolling = Gulir halus
 settings-smooth-scrolling-desc = Putaran roda tetikus meluncur halus. Jika mati, setiap langkah langsung bergulir. Panel sentuh menggulir sama saja dalam kedua kondisi.
 settings-rubber-band-scrolling = Gulir karet gelang
@@ -373,6 +383,8 @@ settings-flat-background-desc = Satu warna di belakang halaman dan Sedang diputa
 settings-flat-background-colour = Warna latar
 settings-frosted-glass = Frosted glass
 settings-frosted-glass-desc = Menu dan bilah melayang mengaburkan apa yang ada di belakangnya, di tema yang memakainya. Kalau mati, tampilannya sedikit lebih solid.
+settings-up-next-beside-lyrics = Berikutnya di samping lirik
+settings-up-next-beside-lyrics-desc = Di Sedang diputar, tombol Lirik dan Antrean (dan L dan Q) dapat menyala bersama, dengan antrean dalam kolom di samping lirik. Butuh jendela lebar, dan tema yang menampilkan sampul di samping lirik.
 settings-classic-title-bar = Bilah judul klasik
 settings-classic-title-bar-desc = Tombol jendela kotak di kanan atas, bukan di lekukan. Tombol Sedang diputar dan tombol akun ada di sampingnya.
 settings-pulse-with-the-music = Berdenyut ikut musik
@@ -453,6 +465,64 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Izinkan plugin Stream Deck di komputer ini untuk mengontrol pemutaran.
+# The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
+settings-link-phone = Aeri di ponsel Anda
+# A name, like the app's own.
+settings-link = Aeri Link
+settings-link-desc = Putar di komputer ini atau ponsel yang dipasangkan, kendalikan keduanya dari satu sama lain dan jaga sinkron, di jaringan rumah Anda.
+settings-link-pair = Pasangkan ponsel
+settings-link-pair-desc = Dapatkan kode untuk diketik di ponsel. Keduanya harus di jaringan yang sama.
+settings-link-show-code = Tampilkan kode
+# A notice once a phone typed the code. { $name } is the phone's name.
+settings-link-paired = Dipaskan dengan { $name }.
+# Under a paired phone's name: it's connected at this moment, or when it last was.
+settings-link-here-now = Terhubung sekarang
+settings-link-here-moment = Terakhir di sini sesaat lalu
+settings-link-here-minutes =
+    { $count ->
+       *[other] Terakhir di sini { $count } menit yang lalu
+    }
+settings-link-here-hours =
+    { $count ->
+       *[other] Terakhir di sini { $count } jam yang lalu
+    }
+settings-link-here-days =
+    { $count ->
+       *[other] Terakhir di sini { $count } hari yang lalu
+    }
+# The button beside a paired phone's name: it has to be paired again to connect after this.
+settings-link-forget = Lupakan
+# A notice after that, when it couldn't be saved. { $name } is the phone's name.
+settings-link-not-forgotten = Tidak dapat melupakan { $name } selamanya, jadi akan kembali saat Aeri dimulai berikutnya.
+# The heading above the paired phones in the "Play on" menu, where a click moves the music to one.
+settings-link-your-phone = Ponsel Anda
+# There, under the name of a phone that isn't connected. "It" is the phone.
+settings-link-open-there = Buka Aeri di sana untuk terhubung
+# There, under the name of the phone that plays, while the connection to it is lost.
+settings-link-reconnecting = Menyambung ulang…
+# The player bar's "Play on" button then. { $name } is the phone's name.
+settings-link-reconnecting-to = Menyambung ulang ke { $name }…
+# A notice when the phone { $name } didn't take over the music: it plays on here.
+settings-link-not-moved = Musik tidak dapat dipindahkan ke { $name }
+# A notice when the music, which plays on the phone { $name }, didn't come back to this computer.
+settings-link-not-back = Musik tidak dapat dikembalikan dari { $name }
+# A notice when a song that's a file on this computer was to play on the phone { $name }.
+settings-link-cant-play = { $name } tidak dapat memutar file dari komputer ini
+# In place of its title, a song that only exists on the phone { $name }, which plays it.
+settings-link-their-song = Lagu di { $name }
+# The sources are the ones added under Playback › Sources. { $name } is the phone's name.
+settings-link-share-sources = Bagikan sumber saya dengan { $name }
+settings-link-share-sources-desc = Mengirim alamat sumber Anda, beserta kunci apa pun di dalamnya, ke { $name } melalui koneksi terenkripsi.
+# After the line above, for sources whose address is of this computer itself.
+settings-link-share-sources-left-out =
+    { $count ->
+       *[other] { $count } sumber di komputer ini sendiri dikecualikan.
+    }
+# A notice when sources arrived from the phone { $name }.
+settings-link-sources-added =
+    { $count ->
+       *[other] { $count } sumber ditambahkan dari { $name }. Sudah aktif, tetapi tidak dipakai untuk unduhan.
+    }
 settings-lastfm-connected = Lagu yang kamu putar di-scrobble ke profil { $name }.
 settings-lastfm-allow = Izinkan Aeri di halaman Last.fm yang kebuka di browsermu.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -506,6 +576,8 @@ settings-hidden-home-show = Tampilkan
 ## Window
 
 settings-window = Jendela
+settings-window-on-top = Jaga jendela di atas
+settings-window-on-top-desc = Jendela penuh tetap di atas jendela lain. Mini player punya pengaturan sendiri.
 settings-open-on = Halaman awal
 settings-open-on-desc = Halaman awal saat aplikasi dibuka. Tab di Koleksi butuh kamu masuk dulu, kecuali Unduhan; kalau belum masuk, aplikasi dibuka di Beranda.
 settings-home = Beranda

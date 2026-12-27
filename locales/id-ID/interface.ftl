@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } mnt
 ui-duration-minutes-seconds = { $minutes } mnt, { $seconds } dtk
 ui-duration-hours = { $hours } jam
 ui-duration-hours-minutes = { $hours } jam, { $minutes } mnt
+ui-upload-date = Tanggal diunggah
 ui-now-playing = Sedang diputar
 ui-open-now-playing = Buka Sedang diputar
 ui-close-now-playing = Tutup Sedang diputar

@@ -711,12 +711,22 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
-    pill_button(ui, label, glyph, primary, true, None, 0.0).0
+    pill_button(ui, label, glyph, None, primary, true, None, 0.0).0
 }
 
 /// A [`pill`] at least `width` wide, its label in the middle.
 pub fn pill_at_least(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, width: f32) -> Response {
-    pill_button(ui, label, glyph, primary, true, None, width).0
+    pill_button(ui, label, glyph, None, primary, true, None, width).0
+}
+
+/// A 38×38 round icon button matching [`pill`], with a hover tooltip.
+pub fn icon_pill(ui: &mut Ui, label: &str, glyph: char, primary: bool) -> Response {
+    pill_button(ui, label, Some(glyph), None, primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
+}
+
+/// A 38×38 round icon button matching [`pill`] with a custom-painted vector icon and hover tooltip.
+pub fn custom_icon_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&Ui, Pos2, Color32)) -> Response {
+    pill_button(ui, label, None, Some(&draw), primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
 }
 
 /// How wide `pill` draws this label, for centering a row of them.
@@ -726,14 +736,18 @@ pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
 }
 
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
-    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target), 0.0).1
+    pill_button(ui, label, Some(icon::HEART), None, false, wide, Some(target), 0.0).1
 }
 
-fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
+type PillIconPainter<'a> = &'a dyn Fn(&Ui, Pos2, Color32);
+
+#[allow(clippy::too_many_arguments)]
+fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Option<PillIconPainter<'_>>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
     // Laid out once; the colour is given when it's painted.
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
-    let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let content = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let has_icon = glyph.is_some() || custom_icon.is_some();
+    let icon_w = if has_icon { 24.0 } else { 0.0 };
+    let content = if labelled { text.size().x + icon_w + 36.0 } else { 38.0 };
     let width = content.max(least);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -768,6 +782,9 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         if gesture.hint {
             super::ratings::unlike_hint(ui, &resp);
         }
+        x += icon_w;
+    } else if let Some(draw) = custom_icon {
+        draw(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, fg);
         x += icon_w;
     } else if let Some(g) = glyph {
         icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
@@ -3092,7 +3109,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                 // Left of the arrows, so they and the menu line up with every other shelf's.
                 for (i, b) in buttons.iter().enumerate().rev() {
                     let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None, 0.0).0).inner;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, None, false, labelled, None, 0.0).0).inner;
                     if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
                         resp = resp.on_hover_text(hint);
                     }

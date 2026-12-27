@@ -15,6 +15,7 @@ Thanks for helping out! Bug reports, ideas, fixes, features and translations are
 - Before you start, check the open pull requests and recent commits on main: someone may already be on it.
 - If you'd like to take an issue, say so on it, so two people don't build the same thing. An issue with someone assigned is taken.
 - **Two open pull requests at a time, at most.** Wait until one is merged or closed before you open another. A third may be closed unreviewed. Maintainers aren't counted.
+- **Vouched contributors can open more.** People on the [vouched list](.github/vouched.txt) can have any number of fixes open, but at most two features or behavior changes waiting for a decision. Maintainers add people whose pull requests have been reliably good: small, tested, and clear about what was checked.
 
 ## Building and checking
 
@@ -54,8 +55,9 @@ Pull requests get a `size:` label from the lines they change and `area:` labels 
 - **`status: needs decision`** means Suko needs to approve a new feature or behavior change before work continues.
 - **`status: parked`** means the change is on hold until it fits into a larger plan.
 - **`status: waiting on author`** means a reviewer asked for changes. The label clears when the pull request author pushes an update.
+- **`vouched`** means the author is on the [vouched list](.github/vouched.txt). Their pull requests are still reviewed like any other.
 
-[Issues not sorted yet](https://github.com/grapedjuice/aeri/issues?q=is%3Aissue+is%3Aopen+no%3Alabel) · [Pull requests ready for review](https://github.com/grapedjuice/aeri/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+review%3Anone+-label%3A%22status%3A+needs+decision%22+-label%3A%22status%3A+parked%22+-label%3A%22status%3A+waiting+on+author%22) · [Small pull requests](https://github.com/grapedjuice/aeri/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+label%3A%22size%3A+XS%22%2C%22size%3A+S%22+-label%3A%22area%3A+translations%22)
+[Issues not sorted yet](https://github.com/grapedjuice/aeri/issues?q=is%3Aissue+is%3Aopen+no%3Alabel) · [Pull requests ready for review](https://github.com/grapedjuice/aeri/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+review%3Anone+-label%3A%22status%3A+needs+decision%22+-label%3A%22status%3A+parked%22+-label%3A%22status%3A+waiting+on+author%22) · [Small pull requests](https://github.com/grapedjuice/aeri/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+label%3A%22size%3A+XS%22%2C%22size%3A+S%22+-label%3A%22area%3A+translations%22) · [Vouched pull requests](https://github.com/grapedjuice/aeri/pulls?q=is%3Apr+is%3Aopen+draft%3Afalse+label%3Avouched+-label%3A%22status%3A+needs+decision%22+-label%3A%22status%3A+waiting+on+author%22)
 
 ## Translations
 

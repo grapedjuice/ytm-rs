@@ -566,9 +566,9 @@ impl App {
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
-                    Dialog::SongInfo { track, credits } => {
+                    Dialog::SongInfo { track, uploaded, credits } => {
                         let audio = self.stream_info_for(&track.id);
-                        done = song_info_dialog(ui, track, credits, audio.as_ref());
+                        done = song_info_dialog(ui, track, *uploaded, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ThemeUpdates(asked) => done = self.theme_updates_dialog(ui, asked, accent),
@@ -1065,9 +1065,9 @@ fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) ->
     resp.clicked()
 }
 
-/// Song info: the song, its length, the audio playing (when it's this song), then each
-/// credited role with its names, one per line.
-fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
+/// Song info: the song, its length, its upload date (when known), the audio playing (when
+/// it's this song), then each credited role with its names, one per line.
+fn song_info_dialog(ui: &mut Ui, track: &Track, uploaded: Option<i64>, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
     // All of it is read-only, so it can be selected and copied: names are hard to type.
     ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
@@ -1080,6 +1080,11 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Op
     if let Some(d) = track.duration {
         field_label(ui, crate::tr!("ui-duration"));
         line(ui, &super::fmt_time(d), theme::regular(14.0), theme::text());
+        ui.add_space(14.0);
+    }
+    if let Some(day) = uploaded {
+        field_label(ui, crate::tr!("ui-upload-date"));
+        line(ui, &super::recap_cards::date_year(day), theme::regular(14.0), theme::text());
         ui.add_space(14.0);
     }
     if let Some(audio) = audio {

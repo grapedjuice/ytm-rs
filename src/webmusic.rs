@@ -19,7 +19,7 @@ use crate::locale::ENGLISH;
 use crate::jsc::{Player, Script, Solver};
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-const VERSION: &str = "1.20260707.12.00";
+pub const VERSION: &str = "1.20260707.12.00";
 
 /// `resp` if it succeeded; otherwise its status with the start of what the server said,
 /// which says why (a bare status doesn't).

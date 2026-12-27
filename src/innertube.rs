@@ -138,6 +138,50 @@ pub async fn timed_lyrics(http: &reqwest::Client, browse_id: &str) -> anyhow::Re
     Ok(answer.error_for_status()?.json().await?)
 }
 
+/// The day a video was uploaded, in days since 1970-01-01 (`None`: YouTube doesn't say).
+/// In music.youtube.com's player answer, also for a video it won't play. Needs no
+/// sign-in.
+pub async fn upload_date(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Option<i64>> {
+    use crate::webmusic::{UA, VERSION};
+    let body = json!({
+        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}},
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+    let answer: Value = http
+        .post("https://music.youtube.com/youtubei/v1/player")
+        .query(&[("prettyPrint", "false"), ("fields", "microformat/microformatDataRenderer(uploadDate,publishDate)")])
+        .header("User-Agent", UA)
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", VERSION)
+        .header("Origin", "https://music.youtube.com")
+        .timeout(std::time::Duration::from_secs(8))
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(parse_upload_date(&answer))
+}
+
+fn parse_upload_date(answer: &Value) -> Option<i64> {
+    let dates = &answer["microformat"]["microformatDataRenderer"];
+    ["uploadDate", "publishDate"].iter().find_map(|k| calendar_day(dates[k].as_str()?))
+}
+
+/// "2009-10-24" or "2009-10-24T23:57:33-07:00" as a day since 1970-01-01: the date as
+/// written, whatever its time zone.
+fn calendar_day(date: &str) -> Option<i64> {
+    let date = date.split('T').next()?;
+    let mut parts = date.split('-').map(|p| p.bytes().all(|b| b.is_ascii_digit()).then(|| p.parse::<u32>().ok())?);
+    let (y, m, d) = (i64::from(parts.next()??), parts.next()??, parts.next()??);
+    let day = crate::recap::days_from_civil(y, m, d);
+    // A month 13 or a February 30 comes back as another date.
+    (date.len() == 10 && parts.next().is_none() && crate::recap::civil_from_days(day) == (y, m, d)).then_some(day)
+}
+
 /// Opus (itag 251, about 130-160 kbps) when the song has it and `want` takes it, else AAC.
 pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, want: Want) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &VISIONOS).await?;
@@ -571,6 +615,24 @@ impl std::error::Error for Refused {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_dates_are_the_day_as_written() {
+        let day = crate::recap::days_from_civil(2009, 10, 24);
+        assert_eq!(calendar_day("2009-10-24T23:57:33-07:00"), Some(day));
+        assert_eq!(calendar_day("2009-10-24"), Some(day));
+        assert!(calendar_day("2024-02-29").is_some());
+        for bad in ["", "T", "2009", "2009-10", "2009-13-01", "2009-00-10", "2009-10-00", "2023-02-29", "2009-1-2", "2009-10-24-1", "2009-+1-24", "-009-10-24", "Oct 24, 2009", "4294967295-10-24"] {
+            assert_eq!(calendar_day(bad), None, "{bad}");
+        }
+
+        let answer = |dates: Value| json!({"microformat": {"microformatDataRenderer": dates}});
+        assert_eq!(parse_upload_date(&answer(json!({"uploadDate": "2009-10-24T23:57:33-07:00", "publishDate": "2010-01-01"}))), Some(day));
+        assert_eq!(parse_upload_date(&answer(json!({"uploadDate": "soon", "publishDate": "2009-10-24"}))), Some(day));
+        assert_eq!(parse_upload_date(&answer(json!({"uploadDate": 20091024}))), None);
+        // A video that's gone.
+        assert_eq!(parse_upload_date(&json!({})), None);
+    }
 
     #[test]
     fn no_text_of_an_error_page_is_logged() {

@@ -64,6 +64,12 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } demi-tons
 }
 player-reverb-amount = Réverbération { $percent }%
+player-bass-amount = Basses +{ $percent }%
+# Ready-made sounds in the speed button's card, named as such versions of songs are online.
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
 player-sound-saved = Enregistré pour ce titre
 player-remember-song = Mémoriser pour ce titre
 player-playing-playlist = Lecture depuis la playlist

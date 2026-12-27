@@ -73,6 +73,10 @@ settings-pick-up-queue = Reprendre la file d’attente d’autres appareils
 settings-pick-up-queue-desc = Lorsque rien ne lit ici, récupérer la file d’attente lue en dernier sur votre téléphone ou ailleurs, en pause. Nécessite Premium.
 settings-resume-on-open = Reprendre la lecture à l’ouverture de l’application
 settings-resume-on-open-desc = Reprend le dernier titre là où vous l’avez laissé, y compris lorsque l’application démarre dans la zone de notification à la connexion.
+settings-shuffle-mode = Mode de lecture aléatoire
+settings-shuffle-mode-desc = « Équilibré » répartit les artistes et les albums dans toute la file d’attente. « Hasard total » mélange simplement les titres, sans espacer les artistes.
+settings-shuffle-mode-balanced = Équilibré
+settings-shuffle-mode-random = Hasard total
 settings-shuffle-unplayed-albums = Mélanger seulement les titres d’album non lus
 settings-shuffle-unplayed-albums-desc = Lorsque vous activez la lecture aléatoire pendant un album, seuls les titres qui n’ont pas encore commencé dans cette file sont mélangés ensuite.
 settings-smart-shuffle = Lecture aléatoire intelligente
@@ -95,6 +99,8 @@ settings-keep-screen-on = Garder l’écran allumé pendant la lecture de musiqu
 settings-keep-screen-on-desc = Pendant la lecture d’un titre, l’application demande au système de garder l’écran allumé, comme pour un clip vidéo. Dans tous les cas, la musique empêche l’ordinateur de se mettre en veille.
 settings-double-click-play = Double-cliquer pour lire les titres
 settings-double-click-play-desc = Un simple clic sur un titre dans une liste le sélectionne au lieu de le lire ; double-cliquez pour le lire.
+settings-queue-up-next = Lire ensuite les titres ajoutés à la file d’attente
+settings-queue-up-next-desc = Place les titres ajoutés à la file d’attente avant la suite de la playlist et de la lecture automatique, dans l’ordre où vous les ajoutez.
 settings-hide-explicit-songs = Masquer les titres explicites
 settings-hide-explicit-songs-desc = Retire les titres marqués E des listes, de la recherche, de la file d’attente et de la lecture automatique. Un titre en cours se termine normalement.
 settings-hidden-artists = Artistes masqués
@@ -203,7 +209,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Vitesse et effets
-settings-playback-speed-desc = Lit les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage d’Aeri, sauf pour les titres mémorisés.
+settings-playback-speed-desc = Lit les titres plus vite ou plus lentement, dans une autre tonalité, avec de la réverbération ou plus de basses, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage d’Aeri, sauf pour les titres mémorisés.
 settings-speed = Vitesse
 settings-podcast-speed = Vitesse des podcasts
 settings-podcast-speed-desc = Les épisodes de podcast sont lus à cette vitesse, qui reste enregistrée au redémarrage d’Aeri. La vitesse de la barre de lecture la modifie pendant un épisode.
@@ -217,7 +223,9 @@ settings-reverb-room-size = Taille de la pièce
 settings-reverb-room = Pièce
 settings-reverb-hall = Salle
 settings-reverb-big-hall = Grande salle
+settings-bass-desc = Renforce les graves, en plus de l’égaliseur. Vous seul l’entendez : les téléchargements ne changent pas.
 settings-playback-speed-jam-note = En écoute collective, la vitesse redevient normale pour que tout le monde entende le même titre.
+settings-playback-speed-phone-note = La lecture se fait sur votre téléphone, à sa propre vitesse et sans ces effets. Ils reviennent quand la musique est lue sur cet ordinateur.
 settings-remembered-songs = Titres mémorisés
 settings-remembered-eq = Égaliseur : { $preset }
 settings-remembered-forget = Oublier
@@ -275,6 +283,8 @@ settings-skip-non-music-parts-desc = Saute les dialogues, interludes et passages
 
 settings-romanization = Romanisation
 settings-romanization-desc = Transcrit en caractères latins le japonais, le coréen, le chinois, le cyrillique et d’autres écritures. La transcription suit les paroles si la source fournit la synchronisation.
+settings-skip-romanization = Ne pas romaniser ces langues
+settings-skip-romanization-desc = Conserve l’écriture d’origine quand la source des paroles reconnaît l’une de ces langues. La traduction fonctionne toujours.
 settings-roman-only = Paroles romanisées seulement
 settings-roman-only-desc = Afficher la romanisation à la place de chaque ligne. Garder l’original lorsqu’aucune romanisation n’est disponible.
 settings-translation = Traduction
@@ -345,6 +355,8 @@ settings-accent-coloured-controls = Commandes en couleur d’accentuation
 settings-accent-coloured-controls-desc = Applique la couleur d’accentuation au bouton de lecture et au curseur de volume, comme à la barre de progression.
 settings-always-show-seek-knob = Toujours afficher le curseur de lecture
 settings-always-show-seek-knob-desc = Dans les thèmes qui en disposent, le curseur reste visible même sans survoler la barre de progression.
+settings-waveform-seek-bar = Forme d’onde sur la barre de progression
+settings-waveform-seek-bar-desc = Montre le volume du titre du début à la fin, au-dessus de la barre de progression dans Lecture en cours, et ailleurs quand vous survolez la barre. Elle apparaît une fois le titre téléchargé.
 settings-quality-badge = Qualité à côté du titre
 settings-quality-badge-desc = Affiche la pastille de qualité audio à côté du titre au lieu de l’en-tête de Lecture en cours.
 settings-centered-search-bar = Barre de recherche centrée
@@ -365,8 +377,12 @@ settings-brighter = Plus clair
 settings-darker = Plus sombre
 settings-animation-speed = Vitesse des animations
 settings-animation-speed-desc = Vitesse de déplacement et d’apparition des pages, menus et panneaux. Les paroles restent synchronisées avec le titre. 100 % correspond au thème.
+settings-high-refresh = Fréquence d’affichage élevée
+settings-high-refresh-desc = La lecture et les animations suivent la fréquence de votre écran, par exemple 120 images/s. Consomme plus d’énergie tant que la fenêtre est visible.
 settings-smooth-scrolling = Défilement fluide
 settings-smooth-scrolling-desc = Les crans de la molette glissent en douceur. Désactivé, chaque cran défile d’un coup. Les pavés tactiles défilent de la même manière dans les deux cas.
+settings-always-show-scrollbars = Toujours afficher les barres de défilement
+settings-always-show-scrollbars-desc = Affiche les barres de défilement même dans les thèmes qui les masquent.
 settings-rubber-band-scrolling = Défilement élastique
 settings-rubber-band-scrolling-desc = Une page dépasse son haut ou son bas puis revient. Désactivé, elle s’arrête à ses extrémités.
 settings-flat-background = Fond uni
@@ -456,6 +472,69 @@ settings-app-icon-warp = Distorsion
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Autorise un module Stream Deck de cet ordinateur à contrôler la lecture.
+# The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
+settings-link-phone = Aeri sur votre téléphone
+# A name, like the app's own.
+settings-link = Aeri Link
+settings-link-desc = Écoutez sur cet ordinateur ou sur un téléphone associé, contrôlez l’un depuis l’autre et gardez-les synchronisés, sur votre réseau domestique.
+settings-link-pair = Associer un téléphone
+settings-link-pair-desc = Affiche un code à saisir sur le téléphone. Les deux appareils doivent être sur le même réseau.
+settings-link-show-code = Afficher le code
+# A notice once a phone typed the code. { $name } is the phone's name.
+settings-link-paired = { $name } est associé.
+# Under a paired phone's name: it's connected at this moment, or when it last was.
+settings-link-here-now = Connecté en ce moment
+settings-link-here-moment = Vu à l’instant
+settings-link-here-minutes =
+    { $count ->
+        [one] Vu il y a { $count } minute
+       *[other] Vu il y a { $count } minutes
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] Vu il y a { $count } heure
+       *[other] Vu il y a { $count } heures
+    }
+settings-link-here-days =
+    { $count ->
+        [one] Vu il y a { $count } jour
+       *[other] Vu il y a { $count } jours
+    }
+# The button beside a paired phone's name: it has to be paired again to connect after this.
+settings-link-forget = Oublier
+# A notice after that, when it couldn't be saved. { $name } is the phone's name.
+settings-link-not-forgotten = Impossible d’oublier { $name } définitivement : il reviendra au prochain démarrage d’Aeri.
+# The heading above the paired phones in the "Play on" menu, where a click moves the music to one.
+settings-link-your-phone = Votre téléphone
+# There, under the name of a phone that isn't connected. "It" is the phone.
+settings-link-open-there = Ouvrez-y Aeri pour vous connecter
+# There, under the name of the phone that plays, while the connection to it is lost.
+settings-link-reconnecting = Reconnexion…
+# The player bar's "Play on" button then. { $name } is the phone's name.
+settings-link-reconnecting-to = Reconnexion à { $name }…
+# A notice when the phone { $name } didn't take over the music: it plays on here.
+settings-link-not-moved = Impossible de passer la musique sur { $name }
+# A notice when the music, which plays on the phone { $name }, didn't come back to this computer.
+settings-link-not-back = Impossible de reprendre la musique depuis { $name }
+# A notice when a song that's a file on this computer was to play on the phone { $name }.
+settings-link-cant-play = { $name } ne peut pas lire les fichiers de cet ordinateur
+# In place of its title, a song that only exists on the phone { $name }, which plays it.
+settings-link-their-song = Un titre sur { $name }
+# The sources are the ones added under Playback › Sources. { $name } is the phone's name.
+settings-link-share-sources = Partager mes sources avec { $name }
+settings-link-share-sources-desc = Envoie à { $name } les adresses de vos sources, avec les clés qu’elles contiennent, par la connexion chiffrée.
+# After the line above, for sources whose address is of this computer itself.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] { $count } source située sur cet ordinateur n’est pas envoyée.
+       *[other] { $count } sources situées sur cet ordinateur ne sont pas envoyées.
+    }
+# A notice when sources arrived from the phone { $name }.
+settings-link-sources-added =
+    { $count ->
+        [one] { $count } source ajoutée depuis { $name }. Elle est activée, mais pas utilisée pour les téléchargements.
+       *[other] { $count } sources ajoutées depuis { $name }. Elles sont activées, mais pas utilisées pour les téléchargements.
+    }
 settings-lastfm-connected = Les écoutes sont scrobblées sur le profil de { $name }.
 settings-lastfm-allow = Autorisez Aeri sur la page Last.fm ouverte dans votre navigateur.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -509,6 +588,8 @@ settings-hidden-home-show = Afficher
 ## Window
 
 settings-window = Fenêtre
+settings-window-on-top = Garder la fenêtre au premier plan
+settings-window-on-top-desc = La fenêtre principale reste au-dessus des autres. Le mini-lecteur a son propre réglage.
 settings-open-on = Page au démarrage
 settings-open-on-desc = Page affichée au démarrage. Les onglets de la bibliothèque nécessitent une connexion, sauf Téléchargements. Sans connexion, l’accueil s’ouvre.
 settings-home = Accueil
@@ -581,6 +662,20 @@ settings-no-opus = Si un titre n'existe pas en Opus
 settings-no-opus-desc = Quelques titres n'existent qu'en AAC.
 settings-no-opus-aac = L'enregistrer en AAC
 settings-no-opus-skip = L'ignorer
+settings-opus-as-ogg = Enregistrer les téléchargements Opus en .ogg
+settings-opus-as-ogg-desc = Utilise l’extension .ogg au lieu de .opus, pour une meilleure compatibilité avec les autres lecteurs. Rien n’est converti : le son, la pochette, les métadonnées et les paroles restent identiques.
+settings-opus-as-ogg-prompt =
+    { $count ->
+        [one] Renommer aussi en .ogg { $count } fichier .opus existant ?
+       *[other] Renommer aussi en .ogg { $count } fichiers .opus existants ?
+    }
+settings-opus-as-ogg-rename = Renommer maintenant
+settings-opus-as-ogg-keep = Garder en .opus
+settings-opus-as-ogg-renamed =
+    { $count ->
+        [one] { $count } fichier .opus renommé en .ogg.
+       *[other] { $count } fichiers .opus renommés en .ogg.
+    }
 
 ## Network
 
@@ -632,6 +727,19 @@ settings-proxy-timed-out = le proxy n’a pas répondu à temps.
 settings-proxy-sign-in-refused = le proxy n’a pas accepté le nom d’utilisateur ou le mot de passe.
 settings-proxy-not-found = impossible de trouver l’adresse de ce proxy.
 settings-proxy-restart-desc = Le nouveau réglage du proxy sera utilisé au prochain démarrage.
+settings-dns = DNS via HTTPS
+settings-dns-desc = Recherche les adresses des serveurs par HTTPS au lieu du DNS du système. Ignoré quand un proxy est actif.
+settings-dns-desc-macos = Recherche les adresses des serveurs par HTTPS au lieu du DNS du système. Ignoré quand un proxy est actif ; sous macOS, les fenêtres de connexion utilisent toujours le DNS du système.
+settings-dns-system = Utiliser le DNS du système
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = URL DNS via HTTPS
+settings-dns-custom-note = Adresse de n’importe quel serveur DNS via HTTPS conforme à la RFC 8484 (https://).
+# Under the DNS URL, when it isn't a valid DoH address.
+settings-dns-not-an-address = ce n’est pas une URL DNS via HTTPS, comme https://1.1.1.1/dns-query
+settings-dns-scheme = utilisez une adresse https://
+settings-dns-no-host = l’adresse doit contenir un nom d’hôte
+settings-dns-restart-desc = Le nouveau réglage DNS s’appliquera au prochain démarrage.
 
 ## Storage
 

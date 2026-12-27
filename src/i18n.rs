@@ -593,6 +593,17 @@ mod tests {
         }
     }
 
+    /// French writes the 24-hour clock too, and counts zero in the singular.
+    #[test]
+    fn french_hours_and_zero_are_written_the_french_way() {
+        for (id, h, expected) in [("recap-hour-am", 12, "0\u{a0}h"), ("recap-hour-am", 9, "9\u{a0}h"), ("recap-hour-pm", 12, "12\u{a0}h"), ("recap-hour-pm", 1, "13\u{a0}h"), ("recap-hour-pm", 11, "23\u{a0}h")] {
+            assert_eq!(lookup("fr-FR", id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected);
+        }
+        for (n, expected) in [(0, "0 jour"), (1, "1 jour"), (2, "2 jours")] {
+            assert_eq!(lookup("fr-FR", "recap-days", Some(&FluentArgs::from_iter([("n", arg(n))]))), expected);
+        }
+    }
+
     #[test]
     fn counts_round_into_the_next_unit() {
         let en = |n| count_in("en-US", n);

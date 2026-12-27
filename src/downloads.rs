@@ -722,18 +722,33 @@ fn to_show(own: Vec<PathBuf>, files: Vec<PathBuf>, root: &Path) -> Option<Shown>
     files.into_iter().find(|f| f.parent() == Some(dir)).map(|f| Shown::File(f.clone()))
 }
 
+fn candidate_paths(st: &State, e: &Entry) -> Vec<PathBuf> {
+    std::iter::once(&e.path)
+        .chain(e.copies.iter().map(|c| &c.path))
+        .flat_map(|p| [Some(p), st.moved.get(p)])
+        .flatten()
+        .cloned()
+        .collect()
+}
+
 /// The song's file, if it's downloaded and still there.
 pub fn path(video_id: &str) -> Option<PathBuf> {
-    let path = STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone())?;
-    find(&path)
+    let candidates = {
+        let st = STATE.read().unwrap();
+        candidate_paths(&st, st.index.get(video_id)?)
+    };
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// The file of a downloaded song, or of a music video's song version: what its menu
 /// shows in the folder. Disk work.
 pub fn file_for(t: &Track) -> Option<PathBuf> {
     path(&t.id).or_else(|| {
-        let p = entry_for(&STATE.read().unwrap(), t).map(|e| e.path.clone());
-        find(&p?)
+        let candidates = {
+            let st = STATE.read().unwrap();
+            candidate_paths(&st, entry_for(&st, t)?)
+        };
+        candidates.into_iter().find(|p| p.is_file())
     })
 }
 
@@ -1667,8 +1682,9 @@ pub fn copy_to_list(t: &Track, list: &ListFolder) -> anyhow::Result<Option<PathB
         }) else {
             return Ok(None);
         };
-        if e.list.as_deref() == Some(list.id.as_str())
-            || e.copies.iter().any(|c| c.list == list.id && [Some(&c.path), st.moved.get(&c.path)].into_iter().flatten().any(|p| p.is_file()))
+        let has_path = |p: &PathBuf| [Some(p), st.moved.get(p)].into_iter().flatten().any(|q| q.is_file());
+        if (e.list.as_deref() == Some(list.id.as_str()) && has_path(&e.path))
+            || e.copies.iter().any(|c| c.list == list.id && has_path(&c.path))
         {
             return Ok(None);
         }
@@ -1691,6 +1707,9 @@ pub fn copy_to_list(t: &Track, list: &ListFolder) -> anyhow::Result<Option<PathB
     }
     let part = path.with_extension(format!("{ext}.part"));
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if !STATE.read().unwrap().index.contains_key(&song_id) {
+        return Ok(None);
+    }
     if let Err(e) = std::fs::copy(&src, &part).and_then(|_| std::fs::rename(&part, &path)) {
         let _ = std::fs::remove_file(&part);
         return Err(e.into());
@@ -1740,11 +1759,47 @@ fn delete_held(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     };
     // Another song's file now has this name (this one's was moved away, and that one saved
     // in its place): only the entry goes.
+    let mut removed = Vec::new();
     for p in &paths {
         match std::fs::remove_file(p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+            Ok(()) => removed.push(p.clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => removed.push(p.clone()),
+            Err(e) => {
+                if !removed.is_empty() {
+                    let changed = {
+                        let mut st = STATE.write().unwrap();
+                        let moved = st.moved.clone();
+                        let is_removed = |path: &PathBuf| {
+                            let resolved = [Some(path), moved.get(path)].into_iter().flatten().find(|q| q.is_file()).unwrap_or(path);
+                            removed.contains(path) || removed.contains(resolved)
+                        };
+                        if let Some(entry) = st.index.get_mut(video_id) {
+                            let prev_copies = entry.copies.len();
+                            entry.copies.retain(|c| !is_removed(&c.path));
+                            let mut changed = entry.copies.len() != prev_copies;
+                            if is_removed(&entry.path) {
+                                changed = true;
+                                if !entry.copies.is_empty() {
+                                    let next = entry.copies.remove(0);
+                                    entry.path = next.path;
+                                    entry.list = Some(next.list);
+                                } else {
+                                    st.index.remove(video_id);
+                                    st.gone.remove(video_id);
+                                    st.relink();
+                                }
+                            }
+                            changed
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        write_index();
+                    }
+                }
+                return Err(e.into());
+            }
         }
     }
     if let Some(l) = lyrics_file(video_id) {
@@ -2908,6 +2963,12 @@ mod tests {
         assert!(c.is_file() && c_copy.is_file());
         assert_eq!(copy_to_list(&song("c", "C"), &mix("PL1")).unwrap(), None);
         assert_eq!(copy_to_list(&song("c", "C"), &mix("PL2")).unwrap(), None);
+        // If the primary file disappears while a copy survives, `path` finds the copy
+        // and `copy_to_list` restores the missing primary folder copy.
+        std::fs::remove_file(&c).unwrap();
+        assert_eq!(path("c"), Some(c_copy.clone()));
+        assert_eq!(copy_to_list(&song("c", "C"), &mix("PL1")).unwrap(), Some(c.clone()));
+        assert!(c.is_file());
         let copy_d = copy_to_list(&song("a", "Same"), &mix("PL3")).unwrap().unwrap();
         assert!(has_list_folder("PL3") && copy_d.is_file());
         assert_eq!(delete("a").unwrap(), Some(a.clone()));

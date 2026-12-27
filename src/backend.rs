@@ -4080,31 +4080,33 @@ impl Backend {
         let list_title = title.clone();
         let list_key = key.clone();
         // Each song once. Looking for their files is disk work.
-        let (listed, todo, folder) = tokio::task::spawn_blocking(move || {
+        let (listed, already, todo, folder) = tokio::task::spawn_blocking(move || {
             let mut seen = std::collections::HashSet::new();
             let listed: Vec<Track> = tracks.into_iter().filter(|t| seen.insert(t.id.clone())).collect();
             // An album or playlist of its own, not a selection, with the setting on.
             let folder = list_key.as_ref().filter(|_| crate::downloads::per_list()).map(|id| {
                 crate::downloads::ListFolder::of(id, &list_title, is_album, &listed, crate::downloads::per_artist())
             });
-            let mut todo = Vec::new();
+            let (mut already, mut todo) = (Vec::new(), Vec::new());
             for t in &listed {
                 if is_downloaded(t) {
-                    if let Some(ref list_folder) = folder
-                        && let Err(e) = crate::downloads::copy_to_list(t, list_folder)
-                    {
-                        log::warn!("download {}: couldn't copy to {}: {e:#}", t.id, list_folder.name);
-                    }
+                    already.push(t.clone());
                 } else {
                     todo.push(t.clone());
                 }
             }
-            (listed, todo, folder)
+            (listed, already, todo, folder)
         })
         .await?;
         let skipped = listed.len() - todo.len();
         let kept_as = kept.as_ref().map(|k| self.kept_as(&k.id));
-        let theirs = {
+        enum Queued {
+            Done,
+            Confirm(Box<Resp>),
+            Run(Vec<String>),
+        }
+        let copy_folder = (!already.is_empty()).then(|| folder.clone()).flatten();
+        let outcome = {
             let mut q = self.batch.lock().unwrap();
             if kept.as_ref().is_some_and(KeptDownload::cancelled) {
                 return Ok(None);
@@ -4112,24 +4114,40 @@ impl Backend {
             // The queue owns deduplication. Refreshes can retry failures while sharing
             // any in-flight job with the other playlists that still want it.
             let new = q.count_new(key.as_deref(), &todo);
-            if kept.is_some() && new == 0 {
-                return Ok(None);
-            }
             if !confirmed && new > LARGE_DOWNLOAD {
-                return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }));
+                Queued::Confirm(Box::new(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }))
+            } else if kept.is_some() && new == 0 {
+                Queued::Done
+            } else {
+                let (key, queued) = q.add(key, title, listed.len(), todo, folder, kept_as);
+                log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
+                for _ in 0..q.more_workers() {
+                    let this = self.clone();
+                    tokio::spawn(async move { this.download_worker().await });
+                }
+                let _ = self.tx.send(q.snapshot());
+                // Asked for by the listener, the songs downloaded already are theirs from now on.
+                Queued::Run(match kept {
+                    None => listed.into_iter().map(|t| t.id).collect(),
+                    Some(_) => Vec::new(),
+                })
             }
-            let (key, queued) = q.add(key, title, listed.len(), todo, folder, kept_as);
-            log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
-            for _ in 0..q.more_workers() {
-                let this = self.clone();
-                tokio::spawn(async move { this.download_worker().await });
-            }
-            let _ = self.tx.send(q.snapshot());
-            // Asked for by the listener, the songs downloaded already are theirs from now on.
-            match kept {
-                None => listed.into_iter().map(|t| t.id).collect(),
-                Some(_) => Vec::new(),
-            }
+        };
+        if let Queued::Confirm(resp) = outcome {
+            return Ok(Some(*resp));
+        }
+        if let Some(list_folder) = copy_folder {
+            tokio::task::spawn_blocking(move || {
+                for t in &already {
+                    if let Err(e) = crate::downloads::copy_to_list(t, &list_folder) {
+                        log::warn!("download {}: couldn't copy to {}: {e:#}", t.id, list_folder.name);
+                    }
+                }
+            })
+            .await?;
+        }
+        let Queued::Run(theirs) = outcome else {
+            return Ok(None);
         };
         if !theirs.is_empty() {
             self.claim_downloads(theirs).await?;

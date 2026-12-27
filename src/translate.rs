@@ -98,7 +98,14 @@ impl Client {
             && first.detected_lang.as_deref().is_some_and(|d| same_lang(d, target))
         {
             let retry_lang = first.detected_lang.as_deref().or(lang);
-            if let Some(second) = self.extras_once(cache_key, lines, retry_lang, fb, false, roman, translate).await {
+            // One that came back without a translation (offline, say) doesn't take away what
+            // the first found, nor does one without the romanization.
+            if let Some(mut second) = self.extras_once(cache_key, lines, retry_lang, fb, false, roman, translate).await
+                && second.trans.iter().any(Option::is_some)
+            {
+                for (r, had) in second.roman.iter_mut().zip(first.roman) {
+                    *r = r.take().or(had);
+                }
                 return Some((fb.to_owned(), second));
             }
         }
@@ -537,6 +544,29 @@ mod tests {
         let (rows, all_unneeded) = parse_unison_rows(&mixed, 2).unwrap();
         assert!(!all_unneeded);
         assert_eq!(rows[0].0.as_deref(), Some("Hello"));
+    }
+
+    #[test]
+    fn a_fallback_that_fails_keeps_what_the_first_pass_found() {
+        let c = client("fallback-fails");
+        std::fs::create_dir_all(&c.dir).unwrap();
+        let lines = vec!["Привет".to_owned(), "Hello".to_owned()];
+        let store = |lang: &str, roman: Option<&str>, trans: Option<&str>| {
+            let e = Extras { roman: vec![roman.map(Into::into), None], trans: vec![None, trans.map(Into::into)], lines_hash: lines_hash(&lines), detected_lang: Some("ru".into()) };
+            c.store(&c.dir.join(format!("{}.json", safe_name(&format!("s_{lang}")))), &e, SystemTime::now());
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let ask = || rt.block_on(c.extras("s", &lines, Some("ru"), "ru", Some("en"), true, true)).unwrap();
+
+        store("ru", Some("Privet"), Some("Привет"));
+        store("en", None, None);
+        let (used, got) = ask();
+        assert_eq!((used.as_str(), got.roman[0].as_deref(), got.trans[1].as_deref()), ("ru", Some("Privet"), Some("Привет")));
+
+        store("en", None, Some("Hi"));
+        let (used, got) = ask();
+        assert_eq!((used.as_str(), got.roman[0].as_deref(), got.trans[1].as_deref()), ("en", Some("Privet"), Some("Hi")));
+        let _ = std::fs::remove_dir_all(&c.dir);
     }
 
     #[test]

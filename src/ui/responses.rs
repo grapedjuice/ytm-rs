@@ -1011,10 +1011,17 @@ impl App {
                 }
             }
             Resp::Credits { video_id, credits: found } => {
-                if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
+                if let Some(Dialog::SongInfo { track, credits, .. }) = &mut self.dialog
                     && track.id == video_id
                 {
                     *credits = found.map_or(SongCredits::Failed, SongCredits::Loaded);
+                }
+            }
+            Resp::UploadDate { video_id, day } => {
+                if let Some(Dialog::SongInfo { track, uploaded, .. }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *uploaded = day;
                 }
             }
             Resp::Collaboration(c) => {

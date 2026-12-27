@@ -511,11 +511,14 @@ impl App {
                 // Uploads have none to ask for.
                 let credits = if crate::ytm::upload_entity(&t.id).is_none() {
                     self.backend.request(Req::Credits(t.clone()));
+                    if crate::jam::is_video_id(&t.id) {
+                        self.backend.request(Req::UploadDate(t.id.clone()));
+                    }
                     SongCredits::Loading
                 } else {
                     SongCredits::None
                 };
-                self.dialog = Some(Dialog::SongInfo { track: t, credits });
+                self.dialog = Some(Dialog::SongInfo { track: t, uploaded: None, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),

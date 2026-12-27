@@ -22,12 +22,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::model::Track;
 use crate::quality::{Codec, Origin, StreamInfo};
 use crate::stream::Shared;
 
 /// The folder in the data folder.
 pub const DIR: &str = "audio_cache";
 const EXT: &str = ".cache";
+const METADATA: &str = "tracks.json";
 /// What a file starts with, and its version.
 const TAG: &[u8; 8] = b"ytmac\x001\n";
 /// The sizes it can be kept to, in GB.
@@ -113,6 +115,34 @@ pub fn decode(data: &[u8]) -> Option<(Header, usize)> {
     let header = serde_json::from_slice(rest.get(4..4 + len)?).ok()?;
     let start = TAG.len() + 4 + len;
     audio_magic(&data[start..]).then_some((header, start))
+}
+
+/// Remember metadata received from YouTube separately from the audio bytes. The cache format
+/// remains stream-compatible, while this lets the offline UI show title, artist and artwork.
+pub fn remember(data_dir: &Path, track: &Track) {
+    if track.id.is_empty() { return; }
+    let mut all: HashMap<String, Track> = serde_json::from_slice(&std::fs::read(dir(data_dir).join(METADATA)).unwrap_or_default()).unwrap_or_default();
+    all.insert(track.id.clone(), track.clone());
+    let path = dir(data_dir).join(METADATA);
+    if let Ok(json) = serde_json::to_vec(&all) {
+        let _ = std::fs::create_dir_all(dir(data_dir));
+        let tmp = path.with_extension("json.tmp");
+        let _ = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(tmp, path));
+    }
+}
+
+/// Return only tracks with a valid internal audio-cache file and locally persisted metadata.
+/// This deliberately never scans an external music folder or asks the network for metadata.
+pub fn tracks(data_dir: &Path) -> Vec<Track> {
+    let metadata: HashMap<String, Track> = serde_json::from_slice(&std::fs::read(dir(data_dir).join(METADATA)).unwrap_or_default()).unwrap_or_default();
+    let mut tracks = std::fs::read_dir(dir(data_dir)).ok().into_iter().flatten().filter_map(Result::ok).filter_map(|entry| {
+        let id = entry.file_name().to_str()?.strip_suffix(EXT)?.to_owned();
+        let bytes = std::fs::read(entry.path()).ok()?;
+        let (header, _) = decode(&bytes)?;
+        (header.video_id == id).then(|| metadata.get(&id).cloned()).flatten()
+    }).collect::<Vec<_>>();
+    tracks.sort_by_cached_key(|track| track.title.to_lowercase());
+    tracks
 }
 
 /// `video_id`'s audio, as a complete stream buffer, if it's kept. `want_premium`: the

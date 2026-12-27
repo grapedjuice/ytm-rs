@@ -136,12 +136,14 @@ pub enum LibTab {
     Uploads,
     /// Songs saved on this computer: played from their files, so offline and signed out too.
     Downloads,
+    /// Songs retained by the app's internal audio cache.
+    Cached,
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
-        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads,
+        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads, Self::Cached,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -155,6 +157,7 @@ impl LibTab {
             Self::History => crate::tr!("nav-history"),
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
+            Self::Cached => "Cached",
         }
     }
 }
@@ -210,7 +213,7 @@ fn start_choice(saved: &str) -> Page {
 fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
     match choice {
         Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
-        Page::Library(t) if !logged_in && *t != LibTab::Downloads => Page::Home,
+        Page::Library(t) if !logged_in && *t != LibTab::Downloads && *t != LibTab::Cached => Page::Home,
         p => p.clone(),
     }
 }
@@ -766,6 +769,8 @@ pub struct App {
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
+    /// Library › Cached, read from the app-owned audio cache when the tab opens.
+    cached: Option<Vec<Track>>,
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
     offline_playlists: offline_playlists::Snapshots,
@@ -1660,6 +1665,7 @@ impl App {
             listen_again_asked: 0,
             uploads: None,
             downloads: None,
+            cached: None,
             downloads_seen: 0,
             offline_playlists,
             offline_playlist_scope,
@@ -2339,6 +2345,10 @@ impl App {
                 self.all_downloaded.clear();
                 None
             }
+            Page::Library(LibTab::Cached) => {
+                self.cached = Some(crate::audio_cache::tracks(self.backend.data_dir()));
+                None
+            }
             Page::Library(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
@@ -2357,6 +2367,7 @@ impl App {
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads) => true,
+            Page::Library(LibTab::Cached) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };

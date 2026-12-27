@@ -2324,7 +2324,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     });
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
-    if !app.logged_in && tab != LibTab::Downloads {
+    if !app.logged_in && tab != LibTab::Downloads && tab != LibTab::Cached {
         sign_in_prompt(app, ui);
         return;
     }
@@ -2399,6 +2399,19 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
             }
             list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
+        }
+        LibTab::Cached => {
+            let Some(songs) = &app.cached else { return };
+            ui.horizontal(|ui| {
+                if !songs.is_empty() {
+                    if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() { app.actions.push(play_all(&app.find, &app.page, songs)); }
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() { app.actions.push(Action::Shuffle(songs.clone())); }
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
+                }
+            });
+            ui.add_space(12.0);
+            if songs.is_empty() { ui.add_space(20.0); ui.label(RichText::new("No cached tracks").color(theme::text_dim())); return; }
+            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
         LibTab::Downloads => {
             if super::offline_playlists::draw(app, ui, &rows) {
@@ -2499,7 +2512,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
+                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Cached => unreachable!(),
             };
             let page = &app.page;
             ui.horizontal(|ui| {

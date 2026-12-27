@@ -221,7 +221,7 @@ impl App {
                         self.go(Page::Library(LibTab::Downloads));
                     }
                 }
-                self.scroll_to_song = song_id;
+                self.scroll_to_song = song_id.map(|id| (self.page.clone(), id));
             }
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
             // Library › Songs is a tab, not a playlist page.

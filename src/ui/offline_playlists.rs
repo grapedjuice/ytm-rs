@@ -231,6 +231,12 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
         ui.label(crate::tr!("nav-empty"));
     }
     let dur_w = widgets::list_dur_w(tracks.iter().copied());
+    let top = ui.cursor().top();
+    if let Some(target_id) = widgets::scroll_to_song_target(ui)
+        && let Some(k) = tracks.iter().position(|t| t.id == target_id)
+    {
+        widgets::try_scroll_to_list_index(ui, top, k);
+    }
     widgets::visible_rows(ui, tracks.len(), |ui, i| {
         let track = tracks[i];
         let available = is_available(track);

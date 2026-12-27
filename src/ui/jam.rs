@@ -805,6 +805,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     let tick = Tick { vid: state.vid.clone(), pos: state.pos, playing: state.playing };
     app.queue_source = None;
     app.queue_list = None;
+    app.played_search = None;
     app.queue.fill = None;
     // The host's queue, in the host's order.
     app.queue.clear_shuffle();

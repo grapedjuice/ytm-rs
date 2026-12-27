@@ -486,6 +486,7 @@ impl App {
             if items.len() > 1 && kept * 2 < items.len() {
                 self.queue_source = None;
                 self.queue_list = None;
+                self.played_search = None;
                 self.phones.put.from = (None, None);
             }
             let rows: std::collections::HashMap<String, _> = entries.iter().filter_map(|e| Some((e.track.id.clone(), e.row.clone()?))).collect();

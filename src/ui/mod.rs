@@ -663,8 +663,9 @@ pub struct App {
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
     played_search: Option<String>,
-    /// Song id to scroll into view once its list is drawn (e.g. after clicking "Playing from").
-    scroll_to_song: Option<String>,
+    /// Song id to scroll into view once its list is drawn (e.g. after clicking "Playing from"),
+    /// paired with the destination page so it can never jump another page.
+    scroll_to_song: Option<(Page, String)>,
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
     play_pending: Option<(Target, bool)>,

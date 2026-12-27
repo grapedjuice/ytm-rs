@@ -95,6 +95,8 @@ settings-keep-screen-on = Menține ecranul aprins în timpul redării
 settings-keep-screen-on-desc = În timpul redării unei piese, aplicația cere sistemului să mențină ecranul aprins, la fel ca în cazul videoclipurilor. Indiferent de setare, redarea muzicii împiedică intrarea computerului în repaus.
 settings-double-click-play = Dublu clic pentru a reda o piesă
 settings-double-click-play-desc = Un singur clic selectează piesa din listă. Dă dublu clic ca să o redai.
+settings-queue-up-next = Redă mai întâi piesele adăugate în lista de redare
+settings-queue-up-next-desc = Redă piesele în ordinea în care le adaugi în lista de redare, înaintea celor rămase în playlist și a celor selectate automat.
 settings-hide-explicit-songs = Ascunde piesele cu conținut explicit
 settings-hide-explicit-songs-desc = Exclude piesele marcate cu E din liste, căutări, lista de redare și redarea automată. Piesa aflată deja în redare continuă până la final.
 settings-hidden-artists = Artiști ascunși
@@ -217,7 +219,9 @@ settings-reverb-room-size = Dimensiunea încăperii
 settings-reverb-room = Cameră
 settings-reverb-hall = Sală
 settings-reverb-big-hall = Sală mare
+settings-bass-desc = Amplifică frecvențele joase în plus față de egalizator. Efectul se aplică doar la redare, fără a modifica fișierele descărcate.
 settings-playback-speed-jam-note = În timpul unei sesiuni se revine la redarea normală, ca toată lumea să audă aceeași piesă.
+settings-playback-speed-phone-note = Muzica se redă pe telefon la viteza setată pe acesta, fără aceste efecte. Efectele se aplică din nou când redarea revine pe computer.
 settings-remembered-songs = Piese memorate
 settings-remembered-eq = Egalizator: { $preset }
 settings-remembered-forget = Uită
@@ -274,6 +278,8 @@ settings-skip-non-music-parts-desc = Sari peste dialoguri, scenete și reclame d
 
 settings-romanization = Transliterare în alfabetul latin
 settings-romanization-desc = Transcrie cu litere latine versurile scrise cu caractere japoneze, coreene, chinezești, chirilice sau din alte sisteme de scriere. Păstrează sincronizarea oferită de sursă.
+settings-skip-romanization = Nu translitera aceste limbi
+settings-skip-romanization-desc = Păstrează scrierea originală când sursa versurilor indică una dintre aceste limbi. Traducerea rămâne disponibilă.
 settings-roman-only = Doar versuri transliterate
 settings-roman-only-desc = Afișează fiecare vers în alfabetul latin. Dacă transliterarea lipsește, păstrează versul original.
 settings-translation = Traducere
@@ -344,6 +350,8 @@ settings-accent-coloured-controls = Comenzi în culoarea de accent
 settings-accent-coloured-controls-desc = Butonul de redare și glisorul de volum folosesc culoarea de accent, la fel ca bara de progres.
 settings-always-show-seek-knob = Arată mereu cursorul de redare
 settings-always-show-seek-knob-desc = În temele care îl includ, cursorul de pe bara de progres rămâne vizibil și când nu treci cu mouse-ul peste el.
+settings-waveform-seek-bar = Bară de progres cu forma de undă
+settings-waveform-seek-bar-desc = Vezi cum variază volumul piesei pe bara de progres din ecranul de redare. În restul aplicației, treci cu cursorul peste bară. Forma de undă apare după descărcarea piesei.
 settings-quality-badge = Calitatea lângă numele piesei
 settings-quality-badge-desc = Afișează insigna de calitate audio lângă titlul piesei în locul antetului din În redare.
 settings-centered-search-bar = Bară de căutare centrată
@@ -364,6 +372,8 @@ settings-brighter = Mai luminos
 settings-darker = Mai întunecat
 settings-animation-speed = Viteza animațiilor
 settings-animation-speed-desc = Cât de repede se mișcă și apar paginile, meniurile și panourile. Versurile rămân sincronizate cu piesa. 100% corespunde vitezei din temă.
+settings-high-refresh = Rată de reîmprospătare ridicată
+settings-high-refresh-desc = Redarea și animațiile urmează rata de reîmprospătare a ecranului, de exemplu 120 de cadre pe secundă. Consumul de energie crește cât timp fereastra este vizibilă.
 settings-smooth-scrolling = Derulare lină
 settings-smooth-scrolling-desc = Netezește derularea cu rotița mouse-ului. Dacă dezactivezi opțiunea, fiecare pas se aplică instantaneu. Derularea pe touchpad nu se schimbă.
 settings-rubber-band-scrolling = Derulare elastică
@@ -373,6 +383,8 @@ settings-flat-background-desc = O singură culoare pe fundalul paginilor și al 
 settings-flat-background-colour = Culoare de fundal
 settings-frosted-glass = Sticlă mată
 settings-frosted-glass-desc = Meniurile și barele plutitoare estompează fundalul în temele compatibile. Dacă dezactivezi opțiunea, devin puțin mai opace.
+settings-up-next-beside-lyrics = Lista de redare lângă versuri
+settings-up-next-beside-lyrics-desc = Pe ecranul de redare, poți activa simultan versurile și lista de redare folosind butoanele lor sau tastele L și Q. Lista apare lângă versuri dacă fereastra este suficient de lată și tema afișează coperta lângă versuri.
 settings-classic-title-bar = Bară de titlu clasică
 settings-classic-title-bar-desc = Butoane de fereastră pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului stau lângă ele.
 settings-pulse-with-the-music = Pulsează în ritmul muzicii
@@ -453,6 +465,57 @@ settings-app-icon-warp = Distorsiune
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Permite unui modul Stream Deck de pe acest computer să controleze redarea.
+settings-link-phone = Aeri pe telefon
+settings-link = Aeri Link
+settings-link-desc = Redă muzică pe computer sau pe un telefon asociat. Poți controla redarea de pe oricare dintre ele, iar cele două dispozitive rămân sincronizate în rețeaua de acasă.
+settings-link-pair = Asociază un telefon
+settings-link-pair-desc = Obține un cod pe care să-l introduci pe telefon. Ambele dispozitive trebuie să fie în aceeași rețea.
+settings-link-show-code = Arată codul
+settings-link-paired = Telefon asociat: { $name }.
+settings-link-here-now = Conectat acum
+settings-link-here-moment = Ultima conexiune a fost acum câteva clipe
+settings-link-here-minutes =
+    { $count ->
+        [one] Ultima conexiune a fost acum un minut
+        [few] Ultima conexiune a fost acum { $count } minute
+       *[other] Ultima conexiune a fost acum { $count } de minute
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] Ultima conexiune a fost acum o oră
+        [few] Ultima conexiune a fost acum { $count } ore
+       *[other] Ultima conexiune a fost acum { $count } de ore
+    }
+settings-link-here-days =
+    { $count ->
+        [one] Ultima conexiune a fost acum o zi
+        [few] Ultima conexiune a fost acum { $count } zile
+       *[other] Ultima conexiune a fost acum { $count } de zile
+    }
+settings-link-forget = Elimină asocierea
+settings-link-not-forgotten = Asocierea cu { $name } nu a putut fi eliminată definitiv. Va reapărea la următoarea pornire a aplicației Aeri.
+settings-link-your-phone = Telefonul tău
+settings-link-open-there = Deschide Aeri pe telefon pentru a te conecta
+settings-link-reconnecting = Se restabilește conexiunea…
+settings-link-reconnecting-to = Se restabilește conexiunea cu { $name }…
+settings-link-not-moved = Nu s-a putut transfera redarea pe { $name }
+settings-link-not-back = Nu s-a putut readuce redarea de pe { $name } pe acest computer
+settings-link-cant-play = { $name } nu poate reda fișiere de pe acest computer
+settings-link-their-song = O piesă de pe { $name }
+settings-link-share-sources = Partajează sursele mele cu { $name }
+settings-link-share-sources-desc = Trimite către { $name }, prin conexiunea criptată, adresele surselor tale, inclusiv cheile pe care le conțin.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] O sursă locală de pe acest computer nu va fi trimisă.
+        [few] { $count } surse locale de pe acest computer nu vor fi trimise.
+       *[other] { $count } de surse locale de pe acest computer nu vor fi trimise.
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] S-a adăugat o sursă de pe { $name }. Este activă, dar nu este folosită pentru descărcări.
+        [few] S-au adăugat { $count } surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
+       *[other] S-au adăugat { $count } de surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
+    }
 settings-lastfm-connected = Piesele ascultate se înregistrează pe profilul { $name }.
 settings-lastfm-allow = Autorizează Aeri pe pagina Last.fm deschisă în browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -509,6 +572,8 @@ settings-hidden-home-show = Arată
 ## Window
 
 settings-window = Fereastră
+settings-window-on-top = Păstrează fereastra deasupra celorlalte
+settings-window-on-top-desc = Fereastra principală rămâne deasupra celorlalte ferestre. Miniplayerul are o setare separată.
 settings-open-on = Pagina de pornire
 settings-open-on-desc = Pagina care se deschide la pornire. Filele bibliotecii, cu excepția descărcărilor, necesită conectare. Dacă nu te-ai conectat, se deschide pagina principală.
 settings-home = Acasă
@@ -635,6 +700,18 @@ settings-proxy-restart-desc = Noua setare proxy se aplică la următoarea pornir
 
 ## Storage
 
+settings-dns = DNS prin HTTPS
+settings-dns-desc = Caută adresele serverelor prin HTTPS în loc să folosești DNS-ul sistemului. Setarea nu se aplică atunci când folosești un proxy.
+settings-dns-desc-macos = Caută adresele serverelor prin HTTPS în loc să folosești DNS-ul sistemului. Setarea nu se aplică atunci când folosești un proxy. Pe macOS, ferestrele de conectare folosesc în continuare DNS-ul sistemului.
+settings-dns-system = Folosește DNS-ul sistemului
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = Adresă URL pentru DNS prin HTTPS
+settings-dns-custom-note = Orice adresă de server DNS prin HTTPS (https://) conformă cu RFC 8484.
+settings-dns-not-an-address = adresa nu este validă pentru DNS prin HTTPS. Exemplu: https://1.1.1.1/dns-query
+settings-dns-scheme = folosește o adresă care începe cu https://
+settings-dns-no-host = adresa trebuie să includă o gazdă
+settings-dns-restart-desc = Noua setare DNS se aplică de la următoarea pornire.
 settings-cache-cleared = Memoria cache a fost golită. Spațiu eliberat: { $size }
 # How much the cache takes up, or a clear freed. { $size } is a number, such as 12 or 1.4.
 settings-size-mb = { $size } MB
@@ -650,7 +727,6 @@ settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu f
 settings-audio-cache-limit = Spațiu pentru piesele redate
 settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
 settings-history = Păstrează istoricul de ascultare
-settings-history-desc = Notează ce asculți și cât auzi, pentru statisticile tale. Rămâne pe acest computer și nu este trimis nicăieri. Dacă e oprit, nu se mai notează nimic nou.
 settings-history-data = Istoric de ascultare
 settings-clear-history = Golește istoricul
 settings-export-history = Exportă istoricul

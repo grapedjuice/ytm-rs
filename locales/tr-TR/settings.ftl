@@ -651,7 +651,6 @@ settings-audio-cache-limit = Çalınan şarkılar için alan
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } içinden { $used } kullanıldı
 settings-history = Dinleme geçmişini tut
-settings-history-desc = Ne çaldığınızı ve ne kadarını dinlediğinizi, dinleme istatistikleriniz için kaydeder. Bu bilgisayarda kalır ve hiçbir yere gönderilmez. Kapalıyken yeni bir şey kaydedilmez.
 settings-history-data = Dinleme geçmişi
 settings-clear-history = Geçmişi sil
 settings-export-history = Geçmişi dışa aktar

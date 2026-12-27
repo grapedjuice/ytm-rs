@@ -648,7 +648,6 @@ settings-audio-cache-limit = Dung lượng cho bài đã phát
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Đã dùng { $used } / { $limit }
 settings-history = Giữ lịch sử nghe
-settings-history-desc = Ghi lại những gì bạn phát và bạn nghe bao nhiêu, cho thống kê. Dữ liệu ở lại máy này và không được gửi đi đâu. Khi tắt, không ghi thêm gì mới.
 settings-history-data = Lịch sử nghe
 settings-clear-history = Xóa lịch sử
 settings-export-history = Xuất lịch sử

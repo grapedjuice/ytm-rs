@@ -74,10 +74,27 @@ settings-pick-up-queue = Pick up the queue from other devices
 settings-pick-up-queue-desc = When nothing is playing here, bring in the queue you last played on your phone or elsewhere, paused. Needs Premium.
 settings-resume-on-open = Resume playback when the app opens
 settings-resume-on-open-desc = Play the last song on from where you left it, also when the app starts in the tray at sign-in.
+settings-shuffle-mode = Shuffle mode
+settings-shuffle-mode-desc = Balanced spreads artists and albums evenly across the queue. True random uses a plain random shuffle with no artist spacing.
+settings-shuffle-mode-balanced = Balanced
+settings-shuffle-mode-random = True random
 settings-shuffle-unplayed-albums = Shuffle only unplayed album tracks
 settings-shuffle-unplayed-albums-desc = When you turn on shuffle during an album, only tracks that haven't started playing in this queue are shuffled next.
 settings-smart-shuffle = Smart shuffle
-settings-smart-shuffle-desc = While shuffling, songs like the one playing are mixed in, one after every three. They go again when shuffle is switched off.
+settings-smart-shuffle-desc = Allow cycling shuffle to Smart shuffle, mixing in songs like the one playing at a set interval. Turning this off removes mixed recommendations and keeps shuffle controls 2-state.
+settings-shuffle-off = Shuffle off
+settings-shuffle-tip-off = Shuffle off (click to shuffle)
+settings-shuffle-tip-off-menu = Click to shuffle · Right-click for options
+settings-shuffle-tip-on = Shuffle on (click to turn off)
+settings-shuffle-tip-on-smart = Shuffle on (click for Smart shuffle)
+settings-shuffle-tip-smart = Smart shuffle on (click to turn off)
+settings-smart-shuffle-interval = Smart shuffle interval
+settings-smart-shuffle-interval-desc = Number of queue songs to play before mixing in a recommended track (default: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 settings-gapless-playback = Gapless playback
 settings-gapless-playback-desc = Play consecutive songs without a pause between them, for albums and live sets that run together.
 settings-crossfade-songs = Crossfade songs
@@ -95,9 +112,13 @@ settings-skip-silence-desc = When a song goes quiet for a few seconds in its sec
 settings-keep-screen-on = Keep the screen on while music plays
 settings-keep-screen-on-desc = While a song plays, the app asks the system to keep the display on, as it does for a music video. Either way, music asks the computer not to go to sleep.
 settings-double-click-play = Double-click to play songs
-settings-double-click-play-desc = A single click on a song in a list selects it instead of playing; double-click to play.
+settings-double-click-play-desc = A single click highlights a song row without entering selection mode; double-click (or click the cover's play icon) to play. Ctrl-click, Shift-click, or Select still pick rows.
 settings-queue-up-next = Add to queue plays next
 settings-queue-up-next-desc = Place tracks added to the queue ahead of remaining playlist and autoplay songs, in the order you add them.
+settings-keep-queued-on-play = Keep queued songs when playing something else
+settings-keep-queued-on-play-desc = Keep tracks added with Play next or Add to queue ahead of the new playlist, album, or song instead of clearing them.
+settings-hide-disconnected-outputs = Hide unavailable audio outputs
+settings-hide-disconnected-outputs-desc = Hide disconnected HDMI and DisplayPort audio outputs that have no monitor plugged in.
 settings-hide-explicit-songs = Hide explicit songs
 settings-hide-explicit-songs-desc = Leave songs marked E out of lists, search, the queue and autoplay. Ones already playing finish.
 settings-hidden-artists = Hidden artists
@@ -396,6 +417,10 @@ settings-high-refresh = High refresh rate
 settings-high-refresh-desc = Playback and animations run as fast as your screen refreshes, such as 120 fps. Uses more power while the window is visible.
 settings-smooth-scrolling = Smooth scrolling
 settings-smooth-scrolling-desc = A mouse wheel's notches glide. Off, each one scrolls at once. Touchpads scroll the same either way.
+settings-always-show-scrollbars = Always show scrollbars
+settings-always-show-scrollbars-desc = Show scrollbars even in themes that hide them.
+settings-compact-collection-actions = Compact playlist header actions
+settings-compact-collection-actions-desc = Use icon buttons for Select, Library, Download, and Sort and move Radio into the overflow menu so header controls stay on one row.
 settings-rubber-band-scrolling = Rubber band scrolling
 settings-rubber-band-scrolling-desc = A page pulls past its top or bottom and springs back. Off, it stops at its ends.
 settings-flat-background = Flat background
@@ -548,6 +573,14 @@ settings-link-sources-added =
         [one] Added { $count } source from { $name }. It's on, but not used for downloads.
        *[other] Added { $count } sources from { $name }. They're on, but not used for downloads.
     }
+# { $name } is the phone's name.
+settings-link-share-plays = Share my listening history with { $name }
+settings-link-share-plays-desc = Sends the plays of your history to { $name }, and takes its own in, over the encrypted connection. It's off until you turn it on, here and on { $name }, because a history joined with another one is hard to take apart again.
+# The button that sends what has changed here and asks for what has changed there, in everything the phones keep the same.
+settings-link-sync = Sync now
+settings-link-sync-desc = Send the phones what has changed here, and ask for what has changed there, now rather than as it happens.
+# A notice when that was done.
+settings-link-sync-done = Everything that syncs was looked through, and the phones told.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -609,7 +642,7 @@ settings-window-on-top-desc = The full window stays above other windows. The min
 settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home
-settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or use its menu to show, hide or quit. On some desktops, such as GNOME, a click opens the menu. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
+settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or use its menu to show, hide or quit. On some desktops, such as GNOME, a click opens the menu. The mouse wheel over the icon changes the volume, where the desktop passes it on. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
 settings-close-to-tray-desc = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or right-click it to hide, show or quit.
 settings-close-to-tray = Close to tray
 settings-autostart = Open when you sign in
@@ -678,6 +711,12 @@ settings-no-opus = When a song has no Opus
 settings-no-opus-desc = A few songs only come as AAC.
 settings-no-opus-aac = Save it as AAC
 settings-no-opus-skip = Skip it
+settings-opus-as-ogg = Save Opus downloads as .ogg
+settings-opus-as-ogg-desc = Use the .ogg file extension instead of .opus for better compatibility with other players. No conversion happens; audio, cover art, metadata, and lyrics stay identical.
+settings-opus-as-ogg-prompt = Rename { $count } existing .opus file(s) to .ogg too?
+settings-opus-as-ogg-rename = Rename now
+settings-opus-as-ogg-keep = Keep as .opus
+settings-opus-as-ogg-renamed = Renamed { $count } .opus file(s) to .ogg.
 
 ## Network
 
@@ -761,7 +800,7 @@ settings-audio-cache-limit = Space for played songs
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } of { $limit } used
 settings-history = Keep listening history
-settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer and isn't sent anywhere. Turned off, nothing new is noted.
+settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer unless you share it with a phone over Aeri Link. Turned off, nothing new is noted.
 settings-history-data = Listening history
 settings-clear-history = Clear history
 settings-export-history = Export history

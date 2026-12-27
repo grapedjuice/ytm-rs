@@ -649,7 +649,6 @@ settings-audio-cache-limit = Speicherplatz für abgespielte Titel
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } von { $limit } belegt
 settings-history = Hörverlauf behalten
-settings-history-desc = Vermerkt, was du abspielst und wie viel davon du hörst, für deine Hörstatistik. Das bleibt auf diesem Computer und wird nirgendwohin gesendet. Ausgeschaltet wird nichts Neues vermerkt.
 settings-history-data = Hörverlauf
 settings-clear-history = Verlauf löschen
 settings-export-history = Verlauf exportieren

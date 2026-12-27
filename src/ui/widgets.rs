@@ -711,12 +711,27 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
-    pill_button(ui, label, glyph, primary, true, None, 0.0).0
+    pill_button(ui, label, glyph, None, primary, true, None, 0.0).0
 }
 
 /// A [`pill`] at least `width` wide, its label in the middle.
 pub fn pill_at_least(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, width: f32) -> Response {
-    pill_button(ui, label, glyph, primary, true, None, width).0
+    pill_button(ui, label, glyph, None, primary, true, None, width).0
+}
+
+/// A 38×38 round icon button matching [`pill`], with a hover tooltip.
+pub fn icon_pill(ui: &mut Ui, label: &str, glyph: char, primary: bool) -> Response {
+    pill_button(ui, label, Some(glyph), None, primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
+}
+
+/// A 38×38 round icon button matching [`pill`] with a custom-painted vector icon and hover tooltip.
+pub fn custom_icon_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&Ui, Pos2, Color32)) -> Response {
+    pill_button(ui, label, None, Some(&draw), primary, false, None, 0.0).0.on_hover_text(label).on_disabled_hover_text(label)
+}
+
+/// A labeled [`pill`] with a custom-painted vector icon on the left.
+pub fn custom_pill(ui: &mut Ui, label: &str, primary: bool, draw: impl Fn(&Ui, Pos2, Color32)) -> Response {
+    pill_button(ui, label, None, Some(&draw), primary, true, None, 0.0).0
 }
 
 /// How wide `pill` draws this label, for centering a row of them.
@@ -726,14 +741,18 @@ pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
 }
 
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
-    pill_button(ui, label, Some(icon::HEART), false, wide, Some(target), 0.0).1
+    pill_button(ui, label, Some(icon::HEART), None, false, wide, Some(target), 0.0).1
 }
 
-fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
+type PillIconPainter<'a> = &'a dyn Fn(&Ui, Pos2, Color32);
+
+#[allow(clippy::too_many_arguments)]
+fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Option<PillIconPainter<'_>>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
     // Laid out once; the colour is given when it's painted.
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
-    let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let content = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
+    let has_icon = glyph.is_some() || custom_icon.is_some();
+    let icon_w = if has_icon { 24.0 } else { 0.0 };
+    let content = if labelled { text.size().x + icon_w + 36.0 } else { 38.0 };
     let width = content.max(least);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -768,6 +787,9 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         if gesture.hint {
             super::ratings::unlike_hint(ui, &resp);
         }
+        x += icon_w;
+    } else if let Some(draw) = custom_icon {
+        draw(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, fg);
         x += icon_w;
     } else if let Some(g) = glyph {
         icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
@@ -2323,10 +2345,15 @@ pub struct RowOpts {
     pub liked: bool,
     /// In the queue: who or what added the song, as shown ("Added by Sam").
     pub added: Option<String>,
+    /// Mark the `added` label with the Smart shuffle vector icon and accent color.
+    pub smart_shuffle: bool,
     /// Choosing a match for the Spotify transfer: a click picks the song and its cover plays it.
     pub pick: bool,
     /// Selecting songs: a checkbox leads the row; `Some(true)` when this one is picked.
     pub selected: Option<bool>,
+    /// Single-click highlight when Double-click to play is on (`Some(b)` when managed by
+    /// `Selection`/`Picked`, `None` for non-selectable lists).
+    pub focused: Option<bool>,
     /// The row in your own playlist, so its menu can take it out.
     pub remove: Option<PlaylistRemove>,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
@@ -2419,9 +2446,56 @@ fn double_click_id() -> egui::Id {
     egui::Id::unique("double-click-to-play")
 }
 
+fn double_click_highlight_id() -> egui::Id {
+    egui::Id::unique("double-click-highlight")
+}
+
 /// Share Settings › Playback › Double-click to play songs with track rows.
 pub fn set_double_click_to_play(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(double_click_id(), on));
+}
+
+fn scroll_to_song_id() -> egui::Id {
+    egui::Id::unique("scroll-to-song")
+}
+
+/// Share a pending "scroll to playing song" target with lists and track rows.
+pub fn set_scroll_to_song(ctx: &egui::Context, id: Option<&str>) {
+    ctx.data_mut(|d| match id {
+        Some(id) => {
+            d.insert_temp(scroll_to_song_id(), id.to_owned());
+        }
+        None => {
+            d.remove_temp::<String>(scroll_to_song_id());
+        }
+    });
+}
+
+/// Read the pending "scroll to playing song" id, if any.
+pub fn scroll_to_song_target(ui: &Ui) -> Option<String> {
+    ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id()))
+}
+
+/// Whether the pending "scroll to playing song" target was consumed during this frame.
+pub fn scroll_to_song_consumed(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<String>(scroll_to_song_id()).is_none())
+}
+
+/// Scroll a virtualized list (`visible_rows`) to row `index` and consume the pending target.
+pub fn try_scroll_to_list_index(ui: &mut Ui, top: f32, index: usize) {
+    ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+    let h = row_height(ui);
+    let rect = Rect::from_min_size(pos2(ui.cursor().left(), top + index as f32 * h), vec2(ui.available_width(), h));
+    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+}
+
+/// If `track_id` matches the pending "scroll to playing song" target, scroll `rect` into
+/// view and consume the target.
+fn try_scroll_to_row(ui: &mut Ui, track_id: &str, rect: Rect) {
+    if ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id())).as_deref() == Some(track_id) {
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
 }
 
 pub fn double_click_to_play(ui: &Ui) -> bool {
@@ -2449,12 +2523,13 @@ fn keyed(resp: &Response) -> bool {
 /// How a click picks a song row in a list that can pick songs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowPick {
+    /// Highlight the row alone without entering bulk selection (plain click with
+    /// Double-click to play on), anchoring Shift-click ranges and clearing any prior picks.
+    Only,
     /// The row joins the picks, or leaves them (Ctrl-click, or any click while picking).
     Toggle,
     /// The rows from the last one picked to this one (Shift-click).
     Range,
-    /// The row alone, as in a file list: Double-click to play's single click.
-    Only,
 }
 
 /// What a click on a song row in a list that can pick songs does: a pick, play, or both
@@ -2494,15 +2569,14 @@ pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bo
     row_click_does(click, !pick && double_click_to_play(ui), selecting, mode)
 }
 
-/// What `c` does on a song row: with Double-click to play (`double_to_play`) a mouse click
-/// picks the row alone and a double one plays it, as in a file list, except clicking the
-/// cover's play icon plays at once (its first click only: a second play of the song playing
-/// pauses it); Ctrl and Shift still add to the picks. Without, a click plays unless songs are
-/// being picked.
+/// What `c` does on a song row: with Double-click to play (`double_to_play`), a plain
+/// single click highlights the row without entering selection mode; a double click plays
+/// the row, and clicking the cover's play icon plays on one click (its first click only:
+/// a second play of the song playing pauses it). Ctrl-click, Shift-click, the checkbox,
+/// and Select mode still pick songs. Without it, a click plays unless songs are being picked.
 pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
     let plain = !c.command && !c.shift;
-    // The checkbox takes the mouse's clicks only, and with Double-click to play not the
-    // second of a double click: the first one picked the row, which put the box there.
+    // The checkbox takes the mouse's clicks only, not Enter or a double click's second click.
     let on_box = c.on_box && c.mouse && !(double_to_play && c.double);
     // Every click toggles a pick: in the Select button's mode, on the checkbox, or while
     // picking without Double-click to play.
@@ -2515,8 +2589,10 @@ pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: boo
     } else if double_to_play {
         if c.on_play && !selecting {
             RowClick { pick: None, play: !c.double }
+        } else if c.double || (c.clicked && !c.mouse) {
+            RowClick { pick: None, play: true }
         } else {
-            RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
+            RowClick { pick: c.clicked.then_some(RowPick::Only), play: false }
         }
     } else {
         RowClick { pick: None, play: c.clicked && !selecting }
@@ -2582,6 +2658,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         None => &crate::preset::active().app.row_look,
     };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
+    try_scroll_to_row(ui, &t.id, rect);
     if !ui.is_rect_visible(rect) {
         return base;
     }
@@ -2597,7 +2674,32 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
-    let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit));
+    // Keep the pointing-hand cursor during a press before a drag actually starts: the row's
+    // drag grip (`Sense::DRAG`) steals `hovered()` on mouse-down, which otherwise flashes the
+    // cursor back to the default arrow on click or right-click. Not on a song that can't play.
+    if resp.enabled() && (resp.hovered() || (hovered && pointer_on(&resp))) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let dcp = !o.pick && o.selected.is_none() && double_click_to_play(ui);
+    let focused_row = match o.focused {
+        Some(on) => dcp && on,
+        None => {
+            let key = (ui.scope_id(), t.id.clone());
+            if dcp && resp.clicked_by(egui::PointerButton::Primary) {
+                let mods = ui.input(|i| i.modifiers);
+                if resp.double_clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), None::<(egui::Id, String)>));
+                } else if !mods.command && !mods.shift {
+                    ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), Some(key.clone())));
+                }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), None::<(egui::Id, String)>));
+            }
+            dcp && ui.ctx().data(|d| d.get_temp::<Option<(egui::Id, String)>>(double_click_highlight_id()).flatten()).as_ref() == Some(&key)
+        }
+    };
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
@@ -2609,8 +2711,14 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // its art shows.
     let sum = |c: Color32| c.r() as u16 + c.g() as u16 + c.b() as u16;
     let mut row_bg = if theme::light() { [theme::bg(), Color32::from_gray(212)].into_iter().min_by_key(|&c| sum(c)).unwrap_or_default() } else { theme::behind() };
-    if h > 0.0 || o.current {
-        let a = if o.current { rl.current + 0.05 * h } else { rl.hover * h };
+    if h > 0.0 || o.current || focused_row {
+        let a = if o.current {
+            rl.current + 0.05 * h
+        } else if focused_row {
+            (rl.hover * h).max(0.10)
+        } else {
+            rl.hover * h
+        };
         let fill = if o.current && !rl.current_color.is_empty() { theme::with_alpha(crate::preset::paint(&rl.current_color, o.accent), a) } else { theme::glass(a) };
         row_bg = theme::over(fill, row_bg);
         fill_rounded(ui, rect, rl.radius, fill);
@@ -2726,7 +2834,28 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
-        artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+        if o.smart_shuffle
+            && let Some(label) = o.added.as_deref()
+        {
+            let icon_size = 12.5;
+            let icon_gap = 4.0;
+            let icon_x = x + mark_w + icon_size / 2.0;
+            super::vector::lucide(ui, super::vector::SMART_SHUFFLE, pos2(icon_x, cy + 10.0), icon_size, o.accent);
+            let text_x = x + mark_w + icon_size + icon_gap;
+            let room = (title_w - mark_w - icon_size - icon_gap).max(0.0);
+            let font = theme::regular(13.0);
+            let label_g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), o.accent);
+            ui.painter().galley(pos2(text_x, cy + 2.0), label_g.clone(), o.accent);
+            if let Some(rest) = sub.strip_prefix(label)
+                && !rest.is_empty()
+            {
+                let rest_x = text_x + label_g.size().x;
+                let rest_room = (room - label_g.size().x).max(0.0);
+                artist_text(ui, pos2(rest_x, cy + 2.0), rest, links, video_id, font, dim, rest_room, acts);
+            }
+        } else {
+            artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+        }
     }
     if let Some(ax) = artist_x {
         // Its own column: the names still link, and it stops before the next column.
@@ -3086,7 +3215,7 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                 // Left of the arrows, so they and the menu line up with every other shelf's.
                 for (i, b) in buttons.iter().enumerate().rev() {
                     let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, false, labelled, None, 0.0).0).inner;
+                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, None, false, labelled, None, 0.0).0).inner;
                     if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
                         resp = resp.on_hover_text(hint);
                     }
@@ -5000,6 +5129,53 @@ mod quick_add_tests {
 }
 
 #[cfg(test)]
+mod row_cursor_tests {
+    use egui::{CursorIcon, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    use super::{double_click_tests::opts, track_row};
+    use crate::model::Track;
+
+    /// The cursor asked for in a frame with one song row that can be dragged, and played if
+    /// `plays`.
+    fn frame(ctx: &egui::Context, time: &mut f64, plays: bool, events: Vec<Event>) -> CursorIcon {
+        *time += 0.02;
+        let track = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0))), time: Some(*time), events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            super::super::row_drag::grip(ui, &mut None, egui::Id::unique("list"), 0, &track);
+            ui.add_enabled_ui(plays, |ui| track_row(ui, &track, &opts(None), &mut Vec::new()));
+        });
+        output.textures_delta.clear();
+        output.platform_output.cursor_icon
+    }
+
+    fn press(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+        Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE }
+    }
+
+    #[test]
+    fn a_press_on_a_row_keeps_the_hand() {
+        for button in [PointerButton::Primary, PointerButton::Secondary] {
+            let (ctx, mut time, at) = (egui::Context::default(), 0.0, Pos2::new(200.0, 30.0));
+            frame(&ctx, &mut time, true, vec![Event::PointerMoved(at)]);
+            assert_eq!(frame(&ctx, &mut time, true, vec![]), CursorIcon::PointingHand, "over the row");
+            for events in [vec![press(at, button, true)], vec![], vec![press(at, button, false)], vec![]] {
+                assert_eq!(frame(&ctx, &mut time, true, events), CursorIcon::PointingHand, "{button:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_song_that_cant_play_gets_no_hand() {
+        let (ctx, mut time, at) = (egui::Context::default(), 0.0, Pos2::new(200.0, 30.0));
+        frame(&ctx, &mut time, false, vec![Event::PointerMoved(at)]);
+        for events in [vec![], vec![press(at, PointerButton::Primary, true)], vec![], vec![press(at, PointerButton::Primary, false)]] {
+            assert_ne!(frame(&ctx, &mut time, false, events), CursorIcon::PointingHand);
+        }
+    }
+}
+
+#[cfg(test)]
 mod double_click_tests {
     use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 
@@ -5021,8 +5197,10 @@ mod double_click_tests {
             time: 0.0,
             liked: false,
             added: None,
+            smart_shuffle: false,
             pick: false,
             selected,
+            focused: None,
             remove: None,
             queue_remove: None,
             album_artists: false,
@@ -5062,7 +5240,9 @@ mod double_click_tests {
             let mut output = self.ctx.run_ui(input, |ui| {
                 mid = ui.cursor().min + vec2(200.0, 24.0);
                 let selecting = sel.on(page);
-                let resp = track_row(ui, &track, &opts(selecting.then(|| sel.rows.contains(&0))), &mut Vec::new());
+                let mut o = opts(selecting.then(|| sel.rows.contains(&0)));
+                o.focused = Some(sel.is_focused(page, 0));
+                let resp = track_row(ui, &track, &o, &mut Vec::new());
                 row = Some(resp.id);
                 let click = row_click(ui, &resp, transfer, selecting, sel.active);
                 played = sel.click(page, 0, None, click);
@@ -5092,14 +5272,15 @@ mod double_click_tests {
     }
 
     #[test]
-    fn with_double_click_to_play_a_click_selects_the_row_and_a_second_one_plays_it_still_selected() {
+    fn with_double_click_to_play_a_click_highlights_without_selecting_and_a_double_click_plays() {
         let mut h = Harness::new(true);
         assert!(!h.click(Modifiers::NONE), "one click doesn't play");
-        assert!(h.sel.on(&h.page), "it selects the row, so the selection bar's actions take it");
-        assert_eq!(h.sel.rows, [0].into());
-        assert!(!h.sel.active, "not the Select button's mode");
+        assert!(!h.sel.on(&h.page), "a plain click doesn't enter bulk selection mode");
+        assert!(h.sel.rows.is_empty());
+        assert!(h.sel.is_focused(&h.page, 0), "one click highlights the row");
         assert!(h.click(Modifiers::NONE), "the second click of a double one plays");
-        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+        assert!(h.sel.rows.is_empty(), "without selecting the row");
+        assert!(!h.sel.is_focused(&h.page, 0), "double-click clears the highlight");
     }
 
     #[test]
@@ -5142,13 +5323,13 @@ mod double_click_tests {
     #[test]
     fn with_double_click_to_play_enter_plays_with_the_pointer_on_the_checkbox() {
         let mut h = Harness::new(true);
-        assert!(!h.click(Modifiers::NONE));
+        assert!(!h.click(Modifiers::COMMAND));
         assert_eq!(h.sel.rows, [0].into());
         // Past the double click's time, with the pointer resting on the checkbox.
         h.time += 1.0;
         let (row, at) = (h.row.unwrap(), h.on_box());
         h.ctx.memory_mut(|m| m.request_focus(row));
-        h.frame(vec![Event::PointerMoved(at)], false);
+        h.frame(vec![Event::ModifiersChanged(Modifiers::NONE), Event::PointerMoved(at)], false);
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         assert!(h.frame(vec![enter], false), "Enter plays, not the checkbox under the pointer");
         assert_eq!(h.sel.rows, [0].into(), "and leaves the picks alone");
@@ -5218,11 +5399,12 @@ mod double_click_tests {
         let keyed = Click { clicked: true, ..Click::default() };
         let on_box = Click { on_box: true, ..mouse() };
         let on_play = Click { on_play: true, ..mouse() };
-        // Double-click to play: a click picks the row alone, a double one plays it, and
-        // clicking the cover's play icon plays on a single click when not selecting.
+        // Double-click to play: a plain click highlights the row alone (and clears any prior
+        // picks) without entering selection mode; a double one plays; clicking the cover's
+        // play icon plays on a single click when not selecting.
         assert_eq!(row_click_does(mouse(), true, false, false), RowClick { pick: only, play: false });
         assert_eq!(row_click_does(mouse(), true, true, false), RowClick { pick: only, play: false });
-        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(on_play, true, false, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(Click { double: true, ..on_play }, true, false, false), RowClick { pick: None, play: false });
         assert_eq!(row_click_does(Click { command: true, ..on_play }, true, false, false), RowClick { pick: toggle, play: false });
@@ -5234,7 +5416,7 @@ mod double_click_tests {
         assert_eq!(row_click_does(on_box, true, true, false), RowClick { pick: toggle, play: false });
         assert_eq!(row_click_does(double, true, true, true), RowClick { pick: toggle, play: false });
         // The checkbox doesn't take a double click's second click, nor Enter.
-        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(Click { on_box: true, ..keyed }, true, true, false), RowClick { pick: None, play: true });
         // Without it, as before: a click plays, or picks while picking.
         assert_eq!(row_click_does(mouse(), false, false, false), RowClick { pick: None, play: true });
@@ -5245,37 +5427,43 @@ mod double_click_tests {
     }
 
     #[test]
-    fn a_click_picked_row_anchors_shift_click_runs_and_ctrl_click_picks() {
+    fn plain_click_highlights_anchors_shift_click_and_exits_selection() {
         let page = Page::Library(LibTab::Songs);
         let mut sel = Selection::default();
         let click = |pick| RowClick { pick: Some(pick), play: false };
+        // Plain click highlights row 2 and anchors Shift-click without entering selection mode.
         sel.click(&page, 2, None, click(RowPick::Only));
+        assert!(!sel.on(&page) && sel.rows.is_empty() && sel.is_focused(&page, 2));
+        assert!(!sel.is_focused(&Page::Home, 2), "the highlight is the page's own");
+        // Shift-click selects everything from 2 to 5 and clears the single-row highlight.
         sel.click(&page, 5, None, click(RowPick::Range));
+        assert!(sel.on(&page) && !sel.is_focused(&page, 2));
         assert_eq!(sel.rows, (2..=5).collect());
         sel.click(&page, 8, None, click(RowPick::Toggle));
         assert_eq!(sel.rows, [2, 3, 4, 5, 8].into());
-        // A plain click picks the row alone again.
+        // Plain click while rows are selected clears the picks and highlights row 3 alone.
         sel.click(&page, 3, None, click(RowPick::Only));
-        assert_eq!(sel.rows, [3].into());
-        assert!(sel.on(&page) && !sel.active);
-        assert!(!sel.on(&Page::Home), "the picks are the page's own");
+        assert!(!sel.on(&page) && sel.rows.is_empty() && sel.is_focused(&page, 3));
+        // Double-click (play) clears the highlight.
+        assert!(sel.click(&page, 3, None, RowClick { pick: None, play: true }));
+        assert!(!sel.is_focused(&page, 3));
         // Esc and Done clear them.
+        sel.click(&page, 1, None, click(RowPick::Only));
         sel.clear();
-        assert!(!sel.on(&page));
+        assert!(!sel.on(&page) && !sel.is_focused(&page, 1));
     }
 
     #[test]
-    fn in_the_queue_a_click_picks_the_row_alone_and_the_pick_button_still_toggles() {
+    fn in_the_queue_plain_click_highlights_anchors_shift_click_and_exits_selection() {
         let mut q = Picked::default();
         q.click(4, RowPick::Only);
-        assert!(q.on && !q.mode);
-        assert_eq!(q.rows, [4].into());
+        assert!(!q.on && q.rows.is_empty() && q.is_focused(4));
         q.click(6, RowPick::Range);
-        assert_eq!(q.rows, [4, 5, 6].into());
+        assert!(q.on && !q.is_focused(4) && q.rows == [4, 5, 6].into());
         q.click(1, RowPick::Only);
-        assert_eq!((q.rows.clone(), q.anchor, q.cursor), ([1].into(), Some(1), Some(1)));
+        assert!(!q.on && q.rows.is_empty() && q.is_focused(1) && q.anchor == Some(1));
         q.start();
-        assert!(q.mode && q.rows.is_empty());
+        assert!(q.mode && q.rows.is_empty() && !q.is_focused(1));
         q.click(2, RowPick::Toggle);
         q.click(2, RowPick::Toggle);
         assert!(q.rows.is_empty() && q.on);

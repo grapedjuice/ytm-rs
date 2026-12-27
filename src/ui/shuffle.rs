@@ -9,12 +9,57 @@ use std::collections::{BinaryHeap, HashMap};
 use super::queue::{Entry, Queue};
 use crate::model::Track;
 
-/// Shuffle `v`, which plays after `before`. No two songs by one artist in a row, nor the
-/// first by the artist that ends `before`, where any order can manage that; where none
-/// can (mostly one artist), as few in a row as can be.
-pub fn shuffle<T: Default>(v: &mut [T], before: &[T], track: impl Fn(&T) -> &Track) {
+/// How shuffled queues order tracks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ShuffleMode {
+    /// Artist/album-spreading dithered shuffle (the default).
+    #[default]
+    Balanced,
+    /// Plain Fisher-Yates shuffle with no artist spacing.
+    TrueRandom,
+}
+
+impl ShuffleMode {
+    pub const ALL: [Self; 2] = [Self::Balanced, Self::TrueRandom];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::TrueRandom => "random",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "random" => Self::TrueRandom,
+            _ => Self::Balanced,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Balanced => crate::tr!("settings-shuffle-mode-balanced"),
+            Self::TrueRandom => crate::tr!("settings-shuffle-mode-random"),
+        }
+    }
+}
+
+/// Shuffle `v` using `mode`. In [`ShuffleMode::Balanced`], plays after `before` with no two
+/// songs by one artist in a row (where possible). In [`ShuffleMode::TrueRandom`], runs a
+/// plain Fisher-Yates shuffle.
+pub fn shuffle_with_mode<T: Default>(v: &mut [T], before: &[T], mode: ShuffleMode, track: impl Fn(&T) -> &Track) {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-    spread(v, before, &mut Rng::new(seed), track);
+    let mut rng = Rng::new(seed);
+    match mode {
+        ShuffleMode::Balanced => spread(v, before, &mut rng, track),
+        ShuffleMode::TrueRandom => fisher_yates(v, &mut rng),
+    }
+}
+
+fn fisher_yates<T>(v: &mut [T], rng: &mut Rng) {
+    for j in (1..v.len()).rev() {
+        v.swap(j, rng.below(j + 1));
+    }
 }
 
 /// A list about to play shuffled in place of `q`'s: after its song playing, which doesn't
@@ -27,7 +72,7 @@ pub fn shuffle_to_play(t: &mut [Entry], q: &Queue) {
         shown = t.iter().filter(|e| !e.track.explicit).count();
     }
     let current = q.current_entry();
-    shuffle(&mut t[..shown], current.map_or(&[][..], std::slice::from_ref), |e| &e.track);
+    shuffle_with_mode(&mut t[..shown], current.map_or(&[][..], std::slice::from_ref), q.shuffle_mode, |e| &e.track);
     if shown > 1 && current.is_some_and(|c| c.track.id == t[0].track.id) {
         t.swap(0, 1);
     }
@@ -205,9 +250,34 @@ impl Rng {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rng, dither, merge, shuffle_to_play, spread};
+    use super::{Rng, ShuffleMode, dither, fisher_yates, merge, shuffle_to_play, spread};
     use crate::model::{Link, Track};
     use crate::ui::queue::{Entry, Queue, Repeat};
+
+    #[test]
+    fn shuffle_mode_round_trips_keys() {
+        for mode in ShuffleMode::ALL {
+            assert_eq!(ShuffleMode::from_key(mode.key()), mode);
+        }
+        assert_eq!(ShuffleMode::from_key("unknown"), ShuffleMode::Balanced);
+    }
+
+    #[test]
+    fn fisher_yates_preserves_all_items() {
+        let mut empty: Vec<usize> = vec![];
+        fisher_yates(&mut empty, &mut Rng::new(42));
+        assert!(empty.is_empty());
+
+        let mut single = vec![7];
+        fisher_yates(&mut single, &mut Rng::new(42));
+        assert_eq!(single, vec![7]);
+
+        let mut items: Vec<usize> = (0..25).collect();
+        fisher_yates(&mut items, &mut Rng::new(12345));
+        assert_ne!(items, (0..25).collect::<Vec<_>>());
+        items.sort_unstable();
+        assert_eq!(items, (0..25).collect::<Vec<_>>());
+    }
 
     fn entries(songs: &[&str]) -> Vec<Entry> {
         tracks(songs).into_iter().map(Entry::from).collect()

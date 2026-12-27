@@ -117,3 +117,13 @@ dialog-move-downloads-to = Pasta nova
 dialog-move-downloads = Mover para Aeri
 dialog-move-downloads-keep = Manter a pasta antiga
 dialog-move-downloads-moving = Movendo suas músicas…
+dialog-pair-phone-title = Parear um celular
+dialog-pair-phone-body = No celular, abra Configurações › Computador e digite este código. Ele vale por dois minutos.
+dialog-pair-phone-left = Restam { $time }
+dialog-pair-phone-out = Este código expirou.
+dialog-pair-phone-new = Novo código
+dialog-pair-phone-address =
+    { $count ->
+        [one] Se o celular não listar este computador, digite este endereço lá: { $address }
+       *[other] Se o celular não listar este computador, digite um destes endereços lá: { $address }
+    }

@@ -64,12 +64,19 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } semitoni
 }
 player-reverb-amount = Riverbero { $percent }%
+player-bass-amount = Bassi +{ $percent }%
+player-vibe-slowed = Rallentato
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Velocizzato
 player-sound-saved = Salvato per questo brano
 player-remember-song = Ricorda per questo brano
 player-playing-playlist = Riproduzione dalla playlist
 player-playing-album = Riproduzione dall’album
 player-playing-artist = Riproduzione dalla pagina artista
 player-playing-podcast = Riproduzione dal podcast
+player-playing-library = Riproduzione dalla raccolta
+player-playing-search = Riproduzione dalla ricerca
 player-shuffle-on = Attiva riproduzione casuale
 player-shuffle-off = Disattiva riproduzione casuale
 player-repeat-off = Disattiva ripetizione

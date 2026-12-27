@@ -73,10 +73,20 @@ settings-pick-up-queue = Preia lista de redare de pe alte dispozitive
 settings-pick-up-queue-desc = Când nu se redă nimic aici, preia ultima listă de redare de pe telefon sau de pe alt dispozitiv fără a porni redarea. Necesită Premium.
 settings-resume-on-open = Reia redarea la deschiderea aplicației
 settings-resume-on-open-desc = Continuă ultima piesă de unde ai rămas, inclusiv când aplicația pornește în zona de notificare la conectarea în sistem.
+settings-shuffle-mode = Mod redare aleatorie
+settings-shuffle-mode-desc = Echilibrat distribuie artiștii și albumele uniform în lista de redare. Aleatoriu pur amestecă simplu, fără a spația artiștii.
+settings-shuffle-mode-balanced = Echilibrat
+settings-shuffle-mode-random = Aleatoriu pur
 settings-shuffle-unplayed-albums = Amestecă doar piesele neredate de pe album
 settings-shuffle-unplayed-albums-desc = Când activezi redarea aleatorie în timpul unui album, se amestecă doar piesele a căror redare nu a început încă în această listă de redare.
 settings-smart-shuffle = Redare aleatorie inteligentă
-settings-smart-shuffle-desc = La fiecare trei piese se adaugă una similară cu cea redată. Piesele adăugate dispar când dezactivezi redarea aleatorie.
+settings-smart-shuffle-desc = Permite comutarea redării aleatorii la Redare aleatorie inteligentă, intercalând piese similare cu cea redată după fiecare trei piese. Dezactivarea acestei opțiuni elimină recomandările intercalate și păstrează controlul redării aleatorii în 2 stări.
+settings-shuffle-off = Redare aleatorie dezactivată
+settings-shuffle-tip-off = Redare aleatorie dezactivată (clic pentru activare)
+settings-shuffle-tip-off-menu = Clic pentru redare aleatorie · Clic dreapta pentru opțiuni
+settings-shuffle-tip-on = Redare aleatorie activată (clic pentru dezactivare)
+settings-shuffle-tip-on-smart = Redare aleatorie activată (clic pentru Redare aleatorie inteligentă)
+settings-shuffle-tip-smart = Redare aleatorie inteligentă activată (clic pentru dezactivare)
 settings-gapless-playback = Redare fără pauze
 settings-gapless-playback-desc = Redă piesele consecutiv, fără pauze între ele. Util pentru albume și concerte înregistrate fără întreruperi.
 settings-crossfade-songs = Tranziție între piese
@@ -94,9 +104,11 @@ settings-skip-silence-desc = Dacă în a doua jumătate a piesei se lasă liniș
 settings-keep-screen-on = Menține ecranul aprins în timpul redării
 settings-keep-screen-on-desc = În timpul redării unei piese, aplicația cere sistemului să mențină ecranul aprins, la fel ca în cazul videoclipurilor. Indiferent de setare, redarea muzicii împiedică intrarea computerului în repaus.
 settings-double-click-play = Dublu clic pentru a reda o piesă
-settings-double-click-play-desc = Un singur clic selectează piesa din listă. Dă dublu clic ca să o redai.
+settings-double-click-play-desc = Un singur clic evidențiază rândul piesei fără a intra în modul de selecție; dă dublu clic (sau clic pe pictograma de redare de pe copertă) ca să o redai. Ctrl-clic, Shift-clic sau Selectează selectează în continuare rândurile.
 settings-queue-up-next = Redă mai întâi piesele adăugate în lista de redare
 settings-queue-up-next-desc = Redă piesele în ordinea în care le adaugi în lista de redare, înaintea celor rămase în playlist și a celor selectate automat.
+settings-hide-disconnected-outputs = Ascunde ieșirile audio indisponibile
+settings-hide-disconnected-outputs-desc = Ascunde ieșirile audio HDMI și DisplayPort deconectate care nu au un monitor conectat.
 settings-hide-explicit-songs = Ascunde piesele cu conținut explicit
 settings-hide-explicit-songs-desc = Exclude piesele marcate cu E din liste, căutări, lista de redare și redarea automată. Piesa aflată deja în redare continuă până la final.
 settings-hidden-artists = Artiști ascunși
@@ -205,7 +217,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Viteză și efecte
-settings-playback-speed-desc = Redă piesele mai repede sau mai încet, în altă tonalitate sau cu reverberație. Poți folosi și butonul din bara de redare. Versurile rămân sincronizate. Setările se resetează la fiecare pornire a aplicației, cu excepția pieselor pe care i-ai spus să le memoreze.
+settings-playback-speed-desc = Redă piesele mai repede sau mai încet, în altă tonalitate, cu reverberație sau cu mai mult bas, folosind și butonul din bara de redare. Versurile rămân sincronizate. Setările se resetează la fiecare pornire a aplicației Aeri, cu excepția pieselor pe care i-ai spus să le memoreze.
 settings-speed = Viteză
 settings-podcast-speed = Viteză podcasturi
 settings-podcast-speed-desc = Episoadele de podcast se redau în schimb la această viteză, care rămâne salvată la repornirea Aeri. Viteza din bara de redare o modifică în timp ce rulează un episod.
@@ -376,6 +388,10 @@ settings-high-refresh = Rată de reîmprospătare ridicată
 settings-high-refresh-desc = Redarea și animațiile urmează rata de reîmprospătare a ecranului, de exemplu 120 de cadre pe secundă. Consumul de energie crește cât timp fereastra este vizibilă.
 settings-smooth-scrolling = Derulare lină
 settings-smooth-scrolling-desc = Netezește derularea cu rotița mouse-ului. Dacă dezactivezi opțiunea, fiecare pas se aplică instantaneu. Derularea pe touchpad nu se schimbă.
+settings-always-show-scrollbars = Afișează mereu barele de derulare
+settings-always-show-scrollbars-desc = Afișează barele de derulare chiar și în temele care le ascund.
+settings-compact-collection-actions = Acțiuni compacte în antetul playlistului
+settings-compact-collection-actions-desc = Folosește butoane cu pictograme pentru Selectează, Bibliotecă, Descărcare și Sortează și mută Radio în meniul suplimentar, astfel încât comenzile din antet să rămână pe un singur rând.
 settings-rubber-band-scrolling = Derulare elastică
 settings-rubber-band-scrolling-desc = Pagina trece puțin de marginea de sus sau de jos și revine. Dacă dezactivezi opțiunea, se oprește la margine.
 settings-flat-background = Fundal uniform
@@ -577,7 +593,7 @@ settings-window-on-top-desc = Fereastra principală rămâne deasupra celorlalte
 settings-open-on = Pagina de pornire
 settings-open-on-desc = Pagina care se deschide la pornire. Filele bibliotecii, cu excepția descărcărilor, necesită conectare. Dacă nu te-ai conectat, se deschide pagina principală.
 settings-home = Acasă
-settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra, ori folosește meniul pentru a o afișa, a o ascunde ori a închide aplicația. Pe unele desktopuri, cum ar fi GNOME, un clic deschide meniul. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
+settings-close-to-tray-desc-linux = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra, ori folosește meniul pentru a o afișa, a o ascunde ori a închide aplicația. Pe unele desktopuri, cum ar fi GNOME, un clic deschide meniul. Rotița mouse-ului peste pictogramă modifică volumul, acolo unde mediul desktop transmite acest eveniment. Un clic pe piesă în comenzile multimedia ale sistemului readuce fereastra, iar Ctrl+Q închide aplicația.
 settings-close-to-tray-desc = Păstrează o pictogramă în zona de notificare. Un clic pe × ascunde fereastra acolo și muzica continuă. Dă clic pe pictogramă pentru a afișa sau a ascunde fereastra ori clic dreapta pentru a o ascunde, a o afișa ori a închide aplicația.
 settings-close-to-tray = Închide în zona de notificare
 settings-autostart = Pornește la conectare
@@ -646,6 +662,22 @@ settings-no-opus = Când o piesă nu e disponibilă în format Opus
 settings-no-opus-desc = Unele piese sunt disponibile doar în format AAC.
 settings-no-opus-aac = Salvează în format AAC
 settings-no-opus-skip = Omite piesa
+settings-opus-as-ogg = Salvează descărcările Opus ca .ogg
+settings-opus-as-ogg-desc = Folosește extensia de fișier .ogg în loc de .opus pentru o compatibilitate mai bună cu alte playere. Nu are loc nicio conversie; sunetul, coperta, metadatele și versurile rămân identice.
+settings-opus-as-ogg-prompt =
+    { RO_PLURAL($count) ->
+        [one] Redenumești și { $count } fișier .opus existent în .ogg?
+        [few] Redenumești și cele { $count } fișiere .opus existente în .ogg?
+       *[other] Redenumești și cele { $count } de fișiere .opus existente în .ogg?
+    }
+settings-opus-as-ogg-rename = Redenumește acum
+settings-opus-as-ogg-keep = Păstrează ca .opus
+settings-opus-as-ogg-renamed =
+    { RO_PLURAL($count) ->
+        [one] S-a redenumit { $count } fișier .opus în .ogg.
+        [few] S-au redenumit { $count } fișiere .opus în .ogg.
+       *[other] S-au redenumit { $count } de fișiere .opus în .ogg.
+    }
 
 ## Network
 

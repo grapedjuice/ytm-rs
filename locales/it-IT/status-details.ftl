@@ -31,6 +31,7 @@ status-library-saved = Salvato nella raccolta
 status-library-removed = Rimosso dalla raccolta
 status-speed-dial-pinned = Fissato in Ascolta di nuovo
 status-speed-dial-unpinned = Sbloccato da Ascolta di nuovo
+status-not-interested = Rimosso dalla Home
 status-artist-hidden = { $name } è nascosto. Puoi ripristinarlo in Impostazioni › Contenuti e classificazioni.
 status-hidden-from-sidebar = Nascosto dalla barra laterale. Mostralo di nuovo dal suo menu in Raccolta › Playlist.
 status-unsubscribed = Iscrizione annullata

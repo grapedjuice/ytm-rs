@@ -118,3 +118,13 @@ dialog-move-downloads-to = Nieuwe map
 dialog-move-downloads = Naar Aeri verplaatsen
 dialog-move-downloads-keep = Oude map houden
 dialog-move-downloads-moving = Je muziek wordt verplaatst…
+dialog-pair-phone-title = Telefoon koppelen
+dialog-pair-phone-body = Open op je telefoon Instellingen › Computer en typ deze code. Hij werkt twee minuten.
+dialog-pair-phone-left = Nog { $time }
+dialog-pair-phone-out = Die code is verlopen.
+dialog-pair-phone-new = Nieuwe code
+dialog-pair-phone-address =
+    { $count ->
+        [one] Als je telefoon deze computer niet toont, typ daar dan dit adres: { $address }
+       *[other] Als je telefoon deze computer niet toont, typ daar dan een van deze adressen: { $address }
+    }

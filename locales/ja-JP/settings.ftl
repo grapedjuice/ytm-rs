@@ -73,10 +73,20 @@ settings-pick-up-queue = 他のデバイスの再生キューを引き継ぐ
 settings-pick-up-queue-desc = この端末で何も再生していない場合、スマートフォンなどで最後に再生した再生キューを一時停止の状態で引き継ぎます。Premium が必要です。
 settings-resume-on-open = アプリを開いたときに再生を再開
 settings-resume-on-open-desc = 最後に再生していた曲を続きから再生します。サインイン時にアプリが通知領域で起動した場合も同様です。
+settings-shuffle-mode = シャッフルモード
+settings-shuffle-mode-desc = 「バランス」はアーティストやアルバムをキュー全体に均等に分散します。「完全ランダム」はアーティストの間隔を調整せず純粋にランダム再生します。
+settings-shuffle-mode-balanced = バランス
+settings-shuffle-mode-random = 完全ランダム
 settings-shuffle-unplayed-albums = アルバムの未再生曲のみシャッフル
 settings-shuffle-unplayed-albums-desc = アルバムの再生中にシャッフルをオンにすると、現在の再生キュー内でまだ再生が始まっていない曲だけをシャッフルします。
 settings-smart-shuffle = スマートシャッフル
-settings-smart-shuffle-desc = シャッフル中は、再生中の曲に似た曲を3曲ごとに1曲混ぜます。シャッフルをオフにすると、追加された曲は再生キューから外れます。
+settings-smart-shuffle-desc = シャッフルをスマートシャッフルへ切り替えられるようにし、再生中の曲に似た曲を3曲ごとに1曲混ぜます。オフにすると追加されたおすすめ曲が外れ、シャッフルはオン／オフの2状態になります。
+settings-shuffle-off = シャッフルオフ
+settings-shuffle-tip-off = シャッフルオフ（クリックしてオン）
+settings-shuffle-tip-off-menu = クリックしてシャッフル · 右クリックでオプション
+settings-shuffle-tip-on = シャッフルオン（クリックしてオフ）
+settings-shuffle-tip-on-smart = シャッフルオン（クリックしてスマートシャッフル）
+settings-shuffle-tip-smart = スマートシャッフルオン（クリックしてオフ）
 settings-gapless-playback = ギャップレス再生
 settings-gapless-playback-desc = アルバムやライブ音源など、連続する曲を途切れなく再生します。
 settings-crossfade-songs = 曲間をクロスフェード
@@ -94,7 +104,11 @@ settings-skip-silence-desc = 曲の後半で数秒間無音になると、次の
 settings-keep-screen-on = 再生中は画面を消さない
 settings-keep-screen-on-desc = 曲の再生中も、ミュージックビデオと同様に画面が消えないようにします。この設定にかかわらず、音楽の再生中はパソコンのスリープを防ぎます。
 settings-double-click-play = ダブルクリックで曲を再生
-settings-double-click-play-desc = 曲一覧の曲をシングルクリックすると選択し、ダブルクリックすると再生します。
+settings-double-click-play-desc = シングルクリックでは選択モードに入らず曲の行をハイライトします。再生するにはダブルクリック（またはカバーの再生アイコンをクリック）します。Ctrl+クリック、Shift+クリック、または「選択」で引き続き行を選択できます。
+settings-queue-up-next = キューに追加した曲を次に再生
+settings-queue-up-next-desc = キューに追加した曲を、残りのプレイリストや自動再生の曲より前に、追加した順で配置します。
+settings-hide-disconnected-outputs = 利用できないオーディオ出力を隠す
+settings-hide-disconnected-outputs-desc = モニターが接続されていない未接続の HDMI および DisplayPort オーディオ出力を非表示にします。
 settings-hide-explicit-songs = 露骨な表現を含む曲を非表示
 settings-hide-explicit-songs-desc = E マークの付いた曲を一覧、検索、再生キュー、自動再生から除外します。再生中の曲は最後まで流れます。
 settings-hidden-artists = 非表示のアーティスト
@@ -203,7 +217,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = 再生速度とエフェクト
-settings-playback-speed-desc = 再生速度や音程を変更したり、リバーブをかけたりできます。プレーヤーバーのボタンからも操作できます。歌詞は引き続き同期されます。曲ごとに記憶させたものを除き、Aeri を起動するたびに初期状態に戻ります。
+settings-playback-speed-desc = 再生速度や音程を変更したり、リバーブや低音ブーストをかけたりできます。プレーヤーバーのボタンからも操作できます。歌詞は引き続き同期されます。曲ごとに記憶させたものを除き、Aeri を起動するたびに初期状態に戻ります。
 settings-speed = 速度
 settings-podcast-speed = ポッドキャストの再生速度
 settings-podcast-speed-desc = ポッドキャストのエピソードはこの速度で再生され、Aeri を再起動しても維持されます。エピソード再生中にプレーヤーバーの速度を変えると更新されます。
@@ -217,7 +231,9 @@ settings-reverb-room-size = 空間の大きさ
 settings-reverb-room = 部屋
 settings-reverb-hall = ホール
 settings-reverb-big-hall = 大きなホール
+settings-bass-desc = イコライザーに加えて低音を持ち上げます。再生時のみ適用され、ダウンロードには影響しません。
 settings-playback-speed-jam-note = 「一緒に聴く」セッション中は通常の再生速度に戻り、全員が同じ曲を聴けるようにします。
+settings-playback-speed-phone-note = スマートフォン側で独自の速度かつエフェクトなしで再生中です。このコンピューターで再生すると元に戻ります。
 settings-remembered-songs = 設定を記憶した曲
 settings-remembered-eq = イコライザー: { $preset }
 settings-remembered-forget = 解除
@@ -278,6 +294,8 @@ settings-skip-non-music-parts-desc = SponsorBlock のコミュニティが指定
 
 settings-romanization = ローマ字表記
 settings-romanization-desc = 日本語、韓国語、中国語、キリル文字などをラテン文字で表記します。配信元にタイミング情報がある場合は歌詞と同期します。
+settings-skip-romanization = これらの言語をローマ字化しない
+settings-skip-romanization-desc = 歌詞ソースがこれらの言語のいずれかとして識別した場合、元の文字のまま表示します。翻訳は引き続き機能します。
 settings-roman-only = ローマ字表記のみ表示
 settings-roman-only-desc = 各歌詞の行をローマ字表記に置き換えます。ローマ字表記がない場合は元の歌詞を表示します。
 settings-translation = 翻訳
@@ -348,6 +366,8 @@ settings-accent-coloured-controls = コントロールにアクセントカラ�
 settings-accent-coloured-controls-desc = 再生ボタンと音量スライダーを、シークバーと同じアクセントカラーで表示します。
 settings-always-show-seek-knob = シークバーのつまみを常に表示
 settings-always-show-seek-knob-desc = シークバーにつまみがあるテーマで、ポインターを合わせていなくてもつまみを表示します。
+settings-waveform-seek-bar = 波形シークバー
+settings-waveform-seek-bar-desc = 再生中画面のシークバー上、または他の画面でシークバーにカーソルを合わせたときに曲の音量波形を表示します。曲のダウンロード完了後に表示されます。
 settings-quality-badge = 曲名の横に音質を表示
 settings-quality-badge-desc = 再生中画面のヘッダーではなく、曲名の横に音質バッジを表示します。
 settings-centered-search-bar = 検索バーを中央に配置
@@ -368,8 +388,14 @@ settings-brighter = 明るく
 settings-darker = 暗く
 settings-animation-speed = アニメーション速度
 settings-animation-speed-desc = ページ、メニュー、パネルの移動やフェードインの速度を調整します。歌詞は引き続き曲に同期します。100% がテーマ本来の速度です。
+settings-high-refresh = 高リフレッシュレート
+settings-high-refresh-desc = 120 fps など、画面のリフレッシュレートに合わせて再生やアニメーションを滑らかに動作させます。ウィンドウ表示中の消費電力が増えます。
 settings-smooth-scrolling = スムーズスクロール
 settings-smooth-scrolling-desc = マウスホイールで滑らかにスクロールします。オフにすると1目盛りごとに即座にスクロールします。タッチパッドの動作は変わりません。
+settings-always-show-scrollbars = スクロールバーを常に表示
+settings-always-show-scrollbars-desc = スクロールバーを隠すテーマでも常に表示します。
+settings-compact-collection-actions = プレイリストヘッダーの操作をコンパクト化
+settings-compact-collection-actions-desc = 選択、ライブラリ、ダウンロード、並べ替えをアイコンボタンにし、ラジオをオーバーフローメニューへ移動して、ヘッダー操作を1行に収めます。
 settings-rubber-band-scrolling = バウンススクロール
 settings-rubber-band-scrolling-desc = ページの上下端を越えてスクロールすると、弾むように元の位置に戻ります。オフにすると端で停止します。
 settings-flat-background = 単色の背景
@@ -377,6 +403,8 @@ settings-flat-background-desc = 各ページと再生中の画面の背景を単
 settings-flat-background-colour = 背景色
 settings-frosted-glass = すりガラス効果
 settings-frosted-glass-desc = 対応テーマではメニューやフローティングバーの背後をぼかします。オフにすると背景が少し不透明になります。
+settings-up-next-beside-lyrics = 歌詞の横に次の曲を表示
+settings-up-next-beside-lyrics-desc = 再生中画面で、歌詞ボタンと再生キューボタン（および L と Q）を同時にオンにし、歌詞の横の列にキューを表示できます。広いウィンドウと、歌詞の横にカバーを表示するテーマが必要です。
 settings-classic-title-bar = クラシックタイトルバー
 settings-classic-title-bar-desc = 切り欠きの中ではなく、右上に四角いウィンドウボタンが並びます。再生中の画面のボタンとアカウントボタンもその隣に並びます。
 settings-pulse-with-the-music = 背景をビートに合わせて動かす
@@ -457,6 +485,52 @@ settings-app-icon-warp = ワープ
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = この PC の Stream Deck プラグインから再生を操作できるようにします。
+settings-link-phone = スマートフォンの Aeri
+settings-link = Aeri Link
+settings-link-desc = このコンピューターまたはペアリングしたスマートフォンで再生し、ホームネットワーク上で相互に操作・同期できます。
+settings-link-pair = スマートフォンをペアリング
+settings-link-pair-desc = スマートフォンに入力するコードを取得します。両方が同じネットワークに接続されている必要があります。
+settings-link-show-code = コードを表示
+settings-link-paired = { $name } とペアリング済みです。
+settings-link-here-now = 現在接続中
+settings-link-here-moment = たった今接続
+settings-link-here-minutes =
+    { $count ->
+        [one] 最終接続: { $count }分前
+       *[other] 最終接続: { $count }分前
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] 最終接続: { $count }時間前
+       *[other] 最終接続: { $count }時間前
+    }
+settings-link-here-days =
+    { $count ->
+        [one] 最終接続: { $count }日前
+       *[other] 最終接続: { $count }日前
+    }
+settings-link-forget = 解除
+settings-link-not-forgotten = { $name } を完全に解除できなかったため、次回 Aeri を起動したときに再表示されます。
+settings-link-your-phone = スマートフォン
+settings-link-open-there = 接続するにはスマートフォンで Aeri を開いてください
+settings-link-reconnecting = 再接続中…
+settings-link-reconnecting-to = { $name } に再接続中…
+settings-link-not-moved = 音楽を { $name } に移せませんでした
+settings-link-not-back = { $name } から音楽を戻せませんでした
+settings-link-cant-play = { $name } ではこのコンピューターのファイルを再生できません
+settings-link-their-song = { $name } の曲
+settings-link-share-sources = 自分のソースを { $name } と共有
+settings-link-share-sources-desc = 暗号化された接続を通じて、ソースのアドレスと含まれるキーを { $name } に送信します。
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] このコンピューター上の { $count } 件のソースは除外されます。
+       *[other] このコンピューター上の { $count } 件のソースは除外されます。
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] { $name } から { $count } 件のソースを追加しました。有効ですが、ダウンロードには使用されません。
+       *[other] { $name } から { $count } 件のソースを追加しました。有効ですが、ダウンロードには使用されません。
+    }
 settings-lastfm-connected = 再生履歴を { $name } のプロフィールに送信しています。
 settings-lastfm-allow = ブラウザーで開いた Last.fm のページで Aeri を許可してください。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -513,10 +587,12 @@ settings-hidden-home-show = 表示
 ## Window
 
 settings-window = ウィンドウ
+settings-window-on-top = ウィンドウを常に手前に表示
+settings-window-on-top-desc = メインウィンドウを他のウィンドウより手前に保ちます。ミニプレーヤーには個別の設定があります。
 settings-open-on = 起動時のページ
 settings-open-on-desc = 起動時に開くページです。「ダウンロード」以外のライブラリタブにはログインが必要です。未ログイン時はホームを開きます。
 settings-home = ホーム
-settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックすると表示と非表示を切り替え、メニューから表示、非表示、終了を選べます。GNOME など一部のデスクトップでは、クリックでメニューが開きます。システムのメディアコントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
+settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックすると表示と非表示を切り替え、メニューから表示、非表示、終了を選べます。GNOME など一部のデスクトップでは、クリックでメニューが開きます。デスクトップが対応している場合、アイコン上でマウスホイールを回すと音量を変更できます。システムのメディアコントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
 settings-close-to-tray-desc = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックするとウィンドウの表示と非表示を切り替えます。右クリックで表示、非表示、終了を選べます。
 settings-close-to-tray = 閉じると通知領域に格納
 settings-autostart = サインイン時に開く
@@ -585,6 +661,12 @@ settings-no-opus = Opus が利用できない場合
 settings-no-opus-desc = AAC しかない曲もあります。
 settings-no-opus-aac = AAC で保存
 settings-no-opus-skip = スキップ
+settings-opus-as-ogg = Opus ダウンロードを .ogg として保存
+settings-opus-as-ogg-desc = 他のプレーヤーとの互換性を高めるため、.opus の代わりに .ogg 拡張子を使用します。再エンコードは行われず、音声・カバーアート・メタデータ・歌詞はまったく同一のままです。
+settings-opus-as-ogg-prompt = 既存の .opus ファイル { $count } 件も .ogg に名前変更しますか？
+settings-opus-as-ogg-rename = 今すぐ名前変更
+settings-opus-as-ogg-keep = .opus のままにする
+settings-opus-as-ogg-renamed = { $count } 件の .opus ファイルを .ogg に名前変更しました。
 
 ## Network
 
@@ -636,6 +718,18 @@ settings-proxy-timed-out = プロキシが時間内に応答しませんでし�
 settings-proxy-sign-in-refused = プロキシにユーザー名またはパスワードが拒否されました。
 settings-proxy-not-found = そのプロキシのアドレスが見つかりませんでした。
 settings-proxy-restart-desc = 新しいプロキシ設定は次回の起動時から使われます。
+settings-dns = DNS over HTTPS
+settings-dns-desc = システム DNS の代わりに HTTPS 経由でサーバーアドレスを解決します。プロキシが有効な場合は無視されます。
+settings-dns-desc-macos = システム DNS の代わりに HTTPS 経由でサーバーアドレスを解決します。プロキシが有効な場合は無視されます。macOS のサインインウィンドウでは引き続きシステム DNS が使用されます。
+settings-dns-system = システム DNS を使用
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = RFC 8484 対応の DNS-over-HTTPS サーバーアドレス（https://）。
+settings-dns-not-an-address = https://1.1.1.1/dns-query のような DNS-over-HTTPS URL ではありません
+settings-dns-scheme = https:// アドレスを使用してください
+settings-dns-no-host = アドレスにはホストが必要です
+settings-dns-restart-desc = 新しい DNS 設定は次回の起動時から適用されます。
 
 ## Storage
 

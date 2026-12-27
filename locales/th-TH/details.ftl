@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube ไม่ตอบสนองอย่าง
 backend-offline = ติดต่อ YouTube Music ไม่ได้ เพลงที่ดาวน์โหลดไว้ยังเล่นได้ จาก คลังเพลง › ดาวน์โหลด
 backend-offline-in-downloads = ติดต่อ YouTube Music ไม่ได้ เพลงที่ดาวน์โหลดไว้ยังเล่นได้
 backend-offline-proxy = ติดต่อ YouTube Music ผ่านพร็อกซีไม่ได้ (การตั้งค่า › เครือข่าย › หนังสือมอบฉันทะ) เพลงที่ดาวน์โหลดไว้ยังเล่นได้
+backend-offline-dns = ไม่สามารถเชื่อมต่อ YouTube Music ด้วยการตั้งค่า DNS over HTTPS ของคุณได้ (การตั้งค่า › เครือข่าย › DNS over HTTPS) เพลงที่ดาวน์โหลดไว้ยังคงเล่นได้
 backend-unreachable = ติดต่อ YouTube Music ไม่ได้
 backend-stream-refused = ช่วงนี้ YouTube ปฏิเสธทุกสตรีมที่มีสำหรับเพลงนี้ ลองอีกครั้งในภายหลัง
 backend-tool-downloading = { $name } ยังดาวน์โหลดอยู่ โปรดลองอีกครั้งในอีกสักครู่

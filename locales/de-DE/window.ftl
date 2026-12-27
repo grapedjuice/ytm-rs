@@ -62,6 +62,7 @@ widget-hide-from-sidebar = Aus Seitenleiste ausblenden
 widget-show-in-sidebar = In Seitenleiste anzeigen
 widget-pin-speed-dial = An „Erneut anhören“ anheften
 widget-unpin-speed-dial = Von „Erneut anhören“ lösen
+widget-not-interested = Kein Interesse
 widget-show-in-folder = Im Ordner anzeigen
 widget-delete-download = Aus dem Download-Ordner löschen
 palette-pages = Seiten

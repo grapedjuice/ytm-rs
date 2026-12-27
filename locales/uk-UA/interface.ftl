@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } хв
 ui-duration-minutes-seconds = { $minutes } хв, { $seconds } с
 ui-duration-hours = { $hours } год
 ui-duration-hours-minutes = { $hours } год, { $minutes } хв
+ui-upload-date = Дата завантаження
 ui-now-playing = Зараз грає
 ui-open-now-playing = Відкрити екран відтворення
 ui-close-now-playing = Закрити екран відтворення

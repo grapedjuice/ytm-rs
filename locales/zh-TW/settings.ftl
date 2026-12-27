@@ -73,10 +73,20 @@ settings-pick-up-queue = 從其他裝置接續待播清單
 settings-pick-up-queue-desc = 這裡沒播東西時，將上次在其他裝置上播放的待播清單匯入並暫停。需要 Premium。
 settings-resume-on-open = 開啟應用程式時繼續播放
 settings-resume-on-open-desc = 從上次停下的地方繼續播放最後一首歌，應用程式在登入時從系統匣啟動時也一樣。
+settings-shuffle-mode = 隨機播放模式
+settings-shuffle-mode-desc = 「平衡」會將藝人與專輯均勻分散在佇列中。「純隨機」則使用單純的隨機排序，不調整藝人間距。
+settings-shuffle-mode-balanced = 平衡
+settings-shuffle-mode-random = 純隨機
 settings-shuffle-unplayed-albums = 只隨機播放專輯裡還沒播的曲目
 settings-shuffle-unplayed-albums-desc = 播專輯時打開隨機播放，接下來只會打亂這個待播清單裡還沒開始播的曲目。
 settings-smart-shuffle = 智慧隨機播放
-settings-smart-shuffle-desc = 隨機播放時，每三首會混入一首和現在這首歌相近的歌。關掉隨機播放後，這些歌就不會再出現。
+settings-smart-shuffle-desc = 允許將隨機播放切換到智慧隨機播放，每三首歌後混入一首與目前曲目相近的歌。關閉此選項會移除混入的推薦曲目，並讓隨機播放控制維持兩段式切換。
+settings-shuffle-off = 已關閉隨機播放
+settings-shuffle-tip-off = 隨機播放已關閉（按一下以開啟）
+settings-shuffle-tip-off-menu = 按一下以隨機播放 · 按右鍵查看選項
+settings-shuffle-tip-on = 隨機播放已開啟（按一下以關閉）
+settings-shuffle-tip-on-smart = 隨機播放已開啟（按一下以切換為智慧隨機播放）
+settings-shuffle-tip-smart = 智慧隨機播放已開啟（按一下以關閉）
 settings-gapless-playback = 無縫播放
 settings-gapless-playback-desc = 歌和歌之間不停頓直接接著播，適合本來就連在一起的專輯和現場錄音。
 settings-crossfade-songs = 淡入淡出
@@ -94,9 +104,11 @@ settings-skip-silence-desc = 歌曲後半段安靜幾秒就直接下一首。會
 settings-keep-screen-on = 播音樂時保持螢幕開啟
 settings-keep-screen-on-desc = 播歌時請系統保持螢幕開啟，就像播音樂影片時一樣。反正音樂本來就會請電腦不要睡著。
 settings-double-click-play = 按兩下播放歌曲
-settings-double-click-play-desc = 在清單裡按一下歌曲只會選取、不會播；按兩下才會播。
+settings-double-click-play-desc = 按一下歌曲列只會反白標示，不會進入選取模式；按兩下（或點封面的播放圖示）才會播放。按住 Ctrl 點選、按住 Shift 點選或使用「選取」仍可挑選多個項目。
 settings-queue-up-next = 加入待播清單先播
 settings-queue-up-next-desc = 加進待播清單的歌會排在播放清單剩下的歌和自動播放前面，依你加入的順序播放。
+settings-hide-disconnected-outputs = 隱藏無法使用的音訊輸出
+settings-hide-disconnected-outputs-desc = 隱藏未接上螢幕且已中斷連線的 HDMI 與 DisplayPort 音訊輸出。
 settings-hide-explicit-songs = 隱藏兒童不宜歌曲
 settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待播清單和自動播放。已經在播的會播完。
 settings-hidden-artists = 已隱藏的藝人
@@ -205,7 +217,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = 速度與效果
-settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響，也能從播放器列上的按鈕調。歌詞會跟著走。除了你要求記住的歌以外，每次重開 Aeri 就回到正常。
+settings-playback-speed-desc = 歌可以播快播慢、升降調、加殘響或增強低音，也能從播放器列上的按鈕調。歌詞會跟著走。除了你要求記住的歌以外，每次重開 Aeri 就回到正常。
 settings-speed = 速度
 settings-podcast-speed = Podcast 播放速度
 settings-podcast-speed-desc = Podcast 單集改以這個速度播放，重開 Aeri 後也會保留。播放單集時，播放器列的速度會跟著調整這個值。
@@ -221,6 +233,7 @@ settings-reverb-hall = 大廳
 settings-reverb-big-hall = 大禮堂
 settings-bass-desc = 把低音往上提，效果疊在等化器之後。只有你聽得到：下載的不會有。
 settings-playback-speed-jam-note = 在一起聽裡會回到正常，這樣大家聽到的才一樣。
+settings-playback-speed-phone-note = 目前由你的手機播放，使用手機原本的速度且不含這些效果。切換回這台電腦播放時效果就會回來。
 settings-remembered-songs = 已記住的歌曲
 settings-remembered-eq = 等化器：{ $preset }
 settings-remembered-forget = 忘記
@@ -376,6 +389,10 @@ settings-high-refresh = 高更新率
 settings-high-refresh-desc = 播放和動畫以螢幕的更新率運行，例如 120 fps。視窗顯示時會多用一點電。
 settings-smooth-scrolling = 平滑捲動
 settings-smooth-scrolling-desc = 滑鼠滾輪一格一格滑順過去。關掉就一格跳一格。觸控板兩種一樣。
+settings-always-show-scrollbars = 一律顯示捲軸
+settings-always-show-scrollbars-desc = 即使在預設隱藏捲軸的主題中也顯示捲軸。
+settings-compact-collection-actions = 精簡播放清單標題列操作
+settings-compact-collection-actions-desc = 將「選取」、「媒體庫」、「下載」與「排序」改為圖示按鈕，並將「電台」移至更多選單中，讓標題列控制項維持在同一行。
 settings-rubber-band-scrolling = 橡皮筋捲動
 settings-rubber-band-scrolling-desc = 頁面可以拉過最上或最下再彈回來。關掉就停在兩端。
 settings-flat-background = 純色背景
@@ -465,6 +482,52 @@ settings-app-icon-warp = 穿梭
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 讓這部電腦上的 Stream Deck 外掛控制播放。
+settings-link-phone = 手機上的 Aeri
+settings-link = Aeri Link
+settings-link-desc = 在家庭網路上透過這台電腦或已配對的手機播放音樂，彼此遙控並保持同步。
+settings-link-pair = 配對手機
+settings-link-pair-desc = 取得一組代碼以便在手機上輸入。兩台裝置必須連上同一個網路。
+settings-link-show-code = 顯示代碼
+settings-link-paired = 已與 { $name } 配對。
+settings-link-here-now = 目前已連線
+settings-link-here-moment = 剛才還在線上
+settings-link-here-minutes =
+    { $count ->
+        [one] 上次在線是 { $count } 分鐘前
+       *[other] 上次在線是 { $count } 分鐘前
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] 上次在線是 { $count } 小時前
+       *[other] 上次在線是 { $count } 小時前
+    }
+settings-link-here-days =
+    { $count ->
+        [one] 上次在線是 { $count } 天前
+       *[other] 上次在線是 { $count } 天前
+    }
+settings-link-forget = 忘記
+settings-link-not-forgotten = 無法永久忘記 { $name }，下次啟動 Aeri 時它仍會出現。
+settings-link-your-phone = 你的手機
+settings-link-open-there = 在手機上開啟 Aeri 以連線
+settings-link-reconnecting = 正在重新連線…
+settings-link-reconnecting-to = 正在重新連線到 { $name }…
+settings-link-not-moved = 無法將音樂移轉到 { $name }
+settings-link-not-back = 無法從 { $name } 取回音樂播放
+settings-link-cant-play = { $name } 無法播放這台電腦上的檔案
+settings-link-their-song = { $name } 上的一首歌
+settings-link-share-sources = 與 { $name } 分享我的來源
+settings-link-share-sources-desc = 透過加密連線將你的來源位址（包含其中的任何金鑰）傳送到 { $name }。
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] 已排除這台電腦本機上的 { $count } 個來源。
+       *[other] 已排除這台電腦本機上的 { $count } 個來源。
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] 已從 { $name } 新增 { $count } 個來源。已啟用，但不會用於下載。
+       *[other] 已從 { $name } 新增 { $count } 個來源。已啟用，但不會用於下載。
+    }
 settings-lastfm-connected = 正在把你聽的歌記錄到 { $name } 的個人檔案。
 settings-lastfm-allow = 在瀏覽器開啟的 Last.fm 頁面上允許 Aeri。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -523,7 +586,7 @@ settings-window-on-top-desc = 完整視窗會一直停在其他視窗上面。�
 settings-open-on = 啟動頁面
 settings-open-on-desc = 應用程式開啟時停哪一頁。媒體庫的分頁要登入才進得去（下載除外）；沒登入就停在首頁。
 settings-home = 首頁
-settings-close-to-tray-desc-linux = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示可顯示或隱藏視窗，或用選單顯示、隱藏或結束。在 GNOME 等部分桌面上，按一下會打開選單。點系統媒體控制裡的歌也可以叫回視窗，Ctrl+Q 直接結束。
+settings-close-to-tray-desc-linux = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示可顯示或隱藏視窗，或用選單顯示、隱藏或結束。在 GNOME 等部分桌面上，按一下會打開選單。若桌面環境支援，在圖示上滾動滑鼠滾輪可調整音量。點系統媒體控制裡的歌也可以叫回視窗，Ctrl+Q 直接結束。
 settings-close-to-tray-desc = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示可顯示或隱藏視窗，右鍵可以隱藏、顯示或結束。
 settings-close-to-tray = 關閉時收到系統匣
 settings-autostart = 隨系統啟動
@@ -592,6 +655,12 @@ settings-no-opus = 歌沒有 Opus 時
 settings-no-opus-desc = 少數歌只有 AAC。
 settings-no-opus-aac = 存成 AAC
 settings-no-opus-skip = 略過
+settings-opus-as-ogg = 將 Opus 下載存成 .ogg
+settings-opus-as-ogg-desc = 使用 .ogg 副檔名而非 .opus，以獲得更好的其他播放器相容性。不會進行轉檔；音訊、封面、中繼資料與歌詞皆維持完全相同。
+settings-opus-as-ogg-prompt = 是否也將 { $count } 個現有的 .opus 檔案重新命名為 .ogg？
+settings-opus-as-ogg-rename = 立即重新命名
+settings-opus-as-ogg-keep = 保留為 .opus
+settings-opus-as-ogg-renamed = 已將 { $count } 個 .opus 檔案重新命名為 .ogg。
 
 ## Network
 

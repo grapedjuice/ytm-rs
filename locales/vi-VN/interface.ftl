@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } phút
 ui-duration-minutes-seconds = { $minutes } phút, { $seconds } giây
 ui-duration-hours = { $hours } giờ
 ui-duration-hours-minutes = { $hours } giờ, { $minutes } phút
+ui-upload-date = Ngày tải lên
 ui-now-playing = Đang phát
 ui-open-now-playing = Đang mở đang phát
 ui-close-now-playing = Đóng đang phát

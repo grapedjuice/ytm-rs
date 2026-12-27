@@ -73,10 +73,20 @@ settings-pick-up-queue = ดึงคิวจากอุปกรณ์อื�
 settings-pick-up-queue-desc = เมื่อไม่มีอะไรกำลังเล่นที่นี่ ให้นำคิวที่คุณเล่นล่าสุดบนโทรศัพท์หรือที่อื่นมา อยู่ในสถานะหยุดชั่วคราว ต้องใช้ Premium
 settings-resume-on-open = เล่นต่อเมื่อเปิดแอป
 settings-resume-on-open-desc = เล่นเพลงล่าสุดต่อจากจุดที่คุณหยุดไว้ รวมถึงเมื่อแอปเริ่มทำงานในถาดระบบตอนลงชื่อเข้าใช้
+settings-shuffle-mode = โหมดการสุ่ม
+settings-shuffle-mode-desc = สมดุลจะกระจายศิลปินและอัลบั้มอย่างทั่วถึงในคิว สุ่มแท้จริงจะใช้การสุ่มแบบธรรมดาโดยไม่เว้นระยะศิลปิน
+settings-shuffle-mode-balanced = สมดุล
+settings-shuffle-mode-random = สุ่มแท้จริง
 settings-shuffle-unplayed-albums = สุ่มเฉพาะแทร็กอัลบั้มที่ยังไม่ได้เล่น
 settings-shuffle-unplayed-albums-desc = เมื่อคุณเปิดสุ่มระหว่างเล่นอัลบั้ม จะสุ่มเฉพาะแทร็กที่ยังไม่เริ่มเล่นในคิวนี้เป็นลำดับถัดไป
 settings-smart-shuffle = สุ่มอัจฉริยะ
-settings-smart-shuffle-desc = ขณะสุ่ม จะแทรกเพลงที่คล้ายเพลงที่กำลังเล่น หนึ่งเพลงทุกสามเพลง และจะหายไปเมื่อปิดการสุ่ม
+settings-smart-shuffle-desc = อนุญาตให้วนสลับการสุ่มไปยัง สุ่มอัจฉริยะ เพื่อแทรกเพลงที่คล้ายเพลงที่กำลังเล่นทุกสามเพลง การปิดตัวเลือกนี้จะนำเพลงแนะนำที่แทรกไว้ออกและให้ปุ่มสุ่มสลับได้เพียง 2 สถานะ
+settings-shuffle-off = ปิดการสุ่ม
+settings-shuffle-tip-off = ปิดการสุ่มอยู่ (คลิกเพื่อสุ่ม)
+settings-shuffle-tip-off-menu = คลิกเพื่อสุ่ม · คลิกขวาเพื่อดูตัวเลือก
+settings-shuffle-tip-on = เปิดการสุ่มอยู่ (คลิกเพื่อปิด)
+settings-shuffle-tip-on-smart = เปิดการสุ่มอยู่ (คลิกเพื่อใช้สุ่มอัจฉริยะ)
+settings-shuffle-tip-smart = เปิดสุ่มอัจฉริยะอยู่ (คลิกเพื่อปิด)
 settings-gapless-playback = เล่นต่อเนื่องไม่มีช่องว่าง
 settings-gapless-playback-desc = เล่นเพลงต่อเนื่องโดยไม่มีช่วงหยุด สำหรับอัลบั้มและงานสดที่เพลงต่อกัน
 settings-crossfade-songs = เพลงครอสเฟด
@@ -94,7 +104,11 @@ settings-skip-silence-desc = ถ้าเพลงเงียบหลายว
 settings-keep-screen-on = เปิดหน้าจอค้างไว้ขณะเล่นเพลง
 settings-keep-screen-on-desc = ขณะเล่นเพลง แอปจะขอให้ระบบเปิดหน้าจอค้างไว้เช่นเดียวกับมิวสิกวิดีโอ ไม่ว่าจะเปิดหรือไม่ เพลงจะขอไม่ให้คอมพิวเตอร์เข้าสู่โหมดพักเครื่อง
 settings-double-click-play = ดับเบิลคลิกเพื่อเล่นเพลง
-settings-double-click-play-desc = คลิกครั้งเดียวที่เพลงในรายการจะเลือกเพลงนั้นแทนการเล่น ดับเบิลคลิกเพื่อเล่น
+settings-double-click-play-desc = คลิกครั้งเดียวจะไฮไลต์แถวเพลงโดยไม่เข้าสู่โหมดเลือก ดับเบิลคลิก (หรือคลิกไอคอนเล่นบนปก) เพื่อเล่น การกด Ctrl+คลิก, Shift+คลิก หรือปุ่ม เลือก ยังคงเลือกหลายแถวได้
+settings-queue-up-next = เพิ่มลงคิวให้เล่นถัดไป
+settings-queue-up-next-desc = วางเพลงที่เพิ่มลงคิวไว้ก่อนเพลงที่เหลือในเพลย์ลิสต์และการเล่นอัตโนมัติ ตามลำดับที่คุณเพิ่ม
+settings-hide-disconnected-outputs = ซ่อนเอาต์พุตเสียงที่ไม่พร้อมใช้งาน
+settings-hide-disconnected-outputs-desc = ซ่อนเอาต์พุตเสียง HDMI และ DisplayPort ที่ไม่ได้เชื่อมต่อจอภาพอยู่
 settings-hide-explicit-songs = ซ่อนเพลงที่ไม่เหมาะสม
 settings-hide-explicit-songs-desc = ปล่อยให้เพลงที่มีเครื่องหมาย E อยู่ในรายการ ค้นหา คิว และเล่นอัตโนมัติ พวกที่เล่นจบแล้ว
 settings-hidden-artists = ศิลปินที่ซ่อนไว้
@@ -203,7 +217,7 @@ settings-0-db = 0 เดซิเบล
 ## Speed and effects
 
 settings-playback-speed = ความเร็วและเอฟเฟกต์
-settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง ในคีย์อื่น หรือพร้อมรีเวิร์บ รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม Aeri ยกเว้นเพลงที่คุณให้จดจำไว้
+settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง ในคีย์อื่น พร้อมรีเวิร์บ หรือเพิ่มเบส รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม Aeri ยกเว้นเพลงที่คุณให้จดจำไว้
 settings-speed = ความเร็ว
 settings-podcast-speed = ความเร็วพอดแคสต์
 settings-podcast-speed-desc = ตอนพอดแคสต์จะเล่นด้วยความเร็วนี้แทน และจะยังคงอยู่เมื่อเปิด Aeri ใหม่ การปรับความเร็วบนแถบเครื่องเล่นจะเปลี่ยนค่านี้ขณะกำลังเล่นตอนพอดแคสต์
@@ -217,7 +231,9 @@ settings-reverb-room-size = ขนาดห้อง
 settings-reverb-room = ห้อง
 settings-reverb-hall = หอประชุม
 settings-reverb-big-hall = หอประชุมใหญ่
+settings-bass-desc = ยกย่านเสียงต่ำเพิ่มจากอีควอไลเซอร์ มีเพียงคุณที่ได้ยิน ไฟล์ที่ดาวน์โหลดจะไม่มีผลนี้
 settings-playback-speed-jam-note = กลับมาเป็นปกติในขณะที่คุณติดขัด ทุกคนจึงได้ยินเพลงเดียวกัน
+settings-playback-speed-phone-note = โทรศัพท์ของคุณกำลังเล่นอยู่ด้วยความเร็วของตัวมันเองและไม่มีเอฟเฟกต์เหล่านี้ เอฟเฟกต์จะกลับมาเมื่อเล่นเพลงบนคอมพิวเตอร์เครื่องนี้
 settings-remembered-songs = เพลงที่จดจำไว้
 settings-remembered-eq = อีควอไลเซอร์: { $preset }
 settings-remembered-forget = ลืม
@@ -274,6 +290,8 @@ settings-skip-non-music-parts-desc = กระโดดข้ามการพ�
 
 settings-romanization = ถอดเสียงเป็นอักษรละติน
 settings-romanization-desc = อักษรญี่ปุ่น เกาหลี จีน ซีริลลิก และอักษรอื่นๆ ที่เป็นอักษรละติน จับเวลาด้วยเนื้อเพลงเมื่อแหล่งที่มามี
+settings-skip-romanization = ไม่ต้องถอดเสียงเป็นอักษรโรมันสำหรับภาษาเหล่านี้
+settings-skip-romanization-desc = คงอักษรดั้งเดิมไว้เมื่อแหล่งเนื้อเพลงระบุว่าเป็นภาษาเหล่านี้ การแปลภาษายังคงทำงานได้ตามปกติ
 settings-roman-only = เฉพาะเนื้อเพลงที่ถอดเสียง
 settings-roman-only-desc = แสดงการถอดเสียงแทนแต่ละบรรทัด คงต้นฉบับเมื่อไม่มีการถอดเสียง
 settings-translation = คำแปล
@@ -344,6 +362,8 @@ settings-accent-coloured-controls = ส่วนควบคุมแบบเ�
 settings-accent-coloured-controls-desc = ปุ่มเล่นและแถบเลื่อนระดับเสียงเป็นสีเฉพาะจุด เช่น เส้นแสดงความคืบหน้า
 settings-always-show-seek-knob = แสดงปุ่มค้นหาเสมอ
 settings-always-show-seek-knob-desc = ปุ่มบนเส้นความคืบหน้าจะยังคงอยู่ในธีมที่มีปุ่มนั้น ไม่ใช่แค่เมื่อคุณชี้ไปที่มันเท่านั้น
+settings-waveform-seek-bar = แถบเลื่อนแบบรูปคลื่นเสียง
+settings-waveform-seek-bar-desc = ดูระดับความดังตลอดทั้งเพลงบนเส้นความคืบหน้าในหน้ากำลังเล่น และในจุดอื่นเมื่อชี้ที่เส้น จะแสดงขึ้นเมื่อดาวน์โหลดเพลงแล้ว
 settings-quality-badge = แสดงคุณภาพข้างชื่อเพลง
 settings-quality-badge-desc = แสดงป้ายคุณภาพเสียงข้างชื่อเพลงแทนส่วนหัวของกำลังเล่นอยู่
 settings-centered-search-bar = แถบค้นหาอยู่ตรงกลาง
@@ -364,8 +384,14 @@ settings-brighter = สว่างขึ้น
 settings-darker = มืดลง
 settings-animation-speed = ความเร็วแอนิเมชัน
 settings-animation-speed-desc = ความเร็วในการเคลื่อนไหวและปรากฏของหน้า เมนู และแผง เนื้อเพลงยังคงตรงจังหวะเพลง 100% คือค่าของธีม
+settings-high-refresh = อัตรารีเฟรชสูง
+settings-high-refresh-desc = การเล่นและแอนิเมชันทำงานเร็วเท่าอัตรารีเฟรชหน้าจอของคุณ เช่น 120 fps ใช้พลังงานมากขึ้นขณะแสดงหน้าต่าง
 settings-smooth-scrolling = เลื่อนอย่างนุ่มนวล
 settings-smooth-scrolling-desc = ล้อเมาส์จะเลื่อนอย่างนุ่มนวล หากปิดไว้ แต่ละขั้นจะเลื่อนทันที ทัชแพดจะเลื่อนเหมือนกันทั้งสองแบบ
+settings-always-show-scrollbars = แสดงแถบเลื่อนเสมอ
+settings-always-show-scrollbars-desc = แสดงแถบเลื่อนแม้ในธีมที่ซ่อนไว้
+settings-compact-collection-actions = ปุ่มส่วนหัวเพลย์ลิสต์แบบกะทัดรัด
+settings-compact-collection-actions-desc = ใช้ปุ่มไอคอนสำหรับ เลือก, คลังเพลง, ดาวน์โหลด และ เรียงลำดับ และย้าย วิทยุ ไปไว้ในเมนูเพิ่มเติมเพื่อให้ปุ่มส่วนหัวอยู่ในแถวเดียว
 settings-rubber-band-scrolling = การเลื่อนแบบยางยืด
 settings-rubber-band-scrolling-desc = หน้าถูกดึงเลยด้านบนหรือด้านล่างแล้วดีดกลับ เมื่อปิด จะหยุดที่ปลาย
 settings-flat-background = พื้นหลังสีเรียบ
@@ -373,6 +399,8 @@ settings-flat-background-desc = สีเดียวหลังหน้าแ
 settings-flat-background-colour = สีพื้นหลัง
 settings-frosted-glass = กระจกฝ้า
 settings-frosted-glass-desc = เมนูและแถบลอยทำให้สิ่งที่อยู่ด้านหลังเบลอในธีมที่ใช้ ปิดแล้ว พวกมันแข็งแกร่งขึ้นอีกหน่อย
+settings-up-next-beside-lyrics = แสดงคิวถัดไปข้างเนื้อเพลง
+settings-up-next-beside-lyrics-desc = ในหน้ากำลังเล่น ปุ่มเนื้อเพลงและคิว (รวมถึงปุ่ม L และ Q) สามารถเปิดพร้อมกันได้ โดยคิวจะแสดงเป็นคอลัมน์ข้างเนื้อเพลง ต้องใช้หน้าต่างที่กว้างและธีมที่แสดงปกข้างเนื้อเพลง
 settings-classic-title-bar = แถบชื่อแบบคลาสสิก
 settings-classic-title-bar-desc = ปุ่มหน้าต่างสี่เหลี่ยมที่มุมขวาบน แทนที่จะอยู่ในร่อง ปุ่มของกำลังเล่นอยู่และปุ่มบัญชีจะอยู่ข้างกัน
 settings-pulse-with-the-music = ชีพจรไปกับเสียงเพลง
@@ -453,6 +481,47 @@ settings-app-icon-warp = วาร์ป
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = ให้ปลั๊กอิน Stream Deck บนคอมพิวเตอร์เครื่องนี้ควบคุมการเล่น
+settings-link-phone = Aeri บนโทรศัพท์ของคุณ
+settings-link = Aeri Link
+settings-link-desc = เล่นเพลงบนคอมพิวเตอร์เครื่องนี้หรือโทรศัพท์ที่คุณจับคู่ ควบคุมอีกเครื่องได้จากทั้งสองฝั่ง และซิงค์ให้ตรงกันบนเครือข่ายในบ้านของคุณ
+settings-link-pair = จับคู่โทรศัพท์
+settings-link-pair-desc = รับรหัสสำหรับพิมพ์บนโทรศัพท์ ทั้งสองอุปกรณ์ต้องอยู่ในเครือข่ายเดียวกัน
+settings-link-show-code = แสดงรหัส
+settings-link-paired = จับคู่กับ { $name } แล้ว
+settings-link-here-now = เชื่อมต่ออยู่ตอนนี้
+settings-link-here-moment = เชื่อมต่อล่าสุดเมื่อสักครู่
+settings-link-here-minutes =
+    { $count ->
+       *[other] เชื่อมต่อล่าสุดเมื่อ { $count } นาทีที่แล้ว
+    }
+settings-link-here-hours =
+    { $count ->
+       *[other] เชื่อมต่อล่าสุดเมื่อ { $count } ชั่วโมงที่แล้ว
+    }
+settings-link-here-days =
+    { $count ->
+       *[other] เชื่อมต่อล่าสุดเมื่อ { $count } วันที่แล้ว
+    }
+settings-link-forget = ลืมอุปกรณ์
+settings-link-not-forgotten = ไม่สามารถลืม { $name } ได้อย่างถาวร อุปกรณ์นี้จะกลับมาอีกเมื่อเปิด Aeri ครั้งถัดไป
+settings-link-your-phone = โทรศัพท์ของคุณ
+settings-link-open-there = เปิด Aeri บนโทรศัพท์เพื่อเชื่อมต่อ
+settings-link-reconnecting = กำลังเชื่อมต่อใหม่…
+settings-link-reconnecting-to = กำลังเชื่อมต่อใหม่ไปยัง { $name }…
+settings-link-not-moved = ไม่สามารถย้ายเพลงไปยัง { $name } ได้
+settings-link-not-back = ไม่สามารถดึงเพลงกลับมาจาก { $name } ได้
+settings-link-cant-play = { $name } ไม่สามารถเล่นไฟล์จากคอมพิวเตอร์เครื่องนี้ได้
+settings-link-their-song = เพลงบน { $name }
+settings-link-share-sources = แชร์แหล่งที่มาของฉันกับ { $name }
+settings-link-share-sources-desc = ส่งที่อยู่แหล่งที่มาของคุณพร้อมคีย์ใดๆ ที่มีอยู่ไปยัง { $name } ผ่านการเชื่อมต่อที่เข้ารหัส
+settings-link-share-sources-left-out =
+    { $count ->
+       *[other] ข้ามแหล่งที่มาบนคอมพิวเตอร์เครื่องนี้เอง { $count } รายการ
+    }
+settings-link-sources-added =
+    { $count ->
+       *[other] เพิ่มแหล่งที่มา { $count } รายการจาก { $name } แล้ว เปิดใช้งานอยู่แต่ไม่ใช้สำหรับการดาวน์โหลด
+    }
 settings-lastfm-connected = กำลังเล่นสิ่งที่คุณเล่นในโปรไฟล์ของ { $name }
 settings-lastfm-allow = อนุญาต Aeri บนเพจ Last.fm ที่เปิดในเบราว์เซอร์ของคุณ
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -506,10 +575,12 @@ settings-hidden-home-show = แสดง
 ## Window
 
 settings-window = หน้าต่าง
+settings-window-on-top = ให้หน้าต่างอยู่ด้านบนสุดเสมอ
+settings-window-on-top-desc = หน้าต่างเต็มจะอยู่เหนือหน้าต่างอื่น มินิเพลเยอร์มีการตั้งค่าแยกต่างหาก
 settings-open-on = หน้าเมื่อเปิดแอป
 settings-open-on-desc = หน้าที่แอปเริ่มต้น คุณต้องลงชื่อเข้าใช้แท็บของไลบรารี ยกเว้นการดาวน์โหลด ออกจากระบบแล้ว แอปจะเปิดบนหน้าแรก
 settings-home = หน้าแรก
-settings-close-to-tray-desc-linux = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป คลิกที่ไอคอนเพื่อแสดงหรือซ่อนหน้าต่าง หรือใช้เมนูเพื่อแสดง ซ่อน หรือออก บนเดสก์ท็อปบางตัว เช่น GNOME การคลิกจะเปิดเมนู การคลิกเพลงในตัวควบคุมสื่อของระบบจะนำหน้าต่างกลับมาด้วย และ Ctrl+Q จะออก
+settings-close-to-tray-desc-linux = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป คลิกที่ไอคอนเพื่อแสดงหรือซ่อนหน้าต่าง หรือใช้เมนูเพื่อแสดง ซ่อน หรือออก บนเดสก์ท็อปบางตัว เช่น GNOME การคลิกจะเปิดเมนู การเลื่อนลูกกลิ้งเมาส์บนไอคอนจะปรับระดับเสียงได้หากเดสก์ท็อปรองรับ การคลิกเพลงในตัวควบคุมสื่อของระบบจะนำหน้าต่างกลับมาด้วย และ Ctrl+Q จะออก
 settings-close-to-tray-desc = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป คลิกที่ไอคอนเพื่อแสดงหรือซ่อนหน้าต่าง หรือคลิกขวาเพื่อซ่อน แสดง หรือออก
 settings-close-to-tray = ซ่อนไปที่ถาดระบบเมื่อปิด
 settings-autostart = เปิดเมื่อลงชื่อเข้าใช้
@@ -578,6 +649,12 @@ settings-no-opus = เมื่อเพลงไม่มี Opus
 settings-no-opus-desc = บางเพลงมีแค่ AAC
 settings-no-opus-aac = บันทึกเป็น AAC
 settings-no-opus-skip = ข้าม
+settings-opus-as-ogg = บันทึกไฟล์ดาวน์โหลด Opus เป็น .ogg
+settings-opus-as-ogg-desc = ใช้นามสกุลไฟล์ .ogg แทน .opus เพื่อความเข้ากันได้ที่ดีกว่ากับเครื่องเล่นอื่น ไม่มีการแปลงไฟล์ เสียง ปกอัลบั้ม เมตาดาตา และเนื้อเพลงยังคงเหมือนเดิมทุกประการ
+settings-opus-as-ogg-prompt = เปลี่ยนชื่อไฟล์ .opus ที่มีอยู่ { $count } ไฟล์เป็น .ogg ด้วยหรือไม่?
+settings-opus-as-ogg-rename = เปลี่ยนชื่อตอนนี้
+settings-opus-as-ogg-keep = เก็บเป็น .opus ไว้
+settings-opus-as-ogg-renamed = เปลี่ยนชื่อไฟล์ .opus จำนวน { $count } ไฟล์เป็น .ogg แล้ว
 
 ## Network
 
@@ -629,6 +706,18 @@ settings-proxy-timed-out = พร็อกซีไม่ตอบกลับ�
 settings-proxy-sign-in-refused = พร็อกซีไม่ยอมรับชื่อผู้ใช้หรือรหัสผ่าน
 settings-proxy-not-found = ไม่พบที่อยู่ของพร็อกซีนั้น
 settings-proxy-restart-desc = การตั้งค่าพร็อกซีใหม่จะถูกใช้ตั้งแต่การเริ่มต้นครั้งถัดไป
+settings-dns = DNS over HTTPS
+settings-dns-desc = ค้นหาที่อยู่เซิร์ฟเวอร์ผ่าน HTTPS แทน DNS ของระบบ จะถูกละเว้นเมื่อมีการใช้งานพร็อกซี
+settings-dns-desc-macos = ค้นหาที่อยู่เซิร์ฟเวอร์ผ่าน HTTPS แทน DNS ของระบบ จะถูกละเว้นเมื่อมีการใช้งานพร็อกซี หน้าต่างลงชื่อเข้าใช้บน macOS จะยังคงใช้ DNS ของระบบ
+settings-dns-system = ใช้ DNS ของระบบ
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = URL ของ DNS-over-HTTPS
+settings-dns-custom-note = ที่อยู่เซิร์ฟเวอร์ DNS-over-HTTPS ตามมาตรฐาน RFC 8484 (https://)
+settings-dns-not-an-address = นี่ไม่ใช่ URL ของ DNS-over-HTTPS เช่น https://1.1.1.1/dns-query
+settings-dns-scheme = ใช้ที่อยู่ที่ขึ้นต้นด้วย https://
+settings-dns-no-host = ที่อยู่ต้องมีชื่อโฮสต์
+settings-dns-restart-desc = การตั้งค่า DNS ใหม่จะมีผลตั้งแต่การเปิดครั้งถัดไป
 
 ## Storage
 

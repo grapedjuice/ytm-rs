@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } 分钟
 ui-duration-minutes-seconds = { $minutes } 分钟 { $seconds } 秒
 ui-duration-hours = { $hours } 小时
 ui-duration-hours-minutes = { $hours } 小时 { $minutes } 分钟
+ui-upload-date = 上传日期
 ui-now-playing = 正在播放
 ui-open-now-playing = 正在播放
 ui-close-now-playing = 正在播放中关闭

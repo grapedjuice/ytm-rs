@@ -73,10 +73,20 @@ settings-pick-up-queue = استئناف قائمة الانتظار من الأ�
 settings-pick-up-queue-desc = عندما لا يُشغَّل شيء هنا، اجلب قائمة الانتظار التي شغّلتها آخر مرة على هاتفك أو في مكان آخر، مع الإيقاف المؤقت. يتطلب Premium.
 settings-resume-on-open = استئناف التشغيل عند فتح التطبيق
 settings-resume-on-open-desc = شغّل آخر أغنية من حيث توقفت، وكذلك عندما يبدأ التطبيق في شريط النظام عند تسجيل الدخول.
+settings-shuffle-mode = وضع التشغيل العشوائي
+settings-shuffle-mode-desc = يوزّع الوضع «متوازن» الفنانين والألبومات بالتساوي عبر قائمة الانتظار. يستخدم «عشوائي حقيقي» ترتيباً عشوائياً بحتاً دون مباعدة بين الفنانين.
+settings-shuffle-mode-balanced = متوازن
+settings-shuffle-mode-random = عشوائي حقيقي
 settings-shuffle-unplayed-albums = تشغيل عشوائي لأغاني الألبوم التي لم تُشغَّل فقط
 settings-shuffle-unplayed-albums-desc = عند تفعيل التشغيل العشوائي أثناء ألبوم، لا يُخلَط لاحقاً إلا الأغاني التي لم يبدأ تشغيلها في قائمة الانتظار هذه.
 settings-smart-shuffle = التشغيل العشوائي الذكي
-settings-smart-shuffle-desc = أثناء التشغيل العشوائي تُدرج أغانٍ شبيهة بالأغنية الحالية، واحدة بعد كل ثلاث. وتختفي مجددًا عند إيقاف التشغيل العشوائي.
+settings-smart-shuffle-desc = يسمح بالتبديل بين التشغيل العشوائي والتشغيل العشوائي الذكي، لإدراج أغانٍ شبيهة بالأغنية الحالية بعد كل ثلاث أغانٍ. إيقاف هذا الخيار يزيل التوصيات المدمجة ويبقي عناصر تحكم التشغيل العشوائي بحالتين فقط.
+settings-shuffle-off = التشغيل العشوائي متوقف
+settings-shuffle-tip-off = التشغيل العشوائي متوقف (انقر للتفعيل)
+settings-shuffle-tip-off-menu = انقر للتشغيل العشوائي · انقر بالزر الأيمن للخيارات
+settings-shuffle-tip-on = التشغيل العشوائي مفعّل (انقر للإيقاف)
+settings-shuffle-tip-on-smart = التشغيل العشوائي مفعّل (انقر للتشغيل العشوائي الذكي)
+settings-shuffle-tip-smart = التشغيل العشوائي الذكي مفعّل (انقر للإيقاف)
 settings-gapless-playback = تشغيل بلا فواصل
 settings-gapless-playback-desc = يشغّل الأغاني المتتالية بلا توقف بينها، للألبومات والتسجيلات الحيّة التي تتصل ببعضها.
 settings-crossfade-songs = التلاشي المتداخل بين الأغاني
@@ -94,7 +104,11 @@ settings-skip-silence-desc = إذا هدأت أغنية لبضع ثوانٍ في
 settings-keep-screen-on = إبقاء الشاشة قيد التشغيل أثناء تشغيل الموسيقى
 settings-keep-screen-on-desc = أثناء تشغيل أغنية، يطلب التطبيق من النظام إبقاء الشاشة قيد التشغيل كما يفعل مع مقاطع الفيديو الموسيقية. وعلى أي حال، تطلب الموسيقى من الجهاز عدم الدخول في وضع السكون.
 settings-double-click-play = النقر المزدوج لتشغيل الأغاني
-settings-double-click-play-desc = النقر مرة واحدة على أغنية في قائمة يحدّدها بدل تشغيلها؛ انقر مرتين للتشغيل.
+settings-double-click-play-desc = النقر مرة واحدة يبرز صف الأغنية دون الدخول في وضع التحديد؛ انقر مرتين (أو انقر على أيقونة التشغيل في الغلاف) للتشغيل. لا يزال Ctrl+نقر أو Shift+نقر أو «تحديد» يختار الصفوف.
+settings-queue-up-next = الإضافة إلى قائمة الانتظار تُشغَّل تالياً
+settings-queue-up-next-desc = تضع المقاطع المضافة إلى قائمة الانتظار قبل بقية أغاني قائمة التشغيل والتشغيل التلقائي، بالترتيب الذي تضيفها به.
+settings-hide-disconnected-outputs = إخفاء مخارج الصوت غير المتاحة
+settings-hide-disconnected-outputs-desc = إخفاء مخارج صوت HDMI وDisplayPort غير المتصلة التي لا توجد شاشة موصولة بها.
 settings-hide-explicit-songs = إخفاء الأغاني الصريحة
 settings-hide-explicit-songs-desc = استبعاد الأغاني المميّزة بالرمز E من القوائم والبحث وقائمة الانتظار والتشغيل التلقائي. وتُكمل الأغاني قيد التشغيل حاليًا حتى نهايتها.
 settings-hidden-artists = الفنانون المخفيون
@@ -203,7 +217,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = السرعة والتأثيرات
-settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها Aeri، باستثناء الأغاني التي طلبت منه تذكّرها.
+settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى، أو مع صدى أو جهير أقوى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها Aeri، باستثناء الأغاني التي طلبت منه تذكّرها.
 settings-speed = السرعة
 settings-podcast-speed = سرعة البودكاست
 settings-podcast-speed-desc = تُشغَّل حلقات البودكاست بهذه السرعة بدلاً من ذلك، وتبقى محفوظة عند تشغيل Aeri مجدداً. يغيّرها التحكم في السرعة بشريط المشغّل أثناء تشغيل الحلقة.
@@ -217,7 +231,9 @@ settings-reverb-room-size = حجم الغرفة
 settings-reverb-room = غرفة
 settings-reverb-hall = قاعة
 settings-reverb-big-hall = قاعة كبيرة
+settings-bass-desc = يرفع الترددات المنخفضة فوق المعادل. تسمعه أنت فقط: لا يُطبَّق على التنزيلات.
 settings-playback-speed-jam-note = تعود إلى الوضع الطبيعي أثناء وجودك في جلسة مشتركة، حتى يسمع الجميع الأغنية نفسها.
+settings-playback-speed-phone-note = هاتفك هو الذي يشغّل الآن، بسرعته الخاصة ودون هذه التأثيرات. تعود التأثيرات عندما تُشغَّل الموسيقى على هذا الكمبيوتر.
 settings-remembered-songs = الأغاني المحفوظة
 settings-remembered-eq = المعادل الصوتي: { $preset }
 settings-remembered-forget = نسيان
@@ -279,6 +295,8 @@ settings-skip-non-music-parts-desc = القفز فوق الحديث والمشا
 
 settings-romanization = الكتابة بالحروف اللاتينية
 settings-romanization-desc = اليابانية والكورية والصينية والسيريلية وغيرها من النصوص بالحروف اللاتينية. تكون متزامنة مع الكلمات عندما يوفر المصدر ذلك.
+settings-skip-romanization = عدم كتابة هذه اللغات بالحروف اللاتينية
+settings-skip-romanization-desc = الإبقاء على الخط الأصلي عندما يحدّد مصدر الكلمات إحدى هذه اللغات. لا تزال الترجمة تعمل.
 settings-roman-only = الكلمات بالحروف اللاتينية فقط
 settings-roman-only-desc = إظهار الكتابة بالحروف اللاتينية بدل كل سطر. الإبقاء على الأصل حيث لا تتوفر كتابة لاتينية.
 settings-translation = الترجمة
@@ -349,6 +367,8 @@ settings-accent-coloured-controls = عناصر تحكم باللون الممي�
 settings-accent-coloured-controls-desc = زر التشغيل وشريط مستوى الصوت باللون المميّز، مثل خط التقدّم.
 settings-always-show-seek-knob = إظهار مقبض التقديم دائمًا
 settings-always-show-seek-knob-desc = يبقى المقبض على خط التقدّم ظاهرًا، وليس فقط عند الإشارة إليه بالمؤشر، في السمات التي تتضمنه.
+settings-waveform-seek-bar = شريط تمرير بالموجة الصوتية
+settings-waveform-seek-bar-desc = شاهد مدى علو صوت الأغنية على طولها، فوق خط التقدم في «قيد التشغيل الآن»، وفي غيره عند الإشارة إلى الخط. يظهر بمجرد تنزيل الأغنية.
 settings-quality-badge = الجودة بجانب اسم الأغنية
 settings-quality-badge-desc = اعرض شارة جودة الصوت بجانب عنوان الأغنية بدلاً من ترويسة قيد التشغيل الآن.
 settings-centered-search-bar = شريط بحث في المنتصف
@@ -369,8 +389,14 @@ settings-brighter = أكثر سطوعًا
 settings-darker = أكثر عتمة
 settings-animation-speed = سرعة الحركة
 settings-animation-speed-desc = مدى سرعة انتقال الصفحات والقوائم واللوحات وظهورها. تبقى الكلمات متزامنة مع الأغنية. 100% هي سرعة السمة الافتراضية.
+settings-high-refresh = معدل تحديث عالٍ
+settings-high-refresh-desc = يعمل التشغيل والرسوم المتحركة بسرعة تحديث شاشتك، مثل 120 إطاراً في الثانية. يستهلك طاقة أكبر بينما النافذة ظاهرة.
 settings-smooth-scrolling = تمرير سلس
 settings-smooth-scrolling-desc = تتحرك درجات عجلة الفأرة بانسيابية. عند إيقافه، تنتقل كل درجة فوراً. تعمل لوحات اللمس بالطريقة نفسها في الحالتين.
+settings-always-show-scrollbars = إظهار أشرطة التمرير دائماً
+settings-always-show-scrollbars-desc = إظهار أشرطة التمرير حتى في السمات التي تخفيها.
+settings-compact-collection-actions = أزرار مدمجة في ترويسة قائمة التشغيل
+settings-compact-collection-actions-desc = استخدام أزرار أيقونات لكل من تحديد والمكتبة والتنزيل والفرز، ونقل راديو إلى القائمة الإضافية لتبقى عناصر الترويسة في صف واحد.
 settings-rubber-band-scrolling = تمرير مطاطي
 settings-rubber-band-scrolling-desc = تتجاوز الصفحة أعلاها أو أسفلها ثم ترتد. عند الإيقاف، تتوقف عند طرفيها.
 settings-flat-background = خلفية سادة
@@ -378,6 +404,8 @@ settings-flat-background-desc = لون واحد خلف الصفحات وشاشة
 settings-flat-background-colour = لون الخلفية
 settings-frosted-glass = الزجاج المصنفر
 settings-frosted-glass-desc = تقوم القوائم والأشرطة العائمة بتمويه ما خلفها في السمات التي تستخدم هذه الميزة. وعند إيقافها تصبح أكثر كثافةً.
+settings-up-next-beside-lyrics = التالي بجانب الكلمات
+settings-up-next-beside-lyrics-desc = في «قيد التشغيل الآن»، يمكن تفعيل زرّي الكلمات وقائمة الانتظار (والمفتاحين L وQ) معاً، بحيث تظهر قائمة الانتظار في عمود بجانب الكلمات. يتطلب نافذة عريضة وسمة تعرض الغلاف بجانب الكلمات.
 settings-classic-title-bar = شريط العنوان الكلاسيكي
 settings-classic-title-bar-desc = أزرار نافذة مربعة في أعلى اليمين، بدل التجويف. تكون أزرار قيد التشغيل الآن وزر الحساب إلى جانبها.
 settings-pulse-with-the-music = النبض مع الموسيقى
@@ -458,6 +486,72 @@ settings-app-icon-warp = انحناء
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = السماح لإضافة Stream Deck على هذا الجهاز بالتحكم في التشغيل.
+settings-link-phone = Aeri على هاتفك
+settings-link = Aeri Link
+settings-link-desc = شغّل الموسيقى على هذا الكمبيوتر أو على هاتف تقترن به، وتحكّم في أي منهما من الآخر مع إبقائهما متزامنين على شبكتك المنزلية.
+settings-link-pair = إقران هاتف
+settings-link-pair-desc = احصل على رمز لكتابته على الهاتف. يجب أن يكون الجهازان على الشبكة نفسها.
+settings-link-show-code = إظهار الرمز
+settings-link-paired = مقترن مع { $name }.
+settings-link-here-now = متصل الآن
+settings-link-here-moment = آخر اتصال منذ لحظة
+settings-link-here-minutes =
+    { $count ->
+        [zero] آخر اتصال منذ { $count } دقيقة
+        [one] آخر اتصال منذ دقيقة واحدة
+        [two] آخر اتصال منذ دقيقتين
+        [few] آخر اتصال منذ { $count } دقائق
+        [many] آخر اتصال منذ { $count } دقيقة
+       *[other] آخر اتصال منذ { $count } دقيقة
+    }
+settings-link-here-hours =
+    { $count ->
+        [zero] آخر اتصال منذ { $count } ساعة
+        [one] آخر اتصال منذ ساعة واحدة
+        [two] آخر اتصال منذ ساعتين
+        [few] آخر اتصال منذ { $count } ساعات
+        [many] آخر اتصال منذ { $count } ساعة
+       *[other] آخر اتصال منذ { $count } ساعة
+    }
+settings-link-here-days =
+    { $count ->
+        [zero] آخر اتصال منذ { $count } يوم
+        [one] آخر اتصال منذ يوم واحد
+        [two] آخر اتصال منذ يومين
+        [few] آخر اتصال منذ { $count } أيام
+        [many] آخر اتصال منذ { $count } يوماً
+       *[other] آخر اتصال منذ { $count } يوم
+    }
+settings-link-forget = نسيان
+settings-link-not-forgotten = تعذّر نسيان { $name } نهائياً، لذا سيعود في المرة القادمة التي يبدأ فيها Aeri.
+settings-link-your-phone = هاتفك
+settings-link-open-there = افتح Aeri عليه للاتصال
+settings-link-reconnecting = جارٍ إعادة الاتصال…
+settings-link-reconnecting-to = جارٍ إعادة الاتصال بـ { $name }…
+settings-link-not-moved = تعذّر نقل الموسيقى إلى { $name }
+settings-link-not-back = تعذّرت إعادة الموسيقى من { $name }
+settings-link-cant-play = لا يمكن لـ { $name } تشغيل الملفات من هذا الكمبيوتر
+settings-link-their-song = أغنية على { $name }
+settings-link-share-sources = مشاركة مصادري مع { $name }
+settings-link-share-sources-desc = يرسل عناوين مصادرك، بما فيها أي مفاتيح بداخلها، إلى { $name } عبر الاتصال المشفّر.
+settings-link-share-sources-left-out =
+    { $count ->
+        [zero] تم استبعاد { $count } مصدر على هذا الكمبيوتر نفسه.
+        [one] تم استبعاد مصدر واحد على هذا الكمبيوتر نفسه.
+        [two] تم استبعاد مصدرين على هذا الكمبيوتر نفسه.
+        [few] تم استبعاد { $count } مصادر على هذا الكمبيوتر نفسه.
+        [many] تم استبعاد { $count } مصدراً على هذا الكمبيوتر نفسه.
+       *[other] تم استبعاد { $count } مصدر على هذا الكمبيوتر نفسه.
+    }
+settings-link-sources-added =
+    { $count ->
+        [zero] تمت إضافة { $count } مصدر من { $name }. وهي مفعّلة، لكنها لا تُستخدم للتنزيلات.
+        [one] تمت إضافة مصدر واحد من { $name }. وهو مفعّل، لكنه لا يُستخدم للتنزيلات.
+        [two] تمت إضافة مصدرين من { $name }. وهما مفعّلان، لكنهما لا يُستخدمان للتنزيلات.
+        [few] تمت إضافة { $count } مصادر من { $name }. وهي مفعّلة، لكنها لا تُستخدم للتنزيلات.
+        [many] تمت إضافة { $count } مصدراً من { $name }. وهي مفعّلة، لكنها لا تُستخدم للتنزيلات.
+       *[other] تمت إضافة { $count } مصدر من { $name }. وهي مفعّلة، لكنها لا تُستخدم للتنزيلات.
+    }
 settings-lastfm-connected = إرسال سجل ما تشغّله إلى ملف { $name } الشخصي.
 settings-lastfm-allow = اسمح لـ Aeri في صفحة Last.fm التي فُتحت في متصفحك.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -514,10 +608,12 @@ settings-hidden-home-show = إظهار
 ## Window
 
 settings-window = النافذة
+settings-window-on-top = إبقاء النافذة في المقدمة
+settings-window-on-top-desc = تبقى النافذة الكاملة فوق النوافذ الأخرى. للمشغّل المصغّر إعداد خاص به.
 settings-open-on = الفتح على
 settings-open-on-desc = الصفحة التي يبدأ بها التطبيق. تتطلب تبويبات المكتبة تسجيل الدخول باستثناء التنزيلات؛ وعند تسجيل الخروج، يُفتح التطبيق على الصفحة الرئيسية.
 settings-home = الصفحة الرئيسية
-settings-close-to-tray-desc-linux = يبقي أيقونة في علبة النظام. النقر على × يخفي النافذة هناك ويستمر تشغيل الموسيقى. انقر الأيقونة لإظهار النافذة أو إخفائها، أو استخدم قائمتها للإظهار أو الإخفاء أو الخروج. في بعض أسطح المكتب مثل GNOME، يفتح النقر القائمة. النقر على الأغنية في عناصر تحكم الوسائط في النظام يعيد النافذة أيضاً، وCtrl+Q يخرج.
+settings-close-to-tray-desc-linux = يبقي أيقونة في علبة النظام. النقر على × يخفي النافذة هناك ويستمر تشغيل الموسيقى. انقر الأيقونة لإظهار النافذة أو إخفائها، أو استخدم قائمتها للإظهار أو الإخفاء أو الخروج. في بعض أسطح المكتب مثل GNOME، يفتح النقر القائمة. تحريك عجلة الفأرة فوق الأيقونة يغيّر مستوى الصوت حيثما يمرّره سطح المكتب. النقر على الأغنية في عناصر تحكم الوسائط في النظام يعيد النافذة أيضاً، وCtrl+Q يخرج.
 settings-close-to-tray-desc = يبقي أيقونة في علبة النظام. النقر على × يخفي النافذة هناك ويستمر تشغيل الموسيقى. انقر الأيقونة لإظهار النافذة أو إخفائها، أو انقر بزر الفأرة الأيمن للإخفاء أو الإظهار أو الخروج.
 settings-close-to-tray = الإغلاق إلى شريط النظام
 settings-autostart = الفتح عند تسجيل الدخول
@@ -586,6 +682,12 @@ settings-no-opus = عندما لا تتوفر الأغنية بصيغة Opus
 settings-no-opus-desc = بعض الأغاني متوفرة بصيغة AAC فقط.
 settings-no-opus-aac = حفظها بصيغة AAC
 settings-no-opus-skip = تخطّيها
+settings-opus-as-ogg = حفظ تنزيلات Opus بصيغة .ogg
+settings-opus-as-ogg-desc = استخدام الامتداد .ogg بدلاً من .opus لتوافق أفضل مع المشغّلات الأخرى. لا يحدث أي تحويل؛ يبقى الصوت والغلاف والبيانات الوصفية والكلمات مطابقة تماماً.
+settings-opus-as-ogg-prompt = هل تريد إعادة تسمية { $count } من ملفات .opus الموجودة إلى .ogg أيضاً؟
+settings-opus-as-ogg-rename = إعادة التسمية الآن
+settings-opus-as-ogg-keep = الإبقاء بصيغة .opus
+settings-opus-as-ogg-renamed = تمت إعادة تسمية { $count } من ملفات .opus إلى .ogg.
 
 ## Network
 
@@ -637,6 +739,18 @@ settings-proxy-timed-out = لم يستجب الوكيل في الوقت المن
 settings-proxy-sign-in-refused = لم يقبل الوكيل اسم المستخدم أو كلمة المرور.
 settings-proxy-not-found = تعذّر العثور على عنوان هذا الوكيل.
 settings-proxy-restart-desc = سيتم تطبيق إعداد الوكيل الجديد بدءًا من التشغيل التالي.
+settings-dns = DNS عبر HTTPS
+settings-dns-desc = البحث عن عناوين الخوادم عبر HTTPS بدلاً من DNS النظام. يُتجاهَل عند تفعيل وكيل (بروكسي).
+settings-dns-desc-macos = البحث عن عناوين الخوادم عبر HTTPS بدلاً من DNS النظام. يُتجاهَل عند تفعيل وكيل (بروكسي)؛ تظل نوافذ تسجيل الدخول تستخدم DNS النظام على macOS.
+settings-dns-system = استخدام DNS النظام
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = عنوان URL لـ DNS-over-HTTPS
+settings-dns-custom-note = أي عنوان خادم DNS-over-HTTPS متوافق مع RFC 8484 (https://).
+settings-dns-not-an-address = هذا ليس عنوان URL لـ DNS-over-HTTPS، مثل https://1.1.1.1/dns-query
+settings-dns-scheme = استخدم عنوان https://
+settings-dns-no-host = يحتاج العنوان إلى مضيف
+settings-dns-restart-desc = سيُستخدم إعداد DNS الجديد بدءاً من التشغيل القادم.
 
 ## Storage
 

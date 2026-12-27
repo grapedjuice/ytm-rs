@@ -957,7 +957,7 @@ impl Client {
             .get(LRCLIB_SEARCH)
             .query(&params)
             // LRCLib asks clients to say who they are.
-            .header(reqwest::header::USER_AGENT, concat!("Aeri/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/ytm-rs)"))
+            .header(reqwest::header::USER_AGENT, concat!("Aeri/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/aeri)"))
             .timeout(Duration::from_secs(10))
             .send()
             .await?
@@ -1008,7 +1008,7 @@ impl Client {
 }
 
 /// Still the app's old name: the lyrics API only takes requests from names it knows.
-const USER_AGENT: &str = concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/ytm-rs)");
+const USER_AGENT: &str = concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/aeri)");
 
 /// The stream request's form, without its token.
 fn stream_form<'a>(q: &Query) -> Vec<(&'a str, String)> {

@@ -107,7 +107,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Aeri, a native YouTube Music client";
-    homepage = "https://github.com/grapedjuice/ytm-rs";
+    homepage = "https://github.com/grapedjuice/aeri";
     license = lib.licenses.gpl3Only;
     mainProgram = "ytm-rs";
     platforms = lib.platforms.linux;

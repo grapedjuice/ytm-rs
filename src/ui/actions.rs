@@ -116,7 +116,7 @@ impl App {
             Action::PlayFound(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                self.played_search = match &self.page { Page::Search(q) => Some(q.clone()), _ => None };
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
                 self.play_list(tracks, i);
             }
             Action::PlayOffline(tracks, i) => {
@@ -136,7 +136,7 @@ impl App {
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                self.played_search = match &self.page { Page::Search(q) => Some(q.clone()), _ => None };
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
                 self.play_page(tracks, |app, tracks, fill| app.play_list_filling(tracks, i, fill));
             }
             Action::Shuffle(tracks) => {
@@ -191,14 +191,14 @@ impl App {
                 }
                 self.queue_source = None;
                 self.queue_list = None;
-                self.played_search = match &self.page { Page::Search(q) => Some(q.clone()), _ => None };
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
                 // A radio still on its way was for the queue this replaces, even if its
                 // song comes back.
                 self.radio_pending = None;
                 self.play_for_radio(t);
             }
             Action::Open(Target::Song(t)) => {
-                let search = match &self.page { Page::Search(q) => Some(q.clone()), _ => None };
+                let search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
                 self.start_radio(t, None);
                 self.played_search = search;
             }
@@ -215,7 +215,12 @@ impl App {
                 match origin {
                     super::PlayingOrigin::Target(Target::Playlist(id)) if id == LIKED_MUSIC => self.go(Page::Library(LibTab::Songs)),
                     super::PlayingOrigin::Target(t) => self.apply(Action::Open(t)),
-                    super::PlayingOrigin::Page(p) => self.go(p),
+                    super::PlayingOrigin::Page(p) => {
+                        if matches!(p, Page::Library(LibTab::Downloads)) {
+                            self.offline_playlist = None;
+                        }
+                        self.go(p);
+                    }
                     super::PlayingOrigin::OfflinePlaylist(id) => {
                         self.offline_playlist = Some(id);
                         self.go(Page::Library(LibTab::Downloads));

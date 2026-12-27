@@ -20,7 +20,14 @@ transfer-start = स्थानांतरण प्रारंभ करे�
 transfer-sign-in-liked = अपने पसंदीदा गानों को कॉपी करने के लिए Spotify में साइन इन करें।
 transfer-estimate = { $count } ट्रैक के लिए खोज समय: { $time } के बारे में। आप सुनते रह सकते हैं.
 transfer-listen-while-running = इसके चलने के दौरान आप सुनते रह सकते हैं।
-transfer-pick-playlist = कॉपी करने के लिए एक प्लेलिस्ट चुनें।
+transfer-pick-playlist = कॉपी करने के लिए प्लेलिस्ट चुनें, या Spotify प्लेलिस्ट लिंक चिपकाएँ।
+transfer-start-batch = { $count } स्थानांतरण शुरू करें
+transfer-batch-destination = हर प्लेलिस्ट को अलग निजी प्लेलिस्ट मिलती है। Spotify के पसंद किए गए गाने YouTube Music के पसंद किए गए संगीत में जाते हैं।
+transfer-batch-sequence = स्थानांतरण एक-एक करके चलते हैं और जब किसी मिलान की समीक्षा चाहिए तो रुक जाते हैं।
+transfer-batch-pending = { $count ->
+    [one] { $count } स्थानांतरण कतार में
+   *[other] { $count } स्थानांतरण कतार में
+    }
 transfer-playlist = प्लेलिस्ट
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = पसंद किए गए गाने
@@ -36,6 +43,10 @@ transfer-credential-storage-system = साइन-इन सिस्टम क�
 transfer-checking-sign-in = आपके साइन-इन की जाँच की जा रही है…
 transfer-private-sign-in = पसंदीदा गानों और निजी प्लेलिस्ट की आवश्यकता। सार्वजनिक प्लेलिस्ट इसके बिना काम करती हैं।
 transfer-sign-in-spotify = Spotify में साइन इन करें
+transfer-sp-dc-desc = अपने ब्राउज़र में open.spotify.com से sp_dc कुकी चिपकाएँ।
+transfer-paste-sp-dc = sp_dc कुकी चिपकाएँ
+transfer-sp-dc-instructions = अपने ब्राउज़र में open.spotify.com खोलें और डेवलपर टूल खोलें (F12, या Mac पर ⌥⌘I)। Application (Firefox में Storage) › Cookies के नीचे sp_dc मान कॉपी करें।
+transfer-sp-dc-hint = sp_dc कुकी मान
 transfer-dest-liked = अपने पसंदीदा संगीत में जोड़ें
 transfer-dest-liked-desc = YouTube Music पर प्रत्येक गीत को Spotify के क्रम में पसंद करता है। जो गाने आपको पहले से ही पसंद हैं वे वैसे ही बने रहें।
 transfer-dest-new = एक नई प्लेलिस्ट बनाएं
@@ -79,10 +90,12 @@ transfer-use-selected = चयनित उपयोग करें
 transfer-keep-current = वर्तमान चयन रखें
 transfer-leave-out = इसे छोड़ दो
 transfer-pick-or-play = किसी गाने का उपयोग करने के लिए उस पर क्लिक करें। इसे चलाने के लिए किसी कवर पर क्लिक करें।
+transfer-pick-song = इस्तेमाल करने के लिए किसी गाने पर क्लिक करें।
 transfer-back = स्थानांतरण पर वापस जाएं
 transfer-another = दूसरे को स्थानांतरित करें
 transfer-open-liked = पसंद किया गया संगीत खोलें
 transfer-open-playlist = प्लेलिस्ट खोलें
+transfer-open-playlist-part = भाग { $part } खोलें
 transfer-liked = पसंद आया
 transfer-added = जोड़ा गया
 transfer-already-liked = पहले ही पसंद किया जा चुका है
@@ -120,6 +133,7 @@ transfer-pick-youtube-match = YouTube Music पर सही चुनें
 transfer-choosing-for = के लिए एक मैच चुनना
 transfer-views = दृश्य: { $count }
 transfer-complete = स्थानांतरण पूर्ण
+transfer-batch-complete = बैच स्थानांतरण पूरा
 transfer-finished-time = { $time } में समाप्त हुआ
 transfer-not-added = नहीं जोड़ा गया
 transfer-sidebar-status = Spotify स्थानांतरण: { $status }
@@ -161,3 +175,61 @@ transfer-error-no-songs = उस Spotify प्लेलिस्ट में �
 transfer-error-library-sign-in = Spotify ने आपकी लाइब्रेरी नहीं लौटाई; Spotify में फिर से साइन इन करें
 transfer-error-liked-sign-in = Spotify ने पसंद किए गए गाने नहीं लौटाए; Spotify में फिर से साइन इन करें
 transfer-error-expired = आपका Spotify साइन-इन समाप्त हो गया है। Spotify में फिर से साइन इन करें
+## Playlists kept in sync with Spotify
+sync-title = सिंक की गई प्लेलिस्ट
+sync-keep = सिंक में रखें
+sync-keep-desc = Spotify पर बाद में जोड़े गए गाने यहाँ भी जुड़ते हैं।
+sync-check-now = अभी जाँचें
+sync-open-playlist = प्लेलिस्ट खोलें
+sync-stop = सिंक बंद करें
+sync-review = समीक्षा
+sync-use-sign-in = यह साइन-इन इस्तेमाल करें
+sync-other-sign-in = किसी और YouTube Music साइन-इन से बनी
+sync-checking = Spotify जाँचा जा रहा है…
+sync-up-to-date = अप टू डेट
+sync-never-checked = अभी जाँचा नहीं गया
+sync-checked-now = अभी जाँचा गया
+sync-checked-minutes = { $count } मिनट पहले जाँचा गया
+sync-checked-hours = { $count ->
+    [one] { $count } घंटे पहले जाँचा गया
+   *[other] { $count } घंटे पहले जाँचा गया
+    }
+sync-checked-days = { $count ->
+    [one] कल जाँचा गया
+   *[other] { $count } दिन पहले जाँचा गया
+    }
+sync-added = { $count ->
+    [one] { $count } गाना जोड़ा गया
+   *[other] { $count } गाने जोड़े गए
+    }
+sync-to-review = { $count ->
+    [one] { $count } नए गाने पर नज़र चाहिए
+   *[other] { $count } नए गानों पर नज़र चाहिए
+    }
+sync-nothing-to-review = समीक्षा के लिए कोई गाना प्रतीक्षा में नहीं है
+sync-error-other-account = यह प्लेलिस्ट किसी और YouTube Music साइन-इन से सिंक हुई थी
+sync-paused-sign-in = रुका · Spotify में फिर साइन इन करें
+sync-unreadable = पढ़ी नहीं जा सकती: Spotify प्लेलिस्ट मिटा दी गई या निजी कर दी गई
+sync-playlist-gone = YouTube Music प्लेलिस्ट मिटा दी गई
+sync-needs-you = नज़र चाहिए
+sync-notice = { $count ->
+    [one] { $name } में { $count } गाना जोड़ा गया
+   *[other] { $name } में { $count } गाने जोड़े गए
+    }
+sync-auto = सिंक की गई प्लेलिस्ट जाँचें
+sync-auto-desc = ऐप खुला होने पर Spotify पर नए गाने खोजता है।
+sync-auto-off = बंद
+sync-auto-start = जब ऐप शुरू हो
+sync-auto-hours = हर 6 घंटे
+sync-remove = Spotify पर हटाए गए गाने हटाएँ
+sync-removed = { $count ->
+    [one] { $count } गाना हटाया गया
+   *[other] { $count } गाने हटाए गए
+    }
+sync-notice-removed = { $count ->
+    [one] { $name } से { $count } गाना हटाया गया
+   *[other] { $name } से { $count } गाने हटाए गए
+    }
+sync-error-empty = Spotify ने खाली प्लेलिस्ट लौटाई, इसलिए कुछ नहीं हटाया गया
+sync-error-remove = YouTube Music प्लेलिस्ट से गाने नहीं हटाए जा सके
+sync-tag = Spotify से सिंक

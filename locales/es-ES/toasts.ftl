@@ -61,3 +61,5 @@ recognize-play = Reproducir
 recognize-playlist = Añadir a playlist
 recognize-cancel = Cancelar
 recognize-dismiss = Cerrar
+toast-lyrics-saved = Letras guardadas
+toast-lyrics-reset-failed = No se pudieron restablecer las letras

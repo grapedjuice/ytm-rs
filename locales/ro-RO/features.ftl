@@ -1,0 +1,33 @@
+### Additional app features.
+
+comment-more = Arată mai multe comentarii
+comment-more-replies = Arată mai multe răspunsuri
+comment-sort-failed = Nu s-au putut sorta comentariile.
+comment-like-failed = Nu s-a putut aprecia comentariul.
+comment-post-failed = Nu s-a putut publica comentariul. Textul a rămas în câmpul de editare.
+comment-reply-failed = Nu s-a putut publica răspunsul. Textul a rămas în câmpul de editare.
+comment-posted = Comentariu publicat.
+comment-reply-posted = Răspuns publicat.
+comment-loading = Se încarcă comentariile…
+comment-loading-replies = Se încarcă răspunsurile…
+comment-disabled = Comentariile sunt dezactivate pentru această piesă.
+comment-load-failed = Nu s-au putut încărca comentariile.
+comment-retry = Încărcarea a eșuat. Încearcă din nou
+comment-posting = Se publică comentariul…
+comment-posting-reply = Se publică răspunsul…
+comment-replies-unavailable = YouTube nu permite răspunsuri la acest comentariu.
+comment-unavailable = YouTube nu permite comentarii aici.
+comment-sign-in-like = Conectează-te pentru a aprecia comentarii.
+comment-like-unavailable = YouTube nu permite aprecierea acestui comentariu.
+comment-newest = Cele mai noi
+comment-top = Cele mai populare
+comment-empty = Încă nu există comentarii.
+comment-sign-in = Conectează-te pentru a comenta
+comment-new = Adaugă un comentariu…
+comment-compose-disabled = Nu poți comenta aici
+comment-reply = Răspunde
+comment-hide-replies = Ascunde răspunsurile
+comment-reply-count = Răspunsuri ({ $count })
+comment-new-reply = Adaugă un răspuns…
+comment-sign-in-reply = Conectează-te pentru a răspunde
+comment-post = Publică

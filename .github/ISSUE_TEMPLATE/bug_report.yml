@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Please [search the open issues](https://github.com/grapedjuice/ytm-rs/issues) first, and make the title say what goes wrong ("Songs stop after a minute when signed in", not "Playback broken").
+        Thanks for reporting. Please [search the open issues](https://github.com/grapedjuice/aeri/issues) first, and make the title say what goes wrong ("Songs stop after a minute when signed in", not "Playback broken").
   - type: textarea
     id: what
     attributes:
@@ -27,7 +27,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: ytm-rs version
+      label: Aeri version
       description: Under Settings › About, where Copy copies it. Please check it still happens on the latest release.
       placeholder: "0.2.34"
     validations:
@@ -67,7 +67,7 @@ body:
     attributes:
       label: Log
       description: |
-        Paste the part of `ytm-rs.log` from around when it happened. If you've restarted the app since, it's in `ytm-rs.prev.log` instead. Have a look through it before posting and take out anything you'd rather keep private.
+        Paste the part of `aeri.log` from around when it happened. If you've restarted the app since, it's in `aeri.prev.log` instead. Versions 0.4.2 and older call them `ytm-rs.log` and `ytm-rs.prev.log`. Have a look through it before posting and take out anything you'd rather keep private.
 
         Settings › About › Log files › Open opens the folder they're in. In versions without it:
 

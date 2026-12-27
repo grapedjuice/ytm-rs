@@ -21,7 +21,6 @@ use crate::theme;
 const THUMBS_UP: char = '\u{e18a}';
 const INDENT: f32 = 44.0;
 
-#[derive(Clone)]
 struct Attachment {
     url: String,
     aspect: f32,
@@ -56,7 +55,6 @@ struct GifSlot {
     seen: Instant,
 }
 
-#[derive(Clone)]
 struct Comment {
     id: String,
     author: String,
@@ -83,7 +81,6 @@ struct Comment {
     mention: usize,
 }
 
-#[derive(Clone)]
 enum Node {
     Comment(Box<Comment>, u8),
     /// "Show more": the next page of this list.
@@ -489,19 +486,19 @@ fn fetch_gif(app: &App, url: String) {
     });
 }
 
-fn paint_attachment(ui: &Ui, st: &mut State, url: &str, rect: Rect, acts: &mut Vec<Act>) {
+fn paint_attachment(ui: &Ui, gifs: &mut HashMap<String, GifSlot>, url: &str, rect: Rect, acts: &mut Vec<Act>) {
     if !ui.is_rect_visible(rect) {
         return;
     }
     let seen = Instant::now();
-    match st.gifs.get_mut(url) {
+    match gifs.get_mut(url) {
         Some(slot) => slot.seen = seen,
         None => {
-            st.gifs.insert(url.to_owned(), GifSlot { gif: Gif::Loading, seen });
+            gifs.insert(url.to_owned(), GifSlot { gif: Gif::Loading, seen });
             acts.push(Act::FetchGif(url.to_owned()));
         }
     }
-    match st.gifs.get_mut(url).map(|s| &mut s.gif) {
+    match gifs.get_mut(url).map(|s| &mut s.gif) {
         Some(Gif::Shown { frames, total_ms, texture, shown, started, .. }) => {
             let mut idx = 0;
             if frames.len() > 1 {
@@ -742,6 +739,19 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Only the GIFs and the reply draft change while painting. Borrow them separately
+/// so the rows can read each comment and its replies in place.
+struct RowState<'a> {
+    gifs: &'a mut HashMap<String, GifSlot>,
+    reply_draft: &'a mut String,
+    reply_to: Option<&'a str>,
+    sending: bool,
+    liked: &'a HashMap<String, bool>,
+    open: &'a HashSet<String>,
+    pending: &'a HashSet<String>,
+    failed: &'a HashSet<String>,
+}
+
 /// The loaded list: header, comment box, comments and their open replies.
 fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
     let signed_in = app.logged_in;
@@ -772,21 +782,30 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
         if st.root.is_empty() {
             text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-empty"), theme::regular(13.0), theme::text_dim(), 240.0);
         }
-        let root = st.root.clone();
-        for (i, n) in root.iter().enumerate() {
+        let mut state = RowState {
+            gifs: &mut st.gifs,
+            reply_draft: &mut st.reply_draft,
+            reply_to: st.reply_to.as_deref(),
+            sending: st.sending,
+            liked: &st.liked,
+            open: &st.open,
+            pending: &st.pending,
+            failed: &st.failed,
+        };
+        for (i, n) in st.root.iter().enumerate() {
             match n {
                 Node::Comment(c, d) => {
-                    comment_row(ui, st, c, &c.id, *d, i > 0, signed_in, &row, accent, acts);
-                    if st.open.contains(&c.id) {
-                        for n in st.threads.get(&c.id).cloned().unwrap_or_default() {
-                            match &n {
-                                Node::Comment(r, d) => comment_row(ui, st, r, &c.id, *d, false, signed_in, &row, accent, acts),
-                                Node::More { token, label, depth } => more_row(ui, st, token, label, *depth, &row, acts),
+                    comment_row(ui, &mut state, c, &c.id, *d, i > 0, signed_in, &row, accent, acts);
+                    if st.open.contains(&c.id) && let Some(replies) = st.threads.get(&c.id) {
+                        for n in replies {
+                            match n {
+                                Node::Comment(r, d) => comment_row(ui, &mut state, r, &c.id, *d, false, signed_in, &row, accent, acts),
+                                Node::More { token, label, depth } => more_row(ui, &state, token, label, *depth, &row, acts),
                             }
                         }
                     }
                 }
-                Node::More { token, label, depth } => more_row(ui, st, token, label, *depth, &row, acts),
+                Node::More { token, label, depth } => more_row(ui, &state, token, label, *depth, &row, acts),
             }
         }
         ui.add_space(24.0);
@@ -869,7 +888,7 @@ fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, r
 }
 
 #[allow(clippy::too_many_arguments)]
-fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8, separator: bool, signed_in: bool, row: &crate::preset::RowLook, accent: Color32, acts: &mut Vec<Act>) {
+fn comment_row(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, depth: u8, separator: bool, signed_in: bool, row: &crate::preset::RowLook, accent: Color32, acts: &mut Vec<Act>) {
     let w = ui.available_width();
     let top = ui.cursor().top();
     let pad = row.pad.max(8.0);
@@ -934,7 +953,7 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     }
     if let (Some(img), Some(sz)) = (&c.image, img_size) {
         let img_rect = Rect::from_min_size(pos2(x, y + 22.0 + body_h + img_gap), sz);
-        paint_attachment(ui, st, &img.url, img_rect, acts);
+        paint_attachment(ui, st.gifs, &img.url, img_rect, acts);
     }
     // The like: the thumb and count are a button. Liked, the thumb is filled and white;
     // hover only brightens it.
@@ -976,7 +995,7 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
             acts.push(Act::Toggle(c.id.clone(), c.replies_token.clone()));
         }
     }
-    if st.reply_to.as_deref() == Some(&c.id) {
+    if st.reply_to == Some(c.id.as_str()) {
         reply_box(ui, st, c, thread, x, signed_in, row, acts);
     }
 }
@@ -1021,12 +1040,12 @@ fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &st
 /// Under the comment being answered: signed in, a field and Cancel / Reply; signed out, a
 /// prompt to sign in.
 #[allow(clippy::too_many_arguments)]
-fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, signed_in: bool, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
+fn reply_box(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, x: f32, signed_in: bool, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let right = ui.max_rect().right() - row.pad.max(8.0);
     let top = ui.cursor().top();
     let h = if signed_in {
         let f = Rect::from_min_max(pos2(x, top), pos2(right, top + 38.0));
-        field(ui, f, &mut st.reply_draft, crate::tr!("comment-new-reply"), &format!("reply-box-{}", c.id));
+        field(ui, f, st.reply_draft, crate::tr!("comment-new-reply"), &format!("reply-box-{}", c.id));
         let r = Rect::from_min_max(pos2(x, f.bottom() + 8.0), pos2(right, f.bottom() + 46.0));
         let b = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("comment-reply"), true, !st.reply_draft.trim().is_empty() && !st.sending)]);
         if b[0] {
@@ -1052,7 +1071,7 @@ fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, sig
 }
 
 /// "Show more replies", "Loading replies…", or a retry when it failed.
-fn more_row(ui: &mut Ui, st: &State, token: &str, label: &str, depth: u8, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
+fn more_row(ui: &mut Ui, st: &RowState<'_>, token: &str, label: &str, depth: u8, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let pad = row.pad.max(8.0);
     let x = ui.max_rect().left() + INDENT * f32::from(depth.min(2)) + pad;
     let top = ui.cursor().top();

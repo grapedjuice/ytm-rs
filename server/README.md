@@ -1,6 +1,6 @@
-# ytm-rs Jam server
+# Aeri Jam server
 
-The relay behind ytm-rs "Jam" (listen together). It's a Cloudflare Worker written in Rust
+The relay behind Aeri's "Jam" (listen together). It's a Cloudflare Worker written in Rust
 with [workers-rs](https://github.com/cloudflare/workers-rs). Each room is one SQLite-backed
 Durable Object, which means it runs on the Workers free plan. Audio never passes through
 it. Every client streams from YouTube itself, and the server only relays small JSON control
@@ -17,7 +17,9 @@ npx wrangler login
 npx wrangler deploy
 ```
 
-The worker comes up at `https://ytm-rs-jam.<your-subdomain>.workers.dev`.
+The worker comes up at `https://ytm-rs-jam.<your-subdomain>.workers.dev`. The production deploy also
+answers at the custom domain `jam.aerimusic.app` (the `routes` entry in `wrangler.jsonc`), and
+the workers.dev address stays on for older app versions. A fork removes or changes that `routes` entry.
 
 ## Develop and test
 
@@ -28,7 +30,7 @@ cd smoke && cargo run         # end-to-end smoke test against it (JAM_URL overri
 
 ## Metrics
 
-The dashboard is [grapedjuice.github.io/ytm-rs/jam/stats](https://grapedjuice.github.io/ytm-rs/jam/stats/) (`site/jam/stats/`).
+The dashboard is [aerimusic.app/jam/stats](https://aerimusic.app/jam/stats/) (`site/jam/stats/`).
 `GET /stats` returns aggregate JSON from a single `Stats` Durable Object: live rooms and
 listeners (and the biggest room), totals (rooms created, joins, guest joins, rooms ended,
 sessions and their average length), all-time peaks, and the last 30 days of rooms, joins

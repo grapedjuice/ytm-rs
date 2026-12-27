@@ -20,7 +20,18 @@ transfer-start = بدء النقل
 transfer-sign-in-liked = سجّل الدخول إلى Spotify لنسخ الأغاني التي أعجبتك.
 transfer-estimate = وقت البحث لـ { $count } مقطع صوتي: حوالي { $time }. يمكنك مواصلة الاستماع.
 transfer-listen-while-running = يمكنك مواصلة الاستماع أثناء تشغيل العملية.
-transfer-pick-playlist = اختر قائمة تشغيل لنسخها.
+transfer-pick-playlist = اختر قوائم التشغيل لنسخها، أو الصق رابط قائمة تشغيل Spotify.
+transfer-start-batch = بدء { $count } عمليات نقل
+transfer-batch-destination = تحصل كل قائمة تشغيل على قائمة تشغيل خاصة منفصلة. تذهب الأغاني المعجب بها على Spotify إلى الموسيقى التي أعجبتك على YouTube Music.
+transfer-batch-sequence = تعمل عمليات النقل واحدة تلو الأخرى وتتوقف مؤقتاً عندما تحتاج مطابقة إلى مراجعة.
+transfer-batch-pending = { $count ->
+    [zero] لا توجد عمليات نقل في الانتظار
+    [one] عملية نقل واحدة في الانتظار
+    [two] عمليتا نقل في الانتظار
+    [few] { $count } عمليات نقل في الانتظار
+    [many] { $count } عملية نقل في الانتظار
+   *[other] { $count } عملية نقل في الانتظار
+    }
 transfer-playlist = قائمة تشغيل
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = الأغاني المعجب بها
@@ -83,10 +94,12 @@ transfer-use-selected = استخدام المحدد
 transfer-keep-current = الإبقاء على الاختيار الحالي
 transfer-leave-out = استبعادها
 transfer-pick-or-play = انقر على أغنية لاختيارها، أو انقر على الغلاف لتشغيلها.
+transfer-pick-song = انقر على أغنية لاستخدامها.
 transfer-back = العودة إلى النقل
 transfer-another = نقل قائمة أخرى
 transfer-open-liked = فتح الموسيقى التي أعجبتك
 transfer-open-playlist = فتح قائمة التشغيل
+transfer-open-playlist-part = فتح الجزء { $part }
 transfer-liked = أعجبتك
 transfer-added = تمت الإضافة
 transfer-already-liked = معجب بها مسبقاً
@@ -124,6 +137,7 @@ transfer-pick-youtube-match = اختر المطابقة الصحيحة على Yo
 transfer-choosing-for = اختيار مطابقة لـ
 transfer-views = المشاهدات: { $count }
 transfer-complete = اكتمل النقل
+transfer-batch-complete = اكتمل النقل الدفعي
 transfer-finished-time = اكتمل خلال { $time }
 transfer-not-added = لم تُضف
 transfer-sidebar-status = النقل من Spotify: { $status }
@@ -169,3 +183,89 @@ transfer-error-no-songs = قائمة تشغيل Spotify هذه لا تحتوي �
 transfer-error-library-sign-in = لم يُعد Spotify مكتبتك؛ سجّل الدخول إلى Spotify مجدداً
 transfer-error-liked-sign-in = لم يُعد Spotify الأغاني المعجب بها؛ سجّل الدخول إلى Spotify مجدداً
 transfer-error-expired = انتهت صلاحية تسجيل الدخول إلى Spotify. سجّل الدخول إلى Spotify مجدداً
+## Playlists kept in sync with Spotify
+sync-title = قوائم التشغيل المتزامنة
+sync-keep = الإبقاء متزامناً
+sync-keep-desc = الأغاني التي تُضاف على Spotify لاحقاً تُضاف هنا أيضاً.
+sync-check-now = تحقق الآن
+sync-open-playlist = فتح قائمة التشغيل
+sync-stop = إيقاف المزامنة
+sync-review = مراجعة
+sync-use-sign-in = استخدام تسجيل الدخول هذا
+sync-other-sign-in = أُنشئت بتسجيل دخول آخر إلى YouTube Music
+sync-checking = جارٍ التحقق من Spotify…
+sync-up-to-date = محدَّثة
+sync-never-checked = لم يُتحقق بعد
+sync-checked-now = تم التحقق للتو
+sync-checked-minutes = تم التحقق قبل { $count } دقيقة
+sync-checked-hours = { $count ->
+    [zero] تم التحقق قبل { $count } ساعة
+    [one] تم التحقق قبل ساعة واحدة
+    [two] تم التحقق قبل ساعتين
+    [few] تم التحقق قبل { $count } ساعات
+    [many] تم التحقق قبل { $count } ساعة
+   *[other] تم التحقق قبل { $count } ساعة
+    }
+sync-checked-days = { $count ->
+    [zero] تم التحقق قبل { $count } يوم
+    [one] تم التحقق أمس
+    [two] تم التحقق قبل يومين
+    [few] تم التحقق قبل { $count } أيام
+    [many] تم التحقق قبل { $count } يوماً
+   *[other] تم التحقق قبل { $count } يوم
+    }
+sync-added = { $count ->
+    [zero] لم تُضف أي أغنية
+    [one] أُضيفت أغنية واحدة
+    [two] أُضيفت أغنيتان
+    [few] أُضيفت { $count } أغانٍ
+    [many] أُضيفت { $count } أغنية
+   *[other] أُضيفت { $count } أغنية
+    }
+sync-to-review = { $count ->
+    [zero] لا توجد أغانٍ جديدة تحتاج إلى نظرة
+    [one] أغنية جديدة واحدة تحتاج إلى نظرة
+    [two] أغنيتان جديدتان تحتاجان إلى نظرة
+    [few] { $count } أغانٍ جديدة تحتاج إلى نظرة
+    [many] { $count } أغنية جديدة تحتاج إلى نظرة
+   *[other] { $count } أغنية جديدة تحتاج إلى نظرة
+    }
+sync-nothing-to-review = لا توجد أغانٍ بانتظار المراجعة
+sync-error-other-account = زُومنت قائمة التشغيل هذه بتسجيل دخول آخر إلى YouTube Music
+sync-paused-sign-in = متوقف مؤقتاً · سجّل الدخول إلى Spotify مجدداً
+sync-unreadable = لا يمكن قراءتها: حُذفت قائمة تشغيل Spotify أو جُعلت خاصة
+sync-playlist-gone = حُذفت قائمة تشغيل YouTube Music
+sync-needs-you = تحتاج إلى نظرة
+sync-notice = { $count ->
+    [zero] لم تُضف أي أغنية إلى { $name }
+    [one] أُضيفت أغنية واحدة إلى { $name }
+    [two] أُضيفت أغنيتان إلى { $name }
+    [few] أُضيفت { $count } أغانٍ إلى { $name }
+    [many] أُضيفت { $count } أغنية إلى { $name }
+   *[other] أُضيفت { $count } أغنية إلى { $name }
+    }
+sync-auto = التحقق من قوائم التشغيل المتزامنة
+sync-auto-desc = يبحث عن أغانٍ جديدة على Spotify أثناء فتح التطبيق.
+sync-auto-off = متوقف
+sync-auto-start = عند بدء التطبيق
+sync-auto-hours = كل 6 ساعات
+sync-remove = إزالة الأغاني التي أُزيلت على Spotify
+sync-removed = { $count ->
+    [zero] لم تُزل أي أغنية
+    [one] أُزيلت أغنية واحدة
+    [two] أُزيلت أغنيتان
+    [few] أُزيلت { $count } أغانٍ
+    [many] أُزيلت { $count } أغنية
+   *[other] أُزيلت { $count } أغنية
+    }
+sync-notice-removed = { $count ->
+    [zero] لم تُزل أي أغنية من { $name }
+    [one] أُزيلت أغنية واحدة من { $name }
+    [two] أُزيلت أغنيتان من { $name }
+    [few] أُزيلت { $count } أغانٍ من { $name }
+    [many] أُزيلت { $count } أغنية من { $name }
+   *[other] أُزيلت { $count } أغنية من { $name }
+    }
+sync-error-empty = أعاد Spotify قائمة تشغيل فارغة، لذلك لم يُزل شيء
+sync-error-remove = تعذّرت إزالة الأغاني من قائمة تشغيل YouTube Music
+sync-tag = متزامنة من Spotify

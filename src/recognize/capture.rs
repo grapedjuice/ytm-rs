@@ -112,7 +112,7 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     let rate = super::signature::SAMPLE_RATE;
     // Not installed (pulseaudio-utils; libpulse on Arch).
     let mut child = Command::new("parec")
-        .args(["--device=@DEFAULT_MONITOR@", "--raw", "--format=float32le", "--channels=1", "--latency-msec=50", "--client-name=ytm-rs"])
+        .args(["--device=@DEFAULT_MONITOR@", "--raw", "--format=float32le", "--channels=1", "--latency-msec=50", "--client-name=Aeri"])
         .arg(format!("--rate={rate}"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

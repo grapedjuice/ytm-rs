@@ -8,6 +8,7 @@ discord-hide-details-desc = 음악이 재생 중이라는 것만 표시합니다
 discord-status = Discord 상태
 discord-status-text = 상태 텍스트
 discord-status-text-desc = 회원 목록에서 귀하의 이름 아래 첫 번째 줄을 선택하세요. 프로필 카드에는 항상 앱 이름이 표시됩니다.
+discord-status-both-desc = 이름 아래 두 줄을 “1번째 줄 - 2번째 줄”처럼 함께 보여 줍니다. 프로필 카드의 첫 줄에도 둘 다 표시됩니다.
 discord-app-name = 앱 이름
 discord-app-name-desc = Discord의 “{ $name }”를 대체합니다. 원본을 유지하려면 공백으로 남겨두세요.
 discord-card = Discord 카드

@@ -8,6 +8,7 @@ discord-hide-details-desc = 只顯示正在播放音樂。不分享曲目詳細�
 discord-status = Discord 狀態
 discord-status-text = 狀態文字
 discord-status-text-desc = 選擇成員名單中你名字下方的第一行。個人檔案卡片上永遠會顯示應用程式名稱。
+discord-status-both-desc = 在你名字下面把兩行顯示成「第 1 行 - 第 2 行」。個人檔案卡片的第一行也會兩行都顯示。
 discord-app-name = 應用程式名稱
 discord-app-name-desc = 取代 Discord 上的「{ $name }」。留白可保持原樣。
 discord-card = Discord 卡片

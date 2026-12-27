@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Jam stats · ytm-rs</title>
-<meta name="description" content="Live numbers from ytm-rs Listen together.">
+<title>Jam stats · Aeri</title>
+<meta name="description" content="Live numbers from Aeri Listen together.">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0b0707">
 <meta name="color-scheme" content="dark">
@@ -70,7 +70,7 @@
 </head>
 <body>
 <header class="jam-top">
-  <a href="../../" aria-label="ytm-rs home"><img src="../../icon-192.png" alt="" width="28" height="28"><span>ytm-rs</span></a>
+  <a href="../../" aria-label="Aeri home"><img src="../../icon-192.png" alt="" width="28" height="28"><span>Aeri</span></a>
   <span class="live" id="live"><i aria-hidden="true"></i><span id="live-text">Connecting</span></span>
 </header>
 
@@ -78,7 +78,7 @@
   <div class="head">
     <p class="eyebrow">Listen together</p>
     <h2>Jam stats</h2>
-    <p class="lede">Live numbers from the server behind listening together in ytm-rs. Only counts are kept here, never room codes, names or songs.</p>
+    <p class="lede">Live numbers from the server behind listening together in Aeri. Only counts are kept here, never room codes, names or songs.</p>
   </div>
 
   <p class="err" id="err" hidden>Couldn't reach the jam server. Trying again shortly.</p>
@@ -124,7 +124,7 @@
 
 <script>
 (function () {
-  var API = 'https://ytm-rs-jam.grapedjuice.workers.dev/stats';
+  var API = 'https://jam.aerimusic.app/stats';
   var EVERY = 15000, DAYS = 30;
   var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   var $ = function (id) { return document.getElementById(id); };

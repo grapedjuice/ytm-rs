@@ -20,7 +20,14 @@ transfer-start = Lancer le transfert
 transfer-sign-in-liked = Connectez-vous à Spotify pour copier vos titres aimés.
 transfer-estimate = Recherche de { $count } titres : environ { $time }. Vous pouvez continuer à écouter.
 transfer-listen-while-running = Vous pouvez continuer à écouter pendant le transfert.
-transfer-pick-playlist = Choisissez une playlist à copier.
+transfer-pick-playlist = Sélectionnez les playlists à copier, ou collez un lien de playlist Spotify.
+transfer-start-batch = Lancer { $count } transferts
+transfer-batch-destination = Chaque playlist reçoit une playlist privée distincte. Les titres aimés de Spotify vont dans Musique « J’aime » de YouTube Music.
+transfer-batch-sequence = Les transferts s’exécutent un par un et se mettent en pause lorsqu’une correspondance doit être vérifiée.
+transfer-batch-pending = { $count ->
+    [one] 1 transfert en file
+   *[other] { $count } transferts en file
+    }
 transfer-playlist = Playlist
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Titres aimés
@@ -36,6 +43,10 @@ transfer-credential-storage-system = Les identifiants sont enregistrés dans le 
 transfer-checking-sign-in = Vérification de la connexion…
 transfer-private-sign-in = Requis pour vos titres aimés et playlists privées. Les playlists publiques sont accessibles sans connexion.
 transfer-sign-in-spotify = Se connecter à Spotify
+transfer-sp-dc-desc = Collez le cookie sp_dc d’open.spotify.com depuis votre navigateur.
+transfer-paste-sp-dc = Coller le cookie sp_dc
+transfer-sp-dc-instructions = Ouvrez open.spotify.com dans votre navigateur et ouvrez les outils de développement (F12, ou ⌥⌘I sur un Mac). Sous Application (Stockage dans Firefox) › Cookies, copiez la valeur sp_dc.
+transfer-sp-dc-hint = Valeur du cookie sp_dc
 transfer-dest-liked = Ajouter aux titres aimés
 transfer-dest-liked-desc = Ajoute un « J’aime » à chaque titre sur YouTube Music dans l’ordre de Spotify. Vos « J’aime » existants sont conservés.
 transfer-dest-new = Créer une playlist
@@ -79,10 +90,12 @@ transfer-use-selected = Utiliser la sélection
 transfer-keep-current = Garder le choix actuel
 transfer-leave-out = Ne pas inclure
 transfer-pick-or-play = Cliquez sur un titre pour le sélectionner ou sur sa pochette pour l’écouter.
+transfer-pick-song = Cliquez sur un titre pour l’utiliser.
 transfer-back = Revenir au transfert
 transfer-another = Transférer une autre playlist
 transfer-open-liked = Ouvrir les titres aimés
 transfer-open-playlist = Ouvrir la playlist
+transfer-open-playlist-part = Ouvrir la partie { $part }
 transfer-liked = Aimés
 transfer-added = Ajoutés
 transfer-already-liked = Déjà aimés
@@ -120,6 +133,7 @@ transfer-pick-youtube-match = Choisissez le bon titre sur YouTube Music
 transfer-choosing-for = Choisir une correspondance pour
 transfer-views = Vues : { $count }
 transfer-complete = Transfert terminé
+transfer-batch-complete = Transfert groupé terminé
 transfer-finished-time = terminé en { $time }
 transfer-not-added = Non ajoutés
 transfer-sidebar-status = Transfert Spotify : { $status }
@@ -161,3 +175,61 @@ transfer-error-no-songs = Cette playlist Spotify ne contient aucun titre
 transfer-error-library-sign-in = Spotify n’a pas renvoyé votre bibliothèque ; reconnectez-vous à Spotify
 transfer-error-liked-sign-in = Spotify n’a pas renvoyé vos titres aimés ; reconnectez-vous à Spotify
 transfer-error-expired = Votre connexion Spotify a expiré. Reconnectez-vous à Spotify
+## Playlists kept in sync with Spotify
+sync-title = Playlists synchronisées
+sync-keep = Garder synchronisé
+sync-keep-desc = Les titres ajoutés plus tard sur Spotify sont aussi ajoutés ici.
+sync-check-now = Vérifier maintenant
+sync-open-playlist = Ouvrir la playlist
+sync-stop = Arrêter la synchronisation
+sync-review = Vérifier
+sync-use-sign-in = Utiliser cette connexion
+sync-other-sign-in = Créée avec une autre connexion YouTube Music
+sync-checking = Vérification de Spotify…
+sync-up-to-date = À jour
+sync-never-checked = pas encore vérifié
+sync-checked-now = vérifié à l’instant
+sync-checked-minutes = vérifié il y a { $count } minutes
+sync-checked-hours = { $count ->
+    [one] vérifié il y a 1 heure
+   *[other] vérifié il y a { $count } heures
+    }
+sync-checked-days = { $count ->
+    [one] vérifié hier
+   *[other] vérifié il y a { $count } jours
+    }
+sync-added = { $count ->
+    [one] 1 titre ajouté
+   *[other] { $count } titres ajoutés
+    }
+sync-to-review = { $count ->
+    [one] 1 nouveau titre à vérifier
+   *[other] { $count } nouveaux titres à vérifier
+    }
+sync-nothing-to-review = Aucun titre n’attend une vérification
+sync-error-other-account = Cette playlist a été synchronisée avec une autre connexion YouTube Music
+sync-paused-sign-in = En pause · reconnectez-vous à Spotify
+sync-unreadable = Illisible : la playlist Spotify a été supprimée ou rendue privée
+sync-playlist-gone = La playlist YouTube Music a été supprimée
+sync-needs-you = À vérifier
+sync-notice = { $count ->
+    [one] 1 titre ajouté à { $name }
+   *[other] { $count } titres ajoutés à { $name }
+    }
+sync-auto = Vérifier les playlists synchronisées
+sync-auto-desc = Cherche de nouveaux titres sur Spotify tant que l’application est ouverte.
+sync-auto-off = Désactivé
+sync-auto-start = Au démarrage de l’application
+sync-auto-hours = Toutes les 6 heures
+sync-remove = Retirer les titres retirés sur Spotify
+sync-removed = { $count ->
+    [one] 1 titre retiré
+   *[other] { $count } titres retirés
+    }
+sync-notice-removed = { $count ->
+    [one] 1 titre retiré de { $name }
+   *[other] { $count } titres retirés de { $name }
+    }
+sync-error-empty = Spotify a renvoyé une playlist vide, rien n’a donc été retiré
+sync-error-remove = Impossible de retirer des titres de la playlist YouTube Music
+sync-tag = Synchronisé depuis Spotify

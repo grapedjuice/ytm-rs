@@ -23,7 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::model::Track;
 
 /// The relay. `YTM_JAM_SERVER` overrides it (e.g. `ws://127.0.0.1:8787` for `wrangler dev`).
-const SERVER: &str = "wss://ytm-rs-jam.grapedjuice.workers.dev";
+const SERVER: &str = "wss://jam.aerimusic.app";
 
 /// Room codes: no 0/O, 1/I/L, so they survive being read out loud.
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -31,7 +31,7 @@ pub const CODE_LEN: usize = 6;
 
 /// Link that opens the app (through the website) and joins the room.
 pub fn share_link(code: &str) -> String {
-    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
+    format!("https://aerimusic.app/jam/?c={code}")
 }
 
 /// A fresh random room code.
@@ -97,6 +97,10 @@ pub struct RoomState {
     /// Position in ms at `ts`.
     pub pos: u64,
     pub playing: bool,
+    /// Songs guests play start right away instead of waiting their turn. Older hosts
+    /// don't send it: no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play_now: bool,
     /// Set by the host. Missing (older hosts): the old fixed cap.
     #[serde(default)]
     pub guest_waiting: GuestCap,
@@ -148,8 +152,12 @@ impl Tick {
 #[serde(tag = "k", rename_all = "lowercase")]
 pub enum Cmd {
     Add { track: Track },
-    /// Play next.
-    Next { track: Track },
+    /// Play next, or right away (`now`) if the host lets guests.
+    Next {
+        track: Track,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
+    },
     Toggle,
     Skip,
     Prev,
@@ -306,7 +314,7 @@ impl In {
             }
             In::State(s) => In::State(Stamped { v: s.v.checked()?, ts: s.ts }),
             In::Req { from, name, cmd: Cmd::Add { track } } => In::Req { from, name, cmd: Cmd::Add { track: peer_track(track)? } },
-            In::Req { from, name, cmd: Cmd::Next { track } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)? } },
+            In::Req { from, name, cmd: Cmd::Next { track, now } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)?, now } },
             m => m,
         })
     }
@@ -330,12 +338,15 @@ impl RoomState {
 
 /// A song from another member of the room, who could send anything: only a YouTube
 /// video ID, which ends up in file names, and only pictures from YouTube's own image
-/// hosts over https, which are fetched and handed to the system's media controls.
-fn peer_track(mut t: Track) -> Option<Track> {
+/// hosts over https, which are fetched and handed to the system's media controls. Its length
+/// is a day at most, so that it can be counted in milliseconds. A paired phone's songs are
+/// held to the same.
+pub fn peer_track(mut t: Track) -> Option<Track> {
     if !is_video_id(&t.id) || t.stands_for.as_deref().is_some_and(|v| !is_video_id(v)) {
         return None;
     }
     t.thumbs.retain(|th| youtube_image(&th.url));
+    t.duration = t.duration.map(|secs| secs.min(86_400));
     Some(t)
 }
 
@@ -499,7 +510,7 @@ impl Conn {
                         continue;
                     }
                     let Ok(m) = serde_json::from_str::<In>(&text) else {
-                        log::warn!("jam: unreadable message {text}");
+                        log::warn!("jam: unreadable message ({} bytes)", text.len());
                         continue;
                     };
                     // What other members sent is checked before anything uses it.
@@ -600,6 +611,8 @@ mod tests {
         let song = |id: &str, thumb: &str| Track { id: id.into(), thumbs: vec![crate::model::Thumb { url: thumb.into(), width: 60, height: 60 }], ..Default::default() };
         let ok = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
         assert!(peer_track(song("dQw4w9WgXcQ", ok)).is_some_and(|t| t.thumbs.len() == 1));
+        let lasting = |secs| peer_track(Track { duration: Some(secs), ..song("dQw4w9WgXcQ", ok) }).unwrap().duration;
+        assert_eq!((lasting(213), lasting(u32::MAX)), (Some(213), Some(86_400)));
         // An ID that would be a path, or anything that isn't a video ID.
         for id in ["../../../../x", r"C:\Windows\x", r"\\host\share\x", "/tmp/ytmrs-poc", "dQw4w9WgXcQ/", "short", ""] {
             assert!(peer_track(song(id, ok)).is_none(), "{id}");

@@ -8,6 +8,7 @@ discord-hide-details-desc = Zeigt nur, dass Musik läuft. Titeldaten, Cover, Zei
 discord-status = Discord-Status
 discord-status-text = Statustext
 discord-status-text-desc = Wähle die erste Zeile unter deinem Namen in der Mitgliederliste. Die Profilkarte zeigt immer den App-Namen.
+discord-status-both-desc = Zeigt beide Zeilen unter deinem Namen als „Zeile 1 - Zeile 2“. Die erste Zeile der Profilkarte zeigt ebenfalls beide.
 discord-app-name = App-Name
 discord-app-name-desc = Ersetzt „{ $name }“ in Discord. Leer lassen für den Originalnamen.
 discord-card = Discord-Karte

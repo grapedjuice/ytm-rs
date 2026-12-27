@@ -45,3 +45,5 @@ genre-schlager = شلاغَر
 genre-soundtracks = موسيقى تصويرية ومسرحيات غنائية
 home-throwback = حنين للماضي
 home-song-mixes = مكسات أغانٍ
+home-section-options = خيارات { $title }
+home-hide-section = إخفاء هذا القسم

@@ -36,7 +36,7 @@ install -Dm644 "$root/linux/LICENSE-openssl.txt" "$app/usr/share/licenses/ytm-rs
     echo
     cat "$APPIMAGE_RUNTIME_LICENSE"
 } > "$app/usr/share/licenses/ytm-rs/runtime.txt"
-echo "Run from the AppImage. This file has ytm-rs update by replacing the AppImage file it was started from." > "$app/usr/lib/ytm-rs/appimage.txt"
+echo "Run from the AppImage. This file has Aeri update by replacing the AppImage file it was started from." > "$app/usr/lib/ytm-rs/appimage.txt"
 # The AppImage starts AppRun; the app beside its marker, wherever the image is mounted.
 cat > "$app/AppRun" <<'EOF'
 #!/bin/sh
@@ -49,7 +49,7 @@ install -Dm644 "$root/linux/ytm-rs.desktop" "$app/ytm-rs.desktop"
 install -Dm644 "$root/assets/icon/icon.png" "$app/ytm-rs.png"
 install -Dm644 "$root/assets/icon/icon.png" "$app/usr/share/icons/hicolor/256x256/apps/ytm-rs.png"
 
-image="$out/ytm-rs-$version-linux-$arch.AppImage"
+image="$out/aeri-$version-linux-$arch.AppImage"
 # Unpacked rather than mounted: CI runners have no FUSE. Built aside, on the same disk,
 # and moved in, so a failed build leaves no half-written image to attach.
 APPIMAGE_EXTRACT_AND_RUN=1 ARCH=$arch "$APPIMAGETOOL" --no-appstream --runtime-file "$APPIMAGE_RUNTIME" "$app" "$work/image"

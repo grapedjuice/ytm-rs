@@ -195,7 +195,7 @@ fn desktop_entry(exe: &Path) -> String {
         quoted.push(c);
     }
     let quoted = quoted.replace('\\', "\\\\");
-    format!("[Desktop Entry]\nType=Application\nName=YT Music\nIcon=ytm-rs\nExec=\"{quoted}\" {FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+    format!("[Desktop Entry]\nType=Application\nName=Aeri\nIcon=ytm-rs\nExec=\"{quoted}\" {FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
 }
 
 /// The launch agent: run at sign-in, once.

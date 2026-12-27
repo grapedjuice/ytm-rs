@@ -55,3 +55,5 @@ recognize-play = 播放
 recognize-playlist = 加入播放清單
 recognize-cancel = 取消
 recognize-dismiss = 關閉
+toast-lyrics-saved = 已儲存歌詞
+toast-lyrics-reset-failed = 無法重設歌詞

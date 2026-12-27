@@ -4,9 +4,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
+use super::hidden::Hidden;
 use crate::jam::QueueEntry as JamEntry;
-use crate::model::{Link, Track};
+use crate::model::{Link, RadioChip, Track};
 
 /// A song at one place in the playback queue.
 #[derive(Clone, Default)]
@@ -16,6 +18,10 @@ pub struct Entry {
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
     pub row: Option<Arc<Row>>,
+    /// A radio put it here (`Queue::add_radio`), so another of its mixes takes it out.
+    pub radio: bool,
+    /// Explicitly added by the user via Play next or Add to queue (up-next mode).
+    pub queued: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -49,6 +55,16 @@ impl QueueList {
             Target::Song(_) => None,
         }
     }
+
+    pub fn target(&self) -> Option<crate::model::Target> {
+        use crate::model::Target;
+        match self {
+            Self::Album(id) => Some(Target::Album(id.clone())),
+            Self::Playlist(id) => Some(Target::Playlist(id.clone())),
+            Self::Artist(id) => Some(Target::Artist(id.clone())),
+            Self::History | Self::Uploads | Self::Downloads | Self::Offline(_) => None,
+        }
+    }
 }
 
 /// Whether a click on the song playing, in the list `page` shows (`None`: not a list),
@@ -60,14 +76,14 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None }
+        Self { track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row }
+        Self { track, jam: None, row, radio: false, queued: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -88,6 +104,8 @@ impl From<Track> for Entry {
 pub struct Picked {
     /// Picking, even with nothing picked yet (the picks can be picked off again).
     pub on: bool,
+    /// Picking from the Pick button: every click picks, Double-click to play's too.
+    pub mode: bool,
     /// The picked rows.
     pub rows: std::collections::BTreeSet<usize>,
     /// The row the last pick by hand was on: with Shift, a run of rows picks from it.
@@ -99,7 +117,20 @@ pub struct Picked {
 impl Picked {
     /// Start picking, with nothing picked yet.
     pub fn start(&mut self) {
-        *self = Self { on: true, ..Self::default() };
+        *self = Self { on: true, mode: true, ..Self::default() };
+    }
+
+    /// Pick row `i` alone, as a click does with Double-click to play on.
+    pub fn only(&mut self, i: usize) {
+        *self = Self { on: true, rows: [i].into(), anchor: Some(i), cursor: Some(i), mode: false };
+    }
+
+    /// Do what a click on row `i` picked (`widgets::row_click`).
+    pub fn click(&mut self, i: usize, pick: super::widgets::RowPick) {
+        match pick {
+            super::widgets::RowPick::Only => self.only(i),
+            p => self.pick(i, p == super::widgets::RowPick::Range),
+        }
     }
 
     pub fn clear(&mut self) {
@@ -119,9 +150,15 @@ impl Picked {
             }
         }
         self.cursor = Some(i);
+        // Outside the Select button's mode, unpicking the last row leaves selection mode,
+        // matching playlist selection.
+        if !self.mode && self.rows.is_empty() {
+            self.clear();
+        }
     }
 
-    /// Pick every row, or with some picked (all of them), none.
+    /// Pick every row, or with some picked (all of them), none: outside the Select button's
+    /// mode, that's the end of picking, as in a playlist.
     pub fn pick_all(&mut self, n: usize) {
         if self.rows.len() == n {
             self.rows.clear();
@@ -129,6 +166,9 @@ impl Picked {
             self.rows = (0..n).collect();
         }
         self.on = true;
+        if !self.mode && self.rows.is_empty() {
+            self.clear();
+        }
     }
 }
 
@@ -184,11 +224,17 @@ pub struct Queue {
     pub fill: Option<QueueFill>,
     /// Explicit songs are hidden: none join, and a queue started with some leaves them out.
     pub hide_explicit: bool,
+    /// It was started from a hidden artist's own page or album: their songs in it play,
+    /// though not those that join after.
+    pub hidden_asked: bool,
     /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
     mixed: std::collections::HashSet<String>,
     /// The rows picked while selecting songs out of the queue (`Picked`): kept on the songs
     /// they name as songs join, go and move around them, and gone when the order does.
     pub sel: Picked,
+    /// The chips over the last radio that joined, none before one does: another mix each
+    /// for its songs still to come (see `take_mix`).
+    pub chips: Vec<RadioChip>,
     /// Playback can start on the audio thread just before the UI skips to another song.
     pending_plays: BTreeMap<u64, String>,
     played: HashSet<String>,
@@ -206,6 +252,7 @@ pub struct Saved {
     fill: Option<QueueFill>,
     /// Shuffle as it was: the order to go back to.
     unshuffled: Option<Vec<String>>,
+    chips: Vec<RadioChip>,
     /// What the change left: its songs and the one playing.
     left: Fingerprint,
     /// Pages of the playlist it was filling from that came in since (and whether more
@@ -222,12 +269,12 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), sel: Default::default(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, hidden_asked: false, mixed: Default::default(), sel: Default::default(), chips: Vec::new(), pending_plays: Default::default(), played: Default::default() }
     }
 
-    /// The picks from row `from` on move down one: a song joining at or above them.
-    fn picks_inserted(&mut self, from: usize) {
-        let shift = |r: usize| if r >= from { r + 1 } else { r };
+    /// The picks from row `from` on move down `n`: songs joining at or above them.
+    fn picks_inserted(&mut self, from: usize, n: usize) {
+        let shift = |r: usize| if r >= from { r + n } else { r };
         self.sel.rows = self.sel.rows.iter().map(|&r| shift(r)).collect();
         self.sel.anchor = self.sel.anchor.map(shift);
         self.sel.cursor = self.sel.cursor.map(shift);
@@ -291,6 +338,11 @@ impl Queue {
         self.current().is_some_and(|t| self.elsewhere.contains(&t.id))
     }
 
+    /// Songs joined since the queue started, or was taken up (`adopt`).
+    pub fn has_added(&self) -> bool {
+        !self.elsewhere.is_empty()
+    }
+
     fn note_added(&mut self, id: &str) {
         if !self.entries.iter().any(|e| e.track.id == id) {
             self.elsewhere.insert(id.to_owned());
@@ -306,6 +358,24 @@ impl Queue {
     /// The song playing is the last one.
     pub fn at_end(&self) -> bool {
         self.index.is_some_and(|i| i + 1 >= self.entries.len())
+    }
+
+    /// Whether the queue fills from `id` (its load `load`) and has fewer than `ahead` songs
+    /// still to come, those in `hidden` aside.
+    pub fn runs_low(&self, id: &str, load: u64, ahead: usize, hidden: &Hidden) -> bool {
+        self.fill.as_ref().is_some_and(|f| f.id == id && f.load == load)
+            && self.entries.iter().skip(self.index.map_or(0, |i| i + 1)).filter(|e| !self.skips(hidden, &e.track)).take(ahead).count() < ahead
+    }
+
+    /// Whether playback goes past `t`, one of the queue's songs: it's in `hidden`, and not
+    /// asked for (`hidden_asked`).
+    pub fn skips(&self, hidden: &Hidden, t: &Track) -> bool {
+        hidden.song(&t.id) || (hidden.by_artist(t) && !(self.hidden_asked && !self.elsewhere.contains(&t.id)))
+    }
+
+    /// `at_end`, or only songs in `hidden` are still to come.
+    pub fn at_end_past(&self, hidden: &Hidden) -> bool {
+        self.index.is_some_and(|i| self.entries.iter().skip(i + 1).all(|e| self.skips(hidden, &e.track)))
     }
 
     /// Play `tracks` from `start`; `fill`: a playlist still coming in, whose other songs
@@ -325,9 +395,11 @@ impl Queue {
         self.entries = entries;
         self.reset_play_history();
         self.elsewhere.clear();
+        self.hidden_asked = false;
         self.unshuffled = None;
         self.mixed.clear();
         self.sel.clear();
+        self.chips.clear();
         true
     }
 
@@ -355,6 +427,7 @@ impl Queue {
         self.mixed.clear();
         self.fill = None;
         self.sel.clear();
+        self.chips.clear();
         Some(track)
     }
 
@@ -378,12 +451,47 @@ impl Queue {
         self.entries = tracks.into_iter().map(Entry::from).collect();
         self.reset_play_history();
         self.elsewhere.clear();
+        self.hidden_asked = false;
         self.index = Some(index);
         self.fill = None;
         self.unshuffled = unshuffled;
         self.mixed.clear();
         self.sel.clear();
+        self.chips.clear();
         self.drop_explicit();
+    }
+
+    /// The queue shown is another device's, and is shuffled there or isn't: the order it had
+    /// before is known there only.
+    pub fn show_shuffled(&mut self, on: bool) {
+        self.unshuffled = on.then(|| self.entries.iter().map(|e| e.track.id.clone()).collect());
+    }
+
+    /// The queue shown is another device's, with nothing in it.
+    pub fn show_nothing(&mut self) {
+        self.adopt(Vec::new(), 0, None);
+        self.index = None;
+    }
+
+    /// A song only another device has can't stay as its queue does. Whether it was the current
+    /// one: the next is then, or the last.
+    pub fn drop_unnamed(&mut self) -> bool {
+        let Some(i) = self.entries.iter().position(|e| e.track.id.is_empty()) else { return false };
+        self.entries.remove(i);
+        let current = self.index == Some(i);
+        self.index = self.index.map(|c| c - usize::from(c > i)).map(|c| c.min(self.entries.len().saturating_sub(1))).filter(|_| !self.entries.is_empty());
+        current
+    }
+
+    /// The current song is `length` long, by the device that played it: kept if the song
+    /// doesn't say itself.
+    pub fn note_length(&mut self, length: Duration) {
+        let secs = length.as_secs_f64().round() as u32;
+        if secs > 0
+            && let Some(e) = self.index.and_then(|i| self.entries.get_mut(i))
+        {
+            e.track.duration = e.track.duration.filter(|d| *d > 0).or(Some(secs));
+        }
     }
 
     /// With explicit songs hidden, take them out, all but the one playing.
@@ -422,8 +530,8 @@ impl Queue {
         let Some(i) = self.index else { return false };
         if i + 1 < self.entries.len() {
             self.index = Some(i + 1);
-        } else if let Some(fill) = &mut self.fill {
-            fill.ran_out = true;
+        } else if self.fill.is_some() {
+            self.wait_for_more();
             return false;
         } else if self.repeat == Repeat::All && !self.entries.is_empty() {
             self.index = Some(0);
@@ -433,6 +541,13 @@ impl Queue {
         // An explicit song left to finish when those were hidden goes once it has.
         self.drop_explicit();
         !self.current().is_some_and(|t| self.hide_explicit && t.explicit)
+    }
+
+    /// Playback stopped at the end: it goes on with the next songs of a playlist still coming in.
+    pub fn wait_for_more(&mut self) {
+        if let Some(fill) = &mut self.fill {
+            fill.ran_out = true;
+        }
     }
 
     /// Back to the song before: false at the first.
@@ -449,16 +564,16 @@ impl Queue {
 
     /// `advance`, past the songs in `hidden` (a song's Hide song). False when none is left
     /// to play, and then the queue stays on the song it was on.
-    pub fn advance_past(&mut self, hidden: &std::collections::HashSet<String>) -> bool {
+    pub fn advance_past(&mut self, hidden: &Hidden) -> bool {
         self.step_past(hidden, Self::advance)
     }
 
     /// `back`, past the songs in `hidden`, as `advance_past`.
-    pub fn back_past(&mut self, hidden: &std::collections::HashSet<String>) -> bool {
+    pub fn back_past(&mut self, hidden: &Hidden) -> bool {
         self.step_past(hidden, Self::back)
     }
 
-    fn step_past(&mut self, hidden: &std::collections::HashSet<String>, step: fn(&mut Self) -> bool) -> bool {
+    fn step_past(&mut self, hidden: &Hidden, step: fn(&mut Self) -> bool) -> bool {
         let from = self.index;
         // An explicit song left to finish goes once the queue steps off it (`drop_explicit`):
         // kept here, it comes back if no song is found to step to.
@@ -467,7 +582,7 @@ impl Queue {
             if !step(self) {
                 break;
             }
-            if !self.current().is_some_and(|t| hidden.contains(&t.id)) {
+            if !self.current().is_some_and(|t| self.skips(hidden, t)) {
                 return true;
             }
         }
@@ -480,14 +595,14 @@ impl Queue {
 
     /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish when
     /// those were hidden.
-    pub fn repeats_one(&self, hidden: &std::collections::HashSet<String>) -> bool {
-        self.repeat == Repeat::One && !self.current().is_some_and(|t| (self.hide_explicit && t.explicit) || hidden.contains(&t.id))
+    pub fn repeats_one(&self, hidden: &Hidden) -> bool {
+        self.repeat == Repeat::One && !self.current().is_some_and(|t| (self.hide_explicit && t.explicit) || self.skips(hidden, t))
     }
 
     /// What gapless handoff stages after the current song: none at the end of a playlist still
     /// loading (`advance` waits for more there instead of wrapping on Repeat All), or when what
     /// comes is explicit while those are hidden, or hidden itself (the song's end skips it).
-    pub fn gapless_next(&self, repeat_one: bool, hidden: &std::collections::HashSet<String>) -> Option<&Track> {
+    pub fn gapless_next(&self, repeat_one: bool, hidden: &Hidden) -> Option<&Track> {
         let track = if repeat_one {
             self.current()
         } else if self.fill.is_some() && self.at_end() {
@@ -495,7 +610,7 @@ impl Queue {
         } else {
             self.upcoming()
         }?;
-        (!(self.hide_explicit && track.explicit) && !hidden.contains(&track.id)).then_some(track)
+        (!(self.hide_explicit && track.explicit) && !self.skips(hidden, track)).then_some(track)
     }
 
     /// What plays after the current song, to fetch ahead.
@@ -609,18 +724,78 @@ impl Queue {
         self.entries = new.into_iter().map(|i| std::mem::take(&mut old[i])).collect();
     }
 
+    /// A song's length in seconds, if one of its entries has it.
+    pub fn duration(&self, id: &str) -> Option<u32> {
+        self.entries.iter().filter(|e| e.track.id == id).find_map(|e| e.track.duration)
+    }
+
     /// Play the entry after the current song: true when nothing was playing, so it starts now.
     pub fn play_next(&mut self, entry: impl Into<Entry>) -> bool {
         let at = self.index.map_or(0, |i| i + 1).min(self.entries.len());
-        let entry = entry.into();
+        let mut entry = entry.into();
+        entry.queued = true;
         self.note_added(&entry.track.id);
-        self.picks_inserted(at);
+        self.picks_inserted(at, 1);
         self.entries.insert(at, entry);
         if self.index.is_some() {
             return false;
         }
         self.index = Some(0);
         true
+    }
+
+    /// Add the entry right after any previously queued up-next tracks, before remaining
+    /// playlist or autoplay tracks: true when nothing was playing, so it starts now.
+    pub fn enqueue_up_next(&mut self, entry: impl Into<Entry>) -> bool {
+        let mut entry = entry.into();
+        entry.queued = true;
+        let Some(cur) = self.index else {
+            return self.enqueue(entry);
+        };
+        let mut at = (cur + 1).min(self.entries.len());
+        while at < self.entries.len() && self.entries[at].queued {
+            at += 1;
+        }
+        self.note_added(&entry.track.id);
+        self.picks_inserted(at, 1);
+        self.entries.insert(at, entry);
+        false
+    }
+
+    /// The songs added by hand that come right after the current one, by id.
+    pub fn added_to_come(&self) -> Vec<String> {
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        self.entries[from..].iter().take_while(|e| e.queued).map(|e| e.track.id.clone()).collect()
+    }
+
+    /// Mark the songs to come as added by hand through the last of those `ids` names (see
+    /// `added_block`): a queue from another device doesn't say which were. Those before them
+    /// were added there, and go with them.
+    pub fn mark_added(&mut self, ids: &[String]) {
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        let end = added_block(self.entries[from..].iter().map(|e| e.track.id.as_str()), ids).1;
+        for e in &mut self.entries[from..from + end] {
+            e.queued = true;
+        }
+    }
+
+    /// Add multiple entries in order right after any previously queued up-next tracks.
+    pub fn add_many_up_next(&mut self, entries: Vec<Entry>) -> bool {
+        let mut entries = entries.into_iter().map(|e| Entry { queued: true, ..e });
+        let mut start = false;
+        if self.index.is_none() {
+            let Some(first) = entries.next() else { return false };
+            start = self.enqueue(first);
+        }
+        // All at once: a long playlist would be gone through again for each of its songs.
+        let from = self.index.map_or(0, |i| i + 1).min(self.entries.len());
+        let at = from + self.entries[from..].iter().take_while(|e| e.queued).count();
+        let entries: Vec<Entry> = entries.collect();
+        let have: HashSet<&str> = self.entries.iter().map(|e| e.track.id.as_str()).collect();
+        self.elsewhere.extend(entries.iter().map(|e| &e.track.id).filter(|id| !have.contains(id.as_str())).cloned());
+        self.picks_inserted(at, entries.len());
+        self.entries.splice(at..at, entries);
+        start
     }
 
     /// Entries after the current song (`next`), in their order, or at the end: true when
@@ -710,6 +885,8 @@ impl Queue {
         self.index = self.index.map(|_| 0);
         self.fill = None;
         self.sel.clear();
+        // A chip's mix still on its way would fill it again.
+        self.chips.clear();
         Some(self.left(before))
     }
 
@@ -723,6 +900,7 @@ impl Queue {
         }
         let waiting = self.fill.as_ref().is_some_and(|f| f.ran_out);
         (self.entries, self.elsewhere, self.index, self.fill, self.unshuffled) = (s.entries, s.elsewhere, s.index, s.fill, s.unshuffled);
+        self.chips = s.chips;
         self.mixed.clear();
         self.sel.clear();
         for (tracks, more) in s.pages {
@@ -757,7 +935,7 @@ impl Queue {
     }
 
     fn save(&self) -> Saved {
-        Saved { entries: self.entries.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), unshuffled: self.unshuffled.clone(), left: Default::default(), pages: Vec::new() }
+        Saved { entries: self.entries.clone(), elsewhere: self.elsewhere.clone(), index: self.index, fill: self.fill.clone(), unshuffled: self.unshuffled.clone(), chips: self.chips.clone(), left: Default::default(), pages: Vec::new() }
     }
 
     fn left(&self, mut before: Saved) -> Saved {
@@ -767,6 +945,19 @@ impl Queue {
 
     fn fingerprint(&self) -> Fingerprint {
         (self.entries.iter().map(|e| (e.track.id.clone(), e.jam_id().map(str::to_owned), e.row.clone())).collect(), self.index)
+    }
+
+    /// Song `i` plays next, as one queued with Play next does: a radio's, playlist's or Smart
+    /// shuffle's song is the listener's from then on. False when it was next already.
+    pub fn move_next(&mut self, i: usize) -> bool {
+        if i >= self.entries.len() || Some(i) == self.index {
+            return false;
+        }
+        let moved = self.move_track(i, self.index.map_or(0, |c| c + 1));
+        let entry = &mut self.entries[self.index.map_or(0, |c| c + 1)];
+        (entry.queued, entry.radio) = (true, false);
+        self.mixed.remove(&entry.track.id);
+        moved
     }
 
     /// Move song `from` to the gap `gap` between songs (0 is above the first), both counted
@@ -796,7 +987,7 @@ impl Queue {
         let gap = gap.min(self.entries.len());
         let entry = entry.into();
         self.note_added(&entry.track.id);
-        self.picks_inserted(gap);
+        self.picks_inserted(gap, 1);
         self.entries.insert(gap, entry);
         if let Some(i) = &mut self.index
             && gap <= *i
@@ -844,6 +1035,26 @@ impl Queue {
         });
     }
 
+    /// The chips to show over Up next. None over another's queue (a jam host's, or a
+    /// phone's): a mix would change the copy shown here, not what plays.
+    pub fn chips_shown(&self, theirs: bool) -> &[RadioChip] {
+        if theirs { &[] } else { &self.chips }
+    }
+
+    /// The chips, and which songs a radio put here, to have again with `keep_mixes`.
+    pub fn mixes(&self) -> (Vec<RadioChip>, Vec<bool>) {
+        (self.chips.clone(), self.entries.iter().map(|e| e.radio).collect())
+    }
+
+    /// The same songs are back from another device, which doesn't say which were a radio's:
+    /// a chip's mix takes out those only.
+    pub fn keep_mixes(&mut self, (chips, radio): (Vec<RadioChip>, Vec<bool>)) {
+        self.chips = chips;
+        for (e, radio) in self.entries.iter_mut().zip(radio) {
+            e.radio = radio;
+        }
+    }
+
     /// Radio songs for `seed` join the end, without the seed or songs already queued.
     /// Returns whether the song playing was the last one.
     pub fn add_radio(&mut self, seed: &str, tracks: Vec<Track>) -> bool {
@@ -851,8 +1062,30 @@ impl Queue {
         let was_at_end = self.at_end();
         let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !(self.hide_explicit && t.explicit)).collect();
         self.elsewhere.extend(added.iter().map(|t| t.id.clone()));
-        self.entries.extend(added.into_iter().map(Entry::from));
+        self.entries.extend(added.into_iter().map(|t| Entry { radio: true, ..t.into() }));
         was_at_end
+    }
+
+    /// A chip's mix is here, for `add_radio`: the radio songs still to come make way, and the
+    /// ones added by hand stay. `mix`: the chip's; `None` when it couldn't be made, and it's
+    /// the song's own radio, the first chip's. With no song of `tracks` (`seed`'s mix) to join,
+    /// nothing changes.
+    pub fn take_mix(&mut self, mix: Option<&str>, seed: &str, tracks: &[Track]) {
+        let from = self.index.map_or(0, |i| i + 1);
+        let stays: HashSet<&str> = self.entries.iter().enumerate().filter(|(i, e)| *i < from || !e.radio).map(|(_, e)| e.track.id.as_str()).collect();
+        if !tracks.iter().any(|t| t.id != seed && !stays.contains(t.id.as_str()) && !(self.hide_explicit && t.explicit)) {
+            return;
+        }
+        for (i, c) in self.chips.iter_mut().enumerate() {
+            c.selected = mix.map_or(i == 0, |m| c.mix == m);
+        }
+        // Songs go from among the ones to come: the picks would follow them across.
+        self.sel.clear();
+        let mut i = 0;
+        self.entries.retain(|e| {
+            i += 1;
+            i <= from || !e.radio
+        });
     }
 
     /// The next page of the playlist the queue fills from (`id`, `load`) joins it; `more`:
@@ -911,16 +1144,27 @@ impl Queue {
     }
 
     fn saved_entries(&self) -> Option<(&[Entry], usize)> {
+        let (from, kept) = self.around(SAVED_BEFORE, SAVED_AFTER)?;
+        Some((kept, self.index? - from))
+    }
+
+    /// The part of the queue from `before` songs ahead of the current one up to `after` past
+    /// it, and the place its first song has.
+    pub fn around(&self, before: usize, after: usize) -> Option<(usize, &[Entry])> {
         let i = self.index?;
-        let from = i.saturating_sub(SAVED_BEFORE);
-        let to = (i + SAVED_AFTER).min(self.entries.len());
-        Some((&self.entries[from..to], i - from))
+        let from = i.saturating_sub(before);
+        let to = (i + after).min(self.entries.len());
+        Some((from, &self.entries[from..to]))
     }
 
     /// Shuffled, the order to go back to of the songs a saved session keeps (`saved`).
     pub fn saved_order(&self) -> Option<Vec<String>> {
-        let (kept, _) = self.saved_entries()?;
-        let ids: std::collections::HashSet<&str> = kept.iter().map(|e| e.track.id.as_str()).collect();
+        self.order_of(self.saved_entries()?.0.iter().map(|e| &e.track))
+    }
+
+    /// Shuffled, the order to go back to of `part`, some of the queue's songs.
+    pub fn order_of<'a>(&self, part: impl Iterator<Item = &'a Track>) -> Option<Vec<String>> {
+        let ids: std::collections::HashSet<&str> = part.map(|t| t.id.as_str()).collect();
         Some(self.unshuffled.as_ref()?.iter().filter(|id| ids.contains(id.as_str())).cloned().collect())
     }
 
@@ -939,9 +1183,32 @@ impl Queue {
     }
 }
 
+/// Which of the songs to come (`to_come`, those after the current one) are the ones added by
+/// hand that `added` names. Songs before the first of them are passed over, as they were added
+/// on the other device, and from there it's the run of named songs: the same song further down
+/// is just part of the list. Returns which of `added` are in that run, and where among
+/// `to_come` it ends (0: none is there).
+pub fn added_block<'a>(to_come: impl IntoIterator<Item = &'a str>, added: &[impl AsRef<str>]) -> (Vec<bool>, usize) {
+    let mut found = vec![false; added.len()];
+    let mut end = 0;
+    for (i, id) in to_come.into_iter().enumerate() {
+        match (0..added.len()).find(|&k| !found[k] && added[k].as_ref() == id) {
+            Some(k) => {
+                found[k] = true;
+                end = i + 1;
+            }
+            // Only so many are passed over: a copy far down an unrelated queue would otherwise
+            // make everything before it count as added.
+            None if end > 0 || i >= 20 => break,
+            None => {}
+        }
+    }
+    (found, end)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Entry, JamEntry, Queue, QueueFill, QueueList, Repeat, Track, pauses_in};
+    use super::{added_block, Duration, Entry, JamEntry, Queue, QueueFill, QueueList, RadioChip, Repeat, Track, pauses_in};
 
     #[test]
     fn pauses_in_matches_list_and_elsewhere() {
@@ -960,6 +1227,18 @@ mod tests {
             let json = serde_json::to_string(&item).unwrap();
             let back: QueueList = serde_json::from_str(&json).unwrap();
             assert_eq!(back, item);
+        }
+    }
+
+    #[test]
+    fn queue_list_target_round_trip() {
+        use crate::model::Target;
+        for target in [Target::Album("AL1".into()), Target::Playlist("PL1".into()), Target::Artist("AR1".into())] {
+            let list = QueueList::of(&target).unwrap();
+            assert_eq!(list.target(), Some(target));
+        }
+        for list in [QueueList::History, QueueList::Uploads, QueueList::Downloads, QueueList::Offline("PL1".into())] {
+            assert_eq!(list.target(), None);
         }
     }
 
@@ -1006,6 +1285,18 @@ mod tests {
         assert_eq!(q.current().unwrap().id, playing);
         assert!(!q.entries.iter().any(|e| e.track.id.starts_with('r')), "{:?}", ids(&q));
         assert_eq!(q.entries.len(), 8);
+    }
+
+    #[test]
+    fn a_smart_shuffle_song_moved_to_play_next_stays_with_shuffle_off() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace_shuffled(["a", "b", "c", "d", "e", "f", "g", "h"].map(track).into(), None);
+        q.mix_in(vec![track("r1"), track("r2")]);
+        let at = q.entries.iter().position(|e| e.track.id == "r1").unwrap();
+        assert!(q.move_next(at));
+        q.toggle_shuffle();
+        let left = ids(&q);
+        assert!(left.contains(&"r1") && !left.contains(&"r2"), "{left:?}");
     }
 
     #[test]
@@ -1175,6 +1466,26 @@ mod tests {
     }
 
     #[test]
+    fn a_song_without_a_length_takes_the_one_it_played_with() {
+        let mut q = queue(&["a", "b"], 1, Repeat::Off);
+        q.note_length(Duration::ZERO);
+        assert_eq!(q.entries[1].track.duration, None, "not known there either");
+        q.note_length(Duration::from_millis(212_600));
+        assert_eq!((q.entries[0].track.duration, q.entries[1].track.duration), (None, Some(213)));
+        q.note_length(Duration::from_secs(100));
+        assert_eq!(q.entries[1].track.duration, Some(213), "its own stays");
+    }
+
+    #[test]
+    fn a_queue_taken_up_has_nothing_added_until_something_is() {
+        let mut q = Queue::new(Repeat::Off);
+        q.adopt(vec![track("a"), track("b")], 0, None);
+        assert!(!q.has_added());
+        q.insert_at(1, track("c"));
+        assert!(q.has_added());
+    }
+
+    #[test]
     fn a_song_without_an_album_takes_the_one_looked_up() {
         let album = |name: &str| crate::model::Link { name: name.into(), id: Some(format!("MPREb_{name}")) };
         let mut q = queue(&["a", "b", "a"], 0, Repeat::Off);
@@ -1187,6 +1498,15 @@ mod tests {
         assert!(!q.name_album("a", &album("Other")));
         assert!(!q.name_album("gone", &album("Found")));
         assert_eq!(q.current().and_then(|t| t.album.as_ref()).map(|a| a.name.as_str()), Some("Found"));
+    }
+
+    #[test]
+    fn a_songs_length_comes_from_whichever_entry_has_it() {
+        let mut q = queue(&["a", "b", "a"], 0, Repeat::Off);
+        q.entries[2].track.duration = Some(245);
+        assert_eq!(q.duration("a"), Some(245));
+        assert_eq!(q.duration("b"), None);
+        assert_eq!(q.duration("gone"), None);
     }
 
     fn queue(songs: &[&str], index: usize, repeat: Repeat) -> Queue {
@@ -1340,6 +1660,36 @@ mod tests {
         q.drop_explicit();
         assert_eq!(ids(&q), ["a", "b", "d"]);
         assert_eq!(picked(&q), [0]);
+    }
+
+    #[test]
+    fn unpicking_the_last_queue_row_exits_selection_unless_select_mode_is_on() {
+        let mut sel = super::Picked::default();
+        sel.only(1);
+        assert!(sel.on && !sel.mode);
+        sel.pick(1, false);
+        assert!(!sel.on && sel.rows.is_empty() && sel.anchor.is_none());
+
+        // From the Select button: unpicking the last row stays in Select mode.
+        sel.start();
+        sel.pick(1, false);
+        sel.pick(1, false);
+        assert!(sel.on && sel.mode && sel.rows.is_empty());
+    }
+
+    #[test]
+    fn select_none_in_the_queue_exits_selection_unless_select_mode_is_on() {
+        let mut sel = super::Picked::default();
+        sel.only(1);
+        sel.pick_all(3);
+        assert_eq!(sel.rows, [0, 1, 2].into());
+        sel.pick_all(3);
+        assert_eq!(sel, super::Picked::default(), "Select none after a click's pick ends picking");
+
+        sel.start();
+        sel.pick_all(3);
+        sel.pick_all(3);
+        assert!(sel.on && sel.mode && sel.rows.is_empty(), "from the Select button, picking goes on");
     }
 
     fn picked(q: &Queue) -> Vec<usize> {
@@ -1537,6 +1887,91 @@ mod tests {
     }
 
     #[test]
+    fn a_queue_thats_anothers_has_no_chips() {
+        let mut q = queue(&["now", "r1"], 0, Repeat::Off);
+        q.chips = vec![RadioChip { title: "Discover".into(), mix: "discover".into(), selected: false }];
+        assert!(q.chips_shown(true).is_empty());
+        assert_eq!(q.chips_shown(false).len(), 1);
+    }
+
+    #[test]
+    fn a_radio_queue_back_unchanged_still_takes_a_chips_mix() {
+        let mut q = queue(&["seed"], 0, Repeat::Off);
+        q.add_radio("seed", vec![track("r1"), track("r2")]);
+        q.play_next(track("mine"));
+        q.chips = vec![RadioChip { title: "All".into(), mix: "all".into(), selected: true }, RadioChip { title: "Popular".into(), mix: "popular".into(), selected: false }];
+        let mixes = q.mixes();
+        // As it comes back: songs only.
+        q.adopt(q.entries.iter().map(|e| e.track.clone()).collect(), 0, None);
+        q.keep_mixes(mixes);
+        q.take_mix(Some("popular"), "seed", &[track("p1")]);
+        q.add_radio("seed", vec![track("p1")]);
+        assert_eq!(ids(&q), vec!["seed", "mine", "p1"]);
+        assert!(!q.chips[0].selected && q.chips[1].selected);
+    }
+
+    #[test]
+    fn a_chips_mix_takes_the_place_of_the_radio_songs_to_come() {
+        let chip = |mix: &str, selected| RadioChip { title: mix.to_uppercase(), mix: mix.into(), selected };
+        let selected = |q: &Queue| q.chips.iter().filter(|c| c.selected).map(|c| c.mix.clone()).collect::<Vec<_>>();
+        let mut q = queue(&["seed"], 0, Repeat::Off);
+        q.add_radio("seed", vec![track("r1"), track("r2"), track("r3")]);
+        q.chips = vec![chip("all", true), chip("discover", false)];
+        q.index = Some(1);
+        q.play_next(track("mine"));
+        q.enqueue(track("last"));
+        // A radio song queued again by hand is the listener's too.
+        q.enqueue(track("r3"));
+        assert_eq!(ids(&q), ["seed", "r1", "mine", "r2", "r3", "last", "r3"]);
+
+        // Those played and the one playing stay, and so do the ones added by hand.
+        let mix = vec![track("seed"), track("d1"), track("last"), track("r2")];
+        q.take_mix(Some("discover"), "r1", &mix);
+        q.add_radio("r1", mix);
+        assert_eq!(ids(&q), ["seed", "r1", "mine", "last", "r3", "d1", "r2"]);
+        assert_eq!((q.current().unwrap().id.as_str(), selected(&q)), ("r1", vec!["discover".to_owned()]));
+
+        // One with nothing new to it leaves the songs to come where they are.
+        for none in [vec![], vec![track("r1"), track("seed"), track("mine")]] {
+            q.take_mix(None, "r1", &none);
+            assert_eq!((ids(&q), selected(&q)), (vec!["seed", "r1", "mine", "last", "r3", "d1", "r2"], vec!["discover".to_owned()]));
+        }
+
+        // Cleared, it has no chips to pick from, and Undo brings them back.
+        let saved = q.clear().unwrap();
+        assert!(q.chips.is_empty());
+        assert_eq!(q.restore(saved, |_| false), Some(false));
+        assert_eq!(selected(&q), ["discover"]);
+
+        // One that couldn't be made is the song's own radio.
+        q.take_mix(None, "r1", &[track("d2")]);
+        assert_eq!((ids(&q), selected(&q)), (vec!["seed", "r1", "mine", "last", "r3"], vec!["all".to_owned()]));
+
+        // Another queue has no radio yet.
+        q.replace(vec![track("a")], 0, None);
+        assert!(q.chips.is_empty());
+    }
+
+    #[test]
+    fn a_radio_song_moved_to_play_next_is_the_listeners() {
+        let mut q = queue(&["seed"], 0, Repeat::Off);
+        q.add_radio("seed", vec![track("r1"), track("r2"), track("r3")]);
+        assert!(q.move_next(2));
+        assert_eq!(ids(&q), ["seed", "r2", "r1", "r3"]);
+        // One that's next already is too, and the one playing stays as it is.
+        assert!(!q.move_next(1) && !q.move_next(0) && !q.move_next(9));
+        q.enqueue_up_next(track("mine"));
+        assert_eq!(ids(&q), ["seed", "r2", "mine", "r1", "r3"]);
+        q.take_mix(None, "seed", &[track("d1")]);
+        assert_eq!(ids(&q), ["seed", "r2", "mine"]);
+        // One played before comes back after the one playing.
+        q.index = Some(2);
+        assert!(q.move_next(0));
+        assert_eq!((ids(&q), q.index), (vec!["r2", "mine", "seed"], Some(1)));
+        assert!(q.entries[2].queued);
+    }
+
+    #[test]
     fn radio_from_the_song_playing_keeps_it() {
         let mut q = queue(&["a", "b", "c"], 1, Repeat::Off);
         q.fill = filling("PL1", 1);
@@ -1593,6 +2028,21 @@ mod tests {
         assert!(q.fill.is_none());
         assert!(q.advance());
         assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn a_queue_runs_low_only_while_it_fills() {
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(["a", "b", "c", "d"].map(track).into(), 0, filling("PL1", 1));
+        let none = hidden(&[]);
+        assert!(!q.runs_low("PL1", 1, 3, &none) && q.runs_low("PL1", 1, 4, &none));
+        assert!(q.runs_low("PL1", 1, 3, &hidden(&["c"])), "a hidden song won't play");
+        q.advance();
+        assert!(q.runs_low("PL1", 1, 3, &none));
+        assert!(!q.runs_low("PL1", 2, 3, &none) && !q.runs_low("PL2", 1, 3, &none), "another list's or load's");
+        // The last page is in.
+        q.fill_from("PL1", 1, Vec::<Track>::new(), false, true);
+        assert!(!q.runs_low("PL1", 1, 3, &none));
     }
 
     #[test]
@@ -1814,8 +2264,17 @@ mod tests {
         assert_eq!(back.entries.len(), 8);
     }
 
-    fn hidden(ids: &[&str]) -> std::collections::HashSet<String> {
-        ids.iter().map(|s| s.to_string()).collect()
+    fn hidden(ids: &[&str]) -> crate::ui::hidden::Hidden {
+        crate::ui::hidden::Hidden { songs: ids.iter().map(|s| s.to_string()).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn only_hidden_songs_to_come_is_the_end() {
+        let q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        assert!(!q.at_end_past(&hidden(&["b"])) && !q.at_end_past(&hidden(&[])));
+        assert!(q.at_end_past(&hidden(&["b", "c"])));
+        assert!(queue(&["a", "b"], 1, Repeat::Off).at_end_past(&hidden(&[])));
+        assert!(!Queue::new(Repeat::Off).at_end_past(&hidden(&[])));
     }
 
     #[test]
@@ -1864,6 +2323,31 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_artists_songs_play_from_their_own_list_but_not_ones_added_after() {
+        let mut h = crate::ui::hidden::Hidden::default();
+        h.set_artist(&["UC1".into()], "Artist", true);
+        let by = |id: &str| Track { id: id.into(), artists: vec![crate::model::Link { name: "Artist".into(), id: Some("UC1".into()) }], ..Default::default() };
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(vec![by("a"), by("b"), by("c")], 0, None));
+        assert!(q.at_end_past(&h) && !q.advance_past(&h));
+        q.hidden_asked = true;
+        assert!(!q.at_end_past(&h));
+        assert_eq!(q.gapless_next(false, &h).map(|t| t.id.as_str()), Some("b"));
+        assert!(q.advance_past(&h));
+        assert_eq!(q.index, Some(1));
+        // One of them hidden by itself is still skipped.
+        h.set_song(&by("c"), true);
+        assert!(!q.advance_past(&h));
+        h.unhide_song("c");
+        q.enqueue(by("d"));
+        assert!(q.advance_past(&h) && !q.advance_past(&h));
+        assert_eq!(q.index, Some(2));
+        // Another queue starts over.
+        assert!(q.replace(vec![by("a"), by("b")], 0, None));
+        assert!(!q.advance_past(&h));
+    }
+
+    #[test]
     fn repeat_one_doesnt_replay_a_hidden_song() {
         let q = queue(&["a", "b"], 0, Repeat::One);
         assert!(q.repeats_one(&hidden(&[])));
@@ -1880,5 +2364,62 @@ mod tests {
         let q = queue(&["a", "b"], 1, Repeat::All);
         assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("a"));
         assert!(q.gapless_next(false, &hidden(&["a"])).is_none());
+    }
+
+    #[test]
+    fn a_queue_back_from_elsewhere_keeps_what_was_added() {
+        let mut q = queue(&["now", "p1", "p2"], 0, Repeat::Off);
+        q.enqueue_up_next(track("a"));
+        q.enqueue_up_next(track("b"));
+        assert_eq!(q.added_to_come(), ["a", "b"]);
+        let mut back = queue(&["now", "a", "b", "p1"], 0, Repeat::Off);
+        back.mark_added(&q.added_to_come());
+        back.enqueue_up_next(track("c"));
+        assert_eq!(ids(&back), vec!["now", "a", "b", "c", "p1"]);
+    }
+
+    #[test]
+    fn songs_added_on_the_other_device_stay_ahead_of_the_next_add() {
+        let mut q = queue(&["now", "theirs", "a", "b", "p1", "a"], 0, Repeat::Off);
+        q.mark_added(&["a".to_owned(), "b".to_owned()]);
+        assert_eq!(q.added_to_come(), ["theirs", "a", "b"]);
+        q.enqueue_up_next(track("c"));
+        assert_eq!(ids(&q), vec!["now", "theirs", "a", "b", "c", "p1", "a"]);
+    }
+
+    #[test]
+    fn a_copy_far_down_isnt_a_block_of_added_songs() {
+        let at = |others: usize| added_block(std::iter::repeat_n("p", others).chain(["a"]), &["a"]);
+        assert_eq!(at(20), (vec![true], 21));
+        assert_eq!(at(21), (vec![false], 0));
+    }
+
+    #[test]
+    fn enqueue_up_next_inserts_in_fifo_order_ahead_of_remaining_tracks() {
+        let mut q = queue(&["now", "p1", "p2"], 0, Repeat::Off);
+        assert!(!q.enqueue_up_next(track("a")));
+        assert!(!q.enqueue_up_next(track("b")));
+        assert_eq!(ids(&q), vec!["now", "a", "b", "p1", "p2"]);
+
+        // Play next goes immediately after the current track; subsequent up-next additions follow the block.
+        assert!(!q.play_next(track("c")));
+        assert!(!q.enqueue_up_next(track("d")));
+        assert_eq!(ids(&q), vec!["now", "c", "a", "b", "d", "p1", "p2"]);
+
+        // Advancing into the queued block keeps appending before the remaining playlist tracks.
+        q.index = Some(1);
+        assert!(!q.enqueue_up_next(track("e")));
+        assert_eq!(ids(&q), vec!["now", "c", "a", "b", "d", "e", "p1", "p2"]);
+    }
+
+    #[test]
+    fn add_many_up_next_preserves_order_and_starts_an_empty_queue() {
+        let mut empty = Queue::new(Repeat::Off);
+        assert!(empty.add_many_up_next(vec![track("a").into(), track("b").into()]));
+        assert_eq!((ids(&empty), empty.index), (vec!["a", "b"], Some(0)));
+
+        let mut q = queue(&["now", "p1"], 0, Repeat::Off);
+        assert!(!q.add_many_up_next(vec![track("x").into(), track("y").into()]));
+        assert_eq!(ids(&q), vec!["now", "x", "y", "p1"]);
     }
 }

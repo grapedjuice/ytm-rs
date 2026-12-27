@@ -8,6 +8,7 @@ discord-hide-details-desc = केवल वही दिखाएँ जो स
 discord-status = Discord स्थिति
 discord-status-text = स्थिति पाठ
 discord-status-text-desc = सदस्य सूची में अपने नाम के नीचे पहली पंक्ति चुनें। प्रोफ़ाइल कार्ड हमेशा ऐप का नाम दिखाता है.
+discord-status-both-desc = आपके नाम के नीचे दोनों पंक्तियाँ “पंक्ति 1 - पंक्ति 2” के रूप में दिखती हैं। प्रोफ़ाइल कार्ड की पहली पंक्ति भी दोनों दिखाती है।
 discord-app-name = ऐप का नाम
 discord-app-name-desc = Discord में “{ $name }” को प्रतिस्थापित करता है। मूल रखने के लिए इसे खाली छोड़ दें।
 discord-card = Discord कार्ड

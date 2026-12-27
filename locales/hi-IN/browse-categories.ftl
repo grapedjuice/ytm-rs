@@ -45,3 +45,5 @@ genre-schlager = श्लेगर
 genre-soundtracks = साउंडट्रैक और संगीत
 home-throwback = थ्रोबैक
 home-song-mixes = गीत मिश्रण
+home-section-options = { $title } के विकल्प
+home-hide-section = यह सेक्शन छिपाएँ

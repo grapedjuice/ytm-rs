@@ -24,11 +24,12 @@ pub enum Cmd {
     VolumeDown,
     Recognize,
     ToggleWindow,
+    SwitchDevice,
     OpenSettings,
 }
 
 impl Cmd {
-    pub const GLOBAL: [Cmd; 7] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize, Self::ToggleWindow];
+    pub const GLOBAL: [Cmd; 8] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize, Self::ToggleWindow, Self::SwitchDevice];
 
     fn all() -> impl Iterator<Item = Cmd> {
         Self::GLOBAL.into_iter().chain([Self::OpenSettings])
@@ -43,6 +44,7 @@ impl Cmd {
             Self::VolumeDown => crate::tr!("window-keyboard-volume-down"),
             Self::Recognize => crate::tr!("recognize-song"),
             Self::ToggleWindow => crate::tr!("settings-shortcut-toggle-window"),
+            Self::SwitchDevice => crate::tr!("settings-shortcut-device"),
             Self::OpenSettings => crate::tr!("settings-shortcut-open-settings"),
         }
     }
@@ -59,6 +61,7 @@ pub struct Bindings {
     volume_down: String,
     recognize: String,
     toggle_window: String,
+    switch_device: String,
     open_settings: String,
     /// Off: none of them is registered, and each keeps its combination.
     pub enabled: bool,
@@ -81,6 +84,7 @@ impl Default for Bindings {
             // None until it's set: a combination taken from every app on upgrade isn't asked for.
             recognize: String::new(),
             toggle_window: String::new(),
+            switch_device: String::new(),
             // The Mac app menu already has Settings… on ⌘,.
             open_settings: if cfg!(target_os = "macos") { String::new() } else { "control+Comma".to_owned() },
             enabled: true,
@@ -100,6 +104,7 @@ impl Bindings {
             Cmd::VolumeDown => &self.volume_down,
             Cmd::Recognize => &self.recognize,
             Cmd::ToggleWindow => &self.toggle_window,
+            Cmd::SwitchDevice => &self.switch_device,
             Cmd::OpenSettings => &self.open_settings,
         }
     }
@@ -113,6 +118,7 @@ impl Bindings {
             Cmd::VolumeDown => &mut self.volume_down,
             Cmd::Recognize => &mut self.recognize,
             Cmd::ToggleWindow => &mut self.toggle_window,
+            Cmd::SwitchDevice => &mut self.switch_device,
             Cmd::OpenSettings => &mut self.open_settings,
         };
         *slot = combo;

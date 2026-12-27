@@ -28,9 +28,16 @@ status-uploading = Importation en cours : { $count }
 status-liking = Ajout de « J’aime » : { $count }…
 status-downloading = Téléchargement de « { $title } »
 status-downloaded = « { $title } » téléchargé
+status-playlist-exported = « { $title } » exportée
+status-export-repeated-page = YouTube Music a renvoyé deux fois la même page de cette playlist, elle n’a donc pas été exportée. Réessayez plus tard.
 status-deleted = « { $title } » supprimé
 status-playlist-loading = Cette playlist est toujours en cours de chargement. Réessayez dans un instant.
 status-playlist-reload = YouTube Music n’a pas indiqué la position des titres. Rechargez la playlist et réessayez.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Son propre de ce titre oublié
+       *[other] Son propre de { $count } titres oublié
+    }
 status-queue-changed = La file d’attente a changé. L’action ne peut plus être annulée.
 status-video-unavailable = Impossible d’afficher cette vidéo
 status-upload-deleted = Supprimé de vos titres importés

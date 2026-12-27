@@ -1,4 +1,4 @@
-# Translating ytm-rs
+# Translating Aeri
 
 Thanks for helping! The app's own text (its buttons, menus, settings and notices) lives in `locales/`, one folder per language. English, in `locales/en-US/`, is the source.
 
@@ -30,6 +30,24 @@ likes-removed = { $count ->
 - `{ $count }`, `{ $name }` and the like are filled in by the app. Keep them as they are; you can move them anywhere in the sentence.
 - Lines with `[one]` and `*[other]` pick a wording by number. Give the forms your language uses: Indonesian needs only `*[other]`; Arabic uses `[zero]`, `[one]`, `[two]`, `[few]`, `[many]` and `*[other]`. Keep the `*` on the last one. The [Fluent guide](https://projectfluent.org/fluent/guide/selectors.html) has more.
 - Anything you haven't translated yet shows in English, so a partly done language still works.
+
+## Catching up an existing translation
+
+The app gains text all the time, so a finished language falls behind. To list what yours lacks, run this in the repository's folder, with your language's folder name. It needs [Node](https://nodejs.org) 22 or later, but not Rust:
+
+```
+node .github/scripts/translations.cjs zh-TW
+```
+
+Each missing message is shown in English under the file it belongs in, ready to paste there and translate. Without a language, the command shows how much of the app every language covers. That table is also in the summary of each [Tests run](https://github.com/grapedjuice/aeri/actions/workflows/tests.yml) on GitHub, and **Settings › General › Language** shows the percent beside each language.
+
+This finds missing messages, not English text that was reworded after you translated it. To see what was added or reworded since a date, such as when you last worked on your language:
+
+```
+git log -p --since=2026-12-01 -- locales/en-US
+```
+
+Lines starting with `-` are the old text, and lines starting with `+` the new.
 
 ## Tips
 

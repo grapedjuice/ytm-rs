@@ -21,7 +21,7 @@ const BEAT_MS: i64 = 10 * 60 * 1000;
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = req.url()?;
     if url.path() == "/" {
-        return Response::ok("ytm-rs jam server");
+        return Response::ok("Aeri jam server");
     }
     if url.path() == "/stats" {
         return stats_stub(&env)?.fetch_with_str("https://stats/stats").await;

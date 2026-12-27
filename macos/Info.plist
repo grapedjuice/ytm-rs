@@ -4,8 +4,10 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<!-- Not the name people see: Finder shows the one in InfoPlist.strings only when this
+	     is the bundle's file name, which stays ytm-rs.app for copies that update themselves. -->
 	<key>CFBundleDisplayName</key>
-	<string>YT Music</string>
+	<string>ytm-rs</string>
 	<key>CFBundleExecutable</key>
 	<string>ytm-rs</string>
 	<key>CFBundleIconFile</key>
@@ -15,7 +17,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>YT Music</string>
+	<string>Aeri</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -24,6 +26,8 @@
 	<string>@VERSION@</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
 	<key>NSAudioCaptureUsageDescription</key>

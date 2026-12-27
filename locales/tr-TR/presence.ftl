@@ -8,6 +8,7 @@ discord-hide-details-desc = Yalnızca çalan müziği göster. Hiçbir parça ay
 discord-status = Discord durumu
 discord-status-text = Durum metni
 discord-status-text-desc = Üye listesinde adınızın altındaki ilk satırı seçin. Profil kartında her zaman uygulamanın adı gösterilir.
+discord-status-both-desc = Adınızın altındaki her iki satırı “Satır 1 - Satır 2” olarak gösterir. Profil kartının ilk satırı da ikisini birden gösterir.
 discord-app-name = Uygulama adı
 discord-app-name-desc = Discord'deki “{ $name }”nin yerine geçer. Orijinali korumak için boş bırakın.
 discord-card = Discord kartı

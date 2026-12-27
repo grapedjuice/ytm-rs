@@ -29,9 +29,17 @@ status-uploading = מעלה רצועות: { $count }…
 status-liking = נותן לייק לרצועות: { $count }…
 status-downloading = מוריד את “{ $title }”
 status-downloaded = “{ $title }” הורד
+status-playlist-exported = “{ $title }” יוצא
+status-export-repeated-page = YouTube Music שלח את אותו עמוד של הפלייליסט הזה פעמיים, ולכן הוא לא יוצא. אפשר לנסות שוב מאוחר יותר.
 status-deleted = “{ $title }” נמחק
 status-playlist-loading = הפלייליסט עדיין נטען. אפשר לנסות שוב בעוד רגע.
 status-playlist-reload = YouTube Music לא סיפק את מיקום השירים בפלייליסט. יש לטעון אותו מחדש ולנסות שוב.
+status-song-sound-forgotten =
+    { $count ->
+        [one] השמע המותאם של השיר הזה נשכח
+        [two] השמע המותאם של שני שירים נשכח
+       *[other] השמע המותאם של { $count } שירים נשכח
+    }
 status-queue-changed = התור השתנה מאז, ולכן אי אפשר לבטל את הפעולה
 status-video-unavailable = אי אפשר להציג את הסרטון הזה
 status-upload-deleted = נמחק מההעלאות שלך

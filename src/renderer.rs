@@ -122,9 +122,9 @@ mod tests {
 
     #[test]
     fn retry_args_keep_the_launch_and_add_the_flag() {
-        let launch = ["--after=42", "ytm-rs://jam/ABC123"];
-        assert_eq!(retry_args(os(&launch), Renderer::Wgpu), ["ytm-rs://jam/ABC123", RETRY_WGPU]);
-        assert_eq!(retry_args(os(&launch), Renderer::OpenGl), ["ytm-rs://jam/ABC123", RETRY_OPENGL]);
+        let launch = ["--after=42", "aeri://jam/ABC123"];
+        assert_eq!(retry_args(os(&launch), Renderer::Wgpu), ["aeri://jam/ABC123", RETRY_WGPU]);
+        assert_eq!(retry_args(os(&launch), Renderer::OpenGl), ["aeri://jam/ABC123", RETRY_OPENGL]);
         assert_eq!(retry_args(std::iter::empty(), Renderer::Wgpu), [RETRY_WGPU]);
     }
 

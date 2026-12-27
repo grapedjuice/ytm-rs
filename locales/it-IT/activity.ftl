@@ -28,9 +28,16 @@ status-uploading = Caricamento brani: { $count }…
 status-liking = Aggiunta di «Mi piace»: { $count }…
 status-downloading = Download di «{ $title }»
 status-downloaded = «{ $title }» scaricato
+status-playlist-exported = «{ $title }» esportata
+status-export-repeated-page = YouTube Music ha inviato due volte la stessa pagina di questa playlist, quindi non è stata esportata. Riprova più tardi.
 status-deleted = “{ $title }” eliminato
 status-playlist-loading = La playlist si sta ancora caricando. Riprova tra poco.
 status-playlist-reload = YouTube Music non ha indicato la posizione dei brani. Ricarica la playlist e riprova.
+status-song-sound-forgotten =
+    { $count ->
+        [one] Suono personalizzato di questo brano dimenticato
+       *[other] Suono personalizzato di { $count } brani dimenticato
+    }
 status-queue-changed = La coda è cambiata. L’operazione non si può annullare.
 status-video-unavailable = Impossibile mostrare il video
 status-upload-deleted = Eliminato dai caricamenti

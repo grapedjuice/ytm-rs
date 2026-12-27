@@ -55,3 +55,5 @@ recognize-play = Phát
 recognize-playlist = Thêm vào danh sách phát
 recognize-cancel = Hủy
 recognize-dismiss = Đóng
+toast-lyrics-saved = Đã lưu lời bài hát
+toast-lyrics-reset-failed = Không đặt lại được lời bài hát

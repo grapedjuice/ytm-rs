@@ -45,3 +45,5 @@ genre-schlager = ชลาเกอร์
 genre-soundtracks = เพลงประกอบและละครเพลง
 home-throwback = ย้อนอดีต
 home-song-mixes = เพลงมิกซ์
+home-section-options = ตัวเลือกสำหรับ { $title }
+home-hide-section = ซ่อนส่วนนี้

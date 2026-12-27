@@ -1,4 +1,4 @@
-/* ytm-rs site. Plain CSS ports of the 21st.dev pieces used here:
+/* Aeri site. Plain CSS ports of the 21st.dev pieces used here:
    container-scroll-animation, number-ticker, feature108 tabs, glowing-effect,
    3d-marquee, animated-beam and border-beam. */
 
@@ -491,6 +491,15 @@ h2 {
 }
 .showcase__frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.015); transition: opacity 0.6s var(--ease), transform 0.9s var(--ease); }
 .showcase__frame img.is-on { opacity: 1; transform: none; }
+
+/* ---------- theme marketplace ---------- */
+.themes__more { margin: 18px 0 0; font-size: 14.5px; color: var(--ink-2); }
+.themes__more a { color: var(--ink); text-decoration-color: rgba(255, 255, 255, 0.3); text-underline-offset: 3px; }
+.market__row { max-width: var(--max); margin: 0 auto; }
+@media (min-width: 901px) { .market__row { grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); } }
+.market__row h2 { font-size: clamp(34px, 4.4vw, 52px); }
+.market__row .row__copy > .lede { margin: 20px 0 0; max-width: none; font-size: 18px; }
+.market__cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
 
 /* ---------- engine (animated-beam) ---------- */
 .beams {

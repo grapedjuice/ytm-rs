@@ -8,6 +8,7 @@ discord-hide-details-desc = Показывает только факт восп�
 discord-status = Статус Discord
 discord-status-text = Текст статуса
 discord-status-text-desc = Выберите первую строку под вашим именем в списке участников. В карточке профиля всегда видно название приложения.
+discord-status-both-desc = Показывает обе строки под вашим именем как «Строка 1 - Строка 2». Первая строка карточки профиля тоже показывает обе.
 discord-app-name = Название приложения
 discord-app-name-desc = Заменяет «{ $name }» в Discord. Оставьте поле пустым, чтобы сохранить исходное имя.
 discord-card = Карточка Discord

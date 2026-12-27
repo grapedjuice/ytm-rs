@@ -55,3 +55,5 @@ recognize-play = चलाएँ
 recognize-playlist = प्लेलिस्ट में जोड़ें
 recognize-cancel = रद्द करें
 recognize-dismiss = ख़ारिज करें
+toast-lyrics-saved = बोल सहेजे गए
+toast-lyrics-reset-failed = बोल रीसेट नहीं हो सके

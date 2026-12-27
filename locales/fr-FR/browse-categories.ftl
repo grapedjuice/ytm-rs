@@ -45,3 +45,5 @@ genre-schlager = Schlager
 genre-soundtracks = Bandes originales et comédies musicales
 home-throwback = Rétro
 home-song-mixes = Mix de titres
+home-section-options = Options pour { $title }
+home-hide-section = Masquer cette section

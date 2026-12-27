@@ -45,3 +45,5 @@ genre-schlager = Schlager
 genre-soundtracks = Soundtracks en musicals
 home-throwback = Terug in de tijd
 home-song-mixes = Nummermixen
+home-section-options = Opties voor { $title }
+home-hide-section = Deze sectie verbergen

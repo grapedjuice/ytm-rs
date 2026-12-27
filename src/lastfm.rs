@@ -64,8 +64,13 @@ static SENDING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(Default::defaul
 /// Set when Last.fm turned the saved session down, until the UI picks it up.
 static REVOKED: AtomicBool = AtomicBool::new(false);
 
+/// Text that build.rs masked.
+pub(crate) fn unmask_text(masked: &[u8], pad: &[u8]) -> Option<String> {
+    String::from_utf8(masked.iter().zip(pad).map(|(a, b)| a ^ b).collect()).ok()
+}
+
 fn unmask(masked: &[u8], pad: &[u8]) -> Option<(String, String)> {
-    let plain = String::from_utf8(masked.iter().zip(pad).map(|(a, b)| a ^ b).collect()).ok()?;
+    let plain = unmask_text(masked, pad)?;
     let (key, secret) = plain.split_once('\n')?;
     Some((key.to_owned(), secret.to_owned()))
 }
@@ -167,7 +172,7 @@ pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
                 };
                 let queue = save_session(&data_dir, credentials.as_ref(), &session)?;
                 use_session(&mut STATE.lock().unwrap(), session, queue);
-                log::info!("last.fm: signed in as {name}");
+                log::info!("last.fm: signed in");
                 return Ok(name);
             }
             // 14: not allowed yet.

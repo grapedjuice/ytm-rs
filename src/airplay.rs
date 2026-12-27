@@ -21,7 +21,7 @@ use anyhow::{Context, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 mod ap2;
-mod pair;
+pub mod pair;
 
 /// What a speaker picked was saved as before "Play on": this and its mDNS name (see
 /// `destination::Destination::parse`).
@@ -401,7 +401,7 @@ impl Rtsp {
         };
         let mut secret = [0u8; 32];
         getrandom::fill(&mut secret).map_err(|e| anyhow!("no randomness: {e}"))?;
-        let proofs = srp_client(salt, b_pub, &secret).ok_or_else(|| anyhow!("its pairing key was no good"))?;
+        let proofs = srp_client(USER, PIN, salt, b_pub, &secret).ok_or_else(|| anyhow!("its pairing key was no good"))?;
         let m3 = tlv_encode(&[(STATE, &[3]), (PUBLIC_KEY, &proofs.a_pub), (PROOF, &proofs.m1)]);
         let res = self.request("POST", Some("/pair-setup"), &hkp, Some(("application/octet-stream", &m3)))?;
         let items = tlv_decode(&res.body);
@@ -431,10 +431,24 @@ impl Rtsp {
 
     /// Sends a request and waits for the answer, which has to be 200 OK.
     fn request(&mut self, method: &str, uri: Option<&str>, headers: &[(&str, String)], body: Option<(&str, &[u8])>) -> anyhow::Result<Response> {
+        let res = self.exchange(method, uri, headers, body)?;
+        log::debug!("airplay: {method} {} → {} {:?}", uri.unwrap_or(""), res.status, res.headers);
+        match res.status {
+            200 => Ok(res),
+            401 | 403 | 470 if self.cipher.is_some() || method == "POST" => bail!(Failure::PairingRefused),
+            401 | 403 | 470 => bail!(Failure::NeedsPairing),
+            453 => bail!(Failure::Busy),
+            s => bail!("{method} failed ({s})"),
+        }
+    }
+
+    /// Sends a request and waits for the answer, whatever it says: an error only when the
+    /// connection failed.
+    fn exchange(&mut self, method: &str, uri: Option<&str>, headers: &[(&str, String)], body: Option<(&str, &[u8])>) -> anyhow::Result<Response> {
         self.cseq += 1;
         // Apple TVs answer a sender that doesn't call itself "AirPlay/…" (or "iTunes/…") with 403.
         let mut req = format!(
-            "{method} {} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: AirPlay/665.13.1 (ytm-rs/{})\r\nClient-Instance: {}\r\nDACP-ID: {}\r\nActive-Remote: {}\r\n",
+            "{method} {} RTSP/1.0\r\nCSeq: {}\r\nUser-Agent: AirPlay/665.13.1 (Aeri/{})\r\nClient-Instance: {}\r\nDACP-ID: {}\r\nActive-Remote: {}\r\n",
             uri.unwrap_or(&self.url),
             self.cseq,
             env!("CARGO_PKG_VERSION"),
@@ -457,15 +471,7 @@ impl Rtsp {
             out.extend_from_slice(body);
         }
         self.send(&out).with_context(|| method.to_owned())?;
-        let res = self.response().with_context(|| method.to_owned())?;
-        log::debug!("airplay: {method} {} → {} {:?}", uri.unwrap_or(""), res.status, res.headers);
-        match res.status {
-            200 => Ok(res),
-            401 | 403 | 470 if self.cipher.is_some() || method == "POST" => bail!(Failure::PairingRefused),
-            401 | 403 | 470 => bail!(Failure::NeedsPairing),
-            453 => bail!(Failure::Busy),
-            s => bail!("{method} failed ({s})"),
-        }
+        self.response().with_context(|| method.to_owned())
     }
 
     fn response(&mut self) -> anyhow::Result<Response> {

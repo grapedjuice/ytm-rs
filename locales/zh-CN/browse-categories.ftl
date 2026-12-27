@@ -45,3 +45,5 @@ genre-schlager = 施拉格
 genre-soundtracks = 原声带和音乐剧
 home-throwback = 回归
 home-song-mixes = 歌曲混音
+home-section-options = { $title } 的选项
+home-hide-section = 隐藏此分区

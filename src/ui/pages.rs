@@ -20,7 +20,16 @@ use crate::ytm::{Scope, Spelling};
 const CARD: f32 = 180.0;
 const CARD_WIDE: f32 = 320.0;
 
+fn scroll_to_song_id() -> egui::Id {
+    egui::Id::unique("scroll-to-song")
+}
+
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
+    if let Some(id) = app.scroll_to_song.clone() {
+        ui.ctx().data_mut(|d| d.insert_temp(scroll_to_song_id(), id));
+    } else {
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+    }
     arrive::page(ui.ctx(), app.page_changed);
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
     let rise = app.look().app.page_rise_px * (1.0 - t);
@@ -73,6 +82,9 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(40.0 + insets[1]);
     });
     app.page_scrolled = out.state.clamped_offset().y;
+    if app.scroll_to_song.is_some() && ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id()).is_none()) {
+        app.scroll_to_song = None;
+    }
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {
@@ -409,6 +421,17 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let n = shown.as_ref().map_or(tracks.len(), |s| s.len());
     // Rows on show changing mid-drag (find typed into) make it another list: the drag ends.
     let (drag_list, top) = (egui::Id::unique(("list", page)).with(&shown), ui.cursor().top());
+    if let Some(target_id) = ui.ctx().data(|d| d.get_temp::<String>(scroll_to_song_id()))
+        && let Some(k) = (0..n).find(|&k| {
+            let i = shown.as_ref().map_or(k, |s| s[k]);
+            tracks[i].id == target_id
+        })
+    {
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(scroll_to_song_id()));
+        let h = widgets::row_height(ui);
+        let rect = Rect::from_min_size(pos2(ui.cursor().left(), top + k as f32 * h), vec2(ui.available_width(), h));
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+    }
     let g = arrive::group(ui, ("list", page));
     let own_artists = album.map(page_artists);
     widgets::visible_rows(ui, n, |ui, k| {

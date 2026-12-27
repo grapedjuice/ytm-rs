@@ -649,7 +649,6 @@ settings-audio-cache-limit = चलाए गए गानों के लि�
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } में से { $used } इस्तेमाल
 settings-history = सुनने का इतिहास रखें
-settings-history-desc = आप क्या चलाते हैं और कितना सुनते हैं, यह आँकड़ों के लिए दर्ज करता है। यह इसी कंप्यूटर पर रहता है और कहीं नहीं भेजा जाता। बंद होने पर कुछ नया दर्ज नहीं होता।
 settings-history-data = सुनने का इतिहास
 settings-clear-history = इतिहास साफ़ करें
 settings-export-history = इतिहास निर्यात करें

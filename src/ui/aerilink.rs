@@ -12,7 +12,7 @@ use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
-use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, saved_sources, valid_artist};
+use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, play_id, saved_sources, valid_artist};
 use crate::audio::Normalize;
 use crate::model::Track;
 use crate::remote::RepeatMode;
@@ -165,6 +165,26 @@ enum SourceTimes {
     Read,
 }
 
+/// The plays in the history, each as it goes to a phone, with its hash: what there is to keep
+/// the same. Reading a long history takes a moment, so it's kept between looks, and read on a
+/// thread of its own when it's out of date.
+struct PlaysHere {
+    items: Arc<BTreeMap<String, Value>>,
+    hashes: BTreeMap<String, String>,
+    /// Which change of the history they're as of.
+    changes: u64,
+}
+
+#[derive(Default)]
+enum PlaysRead {
+    #[default]
+    Unread,
+    Reading(Receiver<Result<PlaysHere, ()>>),
+    Ready(PlaysHere),
+    /// The history can't be read, so its plays are left out of it all until the next start.
+    Lost,
+}
+
 /// What's kept the same as it was a frame ago, as far as a change of it is seen at no cost.
 #[derive(Clone)]
 struct Seen {
@@ -172,6 +192,8 @@ struct Seen {
     /// Held on to, so whoever changes it makes a new one.
     hidden: Arc<Hidden>,
     sources: u64,
+    /// Which change of the history's plays it is.
+    plays: u64,
 }
 
 impl Seen {
@@ -181,6 +203,7 @@ impl Seen {
             (Kind::Sound, self.sound != before.sound),
             (Kind::Hidden, !Arc::ptr_eq(&self.hidden, &before.hidden)),
             (Kind::Sources, self.sources != before.sources),
+            (Kind::Plays, self.plays != before.plays),
         ];
         changed.into_iter().filter_map(|(kind, changed)| changed.then_some(kind))
     }
@@ -209,6 +232,8 @@ pub(super) struct Phones {
     stamp: u64,
     answered: Arc<Mutex<Vec<Answered>>>,
     source_times: SourceTimes,
+    /// The plays in the history, as they're kept the same with a phone.
+    plays: PlaysRead,
     /// What phones said about their sources before this computer's own were read.
     held: Vec<Event>,
     /// This computer's own couldn't be read, so they're left out of it all for now.
@@ -308,13 +333,18 @@ impl Phones {
             self.changed.clear();
             // Its connection ended with it. Nothing more is looked at for it.
             self.connected.clear();
-        } else if !self.link.shares_sources() {
-            ledger.forget_sources(data_dir);
+            // Nothing's left to read, and what's being read now is of no use either.
+            self.source_times = SourceTimes::Read;
         } else {
-            return;
+            if !self.link.shares_sources() {
+                ledger.forget_sources(data_dir);
+                // Nothing's left to read, and what's being read now is of no use either.
+                self.source_times = SourceTimes::Read;
+            }
+            if !self.link.shares_plays() {
+                ledger.forget_plays(data_dir);
+            }
         }
-        // Nothing's left to read, and what's being read now is of no use either.
-        self.source_times = SourceTimes::Read;
     }
 }
 
@@ -419,6 +449,8 @@ impl App {
             }
             return;
         }
+        // Before it starts, and at every change: with the history off, none of it is shared.
+        self.phones.link.keep_plays(self.listening.on());
         if !self.phones.link.is_running() {
             let dir = self.backend.data_dir().to_owned();
             let stamp = self.phones.stamp;
@@ -463,8 +495,8 @@ impl App {
             }
         }
         self.tell_new_phones();
-        // Nor does anything draw one when the sources have been read, which is in a moment.
-        let waiting = !self.phones.held.is_empty() || self.phones.connected.iter().any(|p| p.untold.contains(&Kind::Sources));
+        // Nor does anything draw one when the sources or the plays have been read, which is in a moment.
+        let waiting = !self.phones.held.is_empty() || self.phones.connected.iter().any(|p| p.untold.contains(&Kind::Sources) || p.untold.contains(&Kind::Plays));
         if waiting && !crate::sources::loaded() {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
@@ -568,6 +600,7 @@ impl App {
             sound: (self.usual_sound().eq, self.eq_no_clip, self.normalize),
             hidden: Arc::clone(&self.hiding),
             sources: crate::sources::changes(),
+            plays: self.listening.changes(),
         };
         if let Some(before) = &self.phones.seen {
             for kind in now.changed(before) {
@@ -644,6 +677,13 @@ impl App {
                         false => {}
                     }
                 }
+                // The plays are read in a moment, on a thread of their own: until then what
+                // says anything of them waits, so nothing looks all deleted.
+                Event::Asked { serial, ask, room } if ask.kind() == Some(Kind::Plays) => match self.plays_known() {
+                    Some(true) => self.on_phone(serial, ask),
+                    Some(false) => {}
+                    None => self.phones.held.push(Event::Asked { serial, ask, room }),
+                },
                 Event::Asked { serial, ask, room } if ask.kind() == Some(Kind::Sources) => match self.sources_known() {
                     Some(true) => self.on_phone(serial, ask),
                     Some(false) => {}
@@ -1019,11 +1059,58 @@ impl App {
         true
     }
 
+    /// Whether the plays in the history are known, so that they can be kept the same with a
+    /// phone. `None`: not yet, they're still being read. `Some(false)`: the history is switched
+    /// off, so nothing of it is told, sent or taken in, and nothing noted of it. Or it can't be
+    /// read, so its plays are left out of it all until the next start, rather than all look
+    /// deleted.
+    fn plays_known(&mut self) -> Option<bool> {
+        if !self.listening.on() {
+            return Some(false);
+        }
+        let changes = self.listening.changes();
+        let read = match &mut self.phones.plays {
+            PlaysRead::Reading(read) => match read.try_recv() {
+                Ok(Ok(here)) => Some(Ok(here)),
+                Ok(Err(())) => {
+                    log::warn!("link: the history can't be read, so its plays aren't kept the same with a phone until the next start");
+                    Some(Err(()))
+                }
+                Err(TryRecvError::Empty) => return None,
+                // As if it couldn't be read.
+                Err(TryRecvError::Disconnected) => Some(Err(())),
+            },
+            _ => None,
+        };
+        match read {
+            Some(Ok(here)) => self.phones.plays = PlaysRead::Ready(here),
+            Some(Err(())) => self.phones.plays = PlaysRead::Lost,
+            None => {}
+        }
+        let fresh = matches!(&self.phones.plays, PlaysRead::Ready(here) if here.changes == changes);
+        if !matches!(self.phones.plays, PlaysRead::Lost) && !fresh {
+            let (tx, read) = bounded(1);
+            let b = self.backend.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(read_plays(b.data_dir(), changes));
+                b.wake();
+            });
+            self.phones.plays = PlaysRead::Reading(read);
+            return None;
+        }
+        Some(fresh)
+    }
+
     /// Look at `kind` for what changed here since the last time, and tell the phones.
     fn look_for_changes(&mut self, kind: Kind) {
         let changed = self.phones.changed.remove(&kind).map_or_else(crate::unix_ms, |(at, _)| at);
         // The sources, only once there's a phone they're shared with.
         if kind == Kind::Sources && !(self.phones.link.shares_sources() && self.sources_known() == Some(true)) {
+            return;
+        }
+        // The plays likewise, and only once they've been read: without them everything would
+        // look deleted.
+        if kind == Kind::Plays && !(self.phones.link.shares_plays() && self.plays_known() == Some(true)) {
             return;
         }
         let here = self.hashes(kind);
@@ -1039,9 +1126,10 @@ impl App {
     /// A phone that just connected is told when each thing last changed.
     fn tell_new_phones(&mut self) {
         for i in 0..self.phones.connected.len() {
-            // The sources once they've been read.
+            // The sources once they've been read, and the plays likewise.
             let sources = self.phones.connected[i].untold.contains(&Kind::Sources) && self.sources_known() == Some(true);
-            let ready: Vec<Kind> = self.phones.connected[i].untold.iter().copied().filter(|k| *k != Kind::Sources || sources).collect();
+            let plays = self.phones.connected[i].untold.contains(&Kind::Plays) && self.plays_known() == Some(true);
+            let ready: Vec<Kind> = self.phones.connected[i].untold.iter().copied().filter(|k| *k != Kind::Sources || sources).filter(|k| *k != Kind::Plays || plays).collect();
             for kind in ready {
                 self.look_for_changes(kind);
                 let phones = &mut self.phones;
@@ -1109,8 +1197,9 @@ impl App {
         self.look_for_changes(kind);
         let (now, since) = (crate::unix_ms(), self.phones.since(serial, kind));
         let Some(ledger) = &self.phones.ledger else { return };
-        let mut coming = 0;
-        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now, coming, since) {
+        // Counted once for the whole message: one item of it is not the time to go over them all.
+        let (held, mut coming) = (ledger.held(kind), 0);
+        items.retain_mut(|item| match ledger.accepts(kind, &item.id, item.at, item.data.is_none(), now, held, coming, since) {
             Some(at) => {
                 item.at = at;
                 coming += 1;
@@ -1126,6 +1215,7 @@ impl App {
             Kind::Sound => self.take_sound(&items),
             Kind::Hidden => self.change_hidden(|h| take_hidden(h, &items)),
             Kind::Sources => return self.take_sources(serial, items),
+            Kind::Plays => return self.take_plays(serial, items),
         }
         let items: Vec<(String, When, bool)> = items.into_iter().map(|i| (i.id, i.at, i.data.is_some())).collect();
         self.note_taken(kind, &items, Some(serial));
@@ -1156,16 +1246,60 @@ impl App {
 
     /// What there is here of `kind` that's kept the same, each with its hash.
     fn hashes(&self, kind: Kind) -> BTreeMap<String, String> {
-        self.values(kind).into_iter().map(|(id, value)| (id, hash(&value.to_string()))).collect()
+        match kind {
+            // Kept beside the items: hashing a long history all over again is a lot of work.
+            Kind::Plays => match &self.phones.plays {
+                PlaysRead::Ready(here) => here.hashes.clone(),
+                _ => BTreeMap::new(),
+            },
+            _ => self.values(kind).iter().map(|(id, value)| (id.clone(), hash(&value.to_string()))).collect(),
+        }
     }
 
     /// The same, each with its value.
-    fn values(&self, kind: Kind) -> BTreeMap<String, Value> {
+    fn values(&self, kind: Kind) -> Arc<BTreeMap<String, Value>> {
         match kind {
-            Kind::Sound => sound_values(self.usual_sound().eq, self.eq_no_clip, self.normalize),
-            Kind::Hidden => hidden_values(&self.hiding),
-            Kind::Sources => source_values(&crate::sources::current()),
+            Kind::Sound => Arc::new(sound_values(self.usual_sound().eq, self.eq_no_clip, self.normalize)),
+            Kind::Hidden => Arc::new(hidden_values(&self.hiding)),
+            Kind::Sources => Arc::new(source_values(&crate::sources::current())),
+            // Nothing while they're being read: they're only asked for once they're there.
+            Kind::Plays => match &self.phones.plays {
+                PlaysRead::Ready(here) => here.items.clone(),
+                _ => Arc::default(),
+            },
         }
+    }
+
+    /// Plays a phone sent: each that isn't here already goes in, and what came is noted as it
+    /// was sent, so nothing is read again for it and nothing takes it for a change made here.
+    /// One that can't be read is no use here: it isn't asked for again.
+    fn take_plays(&mut self, serial: u64, items: Vec<Item>) {
+        let (mut taken, mut plays, mut fresh) = (Vec::new(), Vec::new(), Vec::new());
+        for item in items {
+            // The play has to be the one its id names, or it's no use here.
+            let play = item.data.as_ref().and_then(crate::history::Play::of);
+            let id = play.as_ref().and_then(|p| play_id(p.started_ms, &p.song.id));
+            if id.as_deref() != Some(item.id.as_str()) {
+                taken.push((item.id, item.at, true));
+                continue;
+            }
+            let play = play.unwrap();
+            taken.push((item.id.clone(), item.at, true));
+            fresh.push((item.id, play.value()));
+            plays.push(play);
+        }
+        if !plays.is_empty() {
+            self.listening.merge(plays);
+        }
+        // They're as good as in: the writer has them a moment later, and the next look at the
+        // history finds them there and the same.
+        if let PlaysRead::Ready(here) = &mut self.phones.plays {
+            for (id, value) in fresh {
+                here.hashes.insert(id.clone(), play_hash(&id));
+                Arc::make_mut(&mut here.items).insert(id, value);
+            }
+        }
+        self.note_taken(Kind::Plays, &taken, Some(serial));
     }
 
     /// The usual sound: a song's own, playing now, stays.
@@ -1261,10 +1395,11 @@ impl App {
         let before = list.clone();
         let (mut taken, mut added, mut away) = (Vec::new(), 0_u32, false);
         let Some(ledger) = &self.phones.ledger else { return };
+        let held = ledger.held(Kind::Sources);
         for (id, at, answer) in answered.sources {
             match answer {
                 // It changed here while it was asked.
-                _ if ledger.accepts(Kind::Sources, &id, at, false, now, 0, answered.since).is_none() => continue,
+                _ if ledger.accepts(Kind::Sources, &id, at, false, now, held, 0, answered.since).is_none() => continue,
                 // Not marked: asked for again the next time the phone connects.
                 Err(AddError::Unreachable) => {
                     away = true;
@@ -1281,7 +1416,7 @@ impl App {
             }
             taken.push((id, at, true));
         }
-        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, 0, answered.since).is_some()) {
+        if let Some(Order { ids, at }) = answered.order.filter(|o| ledger.accepts(Kind::Sources, ORDER, o.at, false, now, held, 0, answered.since).is_some()) {
             put_in_order(&mut list, &ids);
             // With one still to come it's asked for again as well: it has that one's place.
             if !away {
@@ -1298,6 +1433,28 @@ impl App {
             self.toast(tr!("settings-link-sources-added", count = added, name = answered.from.as_str()));
         }
     }
+
+    /// Everything kept the same with the phones is looked at now, and each of them told all
+    /// there is of it, so that it asks for whatever it hasn't got.
+    fn sync_now(&mut self) {
+        for kind in Kind::ALL {
+            self.look_for_changes(kind);
+        }
+        let Some(ledger) = self.phones.ledger.as_ref() else { return };
+        for p in &self.phones.connected {
+            for kind in Kind::ALL {
+                if !p.kinds.contains(&kind) || p.untold.contains(&kind) {
+                    continue;
+                }
+                let since = p.since.of(kind);
+                let times = ledger.times(kind, None, since);
+                if times.is_empty() {
+                    self.phones.link.send(p.serial, &json!({ "t": "list", "kind": kind.key(), "items": {} }));
+                }
+                self.phones.send_times(p.serial, kind, &times);
+            }
+        }
+    }
 }
 
 /// Each as the settings save it.
@@ -1309,6 +1466,34 @@ fn sound_values(eq: Eq, no_clip: bool, normalize: Normalize) -> BTreeMap<String,
         ("eq_no_clip".to_owned(), b(no_clip).into()),
         ("normalize".to_owned(), normalize.key().into()),
     ])
+}
+
+/// The history's plays as they're kept the same with a phone, or why they can't be read. For a
+/// thread of its own: reading a long history takes a moment. `changes` is which change of them
+/// they're as of, so that what changed while they were being read is looked at again.
+fn read_plays(dir: &Path, changes: u64) -> Result<PlaysHere, ()> {
+    let plays = crate::history::plays(dir).map_err(|e| {
+        log::warn!("link: the history can't be read: {e:#}");
+    })?;
+    Ok(play_items(plays.unwrap_or_default(), changes))
+}
+
+/// A play's hash, of its id alone: a song's details can be put differently here than on the
+/// phone, which is no change to the play.
+fn play_hash(id: &str) -> String {
+    hash(id)
+}
+
+/// The plays, each by the id it's told apart by, with its hash.
+fn play_items(list: Vec<crate::history::Play>, changes: u64) -> PlaysHere {
+    let mut items = BTreeMap::new();
+    for p in list {
+        // A song that isn't one on YouTube stays on this computer: a phone can't play it.
+        let Some(id) = play_id(p.started_ms, &p.song.id) else { continue };
+        items.insert(id, p.value());
+    }
+    let hashes = items.keys().map(|id| (id.clone(), play_hash(id))).collect();
+    PlaysHere { items: Arc::new(items), hashes, changes }
 }
 
 fn hidden_values(h: &Hidden) -> BTreeMap<String, Value> {
@@ -1419,10 +1604,31 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
                         app.phones.forget_times(app.backend.data_dir());
                     }
                 });
+                divider(ui);
+                let title = tr!("settings-link-share-plays", name = phone.name.as_str());
+                let desc = tr!("settings-link-share-plays-desc", name = phone.name.as_str());
+                let mut share = phone.share_plays;
+                setting_row(ui, &title, Some(&desc), |ui| {
+                    if toggle(ui, &mut share, &title).changed() {
+                        app.phones.link.share_plays(&phone.id, share);
+                        app.phones.forget_times(app.backend.data_dir());
+                    }
+                });
                 if forget {
                     app.forget_phone(&phone.id);
                 }
             });
+        }
+        if app.phones.link.has_phones() {
+            divider(ui);
+            let mut sync = false;
+            setting_row(ui, tr!("settings-link-sync"), Some(tr!("settings-link-sync-desc")), |ui| {
+                sync = pill(ui, tr!("settings-link-sync"), None, false).clicked();
+            });
+            if sync {
+                app.sync_now();
+                app.toast(tr!("settings-link-sync-done"));
+            }
         }
     });
 }
@@ -1455,7 +1661,7 @@ mod tests {
     #[test]
     fn a_change_here_is_seen_at_the_next_frame() {
         let changed = |a: &Seen, b: &Seen| b.changed(a).collect::<Vec<_>>();
-        let before = Seen { sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1 };
+        let before = Seen { sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1, plays: 1 };
         let mut now = before.clone();
         assert!(changed(&before, &now).is_empty());
         // As `App::change_hidden` does it: with this one held, it can't be changed in place.
@@ -1463,7 +1669,7 @@ mod tests {
         assert_eq!(changed(&before, &now), [Kind::Hidden]);
         now.sound.0.gains[3] = 2.0;
         assert_eq!(changed(&before, &now), [Kind::Sound, Kind::Hidden]);
-        let all = Seen { sources: 2, ..now };
+        let all = Seen { sources: 2, plays: 2, ..now };
         assert_eq!(changed(&before, &all), Kind::ALL);
     }
 
@@ -1610,6 +1816,33 @@ mod tests {
         assert_eq!((&values["eq"], &values["eq_no_clip"], &values["normalize"]), (&json!("1"), &json!("0"), &json!("quiet")));
         assert_eq!(values["eq_gains"], "3.5,0,0,0,0,0,0,0,0,0");
         assert_eq!(super::super::parse_gains(values["eq_gains"].as_str().unwrap()), Some(gains));
+    }
+
+    #[test]
+    fn the_plays_go_over_by_their_id_and_their_hash() {
+        let play = |id: &str, at: u64| crate::history::Play {
+            song: crate::history::Song { id: id.into(), title: format!("Song {id}"), artists: Vec::new(), album: None, length_ms: Some(200_000), art: None },
+            started_ms: at,
+            utc_offset_min: 0,
+            heard_ms: 100_000,
+            ended: "done".into(),
+            ended_ms: None,
+            context: None,
+            account: None,
+        };
+        // One of a song that isn't on YouTube stays here.
+        let here = play_items(vec![play("dQw4w9WgXcQ", 5), play("not a video id", 6)], 1);
+        assert_eq!(here.items.keys().collect::<Vec<_>>(), [&"p:5:dQw4w9WgXcQ".to_owned()]);
+        assert_eq!(here.hashes["p:5:dQw4w9WgXcQ"], play_hash("p:5:dQw4w9WgXcQ"));
+        assert_eq!(here.changes, 1);
+        // The same play of a song that's put differently hasn't changed.
+        let mut other = play("dQw4w9WgXcQ", 5);
+        other.song.title = "Another title".into();
+        other.song.artists = vec![(None, "Someone".into())];
+        assert_eq!(play_items(vec![other], 2).hashes, here.hashes);
+        // What goes over is one of a phone's own: it reads the same play back.
+        let play = play("dQw4w9WgXcQ", 5);
+        assert_eq!(crate::history::Play::of(&here.items["p:5:dQw4w9WgXcQ"]), Some(play));
     }
 
     #[test]

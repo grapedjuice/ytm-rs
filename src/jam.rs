@@ -356,7 +356,7 @@ pub fn is_video_id(id: &str) -> bool {
 }
 
 /// An https link to one of the hosts YouTube's pictures come from.
-fn youtube_image(url: &str) -> bool {
+pub(crate) fn youtube_image(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let ours = |domain: &str| host == domain || host.strip_suffix(domain).is_some_and(|sub| sub.ends_with('.'));

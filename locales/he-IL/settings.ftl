@@ -653,7 +653,6 @@ settings-audio-cache-limit = מקום לשירים שהושמעו
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } מתוך { $limit } בשימוש
 settings-history = שמירת היסטוריית האזנה
-settings-history-desc = רושמת מה מושמע וכמה ממנו נשמע, לסטטיסטיקות ההאזנה. היא נשארת במחשב הזה ולא נשלחת לשום מקום. כשהאפשרות כבויה, לא נרשם שום דבר חדש.
 settings-history-data = היסטוריית האזנה
 settings-clear-history = ניקוי ההיסטוריה
 settings-export-history = ייצוא ההיסטוריה

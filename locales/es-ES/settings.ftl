@@ -652,7 +652,6 @@ settings-audio-cache-desc = Las canciones que reproduces se guardan en la caché
 settings-audio-cache-limit = Espacio para canciones reproducidas
 settings-audio-cache-used = { $used } de { $limit } usados
 settings-history = Guardar historial de escucha
-settings-history-desc = Registra qué reproduces y cuánto escuchas, para tus estadísticas de escucha. Se queda en este equipo y no se envía a ninguna parte. Desactivado, no se registra nada nuevo.
 settings-history-data = Historial de escucha
 settings-clear-history = Borrar historial
 settings-export-history = Exportar historial

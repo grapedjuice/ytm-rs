@@ -1582,7 +1582,7 @@ impl App {
         backend.set_backup_stream(backup_stream);
         let music_premium = get("music_premium").is_some_and(|v| v == "1");
         backend.set_music_premium(music_premium);
-        // On unless turned off: it stays on this computer. Test instances keep nothing.
+        // On unless turned off: it's only shared with a phone that's switched on for it. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
         let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");

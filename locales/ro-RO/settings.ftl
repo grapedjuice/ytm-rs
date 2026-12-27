@@ -727,7 +727,6 @@ settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu f
 settings-audio-cache-limit = Spațiu pentru piesele redate
 settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
 settings-history = Păstrează istoricul de ascultare
-settings-history-desc = Notează ce asculți și cât auzi, pentru statisticile tale. Rămâne pe acest computer și nu este trimis nicăieri. Dacă e oprit, nu se mai notează nimic nou.
 settings-history-data = Istoric de ascultare
 settings-clear-history = Golește istoricul
 settings-export-history = Exportă istoricul

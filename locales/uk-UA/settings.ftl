@@ -651,7 +651,6 @@ settings-audio-cache-limit = Місце для прослуханих трекі
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Використано { $used } з { $limit }
 settings-history = Зберігати історію прослуховування
-settings-history-desc = Записує, що ви слухаєте і скільки прослухали, для статистики. Дані лишаються на цьому комп’ютері й нікуди не надсилаються. Якщо вимкнути, нові записи не зберігаються.
 settings-history-data = Історія прослуховування
 settings-clear-history = Очистити історію
 settings-export-history = Експортувати історію

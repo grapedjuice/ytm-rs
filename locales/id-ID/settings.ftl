@@ -733,7 +733,6 @@ settings-audio-cache-limit = Ruang untuk lagu yang diputar
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } dari { $limit } terpakai
 settings-history = Simpan riwayat dengar
-settings-history-desc = Mencatat apa yang Anda putar dan seberapa banyak yang didengar, untuk statistik. Catatan tetap di komputer ini dan tidak dikirim ke mana pun. Jika dimatikan, tidak ada catatan baru.
 settings-history-data = Riwayat dengar
 settings-clear-history = Hapus riwayat
 settings-export-history = Ekspor riwayat

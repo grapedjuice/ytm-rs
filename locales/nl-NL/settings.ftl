@@ -649,7 +649,6 @@ settings-audio-cache-limit = Ruimte voor afgespeelde nummers
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } van { $limit } gebruikt
 settings-history = Luistergeschiedenis bewaren
-settings-history-desc = Noteert wat je afspeelt en hoeveel je ervan hoort, voor je luisterstatistieken. Het blijft op deze computer en wordt nergens naartoe gestuurd. Uitgeschakeld wordt er niets nieuws genoteerd.
 settings-history-data = Luistergeschiedenis
 settings-clear-history = Geschiedenis wissen
 settings-export-history = Geschiedenis exporteren

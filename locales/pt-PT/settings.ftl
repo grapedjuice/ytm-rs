@@ -649,7 +649,6 @@ settings-audio-cache-limit = Espaço para músicas reproduzidas
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } de { $limit } usados
 settings-history = Manter histórico de reprodução
-settings-history-desc = Regista o que reproduz e quanto ouve, para as suas estatísticas. Fica neste computador e não é enviado para lado nenhum. Desligado, nada de novo é registado.
 settings-history-data = Histórico de reprodução
 settings-clear-history = Limpar histórico
 settings-export-history = Exportar histórico

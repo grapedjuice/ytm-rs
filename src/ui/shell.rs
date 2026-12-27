@@ -3474,13 +3474,14 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
     // click itself is read inside, where it's borrowed.
     let mut picked_click = None;
+    let mut played_click = false;
     area.show(ui, |ui| {
         let accent = app.accent_color();
         // Songs played from your own playlist can come out of it, by their row.
         let (editing, deleting) = (app.editing(), app.deleting().map(str::to_owned));
         let lists = &app.lists;
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
-        let (queue_state, liked, acts, has_current, drag, picked_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click);
+        let (queue_state, liked, acts, has_current, drag, picked_click, played_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click, &mut played_click);
         let queue = &queue_state.entries;
         let dur_w = widgets::list_dur_w(queue.iter().map(|e| &e.track));
         // Songs can be dragged into another order, those played and the one playing too, and
@@ -3504,16 +3505,17 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
+            let o = widgets::RowOpts { current, added, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), focused: Some(queue_state.sel.is_focused(i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
             // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
-            // toggles, and with Double-click to play picks it alone: the playing row picks
-            // like the rest.
+            // toggles, and with Double-click to play highlights it alone: the playing row
+            // behaves like the rest.
             let click = widgets::row_click(ui, &resp, false, picking, queue_state.sel.mode);
             if let Some(pick) = click.pick {
                 *picked_click = Some((i, pick));
             }
             if click.play {
+                *played_click = true;
                 // The playing row pauses/resumes instead of doing nothing.
                 acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
             }
@@ -3535,6 +3537,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     });
     if let Some((i, pick)) = picked_click {
         app.queue.sel.click(i, pick);
+    } else if played_click {
+        app.queue.sel.focused = None;
     }
     if picking {
         pick_bar(app, ui.ctx(), ui.max_rect(), salt);

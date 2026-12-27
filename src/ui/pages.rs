@@ -164,6 +164,7 @@ impl Rows {
             added: None,
             pick: false,
             selected: None,
+            focused: None,
             remove: None,
             queue_remove: None,
             album_artists: false,
@@ -422,6 +423,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
             let (album_artists, artist_col) = row_artists(&t.artists, own_artists.as_deref(), rows.artist_column);
             let o = RowOpts {
                 selected: selecting.then(|| sel.rows.contains(&i)),
+                focused: Some(sel.is_focused(page, i)),
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
                 dur_w,

@@ -2344,6 +2344,9 @@ pub struct RowOpts {
     pub pick: bool,
     /// Selecting songs: a checkbox leads the row; `Some(true)` when this one is picked.
     pub selected: Option<bool>,
+    /// Single-click highlight when Double-click to play is on (`Some(b)` when managed by
+    /// `Selection`/`Picked`, `None` for non-selectable lists).
+    pub focused: Option<bool>,
     /// The row in your own playlist, so its menu can take it out.
     pub remove: Option<PlaylistRemove>,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
@@ -2436,6 +2439,10 @@ fn double_click_id() -> egui::Id {
     egui::Id::unique("double-click-to-play")
 }
 
+fn double_click_highlight_id() -> egui::Id {
+    egui::Id::unique("double-click-highlight")
+}
+
 /// Share Settings › Playback › Double-click to play songs with track rows.
 pub fn set_double_click_to_play(ctx: &egui::Context, on: bool) {
     ctx.data_mut(|d| d.insert_temp(double_click_id(), on));
@@ -2466,12 +2473,13 @@ fn keyed(resp: &Response) -> bool {
 /// How a click picks a song row in a list that can pick songs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowPick {
+    /// Highlight the row alone without entering bulk selection (plain click with
+    /// Double-click to play on), anchoring Shift-click ranges and clearing any prior picks.
+    Only,
     /// The row joins the picks, or leaves them (Ctrl-click, or any click while picking).
     Toggle,
     /// The rows from the last one picked to this one (Shift-click).
     Range,
-    /// The row alone, as in a file list: Double-click to play's single click.
-    Only,
 }
 
 /// What a click on a song row in a list that can pick songs does: a pick, play, or both
@@ -2511,15 +2519,14 @@ pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bo
     row_click_does(click, !pick && double_click_to_play(ui), selecting, mode)
 }
 
-/// What `c` does on a song row: with Double-click to play (`double_to_play`) a mouse click
-/// picks the row alone and a double one plays it, as in a file list, except clicking the
-/// cover's play icon plays at once (its first click only: a second play of the song playing
-/// pauses it); Ctrl and Shift still add to the picks. Without, a click plays unless songs are
-/// being picked.
+/// What `c` does on a song row: with Double-click to play (`double_to_play`), a plain
+/// single click highlights the row without entering selection mode; a double click plays
+/// the row, and clicking the cover's play icon plays on one click (its first click only:
+/// a second play of the song playing pauses it). Ctrl-click, Shift-click, the checkbox,
+/// and Select mode still pick songs. Without it, a click plays unless songs are being picked.
 pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
     let plain = !c.command && !c.shift;
-    // The checkbox takes the mouse's clicks only, and with Double-click to play not the
-    // second of a double click: the first one picked the row, which put the box there.
+    // The checkbox takes the mouse's clicks only, not Enter or a double click's second click.
     let on_box = c.on_box && c.mouse && !(double_to_play && c.double);
     // Every click toggles a pick: in the Select button's mode, on the checkbox, or while
     // picking without Double-click to play.
@@ -2532,8 +2539,10 @@ pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: boo
     } else if double_to_play {
         if c.on_play && !selecting {
             RowClick { pick: None, play: !c.double }
+        } else if c.double || (c.clicked && !c.mouse) {
+            RowClick { pick: None, play: true }
         } else {
-            RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
+            RowClick { pick: c.clicked.then_some(RowPick::Only), play: false }
         }
     } else {
         RowClick { pick: None, play: c.clicked && !selecting }
@@ -2621,6 +2630,25 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if resp.enabled() && (resp.hovered() || (hovered && pointer_on(&resp))) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    let dcp = !o.pick && o.selected.is_none() && double_click_to_play(ui);
+    let focused_row = match o.focused {
+        Some(on) => dcp && on,
+        None => {
+            let key = (ui.scope_id(), t.id.clone());
+            if dcp && resp.clicked_by(egui::PointerButton::Primary) {
+                let mods = ui.input(|i| i.modifiers);
+                if resp.double_clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), None::<(egui::Id, String)>));
+                } else if !mods.command && !mods.shift {
+                    ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), Some(key.clone())));
+                }
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                ui.ctx().data_mut(|d| d.insert_temp(double_click_highlight_id(), None::<(egui::Id, String)>));
+            }
+            dcp && ui.ctx().data(|d| d.get_temp::<Option<(egui::Id, String)>>(double_click_highlight_id()).flatten()).as_ref() == Some(&key)
+        }
+    };
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
@@ -2632,8 +2660,14 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // its art shows.
     let sum = |c: Color32| c.r() as u16 + c.g() as u16 + c.b() as u16;
     let mut row_bg = if theme::light() { [theme::bg(), Color32::from_gray(212)].into_iter().min_by_key(|&c| sum(c)).unwrap_or_default() } else { theme::behind() };
-    if h > 0.0 || o.current {
-        let a = if o.current { rl.current + 0.05 * h } else { rl.hover * h };
+    if h > 0.0 || o.current || focused_row {
+        let a = if o.current {
+            rl.current + 0.05 * h
+        } else if focused_row {
+            (rl.hover * h).max(0.10)
+        } else {
+            rl.hover * h
+        };
         let fill = if o.current && !rl.current_color.is_empty() { theme::with_alpha(crate::preset::paint(&rl.current_color, o.accent), a) } else { theme::glass(a) };
         row_bg = theme::over(fill, row_bg);
         fill_rounded(ui, rect, rl.radius, fill);
@@ -5093,6 +5127,7 @@ mod double_click_tests {
             added: None,
             pick: false,
             selected,
+            focused: None,
             remove: None,
             queue_remove: None,
             album_artists: false,
@@ -5132,7 +5167,9 @@ mod double_click_tests {
             let mut output = self.ctx.run_ui(input, |ui| {
                 mid = ui.cursor().min + vec2(200.0, 24.0);
                 let selecting = sel.on(page);
-                let resp = track_row(ui, &track, &opts(selecting.then(|| sel.rows.contains(&0))), &mut Vec::new());
+                let mut o = opts(selecting.then(|| sel.rows.contains(&0)));
+                o.focused = Some(sel.is_focused(page, 0));
+                let resp = track_row(ui, &track, &o, &mut Vec::new());
                 row = Some(resp.id);
                 let click = row_click(ui, &resp, transfer, selecting, sel.active);
                 played = sel.click(page, 0, None, click);
@@ -5162,14 +5199,15 @@ mod double_click_tests {
     }
 
     #[test]
-    fn with_double_click_to_play_a_click_selects_the_row_and_a_second_one_plays_it_still_selected() {
+    fn with_double_click_to_play_a_click_highlights_without_selecting_and_a_double_click_plays() {
         let mut h = Harness::new(true);
         assert!(!h.click(Modifiers::NONE), "one click doesn't play");
-        assert!(h.sel.on(&h.page), "it selects the row, so the selection bar's actions take it");
-        assert_eq!(h.sel.rows, [0].into());
-        assert!(!h.sel.active, "not the Select button's mode");
+        assert!(!h.sel.on(&h.page), "a plain click doesn't enter bulk selection mode");
+        assert!(h.sel.rows.is_empty());
+        assert!(h.sel.is_focused(&h.page, 0), "one click highlights the row");
         assert!(h.click(Modifiers::NONE), "the second click of a double one plays");
-        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+        assert!(h.sel.rows.is_empty(), "without selecting the row");
+        assert!(!h.sel.is_focused(&h.page, 0), "double-click clears the highlight");
     }
 
     #[test]
@@ -5212,13 +5250,13 @@ mod double_click_tests {
     #[test]
     fn with_double_click_to_play_enter_plays_with_the_pointer_on_the_checkbox() {
         let mut h = Harness::new(true);
-        assert!(!h.click(Modifiers::NONE));
+        assert!(!h.click(Modifiers::COMMAND));
         assert_eq!(h.sel.rows, [0].into());
         // Past the double click's time, with the pointer resting on the checkbox.
         h.time += 1.0;
         let (row, at) = (h.row.unwrap(), h.on_box());
         h.ctx.memory_mut(|m| m.request_focus(row));
-        h.frame(vec![Event::PointerMoved(at)], false);
+        h.frame(vec![Event::ModifiersChanged(Modifiers::NONE), Event::PointerMoved(at)], false);
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         assert!(h.frame(vec![enter], false), "Enter plays, not the checkbox under the pointer");
         assert_eq!(h.sel.rows, [0].into(), "and leaves the picks alone");
@@ -5288,11 +5326,12 @@ mod double_click_tests {
         let keyed = Click { clicked: true, ..Click::default() };
         let on_box = Click { on_box: true, ..mouse() };
         let on_play = Click { on_play: true, ..mouse() };
-        // Double-click to play: a click picks the row alone, a double one plays it, and
-        // clicking the cover's play icon plays on a single click when not selecting.
+        // Double-click to play: a plain click highlights the row alone (and clears any prior
+        // picks) without entering selection mode; a double one plays; clicking the cover's
+        // play icon plays on a single click when not selecting.
         assert_eq!(row_click_does(mouse(), true, false, false), RowClick { pick: only, play: false });
         assert_eq!(row_click_does(mouse(), true, true, false), RowClick { pick: only, play: false });
-        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(on_play, true, false, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(Click { double: true, ..on_play }, true, false, false), RowClick { pick: None, play: false });
         assert_eq!(row_click_does(Click { command: true, ..on_play }, true, false, false), RowClick { pick: toggle, play: false });
@@ -5304,7 +5343,7 @@ mod double_click_tests {
         assert_eq!(row_click_does(on_box, true, true, false), RowClick { pick: toggle, play: false });
         assert_eq!(row_click_does(double, true, true, true), RowClick { pick: toggle, play: false });
         // The checkbox doesn't take a double click's second click, nor Enter.
-        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(Click { on_box: true, ..keyed }, true, true, false), RowClick { pick: None, play: true });
         // Without it, as before: a click plays, or picks while picking.
         assert_eq!(row_click_does(mouse(), false, false, false), RowClick { pick: None, play: true });
@@ -5315,37 +5354,43 @@ mod double_click_tests {
     }
 
     #[test]
-    fn a_click_picked_row_anchors_shift_click_runs_and_ctrl_click_picks() {
+    fn plain_click_highlights_anchors_shift_click_and_exits_selection() {
         let page = Page::Library(LibTab::Songs);
         let mut sel = Selection::default();
         let click = |pick| RowClick { pick: Some(pick), play: false };
+        // Plain click highlights row 2 and anchors Shift-click without entering selection mode.
         sel.click(&page, 2, None, click(RowPick::Only));
+        assert!(!sel.on(&page) && sel.rows.is_empty() && sel.is_focused(&page, 2));
+        assert!(!sel.is_focused(&Page::Home, 2), "the highlight is the page's own");
+        // Shift-click selects everything from 2 to 5 and clears the single-row highlight.
         sel.click(&page, 5, None, click(RowPick::Range));
+        assert!(sel.on(&page) && !sel.is_focused(&page, 2));
         assert_eq!(sel.rows, (2..=5).collect());
         sel.click(&page, 8, None, click(RowPick::Toggle));
         assert_eq!(sel.rows, [2, 3, 4, 5, 8].into());
-        // A plain click picks the row alone again.
+        // Plain click while rows are selected clears the picks and highlights row 3 alone.
         sel.click(&page, 3, None, click(RowPick::Only));
-        assert_eq!(sel.rows, [3].into());
-        assert!(sel.on(&page) && !sel.active);
-        assert!(!sel.on(&Page::Home), "the picks are the page's own");
+        assert!(!sel.on(&page) && sel.rows.is_empty() && sel.is_focused(&page, 3));
+        // Double-click (play) clears the highlight.
+        assert!(sel.click(&page, 3, None, RowClick { pick: None, play: true }));
+        assert!(!sel.is_focused(&page, 3));
         // Esc and Done clear them.
+        sel.click(&page, 1, None, click(RowPick::Only));
         sel.clear();
-        assert!(!sel.on(&page));
+        assert!(!sel.on(&page) && !sel.is_focused(&page, 1));
     }
 
     #[test]
-    fn in_the_queue_a_click_picks_the_row_alone_and_the_pick_button_still_toggles() {
+    fn in_the_queue_plain_click_highlights_anchors_shift_click_and_exits_selection() {
         let mut q = Picked::default();
         q.click(4, RowPick::Only);
-        assert!(q.on && !q.mode);
-        assert_eq!(q.rows, [4].into());
+        assert!(!q.on && q.rows.is_empty() && q.is_focused(4));
         q.click(6, RowPick::Range);
-        assert_eq!(q.rows, [4, 5, 6].into());
+        assert!(q.on && !q.is_focused(4) && q.rows == [4, 5, 6].into());
         q.click(1, RowPick::Only);
-        assert_eq!((q.rows.clone(), q.anchor, q.cursor), ([1].into(), Some(1), Some(1)));
+        assert!(!q.on && q.rows.is_empty() && q.is_focused(1) && q.anchor == Some(1));
         q.start();
-        assert!(q.mode && q.rows.is_empty());
+        assert!(q.mode && q.rows.is_empty() && !q.is_focused(1));
         q.click(2, RowPick::Toggle);
         q.click(2, RowPick::Toggle);
         assert!(q.rows.is_empty() && q.on);

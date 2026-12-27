@@ -112,17 +112,24 @@ pub struct Picked {
     pub anchor: Option<usize>,
     /// The row Shift+arrows extend the pick to, from `anchor`.
     pub cursor: Option<usize>,
+    /// Single-clicked row highlighted when Double-click to play is on (without entering selection mode).
+    pub focused: Option<usize>,
 }
 
 impl Picked {
+    pub fn is_focused(&self, i: usize) -> bool {
+        !self.on && self.focused == Some(i)
+    }
+
     /// Start picking, with nothing picked yet.
     pub fn start(&mut self) {
         *self = Self { on: true, mode: true, ..Self::default() };
     }
 
-    /// Pick row `i` alone, as a click does with Double-click to play on.
+    /// Highlight row `i` alone and anchor Shift-click ranges without entering selection mode,
+    /// clearing any existing picks.
     pub fn only(&mut self, i: usize) {
-        *self = Self { on: true, rows: [i].into(), anchor: Some(i), cursor: Some(i), mode: false };
+        *self = Self { on: false, mode: false, rows: Default::default(), anchor: Some(i), cursor: Some(i), focused: Some(i) };
     }
 
     /// Do what a click on row `i` picked (`widgets::row_click`).
@@ -140,6 +147,7 @@ impl Picked {
     /// Toggle row `i`, or with `range` pick every row from the last one picked by hand to it.
     pub fn pick(&mut self, i: usize, range: bool) {
         self.on = true;
+        self.focused = None;
         match self.anchor.filter(|_| range) {
             Some(a) => self.rows.extend(a.min(i)..=a.max(i)),
             None => {
@@ -280,6 +288,7 @@ impl Queue {
         self.sel.rows = self.sel.rows.iter().map(|&r| shift(r)).collect();
         self.sel.anchor = self.sel.anchor.map(shift);
         self.sel.cursor = self.sel.cursor.map(shift);
+        self.sel.focused = self.sel.focused.map(shift);
     }
 
     /// Row `i` goes: it isn't picked any more, and the songs after it move up a row.
@@ -289,6 +298,7 @@ impl Queue {
         self.sel.rows = self.sel.rows.iter().map(|&r| shift(r)).collect();
         self.sel.anchor = self.sel.anchor.filter(|&r| r != i).map(shift);
         self.sel.cursor = self.sel.cursor.filter(|&r| r != i).map(shift);
+        self.sel.focused = self.sel.focused.filter(|&r| r != i).map(shift);
     }
 
     /// The songs in another order (`move_track`): each pick follows its song, as the one
@@ -303,6 +313,7 @@ impl Queue {
         self.sel.rows = self.sel.rows.iter().map(|&r| follow(r)).collect();
         self.sel.anchor = self.sel.anchor.map(follow);
         self.sel.cursor = self.sel.cursor.map(follow);
+        self.sel.focused = self.sel.focused.map(follow);
     }
 
     pub fn shuffled(&self) -> bool {
@@ -517,11 +528,12 @@ impl Queue {
         });
         self.index = index;
         // A picked song taken out isn't picked any more, and the picks after it move up.
-        if !self.sel.rows.is_empty() {
+        if !dropped.is_empty() && (!self.sel.rows.is_empty() || self.sel.anchor.is_some() || self.sel.cursor.is_some() || self.sel.focused.is_some()) {
             let moves = |r: usize| r - dropped.iter().filter(|&&d| d < r).count();
             self.sel.rows = self.sel.rows.iter().filter(|r| dropped.binary_search(r).is_err()).map(|&r| moves(r)).collect();
             self.sel.anchor = self.sel.anchor.filter(|r| dropped.binary_search(r).is_err()).map(moves);
             self.sel.cursor = self.sel.cursor.filter(|r| dropped.binary_search(r).is_err()).map(moves);
+            self.sel.focused = self.sel.focused.filter(|r| dropped.binary_search(r).is_err()).map(moves);
         }
     }
 
@@ -1667,7 +1679,7 @@ mod tests {
     #[test]
     fn unpicking_the_last_queue_row_exits_selection_unless_select_mode_is_on() {
         let mut sel = super::Picked::default();
-        sel.only(1);
+        sel.pick(1, false);
         assert!(sel.on && !sel.mode);
         sel.pick(1, false);
         assert!(!sel.on && sel.rows.is_empty() && sel.anchor.is_none());
@@ -1682,7 +1694,7 @@ mod tests {
     #[test]
     fn select_none_in_the_queue_exits_selection_unless_select_mode_is_on() {
         let mut sel = super::Picked::default();
-        sel.only(1);
+        sel.pick(1, false);
         sel.pick_all(3);
         assert_eq!(sel.rows, [0, 1, 2].into());
         sel.pick_all(3);

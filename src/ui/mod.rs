@@ -480,6 +480,8 @@ pub struct Selection {
     /// Row indices into that page's list.
     pub rows: std::collections::BTreeSet<usize>,
     pub anchor: Option<usize>,
+    /// Single-clicked row highlighted when Double-click to play is on (without entering selection mode).
+    pub focused: Option<usize>,
     /// Select mode: a plain click picks instead of playing.
     pub active: bool,
 }
@@ -487,6 +489,10 @@ pub struct Selection {
 impl Selection {
     pub fn on(&self, page: &Page) -> bool {
         self.page.as_ref() == Some(page) && (self.active || !self.rows.is_empty())
+    }
+
+    pub fn is_focused(&self, page: &Page, i: usize) -> bool {
+        self.page.as_ref() == Some(page) && self.focused == Some(i) && self.rows.is_empty() && !self.active
     }
 
     pub fn clear(&mut self) {
@@ -498,12 +504,19 @@ impl Selection {
         *self = Self { page: Some(page.clone()), active: true, ..Self::default() };
     }
 
+    /// Highlight row `i` alone and anchor Shift-click ranges without entering selection mode,
+    /// clearing any existing picks.
+    pub fn only(&mut self, page: &Page, i: usize) {
+        *self = Self { page: Some(page.clone()), anchor: Some(i), focused: Some(i), ..Self::default() };
+    }
+
     /// Toggle row `i`, or with `range` pick every row from the last one toggled to it, as
     /// they're `shown` (a list found in or sorted; `None` is the whole list in its order).
     pub fn pick(&mut self, page: &Page, i: usize, range: bool, shown: Option<&[usize]>) {
         if self.page.as_ref() != Some(page) {
             *self = Self { page: Some(page.clone()), ..Self::default() };
         }
+        self.focused = None;
         match self.anchor.filter(|_| range) {
             Some(a) => self.rows.extend(find::run(shown, a, i)),
             None => {
@@ -515,16 +528,12 @@ impl Selection {
         }
     }
 
-    /// Pick row `i` alone, as a click does with Double-click to play on.
-    pub fn only(&mut self, page: &Page, i: usize) {
-        *self = Self { page: Some(page.clone()), rows: [i].into(), anchor: Some(i), active: false };
-    }
-
     /// Do what a click on row `i` was for (`widgets::row_click`): `true` when it plays.
     pub fn click(&mut self, page: &Page, i: usize, shown: Option<&[usize]>, click: widgets::RowClick) -> bool {
         match click.pick {
             Some(widgets::RowPick::Only) => self.only(page, i),
             Some(p) => self.pick(page, i, p == widgets::RowPick::Range, shown),
+            None if click.play => self.focused = None,
             None => {}
         }
         click.play

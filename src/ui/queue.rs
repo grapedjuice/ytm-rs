@@ -709,6 +709,34 @@ impl Queue {
         super::shuffle_with_mode(rest, done, self.shuffle_mode, |e| &e.track);
     }
 
+    /// Freshly shuffle the upcoming songs without turning shuffle off or losing the original order.
+    /// Explicitly queued, jam-added, and Smart shuffle songs stay in their slots.
+    pub fn reshuffle(&mut self) {
+        if !self.shuffled() {
+            return;
+        }
+        self.sel.clear();
+        let cur = self.index.filter(|&i| i < self.entries.len());
+        let next = cur.map_or(0, |c| c + 1);
+        if next + 1 >= self.entries.len() {
+            return;
+        }
+        let upcoming: Vec<Entry> = self.entries.drain(next..).collect();
+        let fixed: Vec<bool> = upcoming.iter().map(|e| e.queued || e.jam.is_some() || self.mixed.contains(&e.track.id)).collect();
+        let mut pool: Vec<Entry> = upcoming.iter().zip(&fixed).filter(|(_, f)| !**f).map(|(e, _)| e.clone()).collect();
+        if pool.len() > 1 {
+            super::shuffle_with_mode(&mut pool, &self.entries[..next], self.shuffle_mode, |e| &e.track);
+        }
+        let mut pool_iter = pool.into_iter();
+        for (entry, is_fixed) in upcoming.into_iter().zip(fixed) {
+            if is_fixed {
+                self.entries.push(entry);
+            } else if let Some(next_entry) = pool_iter.next() {
+                self.entries.push(next_entry);
+            }
+        }
+    }
+
     /// Put the songs in `order` (ids, of the songs shuffle started with and those that came
     /// in since), the song playing in its place there, so what comes after it plays next.
     /// Songs that joined while shuffled (Play next, Add to queue, autoplay) stay beside it:
@@ -2560,5 +2588,28 @@ mod tests {
         taken.restore_queued(queued);
         let kept: Vec<String> = taken.queued_to_come().into_iter().map(|e| e.track.id).collect();
         assert_eq!(kept, vec!["q_next", "q_end"]);
+    }
+
+    #[test]
+    fn reshuffle_keeps_queued_jam_and_smart_shuffle_slots_in_place() {
+        let mut q = queue(&["now", "p1", "p2", "p3", "p4", "p5"], 0, Repeat::Off);
+        q.toggle_shuffle();
+        // Put a Smart shuffle song at index 2, a jam song at index 4, and a queued song at the end.
+        let smart_t = track("smart");
+        q.mixed.insert(smart_t.id.clone());
+        q.entries.insert(2, smart_t.into());
+        let jam_e = Entry::new(track("jam"), Some(JamEntry::new("guest".into(), Some("Sam".into()))));
+        q.entries.insert(4, jam_e);
+        let mut queued_e: Entry = track("queued_end").into();
+        queued_e.queued = true;
+        q.entries.push(queued_e);
+
+        let end_idx = q.entries.len() - 1;
+        q.reshuffle();
+
+        assert_eq!(q.entries[0].track.id, "now");
+        assert_eq!(q.entries[2].track.id, "smart");
+        assert_eq!(q.entries[4].track.id, "jam");
+        assert_eq!(q.entries[end_idx].track.id, "queued_end");
     }
 }

@@ -287,6 +287,8 @@ pub enum Action {
     ShuffleWithMode(Vec<Track>, bool),
     /// Set the active queue's shuffle state (Off / On / Smart).
     SetShuffleMode(ShuffleState),
+    /// Re-shuffle the upcoming songs in the queue without turning shuffle off.
+    Reshuffle,
     Play(Vec<Track>, usize),
     /// The songs a list was narrowed to: they stay the whole queue, however much more of
     /// the list comes in.

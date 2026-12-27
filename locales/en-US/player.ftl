@@ -82,6 +82,7 @@ player-playing-artist = Playing from artist
 player-playing-podcast = Playing from podcast
 player-playing-library = Playing from library
 player-playing-search = Playing from search
+player-reshuffle = Reshuffle
 player-shuffle-on = Shuffle on
 player-shuffle-off = Shuffle off
 player-repeat-off = Repeat off

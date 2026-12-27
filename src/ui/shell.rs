@@ -3507,6 +3507,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
     // click itself is read inside, where it's borrowed.
+    let phone_plays = app.phone_plays();
     let mut picked_click = None;
     let mut played_click = false;
     area.show(ui, |ui| {
@@ -3565,9 +3566,12 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             queue_dropped(ui, salt, playing());
             acts.push(Action::QueueInsert { gap, track });
         }
-        // Room under the last song for the pick bar, so it scrolls clear of the bar.
+        // Room under the last song for the pick bar or floating Reshuffle pill, so it scrolls clear.
+        let show_reshuffle = !picking && !phone_plays && queue_state.shuffled() && movable && queue_state.index.map_or(queue.len(), |i| i + 1) + 1 < queue.len();
         if picking {
             ui.add_space(PICK_BAR_ROOM);
+        } else if show_reshuffle {
+            ui.add_space(52.0);
         }
     });
     if let Some((i, pick)) = picked_click {
@@ -3575,10 +3579,68 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     } else if played_click {
         app.queue.sel.focused = None;
     }
+    let show_reshuffle = !picking && !phone_plays && app.queue.shuffled() && !app.jam.guest() && app.queue.index.map_or(app.queue.entries.len(), |i| i + 1) + 1 < app.queue.entries.len();
     if picking {
         pick_bar(app, ui.ctx(), ui.max_rect(), salt);
+    } else if show_reshuffle {
+        reshuffle_pill(app, ui.ctx(), ui.max_rect(), salt);
     }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
+}
+
+/// Floating pill over the bottom-center of the queue when shuffle or smart shuffle is on,
+/// letting the listener freshly reorder the upcoming songs without toggling shuffle off and on.
+fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
+    let smart = app.smart_shuffle;
+    let mut clicked = false;
+    egui::Area::new(egui::Id::unique(("queue-reshuffle-pill", salt)))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(pos2(area.center().x, area.bottom() - 14.0))
+        .show(ctx, |ui| {
+            let label = crate::tr!("player-reshuffle");
+            let font = theme::semibold(13.0);
+            let galley = ui.painter().layout_no_wrap(label.to_owned(), font, theme::text());
+            let icon_w = 15.0;
+            let gap = 7.0;
+            let pad_x = 16.0;
+            let h = 34.0;
+            let w = pad_x + icon_w + gap + galley.size().x + pad_x;
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let hovered = resp.hovered();
+            let pressed = resp.is_pointer_button_down_on();
+            let fill = if pressed {
+                theme::menu_fill_solid().gamma_multiply(0.85)
+            } else if hovered {
+                theme::menu_fill_solid().lerp_to_gamma(theme::text(), 0.08)
+            } else {
+                theme::menu_fill_solid()
+            };
+            let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: theme::shade(0.22) };
+            ui.painter().add(shadow.as_shape(rect, egui::CornerRadius::same((h / 2.0) as u8)));
+            ui.painter().rect(
+                rect,
+                egui::CornerRadius::same((h / 2.0) as u8),
+                fill,
+                egui::Stroke::new(1.0, theme::glass(if hovered { 0.18 } else { 0.10 })),
+                egui::StrokeKind::Inside,
+            );
+            let fg = theme::text();
+            let icon_center = pos2(rect.left() + pad_x + icon_w / 2.0, rect.center().y);
+            if smart {
+                super::vector::lucide(ui, super::vector::SMART_SHUFFLE, icon_center, 15.0, app.accent_color());
+            } else {
+                ui.painter().text(icon_center, Align2::CENTER_CENTER, icon::SHUFFLE.to_string(), theme::icon_font(15.0), app.accent_color());
+            }
+            ui.painter().galley(pos2(rect.left() + pad_x + icon_w + gap, rect.center().y - galley.size().y / 2.0), galley, fg);
+            if resp.clicked() {
+                clicked = true;
+            }
+        });
+    if clicked {
+        app.actions.push(Action::Reshuffle);
+    }
 }
 
 /// While picking songs out of the queue (#754): what to do with the picks, floating over

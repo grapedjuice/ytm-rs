@@ -112,17 +112,24 @@ pub struct Picked {
     pub anchor: Option<usize>,
     /// The row Shift+arrows extend the pick to, from `anchor`.
     pub cursor: Option<usize>,
+    /// Single-clicked row highlighted when Double-click to play is on (without entering selection mode).
+    pub focused: Option<usize>,
 }
 
 impl Picked {
+    pub fn is_focused(&self, i: usize) -> bool {
+        !self.on && self.focused == Some(i)
+    }
+
     /// Start picking, with nothing picked yet.
     pub fn start(&mut self) {
         *self = Self { on: true, mode: true, ..Self::default() };
     }
 
-    /// Pick row `i` alone, as a click does with Double-click to play on.
+    /// Highlight row `i` alone and anchor Shift-click ranges without entering selection mode,
+    /// clearing any existing picks.
     pub fn only(&mut self, i: usize) {
-        *self = Self { on: true, rows: [i].into(), anchor: Some(i), cursor: Some(i), mode: false };
+        *self = Self { on: false, mode: false, rows: Default::default(), anchor: Some(i), cursor: Some(i), focused: Some(i) };
     }
 
     /// Do what a click on row `i` picked (`widgets::row_click`).
@@ -140,6 +147,7 @@ impl Picked {
     /// Toggle row `i`, or with `range` pick every row from the last one picked by hand to it.
     pub fn pick(&mut self, i: usize, range: bool) {
         self.on = true;
+        self.focused = None;
         match self.anchor.filter(|_| range) {
             Some(a) => self.rows.extend(a.min(i)..=a.max(i)),
             None => {
@@ -1667,7 +1675,7 @@ mod tests {
     #[test]
     fn unpicking_the_last_queue_row_exits_selection_unless_select_mode_is_on() {
         let mut sel = super::Picked::default();
-        sel.only(1);
+        sel.pick(1, false);
         assert!(sel.on && !sel.mode);
         sel.pick(1, false);
         assert!(!sel.on && sel.rows.is_empty() && sel.anchor.is_none());
@@ -1682,7 +1690,7 @@ mod tests {
     #[test]
     fn select_none_in_the_queue_exits_selection_unless_select_mode_is_on() {
         let mut sel = super::Picked::default();
-        sel.only(1);
+        sel.pick(1, false);
         sel.pick_all(3);
         assert_eq!(sel.rows, [0, 1, 2].into());
         sel.pick_all(3);

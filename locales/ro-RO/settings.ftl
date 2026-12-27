@@ -221,6 +221,7 @@ settings-reverb-hall = Sală
 settings-reverb-big-hall = Sală mare
 settings-bass-desc = Amplifică frecvențele joase în plus față de egalizator. Efectul se aplică doar la redare, fără a modifica fișierele descărcate.
 settings-playback-speed-jam-note = În timpul unei sesiuni se revine la redarea normală, ca toată lumea să audă aceeași piesă.
+settings-playback-speed-phone-note = Muzica se redă pe telefon la viteza setată pe acesta, fără aceste efecte. Efectele se aplică din nou când redarea revine pe computer.
 settings-remembered-songs = Piese memorate
 settings-remembered-eq = Egalizator: { $preset }
 settings-remembered-forget = Uită
@@ -464,6 +465,57 @@ settings-app-icon-warp = Distorsiune
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Permite unui modul Stream Deck de pe acest computer să controleze redarea.
+settings-link-phone = Aeri pe telefon
+settings-link = Aeri Link
+settings-link-desc = Redă muzică pe computer sau pe un telefon asociat. Poți controla redarea de pe oricare dintre ele, iar cele două dispozitive rămân sincronizate în rețeaua de acasă.
+settings-link-pair = Asociază un telefon
+settings-link-pair-desc = Obține un cod pe care să-l introduci pe telefon. Ambele dispozitive trebuie să fie în aceeași rețea.
+settings-link-show-code = Arată codul
+settings-link-paired = Telefon asociat: { $name }.
+settings-link-here-now = Conectat acum
+settings-link-here-moment = Ultima conexiune a fost acum câteva clipe
+settings-link-here-minutes =
+    { $count ->
+        [one] Ultima conexiune a fost acum un minut
+        [few] Ultima conexiune a fost acum { $count } minute
+       *[other] Ultima conexiune a fost acum { $count } de minute
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] Ultima conexiune a fost acum o oră
+        [few] Ultima conexiune a fost acum { $count } ore
+       *[other] Ultima conexiune a fost acum { $count } de ore
+    }
+settings-link-here-days =
+    { $count ->
+        [one] Ultima conexiune a fost acum o zi
+        [few] Ultima conexiune a fost acum { $count } zile
+       *[other] Ultima conexiune a fost acum { $count } de zile
+    }
+settings-link-forget = Elimină asocierea
+settings-link-not-forgotten = Asocierea cu { $name } nu a putut fi eliminată definitiv. Va reapărea la următoarea pornire a aplicației Aeri.
+settings-link-your-phone = Telefonul tău
+settings-link-open-there = Deschide Aeri pe telefon pentru a te conecta
+settings-link-reconnecting = Se restabilește conexiunea…
+settings-link-reconnecting-to = Se restabilește conexiunea cu { $name }…
+settings-link-not-moved = Nu s-a putut transfera redarea pe { $name }
+settings-link-not-back = Nu s-a putut readuce redarea de pe { $name } pe acest computer
+settings-link-cant-play = { $name } nu poate reda fișiere de pe acest computer
+settings-link-their-song = O piesă de pe { $name }
+settings-link-share-sources = Partajează sursele mele cu { $name }
+settings-link-share-sources-desc = Trimite către { $name }, prin conexiunea criptată, adresele surselor tale, inclusiv cheile pe care le conțin.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] O sursă locală de pe acest computer nu va fi trimisă.
+        [few] { $count } surse locale de pe acest computer nu vor fi trimise.
+       *[other] { $count } de surse locale de pe acest computer nu vor fi trimise.
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] S-a adăugat o sursă de pe { $name }. Este activă, dar nu este folosită pentru descărcări.
+        [few] S-au adăugat { $count } surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
+       *[other] S-au adăugat { $count } de surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
+    }
 settings-lastfm-connected = Piesele ascultate se înregistrează pe profilul { $name }.
 settings-lastfm-allow = Autorizează Aeri pe pagina Last.fm deschisă în browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.

@@ -17,14 +17,14 @@ use std::sync::{Mutex, OnceLock};
 use fluent_templates::fluent_bundle::concurrent::FluentBundle;
 use fluent_templates::fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
-/// Every language's files, as written (see build.rs).
-static FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+/// Every language's percent translated, and its files as written (see build.rs).
+static FILES: &[(&str, u32, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
 /// `lang`'s messages, read the first time they're asked for. A run reads only its own
 /// language and English: each language read keeps over a megabyte.
 fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
     static BUNDLES: [OnceLock<FluentBundle<FluentResource>>; FILES.len()] = [const { OnceLock::new() }; FILES.len()];
-    let i = FILES.iter().position(|(l, _)| *l == lang)?;
+    let i = FILES.iter().position(|(l, ..)| *l == lang)?;
     Some(BUNDLES[i].get_or_init(|| {
         let mut bundle = FluentBundle::new_concurrent(vec![lang.parse().unwrap_or_default()]);
         // The marks Fluent puts around a variable keep it in order in right-to-left text,
@@ -42,7 +42,7 @@ fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
                 }.into()
             }).unwrap();
         }
-        for src in FILES[i].1 {
+        for src in FILES[i].2 {
             // A test checks every file reads cleanly; a mistake still keeps the messages around it.
             let resource = FluentResource::try_new((*src).to_owned()).unwrap_or_else(|(resource, _)| resource);
             let _ = bundle.add_resource(resource);
@@ -290,9 +290,14 @@ fn choose(picked: Option<&str>, system: &[String]) -> &'static str {
 /// A language's own name for itself, for the picker. Found by its line in the files, so
 /// listing every language doesn't read them all.
 pub fn name(lang: &str) -> String {
-    let files = FILES.iter().find(|(l, _)| *l == lang).map_or(&[][..], |(_, files)| *files);
+    let files = FILES.iter().find(|(l, ..)| *l == lang).map_or(&[][..], |(.., files)| *files);
     files.iter().flat_map(|src| src.lines()).find_map(|line| line.strip_prefix("language-name ="))
         .map_or_else(|| lookup("en-US", "language-name", None), |name| name.trim().to_owned())
+}
+
+/// How much of the app `lang` has in its own words, in percent; the rest shows in English.
+pub fn translated(lang: &str) -> u32 {
+    FILES.iter().find(|(l, ..)| *l == lang).map_or(0, |(_, percent, _)| *percent)
 }
 
 /// The same name in the lyrics picker and the player's translation tooltip.
@@ -464,6 +469,18 @@ mod tests {
             assert_eq!(lyrics_name(language.lyrics), label);
             assert!(names.insert(label), "{lang} has a duplicate picker label");
             assert_eq!(choose(Some(lang), &[]), lang);
+        }
+    }
+
+    /// build.rs counts the messages by itself.
+    #[test]
+    fn percent_translated_is_of_the_english_messages() {
+        let english = defined_ids("en-US");
+        assert_eq!(translated("en-US"), 100);
+        for Language { locale, .. } in LANGUAGES {
+            let ids = defined_ids(locale);
+            let have = english.iter().filter(|id| ids.contains(id)).count();
+            assert_eq!(translated(locale) as usize, have * 100 / english.len(), "{locale}");
         }
     }
 

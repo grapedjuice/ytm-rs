@@ -4071,7 +4071,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-translate-into"), None, |ui| {
             let current = crate::i18n::lyrics_name(&app.lyric_prefs.target);
-            if let Some(Some(code)) = language_picker(ui, &current, tr!("settings-translate-into"), Some(&app.lyric_prefs.target), None, |lang| lang.lyrics) {
+            if let Some(Some(code)) = language_picker(ui, &current, tr!("settings-translate-into"), Some(&app.lyric_prefs.target), None, false, |lang| lang.lyrics) {
                 app.lyric_prefs.target = code.to_owned();
             }
         });
@@ -4079,7 +4079,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-translate-fallback"), Some(tr!("settings-translate-fallback-desc")), |ui| {
             let none = tr!("settings-translate-fallback-none");
             let current = app.lyric_prefs.fallback_target.as_deref().map_or(none.into(), crate::i18n::lyrics_name);
-            if let Some(pick) = language_picker(ui, &current, tr!("settings-translate-fallback"), app.lyric_prefs.fallback_target.as_deref(), Some(none), |lang| lang.lyrics) {
+            if let Some(pick) = language_picker(ui, &current, tr!("settings-translate-fallback"), app.lyric_prefs.fallback_target.as_deref(), Some(none), false, |lang| lang.lyrics) {
                 app.lyric_prefs.fallback_target = pick.map(str::to_owned);
             }
         });
@@ -4482,7 +4482,7 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-language"), None, None, |ui| {
         setting_row(ui, tr!("settings-language"), Some(tr!("settings-language-desc")), |ui| {
             let current = app.language.as_deref().map_or_else(|| system.clone(), i18n::name);
-            if let Some(pick) = language_picker(ui, &current, tr!("settings-language"), app.language.as_deref(), Some(&system), |lang| lang.locale) {
+            if let Some(pick) = language_picker(ui, &current, tr!("settings-language"), app.language.as_deref(), Some(&system), true, |lang| lang.locale) {
                 app.language = pick.map(str::to_owned);
             }
         });
@@ -4560,13 +4560,15 @@ fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections
     });
 }
 
-/// Both settings use identical language rows. Interface language also offers the system default.
+/// The interface and lyrics settings' language rows. With `progress`, each also says how
+/// much of the app is translated; lyrics are translated by a service, whatever the app has.
 fn language_picker(
     ui: &mut Ui,
     current: &str,
     label: &str,
     selected: Option<&str>,
     system: Option<&str>,
+    progress: bool,
     code: impl Fn(&crate::i18n::Language) -> &'static str,
 ) -> Option<Option<&'static str>> {
     let button = dropdown_button(ui, current, 210.0, label);
@@ -4583,7 +4585,8 @@ fn language_picker(
             for language in crate::i18n::LANGUAGES {
                 let code = code(language);
                 let checked = selected == Some(code);
-                let row = option_row(ui, &crate::i18n::name(language.locale), checked);
+                let percent = (progress && language.locale != "en-US").then(|| tr!("recap-percent", n = crate::i18n::translated(language.locale)));
+                let row = option_row_marked(ui, &crate::i18n::name(language.locale), None, percent.as_deref(), checked);
                 if checked && button.clicked() {
                     row.scroll_to_me(Some(egui::Align::Center));
                 }
@@ -5745,12 +5748,12 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             super::nowplaying::menu_caption(ui, tr!("settings-this-computer"));
             let speaker = Some(theme::icon::MONITOR_SPEAKER);
             // A sound card plays at once: nothing to watch, so the menu closes as it did.
-            if option_row_marked(ui, system_default(), speaker, here && app.destination == Destination::Local(None)).clicked() {
+            if option_row_marked(ui, system_default(), speaker, None, here && app.destination == Destination::Local(None)).clicked() {
                 pick = Some((Destination::Local(None), String::new()));
                 ui.close();
             }
             for d in &app.output_devices {
-                if option_row_marked(ui, &d.name, speaker, here && app.destination == Destination::Local(Some(d.id.clone()))).clicked() {
+                if option_row_marked(ui, &d.name, speaker, None, here && app.destination == Destination::Local(Some(d.id.clone()))).clicked() {
                     pick = Some((Destination::Local(Some(d.id.clone())), d.name.clone()));
                     ui.close();
                 }
@@ -6426,11 +6429,12 @@ fn dropdown_list(ui: &mut Ui, max_height: f32, add: impl FnOnce(&mut Ui)) {
 
 /// A dropdown option: hover glass, and a check on the chosen one.
 pub(super) fn option_row(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
-    option_row_marked(ui, label, None, selected)
+    option_row_marked(ui, label, None, None, selected)
 }
 
-/// An option with an icon before it.
-fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: bool) -> egui::Response {
+/// An option with an icon before it, or a value at its end, short of the check's place so
+/// that the values line up.
+fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, value: Option<&str>, selected: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
@@ -6443,7 +6447,11 @@ fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: boo
         widgets::icon_at(ui, pos2(x + 8.0, rect.center().y), m, 15.0, theme::text_dim());
         x += 26.0;
     }
-    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, font, theme::text(), rect.right() - 32.0 - x);
+    let mut right = rect.right() - 32.0;
+    if let Some(v) = value {
+        right = ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, v, theme::regular(13.0), theme::text_dim()).left() - 12.0;
+    }
+    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, font, theme::text(), right - x);
     if selected {
         widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), theme::icon::CHECK, 15.0, theme::text());
     }

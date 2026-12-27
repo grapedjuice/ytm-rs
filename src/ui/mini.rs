@@ -53,7 +53,7 @@ const CREDIT_SECS: f64 = 6.0;
 /// would take the clicks meant for what's around the pill.
 pub(super) const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
-const PILL_OPEN: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
+const PILL_OPEN: f32 = 368.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
 /// As wide as the open pill, so it only grows up or down.
 const CARD_SIZE: Vec2 = vec2(PILL_OPEN, 252.0);

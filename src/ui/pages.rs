@@ -6049,25 +6049,141 @@ fn eq_preset_message(name: &str) -> Option<&'static str> {
 /// Settings › Playback › Equalizer.
 fn settings_equalizer(app: &mut App, ui: &mut Ui) {
     use crate::audio::eq;
+    if app.eq_profile_devices_checked.elapsed() >= std::time::Duration::from_secs(5) {
+        app.eq_profile_devices = crate::audio::eq_profile_devices();
+        app.eq_profile_devices_checked = std::time::Instant::now();
+    }
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
+    if app.eq_profile_pick.is_none() {
+        app.eq_profile_pick = Some(app.active_eq_device.clone().unwrap_or_default());
+        app.eq_profile_song = app.song_sound.is_own();
+    } else if app.eq_profile_song && !app.song_sound.is_own() {
+        app.eq_profile_song = false;
+    }
+
+    let active_id = app.active_eq_device.clone();
+    let active_name = active_id.as_deref().map_or_else(
+        || tr!("settings-eq-no-active-device").to_owned(),
+        |id| {
+            if app.destination.is_remote() && app.destination.key() == id {
+                destination_label(app)
+            } else {
+                eq_profile_device_label(app, id)
+            }
+        },
+    );
+    let active_profile = active_id.as_deref().filter(|id| app.eq_profiles.has_device(id))
+        .map_or_else(|| tr!("settings-eq-global-profile").to_owned(), |id| eq_profile_device_label(app, id));
+    let applied_profile = if app.song_sound.is_own() { tr!("settings-eq-song-profile").to_owned() } else { active_profile.clone() };
+
     settings_section(ui, tr!("settings-equalizer"), None, None, |ui| {
+        setting_row(ui, tr!("settings-eq-active-output"), Some(active_name.as_str()), |ui| {
+            ui.label(tr!("settings-eq-applied-profile", profile = applied_profile.as_str()));
+            ui.label(tr!("settings-eq-output-profile", profile = active_profile.as_str()));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-eq-profile-to-edit"), None, |ui| {
+            let selected = app.eq_profile_pick.as_deref().unwrap_or_default();
+            let selected_is_active = !app.eq_profile_song && if selected.is_empty() {
+                active_id.as_deref().is_none_or(|id| !app.eq_profiles.has_device(id))
+            } else {
+                active_id.as_deref() == Some(selected)
+            };
+            let mut selected_label = if app.eq_profile_song {
+                tr!("settings-eq-song-profile").to_owned()
+            } else if selected.is_empty() {
+                tr!("settings-eq-global-profile").to_owned()
+            } else {
+                eq_profile_device_label(app, selected)
+            };
+            if selected_is_active {
+                selected_label = tr!("settings-eq-profile-active", profile = selected_label.as_str()).to_owned();
+            }
+            let btn = dropdown_button(ui, &selected_label, 250.0, tr!("settings-eq-profile-to-edit"));
+            let mut pick: Option<String> = None;
+            let mut pick_song = false;
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 230.0);
+                dropdown_list(ui, 400.0, |ui| {
+                    if app.song_sound.is_own()
+                        && option_row(ui, tr!("settings-eq-song-profile"), app.eq_profile_song).clicked()
+                    {
+                        pick_song = true;
+                        ui.close();
+                    }
+                    let global_label = if active_id.as_deref().is_none_or(|id| !app.eq_profiles.has_device(id)) {
+                        tr!("settings-eq-profile-active", profile = tr!("settings-eq-global-profile")).to_owned()
+                    } else {
+                        tr!("settings-eq-global-profile").to_owned()
+                    };
+                    if option_row(ui, &global_label, selected.is_empty()).clicked() {
+                        pick = Some(String::new());
+                        ui.close();
+                    }
+                    for device in &app.eq_profile_devices {
+                        let label = eq_profile_device_label(app, &device.id);
+                        let label = if Some(device.id.as_str()) == active_id.as_deref() {
+                            tr!("settings-eq-profile-active", profile = label.as_str()).to_owned()
+                        } else {
+                            label
+                        };
+                        if option_row(ui, &label, selected == device.id.as_str()).clicked() {
+                            pick = Some(device.id.clone());
+                            ui.close();
+                        }
+                    }
+                    for id in app.eq_profiles.device_ids().filter(|id| !app.eq_profile_devices.iter().any(|d| d.id.as_str() == *id)) {
+                        let label = tr!("settings-eq-profile-unavailable", device = id).to_owned();
+                        if option_row(ui, &label, selected == id).clicked() {
+                            pick = Some(id.to_owned());
+                            ui.close();
+                        }
+                    }
+                    if let Some(id) = active_id.as_deref().filter(|id| !id.is_empty())
+                        && !app.eq_profile_devices.iter().any(|d| d.id.as_str() == id)
+                        && !app.eq_profiles.has_device(id)
+                    {
+                        let label = tr!("settings-eq-profile-active", profile = active_name.as_str()).to_owned();
+                        if option_row(ui, &label, selected == id).clicked() {
+                            pick = Some(id.to_owned());
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if let Some(id) = pick {
+                app.eq_profile_pick = Some(id);
+                app.eq_profile_song = false;
+            } else if pick_song {
+                app.eq_profile_song = true;
+            }
+        });
+        if app.song_sound.is_own() {
+            divider(ui);
+            ui.label(tr!("settings-eq-song-override"));
+        }
+        divider(ui);
         setting_row(ui, tr!("settings-equalizer"), Some(tr!("settings-equalizer-desc")), |ui| {
-            if toggle(ui, &mut app.eq_on, tr!("settings-equalizer")).changed() {
-                app.set_eq();
+            let mut profile = app.edited_eq_profile();
+            if toggle(ui, &mut profile.on, tr!("settings-equalizer")).changed() {
+                app.set_edited_eq_profile(profile);
             }
         });
         // Whether the equalizer is on or off: off can be what the song is to have.
         divider(ui);
         remember_song_row(app, ui);
-        ui.add_enabled_ui(app.eq_on, |ui| {
+        let mut profile = app.edited_eq_profile();
+        let mut changed = false;
+        ui.add_enabled_ui(profile.on, |ui| {
             divider(ui);
             setting_row(ui, tr!("settings-preset"), None, |ui| {
-                let btn = dropdown_button(ui, eq::preset_name(&app.eq_gains).map_or(tr!("settings-custom"), eq_preset_label), 180.0, tr!("settings-equalizer-preset"));
+                let btn = dropdown_button(ui, eq::preset_name(&profile.gains).map_or(tr!("settings-custom"), eq_preset_label), 180.0, tr!("settings-equalizer-preset"));
                 let mut pick = None;
                 widgets::menu_popup(&btn).show(|ui| {
                     widgets::menu_body(ui, 200.0);
                     dropdown_list(ui, 380.0, |ui| {
                         for (name, gains) in &eq::PRESETS {
-                            if option_row(ui, eq_preset_label(name), app.eq_gains == *gains).clicked() {
+                            if option_row(ui, eq_preset_label(name), profile.gains == *gains).clicked() {
                                 pick = Some(*gains);
                                 ui.close();
                             }
@@ -6075,15 +6191,13 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
                     });
                 });
                 if let Some(g) = pick {
-                    app.eq_gains = g;
-                    app.set_eq();
+                    profile.gains = g;
+                    changed = true;
                 }
             });
             if filter_show(ui, tr!("settings-equalizer-search-words")) {
                 divider(ui);
-                if eq_bands(ui, &mut app.eq_gains) {
-                    app.set_eq();
-                }
+                changed |= eq_bands(ui, &mut profile.gains);
             }
             divider(ui);
             setting_row(ui, tr!("settings-prevent-clipping"), Some(tr!("settings-prevent-clipping-desc")), |ui| {
@@ -6092,7 +6206,30 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
                 }
             });
         });
+        if changed {
+            app.set_edited_eq_profile(profile);
+        }
     });
+}
+
+fn eq_profile_device_label(app: &App, id: &str) -> String {
+    let Some(device) = app.eq_profile_devices.iter().find(|d| d.id == id) else {
+        if app.destination.is_remote() && app.destination.key() == id {
+            return destination_label(app);
+        }
+        if let Some(name) = app.eq_profiles.device_name(id) {
+            return tr!("settings-eq-profile-unavailable", device = format!("{name} ({id})")).to_owned();
+        }
+        return tr!("settings-eq-profile-unavailable", device = id).to_owned();
+    };
+    let another_saved_name = app.eq_profiles.device_ids().any(|other| {
+        other != id && app.eq_profiles.device_name(other) == Some(device.name.as_str())
+    });
+    if app.eq_profile_devices.iter().filter(|d| d.name == device.name).count() > 1 || another_saved_name {
+        format!("{} ({})", device.name, device.id)
+    } else {
+        device.name.clone()
+    }
 }
 
 fn settings_tempo(app: &mut App, ui: &mut Ui) {

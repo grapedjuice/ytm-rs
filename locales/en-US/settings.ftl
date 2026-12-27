@@ -183,6 +183,16 @@ settings-centre = Center
 
 settings-equalizer = Equalizer
 settings-equalizer-desc = Shape the sound from deep bass to treble. Only what you hear changes: not downloads, or what others in a jam hear.
+settings-eq-active-output = Active output
+settings-eq-no-active-device = No active output; the global profile is used.
+settings-eq-applied-profile = Currently applied: { $profile }
+settings-eq-output-profile = Profile for this output: { $profile }
+settings-eq-song-profile = Remembered song EQ
+settings-eq-profile-to-edit = Profile to edit
+settings-eq-global-profile = Global fallback
+settings-eq-profile-active = { $profile } (active output)
+settings-eq-profile-unavailable = { $device } (not connected)
+settings-eq-song-override = This song's remembered equalizer is overriding the device profile.
 settings-preset = Preset
 settings-custom = Custom
 settings-equalizer-preset = Equalizer preset

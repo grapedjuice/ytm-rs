@@ -867,19 +867,23 @@ pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
 enum Strip {
     Nothing,
     Caption,
+    /// The caption and the resize frame.
+    Frame,
     SystemMenu,
 }
 
 /// Which style the frameless window goes without.
 ///
-/// The caption (#196). winit keeps it (for snapping and the minimize and maximize
-/// animations) though the window shows no caption. Intel's OpenGL drivers for older chips
-/// (HD 5500) then put the picture where a captioned window's drawable area would start,
-/// a caption's height lower than the window's, while the pointer lands where it should.
-/// Full screen, which drops the style, and the system title bar, whose drawable area does
-/// start below a caption, show it in place. Dropping the style costs only those
-/// animations, so it's for those drivers and Windhawk alone. `YTM_DROP_CAPTION=1` drops
-/// it anywhere, `=0` keeps it.
+/// The caption and the resize frame. winit keeps both (for snapping and the minimize and
+/// maximize animations) though the window shows neither. Intel's OpenGL drivers for older
+/// chips (HD 4000 to 5500) then put the picture where the drawable area of a window that
+/// shows them would start, while the pointer lands where it should: a caption's height too
+/// low (#196), and without the caption still a resize frame's width, 7 pixels, too low and
+/// too far right, which leaves black lines along the top and left (#787, #1306). Full
+/// screen, which drops both styles, and the system title bar, whose drawable area does
+/// start inside them, show it in place. Dropping them costs those animations and Windows'
+/// snapping, so it's for those drivers alone; Windhawk's mods need only the caption gone.
+/// `YTM_DROP_CAPTION=1` drops the caption anywhere, `=0` keeps both.
 ///
 /// Only the older chips have that offset: an Xe or Arc driver draws in place, and
 /// dropping the caption there costs the animations for nothing (#701, where an Iris Xe
@@ -891,7 +895,8 @@ enum Strip {
 /// draws none on a window without the caption or the system menu style. Windows can't
 /// say whether something else extended the frame, so `windhawk` is whether a Windhawk mod
 /// is in the process. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
-/// caption (as with Windhawk), `menu` the system menu instead (the animations stay, the
+/// caption (as with Windhawk), `frame` the resize frame too (as on those Intel chips),
+/// `menu` the system menu instead (the animations stay, the
 /// Alt+Space menu goes), `off` neither for Windhawk. `YTM_DROP_CAPTION=0` keeps the caption
 /// whatever this says, while `menu` keeps it anyway.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -899,9 +904,10 @@ fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Opt
     match (fix, forced) {
         (Some("menu"), _) => Strip::SystemMenu,
         (_, Some("0")) => Strip::Nothing,
+        (Some("frame"), _) => Strip::Frame,
         (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
+        _ if gl_vendor.is_some_and(older_intel) => Strip::Frame,
         _ if windhawk && fix != Some("off") => Strip::Caption,
-        _ if gl_vendor.is_some_and(older_intel) => Strip::Caption,
         _ => Strip::Nothing,
     }
 }
@@ -1187,10 +1193,10 @@ mod frame {
     use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTBOTTOMRIGHT, HTLEFT, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
-        WS_CAPTION, WS_SYSMENU, WS_VISIBLE,
+        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
+        WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -1198,6 +1204,9 @@ mod frame {
 
     /// The style the window goes without (`super::strip`), or 0.
     static STRIPPED: AtomicU32 = AtomicU32::new(0);
+
+    /// The stripped resize frame is back for a moment: see [`resize`].
+    static FRAME_BACK: AtomicBool = AtomicBool::new(false);
 
     /// Windows' own messages to draw a title bar and a frame the old way (not in its headers).
     const WM_NCUAHDRAWCAPTION: u32 = 0xAE;
@@ -1234,6 +1243,7 @@ mod frame {
         let style = match strip {
             Strip::Nothing => 0,
             Strip::Caption => WS_CAPTION.0,
+            Strip::Frame => WS_CAPTION.0 | WS_THICKFRAME.0,
             Strip::SystemMenu => WS_SYSMENU.0,
         };
         STRIPPED.store(style, Ordering::Relaxed);
@@ -1372,9 +1382,31 @@ mod frame {
 
     /// Whether Windows should skip painting the classic frame for `msg` (either while clipped
     /// to the mini player's pill shape, or while borderless full screen has dropped `WS_CAPTION`
-    /// without `Strip::Caption` being set).
+    /// without `Strip::Caption` or `Strip::Frame` being set).
     fn suppress_frame_draw(msg: u32, fullscreen: bool, shaped: impl FnOnce() -> bool) -> bool {
         matches!(msg, WM_NCACTIVATE | WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME | WM_SETTEXT | WM_SETICON) && (fullscreen || shaped())
+    }
+
+    /// A press on an edge or corner, for a window without the resize frame. Windows starts no
+    /// resize for a window that has a system menu and not that style, so the style is back
+    /// until the resize has begun, before anything is drawn. Runs until the resize ends.
+    fn resize(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        FRAME_BACK.store(true, Ordering::Relaxed);
+        // SAFETY: the app's own window, on its thread, with its own message.
+        let result = unsafe {
+            SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) | WS_THICKFRAME.0 as i32);
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        };
+        resize_began(hwnd);
+        result
+    }
+
+    /// Takes the resize frame off again after [`resize`] put it back, if it's still there.
+    fn resize_began(hwnd: HWND) {
+        if FRAME_BACK.swap(false, Ordering::Relaxed) {
+            // SAFETY: the app's own window, on its thread.
+            unsafe { SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(WS_THICKFRAME.0 as i32)) };
+        }
     }
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -1389,11 +1421,20 @@ mod frame {
             }
             let stripped = STRIPPED.load(Ordering::Relaxed);
             if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 {
-                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !stripped;
+                let back = if FRAME_BACK.load(Ordering::Relaxed) { WS_THICKFRAME.0 } else { 0 };
+                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !(stripped & !back);
+            }
+            if stripped & WS_THICKFRAME.0 != 0 {
+                if msg == WM_NCLBUTTONDOWN && (HTLEFT..=HTBOTTOMRIGHT).contains(&(wparam.0 as u32)) {
+                    return resize(hwnd, msg, wparam, lparam);
+                }
+                if msg == WM_ENTERSIZEMOVE {
+                    resize_began(hwnd);
+                }
             }
             // Without the caption style, as GLFW's frameless windows (#196): maximized to
             // the work area, and no old-style title bar drawn on activation or a new title.
-            if stripped == WS_CAPTION.0 {
+            if stripped & WS_CAPTION.0 != 0 {
                 if msg == WM_GETMINMAXINFO {
                     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                     to_work_area(hwnd, &mut *(lparam.0 as *mut MINMAXINFO));
@@ -1614,32 +1655,40 @@ mod tests {
     }
 
     #[test]
-    fn only_intel_opengl_drops_the_caption_style_unless_forced() {
+    fn only_intel_opengl_drops_the_caption_and_the_resize_frame_unless_forced() {
         use super::{Strip, strip};
-        let drop_caption = |vendor, forced| strip(vendor, forced, false, None) == Strip::Caption;
-        assert!(drop_caption(Some("Intel"), None));
-        assert!(!drop_caption(Some("NVIDIA Corporation"), None));
-        assert!(!drop_caption(None, None));
-        assert!(drop_caption(None, Some("1")));
-        assert!(!drop_caption(Some("Intel"), Some("0")));
-        assert!(!drop_caption(Some("ATI Technologies Inc."), Some("")));
+        let dropped = |vendor, forced| strip(vendor, forced, false, None);
+        assert_eq!(dropped(Some("Intel"), None), Strip::Frame);
+        assert_eq!(dropped(Some("NVIDIA Corporation"), None), Strip::Nothing);
+        assert_eq!(dropped(None, None), Strip::Nothing);
+        assert_eq!(dropped(None, Some("1")), Strip::Caption);
+        assert_eq!(dropped(Some("Intel"), Some("0")), Strip::Nothing);
+        assert_eq!(dropped(Some("ATI Technologies Inc."), Some("")), Strip::Nothing);
     }
 
-    /// The chips that draw in place keep the caption, so they keep their animations (#701).
+    /// The chips that draw in place keep both, so they keep their animations (#701) and
+    /// Windows' snapping.
     #[test]
-    fn the_newer_intel_chips_keep_the_caption_style() {
+    fn the_newer_intel_chips_keep_the_caption_and_the_resize_frame() {
         use super::{Strip, strip};
-        let drop_caption = |gl: &str| strip(Some(gl), None, false, None) == Strip::Caption;
-        assert!(drop_caption("Intel(R) HD Graphics 5500 (4.4.0 - Build 20.19.15.4835, Intel)"));
-        assert!(drop_caption("Intel(R) UHD Graphics 630 (4.6.0, Intel)"));
-        assert!(!drop_caption("Intel(R) Iris(R) Xe Graphics (3.3.0 - Build 32.0.101.7092, Intel)"));
-        assert!(!drop_caption("Intel(R) Arc(TM) A770 Graphics (4.6.0, Intel)"));
+        let drops = |gl: &str| match strip(Some(gl), None, false, None) {
+            Strip::Frame => true,
+            Strip::Nothing => false,
+            other => panic!("{gl}: {other:?}"),
+        };
+        // #787 and #1306.
+        assert!(drops("Intel(R) HD Graphics 4000 (Intel)"));
+        assert!(drops("Intel(R) HD Graphics 4600 (Intel)"));
+        assert!(drops("Intel(R) HD Graphics 5500 (4.4.0 - Build 20.19.15.4835, Intel)"));
+        assert!(drops("Intel(R) UHD Graphics 630 (4.6.0, Intel)"));
+        assert!(!drops("Intel(R) Iris(R) Xe Graphics (3.3.0 - Build 32.0.101.7092, Intel)"));
+        assert!(!drops("Intel(R) Arc(TM) A770 Graphics (4.6.0, Intel)"));
         // Iris names chips on both sides: these two are as old as the HD 5500 and UHD 630.
-        assert!(drop_caption("Intel(R) Iris(R) Plus Graphics 640 (Intel)"));
-        assert!(drop_caption("Intel(R) Iris(TM) Graphics 6100 (Intel)"));
+        assert!(drops("Intel(R) Iris(R) Plus Graphics 640 (Intel)"));
+        assert!(drops("Intel(R) Iris(TM) Graphics 6100 (Intel)"));
         // A name that says neither is left on the old side, and only the vendor matters there.
-        assert!(drop_caption("Intel(R) Graphics (4.6.0, Intel)"));
-        assert!(!drop_caption("AMD Radeon RX 6800 XT (4.6.0, ATI Technologies Inc.)"));
+        assert!(drops("Intel(R) Graphics (4.6.0, Intel)"));
+        assert!(!drops("AMD Radeon RX 6800 XT (4.6.0, ATI Technologies Inc.)"));
     }
 
     /// Windhawk's frame mods draw Windows' own buttons over the app's unless a style goes.
@@ -1648,10 +1697,14 @@ mod tests {
         use super::{Strip, strip};
         assert_eq!(strip(None, None, true, None), Strip::Caption);
         assert_eq!(strip(None, None, true, Some("off")), Strip::Nothing);
-        assert_eq!(strip(Some("Intel"), None, true, Some("off")), Strip::Caption);
+        // Where the older Intel driver needs more gone, Windhawk or not.
+        assert_eq!(strip(Some("Intel"), None, true, None), Strip::Frame);
+        assert_eq!(strip(Some("Intel"), None, true, Some("off")), Strip::Frame);
         assert_eq!(strip(None, Some("0"), true, None), Strip::Nothing);
         assert_eq!(strip(None, None, false, Some("menu")), Strip::SystemMenu);
         assert_eq!(strip(None, None, false, Some("caption")), Strip::Caption);
+        assert_eq!(strip(None, None, false, Some("frame")), Strip::Frame);
+        assert_eq!(strip(Some("Intel"), None, false, Some("caption")), Strip::Caption);
         assert_eq!(strip(None, None, false, Some("typo")), Strip::Nothing);
         assert_eq!(strip(None, Some("0"), false, Some("caption")), Strip::Nothing);
         assert_eq!(strip(None, Some("0"), false, Some("menu")), Strip::SystemMenu);

@@ -48,6 +48,15 @@ impl Kind {
         }
     }
 
+    /// The rate a speaker of this kind takes the music at.
+    pub fn rate(self) -> rodio::SampleRate {
+        std::num::NonZero::new(match self {
+            Self::AirPlay => airplay::RATE,
+            Self::Chromecast => chromecast::RATE,
+        })
+        .unwrap()
+    }
+
     /// How long after it's sent a speaker of this kind plays the music.
     pub fn latency(self) -> Duration {
         match self {

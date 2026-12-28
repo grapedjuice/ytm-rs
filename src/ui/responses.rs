@@ -287,7 +287,8 @@ impl App {
                 reply.send(crate::remote::playlists_json(&playlists, error));
             }
             Cmd::AddToPlaylist { playlist_id, video_id } => {
-                let resolved_video = video_id.or_else(|| self.playing_track().map(|t| t.id.clone()));
+                // (A song that only exists on a paired phone has no id.)
+                let resolved_video = video_id.or_else(|| self.playing_track().map(|t| t.id.clone()).filter(|id| !id.is_empty()));
                 let video_for_err = resolved_video.as_deref().unwrap_or("");
                 if !self.remote_playlists_enabled {
                     reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, video_for_err, Some("playlist access is disabled")));

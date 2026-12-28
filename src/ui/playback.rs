@@ -213,6 +213,7 @@ impl App {
             fallback_target,
             roman: romanize,
             translate,
+            detect: !self.lyric_prefs.skip_translation.is_empty(),
             generation,
         });
         self.extras_asked = Some(asked);

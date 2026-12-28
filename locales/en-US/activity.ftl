@@ -9,6 +9,12 @@ status-keeping-awake = Playing music
 status-removed-queue = Removed from queue
 status-cleared-queue = Queue cleared
 status-removed-playlist = Removed from playlist
+status-removed-recognized =
+    { $count ->
+        [one] Removed from recognized songs
+       *[other] Removed { $count } songs from recognized songs
+    }
+status-recognized-cleared = Recognized songs cleared
 status-not-added-duplicates =
     { $count ->
         [one] Not added: it's already in “{ $title }”

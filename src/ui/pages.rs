@@ -397,6 +397,22 @@ fn row_artists(song: &[Link], album: Option<&[Link]>, column: bool) -> (bool, bo
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
+    list_with(ui, rows, liked, tracks, show_album, number, |_, _| None, false, cx, acts);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_with(
+    ui: &mut Ui,
+    rows: &Rows,
+    liked: &HashSet<String>,
+    tracks: &[Track],
+    show_album: bool,
+    number: impl Fn(usize, &Track) -> Option<usize>,
+    added: impl Fn(usize, &Track) -> Option<String>,
+    recognized: bool,
+    cx: ListCtx,
+    acts: &mut Vec<Action>,
+) {
     let ListCtx { sel, find, drag, movable, page, own, album } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
@@ -420,9 +436,15 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
             // Any song can be dragged onto a playlist in the sidebar.
             row_drag::grip(ui, drag, drag_list, k, t);
             let (album_artists, artist_col) = row_artists(&t.artists, own_artists.as_deref(), rows.artist_column);
+            let remove = if recognized {
+                Some(widgets::PlaylistRemove::Recognized(t.id.clone()))
+            } else {
+                own.then_some(widgets::PlaylistRemove::PageRow(i))
+            };
             let o = RowOpts {
                 selected: selecting.then(|| sel.rows.contains(&i)),
-                remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
+                added: added(i, t),
+                remove,
                 plays_col,
                 dur_w,
                 album_artists,
@@ -506,6 +528,7 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
         Page::Library(LibTab::History) => (crate::tr!("ui-recently-played"), true),
         Page::Library(LibTab::Uploads) => (crate::tr!("ui-recently-added"), true),
         Page::Library(LibTab::Downloads) => (crate::tr!("ui-newest-first"), true),
+        Page::Library(LibTab::Recognized) => (crate::tr!("ui-newest-first"), true),
         Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
         _ => return Vec::new(),
     };
@@ -586,6 +609,7 @@ fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
         Page::Library(LibTab::History) => app.history.as_ref().map(|h| (h.tracks.as_slice(), false)),
         Page::Library(LibTab::Uploads) => app.uploads.as_deref().map(|u| (u, false)),
         Page::Library(LibTab::Downloads) => app.downloads.as_deref().map(|d| (d, false)),
+        Page::Library(LibTab::Recognized) => Some((app.recognized.tracks(), false)),
         _ => None,
     }
 }
@@ -638,6 +662,9 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                             }
                             if own && button(ui, crate::tr!("ui-remove-playlist"), icon::LIST_MINUS, false).clicked() {
                                 acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect()));
+                            }
+                            if matches!(page, Page::Library(LibTab::Recognized)) && button(ui, crate::tr!("ui-remove"), icon::TRASH_2, false).clicked() {
+                                acts.push(Action::RemoveRecognized(picked.iter().map(|t| t.id.clone()).collect()));
                             }
                             let rate = match unlike_target {
                                 Some(target) => widgets::unlike_pill(ui, crate::tr!("ui-unlike"), wide, target),
@@ -2323,8 +2350,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
     });
     ui.add_space(12.0);
-    // Downloads are on this computer; the rest is the account's.
-    if !app.logged_in && tab != LibTab::Downloads {
+    // Downloads and Recognized are on this computer; the rest is the account's.
+    if !app.logged_in && !matches!(tab, LibTab::Downloads | LibTab::Recognized) {
         sign_in_prompt(app, ui);
         return;
     }
@@ -2455,6 +2482,46 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
+        LibTab::Recognized => {
+            let songs = app.recognized.tracks();
+            ui.horizontal(|ui| {
+                if !songs.is_empty() {
+                    if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                        app.actions.push(play_all(&app.find, &app.page, songs));
+                    }
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                        app.actions.push(Action::Shuffle(songs.to_vec()));
+                    }
+                    select_pill(ui, &mut app.selection, &app.page);
+                    if pill(ui, crate::tr!("settings-clear"), Some(icon::TRASH_2), false).clicked() {
+                        app.dialog = Some(super::Dialog::ConfirmClearRecognized);
+                    }
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new(crate::tr!("nav-recognized-desc")).font(theme::regular(13.0)).color(theme::text_dim()));
+            ui.add_space(12.0);
+            if songs.is_empty() {
+                ui.add_space(20.0);
+                ui.label(RichText::new(crate::tr!("nav-no-recognized")).color(theme::text_dim()));
+                return;
+            }
+            let now_secs = crate::unix_secs();
+            let entries = app.recognized.entries();
+            list_with(
+                ui,
+                &rows,
+                &app.liked,
+                songs,
+                true,
+                plain,
+                |i, _| entries.get(i).map(|e| super::recognize::recognized_when(e.at, now_secs)),
+                true,
+                ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None },
+                &mut app.actions,
+            );
+        }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
             let id = if tab == LibTab::Songs { super::LIKED_MUSIC } else { super::LIBRARY_SONGS };
@@ -2499,7 +2566,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
+                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Recognized => unreachable!(),
             };
             let page = &app.page;
             ui.horizontal(|ui| {

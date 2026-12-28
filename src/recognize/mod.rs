@@ -5,6 +5,7 @@
 //! stopping at the first answer, as Shazam's own apps do.
 
 mod capture;
+pub mod history;
 mod meter;
 mod shazam;
 mod signature;

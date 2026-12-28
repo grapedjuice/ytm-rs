@@ -1916,6 +1916,8 @@ pub enum PlaylistRemove {
     PageRow(usize),
     /// The row a queued song was played from.
     Queued(std::sync::Arc<super::queue::Row>),
+    /// A song in the local recognized songs history (`track.id`).
+    Recognized(String),
 }
 
 /// Whether the song `id` is hidden from its menu (Hide song): the queue skips it.
@@ -1983,13 +1985,18 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     }
     let (resp, picked) = menu_row_at(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist"), false, None, false);
     add_to_playlist(ui, resp, picked, t, acts);
-    if let Some(remove) = remove
-        && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
-    {
-        acts.push(match remove {
-            PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
-            PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
-        });
+    if let Some(remove) = remove {
+        let label = match remove {
+            PlaylistRemove::Recognized(_) => crate::tr!("ui-remove-recognized"),
+            _ => crate::tr!("ui-remove-playlist"),
+        };
+        if menu_action(ui, Some(icon::LIST_MINUS), label) {
+            acts.push(match remove {
+                PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
+                PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
+                PlaylistRemove::Recognized(id) => Action::RemoveRecognized(vec![id.clone()]),
+            });
+        }
     }
     // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
     // an upload's, an episode's and a signed-out one's don't.
@@ -2592,7 +2599,8 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
     let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
-    let dur_w = row_duration_width(o.dur_w, o.queue_remove.is_some());
+    let hover_remove = o.queue_remove.is_some() || matches!(o.remove, Some(PlaylistRemove::Recognized(_)));
+    let dur_w = row_duration_width(o.dur_w, hover_remove);
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
@@ -2805,16 +2813,27 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     }
     // Not `hovered`: the queue's drag grip counts as dragged from the press, which would hide
     // the × before the click lands. The queue leaves it out once a drag has really started.
-    match o.queue_remove.filter(|_| pointer_on(&base)) {
-        Some(i) => {
+    let hover_x = if pointer_on(&base) {
+        if let Some(i) = o.queue_remove {
+            Some((crate::tr!("ui-remove-queue"), Action::QueueRemove(i)))
+        } else if let Some(PlaylistRemove::Recognized(id)) = &o.remove {
+            Some((crate::tr!("ui-remove-recognized"), Action::RemoveRecognized(vec![id.clone()])))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    match hover_x {
+        Some((label, action)) => {
             let x = Rect::from_center_size(pos2(right - 14.0, cy), Vec2::splat(28.0));
-            let xr = named(ui.interact(x, base.id.with("rm"), Sense::click()), crate::tr!("ui-remove-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let xr = named(ui.interact(x, base.id.with("rm"), Sense::click()), label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             if xr.hovered() {
                 ui.painter().circle_filled(x.center(), 14.0, theme::glass(0.16));
             }
             icon_at(ui, x.center(), icon::X, 15.0, if xr.hovered() { theme::text() } else { theme::text_dim() });
             if xr.clicked() {
-                acts.push(Action::QueueRemove(i));
+                acts.push(action);
             }
         }
         None => {

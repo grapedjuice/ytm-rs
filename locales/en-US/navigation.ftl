@@ -81,3 +81,22 @@ nav-all-downloads = All downloads
 nav-offline-track-missing = File unavailable
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
 nav-no-downloads = No downloads yet. Download a song from its ⋮ menu, or a whole album or playlist from its page.
+nav-recognized = Recognized
+nav-recognized-desc = Songs recognized on this computer. Saved locally, so they work offline and without signing in.
+nav-no-recognized = No recognized songs yet. Use Recognize song in the search bar or tray menu to identify what's playing.
+recognized-just-now = Just now
+recognized-minutes-ago =
+    { $count ->
+        [one] { $count } min ago
+       *[other] { $count } min ago
+    }
+recognized-hours-ago =
+    { $count ->
+        [one] { $count } hr ago
+       *[other] { $count } hr ago
+    }
+recognized-days-ago =
+    { $count ->
+        [one] { $count } day ago
+       *[other] { $count } days ago
+    }

@@ -452,6 +452,13 @@ impl App {
                 let playlist = c.id.clone();
                 self.remove_playlist_rows(playlist, &rows);
             }
+            Action::RemoveRecognized(ids) => {
+                let removed = self.recognized.remove(&ids);
+                if removed > 0 {
+                    self.recognized.store(self.backend.data_dir());
+                    self.toast(crate::tr!("status-removed-recognized", count = removed));
+                }
+            }
             // The row a queued song was played from; one gone meanwhile stays gone.
             Action::RemoveQueuedFromPlaylist(row) => {
                 if let Some(i) = self.own_row(&row) {
@@ -639,6 +646,7 @@ impl App {
                 Some(id) => QueueList::Offline(id.clone()),
                 None => QueueList::Downloads,
             }),
+            Page::Library(LibTab::Recognized) => Some(QueueList::Recognized),
             _ => self.page_source().as_ref().and_then(QueueList::of),
         }
     }

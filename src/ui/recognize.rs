@@ -141,6 +141,8 @@ fn answer(app: &mut App, phase: Phase, now: f64) {
     let ours = app.recognizing.paused.take().is_some() && !app.jam.active();
     let found = match phase {
         Phase::Found(t) => {
+            app.recognized.record((*t).clone(), crate::unix_secs());
+            app.recognized.store(app.backend.data_dir());
             app.actions.push(Action::Go(Page::Search(format!("{} {}", t.title, t.artist_line()))));
             // Explicit ones hidden: it wouldn't play, so ours does.
             Some(t).filter(|t| !(app.hide_explicit && t.explicit))
@@ -447,6 +449,18 @@ fn place(app: &App, ctx: &egui::Context) -> Option<Pos2> {
     Some(area?.max - SIZE - Vec2::splat(MARGIN))
 }
 
+/// When a recognized song was found, both in unix seconds.
+pub(super) fn recognized_when(at_secs: u64, now_secs: u64) -> String {
+    let mins = now_secs.saturating_sub(at_secs) / 60;
+    match mins {
+        0 => tr!("recognized-just-now").to_owned(),
+        1..60 => tr!("recognized-minutes-ago", count = mins),
+        60..1440 => tr!("recognized-hours-ago", count = mins / 60),
+        1440..10080 => tr!("recognized-days-ago", count = mins / 1440),
+        _ => super::recap_cards::date_year((at_secs / 86_400) as i64),
+    }
+}
+
 fn problem(p: &Problem) -> String {
     match p {
         Problem::Unsupported => tr!("recognize-unsupported").into(),
@@ -457,5 +471,29 @@ fn problem(p: &Problem) -> String {
         Problem::Offline => tr!("recognize-offline").into(),
         Problem::NoAnswer => tr!("recognize-no-answer").into(),
         Problem::RateLimited(until) => tr!("recognize-rate-limited", secs = until.saturating_duration_since(std::time::Instant::now()).as_secs().max(1)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recognized_when;
+
+    #[test]
+    fn recognized_when_picks_expected_unit_or_date() {
+        let now = 1_766_500_000;
+        let said: Vec<String> = [0, 59, 60, 3599, 3600, 86_399, 86_400, 6 * 86_400, 10 * 86_400]
+            .map(|ago| recognized_when(now - ago, now))
+            .into();
+        assert_eq!(said[0], "Just now");
+        assert_eq!(said[1], "Just now");
+        assert_eq!(said[2], "1 min ago");
+        assert_eq!(said[3], "59 min ago");
+        assert_eq!(said[4], "1 hr ago");
+        assert_eq!(said[5], "23 hr ago");
+        assert_eq!(said[6], "1 day ago");
+        assert_eq!(said[7], "6 days ago");
+        assert!(said[8].contains("2025") || said[8].contains("2026"), "expected formatted date, got {}", said[8]);
+        // A clock that stepped backwards still shows Just now.
+        assert_eq!(recognized_when(now + 500, now), "Just now");
     }
 }

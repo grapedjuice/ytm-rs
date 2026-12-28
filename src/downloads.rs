@@ -309,10 +309,18 @@ pub fn init(data_dir: &Path, folder: &str, default_name: &str, per_list: bool, f
 fn look_for_files() -> Vec<PathBuf> {
     let (entries, since) = {
         let st = STATE.read().unwrap();
-        (st.index.iter().map(|(id, e)| (id.clone(), e.path.clone())).collect::<Vec<_>>(), st.saved.len())
+        let entries: Vec<_> = st
+            .index
+            .iter()
+            .map(|(id, e)| {
+                let copies: Vec<PathBuf> = e.copies.iter().map(|c| c.path.clone()).collect();
+                (id.clone(), e.path.clone(), copies)
+            })
+            .collect();
+        (entries, st.saved.len())
     };
-    let paths = entries.iter().map(|(_, p)| p.clone()).collect();
-    set_gone(entries.into_iter().filter(|(_, p)| !p.is_file()).collect(), since);
+    let paths = entries.iter().flat_map(|(_, p, copies)| std::iter::once(p).chain(copies).cloned()).collect();
+    set_gone(entries.into_iter().filter(|(_, p, copies)| !p.is_file() && !copies.iter().any(|c| c.is_file())).map(|(id, p, _)| (id, p)).collect(), since);
     paths
 }
 
@@ -683,7 +691,7 @@ pub fn show_list(id: &str, tracks: &[Track]) {
                     primary.into_iter().chain(copies)
                 })
                 .collect();
-            let files: Vec<PathBuf> = tracks.iter().filter_map(|t| entry_for(&st, t)).map(|e| e.path.clone()).collect();
+            let files: Vec<PathBuf> = tracks.iter().filter_map(|t| entry_for(&st, t)).filter_map(|e| there(&st, e)).collect();
             (own, files)
         };
         let here = |v: Vec<PathBuf>| v.into_iter().filter(|p| p.is_file()).collect();
@@ -981,11 +989,13 @@ pub fn all() -> Vec<Track> {
     let mut found: Vec<(std::time::SystemTime, Track)> = entries
         .into_iter()
         .filter_map(|(id, mut e)| {
-            let meta = std::fs::metadata(&e.path).ok().or_else(|| {
-                e.path = find(&e.path)?;
-                std::fs::metadata(&e.path).ok()
+            let meta = std::fs::metadata(&e.path).ok().filter(|m| m.is_file()).or_else(|| {
+                let p = find(&e.path).or_else(|| e.copies.iter().find_map(|c| find(&c.path)))?;
+                let meta = std::fs::metadata(&p).ok().filter(|m| m.is_file())?;
+                e.path = p;
+                Some(meta)
             });
-            let Some(meta) = meta.filter(|m| m.is_file()) else {
+            let Some(meta) = meta else {
                 missing.push((id, e.path));
                 return None;
             };
@@ -1718,7 +1728,9 @@ pub fn copy_to_list(t: &Track, list: &ListFolder) -> anyhow::Result<Option<PathB
         let mut st = STATE.write().unwrap();
         if let Some(e) = st.index.get_mut(&song_id) {
             e.copies.retain(|c| c.list != list.id);
-            e.copies.push(ListCopy { list: list.id.clone(), path: path.clone() });
+            if !(e.list.as_deref() == Some(list.id.as_str()) && e.path == path) {
+                e.copies.push(ListCopy { list: list.id.clone(), path: path.clone() });
+            }
         }
     }
     drop(_writing);
@@ -2963,12 +2975,15 @@ mod tests {
         assert!(c.is_file() && c_copy.is_file());
         assert_eq!(copy_to_list(&song("c", "C"), &mix("PL1")).unwrap(), None);
         assert_eq!(copy_to_list(&song("c", "C"), &mix("PL2")).unwrap(), None);
-        // If the primary file disappears while a copy survives, `path` finds the copy
-        // and `copy_to_list` restores the missing primary folder copy.
+        // If the primary file disappears while a copy survives, `path` and `all` still
+        // find the song, and `copy_to_list` restores the primary file without duplicating it in `copies`.
         std::fs::remove_file(&c).unwrap();
         assert_eq!(path("c"), Some(c_copy.clone()));
+        assert!(all().iter().any(|t| t.id == "c") && is_listed(&song("c", "C")));
         assert_eq!(copy_to_list(&song("c", "C"), &mix("PL1")).unwrap(), Some(c.clone()));
         assert!(c.is_file());
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert_eq!(written["c"].copies.iter().map(|c| c.list.as_str()).collect::<Vec<_>>(), ["PL2"]);
         let copy_d = copy_to_list(&song("a", "Same"), &mix("PL3")).unwrap().unwrap();
         assert!(has_list_folder("PL3") && copy_d.is_file());
         assert_eq!(delete("a").unwrap(), Some(a.clone()));

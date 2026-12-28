@@ -45,6 +45,9 @@ impl App {
                 QueueList::Downloads => {
                     return Some((crate::tr!("player-playing-library"), crate::tr!("settings-downloads").to_owned(), super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Downloads))));
                 }
+                QueueList::Recognized => {
+                    return Some((crate::tr!("player-playing-library"), crate::tr!("nav-recognized").to_owned(), super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Recognized))));
+                }
                 QueueList::Offline(id) => {
                     let name = self
                         .source_label_and_name(&Target::Playlist(id.clone()))

@@ -11,6 +11,8 @@ nav-artists = Artists
 nav-podcasts = Podcasts
 nav-history = History
 nav-uploads = Uploads
+# The songs Recognize song found, a tab of the Library.
+nav-recognized = Recognized
 nav-listen-together = Listen together
 nav-expand-sidebar = Expand sidebar
 nav-resize-sidebar = Resize sidebar
@@ -75,6 +77,7 @@ nav-library-sign-in = Sign in to see your playlists, liked songs and history.
 nav-upload-music = Upload music
 nav-upload-drop = Or drop audio files anywhere on the window. MP3, M4A, FLAC, OGG and WMA.
 nav-no-uploads = No uploads yet
+nav-no-recognized = No recognized songs yet. Click the headphones in the search box while a song plays in another app.
 nav-open-folder = Open folder
 nav-kept-playlists = Kept playlists
 nav-all-downloads = All downloads

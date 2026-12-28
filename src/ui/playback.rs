@@ -1636,6 +1636,7 @@ impl App {
                 L::History => ("history", None),
                 L::Uploads => ("uploads", None),
                 L::Downloads => ("downloads", None),
+                L::Recognized => ("recognized", None),
             }
         };
         Some(crate::history::Context { kind, id: id.cloned() })

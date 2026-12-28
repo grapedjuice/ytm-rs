@@ -41,6 +41,7 @@ pub enum QueueList {
     History,
     Uploads,
     Downloads,
+    Recognized,
     /// A playlist kept downloaded, on the Downloads tab.
     Offline(String),
 }
@@ -62,7 +63,7 @@ impl QueueList {
             Self::Album(id) => Some(Target::Album(id.clone())),
             Self::Playlist(id) => Some(Target::Playlist(id.clone())),
             Self::Artist(id) => Some(Target::Artist(id.clone())),
-            Self::History | Self::Uploads | Self::Downloads | Self::Offline(_) => None,
+            Self::History | Self::Uploads | Self::Downloads | Self::Recognized | Self::Offline(_) => None,
         }
     }
 }
@@ -1334,7 +1335,7 @@ mod tests {
             let list = QueueList::of(&target).unwrap();
             assert_eq!(list.target(), Some(target));
         }
-        for list in [QueueList::History, QueueList::Uploads, QueueList::Downloads, QueueList::Offline("PL1".into())] {
+        for list in [QueueList::History, QueueList::Uploads, QueueList::Downloads, QueueList::Recognized, QueueList::Offline("PL1".into())] {
             assert_eq!(list.target(), None);
         }
     }

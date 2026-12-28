@@ -834,9 +834,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let card_h = |h: f32| 6.0 + ui.spacing().item_spacing.y + h;
     let divider_h = if item.hide_divider { 0.0 } else { 1.0 + 16.0 + ui.spacing().item_spacing.y };
     let bottom_h = nav_h + 8.0 + divider_h + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
-    // The Library page asks to sign in itself (all but Downloads, which needs no account): two
+    // The Library page asks to sign in itself (all but the tabs that need no account): two
     // prompts side by side would be one too many.
-    let asks = !app.logged_in && !matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads);
+    let asks = !app.logged_in && !matches!(&p, Page::Library(tab) if !tab.local());
     let ask = asks.then(|| {
         let note_h = widgets::galley_wrapped(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim(), ui.available_width(), usize::MAX).size().y;
         sign_in_room(ui.available_height() - bottom_h - ui.spacing().item_spacing.y, note_h + ui.spacing().item_spacing.y + 8.0, if t < 0.5 { 38.0 } else { nav_h }, t, divider_h)
@@ -2854,7 +2854,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             _ => app.queue.current_entry().and_then(|e| e.row.clone()),
         };
         ui.data_mut(|d| d.insert_temp(row_id, row.clone()));
-        let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
+        let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::RemoveFrom::Queued);
         for r in &menu_on {
             widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| bar_song_menu(app, ui, t, liked, remove.as_ref()));
         }
@@ -3190,7 +3190,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 }
 
 /// The playing song's menu in the player bar, with Now playing's sleep timer row too.
-fn bar_song_menu(app: &mut App, ui: &mut Ui, t: &crate::model::Track, liked: bool, remove: Option<&widgets::PlaylistRemove>) {
+fn bar_song_menu(app: &mut App, ui: &mut Ui, t: &crate::model::Track, liked: bool, remove: Option<&widgets::RemoveFrom>) {
     widgets::song_menu(ui, t, None, liked, remove, None, &mut app.actions);
     // Not in a jam: pausing would pause everyone in it.
     if !app.jam.active() {
@@ -3631,7 +3631,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None if queue_state.is_mixed(&t.id) => (Some(crate::tr!("settings-smart-shuffle").to_owned()), true),
                 None => (None, false),
             };
-            let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
+            let remove = own_row(entry).map(widgets::RemoveFrom::Queued);
             let o = widgets::RowOpts { current, added, smart_shuffle, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), focused: Some(queue_state.sel.is_focused(i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
             // Ctrl-click picks one, Shift-click a run of them, a plain one while picking

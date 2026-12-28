@@ -3048,6 +3048,27 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
     rect
 }
 
+/// Size of the `● LIVE` indicator drawn by [`live_badge_at`].
+pub fn live_badge_size(ui: &Ui, font: egui::FontId) -> Vec2 {
+    let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
+    let gap = (font.size * 0.38).clamp(4.0, 6.0);
+    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, Color32::PLACEHOLDER);
+    vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0))
+}
+
+/// A compact `● LIVE` indicator anchored at `pos` with `align`.
+pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, font: egui::FontId, color: Color32) -> Rect {
+    let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
+    let gap = (font.size * 0.38).clamp(4.0, 6.0);
+    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, color);
+    let size = vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0));
+    let rect = align.anchor_size(pos, size);
+    let dot = pos2(rect.left() + dot_r, rect.center().y);
+    ui.painter().circle_filled(dot, dot_r, theme::RED);
+    ui.painter().galley(pos2(rect.left() + dot_r * 2.0 + gap, rect.center().y - g.size().y / 2.0), g, color);
+    rect
+}
+
 /// The round 20 px tick box centered on `c`: the accent with a tick when on, an outline when
 /// off. `id` keys its animation; `hover` and `press` are its row's or label's.
 fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) {

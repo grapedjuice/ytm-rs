@@ -37,13 +37,9 @@ install -Dm644 "$root/linux/LICENSE-openssl.txt" "$app/usr/share/licenses/ytm-rs
     cat "$APPIMAGE_RUNTIME_LICENSE"
 } > "$app/usr/share/licenses/ytm-rs/runtime.txt"
 echo "Run from the AppImage. This file has Aeri update by replacing the AppImage file it was started from." > "$app/usr/lib/ytm-rs/appimage.txt"
-# The AppImage starts AppRun; the app beside its marker, wherever the image is mounted.
-cat > "$app/AppRun" <<'EOF'
-#!/bin/sh
-here=$(dirname "$(readlink -f "$0")")
-exec "$here/usr/lib/ytm-rs/ytm-rs" "$@"
-EOF
-chmod 755 "$app/AppRun"
+# The AppImage starts AppRun: the app beside its marker, wherever the image is mounted, or a
+# message when a library it needs is missing.
+install -Dm755 "$root/linux/AppRun" "$app/AppRun"
 # appimagetool takes the menu entry and icon from the top of the AppDir.
 install -Dm644 "$root/linux/ytm-rs.desktop" "$app/ytm-rs.desktop"
 install -Dm644 "$root/assets/icon/icon.png" "$app/ytm-rs.png"

@@ -4756,6 +4756,26 @@ impl LyricsLanguage {
     }
 }
 
+/// Keep the filter inside the popup so it never changes the settings search.
+fn dropdown_filter(ui: &mut Ui, button: &egui::Response) -> (String, egui::Response) {
+    let id = button.id.with("dropdown-filter");
+    let mut query = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+    if button.clicked() {
+        query.clear();
+    }
+    let hint = crate::tr!("settings-search");
+    let search = ui.add(egui::TextEdit::singleline(&mut query)
+        .hint_text(hint)
+        .margin(egui::Margin::symmetric(10, 7))
+        .desired_width(ui.available_width())).accessible_name(hint);
+    if button.clicked() {
+        search.request_focus();
+    }
+    let filter = super::find::fold(query.trim());
+    ui.data_mut(|d| d.insert_temp(id, query));
+    (filter, search)
+}
+
 /// Keep the menu open for several picks. The interface language changes only on restart.
 fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections::BTreeSet<&'static str>) {
     static LANGUAGES: std::sync::OnceLock<Vec<LyricsLanguage>> = std::sync::OnceLock::new();
@@ -4770,20 +4790,7 @@ fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections
     let button = dropdown_button(ui, if names.is_empty() { crate::tr!("ui-none") } else { &names }, 210.0, label);
     widgets::menu_popup(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         widgets::menu_body(ui, 260.0);
-        let id = button.id.with("language-filter");
-        let mut query = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
-        if button.clicked() {
-            query.clear();
-        }
-        let hint = crate::tr!("settings-search");
-        let search = ui.add(egui::TextEdit::singleline(&mut query)
-            .hint_text(hint)
-            .margin(egui::Margin::symmetric(10, 7))
-            .desired_width(ui.available_width())).accessible_name(hint);
-        if button.clicked() {
-            search.request_focus();
-        }
-        let filter = super::find::fold(query.trim());
+        let (filter, search) = dropdown_filter(ui, &button);
         dropdown_list(ui, 280.0, |ui| {
             // Otherwise a short result list can flip the popup below the button as you type.
             ui.set_min_height(280.0);
@@ -4797,7 +4804,7 @@ fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections
                     if !selected.remove(lang.code) {
                         selected.insert(lang.code);
                     }
-                    query.clear();
+                    ui.data_mut(|d| d.remove::<String>(button.id.with("dropdown-filter")));
                     search.request_focus();
                 }
             }
@@ -4805,7 +4812,6 @@ fn language_exceptions(ui: &mut Ui, label: &str, selected: &mut std::collections
                 ui.label(crate::tr!("nav-no-results"));
             }
         });
-        ui.data_mut(|d| d.insert_temp(id, query));
     });
 }
 
@@ -4849,6 +4855,35 @@ fn language_picker(
     pick
 }
 
+fn song_info_matches(code: &str, label: &str, english: &str, filter: &str) -> bool {
+    filter.is_empty() || code.to_ascii_lowercase().starts_with(filter)
+        || super::find::fold(label).contains(filter) || super::find::fold(english).contains(filter)
+}
+
+fn song_info_menu(button: &egui::Response, selected: &mut &'static str, options: impl Iterator<Item = (&'static str, String, &'static str)>) {
+    widgets::menu_popup(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        let (filter, _) = dropdown_filter(ui, button);
+        dropdown_list(ui, 280.0, |ui| {
+            ui.set_min_height(280.0);
+            let mut found = false;
+            for (code, label, english) in options {
+                if !song_info_matches(code, &label, english, &filter) {
+                    continue;
+                }
+                found = true;
+                if option_row(ui, &label, code == *selected).clicked() {
+                    *selected = code;
+                    ui.close();
+                }
+            }
+            if !found {
+                ui.label(crate::tr!("nav-no-results"));
+            }
+        });
+    });
+}
+
 /// Settings › General › Song info: the language and country YouTube Music answers in,
 /// for titles, names and shelves. Applies at once.
 fn settings_song_info(app: &mut App, ui: &mut Ui) {
@@ -4858,33 +4893,13 @@ fn settings_song_info(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-song-info-language"), Some(tr!("settings-song-info-language-desc")), |ui| {
             let current = locale::language(pick.hl).map_or_else(|| pick.hl.to_owned(), locale::language_label);
             let btn = dropdown_button(ui, &current, 210.0, tr!("settings-song-info-language"));
-            widgets::menu_popup(&btn).show(|ui| {
-                widgets::menu_body(ui, 260.0);
-                dropdown_list(ui, 320.0, |ui| {
-                    for l in LANGUAGES {
-                        if option_row(ui, &locale::language_label(l), l.0 == pick.hl).clicked() {
-                            pick.hl = l.0;
-                            ui.close();
-                        }
-                    }
-                });
-            });
+            song_info_menu(&btn, &mut pick.hl, LANGUAGES.iter().map(|l| (l.0, locale::language_label(l), l.1)));
         });
         divider(ui);
         setting_row(ui, tr!("settings-song-info-country"), Some(tr!("settings-song-info-country-desc")), |ui| {
             let current = crate::i18n::country_name(pick.gl);
             let btn = dropdown_button(ui, &current, 210.0, tr!("settings-song-info-country"));
-            widgets::menu_popup(&btn).show(|ui| {
-                widgets::menu_body(ui, 260.0);
-                dropdown_list(ui, 320.0, |ui| {
-                    for c in COUNTRIES {
-                        if option_row(ui, &crate::i18n::country_name(c.0), c.0 == pick.gl).clicked() {
-                            pick.gl = c.0;
-                            ui.close();
-                        }
-                    }
-                });
-            });
+            song_info_menu(&btn, &mut pick.gl, COUNTRIES.iter().map(|&(code, name)| (code, crate::i18n::country_name(code), name)));
         });
     });
     if pick != app.locale {
@@ -7233,6 +7248,20 @@ mod settings_search_tests {
             assert!(!seen.contains(&bytes.to_vec()), "{}", p.id);
             seen.push(bytes.to_vec());
         }
+    }
+
+    #[test]
+    fn song_info_search_matches_labels_english_names_and_codes() {
+        use super::super::find::fold;
+        for query in ["Română", "romana", "Romanian", "RO", ""] {
+            assert!(song_info_matches("ro", "Română", "Romanian", &fold(query)));
+        }
+        assert!(song_info_matches("de", "German (Deutsch)", "German", "deutsch"));
+        assert!(song_info_matches("DE", "Germania", "Germany", "de"));
+        assert!(song_info_matches("DE", "Germania", "Germany", "germany"));
+        assert!(song_info_matches("zh-CN", "Chinese (Simplified)", "Chinese (Simplified)", "zh"));
+        assert!(song_info_matches("pt-BR", "Português (Brasil)", "Portuguese (Brazil)", "pt-br"));
+        assert!(!song_info_matches("RO", "România", "Romania", "germany"));
     }
 
     #[test]

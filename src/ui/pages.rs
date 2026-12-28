@@ -489,34 +489,54 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
 /// The Sort button and the box that narrow a page's song list, against the right edge of
 /// its row of buttons.
 fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
-    find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), true, false);
+    find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), true);
 }
 
 /// The Sort button, then the find box; `right`: against the right edge of the row. Your own
 /// playlist (`saved` has its orders) gets YouTube Music's Sort, the rest the app's own;
 /// `busy`: it can't be sorted for now; `sorting`: because a sort of it is under way.
 #[allow(clippy::too_many_arguments)]
-fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, right: bool, compact: bool) {
+fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, right: bool) {
     let layout = if right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
     // A row of its own height: on a line of its own (under the page's buttons) the rest of
     // the page's height would be taken, with the row centred in it.
     ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), layout, |ui| {
         if right {
-            find_field(ui, find, sel, page, tracks);
+            find_field(ui, find, sel, page, tracks, super::find::BOX_W);
         }
         match page {
-            Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, compact),
-            _ => sort_pill(ui, find, page, compact),
+            Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, false),
+            _ => sort_pill(ui, find, page, false),
         }
         if !right {
-            find_field(ui, find, sel, page, tracks);
+            find_field(ui, find, sel, page, tracks, super::find::BOX_W);
         }
     });
 }
 
+/// The compact header's find box and Sort button, on a row of their own over the list: Sort
+/// at its right end, the box as wide as that leaves. No row at all with neither to show.
+#[allow(clippy::too_many_arguments)]
+fn find_row(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>) {
+    let (sorts, finds) = (!sort_options(page).is_empty() && !find.holding(page), find.shows(page, tracks));
+    if !sorts && !finds {
+        return;
+    }
+    let compact = finds && ui.available_width() < super::find::BOX_W + SORT_W;
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        match page {
+            Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, compact),
+            _ => sort_pill(ui, find, page, compact),
+        }
+        find_field(ui, find, sel, page, tracks, f32::INFINITY);
+    });
+    ui.add_space(16.0);
+}
+
 /// What's looked for changing leaves no picks behind that can't be seen.
-fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
-    if find.show(ui, page, tracks) && sel.page.as_ref() == Some(page) {
+fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], widest: f32) {
+    if find.show(ui, page, tracks, widest) && sel.page.as_ref() == Some(page) {
         sel.rows.clear();
         sel.anchor = None;
     }
@@ -524,8 +544,6 @@ fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
 
 /// The room [`sort_pill`] takes, at its widest.
 const SORT_W: f32 = 175.0;
-/// The room the compact icon-only [`sort_pill`] takes, plus its gap.
-const SORT_W_COMPACT: f32 = 48.0;
 
 /// The orders `page`'s list can be shown in, its own order first. None for an album, which
 /// keeps its track order.
@@ -1896,32 +1914,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 super::ShuffleState::Off
             };
             // The most these buttons take (Save to library's the widest); below that, the
-            // find box takes a line of its own.
-            let buttons_w = if compact {
-                let play_w = widgets::pill_width(ui, crate::tr!("ui-play"), Some(icon::PLAY))
-                    .max(widgets::pill_width(ui, crate::tr!("ui-pause"), Some(icon::PAUSE)));
-                let shuffle_label = if mode == super::ShuffleState::Smart { crate::tr!("settings-smart-shuffle") } else { crate::tr!("ui-shuffle") };
-                let shuffle_w = widgets::pill_width(ui, shuffle_label, Some(icon::SHUFFLE));
-                let resume_w = if resume_idx.is_some() {
-                    widgets::pill_width(ui, crate::tr!("ui-resume"), Some(icon::HISTORY)) + 10.0
-                } else {
-                    0.0
-                };
-                let download_w = match run {
-                    Some((.., true)) => widgets::pill_width(ui, crate::tr!("ui-stopping"), None),
-                    Some((done, total, false)) => widgets::pill_width(ui, &tr!("ui-download-progress", done = done, total = total), Some(icon::X)),
-                    None => 38.0,
-                };
-                // Play + optional Resume + Shuffle + up to 3 icon buttons (Select, Library, More)
-                // + Download (38 px icon or active progress pill), their 10 px gaps, and the 16 px
-                // margin before `find_tools` (+ 8 px rounding slack).
-                play_w + resume_w + shuffle_w + 3.0 * 38.0 + download_w + 5.0 * 10.0 + 24.0
-            } else {
-                820.0
-            };
-            let sort_w = if is_album { 0.0 } else if compact { SORT_W_COMPACT } else { SORT_W };
-            let tools_w = super::find::BOX_W + sort_w;
-            let beside = full >= buttons_w + tools_w;
+            // find box takes a line of its own. The compact header has it over the list.
+            const BUTTONS_W: f32 = 820.0;
+            let tools_w = super::find::BOX_W + if is_album { 0.0 } else { SORT_W };
+            let beside = !compact && full >= BUTTONS_W + tools_w;
             let page = &app.page;
             let (selection, find) = (&mut app.selection, &mut app.find);
             ui.horizontal(|ui| {
@@ -1991,16 +1987,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                             acts.push(radio(first, &c.mix));
                         }
-                    if !tracks.is_empty() {
-                        if compact {
-                            let on = selection.on(page);
-                            let label = if on { crate::tr!("ui-done") } else { crate::tr!("ui-select") };
-                            if widgets::icon_pill(ui, label, icon::LIST_CHECKS, on).clicked() {
-                                if on { selection.clear() } else { selection.start(page) }
-                            }
-                        } else {
-                            select_pill(ui, selection, page);
-                        }
+                    if !compact && !tracks.is_empty() {
+                        select_pill(ui, selection, page);
                     }
                     // Liked Music, Episodes for later and an artist's songs in the library are the
                     // account's own lists: they can't be saved, removed, edited or deleted.
@@ -2063,6 +2051,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         {
                             acts.push(radio(first, &c.mix));
                         }
+                        // While selecting, the bar over the page's bottom has the way out.
+                        if compact && !tracks.is_empty() && !selection.on(page) && widgets::menu_action(ui, Some(icon::LIST_CHECKS), crate::tr!("ui-select")) {
+                            selection.start(page);
+                        }
                         if !tracks.is_empty() {
                             if widgets::menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
                                 acts.push(Action::QueueCollection(target.clone(), true));
@@ -2108,16 +2100,19 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     });
                 });
                 if beside {
-                    find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, true, compact);
+                    find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, true);
                 }
             });
-            if !beside {
+            if !beside && !compact {
                 ui.add_space(10.0);
-                find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false, compact);
+                find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
             }
         });
     });
     ui.add_space(26.0);
+    if app.compact_collection_actions {
+        find_row(ui, &mut app.find, &mut app.selection, &app.page, tracks, &c.sorts, busy, sorting, acts);
+    }
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
     // Only with all of it here and no load that would bring the old order back.

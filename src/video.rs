@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::audio::AudioStatus;
-use crate::h264::{Decoder, Planes};
+use crate::h264::{Decoder, Kind, Planes};
 use crate::innertube::VideoStream;
 
 /// Frames kept ready: under half a second, about 30 MB at 720p.
@@ -638,11 +638,11 @@ impl Player {
     /// `hls_first`: whether visionOS's file URLs are refused partway here, so the video
     /// plays from its HLS segments; set when this finds that out itself.
     pub fn start(stream: VideoStream, status: Arc<AudioStatus>, refresh: Refresh, hls_first: Arc<AtomicBool>) -> Self {
-        Self::start_with(crate::proxy::http_alone, stream, status, refresh, hls_first)
+        Self::start_with(Kind::for_videos(), crate::proxy::http_alone, stream, status, refresh, hls_first)
     }
 
     /// `http` makes the client for its requests, on its own thread.
-    fn start_with(http: fn() -> reqwest::Client, stream: VideoStream, status: Arc<AudioStatus>, refresh: Refresh, hls_first: Arc<AtomicBool>) -> Self {
+    fn start_with(kind: Kind, http: fn() -> reqwest::Client, stream: VideoStream, status: Arc<AudioStatus>, refresh: Refresh, hls_first: Arc<AtomicBool>) -> Self {
         let height = stream.height;
         let shared = Arc::new(Shared::default());
         let (s, clock) = (shared.clone(), status.clone());
@@ -650,7 +650,7 @@ impl Player {
             .name("video".into())
             .spawn(move || {
                 // Stopped while asking for a fresh URL isn't a failure.
-                if let Err(e) = run(&stream, http(), &clock, &s, &refresh, &hls_first)
+                if let Err(e) = run(kind, &stream, http(), &clock, &s, &refresh, &hls_first)
                     && !s.stop.load(Ordering::Relaxed)
                 {
                     log::warn!("video: {e:#}");
@@ -727,7 +727,7 @@ fn file_track(start: &[u8], stream: &VideoStream) -> anyhow::Result<(Track, Vec<
     Ok((track, fragments))
 }
 
-fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh, hls_first: &AtomicBool) -> anyhow::Result<()> {
+fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh, hls_first: &AtomicBool) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     // One for all of the video's requests: once on the second host, each goes there.
     let url = RefCell::new(stream.url.clone());
@@ -781,18 +781,39 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
         }
     }
 
-    let mut decoder = Decoder::new(&track.params)?;
+    let mut decoder = new_decoder(&mut kind, &track)?;
+    log::info!("video: decoded by {kind}");
     let mut next = fragment_at(&fragments, status.position_smooth().as_secs_f64());
     let mut reached = Reached::start(fragments[next].start, fragments[next].start);
-    // Where to start over, from deeper in.
-    let mut restart = None;
+    // What came up deeper in.
+    let mut halt = None;
     'play: while !shared.stop.load(Ordering::Relaxed) {
         let clock = status.position_smooth().as_secs_f64();
-        if let Some(at) = restart.take().or_else(|| seek_target(&fragments, next, clock, shared.showing_from(reached.last_out))) {
+        let seek = match halt.take() {
+            None => seek_target(&fragments, next, clock, shared.showing_from(reached.last_out)),
+            Some(Halt::Seek(at)) => Some(at),
+            Some(Halt::Stop) => break,
+            Some(Halt::Failed(e)) => {
+                log::warn!("video: {kind} failed at {:.1} s ({e:#}); on with {}", reached.last_out, Kind::OpenH264);
+                kind = Kind::OpenH264;
+                decoder = new_decoder(&mut kind, &track)?;
+                // From the last picture that came out, not the last one that went in.
+                next = fragment_at(&fragments, reached.last_out);
+                reached.go_over_again(clock);
+                None
+            }
+        };
+        if let Some(at) = seek {
             next = at;
             reached = Reached::start(fragments[at].start, clock);
-            decoder = Decoder::new(&track.params)?;
+            decoder = new_decoder(&mut kind, &track)?;
             shared.frames.lock().unwrap().clear();
+        }
+        if next >= fragments.len() && !decoder.drained() {
+            // The last pictures, which the decoder holds back until it's told there are no more.
+            let put_up = |picture: Planes<'_>, pts| put_up(picture, pts, clock, track.colors, shared, status, &fragments, next - 1, &mut reached);
+            halt = halted(decoder.drain(put_up));
+            continue;
         }
         if next >= fragments.len() {
             // All decoded: only a seek back starts it again.
@@ -824,13 +845,27 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
                             log::warn!("visionOS file streams are refused here partway; playing HLS from now on");
                         }
                         log::warn!("video: file refused at {:.1} s; playing HLS from there", f.start);
+                        // What the decoder still holds back comes before that. (Should it fail
+                        // here, or the clock jump, the pictures say where to go on.) Only up to
+                        // this fragment: of its own, there may be some missing in between.
+                        let clock = status.position_smooth().as_secs_f64();
+                        let put_up = |picture: Planes<'_>, pts| {
+                            if pts > f.start - 0.001 {
+                                return ControlFlow::Continue(());
+                            }
+                            put_up(picture, pts, clock, track.colors, shared, status, &fragments, next - 1, &mut reached)
+                        };
+                        halt = halted(decoder.drain(put_up)).filter(|h| !matches!(h, Halt::Seek(_)));
+                        if halt.is_some() {
+                            (fragments, hls) = (segments, Some(urls));
+                            continue 'play;
+                        }
                         // Segment i is fragment i; should the two not line up, the one that has its start.
                         next = if segments.len() == fragments.len() { next - 1 } else { fragment_at(&segments, f.start + 0.05) };
                         (fragments, hls) = (segments, Some(urls));
                         // From that segment's first picture, which needs nothing before it.
-                        decoder = Decoder::new(&track.params)?;
-                        reached.skip_to = reached.pushed;
-                        reached.waiting_since = Some((std::time::Instant::now(), f.start));
+                        decoder = new_decoder(&mut kind, &track)?;
+                        reached.go_over_again(f.start);
                         continue 'play;
                     }
                     Err(e) => return Err(e),
@@ -862,7 +897,7 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
                 let clock = status.position_smooth().as_secs_f64();
                 // Skipped through: on from the fragment the clock is in.
                 if let Some(at) = seek_target(&fragments, next - 1, clock, shared.showing_from(reached.last_out)) {
-                    restart = Some(at);
+                    halt = Some(Halt::Seek(at));
                     continue 'play;
                 }
                 // Catching up (starting, or after a seek): a picture nothing else is made
@@ -871,13 +906,9 @@ fn run(stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared
                     continue;
                 }
                 let put_up = |picture: Planes<'_>, pts| put_up(picture, pts, clock, track.colors, shared, status, &fragments, next - 1, &mut reached);
-                match decoder.send(&annex_b(data, nal_len), sample.pts, put_up) {
-                    ControlFlow::Continue(()) => {}
-                    ControlFlow::Break(Halt::Stop) => break 'play,
-                    ControlFlow::Break(Halt::Seek(at)) => {
-                        restart = Some(at);
-                        continue 'play;
-                    }
+                halt = halted(decoder.send(&annex_b(data, nal_len), sample.pts, put_up));
+                if halt.is_some() {
+                    continue 'play;
                 }
             }
             if !more {
@@ -939,12 +970,25 @@ fn hls_segment(rt: &tokio::runtime::Runtime, http: &RefCell<reqwest::Client>, us
     }
 }
 
+/// A decoder for `track`: `kind`'s, or OpenH264 if that doesn't start, which `kind` is then.
+fn new_decoder(kind: &mut Kind, track: &Track) -> anyhow::Result<Decoder> {
+    match Decoder::new(*kind, &track.params) {
+        Err(e) if *kind != Kind::OpenH264 => {
+            log::warn!("video: {kind} didn't start ({e:#}); on with {}", Kind::OpenH264);
+            *kind = Kind::OpenH264;
+            Decoder::new(*kind, &track.params)
+        }
+        made => made,
+    }
+}
+
 /// Where a video's pictures have got to, since it started or started over.
 struct Reached {
     /// The last one out of the decoder: with none waiting to show, where the picture is.
     last_out: f64,
     /// The last one put up to show, and the one up to which they're shown already: going
-    /// over to HLS partway through a fragment, its start is decoded again.
+    /// over to HLS or to another decoder partway through a fragment, its start is decoded
+    /// again.
     pushed: f64,
     skip_to: f64,
     /// Since when, and from where, until there's a picture: for the log.
@@ -956,6 +1000,12 @@ impl Reached {
     fn start(fragment: f64, clock: f64) -> Self {
         Self { last_out: fragment, pushed: f64::NEG_INFINITY, skip_to: f64::NEG_INFINITY, waiting_since: Some((std::time::Instant::now(), clock)) }
     }
+
+    /// From the start of a fragment some of whose pictures may be up already, at `at`.
+    fn go_over_again(&mut self, at: f64) {
+        self.skip_to = self.pushed;
+        self.waiting_since = Some((std::time::Instant::now(), at));
+    }
 }
 
 /// Why no more of a stretch's pictures are wanted.
@@ -963,6 +1013,15 @@ enum Halt {
     Stop,
     /// The clock jumped: over from this fragment.
     Seek(usize),
+    /// The decoder did: on with OpenH264, from the last picture that came out.
+    Failed(anyhow::Error),
+}
+
+fn halted(decoded: anyhow::Result<ControlFlow<Halt>>) -> Option<Halt> {
+    match decoded {
+        Ok(flow) => flow.break_value(),
+        Err(e) => Some(Halt::Failed(e)),
+    }
 }
 
 /// Puts up a picture out of the decoder once there's room for it, if it isn't too late for
@@ -1318,7 +1377,8 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
     let room = || room(shared, LOOP_READY, LOOP_LOOK_EVERY);
     for lap in 0u64.. {
         // A fresh decoder each lap: the clip starts on a key frame, with nothing held over.
-        let mut decoder = Decoder::new(&track.params)?;
+        // (They're small: OpenH264 keeps up with them anywhere.)
+        let mut decoder = Decoder::new(Kind::OpenH264, &track.params)?;
         let at = |pts: f64| lap as f64 * length + pts;
         let mut put_up = |picture: Planes<'_>, pts: f64| {
             let image = scaled_image(picture, (picture.size.0 / side as usize).max(1), track.colors);
@@ -1329,12 +1389,12 @@ fn run_loop(url: &str, http: &reqwest::Client, side: u32, shared: &Shared) -> an
             ControlFlow::Continue(())
         };
         for (data, pts) in &samples {
-            if decoder.send(data, *pts, &mut put_up).is_break() {
+            if decoder.send(data, *pts, &mut put_up)?.is_break() {
                 return Ok(());
             }
         }
         // The last few, which the decoder holds back for reordering.
-        if decoder.drain(&mut put_up).is_break() {
+        if decoder.drain(&mut put_up)?.is_break() {
             return Ok(());
         }
     }
@@ -1886,7 +1946,7 @@ mod tests {
         let track = parse_track(find(&file, &["moov"]).unwrap()).unwrap();
         let samples: Vec<(Vec<u8>, f64)> = parse_fragment(&file, &track).into_iter().map(|s| (annex_b(&file[s.at..s.at + s.size], track.nal_len), s.pts)).collect();
         let (times, _) = loop_times(&samples.iter().map(|s| s.1).collect::<Vec<_>>());
-        let mut decoder = Decoder::new(&track.params).unwrap();
+        let mut decoder = Decoder::new(Kind::OpenH264, &track.params).unwrap();
         let mut out = Vec::new();
         let mut shown = Vec::new();
         let mut sig = |picture: Planes<'_>, t: f64| {
@@ -2006,7 +2066,7 @@ mod tests {
     }
 
     impl Numbered {
-        fn start(at: f64) -> Self {
+        fn start(kind: Kind, at: f64) -> Self {
             use std::io::{Read, Write};
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}/file?a=1", listener.local_addr().unwrap());
@@ -2044,7 +2104,7 @@ mod tests {
             let status: Arc<AudioStatus> = Arc::default();
             status.position_ms.store((at * 1000.0) as u64, Ordering::Relaxed);
             let http = || reqwest::Client::builder().no_proxy().build().unwrap();
-            let player = Player::start_with(http, stream, status.clone(), Box::new(|_| unreachable!("nothing was refused")), Arc::default());
+            let player = Player::start_with(kind, http, stream, status.clone(), Box::new(|_| unreachable!("nothing was refused")), Arc::default());
             Self { player, status, fragments, asked, held }
         }
 
@@ -2087,55 +2147,98 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_picture_comes_out_of_the_decoder_with_its_own_time() {
+    /// Each picture of [`NUMBERED`] as a decoder of this kind makes it, and a second after
+    /// when it shows (so none is at 0, the time of one that lost its own).
+    /// `delimited`: as in HLS segments, where a delimiter starts each picture, and the first
+    /// of a segment brings the parameter sets too.
+    fn decoded(kind: Kind, delimited: bool) -> anyhow::Result<Vec<(egui::ColorImage, f64)>> {
         let (init_end, index) = file_ranges(NUMBERED).unwrap();
-        let (track, fragments) = file_track(NUMBERED, &VideoStream { init_end, index, ..file_at(String::new(), 0) }).unwrap();
-        let mut decoder = Decoder::new(&track.params).unwrap();
+        let (track, fragments) = file_track(NUMBERED, &VideoStream { init_end, index, ..file_at(String::new(), 0) })?;
+        let mut decoder = Decoder::new(kind, &track.params)?;
         let mut out = Vec::new();
         let mut each = |picture: Planes<'_>, pts: f64| {
-            out.push((number(&to_image(picture, track.colors)), (pts * 25.0).round() as usize));
+            out.push((to_image(picture, track.colors), pts));
             ControlFlow::<()>::Continue(())
         };
         for f in fragments {
             let bytes = &NUMBERED[f.offset as usize..][..f.size as usize];
-            for s in parse_fragment(bytes, &track) {
-                let _ = decoder.send(&annex_b(&bytes[s.at..s.at + s.size], track.nal_len), s.pts, &mut each);
+            for (n, s) in parse_fragment(bytes, &track).into_iter().enumerate() {
+                let mut picture = if delimited { vec![0, 0, 0, 1, 9, 0xf0] } else { Vec::new() };
+                if delimited && n == 0 {
+                    picture.extend(&track.params);
+                }
+                picture.extend(annex_b(&bytes[s.at..s.at + s.size], track.nal_len));
+                let _ = decoder.send(&picture, s.pts + 1.0, &mut each)?;
             }
         }
-        let _ = decoder.drain(&mut each);
-        assert_eq!(out, (0..150).map(|n| (n, n)).collect::<Vec<_>>());
+        let _ = decoder.drain(&mut each)?;
+        Ok(out)
     }
 
     #[test]
+    fn every_picture_comes_out_of_the_decoder_with_its_own_time() {
+        let numbers = |pictures: &[(egui::ColorImage, f64)]| pictures.iter().map(|(image, pts)| (number(image), ((pts - 1.0) * 25.0).round() as usize)).collect::<Vec<_>>();
+        let all: Vec<_> = (0..150).map(|n| (n, n)).collect();
+        let pictures = decoded(Kind::OpenH264, false).unwrap();
+        assert_eq!(numbers(&pictures), all);
+        assert_eq!(numbers(&decoded(Kind::OpenH264, true).unwrap()), all);
+        #[cfg(windows)]
+        match Decoder::new(Kind::Windows, &[]) {
+            // (Some editions of Windows come without.)
+            Err(e) if crate::h264::missing(&e) => println!("Windows' decoder isn't tested: {e:#}"),
+            _ => {
+                let windows = decoded(Kind::Windows, false).unwrap();
+                assert_eq!(numbers(&windows), all);
+                assert_eq!(numbers(&decoded(Kind::Windows, true).unwrap()), all);
+                // Not quite the same: OpenH264 is a little off in some pixels of B-frames,
+                // where Windows' decoder makes the very pictures ffmpeg does.
+                for (n, ((ours, _), (theirs, _))) in pictures.iter().zip(&windows).enumerate() {
+                    let off: u64 = ours.pixels.iter().zip(&theirs.pixels).map(|(a, b)| a.r().abs_diff(b.r()) as u64 + a.g().abs_diff(b.g()) as u64 + a.b().abs_diff(b.b()) as u64).sum();
+                    let off = off as f64 / (3 * ours.pixels.len()) as f64;
+                    assert!(off < 1.0, "picture {n} is {off:.2} off on average");
+                }
+            }
+        }
+    }
+
+    /// The fastest there is here, OpenH264, and ones that leave it to OpenH264: not starting,
+    /// at the first picture, in the first and the second fragment, and at the last picture.
+    const KINDS: [Kind; 7] = [Kind::Failing(u32::MAX), Kind::OpenH264, Kind::Failing(0), Kind::Failing(1), Kind::Failing(30), Kind::Failing(77), Kind::Failing(149)];
+
+    #[test]
     fn a_video_shows_each_picture_at_its_time() {
-        let video = Numbered::start(0.0);
-        // Up to the last two, which are held back when the file ends.
-        for n in 0..148 {
-            assert_eq!(video.shown_at(n as f64 / 25.0 + 0.01), n);
+        for kind in KINDS {
+            let video = Numbered::start(kind, 0.0);
+            for n in 0..150 {
+                assert_eq!(video.shown_at(n as f64 / 25.0 + 0.01), n, "{kind}");
+            }
+            // And back from the end.
+            assert_eq!(video.shown_at(3.01), 75, "{kind}");
         }
     }
 
     #[test]
     fn a_seek_shows_the_picture_it_lands_on() {
-        // From the middle of a fragment, as switching to the video mid-song does.
-        // (Each jump back is further than `SEEK_BACK`: a shorter one isn't taken for a seek.)
-        let video = Numbered::start(3.3);
-        assert_eq!(video.shown_at(3.33), 83);
-        for at in [5.21, 0.45, 0.61, 2.61, 1.97, 4.01, 0.01] {
-            assert_eq!(video.shown_at(at), (at * 25.0) as usize, "at {at} s");
-        }
-        // Another while the player is still on its way: to an earlier fragment, a later one,
-        // the one before, and further on in the same.
-        for (first, then) in [(5.21, 1.33), (0.21, 4.73), (4.21, 3.41), (2.21, 3.33)] {
-            video.seek_twice(first, then);
-            assert_eq!(video.shown_at(then), (then * 25.0) as usize, "{first} s, then {then} s");
+        for kind in KINDS {
+            // From the middle of a fragment, as switching to the video mid-song does.
+            // (Each jump back is further than `SEEK_BACK`: a shorter one isn't taken for a seek.)
+            let video = Numbered::start(kind, 3.3);
+            assert_eq!(video.shown_at(3.33), 83, "{kind}");
+            for at in [5.21, 0.45, 0.61, 2.61, 1.97, 4.01, 0.01] {
+                assert_eq!(video.shown_at(at), (at * 25.0) as usize, "{kind}, at {at} s");
+            }
+            // Another while the player is still on its way: to an earlier fragment, a later one,
+            // the one before, and further on in the same.
+            for (first, then) in [(5.21, 1.33), (0.21, 4.73), (4.21, 3.41), (2.21, 3.33)] {
+                video.seek_twice(first, then);
+                assert_eq!(video.shown_at(then), (then * 25.0) as usize, "{kind}, {first} s, then {then} s");
+            }
         }
     }
 
     #[test]
     fn a_paused_video_keeps_its_picture() {
-        let video = Numbered::start(0.0);
+        let video = Numbered::start(Kind::Failing(u32::MAX), 0.0);
         assert_eq!(video.shown_at(1.01), 25);
         std::thread::sleep(Duration::from_millis(300));
         assert!(video.player.take_due().is_none());

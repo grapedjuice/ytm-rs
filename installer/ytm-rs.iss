@@ -69,7 +69,7 @@ Source: "..\assets\icon\variants\*.ico"; DestDir: "{app}\icons"; Flags: ignoreve
 ; With the app icon picked in Settings, so an update doesn't put the classic one back.
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"; Tasks: desktopicon; Check: not DesktopIconRemoved
 
 [Registry]
 ; aeri:// links (jam invites, themes), and the ytm-rs:// ones from before the rename.
@@ -125,6 +125,33 @@ begin
     Result := Ico;
 end;
 
+var
+  KeepDesktopClear: Boolean;
+
+// Whether the app is installed already, with no desktop shortcut by its name now or from
+// before the rename: never asked for, or deleted since.
+function UpdatesWithoutDesktopIcon: Boolean;
+begin
+  Result := RegKeyExists(HKA, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#emit Copy(SetupSetting("AppId"), 2)}_is1')
+    and not FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'))
+    and not FileExists(ExpandConstant('{autodesktop}\ytm-rs.lnk'));
+end;
+
+// Setup ticks what was ticked last time. A silent update (the in-app one, winget) shows no
+// box to untick, so a shortcut that was deleted would come back every time (#1463).
+function DesktopIconRemoved: Boolean;
+begin
+  Result := KeepDesktopClear;
+end;
+
+// Run by hand, Setup shows the box: unticked when the shortcut's gone, and what's ticked then
+// is what the user wants.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and not WizardSilent and UpdatesWithoutDesktopIcon then
+    WizardSelectTasks('!desktopicon');
+end;
+
 // Removes the shortcuts an install from before the rename left, each only once the one by
 // the new name is there: the desktop one stays if this install made no new one.
 procedure RemoveOldShortcuts(Folder: String);
@@ -138,6 +165,9 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  // Before [Icons] makes the shortcut and [Registry] or Setup writes this install's keys.
+  if CurStep = ssInstall then
+    KeepDesktopClear := WizardSilent and UpdatesWithoutDesktopIcon;
   // After [Icons], and once nothing can roll the install back.
   if CurStep <> ssPostInstall then
     Exit;

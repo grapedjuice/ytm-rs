@@ -386,6 +386,9 @@ async fn call(http: &reqwest::Client, method: &str, params: &[(&str, &str)], sk:
 }
 
 fn open_browser(url: &str) {
+    if crate::open::blocked() {
+        return;
+    }
     #[cfg(windows)]
     unsafe {
         use windows::Win32::UI::Shell::ShellExecuteW;

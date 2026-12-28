@@ -2093,13 +2093,21 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     // With the wide lyrics pill the line gets the extended text area even at rest.
     let lyric_rest = if lyrics_on && app.mini.pill_extended { PILL_OPEN } else { PILL_REST };
     let lyric_area = Rect::from_min_max(pos2(rect.right() - lyric_rest + 57.0, rect.top() + 1.0), pos2(rect.right() - 14.0, rect.bottom() - 1.0));
-    if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_k > 0.001 || !active) {
+    // Fade lyrics out before the hover controls appear, and clip them clear of the
+    // controls zone so lyrics text never overlaps the buttons during hover transitions.
+    let lyrics_alpha = (lyrics_k * (1.0 - reveal).powi(2)).clamp(0.0, 1.0);
+    let lyric_clip = Rect::from_min_max(
+        lyric_area.min,
+        pos2((rect.right() - 14.0 - (126.0 + shift + extra) * reveal).max(lyric_area.left()), lyric_area.max.y),
+    );
+    if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_alpha > 0.001 || !active) {
         let shifted = lyric_area.translate(vec2(0.0, (1.0 - lyrics_k) * 18.0));
         let mut lyric_ui = ui.new_child(egui::UiBuilder::new().max_rect(lyric_area));
-        lyric_ui.set_clip_rect(lyric_area);
-        lyric_ui.multiply_opacity(lyrics_k);
-        pill_lyrics(app, &mut lyric_ui, shifted, lyric_area, now);
+        lyric_ui.set_clip_rect(lyric_clip);
+        lyric_ui.multiply_opacity(lyrics_alpha);
+        pill_lyrics(app, &mut lyric_ui, shifted, lyric_clip, now);
     }
+    let controls_alpha = if lyrics_on { ((reveal - 0.25) / 0.75).clamp(0.0, 1.0) } else { reveal };
     let details_k = 1.0 - lyrics_k;
     if let Some(msg) = toast {
         let g = ui.painter().layout(msg, theme::semibold(13.0), theme::text(), text_w);
@@ -2159,9 +2167,9 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         }
         let active_lyrics = key == "lyrics" && app.mini.lyrics;
         let color = if active_lyrics { app.accent_color() } else if hot { theme::text() } else { theme::text_dim() };
-        icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(reveal));
+        icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(controls_alpha));
         if active_lyrics {
-            ui.painter().circle_filled(center + vec2(0.0, 12.5), 2.0, color.gamma_multiply(reveal));
+            ui.painter().circle_filled(center + vec2(0.0, 12.5), 2.0, color.gamma_multiply(controls_alpha));
         }
         if resp.clicked() {
             match key {
@@ -2176,8 +2184,8 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     }
     let center = pos2(right - 80.0 - shift - extra, cy);
     let resp = button(ui, center, "play", if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
-    ui.painter().circle_filled(center, 15.0, if theme::light() { theme::text() } else { Color32::WHITE }.gamma_multiply(reveal));
-    play_glyph(app, ui, center, 0.82, theme::on_text().gamma_multiply(reveal), now);
+    ui.painter().circle_filled(center, 15.0, if theme::light() { theme::text() } else { Color32::WHITE }.gamma_multiply(controls_alpha));
+    play_glyph(app, ui, center, 0.82, theme::on_text().gamma_multiply(controls_alpha), now);
     if resp.clicked() && enabled {
         app.toggle();
     }

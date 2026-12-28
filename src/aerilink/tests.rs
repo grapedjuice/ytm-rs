@@ -147,7 +147,7 @@ fn a_sources_address_is_held_to_whats_typed_in() {
 // ---- a phone ----
 
 fn pocket(id: &str, key: [u8; 32], share_sources: bool) -> Phone {
-    Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources, sources_since: 0 }
+    Phone { id: id.to_owned(), name: "Pocket".to_owned(), key: BASE64.encode(key), added: 1, last_seen: 1, share_sources, sources_since: 0, share_plays: false, plays_since: 0 }
 }
 
 struct Desk {
@@ -167,6 +167,7 @@ fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
         code: Mutex::default(),
         sessions: Mutex::default(),
         reached_at: Mutex::default(),
+        keeps_plays: AtomicBool::new(true),
         sums: Arc::new(Semaphore::new(1)),
         state: watch::Sender::default(),
         events,
@@ -197,6 +198,11 @@ impl Desk {
     /// A phone that paired before, under `key`.
     fn knows(&self, id: &str, key: [u8; 32], share_sources: bool) {
         lock(&self.shared.phones).push(pocket(id, key, share_sources));
+    }
+
+    /// A phone that paired before, under `key`, whose listening history is shared with it.
+    fn knows_plays(&self, id: &str, key: [u8; 32]) {
+        lock(&self.shared.phones).push(Phone { share_plays: true, ..pocket(id, key, false) });
     }
 
     async fn event(&self) -> Event {
@@ -373,7 +379,7 @@ impl Fake {
     }
 }
 
-const ALL: [&str; 8] = ["remote", "play", "speed", "come", "control", "sound", "hidden", "sources"];
+const ALL: [&str; 9] = ["remote", "play", "speed", "come", "control", "sound", "hidden", "sources", "plays"];
 
 #[tokio::test]
 async fn a_phone_pairs_and_connects() {
@@ -387,7 +393,7 @@ async fn a_phone_pairs_and_connects() {
 
     let mut phone = desk.session(PHONE, &key, &ALL).await;
     let (serial, kinds) = desk.opened().await;
-    // Sources aren't switched on for it here.
+    // Neither the sources nor the listening history is switched on for it here.
     assert_eq!(kinds, [Kind::Sound, Kind::Hidden]);
     phone.say(json!({ "t": "cmd", "n": 1, "k": "pause" })).await;
     assert_eq!(desk.asked().await, Ask::Cmd { n: 1, cmd: Cmd::Pause { moved: false } });
@@ -642,7 +648,9 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     let mut phone = desk.dial(PHONE, &[1; 32]).await.unwrap();
     phone.hello(&["sources"]).await;
     let caps = phone.hear().await.unwrap()["caps"].clone();
-    assert_eq!(caps, json!(ALL));
+    // The sources are switched on for it here, the listening history isn't.
+    let said: Vec<&str> = ALL.iter().copied().filter(|c| *c != "plays").collect();
+    assert_eq!(caps, json!(said));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
     let mut phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
@@ -671,6 +679,90 @@ async fn an_older_phone_that_offers_themes_gets_nothing_for_them() {
     phone.say(json!({ "t": "list", "kind": "themes", "items": {} })).await;
     phone.say(json!({ "t": "list", "kind": "hidden", "items": {} })).await;
     assert_eq!(desk.asked().await, Ask::List { kind: Kind::Hidden, times: BTreeMap::new() });
+}
+
+#[test]
+fn a_play_is_told_apart_by_when_it_started_and_its_song() {
+    for id in ["p:5:dQw4w9WgXcQ", "p:1766500000000:dQw4w9WgXcQ"] {
+        assert!(valid_item(Kind::Plays, id), "{id}");
+    }
+    for id in ["p:1:notaVideoId!", "p:dQw4w9WgXcQ", "p:1:dQw4w9WgXcQ:x", "x:1:dQw4w9WgXcQ", "p::dQw4w9WgXcQ", "p:x:dQw4w9WgXcQ"] {
+        assert!(!valid_item(Kind::Plays, id), "{id}");
+    }
+    assert_eq!(play_id(5, "dQw4w9WgXcQ").as_deref(), Some("p:5:dQw4w9WgXcQ"));
+    assert!(play_id(5, "not a video id").is_none());
+}
+
+#[tokio::test]
+async fn plays_come_over_as_they_are() {
+    let desk = desk().await;
+    // The listening history is shared with it, on this side and on the phone's.
+    desk.knows_plays(PHONE, [1; 32]);
+    let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden, Kind::Plays]);
+}
+
+#[tokio::test]
+async fn no_plays_while_the_history_is_off() {
+    let desk = desk().await;
+    desk.shared.keep_plays(false);
+    desk.knows_plays(PHONE, [1; 32]);
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden]);
+    // Plays sent all the same don't get to the app: what it hears next is what came after.
+    phone.say(json!({ "t": "put", "kind": "plays", "items": [{ "id": "p:6:aaaaaaaaaaa", "at": 9, "del": true }] })).await;
+    phone.say(json!({ "t": "list", "kind": "hidden", "items": {} })).await;
+    assert_eq!(desk.asked().await, Ask::List { kind: Kind::Hidden, times: BTreeMap::new() });
+    // It's still shared with the phone, for when the history is on again.
+    assert!(lock(&desk.shared.phones)[0].share_plays);
+}
+
+#[tokio::test]
+async fn switching_the_history_ends_only_what_shares_it() {
+    const OTHER: &str = "ffeeddccbbaa9988";
+    let desk = desk().await;
+    desk.knows_plays(PHONE, [1; 32]);
+    desk.knows(OTHER, [2; 32], false);
+    let mut sharing = desk.session(PHONE, &[1; 32], &ALL).await;
+    let first = desk.since().await;
+    let _other = desk.session(OTHER, &[2; 32], &ALL).await;
+    desk.since().await;
+    let connected = || lock(&desk.shared.sessions).iter().map(|s| s.phone.clone()).collect::<Vec<_>>();
+    // Told what it was already, nothing ends.
+    desk.shared.keep_plays(true);
+    assert_eq!(connected(), [PHONE, OTHER]);
+    desk.shared.keep_plays(false);
+    assert_eq!(connected(), [OTHER]);
+    assert!(sharing.rest().await.is_empty());
+    // Connected while it's off, since when it's shared is left as it was.
+    let mut sharing = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.since().await.plays, first.plays);
+    // Back on, things go on from where they were.
+    desk.shared.keep_plays(true);
+    assert!(sharing.rest().await.is_empty());
+    let _sharing = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.since().await, first);
+}
+
+#[test]
+fn a_play_comes_as_its_id_names_it() {
+    let play = json!({ "started_ms": 5, "video_id": "dQw4w9WgXcQ", "title": "Song", "artists": ["Artist"], "heard_ms": 100_000, "length_ms": 200_000, "ended": "done" });
+    // An id that isn't a play's is dropped; a deleted one goes on to the ledger, which has no
+    // deletions of plays.
+    assert_eq!(
+        read(json!({ "t": "put", "kind": "plays", "items": [
+            { "id": "p:5:dQw4w9WgXcQ", "at": 9, "data": play.clone() },
+            { "id": "p:x:dQw4w9WgXcQ", "at": 9, "data": play },
+            { "id": "p:6:aaaaaaaaaaa", "at": 9, "del": true },
+        ] })),
+        Some(Ask::Put {
+            kind: Kind::Plays,
+            items: vec![
+                Item { id: "p:5:dQw4w9WgXcQ".into(), at: 9.into(), data: Some(play) },
+                Item { id: "p:6:aaaaaaaaaaa".into(), at: 9.into(), data: None },
+            ],
+        })
+    );
 }
 
 #[tokio::test]

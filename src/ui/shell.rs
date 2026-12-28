@@ -553,9 +553,10 @@ pub const SIDEBAR_W: f32 = 236.0;
 /// How much the shade over a dark page's art takes at its top, where it's least.
 const PAGE_SHADE_TOP: f32 = 0.12;
 
-/// The least the player bar's title gets before the thumbs-down, and then other buttons,
-/// make way for it.
+/// The least the player bar's title gets before the bar's buttons make way for it.
 const MIN_TITLE_W: f32 = 80.0;
+/// The least it gets beside the thumbs-down, which makes way first.
+const DISLIKE_TITLE_W: f32 = 160.0;
 /// The least of an album name the player bar's byline shows after the artists.
 const ALBUM_MIN_W: f32 = 48.0;
 
@@ -2197,6 +2198,37 @@ fn paint_heat(p: &egui::Painter, heat: &crate::heatmap::Heatmap, line: Rect, pla
     }
 }
 
+/// How far in from its sides a bar rounded by `radius` starts, `depth` in from its edge.
+pub(super) fn corner_inset(radius: f32, depth: f32) -> f32 {
+    let up = (radius - depth).max(0.0);
+    radius - (radius * radius - up * up).max(0.0).sqrt()
+}
+
+/// The part `r` of a line along the edge of a `bar` rounded by `radius`: the bar's own shape,
+/// cut to it, so it ends as the corners curve away.
+pub(super) fn edge_line(p: &egui::Painter, bar: Rect, radius: f32, r: Rect, color: Color32) {
+    p.with_clip_rect(r).rect_filled(bar, radius, color);
+}
+
+/// [`hgradient`] over the part `r` of such a line. In the corners it's thin slices, each of one
+/// colour: a gradient's rectangle would stick out of them.
+fn edge_gradient(p: &egui::Painter, bar: Rect, radius: f32, r: Rect, left: Color32, right: Color32) {
+    const SLICE: f32 = 2.0;
+    let at = |x: f32| theme::lerp_color(left, right, (x - r.left()) / r.width());
+    let (from, to) = (bar.left() + radius, bar.right() - radius);
+    let straight = r.with_min_x(r.left().max(from)).with_max_x(r.right().min(to));
+    if straight.width() > 0.0 {
+        hgradient(p, straight, at(straight.left()), at(straight.right()));
+    }
+    for (mut x, end) in [(r.left(), r.right().min(from)), (r.left().max(to), r.right())] {
+        while x < end {
+            let next = (x + SLICE).min(end);
+            edge_line(p, bar, radius, r.with_min_x(x).with_max_x(next), at((x + next) / 2.0));
+            x = next;
+        }
+    }
+}
+
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
@@ -2207,12 +2239,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // A finger swiping up the bar opens it too, and down closes it.
     super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
-    // A floating bar is rounded: keep the progress line clear of its corners.
     let look = app.look();
-    let inset = if look.chrome.player_bar == crate::preset::PlayerBar::Floating { look.chrome.bar_radius.min(full.height() / 2.0) } else { 0.0 };
-    let inset = inset.max(look.chrome.progress_inset);
-    let track_rect = full.shrink2(vec2(inset, 0.0));
     let (progress_px, progress_r, progress_thumb) = (look.chrome.progress_px, look.chrome.progress_radius, look.chrome.progress_thumb);
+    // A floating bar is rounded (as `floating_bar` draws it). The progress line along its edge
+    // follows the corners, from where they leave room for it at its thickest. A theme that keeps
+    // the line off the bar's sides has it straight, and clear of the corners too.
+    let rounded = (look.chrome.player_bar == crate::preset::PlayerBar::Floating).then(|| look.chrome.bar_radius.min(full.height() / 2.0));
+    let corners = rounded.filter(|_| look.chrome.progress_inset <= 0.0 && look.chrome.progress_at != crate::preset::ProgressAt::AboveTransport);
+    let thickest = progress_px + if progress_thumb { 2.0 } else { 0.0 };
+    let inset = match corners {
+        Some(r) => corner_inset(r, thickest),
+        None => rounded.unwrap_or(0.0).max(look.chrome.progress_inset),
+    };
+    let track_rect = full.shrink2(vec2(inset, 0.0));
     let at_bottom = look.chrome.progress_at == crate::preset::ProgressAt::Bottom;
     let progress_color = crate::preset::paint(&look.chrome.progress_color, app.accent_color());
     let progress_color = if look.chrome.progress_color == "white" { theme::text() } else { progress_color };
@@ -2243,11 +2282,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let status = app.audio.status.clone();
     let track = app.current().cloned();
     let playing = app.playing();
-    let total = status
-        .duration()
-        .map(|d| d.as_secs_f32())
-        .or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32))
-        .unwrap_or(0.0);
+    let live = app.is_live();
+    let total = if live {
+        0.0
+    } else {
+        status
+            .duration()
+            .map(|d| d.as_secs_f32())
+            .or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32))
+            .unwrap_or(0.0)
+    };
     let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
 
     // The cover showing through the bar while now playing is closed, under the progress line.
@@ -2270,12 +2314,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let time_over = above && look.chrome.time_at == crate::preset::TimeAt::AboveProgress;
     let edge_y = if time_over { track_rect.top() + 24.0 } else if above { track_rect.top() + 7.0 } else if at_bottom { track_rect.bottom() - progress_px } else { track_rect.top() };
     // The bar's clip would cut a target centred on a line along its edge: those grow inward.
+    // One that follows the corners takes clicks to the bar's sides: the song's start and end.
+    let hit_x = if corners.is_some() { full.x_range() } else { track_rect.x_range() };
     let bar_hit = if above {
         Rect::from_min_size(pos2(track_rect.left(), edge_y - 6.0), vec2(track_rect.width(), 14.0))
     } else if at_bottom {
-        Rect::from_min_max(pos2(track_rect.left(), full.bottom() - 14.0), pos2(track_rect.right(), full.bottom()))
+        Rect::from_x_y_ranges(hit_x, full.bottom() - 14.0..=full.bottom())
     } else {
-        Rect::from_min_size(pos2(track_rect.left(), edge_y), vec2(track_rect.width(), 14.0))
+        Rect::from_x_y_ranges(hit_x, edge_y..=edge_y + 14.0)
     };
     let resp = ui.interact(bar_hit, ui.scope_id().with("progress"), Sense::click_and_drag());
     let resp = if total > 0.0 { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
@@ -2285,8 +2331,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // A knob shown all the time sticks out of the bar, past the clip that cuts the line's
     // target: it gets a target of its own, above now playing and under menus. Not where the
     // narrow window's queue floats over it.
-    let knob_at = pos2(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }, edge_y + progress_px / 2.0);
-    let knob_rect = Rect::from_center_size(knob_at, chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h)));
+    let knob_size = chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h));
+    // At either end of a line that follows the corners, it stays within the bar's sides, and
+    // its middle within the curve.
+    let knob_x = |x: f32| corners.map_or(x, |r| {
+        let least = corner_inset(r, thickest / 2.0).max(knob_size.x / 2.0);
+        x.max(full.left() + least).min(full.right() - least)
+    });
+    let knob_at = pos2(knob_x(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }), edge_y + progress_px / 2.0);
+    let knob_rect = Rect::from_center_size(knob_at, knob_size);
     let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
     let knob_resp = always.then(|| {
         let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
@@ -2361,7 +2414,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
     let line = Rect::from_min_size(pos2(track_rect.left(), line_y), vec2(track_rect.width(), thick));
-    ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
+    match corners {
+        Some(r) => edge_line(ui.painter(), full, r, line, theme::glass(chrome.progress_track)),
+        None => {
+            ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
+        }
+    }
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(line.min, vec2(line.width() * frac, thick));
     if chrome.progress_gradient.len() >= 2 {
@@ -2375,12 +2433,25 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             }
             let end = b.min(frac);
             let seg = Rect::from_min_max(pos2(line.left() + line.width() * a, line.top()), pos2(line.left() + line.width() * end, line.bottom()));
-            hgradient(ui.painter(), seg, at(i), theme::lerp_color(at(i), at(i + 1), (end - a) / (b - a)));
+            let to = theme::lerp_color(at(i), at(i + 1), (end - a) / (b - a));
+            match corners {
+                Some(r) => edge_gradient(ui.painter(), full, r, seg, at(i), to),
+                None => hgradient(ui.painter(), seg, at(i), to),
+            }
+        }
+    } else if let Some(r) = corners {
+        // The end of what's played keeps the line's own rounding, between the corners.
+        let round = progress_r.min(thick / 2.0);
+        let round = if filled.right() - 2.0 * round >= full.left() + r && filled.right() <= full.right() - r { round } else { 0.0 };
+        let cut = filled.right() - round;
+        edge_line(ui.painter(), full, r, filled.with_max_x(cut), progress_color);
+        if round > 0.0 {
+            ui.painter().with_clip_rect(filled.with_min_x(cut)).rect_filled(filled.with_min_x(cut - round), round, progress_color);
         }
     } else {
         ui.painter().rect_filled(filled, progress_r, progress_color);
     }
-    super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
+    super::ab_loop::paint_loop_within(app, ui, line, total, pos, progress_r, theme::text(), corners.map(|r| (full, r)));
     if let Some(heat) = &heat {
         // Over the page and now playing, as the knob (drawn after it, on top).
         let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
@@ -2398,7 +2469,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             // it goes on a layer above both and outside the bar's clip, still under menus.
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
             let k = if always { 1.0 } else { h };
-            let knob = pos2(filled.right(), line.center().y);
+            let knob = pos2(knob_x(filled.right()), line.center().y);
             // A knob colour of the theme's own is for a dark bar: on a light one the knob is
             // white with a hairline round it, as Windows' light sliders.
             let edge = (theme::light() && crate::preset::colour(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
@@ -2481,11 +2552,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // volume slider folds into its icon (hover to show it), then the time goes (the
     // progress line still shows it on hover). The title shortens to keep clear on the left.
     let time_c = [theme::with_alpha(theme::text_dim(), chrome.time_alpha), theme::text()];
-    let time_galley = |pos: f32, left: bool| widgets::time_galley(ui, &super::fmt_running(pos, total, left), theme::weighted(chrome.time_weight, 13.0), time_c[0]);
-    let time_g = (total > 0.0).then(|| time_galley(pos, app.time_left));
+    let time_font = theme::weighted(chrome.time_weight, 13.0);
+    let time_galley = |pos: f32, left: bool| widgets::time_galley(ui, &super::fmt_running(pos, total, left), time_font.clone(), time_c[0]);
+    let time_g = (!live && total > 0.0).then(|| time_galley(pos, app.time_left));
     // Room for the widest it gets, all the time left from the start, so neither a click on
     // the time nor its counting down folds it away or moves it.
-    let time_w = time_g.as_ref().map_or(0.0, |_| time_galley(0.0, true).size().x);
+    let time_w = if live {
+        widgets::live_badge_size(ui, time_font.clone()).x
+    } else {
+        time_g.as_ref().map_or(0.0, |_| time_galley(0.0, true).size().x)
+    };
     // Where the song starts: at the left, or just right of the left-hand transport, the
     // middle of what's left then being about the bar's.
     let art_side = chrome.thumb_px.unwrap_or(full.height() - 26.0).clamp(28.0, 64.0);
@@ -2572,11 +2648,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let half = transport_half(tight, fold, spread);
     let mid = transport_at(fold).2;
     let show_time = time_fits && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress;
-    // In a narrow window the thumbs-down folds into the song's menu (Dislike is there too)
-    // rather than leave the title a few points: it was cut to "…" at the smallest size. Only
-    // with the song on the left, where the room depends on the window's width alone. A disliked
-    // song keeps it, alone once the heart and menu have folded away too.
-    let show_dislike = disliked || show_dislike && fold < 5 && (song_middle || mid - half - 32.0 - 116.0 - song_x >= MIN_TITLE_W);
+    // The thumbs-down folds into the song's menu (Dislike is there too) rather than leave the
+    // title under `DISLIKE_TITLE_W`. Only with the song on the left, where the room depends on
+    // the window's width alone: it's measured from the tightened transport, as the usual one
+    // waits for the song's length. A disliked song keeps it, alone once the heart and menu have
+    // folded away too.
+    let show_dislike = disliked || show_dislike && fold < 5 && (song_middle || dislike_fits(mid - transport_half(true, fold, spread), song_x));
     let song_tail = least_tail(fold, show_dislike);
 
     // Left: now playing
@@ -2954,21 +3031,25 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if presp.clicked() {
         app.toggle();
     }
-    if time_under
-        && let Some(g) = time_g.clone()
-    {
-        let at = pos2(center.x - g.size().x / 2.0, center.y + 21.0);
-        // As wide as the wider of the two, so a second click lands on it too; clear of Play above.
-        let hit = Rect::from_x_y_ranges(center.x - time_w / 2.0..=center.x + time_w / 2.0, at.y.max(pr.bottom())..=at.y + g.size().y);
-        widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+    if time_under {
+        if live {
+            widgets::live_badge_at(ui, pos2(center.x, center.y + 21.0), egui::Align2::CENTER_TOP, time_font.clone(), time_c[0]);
+        } else if let Some(g) = time_g.clone() {
+            let at = pos2(center.x - g.size().x / 2.0, center.y + 21.0);
+            // As wide as the wider of the two, so a second click lands on it too; clear of Play above.
+            let hit = Rect::from_x_y_ranges(center.x - time_w / 2.0..=center.x + time_w / 2.0, at.y.max(pr.bottom())..=at.y + g.size().y);
+            widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        }
     }
-    if time_over
-        && let Some(g) = time_g.clone()
-    {
-        let at = pos2(line.center().x - g.size().x / 2.0, edge_y - g.size().y - 3.0);
-        // Clear of the progress line's target below, which a press there drags.
-        let hit = Rect::from_x_y_ranges(line.center().x - time_w / 2.0..=line.center().x + time_w / 2.0, at.y..=(at.y + g.size().y).min(bar_hit.top()));
-        widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+    if time_over {
+        if live {
+            widgets::live_badge_at(ui, pos2(line.center().x, edge_y - 3.0), egui::Align2::CENTER_BOTTOM, time_font.clone(), time_c[0]);
+        } else if let Some(g) = time_g.clone() {
+            let at = pos2(line.center().x - g.size().x / 2.0, edge_y - g.size().y - 3.0);
+            // Clear of the progress line's target below, which a press there drags.
+            let hit = Rect::from_x_y_ranges(line.center().x - time_w / 2.0..=line.center().x + time_w / 2.0, at.y..=(at.y + g.size().y).min(bar_hit.top()));
+            widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        }
     }
 
     // Right: time, volume, lyrics, queue, expand
@@ -3095,12 +3176,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if mresp.clicked() {
         super::mini::toggle_mute(app, ui);
     }
-    if let Some(g) = time_g.filter(|_| show_time) {
+    if show_time {
         let gap = if compact_vol { 4.0 } else { 10.0 };
         let right = vi.left() - gap;
-        let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
-        let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
-        widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        if live {
+            widgets::live_badge_at(ui, pos2(right, cy), egui::Align2::RIGHT_CENTER, time_font.clone(), time_c[0]);
+        } else if let Some(g) = time_g {
+            let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
+            let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
+            widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        }
     }
 }
 
@@ -3224,6 +3309,12 @@ fn least_tail(fold: usize, dislike: bool) -> f32 {
         (false, false) => 80.0,
         (false, true) => 116.0,
     }
+}
+
+/// Whether the thumbs-down has room beside the song's heart and menu, its title starting at
+/// `song_x` and the transport at `end`: it's the first to make way for the title.
+fn dislike_fits(end: f32, song_x: f32) -> bool {
+    end - 32.0 - least_tail(0, true) - song_x >= DISLIKE_TITLE_W
 }
 
 /// With the song on the left of a bar spanning `row`, its title starting at `song_x`, the
@@ -3507,6 +3598,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
     // click itself is read inside, where it's borrowed.
+    let phone_plays = app.phone_plays();
     let mut picked_click = None;
     let mut played_click = false;
     area.show(ui, |ui| {
@@ -3565,9 +3657,12 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             queue_dropped(ui, salt, playing());
             acts.push(Action::QueueInsert { gap, track });
         }
-        // Room under the last song for the pick bar, so it scrolls clear of the bar.
+        // Room under the last song for the pick bar or floating Reshuffle pill, so it scrolls clear.
+        let show_reshuffle = !picking && !phone_plays && queue_state.shuffled() && movable && queue_state.index.map_or(queue.len(), |i| i + 1) + 1 < queue.len();
         if picking {
             ui.add_space(PICK_BAR_ROOM);
+        } else if show_reshuffle {
+            ui.add_space(52.0);
         }
     });
     if let Some((i, pick)) = picked_click {
@@ -3575,10 +3670,68 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     } else if played_click {
         app.queue.sel.focused = None;
     }
+    let show_reshuffle = !picking && !phone_plays && app.queue.shuffled() && !app.jam.guest() && app.queue.index.map_or(app.queue.entries.len(), |i| i + 1) + 1 < app.queue.entries.len();
     if picking {
         pick_bar(app, ui.ctx(), ui.max_rect(), salt);
+    } else if show_reshuffle {
+        reshuffle_pill(app, ui.ctx(), ui.max_rect(), salt);
     }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
+}
+
+/// Floating pill over the bottom-center of the queue when shuffle or smart shuffle is on,
+/// letting the listener freshly reorder the upcoming songs without toggling shuffle off and on.
+fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
+    let smart = app.smart_shuffle;
+    let mut clicked = false;
+    egui::Area::new(egui::Id::unique(("queue-reshuffle-pill", salt)))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(pos2(area.center().x, area.bottom() - 14.0))
+        .show(ctx, |ui| {
+            let label = crate::tr!("player-reshuffle");
+            let font = theme::semibold(13.0);
+            let galley = ui.painter().layout_no_wrap(label.to_owned(), font, theme::text());
+            let icon_w = 15.0;
+            let gap = 7.0;
+            let pad_x = 16.0;
+            let h = 34.0;
+            let w = pad_x + icon_w + gap + galley.size().x + pad_x;
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let hovered = resp.hovered();
+            let pressed = resp.is_pointer_button_down_on();
+            let fill = if pressed {
+                theme::menu_fill_solid().gamma_multiply(0.85)
+            } else if hovered {
+                theme::menu_fill_solid().lerp_to_gamma(theme::text(), 0.08)
+            } else {
+                theme::menu_fill_solid()
+            };
+            let shadow = egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: theme::shade(0.22) };
+            ui.painter().add(shadow.as_shape(rect, egui::CornerRadius::same((h / 2.0) as u8)));
+            ui.painter().rect(
+                rect,
+                egui::CornerRadius::same((h / 2.0) as u8),
+                fill,
+                egui::Stroke::new(1.0, theme::glass(if hovered { 0.18 } else { 0.10 })),
+                egui::StrokeKind::Inside,
+            );
+            let fg = theme::text();
+            let icon_center = pos2(rect.left() + pad_x + icon_w / 2.0, rect.center().y);
+            if smart {
+                super::vector::lucide(ui, super::vector::SMART_SHUFFLE, icon_center, 15.0, app.accent_color());
+            } else {
+                ui.painter().text(icon_center, Align2::CENTER_CENTER, icon::SHUFFLE.to_string(), theme::icon_font(15.0), app.accent_color());
+            }
+            ui.painter().galley(pos2(rect.left() + pad_x + icon_w + gap, rect.center().y - galley.size().y / 2.0), galley, fg);
+            if resp.clicked() {
+                clicked = true;
+            }
+        });
+    if clicked {
+        app.actions.push(Action::Reshuffle);
+    }
 }
 
 /// While picking songs out of the queue (#754): what to do with the picks, floating over
@@ -3759,7 +3912,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx};
+    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, corner_inset, cover_least_x, cover_play_rect, dislike_fits, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx, transport_half};
 
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
@@ -3768,6 +3921,20 @@ mod tests {
         let c = egui::Color32::from_rgb(10, 80, 120);
         assert_eq!(super::bar_fill(Some(c), look, 0.5), c);
         assert_ne!(super::bar_fill(None, look, 1.0), c);
+    }
+
+    /// A line along a rounded bar's edge starts where the corner leaves room for it: at the
+    /// bar's side once it's as deep as the corner, and a pill's furthest in.
+    #[test]
+    fn an_edge_line_starts_where_the_corner_does() {
+        assert_eq!(corner_inset(0.0, 3.0), 0.0);
+        assert_eq!(corner_inset(4.0, 5.0), 0.0);
+        assert_eq!(corner_inset(18.0, 0.0), 18.0);
+        // 3-4-5: 2 down a corner of 5 is 3 down from its middle, 4 out from it.
+        assert_eq!(corner_inset(5.0, 2.0), 1.0);
+        for depth in [3.0, 5.0] {
+            assert!(corner_inset(18.0, depth) < corner_inset(43.0, depth) && corner_inset(43.0, depth) < 43.0);
+        }
     }
 
     /// Beside a sidebar as tall as the window, the floating bar is in the middle of the window
@@ -4027,6 +4194,31 @@ mod tests {
         // Nothing playing, a narrow window folds too rather than run off the left.
         assert!(song_left_fold(egui::Rangef::new(16.0, 434.0), None, 0.0, 0.0, false, flat) > 0);
         assert_eq!(song_left_fold(egui::Rangef::new(16.0, 339.0), Some(83.0), 0.0, 80.0, false, flat), 6);
+    }
+
+    /// The thumbs-down makes way for the title before anything else does, only once the window
+    /// is narrower than it opens, and at the same width before the song's length is known.
+    #[test]
+    fn the_thumbs_down_makes_way_for_the_title_first() {
+        let flat = [1.0, 1.0];
+        let at = |width: f32, time_w: f32| {
+            let row = egui::Rangef::new(16.0, width - 16.0);
+            let song_x = row.min + 74.0;
+            let fold = song_left_fold(row, Some(song_x), 0.0, time_w, false, flat);
+            let mid = left_transport(row, Some(song_x), bar_right_buttons(fold), time_w, fold, false, flat).2;
+            (dislike_fits(mid - transport_half(true, fold, flat), song_x), fold)
+        };
+        for time_w in [0.0, 80.0] {
+            assert_eq!(at(crate::DEFAULT_SIZE[0], time_w), (true, 0));
+            assert_eq!(at(1046.0, time_w), (true, 0));
+            assert_eq!(at(1045.0, time_w), (false, 0));
+            assert_eq!(at(1000.0, time_w), (false, 0));
+        }
+        for width in 300..1400 {
+            let (fits, fold) = at(width as f32, 80.0);
+            assert_eq!(fits, at(width as f32, 0.0).0, "{width}");
+            assert_eq!(fits, width >= 1046, "{width}: fold {fold}");
+        }
     }
 
     /// With the song in the middle, as in Lucid, the cover never reaches the transport on its

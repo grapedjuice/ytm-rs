@@ -1109,15 +1109,21 @@ fn fullbleed_fade(ui: &Ui, song: &crate::model::Track, now: f64, delay: f64, sec
 /// A seek bar along the bottom of full screen, with the times on it.
 fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
     let status = app.audio.status.clone();
-    let total = status.duration().map_or(0.0, |d| d.as_secs_f32());
+    let live = app.is_live();
+    let total = if live { 0.0 } else { status.duration().map_or(0.0, |d| d.as_secs_f32()) };
     let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
     let r = Rect::from_min_max(pos2(screen.left(), screen.bottom() - px), screen.max);
     let resp = ui.interact(r, ui.scope_id().with("full-seek"), Sense::click());
-    let resp = named(resp, crate::tr!("ui-seek")).on_hover_cursor(egui::CursorIcon::PointingHand);
-    app.seek_wheel.hover(&resp);
+    let resp = if live { resp } else { named(resp, crate::tr!("ui-seek")).on_hover_cursor(egui::CursorIcon::PointingHand) };
+    if !live {
+        app.seek_wheel.hover(&resp);
+    }
     let bar_r = app.look().now_playing.fullscreen_progress_radius;
     ui.painter().rect_filled(r, bar_r, theme::with_alpha(Color32::WHITE, 0.12));
-    if total > 0.0 {
+    if live {
+        let font = theme::semibold((px * 0.55).clamp(10.0, 14.0));
+        widgets::live_badge_at(ui, pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, font, Color32::WHITE);
+    } else if total > 0.0 {
         let filled = Rect::from_min_size(r.min, vec2(r.width() * pos / total, r.height()));
         ui.painter().rect_filled(filled, bar_r, theme::with_alpha(Color32::WHITE, 0.32));
         super::ab_loop::paint_loop(app, ui, r, total, pos, bar_r, Color32::WHITE);
@@ -1419,14 +1425,19 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         super::Repeat::One => (icon::REPEAT_1, true),
     };
     // The seek bar over the row, the time so far and the song's length above its ends.
-    if times.1 > 0.0 {
+    let live = app.is_live();
+    if live {
+        let font = theme::semibold(12.0 * s);
+        let dim = theme::with_alpha(Color32::WHITE, 0.85);
+        widgets::live_badge_at(ui, pos2(seek_hit.left(), label_y), egui::Align2::LEFT_CENTER, font, dim);
+    } else if times.1 > 0.0 {
         let font = theme::semibold(12.0 * s);
         let dim = theme::with_alpha(Color32::WHITE, 0.75);
         widgets::time_at(ui, pos2(seek_hit.left(), label_y), egui::Align2::LEFT_CENTER, &super::fmt_time(times.0 as u32), font.clone(), dim);
         widgets::time_at(ui, pos2(seek_hit.right(), label_y), egui::Align2::RIGHT_CENTER, &super::fmt_end(times.0, times.1, app.time_left), font, dim);
     }
     // Taking over from the rising hairline once it's arrived, in the same place and size.
-    if !morphing {
+    if !live && !morphing {
         seek_line(app, ui, seek_hit, ui.scope_id().with("np-cover-seek"), times, Color32::WHITE);
     }
 
@@ -1655,7 +1666,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let near_cover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| art.contains(p));
     if !player && np.cover_progress && near_cover {
         let status = app.audio.status.clone();
-        let total = status.duration().map_or(0.0, |d| d.as_secs_f32());
+        let live = app.is_live();
+        let total = if live { 0.0 } else { status.duration().map_or(0.0, |d| d.as_secs_f32()) };
         let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
         let cap = Rect::from_center_size(pos2(art.center().x, art.bottom() - 34.0), vec2((art.width() - 40.0).max(120.0), 34.0));
         if let Some(g) = look.app.glass.tabs {
@@ -1663,21 +1675,25 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
         ui.painter().rect_filled(cap, 17.0, theme::shade(0.4));
         let font = theme::semibold(12.0);
-        widgets::time_at(ui, cap.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, &super::fmt_time(pos as u32), font.clone(), Color32::WHITE);
-        widgets::time_at(ui, cap.right_center() - vec2(14.0, 0.0), egui::Align2::RIGHT_CENTER, &super::fmt_end(pos, total, app.time_left), font, Color32::WHITE);
-        let line = Rect::from_center_size(cap.center(), vec2((cap.width() - 110.0).max(40.0), 4.0));
-        let seek = named(ui.interact(line.expand2(vec2(0.0, 10.0)), ui.scope_id().with("cover-seek"), Sense::click()), crate::tr!("ui-seek")).on_hover_cursor(egui::CursorIcon::PointingHand);
-        app.seek_wheel.hover(&seek);
-        ui.painter().rect_filled(line, 2.0, theme::with_alpha(Color32::WHITE, 0.25));
-        if total > 0.0 {
-            ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * pos / total, 4.0)), 2.0, Color32::WHITE);
-            super::ab_loop::paint_loop(app, ui, line, total, pos, 2.0, Color32::WHITE);
-            super::ab_loop::loop_menu(app, ui, &seek, line, total, pos);
-            if seek.clicked()
-                && let Some(p) = seek.interact_pointer_pos()
-            {
-                app.seek_drag = None;
-                app.actions.push(Action::Seek(((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total));
+        if live {
+            widgets::live_badge_at(ui, cap.center(), egui::Align2::CENTER_CENTER, font, Color32::WHITE);
+        } else {
+            widgets::time_at(ui, cap.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, &super::fmt_time(pos as u32), font.clone(), Color32::WHITE);
+            widgets::time_at(ui, cap.right_center() - vec2(14.0, 0.0), egui::Align2::RIGHT_CENTER, &super::fmt_end(pos, total, app.time_left), font, Color32::WHITE);
+            let line = Rect::from_center_size(cap.center(), vec2((cap.width() - 110.0).max(40.0), 4.0));
+            let seek = named(ui.interact(line.expand2(vec2(0.0, 10.0)), ui.scope_id().with("cover-seek"), Sense::click()), crate::tr!("ui-seek")).on_hover_cursor(egui::CursorIcon::PointingHand);
+            app.seek_wheel.hover(&seek);
+            ui.painter().rect_filled(line, 2.0, theme::with_alpha(Color32::WHITE, 0.25));
+            if total > 0.0 {
+                ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * pos / total, 4.0)), 2.0, Color32::WHITE);
+                super::ab_loop::paint_loop(app, ui, line, total, pos, 2.0, Color32::WHITE);
+                super::ab_loop::loop_menu(app, ui, &seek, line, total, pos);
+                if seek.clicked()
+                    && let Some(p) = seek.interact_pointer_pos()
+                {
+                    app.seek_drag = None;
+                    app.actions.push(Action::Seek(((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total));
+                }
             }
         }
     }
@@ -1971,6 +1987,9 @@ pub(super) fn wake_video_controls(ctx: &egui::Context) {
 /// How far into `track` it's playing, a seek being dragged counted, and its length, in seconds.
 fn song_times(app: &App, track: &crate::model::Track) -> (f32, f32) {
     let status = app.audio.status.clone();
+    if app.is_live() {
+        return (status.position_smooth().as_secs_f32(), 0.0);
+    }
     let total = status.duration().map(|d| d.as_secs_f32()).or(track.duration.map(|d| d as f32)).unwrap_or(0.0);
     (app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0)), total)
 }
@@ -2133,7 +2152,11 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let (slider, _) = left.allocate_exact_size(vec2(90.0, 20.0), Sense::hover());
     super::shell::volume_slider(app, &mut left, slider, "video-full-vol");
     left.add_space(14.0);
-    if total > 0.0 {
+    if app.is_live() {
+        let size = widgets::live_badge_size(&left, theme::semibold(13.0));
+        let (r, _) = left.allocate_exact_size(size, Sense::hover());
+        widgets::live_badge_at(&left, r.left_center(), egui::Align2::LEFT_CENTER, theme::semibold(13.0), Color32::WHITE);
+    } else if total > 0.0 {
         let g = widgets::time_galley(&left, &super::fmt_running(pos, total, app.time_left), theme::regular(13.5), Color32::WHITE);
         // Room for the widest it gets (all the time left), so a second click doesn't land on
         // the video (pause).

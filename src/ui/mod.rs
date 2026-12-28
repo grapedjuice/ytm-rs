@@ -287,6 +287,8 @@ pub enum Action {
     ShuffleWithMode(Vec<Track>, bool),
     /// Set the active queue's shuffle state (Off / On / Smart).
     SetShuffleMode(ShuffleState),
+    /// Re-shuffle the upcoming songs in the queue without turning shuffle off.
+    Reshuffle,
     Play(Vec<Track>, usize),
     /// The songs a list was narrowed to: they stay the whole queue, however much more of
     /// the list comes in.
@@ -896,6 +898,7 @@ pub struct App {
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
     queue_up_next: bool,
+    keep_queued_on_play: bool,
     hide_disconnected_outputs: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
@@ -1015,6 +1018,7 @@ pub struct App {
     smart_shuffle: bool,
     shuffle_mode: ShuffleMode,
     smart_shuffle_enabled: bool,
+    smart_shuffle_every: u8,
     shuffle_unplayed_albums: bool,
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
@@ -1582,7 +1586,7 @@ impl App {
         backend.set_backup_stream(backup_stream);
         let music_premium = get("music_premium").is_some_and(|v| v == "1");
         backend.set_music_premium(music_premium);
-        // On unless turned off: it stays on this computer. Test instances keep nothing.
+        // On unless turned off: it's only shared with a phone that's switched on for it. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
         let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
@@ -1777,6 +1781,7 @@ impl App {
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             queue_up_next: get("queue_up_next").is_some_and(|v| v == "1"),
+            keep_queued_on_play: get("keep_queued_on_play").is_some_and(|v| v == "1"),
             hide_disconnected_outputs: get("hide_disconnected_outputs").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
@@ -1916,6 +1921,7 @@ impl App {
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             shuffle_mode,
             smart_shuffle_enabled: get("smart_shuffle_enabled").is_none_or(|v| v == "1"),
+            smart_shuffle_every: get("smart_shuffle_every").and_then(|v| v.parse::<u8>().ok()).map_or(3, |n| n.clamp(1, 10)),
             shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,
@@ -2776,7 +2782,13 @@ const FOCUS_MINI_STALE: f64 = 0.5;
 static PICKERS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Runs a system file picker, which blocks until it's closed (call it off the UI thread).
-pub(crate) fn picking<T>(pick: impl FnOnce() -> T) -> T {
+/// `None`: nothing picked.
+pub(crate) fn picking<T>(pick: impl FnOnce() -> Option<T>) -> Option<T> {
+    if crate::open::blocked() { None } else { while_picking(pick) }
+}
+
+/// `pick`, counted as an open picker for as long as it runs.
+fn while_picking<T>(pick: impl FnOnce() -> T) -> T {
     PICKERS_OPEN.fetch_add(1, Ordering::Relaxed);
     let picked = pick();
     PICKERS_OPEN.fetch_sub(1, Ordering::Relaxed);
@@ -3740,10 +3752,12 @@ impl App {
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("queue_up_next", b(self.queue_up_next));
+        storage.set_string("keep_queued_on_play", b(self.keep_queued_on_play));
         storage.set_string("hide_disconnected_outputs", b(self.hide_disconnected_outputs));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_mode", self.shuffle_mode.key().to_owned());
         storage.set_string("smart_shuffle_enabled", b(self.smart_shuffle_enabled));
+        storage.set_string("smart_shuffle_every", self.smart_shuffle_every.to_string());
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {
@@ -4138,6 +4152,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// Songs the user explicitly queued (`Entry::queued`), kept across restarts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queued: Vec<String>,
     /// Started from a hidden artist's own page or album (`Queue::hidden_asked`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden_asked: bool,
@@ -4911,8 +4928,10 @@ mod focus_mini_tests {
     fn an_open_file_picker_suppresses_auto_mini() {
         assert!(!auto_mini_allowed(true, false, false, false, true));
         let open = || super::PICKERS_OPEN.load(std::sync::atomic::Ordering::Relaxed) > 0;
-        assert!(super::picking(open));
+        assert!(super::while_picking(open));
         assert!(!open());
+        // A test never opens a real one.
+        assert_eq!(super::picking(|| -> Option<()> { panic!("opened") }), None);
     }
 
     #[test]

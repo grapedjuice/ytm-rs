@@ -1,0 +1,52 @@
+#!/bin/sh
+# What the AppImage starts: the app, or, on a system without a library it needs, a message
+# with the command that installs it. The app itself can't say so: without the library it
+# doesn't start at all, and from the app menu nothing showed (#1269).
+here=$(dirname "$(readlink -f "$0")")
+app=$here/usr/lib/ytm-rs/ytm-rs
+
+# Asks the system's loader which libraries it finds, as ldd does. The app doesn't run.
+missing=$(LD_TRACE_LOADED_OBJECTS=1 "$app" 2>/dev/null | awk '/=> not found/ && !seen[$1]++ { printf "%s%s", sep, $1; sep = ", " }')
+[ -n "$missing" ] || exec "$app" "$@"
+
+how= command=
+# All that the app needs, as install.sh installs it (keep them in step): the next one
+# missing, or sign-in without GStreamer's plugins, would only show after this one.
+if [ -e /run/ostree-booted ] && command -v rpm-ostree >/dev/null; then
+    how="Install them with this command, then restart the computer:
+
+rpm-ostree install --idempotent webkit2gtk4.1 gtk3 alsa-lib libxkbcommon-x11 gstreamer1-plugins-good"
+elif command -v apt-get >/dev/null; then
+    # Ubuntu 24.04 renamed some with a t64 suffix (see install.sh).
+    t64() { if LC_ALL=C apt-cache policy "${1}t64" 2>/dev/null | grep -q 'Candidate: [^(]'; then echo "${1}t64"; else echo "$1"; fi; }
+    command="sudo apt install libwebkit2gtk-4.1-0 $(t64 libgtk-3-0) $(t64 libasound2) libxkbcommon-x11-0 gstreamer1.0-plugins-good"
+elif command -v dnf >/dev/null; then
+    command="sudo dnf install webkit2gtk4.1 gtk3 alsa-lib libxkbcommon-x11 gstreamer1-plugins-good"
+elif command -v pacman >/dev/null; then
+    command="sudo pacman -S --needed webkit2gtk-4.1 gtk3 alsa-lib libxkbcommon-x11 gst-plugins-good"
+elif command -v zypper >/dev/null; then
+    command="sudo zypper install libwebkit2gtk-4_1-0 libgtk-3-0 alsa libxkbcommon-x11-0 gstreamer-plugins-good"
+else
+    how="Install these with your package manager: WebKitGTK 4.1, GTK 3, ALSA, libxkbcommon-x11 and GStreamer's good plugins."
+fi
+message="Aeri can't start: this system is missing $missing.
+
+${how:-Install what it needs with this command, then open Aeri again:
+
+$command}"
+
+show() {
+    if command -v zenity; then
+        zenity --error --no-markup --title=Aeri --width=480 --text="$message"
+    elif command -v kdialog; then
+        kdialog --title Aeri --error "$message"
+    elif [ -n "$DISPLAY" ] && command -v xmessage; then
+        xmessage -center "$message"
+    elif command -v notify-send; then
+        notify-send -u critical Aeri "$message"
+    fi
+}
+echo "$message" >&2
+# From the app menu or a file manager there's no terminal to read it in.
+[ -t 2 ] || show >/dev/null 2>&1
+exit 127

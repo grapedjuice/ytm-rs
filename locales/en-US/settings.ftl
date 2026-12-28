@@ -81,13 +81,20 @@ settings-shuffle-mode-random = True random
 settings-shuffle-unplayed-albums = Shuffle only unplayed album tracks
 settings-shuffle-unplayed-albums-desc = When you turn on shuffle during an album, only tracks that haven't started playing in this queue are shuffled next.
 settings-smart-shuffle = Smart shuffle
-settings-smart-shuffle-desc = Allow cycling shuffle to Smart shuffle, mixing in songs like the one playing after every three. Turning this off removes mixed recommendations and keeps shuffle controls 2-state.
+settings-smart-shuffle-desc = Allow cycling shuffle to Smart shuffle, mixing in songs like the one playing at a set interval. Turning this off removes mixed recommendations and keeps shuffle controls 2-state.
 settings-shuffle-off = Shuffle off
 settings-shuffle-tip-off = Shuffle off (click to shuffle)
 settings-shuffle-tip-off-menu = Click to shuffle · Right-click for options
 settings-shuffle-tip-on = Shuffle on (click to turn off)
 settings-shuffle-tip-on-smart = Shuffle on (click for Smart shuffle)
 settings-shuffle-tip-smart = Smart shuffle on (click to turn off)
+settings-smart-shuffle-interval = Smart shuffle interval
+settings-smart-shuffle-interval-desc = Number of queue songs to play before mixing in a recommended track (default: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } song
+       *[other] { $count } songs
+    }
 settings-gapless-playback = Gapless playback
 settings-gapless-playback-desc = Play consecutive songs without a pause between them, for albums and live sets that run together.
 settings-crossfade-songs = Crossfade songs
@@ -108,6 +115,8 @@ settings-double-click-play = Double-click to play songs
 settings-double-click-play-desc = A single click highlights a song row without entering selection mode; double-click (or click the cover's play icon) to play. Ctrl-click, Shift-click, or Select still pick rows.
 settings-queue-up-next = Add to queue plays next
 settings-queue-up-next-desc = Place tracks added to the queue ahead of remaining playlist and autoplay songs, in the order you add them.
+settings-keep-queued-on-play = Keep queued songs when playing something else
+settings-keep-queued-on-play-desc = Keep tracks added with Play next or Add to queue ahead of the new playlist, album, or song instead of clearing them.
 settings-hide-disconnected-outputs = Hide unavailable audio outputs
 settings-hide-disconnected-outputs-desc = Hide disconnected HDMI and DisplayPort audio outputs that have no monitor plugged in.
 settings-hide-explicit-songs = Hide explicit songs
@@ -401,7 +410,7 @@ settings-smooth-scrolling-desc = A mouse wheel's notches glide. Off, each one sc
 settings-always-show-scrollbars = Always show scrollbars
 settings-always-show-scrollbars-desc = Show scrollbars even in themes that hide them.
 settings-compact-collection-actions = Compact playlist header actions
-settings-compact-collection-actions-desc = Use icon buttons for Select, Library, Download, and Sort and move Radio into the overflow menu so header controls stay on one row.
+settings-compact-collection-actions-desc = Use icon buttons for Library and Download, move Select and Radio into the overflow menu, and put the find box and Sort on a row of their own above the songs.
 settings-rubber-band-scrolling = Rubber band scrolling
 settings-rubber-band-scrolling-desc = A page pulls past its top or bottom and springs back. Off, it stops at its ends.
 settings-flat-background = Flat background
@@ -554,6 +563,14 @@ settings-link-sources-added =
         [one] Added { $count } source from { $name }. It's on, but not used for downloads.
        *[other] Added { $count } sources from { $name }. They're on, but not used for downloads.
     }
+# { $name } is the phone's name.
+settings-link-share-plays = Share my listening history with { $name }
+settings-link-share-plays-desc = Sends the plays of your history to { $name }, and takes its own in, over the encrypted connection. It's off until you turn it on, here and on { $name }, because a history joined with another one is hard to take apart again.
+# The button that sends what has changed here and asks for what has changed there, in everything the phones keep the same.
+settings-link-sync = Sync now
+settings-link-sync-desc = Send the phones what has changed here, and ask for what has changed there, now rather than as it happens.
+# A notice when that was done.
+settings-link-sync-done = Everything that syncs was looked through, and the phones told.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -773,7 +790,7 @@ settings-audio-cache-limit = Space for played songs
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } of { $limit } used
 settings-history = Keep listening history
-settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer and isn't sent anywhere. Turned off, nothing new is noted.
+settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer unless you share it with a phone over Aeri Link. Turned off, nothing new is noted.
 settings-history-data = Listening history
 settings-clear-history = Clear history
 settings-export-history = Export history

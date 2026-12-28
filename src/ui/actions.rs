@@ -153,6 +153,14 @@ impl App {
                 self.play_page(tracks, Self::play_shuffled);
             }
             Action::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
+            Action::Reshuffle => {
+                if self.jam.guest() {
+                    self.toast(crate::tr!("jam-host-only-shuffle"));
+                } else if !self.phone_plays() && self.queue.shuffled() {
+                    self.queue.reshuffle();
+                    self.prefetch_next();
+                }
+            }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
             // Kept already: at once. A playlist that isn't starts with its first page.

@@ -9671,7 +9671,7 @@ mod own_source_tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(to, link).unwrap();
         #[cfg(windows)]
-        assert!(std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(to).output().unwrap().status.success());
+        crate::open::junction(link, to);
         assert!(link.join("old.part").exists(), "the link leads there");
     }
 

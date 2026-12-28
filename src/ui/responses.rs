@@ -690,7 +690,7 @@ impl App {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
                         tracks.retain(|t| !self.hiding.hides(t));
-                        self.queue.mix_in(tracks);
+                        self.queue.mix_in_every(tracks, self.smart_shuffle_every as usize);
                     }
                 }
             }

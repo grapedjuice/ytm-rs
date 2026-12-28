@@ -118,13 +118,11 @@ dialog-move-downloads-to = 新しいフォルダー
 dialog-move-downloads = Aeri に移動
 dialog-move-downloads-keep = 以前のフォルダーを使う
 dialog-move-downloads-moving = 音楽を移動しています…
-dialog-pair-phone-title = スマートフォンをペアリング
-dialog-pair-phone-body = スマートフォンで「設定 › コンピューター」を開き、このコードを入力してください。有効期限は2分間です。
+dialog-pair-phone-title = スマホとペアリング
+dialog-pair-phone-body = スマホで設定 › コンピューターを開いて、このコードを入力してください。2分間有効です。
 dialog-pair-phone-left = 残り { $time }
-dialog-pair-phone-out = このコードは期限切れです。
+dialog-pair-phone-out = コードの有効期限が切れました。
 dialog-pair-phone-new = 新しいコード
-dialog-pair-phone-address =
-    { $count ->
-        [one] スマートフォンにこのコンピューターが表示されない場合は、次のアドレスを入力してください: { $address }
-       *[other] スマートフォンにこのコンピューターが表示されない場合は、次のいずれかのアドレスを入力してください: { $address }
+dialog-pair-phone-address = { $count ->
+       *[other] スマホにこのコンピューターが表示されない場合は、スマホでこのアドレスを入力してください：{ $address }
     }

@@ -6,6 +6,9 @@
 //!
 //! An Apple TV set to let only people sharing its home AirPlay to it wants a real pairing,
 //! with a PIN it shows; this doesn't do that.
+//!
+//! Aeri Link (`aerilink.rs`) pairs a phone with the same handshake and seals what it sends
+//! the same way, with a user name, a code and keys of its own.
 
 use std::collections::HashMap;
 
@@ -14,8 +17,9 @@ use chacha20poly1305::ChaCha20Poly1305;
 use num_bigint::BigUint;
 use sha2::{Digest, Sha512};
 
-const USER: &[u8] = b"Pair-Setup";
-const PIN: &[u8] = b"3939";
+/// Who a sender says it is, and the PIN, both the same for every transient pairing.
+pub const USER: &[u8] = b"Pair-Setup";
+pub const PIN: &[u8] = b"3939";
 
 // TLV8 item types, and the values used here.
 pub const METHOD: u8 = 0x00;
@@ -74,7 +78,7 @@ const N_3072: &str = concat!(
     "BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF",
 );
 
-fn group() -> &'static (BigUint, BigUint) {
+pub fn group() -> &'static (BigUint, BigUint) {
     static GROUP: std::sync::LazyLock<(BigUint, BigUint)> = std::sync::LazyLock::new(|| (BigUint::parse_bytes(N_3072.as_bytes(), 16).expect("a valid prime"), BigUint::from(5u32)));
     &GROUP
 }
@@ -88,7 +92,7 @@ fn h(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 /// `n` as big-endian bytes, as long as the group's prime.
-fn pad(n: &BigUint, len: usize) -> Vec<u8> {
+pub fn pad(n: &BigUint, len: usize) -> Vec<u8> {
     let b = n.to_bytes_be();
     let mut out = vec![0; len.saturating_sub(b.len())];
     out.extend_from_slice(&b);
@@ -104,9 +108,9 @@ pub struct Proofs {
     pub key: Vec<u8>,
 }
 
-/// SRP-6a over RFC 5054's 3072-bit group with SHA-512, as HomeKit does it, given the
-/// speaker's salt and public key (M2) and our secret.
-pub fn srp_client(salt: &[u8], b_pub: &[u8], secret: &[u8]) -> Option<Proofs> {
+/// SRP-6a over RFC 5054's 3072-bit group with SHA-512, as HomeKit does it, given the user
+/// name and PIN, the speaker's salt and public key (M2) and our secret.
+pub fn srp_client(user: &[u8], pin: &[u8], salt: &[u8], b_pub: &[u8], secret: &[u8]) -> Option<Proofs> {
     let (n, g) = group();
     let len = n.to_bytes_be().len();
     let b = BigUint::from_bytes_be(b_pub);
@@ -117,7 +121,10 @@ pub fn srp_client(salt: &[u8], b_pub: &[u8], secret: &[u8]) -> Option<Proofs> {
     let a_pub = g.modpow(&a, n);
     let k = BigUint::from_bytes_be(&h(&[&n.to_bytes_be(), &pad(g, len)]));
     let u = BigUint::from_bytes_be(&h(&[&pad(&a_pub, len), &pad(&b, len)]));
-    let x = BigUint::from_bytes_be(&h(&[salt, &h(&[USER, b":", PIN])]));
+    if u == BigUint::ZERO {
+        return None;
+    }
+    let x = BigUint::from_bytes_be(&h(&[salt, &h(&[user, b":", pin])]));
     // S = (B - k·g^x)^(a + u·x), kept positive mod N.
     let kgx = (k * g.modpow(&x, n)) % n;
     let base = ((&b % n) + n - kgx) % n;
@@ -127,7 +134,7 @@ pub fn srp_client(salt: &[u8], b_pub: &[u8], secret: &[u8]) -> Option<Proofs> {
     let hg = h(&[&g.to_bytes_be()]);
     let hn_xor_hg: Vec<u8> = hn.iter().zip(&hg).map(|(a, b)| a ^ b).collect();
     let a_bytes = a_pub.to_bytes_be();
-    let m1 = h(&[&hn_xor_hg, &h(&[USER]), salt, &a_bytes, &b.to_bytes_be(), &key]);
+    let m1 = h(&[&hn_xor_hg, &h(&[user]), salt, &a_bytes, &b.to_bytes_be(), &key]);
     let m2 = h(&[&a_bytes, &m1, &key]);
     Some(Proofs { a_pub: a_bytes, m1, m2, key })
 }
@@ -150,7 +157,8 @@ fn nonce(n: u64) -> [u8; 12] {
     out
 }
 
-fn derive(key: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
+/// A key of 32 bytes out of `key` (HKDF with SHA-512).
+pub fn derive(key: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
     hkdf::Hkdf::<Sha512>::new(Some(salt), key).expand(info, &mut out).expect("32 bytes is a valid length");
     out
@@ -172,7 +180,8 @@ impl Cipher {
         Self::with(write, read)
     }
 
-    fn with(write: [u8; 32], read: [u8; 32]) -> Self {
+    /// One with keys of its own, for each way.
+    pub fn with(write: [u8; 32], read: [u8; 32]) -> Self {
         Self { write: ChaCha20Poly1305::new(&write.into()), read: ChaCha20Poly1305::new(&read.into()), written: 0, read_count: 0 }
     }
 
@@ -252,7 +261,7 @@ mod tests {
         let (n, g) = group();
         let a_pub = g.modpow(&a_pub, n).to_bytes_be();
         let (b_pub, server_key) = srp_server(&salt, &secret_b, &a_pub);
-        let ours = srp_client(&salt, &b_pub, &secret_a).unwrap();
+        let ours = srp_client(USER, PIN, &salt, &b_pub, &secret_a).unwrap();
         assert_eq!(ours.a_pub, a_pub);
         assert_eq!(ours.key, server_key);
         assert_eq!(ours.m1.len(), 64);
@@ -272,7 +281,7 @@ mod tests {
     #[test]
     fn a_public_key_of_zero_is_refused() {
         let n = group().0.to_bytes_be();
-        assert!(srp_client(&[0; 16], &n, &[1; 32]).is_none());
+        assert!(srp_client(USER, PIN, &[0; 16], &n, &[1; 32]).is_none());
     }
 
     #[test]

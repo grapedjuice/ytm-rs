@@ -655,7 +655,6 @@ settings-audio-cache-limit = 再生した曲のキャッシュ上限
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } / { $limit } 使用済み
 settings-history = 再生履歴を残す
-settings-history-desc = 再生した曲と、どれだけ聴いたかを記録し、再生統計に使います。このパソコンにだけ残り、どこにも送信されません。オフにすると、新しい記録は残りません。
 settings-history-data = 再生履歴
 settings-clear-history = 履歴を消去
 settings-export-history = 履歴をエクスポート

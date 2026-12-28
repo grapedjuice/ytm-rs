@@ -40,7 +40,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "src/{appicon,art,backdrop,bidi,canvas,covers,dock_icon,fullscreen,hotkeys,images,macos,occluded,preset,raster,renderer,rtss,shader,theme,themes_site,tray,trim}.rs"
-          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,cover_fade,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,theme_store,theme_updates,titlebar,vector,wheel}.rs"
+          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,cover_fade,dev,edge_fade,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,theme_store,theme_updates,titlebar,vector,wheel}.rs"
           - src/ui/mini/**
           - assets/themes/**
 
@@ -50,7 +50,7 @@
           - "src/{audio_cache,cache,downloads,history,mp3,playlist_export,recap}.rs"
           - src/downloads/**
           - src/transfer/**
-          - "src/ui/{collections,find,hidden,lists,move_downloads,offline_playlists,ratings,recap,recap_cards,recap_share,related,saved,suggested,transfer,undo}.rs"
+          - "src/ui/{collections,find,hidden,history_pages,lists,move_downloads,offline_playlists,ratings,recap,recap_cards,recap_share,related,saved,suggested,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:
@@ -62,10 +62,12 @@
 "area: integrations":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{deeplink,discord,elsewhere,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
+          - "src/{aerilink,deeplink,discord,elsewhere,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
+          - src/aerilink/**
           - src/scrobble_*.rs
           - src/recognize/**
-          - "src/ui/{account,integrations,jam,presence,recognize}.rs"
+          - "src/ui/{account,aerilink,integrations,jam,presence,recognize}.rs"
+          - src/ui/aerilink/**
 
 "area: packaging":
   - changed-files:

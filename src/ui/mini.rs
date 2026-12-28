@@ -53,10 +53,10 @@ const CREDIT_SECS: f64 = 6.0;
 /// would take the clicks meant for what's around the pill.
 pub(super) const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
-const PILL_OPEN: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
+const PILL_OPEN: f32 = 368.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
-/// As wide as the open pill, so it only grows up or down.
-const CARD_SIZE: Vec2 = vec2(PILL_OPEN, 252.0);
+/// Fixed width for the expanded card on Windows so widening the hover pill doesn't bloat it.
+const CARD_SIZE: Vec2 = vec2(316.0, 252.0);
 const CARD_RADIUS: f32 = 22.0;
 /// The card header's height: where its lyrics begin while the top bar shows, and how far
 /// the bar slides to leave the card.
@@ -308,10 +308,11 @@ fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
 }
 
 /// The card in the pill's window `r`: from the pill `up` to the window's top, or down to
-/// its bottom.
-fn card_rect(r: Rect, up: bool) -> Rect {
+/// its bottom, anchored to the same screen edge as the pill.
+fn card_rect(r: Rect, up: bool, alignment: f32) -> Rect {
+    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - CARD_SIZE.x, alignment);
     let top = r.top() + 1.0 + if up { 0.0 } else { PILL_PAD };
-    Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, top), CARD_SIZE)
+    Rect::from_min_size(pos2(left, top), CARD_SIZE)
 }
 
 /// The room above and below this mini player in its window, in points: the pill's.
@@ -478,6 +479,25 @@ fn clamp_size(p: Place) -> Place {
     Place { w: p.w.clamp(min, max), h, ..p }
 }
 
+/// Adjust a saved pill's horizontal origin when `PILL_WINDOW.x` changes across updates:
+/// keep the left edge on the left side of the monitor, the right edge on the right side,
+/// and the center in the middle, clamped to `area` when the pill is on that monitor.
+fn adjust_pill_x(x: f32, old_w_px: f32, new_w_px: f32, scale: f32, area: Option<Rect>) -> f32 {
+    let delta = old_w_px - new_w_px;
+    if let Some(area) = area {
+        let space = (area.width() - old_w_px).max(1.0);
+        let align = ((x - area.left()) / space).clamp(0.0, 1.0);
+        let shifted = x + align * delta;
+        let max_x = (area.right() - new_w_px).max(area.left());
+        shifted.clamp(area.left(), max_x)
+    } else if delta < 0.0 && x >= 0.0 && x < -delta + MARGIN * scale {
+        // Without work_area (e.g. X11 or another monitor), avoid shifting a primary left-edge pill off-screen.
+        x
+    } else {
+        x + delta
+    }
+}
+
 /// The inner size (points) for a window going to `target` at the app's zoom now. The full
 /// window keeps its size in pixels; the mini player keeps its size in points, in its limits,
 /// as its height is set in points. Kept in pixels, a strip saved at 100% came out short at
@@ -626,6 +646,9 @@ pub struct Mini {
     chrome_at: f64,
     /// The strip's (or the pill's) last place.
     place: Option<Place>,
+    /// Saved pill width from an older build whose `PILL_WINDOW.x` differed, resolved once
+    /// `work_area` is known on first open so left-corner pills don't shift off-screen.
+    saved_pill_w: Option<f32>,
     /// Picture in picture's.
     video_place: Option<Place>,
     /// The full window's, from before it shrank, and whether it was maximized.
@@ -686,6 +709,15 @@ pub struct Mini {
 
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let mut saved_pill_w = None;
+        let place = get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
+            if pill_active() && (p.w - PILL_WINDOW.x).abs() > 0.5 {
+                saved_pill_w = Some(p.w);
+            }
+            // Saved as the pill's own corner, whatever room its window has around it.
+            let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
+            clamp_size(Place { y, ..p })
+        });
         Mini {
             #[cfg(target_os = "macos")]
             full_prevents_activation: None,
@@ -724,14 +756,8 @@ impl Mini {
             lyric_h: 0.0,
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
-            place: get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
-                // A pill saved narrower (before it had the card's button) keeps its right
-                // edge, so one in the corner doesn't reopen partly off the screen.
-                let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                // Saved as the pill's own corner, whatever room its window has around it.
-                let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
-                clamp_size(Place { x, y, ..p })
-            }),
+            place,
+            saved_pill_w,
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
             full: None,
             was_maximized: false,
@@ -915,7 +941,13 @@ impl Mini {
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         // The pill's own corner: the room around it in its window isn't part of its place.
-        let strip = self.place.map(|p| if pill_active() { Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), ..p } } else { p });
+        let strip = self.place.map(|p| {
+            if pill_active() {
+                Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), w: self.saved_pill_w.unwrap_or(p.w), ..p }
+            } else {
+                p
+            }
+        });
         for (key, place) in [(strip_key, &strip), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
                 storage.set_string(key, serde_json::to_string(p).unwrap_or_default());
@@ -1131,6 +1163,8 @@ impl Mini {
         self.pinned = on;
         if self.active() {
             set_level(ctx, on);
+            #[cfg(all(target_os = "linux", not(test)))]
+            hypr_sync_request(true, on);
         }
     }
 
@@ -1455,6 +1489,18 @@ impl Mini {
         if to_mini {
             self.up_next_lift = None;
             self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
+            if pill_now()
+                && let Some(old_w) = self.saved_pill_w.take()
+                && let Some(p) = self.place.as_mut()
+            {
+                let ppp = p.scale * p.zoom;
+                let old_w_px = old_w * ppp;
+                let pill_center = pos2(p.x + old_w_px * 0.5, p.y + (PILL_PAD + PILL_HEIGHT * 0.5) * ppp);
+                // `work_area` belongs to the full window's monitor: ignore it if the pill was
+                // saved on another monitor so it isn't pulled onto the main one.
+                let area = (self.screens.work_area)().filter(|a| a.contains(pill_center));
+                p.x = adjust_pill_x(p.x, old_w_px, PILL_WINDOW.x * ppp, p.scale, area);
+            }
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
                 (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
@@ -1568,6 +1614,8 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
         }
+        #[cfg(all(target_os = "linux", not(test)))]
+        hypr_sync_request(mini, mini && self.pinned);
         self.limits_scale = Some(ctx.pixels_per_point());
     }
 }
@@ -1734,6 +1782,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         let name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
         let lresp = named(lresp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+        super::ratings::likes_tip(&lresp, &t.id, None, gesture.hint);
         let lh = theme::anim_bool(&ctx, lresp.id.with("h"), lresp.hovered(), 0.15);
         let pop = theme::anim_bool(&ctx, ("liked", &t.id), liked, 0.3);
         ui.painter().circle_filled(lpos, 16.0, theme::glass(0.1 * lh));
@@ -1890,7 +1939,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
     let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
     ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up));
+    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up, alignment));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
@@ -2111,6 +2160,9 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         let active_lyrics = key == "lyrics" && app.mini.lyrics;
         let color = if active_lyrics { app.accent_color() } else if hot { theme::text() } else { theme::text_dim() };
         icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(reveal));
+        if active_lyrics {
+            ui.painter().circle_filled(center + vec2(0.0, 12.5), 2.0, color.gamma_multiply(reveal));
+        }
         if resp.clicked() {
             match key {
                 "prev" if enabled => app.prev(),
@@ -2238,7 +2290,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_view.reset();
         app.mini.pill_lyric_h = 0.0;
     }
-    let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
+    let target_h = if app.mini.pill_lyric_h > 0.0 { app.mini.pill_lyric_h.min(area.height()) } else { area.height() };
     let band_h = ui.ctx().animate_value_with_time(egui::Id::unique(("pill-lyric-band", key)), target_h, 0.2);
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -2262,7 +2314,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             deco_scale: 1.0,
             size: Some(13.0),
             anchor: Some(0.5),
-            padding: Some(0.0),
+            padding: Some(if app.mini.next_line { 0.0 } else { 6.0 }),
             // Light mode gets black ink instead of a dark backdrop behind the style's white.
             ink: theme::light().then_some(Color32::BLACK),
             follow: true,
@@ -2488,7 +2540,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             from_ui.multiply_opacity(1.0 - tt);
             let ui = &mut from_ui;
             match app.playing_from() {
-                Some((label, name, target)) => {
+                Some((label, name, origin)) => {
                     text_at(ui, pos2(l, head - 16.0), label, theme::regular(11.0), theme::text_faint(), head_w);
                     let (nr, elided) = widgets::text_at_elided(ui, pos2(l, head - 1.0), &name, theme::semibold(13.0), theme::text(), head_w);
                     let sense = if live { Sense::click() } else { Sense::hover() };
@@ -2499,10 +2551,8 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
                         ui.painter().hline(nr.x_range(), nr.bottom(), egui::Stroke::new(1.0, theme::text()));
                     }
                     if resp.clicked() {
-                        // Liked Music is Library › Songs, where it was played from.
-                        let liked = matches!(&target, crate::model::Target::Playlist(id) if id == super::lists::LIKED_MUSIC);
                         app.actions.push(Action::Mini(false));
-                        app.actions.push(if liked { Action::Go(super::Page::Library(super::LibTab::Songs)) } else { Action::Open(target) });
+                        app.actions.push(Action::OpenPlayingFrom(origin));
                     }
                 }
                 None => {
@@ -2612,6 +2662,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
         let lresp = named(lresp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+        super::ratings::likes_tip(&lresp, &t.id, None, gesture.hint);
         let lh = theme::anim_bool(&ctx, lresp.id.with("h"), lresp.hovered(), 0.15);
         let pop = theme::anim_bool(&ctx, ("liked", &t.id), liked, 0.3);
         ui.painter().circle_filled(lpos, 16.0, theme::glass(0.1 * lh));
@@ -3064,6 +3115,161 @@ fn close_window(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct HyprState {
+    floated_by_us: bool,
+    pinned_by_us: bool,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+struct HyprPlan {
+    set_floating: Option<bool>,
+    toggle_pin: bool,
+}
+
+#[cfg(target_os = "linux")]
+impl HyprState {
+    /// Decide what Hyprland float/pin actions to dispatch given the window's current
+    /// `(floating, pinned)` state and whether mini mode / pinning is desired.
+    /// Tracks whether we were the ones who floated or pinned the window so pre-existing
+    /// floating or pinned windows are left untouched on exit.
+    fn plan(&mut self, floating: bool, pinned: bool, mini: bool, want_pin: bool) -> HyprPlan {
+        let mut set_floating = None;
+        let mut toggle_pin = false;
+        if mini {
+            if !floating {
+                set_floating = Some(true);
+                self.floated_by_us = true;
+            }
+            if want_pin {
+                if !pinned {
+                    toggle_pin = true;
+                    self.pinned_by_us = true;
+                }
+            } else if pinned && self.pinned_by_us {
+                toggle_pin = true;
+                self.pinned_by_us = false;
+            }
+        } else {
+            if self.pinned_by_us {
+                self.pinned_by_us = false;
+                if pinned {
+                    toggle_pin = true;
+                }
+            }
+            if self.floated_by_us {
+                self.floated_by_us = false;
+                if floating {
+                    set_floating = Some(false);
+                }
+            }
+        }
+        HyprPlan { set_floating, toggle_pin }
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+static LAST_HYPR_TARGET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_sync_request(mini: bool, pin: bool) {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let want = if !mini {
+        0u8
+    } else if pin {
+        2
+    } else {
+        1
+    };
+    if LAST_HYPR_TARGET.swap(want, std::sync::atomic::Ordering::Relaxed) != want {
+        std::thread::spawn(hypr_apply_latest);
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_client_flags() -> Option<(bool, bool)> {
+    let out = std::process::Command::new("hyprctl")
+        .args(["clients", "-j"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let clients: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let c = clients.as_array()?.iter().find(|c| c.get("class").and_then(|v| v.as_str()) == Some("ytm-rs"))?;
+    let floating = c.get("floating").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pinned = c.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+    Some((floating, pinned))
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_dispatch(cmd: &str, arg: Option<&str>) -> bool {
+    let mut c = std::process::Command::new("hyprctl");
+    c.arg("dispatch").arg(cmd);
+    if let Some(arg) = arg {
+        c.arg(arg);
+    }
+    c.stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"ok")
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_set_floating(floating: bool) {
+    let (classic, lua) = if floating {
+        ("setfloating", "hl.dsp.window.float({ action = \"set\", window = \"class:ytm-rs\" })")
+    } else {
+        ("settiled", "hl.dsp.window.float({ action = \"unset\", window = \"class:ytm-rs\" })")
+    };
+    if !hypr_dispatch(classic, Some("class:ytm-rs")) {
+        hypr_dispatch(lua, None);
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_toggle_pin() {
+    if !hypr_dispatch("pin", Some("class:ytm-rs")) {
+        hypr_dispatch("hl.dsp.window.pin({ window = \"class:ytm-rs\" })", None);
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_apply_latest() {
+    // Serialize transitions so rapid mini-player/pin toggles cannot leave the window half-updated.
+    static HYPR_LOCK: std::sync::Mutex<HyprState> = std::sync::Mutex::new(HyprState {
+        floated_by_us: false,
+        pinned_by_us: false,
+    });
+    let mut state = HYPR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let target = LAST_HYPR_TARGET.load(std::sync::atomic::Ordering::Relaxed);
+    let (mini, want_pin) = (target != 0, target == 2);
+    let Some((floating, pinned)) = hypr_client_flags() else { return };
+    let plan = state.plan(floating, pinned, mini, want_pin);
+    if mini {
+        if let Some(f) = plan.set_floating {
+            hypr_set_floating(f);
+        }
+        if plan.toggle_pin {
+            if plan.set_floating != Some(true) || hypr_client_flags().is_some_and(|(f, _)| f) {
+                hypr_toggle_pin();
+            } else {
+                state.pinned_by_us = false;
+            }
+        }
+    } else {
+        if plan.toggle_pin {
+            hypr_toggle_pin();
+        }
+        if let Some(f) = plan.set_floating {
+            hypr_set_floating(f);
+        }
+    }
+}
+
 /// The song's length in seconds: its stream's, else what it's listed with, else 0.
 /// The song's cover at `art`, dissolving from the last song's (see [`super::cover_fade`]).
 fn cover(ui: &mut Ui, place: &str, art: Rect, t: &crate::model::Track, radius: f32) {
@@ -3300,11 +3506,38 @@ mod tests {
         // end: the window is the same for both.
         let pill = pill_rect(win, PILL_OPEN, 1.0);
         assert_eq!(pill.top() - win.top(), win.bottom() - pill.bottom());
-        let (up, down) = (card_rect(win, true), card_rect(win, false));
+        let (up, down) = (card_rect(win, true, 1.0), card_rect(win, false, 1.0));
         assert_eq!((up.top(), down.top()), (win.top() + 1.0, pill.top()));
+        assert_eq!(up.right(), win.right() - 1.0);
+        assert_eq!(card_rect(win, true, 0.0).left(), win.left() + 1.0);
         if CARD {
             assert_eq!((up.bottom(), down.top(), down.bottom()), (pill.bottom(), pill.top(), win.bottom() - 1.0));
         }
+    }
+
+    #[test]
+    fn saved_narrower_pill_stays_on_screen_at_either_edge() {
+        let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        let (old_w, new_w) = (292.0, 370.0);
+        // Left corner: stays near the left edge instead of shifting 60 px off-screen.
+        let left_x = adjust_pill_x(18.0, old_w, new_w, 1.0, Some(area));
+        assert!(left_x >= 0.0 && (left_x - 18.0).abs() < 2.0, "left_x={left_x}");
+        // Right corner: shifts left so the right edge stays flush with the screen.
+        let right_old = 1920.0 - 18.0 - old_w;
+        let right_x = adjust_pill_x(right_old, old_w, new_w, 1.0, Some(area));
+        assert!(((right_x + new_w) - (right_old + old_w)).abs() < 2.0, "right_x={right_x}");
+        // Middle of the edge: stays centered.
+        let mid_old = (1920.0 - old_w) / 2.0;
+        let mid_x = adjust_pill_x(mid_old, old_w, new_w, 1.0, Some(area));
+        assert!(((mid_x + new_w / 2.0) - 960.0).abs() < 1.0, "mid_x={mid_x}");
+        // Without work_area (X11 fallback): left-edge pill doesn't shift off-screen, right-edge still shifts.
+        assert_eq!(adjust_pill_x(18.0, old_w, new_w, 1.0, None), 18.0);
+        assert_eq!(adjust_pill_x(right_old, old_w, new_w, 1.0, None), right_old + (old_w - new_w));
+        // Second monitor (outside main `area`): stays on its own monitor instead of clamping into `area`.
+        let second_x = 1920.0 + 1600.0;
+        let second_area = Some(area).filter(|a| a.contains(pos2(second_x + old_w * 0.5, 500.0)));
+        assert!(second_area.is_none());
+        assert_eq!(adjust_pill_x(second_x, old_w, new_w, 1.0, second_area), second_x + (old_w - new_w));
     }
 
     #[test]
@@ -3644,6 +3877,27 @@ mod tests {
         spaces_ex_style(true, own, &mut saved);
         assert_eq!(spaces_ex_style(false, own, &mut saved), None);
         assert_eq!(saved, None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hyprland_preserves_preexisting_float_and_respects_pin() {
+        // Tiled window entering mini with pin on: floats and pins, then restores both on exit.
+        let mut st = HyprState::default();
+        assert_eq!(st.plan(false, false, true, true), HyprPlan { set_floating: Some(true), toggle_pin: true });
+        assert_eq!(st.plan(true, true, false, false), HyprPlan { set_floating: Some(false), toggle_pin: true });
+
+        // Already-floating window: does not get tiled on exit.
+        let mut st = HyprState::default();
+        assert_eq!(st.plan(true, false, true, true), HyprPlan { set_floating: None, toggle_pin: true });
+        assert_eq!(st.plan(true, true, false, false), HyprPlan { set_floating: None, toggle_pin: true });
+
+        // Entering mini with pin off: floats without pinning; toggling pin in mini works; exit untiles.
+        let mut st = HyprState::default();
+        assert_eq!(st.plan(false, false, true, false), HyprPlan { set_floating: Some(true), toggle_pin: false });
+        assert_eq!(st.plan(true, false, true, true), HyprPlan { set_floating: None, toggle_pin: true });
+        assert_eq!(st.plan(true, true, true, false), HyprPlan { set_floating: None, toggle_pin: true });
+        assert_eq!(st.plan(true, false, false, false), HyprPlan { set_floating: Some(false), toggle_pin: false });
     }
 
     #[test]

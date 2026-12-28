@@ -1,6 +1,6 @@
 //! What clicks and keys ask for: the actions pages queue up, and keyboard shortcuts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use crate::backend::{LinkUse, Req, UnlikeVersions};
@@ -9,7 +9,7 @@ use crate::model::{Target, Track};
 use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
-use super::queue::{QueueFill, QueueList};
+use super::queue::{Entry, QueueFill, QueueList};
 use super::undo::Undo;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
@@ -98,25 +98,37 @@ impl App {
         } else {
             a
         };
+        // While a phone plays the music, they go to it.
+        let a = if self.phone_plays() {
+            match self.phone_action(a) {
+                Some(a) => a,
+                None => return,
+            }
+        } else {
+            a
+        };
         match a {
             // Clicking the song that's already playing pauses/resumes it, not restart it —
             // unless it's clicked in another list than the queue's, which plays it again from there.
-            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && self.resume_at.is_none() && !self.click_replays() => {
+            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && (self.resume_at.is_none() || self.phone_plays()) && !self.click_replays() => {
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
                 self.play_list(tracks, i);
             }
             Action::PlayOffline(tracks, i) => {
                 self.queue_source = None;
                 self.queue_list = self.page_queue_list();
+                self.played_search = None;
                 self.play_offline_list(tracks, i);
             }
             Action::PlayAll(tracks) => {
                 self.queue_source = None;
                 self.queue_list = None;
+                self.played_search = None;
                 // A radio still on its way was for the queue this replaces, even if its song is in it.
                 self.radio_pending = None;
                 self.play_list(tracks, 0);
@@ -124,14 +136,30 @@ impl App {
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                let fill = self.page_fill(&tracks);
-                self.play_list_filling(self.listed(tracks), i, fill);
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.play_page(tracks, |app, tracks, fill| app.play_list_filling(tracks, i, fill));
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
-                let fill = self.page_fill(&tracks);
-                self.play_shuffled(self.listed(tracks), fill);
+                self.played_search = None;
+                self.play_page(tracks, Self::play_shuffled);
+            }
+            Action::ShuffleWithMode(tracks, smart) => {
+                self.smart_shuffle = smart && self.smart_shuffle_enabled;
+                self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
+                self.played_search = None;
+                self.play_page(tracks, Self::play_shuffled);
+            }
+            Action::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
+            Action::Reshuffle => {
+                if self.jam.guest() {
+                    self.toast(crate::tr!("jam-host-only-shuffle"));
+                } else if !self.phone_plays() && self.queue.shuffled() {
+                    self.queue.reshuffle();
+                    self.prefetch_next();
+                }
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
@@ -179,13 +207,43 @@ impl App {
                 }
                 self.queue_source = None;
                 self.queue_list = None;
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
                 // A radio still on its way was for the queue this replaces, even if its
                 // song comes back.
                 self.radio_pending = None;
                 self.play_for_radio(t);
             }
-            Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
-            Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
+            Action::Open(Target::Song(t)) => {
+                let search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.start_radio(t, None);
+                self.played_search = search;
+            }
+            Action::Radio(t) => {
+                self.played_search = None;
+                self.start_radio(t, None);
+            }
+            Action::Mix(first, mix) => {
+                self.played_search = None;
+                self.start_radio(first, Some(mix));
+            }
+            Action::OpenPlayingFrom(origin) => {
+                let song_id = self.current().map(|t| t.id.clone());
+                match origin {
+                    super::PlayingOrigin::Target(Target::Playlist(id)) if id == LIKED_MUSIC => self.go(Page::Library(LibTab::Songs)),
+                    super::PlayingOrigin::Target(t) => self.apply(Action::Open(t)),
+                    super::PlayingOrigin::Page(p) => {
+                        if matches!(p, Page::Library(LibTab::Downloads)) {
+                            self.offline_playlist = None;
+                        }
+                        self.go(p);
+                    }
+                    super::PlayingOrigin::OfflinePlaylist(id) => {
+                        self.offline_playlist = Some(id);
+                        self.go(Page::Library(LibTab::Downloads));
+                    }
+                }
+                self.scroll_to_song = song_id.map(|id| (self.page.clone(), id));
+            }
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
             // Library › Songs is a tab, not a playlist page.
             Action::Open(Target::Playlist(id)) if id == LIBRARY_SONGS => self.go(Page::Library(LibTab::Saved)),
@@ -504,11 +562,14 @@ impl App {
                 // Uploads have none to ask for.
                 let credits = if crate::ytm::upload_entity(&t.id).is_none() {
                     self.backend.request(Req::Credits(t.clone()));
+                    if crate::jam::is_video_id(&t.id) {
+                        self.backend.request(Req::UploadDate(t.id.clone()));
+                    }
                     SongCredits::Loading
                 } else {
                     SongCredits::None
                 };
-                self.dialog = Some(Dialog::SongInfo { track: t, credits });
+                self.dialog = Some(Dialog::SongInfo { track: t, uploaded: None, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),
@@ -539,7 +600,18 @@ impl App {
                     self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }
-            Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),
+            Action::SpeedDial(target, pin) => {
+                if pin {
+                    // Wanted on Home after all.
+                    self.not_interested.gone.remove(&crate::ytm::target_key(&target));
+                }
+                self.backend.request(Req::SpeedDial { target, pin });
+            }
+            Action::NotInterested(target, token) => {
+                if self.not_interested.start(&target) {
+                    self.backend.request(Req::NotInterested { target, token });
+                }
+            }
             Action::Subscribe(on) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-subscribe"));
@@ -628,8 +700,28 @@ impl App {
         !super::queue::pauses_in(self.page_queue_list().as_ref(), self.queue_list.as_ref(), self.queue.plays_elsewhere())
     }
 
-    /// `tracks` are all of the playlist on screen that's still coming in: the rest follows.
-    fn page_fill(&self, tracks: &[Track]) -> Option<QueueFill> {
+    /// `play` the page's `tracks`, with what's still to come of them.
+    fn play_page(&mut self, tracks: Vec<Track>, play: impl FnOnce(&mut Self, Vec<Entry>, Option<QueueFill>)) {
+        let was = self.history_queue.take();
+        let fill = self.page_fill(&tracks);
+        let tracks = self.listed(tracks);
+        play(self, tracks, fill);
+        // None of them could play: the queue there was goes on.
+        let started = |(load, _): &(u64, _)| self.queue.fill.as_ref().is_some_and(|f| f.load == *load);
+        if !self.history_queue.as_ref().is_some_and(started) {
+            self.history_queue = was;
+        }
+    }
+
+    /// `tracks` are all of the playlist on screen that's still coming in, or of the history so
+    /// far: the rest follows.
+    fn page_fill(&mut self, tracks: &[Track]) -> Option<QueueFill> {
+        if self.page == Page::Library(LibTab::History) {
+            let pages = self.history.as_ref().filter(|h| h.pages.more() && h.tracks.len() == tracks.len())?.pages.clone();
+            let load = self.next_load();
+            self.history_queue = Some((load, pages));
+            return Some(QueueFill { id: super::HISTORY_LIST.to_owned(), load, ran_out: false });
+        }
         let id = self.page_list().filter(|id| self.receiving(id))?;
         let o = self.opened(id).filter(|o| o.c.tracks.len() == tracks.len())?;
         Some(QueueFill { id: id.to_owned(), load: o.load, ran_out: false })
@@ -721,6 +813,12 @@ impl App {
         let hidden = self.hide_explicit;
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).collect();
         if tracks.is_empty() {
+            return;
+        }
+        if self.queue_is_phones() && self.queue.index.is_some() {
+            if !self.phone_is_gone() && self.phone_adds(tracks, next) {
+                self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
+            }
             return;
         }
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
@@ -914,11 +1012,13 @@ impl App {
         }
     }
 
-    /// Plays on `to` from now on, `name` saying which it is while it isn't found.
+    /// Plays on `to` from now on, `name` saying which it is while it isn't found. Music that's
+    /// on a phone comes back to it, also when it was the one picked already.
     pub(super) fn set_destination(&mut self, to: crate::destination::Destination, name: String) {
         self.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
         self.destination = to;
         self.destination_name = name;
+        self.back_from_phone();
     }
 
     /// The keyboard shortcut for it (Settings > Keyboard shortcuts): jump between the two
@@ -927,7 +1027,10 @@ impl App {
     /// back: the toast says so rather than that it's playing there.
     pub(super) fn toggle_pinned_device(&mut self) {
         use crate::destination::Destination;
-        let Some((to, name)) = next_pin(&self.destination, self.pinned_a.clone(), self.pinned_b.clone()) else {
+        // On a phone it's playing through neither: the first one is next.
+        let on_phone = self.phone_place().is_some();
+        let playing = if on_phone { None } else { Some(&self.destination) };
+        let Some((to, name)) = next_pin(playing, self.pinned_a.clone(), self.pinned_b.clone()) else {
             return;
         };
         let said = match &to {
@@ -1072,12 +1175,12 @@ pub(super) fn picked_track(a: &Action) -> Option<Track> {
 
 /// The pinned device a switch goes to: the one the app isn't playing through. With one
 /// pin or none, or the same device pinned twice, there is nowhere to go.
-fn next_pin(current: &crate::destination::Destination, a: Option<super::Pin>, b: Option<super::Pin>) -> Option<super::Pin> {
+fn next_pin(current: Option<&crate::destination::Destination>, a: Option<super::Pin>, b: Option<super::Pin>) -> Option<super::Pin> {
     let (Some(a), Some(b)) = (a, b) else { return None };
     if a.0 == b.0 {
         return None;
     }
-    if *current == a.0 { Some(b) } else { Some(a) }
+    if current == Some(&a.0) { Some(b) } else { Some(a) }
 }
 
 /// Whether a link to it opens for others: an uploaded album's or artist's page opens
@@ -1148,6 +1251,55 @@ impl Subscriptions {
             (_, Some(&(on, at))) if asked < at => on,
             _ => says,
         }
+    }
+}
+
+/// Home items marked Not interested this session, by `ytm::target_key`.
+#[derive(Default)]
+pub(super) struct NotInterested {
+    /// Sent, and not answered yet.
+    running: HashSet<String>,
+    /// Taken: kept off Home should a later answer still have them.
+    pub(super) gone: HashSet<String>,
+}
+
+impl NotInterested {
+    /// Starts one, unless it's already on its way for the item.
+    pub(super) fn start(&mut self, target: &Target) -> bool {
+        self.running.insert(crate::ytm::target_key(target))
+    }
+
+    /// Its answer. One that failed can be started again.
+    pub(super) fn finish(&mut self, target: &Target, ok: bool) {
+        let key = crate::ytm::target_key(target);
+        self.running.remove(&key);
+        if ok {
+            self.gone.insert(key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod not_interested_tests {
+    use super::{NotInterested, Target};
+
+    #[test]
+    fn an_item_is_sent_once_until_its_answer() {
+        let (mix, other) = (Target::Playlist("PL1".into()), Target::Playlist("PL2".into()));
+        let mut n = NotInterested::default();
+        assert!(n.start(&mix));
+        assert!(!n.start(&mix), "a second click while it's on its way");
+        assert!(n.start(&other), "another item meanwhile");
+        // Failed: still on Home, and it can be tried again.
+        n.finish(&mix, false);
+        assert!(n.gone.is_empty());
+        assert!(n.start(&mix));
+        n.finish(&mix, true);
+        assert!(n.gone.contains("p:PL1"));
+        assert!(!n.start(&other), "still waiting for its own answer");
+        // What another account's sign-in does.
+        n = Default::default();
+        assert!(n.gone.is_empty() && n.start(&other));
     }
 }
 
@@ -1569,14 +1721,15 @@ mod pinned_device_tests {
         let card = |id: &str| (Destination::Local(Some(id.to_owned())), id.to_owned());
         let (a, b) = (card("a"), card("b"));
         // Playing through A: to B. Playing through B, or the system's default: to A.
-        assert_eq!(next_pin(&Destination::Local(Some("a".into())), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("b".into()))));
-        assert_eq!(next_pin(&Destination::Local(Some("b".into())), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
-        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(Some("a".into()))), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("b".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(Some("b".into()))), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(None)), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
         // One pin or none: nowhere to go.
-        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), None), None);
-        assert_eq!(next_pin(&Destination::Local(None), None, None), None);
+        assert_eq!(next_pin(None, Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        assert_eq!(next_pin(Some(&Destination::Local(None)), Some(a.clone()), None), None);
+        assert_eq!(next_pin(Some(&Destination::Local(None)), None, None), None);
         // The same card pinned twice, as saved by hand: nowhere to go either.
-        assert_eq!(next_pin(&Destination::Local(Some("a".into())), Some(a.clone()), Some(a.clone())), None);
-        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some((a.0.clone(), "other name".into()))), None);
+        assert_eq!(next_pin(Some(&Destination::Local(Some("a".into()))), Some(a.clone()), Some(a.clone())), None);
+        assert_eq!(next_pin(Some(&Destination::Local(None)), Some(a.clone()), Some((a.0.clone(), "other name".into()))), None);
     }
 }

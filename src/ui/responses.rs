@@ -14,7 +14,9 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::history_pages::HistoryPages;
+use super::playback::strip_not_interested;
+use super::{Action, App, Dialog, HISTORY_LIST, HistoryState, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -88,6 +90,9 @@ impl App {
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
+                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {
+                    self.set_playing(matches!(ev, MediaControlEvent::Play));
+                }
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
@@ -113,15 +118,13 @@ impl App {
                         m.resend_repeat();
                     }
                 }
-                MediaControlEvent::SetVolume(v) => {
-                    if let Some(v) = crate::media::volume_from_os(v) {
-                        self.audio.set_volume(v);
-                    }
-                }
                 // Seeks go the way the seek bar's do: to the host in a jam, to the start
                 // point of a song not loaded yet, and none without a length to keep them in.
                 ev => {
-                    let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).map(|d| Duration::from_secs(d as u64)));
+                    if self.is_live() {
+                        continue;
+                    }
+                    let len = self.audio.status.duration().or(self.current().and_then(|t| t.duration).filter(|&d| d > 0).map(|d| Duration::from_secs(d as u64)));
                     if let Some(len) = len
                         && let Some(at) = crate::media::seek_target(&ev, self.audio.status.position(), len)
                     {
@@ -133,11 +136,12 @@ impl App {
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
         }
+        self.on_phones();
         // Playing here (not at a jam host's position): where it's left is noted.
-        if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
+        if self.left_from.is_none() && !self.jam.guest() && !self.phone_plays() && self.audio.status.started(self.generation) {
             self.left_from = self.current().map(|t| t.id.clone());
         }
-        if self.buffering && self.audio.status.started(self.generation) {
+        if self.buffering && !self.phone_plays() && self.audio.status.started(self.generation) {
             self.buffering = false;
             self.skip_streak = 0;
             self.prefetch_next();
@@ -210,7 +214,7 @@ impl App {
             }
             Cmd::Dislike(v) => {
                 let Some(track) = self.playing_track().cloned() else { return };
-                let disliked = self.ratings.get(&track.id) == Some(crate::ytm::SongRating::Dislike);
+                let disliked = self.heard_disliked();
                 let want = v.unwrap_or(!disliked);
                 if want && !disliked {
                     self.apply(Action::Dislike(track));
@@ -254,7 +258,12 @@ impl App {
                 }
             }
             Cmd::Move { from, to, id } => {
-                if remote_move(&mut self.queue, from, to, id.as_deref(), self.jam.guest()) {
+                if self.phone_plays() {
+                    if let Some(e) = self.queue.entries.get(from).filter(|e| to < self.queue.entries.len() && id.as_deref().is_none_or(|id| id == e.track.id)) {
+                        let id = e.track.id.clone();
+                        self.apply(Action::QueueMove { from, gap: remote_move_gap(from, to), id, entry: None });
+                    }
+                } else if remote_move(&mut self.queue, from, to, id.as_deref(), self.jam.guest()) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -277,6 +286,7 @@ impl App {
             Resp::HomeMore(page) => {
                 if let Some(h) = &mut self.home {
                     h.shelves.extend(page.shelves);
+                    strip_not_interested(&mut h.shelves, &self.not_interested.gone);
                     h.continuation = page.continuation;
                     h.loading_more = None;
                 }
@@ -365,6 +375,17 @@ impl App {
                     self.home_stale = true;
                 }
             }
+            // Its error shows by itself.
+            Resp::NotInterested { target, ok: false } => self.not_interested.finish(&target, false),
+            Resp::NotInterested { target, ok: true } => {
+                self.not_interested.finish(&target, true);
+                // Taken out here: asking for Home again would shuffle the page.
+                if let Some(h) = &mut self.home {
+                    strip_not_interested(&mut h.shelves, &self.not_interested.gone);
+                }
+                super::HomeCache::take_out(self.backend.data_dir(), &target);
+                self.toast(crate::tr!("status-not-interested"));
+            }
             Resp::Suggest { query, round, terms, mut hits } => {
                 if round == self.suggest_round && self.search_text.trim() == query {
                     // Explicit songs stay out while those are hidden. (Episodes come only
@@ -445,9 +466,27 @@ impl App {
                 }
                 self.loading = false;
             }
-            Resp::History(h) => {
-                self.history = Some(h);
+            Resp::History(page) => {
+                let pages = HistoryPages::new(&page.tracks, page.continuation);
+                self.history = Some(HistoryState { tracks: page.tracks, pages });
                 self.loading = false;
+            }
+            Resp::HistoryMore { token, tracks, continuation } => {
+                self.history_asked.remove(&token);
+                let next = continuation.as_deref();
+                if let Some(h) = &mut self.history
+                    && let Some(new) = h.pages.answer(&token, &tracks, next)
+                {
+                    h.tracks.extend(new);
+                }
+                if let Some((load, pages)) = &mut self.history_queue
+                    && let Some(new) = pages.answer(&token, &tracks, next)
+                {
+                    let (load, more) = (*load, pages.more());
+                    // Its fill has this load only while the queue is the one started then, whatever
+                    // a Shuffle that found nothing to play has put in `queue_list` since.
+                    self.fill_queue_with(HISTORY_LIST, load, new.into_iter().map(Into::into).collect(), more, true);
+                }
             }
             Resp::ListenAgain { asked, .. } if asked != self.listen_again_asked => {}
             Resp::ListenAgain { params, page, .. } => {
@@ -620,11 +659,11 @@ impl App {
                 }
                 Err(e) => log::debug!("waveform {video_id}: {e}"),
             },
-            Resp::LyricsExtras { video_id, source, target, extras, generation } => {
+            Resp::LyricsExtras { video_id, source, asked_target, target, extras, generation } => {
                 // The lyrics may have been picked anew (or reset) while this was on its
                 // way, so an answer about the ones shown before is dropped.
                 if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
-                    self.lyrics_extras = Some((video_id, source, target, extras));
+                    self.lyrics_extras = Some(super::LyricsExtras { video_id, source, asked_target, target, extras });
                 }
             }
             Resp::Art { key, art } => {
@@ -651,7 +690,7 @@ impl App {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
                         tracks.retain(|t| !self.hiding.hides(t));
-                        self.queue.mix_in(tracks);
+                        self.queue.mix_in_every(tracks, self.smart_shuffle_every as usize);
                     }
                 }
             }
@@ -817,6 +856,7 @@ impl App {
                         let mut seen: HashSet<String> = picks.iter().map(|t| t.id.clone()).collect();
                         picks.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())).take(24));
                     }
+                    strip_not_interested(&mut h.shelves, &self.not_interested.gone);
                 }
             }
             Resp::LikeProgress { taken, done, total, like } => {
@@ -974,10 +1014,17 @@ impl App {
                 }
             }
             Resp::Credits { video_id, credits: found } => {
-                if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
+                if let Some(Dialog::SongInfo { track, credits, .. }) = &mut self.dialog
                     && track.id == video_id
                 {
                     *credits = found.map_or(SongCredits::Failed, SongCredits::Loaded);
+                }
+            }
+            Resp::UploadDate { video_id, day } => {
+                if let Some(Dialog::SongInfo { track, uploaded, .. }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *uploaded = day;
                 }
             }
             Resp::Collaboration(c) => {
@@ -1123,11 +1170,13 @@ impl App {
     }
 
     /// The home feed, replacing the one shown.
-    fn on_home(&mut self, page: HomePage) {
+    fn on_home(&mut self, mut page: HomePage) {
         // Until the account menu answers (Req::Account).
         if self.account_avatar.is_none() {
             self.account_avatar = page.shelves.iter().find(|s| s.own).and_then(|s| s.strap_thumb.clone());
         }
+        // One asked for before an item was turned down, or that has it all the same.
+        strip_not_interested(&mut page.shelves, &self.not_interested.gone);
         let mut chips = page.chips;
         // The feed marks the active mood itself; keep the bar when it doesn't send chips.
         if chips.is_empty() {
@@ -1180,6 +1229,7 @@ impl App {
             };
             self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
             self.selection.anchor = self.selection.anchor.and_then(shift);
+            self.selection.focused = self.selection.focused.and_then(shift);
         }
     }
 
@@ -1210,6 +1260,7 @@ impl App {
             let picked: HashSet<&str> = self.selection.rows.iter().filter_map(|&i| id(i)).collect();
             self.selection.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(t.id.as_str())).map(|(i, _)| i).collect();
             self.selection.anchor = self.selection.anchor.and_then(id).and_then(at);
+            self.selection.focused = self.selection.focused.and_then(id).and_then(at);
         }
         self.downloads = Some(new);
     }
@@ -1338,6 +1389,7 @@ impl App {
     /// A song couldn't play: skip it, or stop when skipping can't help.
     fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>, without_premium: bool) {
         if generation == self.generation {
+            self.phones_song_failed();
             // A preview it was to take over doesn't play on without it.
             if self.audio.status.carried_at(generation).is_some() {
                 self.audio.send(crate::audio::AudioCmd::EndPreview);
@@ -1375,6 +1427,8 @@ impl App {
                 // A guest's song is the room's to start again (`jam::sync`).
                 if self.ended && !self.jam.guest() {
                     self.park_at_start();
+                    // Or the next page's, of a list still coming in.
+                    self.queue.wait_for_more();
                 }
                 self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
             }
@@ -1397,6 +1451,7 @@ impl App {
         self.logged_in = v;
         super::saved::reset(v);
         self.library_removals = Default::default();
+        self.not_interested = Default::default();
         self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;
@@ -1412,6 +1467,8 @@ impl App {
         self.sidebar_cache = None;
         self.library = None;
         self.history = None;
+        self.history_queue = None;
+        self.history_asked.clear();
         self.listen_again = None;
         self.uploads = None;
         self.scoped.clear();
@@ -1437,6 +1494,7 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.queue_list = None;
+        self.played_search = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);
@@ -1728,7 +1786,7 @@ fn remote_move_gap(from: usize, to: usize) -> usize {
 /// A remote client's move of the song at `from` to `to`: only to a place in the queue,
 /// with `id` only while that song is still at `from`, and never for a jam guest (the
 /// host's queue is the host's to order). Whether the queue changed.
-fn remote_move(queue: &mut super::queue::Queue, from: usize, to: usize, id: Option<&str>, jam_guest: bool) -> bool {
+pub(super) fn remote_move(queue: &mut super::queue::Queue, from: usize, to: usize, id: Option<&str>, jam_guest: bool) -> bool {
     to < queue.entries.len()
         && remote_jump(&queue.entries, None, from, id, jam_guest).is_some()
         && queue.move_track(from, remote_move_gap(from, to))

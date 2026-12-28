@@ -344,7 +344,7 @@ logs "upstream auth rejected".
 
 User-Agent: the API requires a `ytm-rs/...` one. If the client's `User-Agent` starts with
 `ytm-rs/`, it is forwarded (printable ASCII only, at most 200 characters). Otherwise the worker
-sends `ytm-rs/lyrics-proxy-<version> (+https://github.com/grapedjuice/ytm-rs)`
+sends `ytm-rs/lyrics-proxy-<version> (+https://github.com/grapedjuice/aeri)`
 (`upstream_user_agent` in `src/lib.rs`).
 
 ## Deploy (going live)

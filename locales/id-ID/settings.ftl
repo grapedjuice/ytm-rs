@@ -76,7 +76,7 @@ settings-resume-on-open-desc = Putar lagu terakhir dari tempat Anda berhenti, ju
 settings-shuffle-unplayed-albums = Acak hanya trek album yang belum diputar
 settings-shuffle-unplayed-albums-desc = Saat Anda menyalakan acak selama album, hanya trek yang belum mulai diputar di antrean ini yang diacak berikutnya.
 settings-smart-shuffle = Acak pintar
-settings-smart-shuffle-desc = Saat acak, lagu yang mirip dengan yang lagi diputar diselipkan, satu setiap tiga lagu. Hilang lagi kalau acaknya dimatikan.
+settings-smart-shuffle-desc = Saat acak, lagu yang mirip dengan yang lagi diputar diselipkan, satu setiap tiga lagu. Hilang lagi jika acaknya dimatikan.
 settings-gapless-playback = Putar tanpa jeda
 settings-gapless-playback-desc = Putar lagu berurutan tanpa jeda, untuk album dan rekaman live yang nyambung.
 settings-crossfade-songs = Crossfade lagu
@@ -95,6 +95,8 @@ settings-keep-screen-on = Biarkan layar tetap menyala saat musik diputar
 settings-keep-screen-on-desc = Saat lagu diputar, aplikasi meminta sistem agar layar tetap menyala, seperti saat memutar video musik. Bagaimanapun, musik meminta komputer agar tidak tidur.
 settings-double-click-play = Klik dua kali untuk memutar lagu
 settings-double-click-play-desc = Klik sekali pada lagu di daftar memilihnya, bukan memutarnya; klik dua kali untuk memutar.
+settings-queue-up-next = Tambahkan ke antrean diputar berikutnya
+settings-queue-up-next-desc = Lagu yang ditambahkan ke antrean ditempatkan di depan lagu playlist dan putar otomatis yang tersisa, sesuai urutan Anda menambahkannya.
 settings-hide-explicit-songs = Sembunyikan lagu eksplisit
 settings-hide-explicit-songs-desc = Lagu bertanda E tidak ditampilkan di daftar lagu, hasil pencarian, antrean, dan putar otomatis. Lagu yang sedang diputar tetap dilanjutkan hingga selesai.
 settings-hidden-artists = Artis tersembunyi
@@ -143,14 +145,14 @@ settings-high-quality-audio = Audio kualitas tinggi
 settings-high-quality-audio-desc = 256 kbps, bukan 128 kbps, untuk akun YouTube Premium. Berlaku mulai lagu berikutnya.
 settings-output-device = Putar di
 settings-output-device-desc = Perangkat pemutaran musik: speaker atau headphone komputer ini, atau speaker di jaringan Anda (dengan Cari speaker di jaringan aktif). Jika perangkat yang dipilih tidak ada, sistem akan menggunakan perangkat default Windows hingga perangkat tersebut tersedia kembali.
-settings-output-device-desc-system = Tempat musik diputar: speaker atau headphone komputer ini, atau speaker di jaringanmu (dengan Cari speaker di jaringanmu nyala). Yang dipilih kalau tidak ada memakai default sistem sampai kembali.
+settings-output-device-desc-system = Tempat musik diputar: speaker atau headphone komputer ini, atau speaker di jaringan Anda (dengan Cari speaker di jaringan Anda aktif). Perangkat yang dipilih, jika tidak ada, memakai default sistem sampai kembali.
 settings-pinned-devices = Perangkat yang disematkan
 settings-pinned-devices-desc = Menyematkan dua kartu suara; pintasan keyboard beralih pemutaran di antara keduanya. Atur pintasan di Pengaturan > Pintasan keyboard.
 settings-pin-a = Sematan A
 settings-pin-b = Sematan B
 settings-pin-none = Tidak ada yang disematkan
 settings-this-computer = Komputer ini
-settings-on-your-network = Di jaringanmu
+settings-on-your-network = Di jaringan Anda
 settings-playing-on = Diputar di { $name }
 # The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
 settings-play-on-picked = Putar di: { $name }
@@ -203,21 +205,23 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Kecepatan dan efek
-settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali Aeri dimulai, kecuali untuk lagu yang Anda minta diingat.
+settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb atau bass lebih banyak, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali Aeri dimulai, kecuali untuk lagu yang Anda minta diingat.
 settings-speed = Kecepatan
 settings-podcast-speed = Kecepatan podcast
 settings-podcast-speed-desc = Episode podcast diputar dengan kecepatan ini dan tetap tersimpan saat Aeri dibuka lagi. Kecepatan di bilah pemutar mengubahnya saat episode diputar.
 settings-keep-pitch = Jaga nada
-settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Kalau dimatiin, nadanya ikut berubah sama kecepatan, kayak piringan hitam.
+settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Jika dimatikan, nadanya ikut berubah mengikuti kecepatan, seperti piringan hitam.
 settings-transpose = Transposisi
-settings-transpose-desc = Menaikkan atau menurunkan nada per semitone dengan kecepatan tetap. 12 adalah satu oktaf.
+settings-transpose-desc = Menaikkan atau menurunkan nada per seminada dengan kecepatan tetap. 12 adalah satu oktaf.
 settings-reverb = Reverb
 settings-reverb-desc = Lagu terdengar seolah diputar di ruangan atau aula. Hanya Anda yang mendengarnya: unduhan tidak mendapatkannya.
 settings-reverb-room-size = Ukuran ruangan
 settings-reverb-room = Ruangan
 settings-reverb-hall = Aula
 settings-reverb-big-hall = Aula besar
+settings-bass-desc = Mengangkat bass, di atas equalizer. Hanya Anda yang mendengarnya: unduhan tidak mendapatkannya.
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
+settings-playback-speed-phone-note = Ponsel Anda yang memutar, dengan kecepatannya sendiri dan tanpa efek ini. Efek kembali saat musik diputar di komputer ini.
 settings-remembered-songs = Lagu yang diingat
 settings-remembered-eq = Equalizer: { $preset }
 settings-remembered-forget = Lupakan
@@ -260,7 +264,7 @@ settings-video-quality-desc = Video musik diputar dengan ketajaman ini, atau sed
 settings-ambient-light = Cahaya ambien
 settings-ambient-light-desc = Lampu di belakang yang warnanya berubah sesuai video
 settings-animated-covers = Sampul bergerak
-settings-animated-covers-desc = Sampul beberapa album bergerak di layar Sedang diputar kalau Apple Music punya klip-nya.
+settings-animated-covers-desc = Sampul beberapa album bergerak di layar Sedang diputar jika Apple Music punya klipnya.
 settings-hide-videos-in-search = Sembunyikan video dari pencarian
 settings-hide-videos-in-search-desc = Hasil pencarian hanya menampilkan lagu, album, artis, dan playlist.
 settings-home-music-videos = Tampilkan video musik di Beranda
@@ -273,7 +277,9 @@ settings-skip-non-music-parts-desc = Lompati bagian percakapan, skit, dan jeda s
 ## Lyrics
 
 settings-romanization = Romanisasi
-settings-romanization-desc = Aksara Jepang, Korea, Mandarin, Kiril, dan lainnya ditampilkan dalam huruf Latin. Sinkron dengan lirik kalau sumbernya menyediakan.
+settings-romanization-desc = Aksara Jepang, Korea, Mandarin, Kiril, dan lainnya ditampilkan dalam huruf Latin. Sinkron dengan lirik jika sumbernya menyediakan.
+settings-skip-romanization = Jangan romanisasi bahasa ini
+settings-skip-romanization-desc = Pertahankan aksara aslinya saat sumber lirik mengenali salah satu bahasa ini. Terjemahan tetap berfungsi.
 settings-roman-only = Hanya lirik yang diromanisasi
 settings-roman-only-desc = Tampilkan romanisasi sebagai pengganti setiap baris. Pertahankan yang asli jika romanisasi tidak tersedia.
 settings-translation = Terjemahan
@@ -305,9 +311,9 @@ settings-weight-extra-bold = Ekstra tebal
 settings-translation-size = Ukuran terjemahan
 settings-translation-size-desc = Membesarkan atau mengecilkan baris terjemahan dan romanisasi di samping lirik. 100% adalah bawaan tema.
 settings-quick-line-changes = Pindah baris cepat
-settings-quick-line-changes-desc = Baris berikutnya langsung pindah ke tempatnya dengan cepat, ala Better Lyrics. Kalau mati, tiap tema menggerakkan barisnya dengan kecepatannya sendiri.
+settings-quick-line-changes-desc = Baris berikutnya langsung pindah ke tempatnya dengan cepat, ala Better Lyrics. Jika mati, tiap tema menggerakkan barisnya dengan kecepatannya sendiri.
 settings-lyrics-full-frame-rate = Lirik sesuai refresh rate layar
-settings-lyrics-full-frame-rate-desc = Lirik yang tersinkron beranimasi secepat refresh rate layarmu, misalnya 144 fps di monitor 144 Hz, bukan 60. Lebih mulus di layar cepat, tapi kerja CPU dan grafis lebih berat.
+settings-lyrics-full-frame-rate-desc = Lirik yang tersinkron beranimasi secepat refresh rate layar Anda, misalnya 144 fps di monitor 144 Hz, bukan 60. Lebih mulus di layar cepat, tapi kerja CPU dan grafis lebih berat.
 
 ## Lyrics timing
 
@@ -332,18 +338,20 @@ settings-higher = Naik
 ## Appearance
 
 settings-mode-desc-windows = Halaman terang atau gelap, di tema apa pun. Sistem mengikuti mode aplikasi Windows. Layar Sedang diputar tetap gelap, di atas sampul album.
-settings-mode-desc = Halaman terang atau gelap, di tema apa pun. Sistem mengikuti pengaturan sistemmu. Layar Sedang diputar tetap gelap, di atas sampul album.
+settings-mode-desc = Halaman terang atau gelap, di tema apa pun. Sistem mengikuti pengaturan sistem Anda. Layar Sedang diputar tetap gelap, di atas sampul album.
 settings-mode = Mode
-settings-accent-desc-file = Mengikuti warna di theme.conf: aksen, teks, dan kalau mau, latar belakang. Simpan filenya dan aplikasi ikut berubah dalam beberapa detik. wallust atau pywal juga bisa menulisnya.
-settings-accent-desc-windows = Warna tema, warna aksen Windows kamu, file warna, atau warna pilihanmu sendiri.
-settings-accent-desc = Warna tema, file warna, atau warna pilihanmu sendiri.
+settings-accent-desc-file = Mengikuti warna di theme.conf: aksen, teks, dan jika perlu, latar belakang. Simpan filenya dan aplikasi ikut berubah dalam beberapa detik. wallust atau pywal juga bisa menulisnya.
+settings-accent-desc-windows = Warna tema, warna aksen Windows Anda, file warna, atau warna pilihan Anda sendiri.
+settings-accent-desc = Warna tema, file warna, atau warna pilihan Anda sendiri.
 settings-accent-colour = Warna aksen
 settings-edit-file = Edit file
 settings-custom-accent-colour = Warna aksen kustom
 settings-accent-coloured-controls = Kontrol berwarna aksen
-settings-accent-coloured-controls-desc = Tombol putar dan slider volume pakai warna aksen, sama kayak garis progres.
+settings-accent-coloured-controls-desc = Tombol putar dan slider volume pakai warna aksen, sama seperti garis progres.
 settings-always-show-seek-knob = Selalu tampilkan seek bar
 settings-always-show-seek-knob-desc = Kenop pada garis progres selalu ditampilkan, bukan hanya saat kursor diarahkan, pada tema yang memiliki kenop.
+settings-waveform-seek-bar = Garis progres gelombang suara
+settings-waveform-seek-bar-desc = Lihat seberapa keras lagu sepanjang jalannya, di atas garis progres di Sedang diputar, dan di tempat lain saat Anda mengarahkan kursor ke garisnya. Muncul setelah lagu diunduh.
 settings-quality-badge = Kualitas di samping judul lagu
 settings-quality-badge-desc = Tampilkan lencana kualitas audio di samping judul lagu, bukan di header Sedang diputar.
 settings-centered-search-bar = Bilah pencarian di tengah
@@ -364,6 +372,8 @@ settings-brighter = Lebih terang
 settings-darker = Lebih gelap
 settings-animation-speed = Kecepatan animasi
 settings-animation-speed-desc = Seberapa cepat halaman, menu, dan panel bergerak serta memudar masuk. Lirik tetap mengikuti tempo lagu. 100% adalah bawaan tema.
+settings-high-refresh = Laju penyegaran tinggi
+settings-high-refresh-desc = Pemutaran dan animasi berjalan secepat layar Anda menyegarkan, seperti 120 fps. Memakai daya lebih saat jendela terlihat.
 settings-smooth-scrolling = Gulir halus
 settings-smooth-scrolling-desc = Putaran roda tetikus meluncur halus. Jika mati, setiap langkah langsung bergulir. Panel sentuh menggulir sama saja dalam kedua kondisi.
 settings-rubber-band-scrolling = Gulir karet gelang
@@ -371,8 +381,10 @@ settings-rubber-band-scrolling-desc = Halaman tertarik melewati atas atau bawahn
 settings-flat-background = Latar datar
 settings-flat-background-desc = Satu warna di belakang halaman dan Sedang diputar, tanpa sampul dan tanpa gradien.
 settings-flat-background-colour = Warna latar
-settings-frosted-glass = Frosted glass
-settings-frosted-glass-desc = Menu dan bilah melayang mengaburkan apa yang ada di belakangnya, di tema yang memakainya. Kalau mati, tampilannya sedikit lebih solid.
+settings-frosted-glass = Kaca buram
+settings-frosted-glass-desc = Menu dan bilah melayang mengaburkan apa yang ada di belakangnya, di tema yang memakainya. Jika mati, tampilannya sedikit lebih solid.
+settings-up-next-beside-lyrics = Berikutnya di samping lirik
+settings-up-next-beside-lyrics-desc = Di Sedang diputar, tombol Lirik dan Antrean (dan L dan Q) dapat menyala bersama, dengan antrean dalam kolom di samping lirik. Butuh jendela lebar, dan tema yang menampilkan sampul di samping lirik.
 settings-classic-title-bar = Bilah judul klasik
 settings-classic-title-bar-desc = Tombol jendela kotak di kanan atas, bukan di lekukan. Tombol Sedang diputar dan tombol akun ada di sampingnya.
 settings-pulse-with-the-music = Berdenyut ikut musik
@@ -382,7 +394,7 @@ settings-visualizer-desc = Batang di bawah Sedang diputar bergerak mengikuti mus
 settings-dim-bright-covers = Redupkan sampul terang
 settings-dim-bright-covers-desc = Gelapkan latar belakang jika sampul album terang, agar lirik dan judul di atasnya tetap nyaman dibaca. Sampul gelap dibiarkan apa adanya.
 settings-font = Font
-settings-font-desc = Untuk seluruh aplikasi dan lirik. Font apa pun yang terpasang di PC ini bisa dipakai, misalnya yang dibuat khusus untuk bahasamu.
+settings-font-desc = Untuk seluruh aplikasi dan lirik. Font apa pun yang terpasang di PC ini bisa dipakai, misalnya yang dibuat khusus untuk bahasa Anda.
 settings-themes = Tema
 settings-themes-included-note = Setiap tema menata ulang latar belakang, lirik, sampul, bilah pemutar, dan bagian lain aplikasi, dan semua pengaturan di atas berfungsi di semuanya. Aeri menyertakan kedua tema ini, dan Anda dapat memasang lainnya di bawah.
 settings-zoom = Zoom
@@ -406,7 +418,7 @@ settings-pill-mini-player = Mini player model pil
 settings-mini-autohide = Sembunyikan kontrol otomatis
 settings-mini-swipe = Geser ke sudut
 settings-mini-swipe-desc = Gesekan dua jari di touchpad di atas mini player mengirimnya ke sudut layar, bukan mengubah volume.
-settings-mini-autohide-desc = Di mode lirik, bilah atas dan kontrol pemutar masuk, tinggal liriknya. Mereka kembali saat kamu menunjuk mini player.
+settings-mini-autohide-desc = Di mode lirik, bilah atas dan kontrol pemutar masuk, tinggal liriknya. Mereka kembali saat Anda menunjuk mini player.
 settings-mini-next-line = Tampilkan baris lirik berikutnya
 settings-mini-next-line-desc = Tampilkan baris berikutnya di bawah baris saat ini dengan warna lebih redup saat kedua baris muat.
 settings-mini-translation = Tampilkan terjemahan lirik
@@ -453,24 +465,82 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Izinkan plugin Stream Deck di komputer ini untuk mengontrol pemutaran.
-settings-lastfm-connected = Lagu yang kamu putar di-scrobble ke profil { $name }.
-settings-lastfm-allow = Izinkan Aeri di halaman Last.fm yang kebuka di browsermu.
+# The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
+settings-link-phone = Aeri di ponsel Anda
+# A name, like the app's own.
+settings-link = Aeri Link
+settings-link-desc = Putar di komputer ini atau ponsel yang dipasangkan, kendalikan keduanya dari satu sama lain dan jaga sinkron, di jaringan rumah Anda.
+settings-link-pair = Pasangkan ponsel
+settings-link-pair-desc = Dapatkan kode untuk diketik di ponsel. Keduanya harus di jaringan yang sama.
+settings-link-show-code = Tampilkan kode
+# A notice once a phone typed the code. { $name } is the phone's name.
+settings-link-paired = Dipasangkan dengan { $name }.
+# Under a paired phone's name: it's connected at this moment, or when it last was.
+settings-link-here-now = Terhubung sekarang
+settings-link-here-moment = Terakhir di sini sesaat lalu
+settings-link-here-minutes =
+    { $count ->
+       *[other] Terakhir di sini { $count } menit yang lalu
+    }
+settings-link-here-hours =
+    { $count ->
+       *[other] Terakhir di sini { $count } jam yang lalu
+    }
+settings-link-here-days =
+    { $count ->
+       *[other] Terakhir di sini { $count } hari yang lalu
+    }
+# The button beside a paired phone's name: it has to be paired again to connect after this.
+settings-link-forget = Lupakan
+# A notice after that, when it couldn't be saved. { $name } is the phone's name.
+settings-link-not-forgotten = Tidak dapat melupakan { $name } selamanya, jadi akan kembali saat Aeri dimulai berikutnya.
+# The heading above the paired phones in the "Play on" menu, where a click moves the music to one.
+settings-link-your-phone = Ponsel Anda
+# There, under the name of a phone that isn't connected. "It" is the phone.
+settings-link-open-there = Buka Aeri di sana untuk terhubung
+# There, under the name of the phone that plays, while the connection to it is lost.
+settings-link-reconnecting = Menyambung ulang…
+# The player bar's "Play on" button then. { $name } is the phone's name.
+settings-link-reconnecting-to = Menyambung ulang ke { $name }…
+# A notice when the phone { $name } didn't take over the music: it plays on here.
+settings-link-not-moved = Musik tidak dapat dipindahkan ke { $name }
+# A notice when the music, which plays on the phone { $name }, didn't come back to this computer.
+settings-link-not-back = Musik tidak dapat dikembalikan dari { $name }
+# A notice when a song that's a file on this computer was to play on the phone { $name }.
+settings-link-cant-play = { $name } tidak dapat memutar file dari komputer ini
+# In place of its title, a song that only exists on the phone { $name }, which plays it.
+settings-link-their-song = Lagu di { $name }
+# The sources are the ones added under Playback › Sources. { $name } is the phone's name.
+settings-link-share-sources = Bagikan sumber saya dengan { $name }
+settings-link-share-sources-desc = Mengirim alamat sumber Anda, beserta kunci apa pun di dalamnya, ke { $name } melalui koneksi terenkripsi.
+# After the line above, for sources whose address is of this computer itself.
+settings-link-share-sources-left-out =
+    { $count ->
+       *[other] { $count } sumber di komputer ini sendiri dikecualikan.
+    }
+# A notice when sources arrived from the phone { $name }.
+settings-link-sources-added =
+    { $count ->
+       *[other] { $count } sumber ditambahkan dari { $name }. Sudah aktif, tetapi tidak dipakai untuk unduhan.
+    }
+settings-lastfm-connected = Lagu yang Anda putar di-scrobble ke profil { $name }.
+settings-lastfm-allow = Izinkan Aeri di halaman Last.fm yang terbuka di browser Anda.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = izin Last.fm melewati batas waktu
-settings-lastfm-desc = Scrobble lagu yang kamu putar ke profil Last.fm kamu.
+settings-lastfm-desc = Scrobble lagu yang Anda putar ke profil Last.fm Anda.
 # When this copy of Aeri was built without a Last.fm API key, as builds from source are.
 settings-lastfm-unavailable = Last.fm tidak tersedia di build Aeri ini.
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm mengeluarkan Anda. Hubungkan lagi di Pengaturan agar scrobbling tetap berjalan.
 settings-disconnect = Putuskan
 settings-connect = Sambungkan
-settings-listenbrainz-connected = Lagu yang kamu putar dikirim ke profil { $name }.
+settings-listenbrainz-connected = Lagu yang Anda putar dikirim ke profil { $name }.
 # When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
-settings-listenbrainz-connected-server = Mengirim lagu yang kamu putar ke profil { $name } di { $server }.
-settings-listenbrainz-desc = Kirim lagu yang kamu putar ke profil ListenBrainz kamu.
+settings-listenbrainz-connected-server = Mengirim lagu yang Anda putar ke profil { $name } di { $server }.
+settings-listenbrainz-desc = Kirim lagu yang Anda putar ke profil ListenBrainz Anda.
 settings-user-token = Token pengguna
-settings-listenbrainz-token-hint = Tempel token pengguna ListenBrainz kamu
-settings-listenbrainz-token-link = Ambil tokenmu di listenbrainz.org
+settings-listenbrainz-token-hint = Tempel token pengguna ListenBrainz Anda
+settings-listenbrainz-token-link = Ambil token Anda di listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = tempel token pengguna Anda terlebih dahulu
 settings-listenbrainz-token-refused = ListenBrainz tidak menerima token tersebut
@@ -506,8 +576,10 @@ settings-hidden-home-show = Tampilkan
 ## Window
 
 settings-window = Jendela
+settings-window-on-top = Jaga jendela di atas
+settings-window-on-top-desc = Jendela penuh tetap di atas jendela lain. Mini player punya pengaturan sendiri.
 settings-open-on = Halaman awal
-settings-open-on-desc = Halaman awal saat aplikasi dibuka. Tab di Koleksi butuh kamu masuk dulu, kecuali Unduhan; kalau belum masuk, aplikasi dibuka di Beranda.
+settings-open-on-desc = Halaman awal saat aplikasi dibuka. Tab di Koleksi butuh Anda masuk dulu, kecuali Unduhan; jika belum masuk, aplikasi dibuka di Beranda.
 settings-home = Beranda
 settings-close-to-tray-desc-linux = Menyimpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan atau menyembunyikan jendela, atau gunakan menunya untuk menampilkan, menyembunyikan, atau keluar. Di beberapa desktop seperti GNOME, klik membuka menu. Mengklik lagu pada kontrol media sistem juga menampilkan jendela kembali, dan Ctrl+Q keluar.
 settings-close-to-tray-desc = Menyimpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan atau menyembunyikan jendela, atau klik kanan untuk menyembunyikan, menampilkan, atau keluar.
@@ -549,22 +621,22 @@ settings-rtss-restart-desc = Pengaturan overlay RTSS berlaku mulai pemulaian ber
 ## Downloads
 
 settings-downloads = Unduhan
-settings-downloads-note = Unduh lagu dari menunya, atau satu album dan playlist utuh dari halamannya. Disimpan dengan kualitas terbaik yang didapat akunmu, lengkap dengan sampul, dan diputar dari file-nya, bahkan tanpa internet.
+settings-downloads-note = Unduh lagu dari menunya, atau satu album dan playlist utuh dari halamannya. Disimpan dengan kualitas terbaik yang didapat akun Anda, lengkap dengan sampul, dan diputar dari file-nya, bahkan tanpa internet.
 settings-download-folder = Folder unduhan
 settings-change = Ubah
 settings-open = Buka
 settings-download-liked = Unduh lagu yang disukai
-settings-download-liked-desc = Lagu yang kamu suka langsung diunduh. Saat ini dinyalakan, dan setiap aplikasi dibuka, lagu suka yang belum terunduh ikut diunduh. Hanya kalau sudah masuk; sekitar 4 MB per lagu.
+settings-download-liked-desc = Lagu yang Anda suka langsung diunduh. Saat ini dinyalakan, dan setiap aplikasi dibuka, lagu suka yang belum terunduh ikut diunduh. Hanya jika sudah masuk; sekitar 4 MB per lagu.
 settings-keep-downloaded-playlists = Jaga playlist yang diunduh tetap tersinkron
 settings-keep-downloaded-playlists-desc = Mengunduh playlist juga menyalakan Tetap terunduh, jadi lagu yang ditambahkan kemudian juga diunduh. Hanya jika sudah masuk.
 settings-kept-cleanup = Hapus lagu yang keluar dari playlist yang tetap terunduh
 settings-kept-cleanup-desc = Menghapus file lagu saat lagu itu keluar dari playlist yang tetap terunduh, atau batal disukai saat Unduh lagu yang disukai aktif. Lagu yang Anda unduh sendiri atau yang ada di playlist tetap terunduh lain tetap ada, begitu juga lagu yang diunduh sebelum ini dinyalakan.
 settings-folder-per-list = Taruh album dan playlist di foldernya sendiri
-settings-folder-per-list-desc = Kalau kamu mengunduh album atau playlist dari halaman atau menunya, lagunya disimpan di folder yang dinamai sesuai album atau playlist itu. Lagu yang sudah diunduh sebelumnya tetap di tempatnya.
+settings-folder-per-list-desc = Jika Anda mengunduh album atau playlist dari halaman atau menunya, lagunya disimpan di folder yang dinamai sesuai album atau playlist itu. Lagu yang sudah diunduh sebelumnya tetap di tempatnya.
 settings-folder-per-artist = Taruh album di folder artisnya
 settings-folder-per-artist-desc = Dengan pengaturan di atas aktif, folder album masuk ke dalam folder yang dinamai sesuai artisnya. Album tanpa satu artis di setiap lagu, dan playlist, tetap di folder unduhan. Album yang sudah diunduh tetap di tempatnya.
 settings-file-lyrics = Lirik di file
-settings-file-lyrics-desc = Lagu yang diunduh membawa lirik yang kamu lihat untuk lagu itu, untuk pemutar musik lain. Lirik tersinkron disimpan sebagai LRC.
+settings-file-lyrics-desc = Lagu yang diunduh membawa lirik yang Anda lihat untuk lagu itu, untuk pemutar musik lain. Lirik tersinkron disimpan sebagai LRC.
 settings-file-lyrics-synced = Tersinkron
 settings-file-lyrics-plain = Teks saja
 settings-file-lyrics-off = Tidak ada
@@ -583,15 +655,15 @@ settings-no-opus-skip = Lewati
 
 settings-network = Jaringan
 settings-backup-stream = Stream cadangan saat lagu berhenti
-settings-backup-stream-desc = Saat sudah masuk, kalau YouTube menghentikan lagu karena cek bot (bisa terjadi kalau pakai VPN), lagu diputar dari stream bawaan videonya. Pakai lebih banyak data.
-settings-local-network = Cari speaker di jaringanmu
+settings-backup-stream-desc = Saat sudah masuk, jika YouTube menghentikan lagu karena cek bot (bisa terjadi jika memakai VPN), lagu diputar dari stream bawaan videonya. Pakai lebih banyak data.
+settings-local-network = Cari speaker di jaringan Anda
 settings-local-network-desc = Cari speaker AirPlay dan Chromecast di jaringan Anda agar musik dapat diputar di sana. Firewall Anda mungkin meminta izin sekali untuk aplikasi ini.
 settings-local-network-hint = Firewall mungkin bertanya untuk mengizinkan aplikasi
 settings-airplay-searching = Mencari speaker…
 settings-speakers-searching-more = Mencari lagi…
 settings-speakers-none = Speaker tidak ditemukan
 settings-backup-stream-prompt-title = Pemutaran berhenti
-settings-backup-stream-prompt-body = YouTube menghentikan lagu ini karena cek bot, yang bisa terjadi kalau pakai VPN. Stream cadangan bisa memutarnya sebagai gantinya. Stream ini bawaan videonya, jadi pakai lebih banyak data.
+settings-backup-stream-prompt-body = YouTube menghentikan lagu ini karena cek bot, yang bisa terjadi jika memakai VPN. Stream cadangan bisa memutarnya sebagai gantinya. Stream ini bawaan videonya, jadi pakai lebih banyak data.
 settings-backup-stream-prompt-enable = Aktifkan dan coba lagi
 settings-backup-stream-prompt-settings = Pengaturan
 settings-backup-stream-prompt-dismiss = Nanti saja
@@ -661,7 +733,6 @@ settings-audio-cache-limit = Ruang untuk lagu yang diputar
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } dari { $limit } terpakai
 settings-history = Simpan riwayat dengar
-settings-history-desc = Mencatat apa yang Anda putar dan seberapa banyak yang didengar, untuk statistik. Catatan tetap di komputer ini dan tidak dikirim ke mana pun. Jika dimatikan, tidak ada catatan baru.
 settings-history-data = Riwayat dengar
 settings-clear-history = Hapus riwayat
 settings-export-history = Ekspor riwayat
@@ -683,7 +754,7 @@ settings-shortcut-jump = Lompat ke 0%, 10% … 90% lagu
 settings-shortcut-now-playing = Buka / tutup sedang diputar
 settings-shortcut-device = Beralih di antara dua perangkat keluaran yang disematkan
 settings-shortcut-like = Sukai lagu yang diputar, atau hapus sukanya
-settings-shortcut-command-palette = Command palette: halaman, pengaturan, playlist, dan aksi
+settings-shortcut-command-palette = Palet perintah: halaman, pengaturan, playlist, dan aksi
 settings-shortcut-open-settings = Buka Pengaturan
 settings-shortcut-toggle-window = Tampilkan atau sembunyikan jendela
 settings-other-keyboard-shortcuts = Pintasan keyboard lain di aplikasi

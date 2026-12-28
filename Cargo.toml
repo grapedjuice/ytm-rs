@@ -1,9 +1,9 @@
 [package]
 name = "ytm-rs"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/grapedjuice/ytm-rs"
+repository = "https://github.com/grapedjuice/aeri"
 description = "Native YouTube Music client"
 
 [dependencies]
@@ -80,6 +80,8 @@ liblzma = { version = "0.4.9", features = ["static"] }
 # AirPlay speakers (airplay.rs): finding them on the network (only with Settings ›
 # Network › Allow local network scan on).
 mdns-sd = "0.22.0"
+# This computer's own addresses, for Aeri Link (aerilink.rs); already here for mdns-sd.
+if-addrs = "0.15.0"
 # Chromecast speakers' control channel is TLS (chromecast.rs); already here for reqwest.
 native-tls = "0.2"
 # AirPlay 2's transient pairing (SRP over RFC 5054's 3072-bit group) and its
@@ -175,6 +177,7 @@ winresource = "0.1.31"
 # souvlaki with its Linux media controls sending changes as they happen, not one a
 # second (#144), and advancing MPRIS Position while playing (#735): see the ytm-rs notes
 # in vendor/souvlaki/src/platform/mpris/dbus/controls.rs and interfaces.rs.
+# A volume set over MPRIS reads back at once (#1385): see the ytm-rs note in interfaces.rs.
 # They also show and set shuffle and repeat (MPRIS Shuffle and LoopStatus): see the ytm-rs
 # notes in vendor/souvlaki/src/lib.rs and vendor/souvlaki/src/platform/mpris/dbus/interfaces.rs.
 # On Windows, detaching removes the seek handler too, so turning the media controls off

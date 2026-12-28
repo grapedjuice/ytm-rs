@@ -651,7 +651,6 @@ settings-audio-cache-limit = Espace pour les titres lus
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } sur { $limit } utilisés
 settings-history = Conserver l’historique d’écoute
-settings-history-desc = Note ce que vous écoutez et combien vous en entendez, pour vos statistiques. Cela reste sur cet ordinateur et n’est envoyé nulle part. Désactivé, rien de nouveau n’est noté.
 settings-history-data = Historique d’écoute
 settings-clear-history = Effacer l’historique
 settings-export-history = Exporter l’historique

@@ -355,7 +355,7 @@ fn prepare(job: Job) -> Prepared {
                 rodio::Source::try_seek(&mut d, there).map_err(|e| e.to_string())?;
                 let ms = Arc::new(AtomicU64::new(0));
                 let sing = crate::sing::Sing::new(d, Some(shared.clone()), there, Duration::ZERO);
-                Ok((Box::new(tempo::Tempo::new(sing, speed.clone(), there, ms.clone())), ms))
+                Ok((Box::new(status.tempo(sing, speed.clone(), there, ms.clone())), ms))
             }),
         };
         let (s, song_ms) = match placed {
@@ -615,7 +615,7 @@ mod tests {
         let (mut fade_out, mut fading) = (Arc::new(AtomicU32::new(0)), Vec::new());
         let mut player = Player::connect_new(&mixer);
         let old = stream::decoder(now.shared.clone(), true).unwrap();
-        player.append(Meter::new(tempo::Tempo::new(old, now.speed.clone(), Duration::ZERO, now.song_ms.clone()), now.status.clone(), 0, fade_out.clone()).with_norm(gain.clone()));
+        player.append(Meter::new(now.status.tempo(old, now.speed.clone(), Duration::ZERO, now.song_ms.clone()), now.status.clone(), 0, fade_out.clone()).with_norm(gain.clone()));
         player.play();
 
         let (tx, rx) = unbounded();

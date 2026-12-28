@@ -61,6 +61,12 @@ player-volume-level = 音量 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones = { $pitch } 個半音
 player-reverb-amount = 殘響 { $percent }%
+player-bass-amount = 低音 +{ $percent }%
+# Ready-made sounds in the speed button's card, named as such versions of songs are online.
+player-vibe-slowed = 慢速版
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = 加速版
 player-sound-saved = 已為這首歌儲存
 player-remember-song = 為這首歌記住
 player-playing-playlist = 來自播放清單

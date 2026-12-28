@@ -292,7 +292,8 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     if themed && app.ambient_light && app.shown_video().is_some() {
         paint_glow(app, ui, rect, clip);
     }
-    if app.visualizer && app.playing() && app.shown_video().is_none() {
+    // A phone's music isn't heard here: there'd be a row of flat bars.
+    if app.visualizer && app.playing() && app.shown_video().is_none() && !super::shell::on_phone(app) {
         visualizer(app, &painter, rect);
         // The bars change every ~21 ms: 30 fps, like the animated layer, without drawing
         // Now playing at the screen's full rate.
@@ -395,12 +396,15 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()
+        && !super::shell::on_phone(app)
         && !track.has_video()
         && !songs_only
         && app.video_choice().is_none()
         && app.playing_as().is_none()
         && app.song_video().is_some();
+    // Nor does a phone change sides.
     let switch = look.now_playing.show_video_switch
+        && !super::shell::on_phone(app)
         && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
     // Full screen's header leaves until the pointer moves, and in some themes slides away as it
     // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
@@ -2268,7 +2272,7 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     };
     if let Some((i, line)) = lyrics.lines.iter().enumerate().find(|(_, l)| !l.instrumental && l.start <= t && t < l.start + l.dur) {
         let text = if app.roman_only && app.romanize_lyrics(lyrics) {
-            let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref()));
+            let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref())).map(|(_, e)| e);
             roman_for(line, extras, i).map(karaoke::Roman::text).unwrap_or(&line.text)
         } else {
             &line.text
@@ -2562,12 +2566,12 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
 }
 
 fn matching_extras<'a>(
-    extras: Option<&'a (String, String, String, crate::translate::Extras)>,
+    extras: Option<&'a super::LyricsExtras>,
     id: &str,
     lyrics: &Lyrics,
     target: &str,
-) -> Option<&'a crate::translate::Extras> {
-    extras.filter(|(v, s, t, _)| v == id && s == lyrics.provider.key() && t == target).map(|(_, _, _, e)| e)
+) -> Option<(&'a str, &'a crate::translate::Extras)> {
+    extras.filter(|e| e.video_id == id && e.source == lyrics.provider.key() && e.asked_target == target).map(|e| (e.target.as_str(), &e.extras))
 }
 
 fn roman_for<'a>(line: &'a crate::lyrics::Line, extras: Option<&'a crate::translate::Extras>, i: usize) -> Option<karaoke::Roman<'a>> {
@@ -2587,11 +2591,14 @@ pub(super) fn decorations<'a>(
     show_roman: bool,
     show_trans: bool,
     target: &'a str,
-    extras: Option<&'a (String, String, String, crate::translate::Extras)>,
+    extras: Option<&'a super::LyricsExtras>,
     id: &str,
     lyrics: &'a Lyrics,
 ) -> (Vec<Option<karaoke::Roman<'a>>>, Vec<Option<&'a str>>) {
-    let extras = matching_extras(extras, id, lyrics, target);
+    let (target, extras) = match matching_extras(extras, id, lyrics, target) {
+        Some((resolved, e)) => (resolved, Some(e)),
+        None => (target, None),
+    };
     let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
     let roman = lyrics
         .lines
@@ -2729,7 +2736,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
 }
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics) {
-    let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref()));
+    let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref())).map(|(_, e)| e);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let mut copied = None;
     egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
@@ -2920,7 +2927,13 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
                 }
             });
             let lang = set.get(shown).and_then(|l| l.language.as_deref());
-            let name = crate::i18n::lyrics_name(app.lyric_prefs.target_for(lang));
+            let asked = app.lyric_prefs.target_for(lang);
+            let effective = app
+                .lyrics_extras
+                .as_ref()
+                .filter(|e| e.video_id == id && e.source == shown.key() && e.asked_target == asked)
+                .map_or(asked, |e| e.target.as_str());
+            let name = crate::i18n::lyrics_name(effective);
             let tip = crate::tr!("player-translation-language", language = name.as_ref());
             switch_row(ui, &tip, &mut app.show_trans);
             switch_row(ui, crate::tr!("settings-romanization"), &mut app.show_roman);

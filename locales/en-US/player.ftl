@@ -15,7 +15,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Fit to screen
 player-fill-video = Fill the screen
 player-comments = Comments
-# The player bar heart's tooltip: how many people like the song on YouTube, "Likes · 69.7K". { $shown } is the count written short.
+# A song's heart button's tooltip: how many people like the song on YouTube, "Likes · 69.7K". { $shown } is the count written short.
 player-likes = Likes · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Most replayed
@@ -80,6 +80,9 @@ player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist
 player-playing-podcast = Playing from podcast
+player-playing-library = Playing from library
+player-playing-search = Playing from search
+player-reshuffle = Reshuffle
 player-shuffle-on = Shuffle on
 player-shuffle-off = Shuffle off
 player-repeat-off = Repeat off

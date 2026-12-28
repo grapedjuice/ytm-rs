@@ -9,7 +9,7 @@
 #define AppName "Aeri"
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.5.1"
 #endif
 #define AppExe "ytm-rs.exe"
 #ifdef Arm64
@@ -28,7 +28,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=grapedjuice
 AppPublisherURL=https://aerimusic.app
-AppSupportURL=https://github.com/grapedjuice/ytm-rs/issues
+AppSupportURL=https://github.com/grapedjuice/aeri/issues
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes

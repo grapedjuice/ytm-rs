@@ -1349,6 +1349,7 @@ pub struct App {
     /// as Settings compares them with this run's in every frame.
     titlebar_saved: titlebar::Choice,
     pill_saved: bool,
+    mini_on_start: bool,
     backdrop_saved: crate::backdrop::Backdrop,
     /// Settings › Appearance › App icon (`appicon::ALL` id).
     app_icon: &'static str,
@@ -1559,6 +1560,7 @@ impl App {
         let disable_rtss = crate::rtss::load(backend.data_dir());
         let titlebar_saved = titlebar::Choice::load(backend.data_dir());
         let pill_saved = mini::pill_saved(backend.data_dir());
+        let mini_on_start = mini::take_start_in_mini(backend.data_dir());
         let backdrop_saved = crate::backdrop::load(backend.data_dir());
         // Updates reinstall the shortcuts. The installer gives them the chosen icon, but
         // one from before it did, or run as another (admin) account, doesn't, and an
@@ -1858,6 +1860,7 @@ impl App {
             disable_rtss,
             titlebar_saved,
             pill_saved,
+            mini_on_start,
             backdrop_saved,
             app_icon,
             tray: None,
@@ -2981,6 +2984,14 @@ impl eframe::App for App {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
             self.actions.push(Action::OpenLink(link, false));
+        }
+        if self.mini_on_start {
+            if now > 1.0 {
+                self.mini_on_start = false;
+                self.actions.push(Action::Mini(true));
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
         }
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);

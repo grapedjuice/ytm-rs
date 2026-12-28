@@ -5169,7 +5169,15 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                 setting_row(ui, tr!("settings-mini-pill-snap"), Some(tr!("settings-mini-pill-snap-desc")), |ui| {
                     toggle(ui, &mut app.mini.pill_snap, tr!("settings-mini-pill-snap"));
                 });
+                divider(ui);
+                setting_row(ui, tr!("settings-mini-pill-top-center"), Some(tr!("settings-mini-pill-top-center-desc")), |ui| {
+                    toggle(ui, &mut app.mini.pill_top_center, tr!("settings-mini-pill-top-center"));
+                });
             }
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-pill-record"), Some(tr!("settings-mini-pill-record-desc")), |ui| {
+                toggle(ui, &mut app.mini.pill_record, tr!("settings-mini-pill-record"));
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {

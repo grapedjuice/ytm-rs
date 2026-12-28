@@ -57,6 +57,9 @@ const PILL_OPEN: f32 = 368.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
 /// Fixed width for the expanded card on Windows so widening the hover pill doesn't bloat it.
 const CARD_SIZE: Vec2 = vec2(316.0, 252.0);
+const ELEGANT_CARD: Vec2 = vec2(440.0, 194.0);
+const ELEGANT_NOTCH: Vec2 = vec2(196.0, 28.0);
+const ELEGANT_PILL: Vec2 = vec2(PILL_REST, PILL_HEIGHT);
 const CARD_RADIUS: f32 = 22.0;
 /// The card header's height: where its lyrics begin while the top bar shows, and how far
 /// the bar slides to leave the card.
@@ -71,6 +74,14 @@ const PILL_PAD: f32 = if CARD { CARD_TRAVEL } else { 0.0 };
 /// painted (and the window clipped) as far as they have grown, so neither hovering nor the
 /// card ever has to resize a window.
 const PILL_WINDOW: Vec2 = vec2(PILL_OPEN + 2.0, PILL_HEIGHT + 2.0 + 2.0 * PILL_PAD);
+
+fn pill_window() -> Vec2 {
+    if elegant() {
+        vec2(ELEGANT_CARD.x + 2.0, ELEGANT_CARD.y + 2.0)
+    } else {
+        PILL_WINDOW
+    }
+}
 /// Picture in picture: the mini player for a video, when first opened, and as small and
 /// as big as it goes. In between it takes the video's shape (#104).
 const VIDEO_SIZE: Vec2 = vec2(480.0, 270.0);
@@ -276,16 +287,41 @@ fn pill_now() -> bool {
 }
 
 static PILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static ELEGANT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// The experimental pill was asked for, instead of the strip. Saved beside the settings:
 /// it's needed before the window opens. Without a saved choice the strip is used, so the
 /// pill stays opt-in for existing and fresh profiles alike.
 pub fn pill_saved(data_dir: &std::path::Path) -> bool {
-    std::fs::read_to_string(data_dir.join("mini_style")).is_ok_and(|s| s.trim() == "pill")
+    std::fs::read_to_string(data_dir.join("mini_style")).is_ok_and(|s| matches!(s.trim(), "pill" | "elegant"))
+}
+
+/// The top-center "elegant" pill style was saved.
+pub fn elegant_saved(data_dir: &std::path::Path) -> bool {
+    std::fs::read_to_string(data_dir.join("mini_style")).is_ok_and(|s| s.trim() == "elegant")
 }
 
 pub fn save_pill(data_dir: &std::path::Path, on: bool) -> std::io::Result<()> {
     std::fs::write(data_dir.join("mini_style"), if on { "pill" } else { "strip" })
+}
+
+pub fn save_style(data_dir: &std::path::Path, style: &str) -> std::io::Result<()> {
+    std::fs::write(data_dir.join("mini_style"), style)
+}
+
+/// Ask the next start to open straight into the mini player (used when switching style).
+pub fn set_start_in_mini(data_dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::write(data_dir.join("mini_start"), "1")
+}
+
+/// Consume the one-shot request to open straight into the mini player.
+pub fn take_start_in_mini(data_dir: &std::path::Path) -> bool {
+    let path = data_dir.join("mini_start");
+    let exists = path.exists();
+    if exists {
+        let _ = std::fs::remove_file(&path);
+    }
+    exists
 }
 
 /// Settle this run's style, before the window opens. Returns whether the window has to be
@@ -293,12 +329,18 @@ pub fn save_pill(data_dir: &std::path::Path, on: bool) -> std::io::Result<()> {
 pub fn init_pill(data_dir: &std::path::Path, renderer: crate::renderer::Renderer) -> bool {
     let on = renderer == crate::renderer::Renderer::OpenGl && pill_saved(data_dir);
     let _ = PILL.set(on);
+    let _ = ELEGANT.set(on && elegant_saved(data_dir));
     on
 }
 
 /// This run's mini player is the pill.
 pub fn pill_active() -> bool {
     *PILL.get_or_init(|| false)
+}
+
+/// This run's mini player uses the top-center elegant style (centered pill + spinning record).
+pub(super) fn elegant() -> bool {
+    *ELEGANT.get_or_init(|| false)
 }
 
 /// At either screen edge, the pill opens toward the middle of the screen.
@@ -310,14 +352,15 @@ fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
 /// The card in the pill's window `r`: from the pill `up` to the window's top, or down to
 /// its bottom, anchored to the same screen edge as the pill.
 fn card_rect(r: Rect, up: bool, alignment: f32) -> Rect {
-    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - CARD_SIZE.x, alignment);
-    let top = r.top() + 1.0 + if up { 0.0 } else { PILL_PAD };
-    Rect::from_min_size(pos2(left, top), CARD_SIZE)
+    let size = if elegant() { ELEGANT_CARD } else { CARD_SIZE };
+    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - size.x, alignment);
+    let top = if elegant() { r.top() } else { r.top() + 1.0 + if up { 0.0 } else { PILL_PAD } };
+    Rect::from_min_size(pos2(left, top), size)
 }
 
 /// The room above and below this mini player in its window, in points: the pill's.
 fn pad() -> f32 {
-    if pill_now() { PILL_PAD } else { 0.0 }
+    if pill_now() && !elegant() { PILL_PAD } else { 0.0 }
 }
 
 /// The window's shape around `rect` (points from the window's corner) with corners of
@@ -347,7 +390,7 @@ fn mini_size() -> Vec2 {
     if video_active() {
         VIDEO_SIZE
     } else if pill_active() {
-        PILL_WINDOW
+        pill_window()
     } else {
         SIZE
     }
@@ -357,7 +400,8 @@ fn width_limits() -> (f32, f32) {
     if video_active() {
         (VIDEO_MIN.x, VIDEO_MAX.x)
     } else if pill_active() {
-        (PILL_WINDOW.x, PILL_WINDOW.x)
+        let w = pill_window().x;
+        (w, w)
     } else {
         (MIN_W, MAX_W)
     }
@@ -438,6 +482,17 @@ fn corner_place(area: Rect, frame: Vec2, scale: f32, zoom: f32) -> Place {
     let p = area.max - outer - Vec2::splat(MARGIN * scale);
     let p = p.max(area.min);
     Place { x: p.x.round(), y: (p.y - pad).round(), w: size.x, h: size.y, scale, zoom }
+}
+
+/// The pill's top-center place: horizontally centered in `area` (physical pixels),
+/// `MARGIN` below its top edge, so hover expansion grows symmetrically outward.
+fn top_center_place(area: Rect, frame: Vec2, scale: f32, zoom: f32) -> Place {
+    let size = mini_size();
+    let pad = pad() * scale * zoom;
+    let outer = (size + frame) * scale * zoom - vec2(0.0, 2.0 * pad);
+    let x = (area.center().x - outer.x / 2.0).max(area.min.x);
+    let y = area.min.y + if elegant() { 0.0 } else { MARGIN * scale };
+    Place { x: x.round(), y: (y - pad).round(), w: size.x, h: size.y, scale, zoom }
 }
 
 /// A window `size` (points) in the middle of `area` (physical pixels), kept inside it.
@@ -614,6 +669,10 @@ pub struct Mini {
     pub pill_extended: bool,
     /// A pill dropped near a corner or the middle of the top or bottom edge slides into it.
     pub pill_snap: bool,
+    /// Open the pill centered near the top edge of the screen, expanding outward on hover.
+    pub pill_top_center: bool,
+    /// Spin the album cover like a vinyl record while music plays in the pill.
+    pub pill_record: bool,
     /// How blurred the card's cover background is, 0–10 (0: sharp).
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
@@ -742,6 +801,8 @@ impl Mini {
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
             pill_snap: get("mini_pill_snap").is_some_and(|v| v == "1"),
+            pill_top_center: get("mini_pill_top_center").is_some_and(|v| v == "1"),
+            pill_record: get("mini_pill_record").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
@@ -858,6 +919,23 @@ impl Mini {
         }
     }
 
+    /// Move the mini player back to its default spot (top center in elegant/top-center
+    /// mode, otherwise the bottom-right corner) and replace any dragged position.
+    fn reset_position(&mut self, ctx: &egui::Context) {
+        let scale = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.0);
+        let zoom = ctx.zoom_factor();
+        let f = if cfg!(target_os = "macos") || pill_now() { Vec2::ZERO } else { frame(ctx) };
+        let area = (self.screens.work_area)().unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
+        let target = if pill_now() && (self.pill_top_center || elegant()) {
+            self.up = false;
+            top_center_place(area, f, scale, zoom)
+        } else {
+            corner_place(area, f, scale, zoom)
+        };
+        self.place = Some(target);
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(place_pos(target, zoom, ctx.pixels_per_point())));
+    }
+
     /// Grow the pill into its card, or back. It opens upwards unless only below has room.
     fn set_card(&mut self, ctx: &egui::Context, on: bool) {
         self.card = on;
@@ -936,13 +1014,15 @@ impl Mini {
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_pill_snap", if self.pill_snap { "1" } else { "0" }.into());
+        storage.set_string("mini_pill_top_center", if self.pill_top_center { "1" } else { "0" }.into());
+        storage.set_string("mini_pill_record", if self.pill_record { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         // The pill's own corner: the room around it in its window isn't part of its place.
         let strip = self.place.map(|p| {
-            if pill_active() {
+            if pill_active() && !elegant() {
                 Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), w: self.saved_pill_w.unwrap_or(p.w), ..p }
             } else {
                 p
@@ -1507,6 +1587,14 @@ impl Mini {
                     let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
                     clamp_size(Place { w, h: mini_size().y, ..here })
                 }
+                (_, here) if pill_now() && (self.pill_top_center || elegant()) => {
+                    let scale = here.map_or(1.0, |h| h.scale);
+                    let area = (self.screens.work_area)()
+                        .or_else(|| here.map(|h| h.rect_px(frame)))
+                        .unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
+                    self.up = false;
+                    top_center_place(area, frame, scale, ctx.zoom_factor())
+                }
                 (Some(p), _) if self.visible(p, frame, pad()) => p,
                 (_, here) => {
                     let scale = here.map_or(1.0, |h| h.scale);
@@ -1604,13 +1692,16 @@ impl Mini {
     /// window's minimum doesn't hold the strip up.
     fn limits(&mut self, ctx: &egui::Context, mini: bool) {
         if mini && video_active() {
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
         } else if mini {
             let ((min, max), h) = (width_limits(), self.strip_h());
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(!pill_now()));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, h)));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, h)));
         } else {
+            ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
         }
@@ -1673,7 +1764,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let scope = ui.scope_id();
     // By a key, not the label: the pin's changes, and its focus has to stay.
     let btn_id = move |key: &str| scope.with(("mini-btn", key));
-    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin", "up-next"].iter().any(|k| btn_id(k) == f));
+    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin", "up-next", "style"].iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
     let count = if own_close_button() { 4.0 } else { 3.0 };
@@ -1742,6 +1833,61 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let up_next = app.mini.up_next;
     if top_btn(ui, icon::LIST_MUSIC, "up-next", crate::tr!("ui-up-next"), false, up_next) {
         app.mini.set_up_next(&ctx, !up_next);
+    }
+
+    // Top-left style menu button over the cover corner.
+    let style_rect = Rect::from_min_size(pos2(r.left() + 6.0, r.top() + 6.0), Vec2::splat(28.0));
+    let style_resp = ui.interact(style_rect, btn_id("style"), Sense::click());
+    let style_resp = named(style_resp, crate::tr!("mini-style"))
+        .on_hover_text(crate::tr!("mini-style"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let style_popup_open = egui::Popup::is_id_open(&ctx, egui::Popup::default_response_id(&style_resp));
+    let sk = reveal.max(style_popup_open as u8 as f32);
+    if sk > 0.001 {
+        let pill_bg = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
+        ui.painter().rect_filled(style_rect, 9.0, pill_bg.gamma_multiply(sk));
+        let sh = theme::anim_bool(&ctx, style_resp.id.with("h"), style_resp.hovered() || style_resp.has_focus(), 0.12);
+        if sh > 0.0 {
+            let down = style_resp.is_pointer_button_down_on();
+            ui.painter().rect_filled(style_rect, 6.0, theme::glass(if down { 0.16 } else { 0.10 } * sh).gamma_multiply(sk));
+        }
+        icon_at(ui, style_rect.center(), icon::SPARKLES, 14.0, theme::text().gamma_multiply(sk));
+        if style_resp.has_focus() {
+            ui.painter().rect_stroke(style_rect.shrink(1.0), 6.0, egui::Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
+        }
+    }
+    let mut pick_elegant = false;
+    let mut reset_pos = false;
+    widgets::menu_popup(&style_resp).show(|ui| {
+        widgets::menu_body(ui, 220.0);
+        let _ = widgets::menu_choice(ui, crate::tr!("mini-style-strip"), true);
+        let opengl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+        ui.add_enabled_ui(opengl, |ui| {
+            if widgets::menu_choice(ui, crate::tr!("mini-style-elegant"), false) {
+                pick_elegant = true;
+            }
+        });
+        if !opengl {
+            ui.label(egui::RichText::new(crate::tr!("mini-style-needs-opengl")).small().color(theme::text_dim()));
+        }
+        if !crate::wayland_window() {
+            widgets::menu_divider(ui);
+            if widgets::menu_action(ui, Some(icon::COMPASS), crate::tr!("mini-reset-position")) {
+                reset_pos = true;
+            }
+        }
+    });
+    if reset_pos {
+        app.mini.reset_position(&ctx);
+    }
+    if pick_elegant && (sk > 0.5 || style_resp.has_focus()) {
+        let dir = app.backend.data_dir().to_owned();
+        if let Err(e) = save_style(&dir, "elegant").and_then(|()| set_start_in_mini(&dir)) {
+            log::warn!("mini player: couldn't save the elegant style: {e}");
+        } else {
+            app.pill_saved = true;
+            app.restart(&ctx);
+        }
     }
 
     // One group, centred under the text: like, dislike, previous, play, next, volume.
@@ -1904,6 +2050,115 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
 pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
+    if elegant() {
+        let alignment = swipe::pill_alignment(&ctx, frame);
+        let drag_id = egui::Id::unique("elegant-dragging");
+        let dragging = moving() || ctx.data(|d| d.get_temp::<bool>(drag_id).unwrap_or(false));
+        let docked_top = swipe::pill_docked_top(&ctx, frame) && !dragging;
+        let small = if docked_top {
+            let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - ELEGANT_NOTCH.x, alignment);
+            Rect::from_min_size(pos2(left, r.top()), ELEGANT_NOTCH)
+        } else {
+            let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - ELEGANT_PILL.x, alignment);
+            Rect::from_min_size(pos2(left, r.top() + 1.0), ELEGANT_PILL)
+        };
+        let card = card_rect(r, false, alignment);
+        let rect_id = egui::Id::unique("elegant-rect");
+        let prev_rect = ctx.data(|d| d.get_temp::<Rect>(rect_id)).unwrap_or(small);
+        let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| prev_rect.expand(4.0).contains(p));
+        let focused = ctx.memory(|m| m.focused()).is_some_and(|f| {
+            ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f)
+        });
+        let want_open = !dragging && (over || focused || egui::Popup::is_any_open(&ctx) || app.seek_drag.is_some());
+        if !want_open && !app.seek_wheel.seeking() {
+            app.seek_drag = None;
+        }
+        if app.mini.shape.is_none() {
+            ctx.animate_bool_with_time(egui::Id::unique("pill-card"), want_open, 0.0);
+        }
+        let anim_secs = if dragging { 0.08 } else { 0.26 };
+        let grow = theme::anim_bool(&ctx, "pill-card", want_open, anim_secs).clamp(0.0, 1.0);
+        let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
+        let (radius, cr) = if docked_top {
+            let rad = egui::lerp(14.0..=22.0, grow);
+            (rad, egui::CornerRadius { nw: 0, ne: 0, sw: rad.round() as u8, se: rad.round() as u8 })
+        } else {
+            let rad = egui::lerp((ELEGANT_PILL.y / 2.0)..=22.0, grow);
+            (rad, egui::CornerRadius::same(rad.round() as u8))
+        };
+        ctx.data_mut(|d| d.insert_temp(rect_id, rect));
+        if docked_top {
+            // Extend the Win32 region above y = 0 so its rounded top corners are clipped off,
+            // leaving a flat edge flush with the top of the screen and rounded bottom corners.
+            app.mini.shape_to(&ctx, Rect::from_min_max(pos2(rect.left(), rect.top() - radius), rect.max), radius);
+        } else {
+            app.mini.shape_to(&ctx, rect, radius);
+        }
+
+        let settled = if grow < 0.35 { true } else { grow >= 0.85 };
+        let mut back = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        if !settled {
+            back.disable();
+        }
+        let drag = titlebar::drag_strip(&back, rect, "mini");
+        let name = app.current().map_or_else(|| crate::tr!("player-nothing-playing").to_owned(), |t| widgets::song_name(&t.title, t.explicit).into_owned());
+        if named(drag.clone(), &name).double_clicked() {
+            app.actions.push(Action::Mini(false));
+        }
+        let is_drag = drag.is_pointer_button_down_on() || drag.dragged();
+        ctx.data_mut(|d| d.insert_temp(drag_id, is_drag));
+        let see_through = app.mini.pill_opacity / 100.0;
+        let solid = if app.current().is_some() { egui::lerp(see_through..=1.0, (grow * 2.0).min(1.0)) } else { see_through };
+        ui.painter().rect_filled(rect, cr, super::shell::base_color(app).gamma_multiply(solid));
+        if grow > 0.1 {
+            let covered = app.art_key.as_deref().filter(|id| Some(*id) == app.current_id()).zip(app.track_art.as_ref());
+            match covered {
+                Some((id, art)) if app.mini.cover_tex.as_ref().is_none_or(|(key, _)| key != id) => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([crate::art::SIZE as usize; 2], &art.rgba);
+                    let tex = ui.ctx().load_texture("mini-cover-blur", image, egui::TextureOptions::LINEAR);
+                    app.mini.cover_tex = Some((id.to_owned(), tex));
+                }
+                None => app.mini.cover_changed(),
+                _ => {}
+            };
+            let fade = ((grow - 0.1) / 0.5).clamp(0.0, 1.0);
+            if let Some((_, tex)) = &app.mini.cover_tex {
+                let mut art_ui = ui.new_child(egui::UiBuilder::new().max_rect(card));
+                art_ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+                let aspect = card.width() / card.height().max(1.0);
+                let size = if aspect >= 1.0 { vec2(1.0, 1.0 / aspect) } else { vec2(aspect, 1.0) };
+                let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
+                egui::Image::from_texture(tex)
+                    .uv(uv)
+                    .tint(Color32::from_gray(205).gamma_multiply(fade))
+                    .paint_at(&art_ui, card);
+            }
+            let scrim = if theme::light() { theme::with_alpha(Color32::WHITE, 0.58 * fade) } else { Color32::from_rgba_unmultiplied(18, 16, 26, (150.0 * fade) as u8) };
+            ui.painter().rect_filled(rect, cr, scrim);
+        }
+        let px = 1.0 / ctx.pixels_per_point();
+        ui.painter().rect_stroke(rect, cr, egui::Stroke::new(px, theme::glass(0.20)), egui::StrokeKind::Inside);
+
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        inside.set_clip_rect(rect.intersect(ui.clip_rect()));
+        if !settled {
+            inside.visuals_mut().disabled_alpha = 1.0;
+            inside.disable();
+        }
+        if grow < 0.35 {
+            inside.multiply_opacity(1.0 - grow / 0.35);
+            if docked_top {
+                elegant_notch(app, &mut inside, small, now);
+            } else {
+                pill_row(app, &mut inside, small, 0.0, None, now, false, false);
+            }
+        } else {
+            inside.multiply_opacity(((grow - 0.35) / 0.65).clamp(0.0, 1.0));
+            elegant_card(app, &mut inside, card, now);
+            card_right_click(app, &inside, card);
+        }
+        return;
+    }
     // Escape with the card's menu open closes just the menu.
     if app.mini.card && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(&ctx) {
         app.mini.set_card(&ctx, false);
@@ -2046,6 +2301,19 @@ fn pill_btn(key: &str) -> egui::Id {
 #[allow(clippy::too_many_arguments)]
 fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<String>, now: f64, in_card: bool, active: bool) {
     let ctx = ui.ctx().clone();
+    let record = app.mini.pill_record || elegant();
+    if record && app.current().is_some() && app.playing() && !theme::anim_off() {
+        let last_id = egui::Id::unique("pill-record-last-frame");
+        let dt = (now - ctx.data(|d| d.get_temp::<f64>(last_id)).unwrap_or(now)).clamp(0.0, 0.1);
+        ctx.data_mut(|d| d.insert_temp(last_id, now));
+        app.record_angle = (app.record_angle + dt * std::f64::consts::TAU / 4.0) % std::f64::consts::TAU;
+        if !app.window_hidden {
+            super::pace::repaint_after(&ctx, Duration::from_millis(16));
+        }
+    } else if record {
+        // Reset timestamp while paused so resuming doesn't jump.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pill-record-last-frame"), now));
+    }
     // The cover, with how far the song has got around it.
     let track = app.current();
     let enabled = track.is_some();
@@ -2064,6 +2332,21 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     }
     let art = Rect::from_center_size(c, Vec2::splat(32.0));
     match track {
+        Some(t) if record => {
+            let angle = app.record_angle as f32;
+            let p = ui.painter();
+            p.circle_filled(c, 16.5, Color32::from_rgb(18, 18, 20));
+            for gr in [15.0, 13.5, 12.0] {
+                p.circle_stroke(c, gr, egui::Stroke::new(0.6, Color32::from_white_alpha(22)));
+            }
+            for a in [angle, angle + std::f32::consts::PI] {
+                let d = vec2(a.cos(), a.sin());
+                p.line_segment([c + d * 10.5, c + d * 16.0], egui::Stroke::new(1.2, Color32::from_white_alpha(45)));
+            }
+            let px = (18.0 * ctx.pixels_per_point()).ceil() as u32;
+            widgets::paint_disc(ui, c, 9.0, t, angle, Color32::WHITE, px);
+            ui.painter().circle_filled(c, 1.6, Color32::from_rgb(12, 12, 14));
+        }
         Some(t) => cover(ui, "mini-round", art, t, 16.0),
         None => {
             ui.painter().rect_filled(art, 16.0, theme::glass_panel(0.08));
@@ -2455,6 +2738,301 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     }
 }
 
+/// Returns the current synced lyric line and the next non-instrumental line, if available.
+fn elegant_lyric_pair(app: &App) -> Option<(String, Option<String>)> {
+    let (id, set) = app.lyrics.as_ref()?;
+    let lyrics = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p))?;
+    if lyrics.sync == crate::lyrics::Sync::None {
+        return None;
+    }
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
+    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
+    let t_ms = ((pos - off) * 1000.0) as i32;
+    let sung: Vec<&crate::lyrics::Line> = lyrics.lines.iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).collect();
+    if sung.is_empty() {
+        return None;
+    }
+    let cur_idx = sung.iter().rposition(|l| l.start <= t_ms);
+    match cur_idx {
+        Some(i) => {
+            let cur = sung[i].text.trim().to_owned();
+            let next = sung.get(i + 1).map(|l| l.text.trim().to_owned());
+            Some((cur, next))
+        }
+        None => {
+            let first = sung[0].text.trim().to_owned();
+            let second = sung.get(1).map(|l| l.text.trim().to_owned());
+            Some((first, second))
+        }
+    }
+}
+
+/// The slim flat-top notch resting flush at the top edge of the screen: mini spinning
+/// vinyl record, song title, tiny equalizer bars, and a subtle progress line.
+fn elegant_notch(app: &mut App, ui: &mut Ui, rect: Rect, now: f64) {
+    let ctx = ui.ctx().clone();
+    let playing = app.playing();
+    let accent = app.accent_color();
+    if app.current().is_some() && playing && !theme::anim_off() {
+        let last_id = egui::Id::unique("pill-record-last-frame");
+        let dt = (now - ctx.data(|d| d.get_temp::<f64>(last_id)).unwrap_or(now)).clamp(0.0, 0.1);
+        ctx.data_mut(|d| d.insert_temp(last_id, now));
+        app.record_angle = (app.record_angle + dt * std::f64::consts::TAU / 4.0) % std::f64::consts::TAU;
+        if !app.window_hidden {
+            super::pace::repaint_after(&ctx, Duration::from_millis(16));
+        }
+    } else {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pill-record-last-frame"), now));
+    }
+    let track = app.current();
+    let c = pos2(rect.left() + 16.0, rect.center().y - 0.5);
+    let angle = app.record_angle as f32;
+    {
+        let p = ui.painter();
+        p.circle_filled(c, 9.0, Color32::from_rgb(16, 16, 19));
+        p.circle_stroke(c, 7.2, egui::Stroke::new(0.5, Color32::from_white_alpha(26)));
+        for a in [angle, angle + std::f32::consts::PI] {
+            let d = vec2(a.cos(), a.sin());
+            p.line_segment([c + d * 5.2, c + d * 8.6], egui::Stroke::new(0.9, Color32::from_white_alpha(48)));
+        }
+    }
+    if let Some(t) = track {
+        let px = (10.0 * ctx.pixels_per_point()).ceil() as u32;
+        widgets::paint_disc(ui, c, 5.0, t, angle, Color32::WHITE, px);
+        ui.painter().circle_filled(c, 1.1, Color32::from_rgb(10, 10, 12));
+    } else {
+        icon_at(ui, c, icon::MUSIC, 10.0, theme::text_faint());
+    }
+
+    let title = track.map_or_else(|| crate::tr!("player-nothing-playing"), |t| t.title.as_str());
+    let x0 = rect.left() + 30.0;
+    let w = (rect.right() - 28.0 - x0).max(20.0);
+    text_at(ui, pos2(x0, rect.center().y - 7.5), title, theme::semibold(11.5), theme::text(), w);
+
+    let ec = pos2(rect.right() - 16.0, rect.center().y - 0.5);
+    for (i, phase) in [0.0_f64, 1.7, 3.1].iter().enumerate() {
+        let h = if playing && !theme::anim_off() {
+            let s = ((now * 6.5 + phase).sin() * 0.5 + 0.5) as f32;
+            3.0 + s * 6.5
+        } else {
+            [3.5, 6.5, 4.5][i]
+        };
+        let bx = ec.x + (i as f32 - 1.0) * 3.8;
+        let bar = Rect::from_center_size(pos2(bx, ec.y), vec2(2.0, h));
+        ui.painter().rect_filled(bar, 1.0, accent);
+    }
+
+    let total = song_length(app, track);
+    let frac = if total > 0.0 { (app.audio.status.position_smooth().as_secs_f32() / total).clamp(0.0, 1.0) } else { 0.0 };
+    let px0 = rect.left() + 16.0;
+    let px1 = rect.right() - 16.0;
+    let py = rect.bottom() - 2.0;
+    ui.painter().line_segment([pos2(px0, py), pos2(px1, py)], egui::Stroke::new(2.0, Color32::from_white_alpha(28)));
+    if frac > 0.0 {
+        ui.painter().line_segment([pos2(px0, py), pos2(egui::lerp(px0..=px1, frac), py)], egui::Stroke::new(2.0, accent));
+    }
+}
+
+/// The hover-expanded card for the top-center elegant style: spinning vinyl record with
+/// equalizer badge, title and artist, transport + inline volume slider, animated wavy
+/// seek bar, and centered synced lyrics.
+fn elegant_card(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
+    let ctx = ui.ctx().clone();
+    let playing = app.playing();
+    let accent = app.accent_color();
+    if app.current().is_some() && playing && !theme::anim_off() {
+        let last_id = egui::Id::unique("pill-record-last-frame");
+        let dt = (now - ctx.data(|d| d.get_temp::<f64>(last_id)).unwrap_or(now)).clamp(0.0, 0.1);
+        ctx.data_mut(|d| d.insert_temp(last_id, now));
+        app.record_angle = (app.record_angle + dt * std::f64::consts::TAU / 4.0) % std::f64::consts::TAU;
+        if !app.window_hidden {
+            super::pace::repaint_after(&ctx, Duration::from_millis(16));
+        }
+    } else {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("pill-record-last-frame"), now));
+    }
+    let track = app.current().cloned();
+    let enabled = track.is_some();
+
+    // 1. Spinning vinyl record (top-left) + equalizer badge.
+    let vc = pos2(cr.left() + 50.0, cr.top() + 48.0);
+    let r_vinyl = 34.0;
+    let angle = app.record_angle as f32;
+    {
+        let p = ui.painter();
+        p.circle_filled(vc, r_vinyl, Color32::from_rgb(16, 16, 19));
+        p.circle_stroke(vc, r_vinyl, egui::Stroke::new(1.0, Color32::from_white_alpha(28)));
+        for gr in [31.0, 28.0, 25.0, 22.0, 19.0] {
+            p.circle_stroke(vc, gr, egui::Stroke::new(0.7, Color32::from_white_alpha(20)));
+        }
+        for a in [angle, angle + std::f32::consts::PI] {
+            let d = vec2(a.cos(), a.sin());
+            p.line_segment([vc + d * 18.0, vc + d * 33.0], egui::Stroke::new(2.2, Color32::from_white_alpha(40)));
+        }
+    }
+    if let Some(t) = &track {
+        let px = (33.0 * ctx.pixels_per_point()).ceil() as u32;
+        widgets::paint_disc(ui, vc, 16.5, t, angle, Color32::WHITE, px);
+        let p = ui.painter();
+        p.circle_filled(vc, 3.2, Color32::from_rgb(30, 30, 34));
+        p.circle_filled(vc, 1.8, Color32::from_rgb(10, 10, 12));
+    } else {
+        icon_at(ui, vc, icon::MUSIC, 20.0, theme::text_faint());
+    }
+    // Small rounded equalizer badge on the bottom-right edge of the vinyl.
+    let bc = pos2(vc.x + 22.0, vc.y + 22.0);
+    let badge = Rect::from_center_size(bc, Vec2::splat(20.0));
+    ui.painter().rect_filled(badge, 6.0, accent);
+    ui.painter().rect_stroke(badge, 6.0, egui::Stroke::new(2.0, Color32::from_rgb(20, 18, 24)), egui::StrokeKind::Outside);
+    for (i, phase) in [0.0_f64, 1.7, 3.1].iter().enumerate() {
+        let h = if playing && !theme::anim_off() {
+            let s = ((now * 6.5 + phase).sin() * 0.5 + 0.5) as f32;
+            3.5 + s * 6.5
+        } else {
+            [4.5, 8.0, 5.5][i]
+        };
+        let bx = bc.x + (i as f32 - 1.0) * 4.2;
+        let bar = Rect::from_center_size(pos2(bx, bc.y), vec2(2.2, h));
+        ui.painter().rect_filled(bar, 1.1, Color32::from_rgb(18, 16, 20));
+    }
+
+    // 2. Song title & artist.
+    let x0 = cr.left() + 98.0;
+    let text_w = (cr.right() - 166.0 - x0).max(40.0);
+    let (title, artists) = display_text(track.as_ref(), &mut app.mini.artist_buf);
+    let explicit = track.as_ref().is_some_and(|t| t.explicit);
+    let tr = super::widgets::title_at(ui, pos2(x0, cr.top() + 20.0), title, explicit, theme::semibold(17.0), theme::text(), text_w);
+    if let Some(t) = &track {
+        named(ui.interact(tr, ui.scope_id().with("elegant-title"), Sense::hover()), &widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
+    }
+    text_at(ui, pos2(x0, cr.top() + 43.0), artists, theme::regular(13.5), accent, text_w);
+
+    // 3. Transport controls & inline volume slider.
+    let play_c = pos2(cr.right() - 62.0, cr.top() + 34.0);
+    let small_btn = |ui: &mut Ui, c: Pos2, glyph: char, name: &str| -> bool {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(c, Vec2::splat(34.0))));
+        widgets::icon_button(&mut child, glyph, 18.0, name, false).clicked()
+    };
+    if small_btn(ui, pos2(play_c.x - 42.0, play_c.y), icon::SKIP_BACK, crate::tr!("ui-previous")) && enabled {
+        app.prev();
+    }
+    if small_btn(ui, pos2(play_c.x + 42.0, play_c.y), icon::SKIP_FORWARD, crate::tr!("ui-next")) && enabled {
+        app.next();
+    }
+    let pr = Rect::from_center_size(play_c, Vec2::splat(44.0));
+    let presp = named(ui.interact(pr, ui.scope_id().with("elegant-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") })
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let ph = theme::anim_bool(&ctx, presp.id.with("h"), presp.hovered(), 0.14);
+    let pscale = if presp.is_pointer_button_down_on() { 0.92 } else { 1.0 + 0.05 * ph };
+    ui.painter().circle_filled(play_c, 22.0 * pscale, accent);
+    play_glyph(app, ui, play_c, 1.15, Color32::from_rgb(18, 16, 20), now);
+    if presp.clicked() && enabled {
+        app.toggle();
+    }
+
+    // Inline volume row.
+    let vy = cr.top() + 68.0;
+    let vx0 = cr.right() - 134.0;
+    let vx1 = cr.right() - 16.0;
+    let vol = app.audio.volume();
+    let mute_c = pos2(vx0 + 8.0, vy);
+    let mute_resp = named(ui.interact(Rect::from_center_size(mute_c, Vec2::splat(22.0)), ui.scope_id().with("elegant-mute"), Sense::click()), crate::tr!("ui-mute"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
+    icon_at(ui, mute_c, vglyph, 14.0, if mute_resp.hovered() { theme::text() } else { theme::text_dim() });
+    if mute_resp.clicked() {
+        toggle_mute(app, ui);
+    }
+    let track_r = Rect::from_min_max(pos2(vx0 + 22.0, vy - 2.0), pos2(vx1, vy + 2.0));
+    let vresp = ui.interact(track_r.expand2(vec2(4.0, 8.0)), ui.scope_id().with("elegant-vol"), Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if (vresp.dragged() || vresp.clicked()) && let Some(p) = vresp.interact_pointer_pos() {
+        let v = ((p.x - track_r.left()) / track_r.width().max(1.0)).clamp(0.0, 1.0);
+        app.audio.set_volume(v);
+    } else if vresp.hovered() {
+        let scroll = super::autoscroll::wheel_y(ui);
+        if scroll != 0.0 {
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
+        }
+    }
+    let vol_now = app.audio.volume();
+    let fill_w = track_r.width() * vol_now;
+    ui.painter().rect_filled(track_r, 2.0, Color32::from_white_alpha(48));
+    ui.painter().rect_filled(Rect::from_min_size(track_r.min, vec2(fill_w, track_r.height())), 2.0, accent);
+    ui.painter().circle_filled(pos2(track_r.left() + fill_w, vy), 5.5, Color32::WHITE);
+
+    if let Some(t) = &track {
+        card_menu(app, ui, pos2(cr.right() - 14.0, cr.top() + 12.0), t, true);
+    }
+
+    // 4. Animated wavy seek bar.
+    let sy = cr.top() + 106.0;
+    let sx0 = cr.left() + 16.0;
+    let sx1 = cr.right() - 16.0;
+    let live = app.is_live();
+    let total = song_length(app, track.as_ref());
+    let pos = if live {
+        app.audio.status.position_smooth().as_secs_f32()
+    } else {
+        app.seek_drag.unwrap_or(app.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0))
+    };
+    let srect = Rect::from_min_max(pos2(sx0, sy - 10.0), pos2(sx1, sy + 10.0));
+    let sresp = ui.interact(srect, ui.scope_id().with("elegant-seek"), Sense::click_and_drag());
+    let sresp = if total > 0.0 && !live { sresp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { sresp };
+    if !live {
+        app.seek_wheel.hover(&sresp);
+    }
+    if total > 0.0 && !live {
+        let target = |p: Pos2| ((p.x - sx0) / (sx1 - sx0).max(1.0)).clamp(0.0, 1.0) * total;
+        if sresp.dragged() && let Some(p) = sresp.interact_pointer_pos() {
+            app.seek_drag = Some(target(p));
+        } else if sresp.drag_stopped() {
+            if let Some(at) = app.seek_drag.take() {
+                app.actions.push(Action::Seek(at));
+            }
+        } else if sresp.clicked() && let Some(p) = sresp.interact_pointer_pos() {
+            app.actions.push(Action::Seek(target(p)));
+        }
+    }
+    let frac = if live { 1.0 } else if total > 0.0 { (pos / total).clamp(0.0, 1.0) } else { 0.0 };
+    let split_x = egui::lerp(sx0..=sx1, frac);
+    let amp = 3.0 * theme::anim_bool(&ctx, "elegant-wave", playing && !theme::anim_off(), 0.25);
+    let phase = if playing && !theme::anim_off() { (now * 3.0) as f32 } else { 0.0 };
+    if split_x > sx0 + 1.0 {
+        let mut pts = Vec::new();
+        let mut x = sx0;
+        while x < split_x {
+            pts.push(pos2(x, sy + amp * ((x - sx0) * 0.32 - phase).sin()));
+            x += 2.0;
+        }
+        pts.push(pos2(split_x, sy + amp * ((split_x - sx0) * 0.32 - phase).sin()));
+        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.5, if live { theme::RED } else { accent }))));
+    }
+    if split_x + 4.0 < sx1 {
+        ui.painter().line_segment([pos2(split_x + 4.0, sy), pos2(sx1, sy)], egui::Stroke::new(2.5, Color32::from_white_alpha(60)));
+    }
+    ui.painter().rect_filled(Rect::from_center_size(pos2(split_x, sy), vec2(3.5, 14.0)), 2.0, Color32::WHITE);
+    let tfont = theme::regular(11.5);
+    widgets::time_at(ui, pos2(sx0, sy + 11.0), egui::Align2::LEFT_TOP, &fmt_time(pos as u32), tfont.clone(), theme::text_dim());
+    if live {
+        widgets::live_badge_at(ui, pos2(sx1, sy + 11.0), egui::Align2::RIGHT_TOP, theme::semibold(11.5), theme::text_faint());
+    } else {
+        let rem = (total - pos).max(0.0);
+        widgets::time_at(ui, pos2(sx1, sy + 11.0), egui::Align2::RIGHT_TOP, &format!("-{}", fmt_time(rem as u32)), tfont, theme::text_dim());
+    }
+
+    // 5. Centered synced lyrics.
+    if let Some((cur, next)) = elegant_lyric_pair(app) {
+        let max_w = cr.width() - 32.0;
+        let cg = widgets::galley(ui, &cur, theme::semibold(13.5), Color32::WHITE, max_w);
+        ui.painter().galley(pos2(cr.center().x - cg.size().x / 2.0, cr.top() + 144.0), cg, Color32::WHITE);
+        if let Some(n) = next {
+            let ng = widgets::galley(ui, &n, theme::regular(12.0), theme::text_dim(), max_w);
+            ui.painter().galley(pos2(cr.center().x - ng.size().x / 2.0, cr.top() + 164.0), ng, theme::text_dim());
+        }
+    }
+}
+
 /// The pill's card: where it's playing from, the cover, song details and rating controls,
 /// a seek bar with the times, shuffle / previous / play / next / repeat, and volume.
 fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
@@ -2765,6 +3343,8 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
         app.mini.picking = None;
     }
     let mut pick = None;
+    let mut pick_strip = false;
+    let mut reset_pos = false;
     // Centered under the ⋮, the one place the whole menu fits inside the card.
     widgets::menu_popup(&resp).align(egui::RectAlign::BOTTOM).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         widgets::menu_body(ui, MENU_W);
@@ -2774,34 +3354,56 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
         }
         // What's heard, as the card's like button has it: a song version standing in for the video.
         let t = app.playing_track().unwrap_or(t).clone();
-        let asked = app.actions.len();
-        super::nowplaying::heard_action_icons(app, ui, &t);
-        // The full window's dialog doesn't show here: the menu lists the playlists instead.
-        // Signed out, the action stays to say why it can't.
-        if app.logged_in
-            && let Some(i) = app.actions[asked..].iter().position(|a| matches!(a, Action::AddToPlaylist(_)))
-        {
-            app.actions.remove(asked + i);
-            pick = Some(t.clone());
-        }
-        let album = t.album.as_ref().and_then(|a| a.id.clone());
-        let artist = t.first_artist_id().map(str::to_owned);
-        if album.is_some() || artist.is_some() {
+        let max_h = (ui.ctx().content_rect().height() - 32.0).max(80.0);
+        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+            let asked = app.actions.len();
+            super::nowplaying::heard_action_icons(app, ui, &t);
+            // The full window's dialog doesn't show here: the menu lists the playlists instead.
+            // Signed out, the action stays to say why it can't.
+            if app.logged_in
+                && let Some(i) = app.actions[asked..].iter().position(|a| matches!(a, Action::AddToPlaylist(_)))
+            {
+                app.actions.remove(asked + i);
+                pick = Some(t.clone());
+            }
+            let album = t.album.as_ref().and_then(|a| a.id.clone());
+            let artist = t.first_artist_id().map(str::to_owned);
+            if album.is_some() || artist.is_some() {
+                widgets::menu_divider(ui);
+            }
+            if let Some(id) = album
+                && widgets::menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
+            {
+                app.actions.push(Action::Mini(false));
+                app.actions.push(Action::Open(crate::model::Target::Album(id)));
+            }
+            if let Some(id) = artist
+                && widgets::menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist"))
+            {
+                app.actions.push(Action::Mini(false));
+                app.actions.push(Action::Open(crate::model::Target::Artist(id)));
+            }
             widgets::menu_divider(ui);
-        }
-        if let Some(id) = album
-            && widgets::menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
-        {
-            app.actions.push(Action::Mini(false));
-            app.actions.push(Action::Open(crate::model::Target::Album(id)));
-        }
-        if let Some(id) = artist
-            && widgets::menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist"))
-        {
-            app.actions.push(Action::Mini(false));
-            app.actions.push(Action::Open(crate::model::Target::Artist(id)));
-        }
+            if !crate::wayland_window() && widgets::menu_action(ui, Some(icon::COMPASS), crate::tr!("mini-reset-position")) {
+                reset_pos = true;
+            }
+            if widgets::menu_action(ui, Some(icon::SPARKLES), crate::tr!("mini-style-strip")) {
+                pick_strip = true;
+            }
+        });
     });
+    if reset_pos {
+        app.mini.reset_position(&ctx);
+    }
+    if pick_strip {
+        let dir = app.backend.data_dir().to_owned();
+        if let Err(e) = save_style(&dir, "strip").and_then(|()| set_start_in_mini(&dir)) {
+            log::warn!("mini player: couldn't save the strip style: {e}");
+        } else {
+            app.pill_saved = false;
+            app.restart(&ctx);
+        }
+    }
     // Its icons close the menu as they're clicked: open again, as the list.
     if let Some(song) = pick {
         app.mini.picking = Some((song, Box::default()));
@@ -3521,6 +4123,24 @@ mod tests {
     }
 
     #[test]
+    fn top_center_place_centers_horizontally_near_top_edge() {
+        let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(2560.0, 1400.0));
+        let p = top_center_place(area, Vec2::ZERO, 1.0, 1.0);
+        assert_eq!((p.x, p.y, p.w, p.h), ((2560.0 - SIZE.x) / 2.0, MARGIN, SIZE.x, SIZE.y));
+        // Scaled monitor.
+        let p = top_center_place(area, Vec2::ZERO, 1.5, 1.0);
+        assert_eq!((p.x, p.y), ((2560.0 - SIZE.x * 1.5) / 2.0, MARGIN * 1.5));
+        // Secondary monitor with negative coordinates.
+        let left = Rect::from_min_max(pos2(-1920.0, 100.0), pos2(0.0, 1140.0));
+        let p = top_center_place(left, vec2(2.0, 2.0), 1.0, 1.0);
+        assert_eq!((p.x, p.y), (-960.0 - (SIZE.x + 2.0) / 2.0, 100.0 + MARGIN));
+        // Never past the area's left edge on a tiny monitor.
+        let tiny = Rect::from_min_max(pos2(10.0, 20.0), pos2(200.0, 50.0));
+        let p = top_center_place(tiny, Vec2::ZERO, 1.0, 1.0);
+        assert_eq!((p.x, p.y), (10.0, 20.0 + MARGIN));
+    }
+
+    #[test]
     fn the_pill_keeps_its_screen_edge_through_hover_expansion() {
         let (win, ppp) = (Rect::from_min_size(Pos2::ZERO, PILL_WINDOW), 1.5);
         let shape = |width, alignment| region(pill_rect(win, width, alignment), PILL_HEIGHT / 2.0, ppp);
@@ -3874,6 +4494,10 @@ mod tests {
         // The pill stays where it's put unless snapping is turned on.
         assert!(!m.pill_snap);
         assert!(Mini::load(|k| (k == "mini_pill_snap").then(|| "1".to_owned())).pill_snap);
+        // Top-center placement and spinning record cover are opt-in.
+        assert!(!m.pill_top_center && !m.pill_record);
+        let m_tc = Mini::load(|k| (k == "mini_pill_top_center" || k == "mini_pill_record").then(|| "1".to_owned()));
+        assert!(m_tc.pill_top_center && m_tc.pill_record);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
         // The pill is solid unless made see-through, and never so far that it's gone.
         assert_eq!(m.pill_opacity, 100.0);
@@ -3943,6 +4567,17 @@ mod tests {
         assert!(pill_saved(&dir));
         save_pill(&dir, false).unwrap();
         assert!(!pill_saved(&dir));
+        assert!(!elegant_saved(&dir));
+        save_style(&dir, "elegant").unwrap();
+        assert!(pill_saved(&dir));
+        assert!(elegant_saved(&dir));
+        save_style(&dir, "strip").unwrap();
+        assert!(!pill_saved(&dir));
+        assert!(!elegant_saved(&dir));
+        assert!(!take_start_in_mini(&dir));
+        set_start_in_mini(&dir).unwrap();
+        assert!(take_start_in_mini(&dir));
+        assert!(!take_start_in_mini(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

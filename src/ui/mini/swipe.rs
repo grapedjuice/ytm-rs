@@ -137,6 +137,13 @@ pub(super) fn pill_alignment(ctx: &egui::Context, frame: &eframe::Frame) -> f32 
     egui::remap_clamp(outer.left(), origins.x_range(), 0.0..=1.0)
 }
 
+/// Whether the pill is currently docked flush against the top edge of its monitor's work area.
+pub(super) fn pill_docked_top(ctx: &egui::Context, frame: &eframe::Frame) -> bool {
+    let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return true };
+    let Some(area) = work_area(ctx, frame) else { return true };
+    outer.min.y <= area.min.y + 4.0
+}
+
 /// How close (in points) a dropped pill has to come to one of its places for
 /// `mini_pill_snap` to slide it there.
 const SNAP_REACH: f32 = 24.0;
@@ -227,7 +234,7 @@ impl super::Mini {
             }
         }
         let half_pixel = 0.5 / ctx.pixels_per_point();
-        if self.swipe.slide.is_none() && self.pill_snap && super::pill_now() {
+        if self.swipe.slide.is_none() && (self.pill_snap || super::elegant()) && super::pill_now() {
             self.snap_when_still(ctx, frame, now, rate, half_pixel);
         }
         let Some(slide) = &self.swipe.slide else { return };
@@ -267,6 +274,33 @@ impl super::Mini {
         let pad = vec2(0.0, super::pad());
         let pill = Rect::from_min_max(outer.min + pad, outer.max - pad);
         let margin = super::MARGIN / ctx.zoom_factor();
+        // In elegant mode, releasing near the top edge magnetically snaps flush to y = 0
+        // (and horizontally to center when close to the middle).
+        if super::elegant() && outer.min.y <= area.min.y + 48.0 / ctx.zoom_factor() {
+            let x = if (outer.center().x - area.center().x).abs() <= 80.0 / ctx.zoom_factor() {
+                area.center().x - outer.width() / 2.0
+            } else {
+                outer.min.x
+            };
+            let to = egui::pos2(x, area.min.y);
+            if landed_now {
+                self.snap.landed = Some((outer.min, to));
+            }
+            let near = |a: Pos2, b: Pos2| a.distance(b) <= half_pixel;
+            if !near(outer.min, to) && !self.snap.landed.is_some_and(|(at, sent)| near(at, outer.min) && near(sent, to)) {
+                let wait = 0.08 - (now - since);
+                if wait > 0.0 {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.03)));
+                    return;
+                }
+                self.up = false;
+                self.swipe.slide = Some(CornerSlide { snapping: true, ..CornerSlide::new(outer.min, to, Vec2::ZERO, rate, now) });
+            }
+            return;
+        }
+        if !self.pill_snap {
+            return;
+        }
         // Dropped away from every place: it stays where it was put.
         let Some((to, bottom)) = nearest_place(area, pill, margin, SNAP_REACH / ctx.zoom_factor()) else { return };
         let to = to - pad;

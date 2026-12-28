@@ -2016,10 +2016,13 @@ impl View {
             };
             let line_timed = !richsync;
             let pre = cfg.pre_sharp > 0.0 && !on && t < b.start && t >= b.start - cfg.pre_sharp;
+            // With next-line preview on, keep a clear visual hierarchy:
+            // sung words (1.0) > unsung words on the current line >= 0.45 > next-line preview.
+            let active_unsung = if f.own.next_line { cfg.dim_alpha.max(0.45) } else { cfg.dim_alpha };
             let target = if on {
                 (if line_timed { cfg.active_op_lines } else { 1.0 }, 0.0)
             } else if self.preview == Some(i) {
-                (0.65, 0.0)
+                ((active_unsung * 0.55).clamp(0.20, 0.38), 0.0)
             } else if (hovered && cfg.hover_reveal) || pre {
                 (1.0, 0.0)
             } else if user || (cfg.panel_reveal && pointer.is_some_and(|p| rect.contains(p))) {
@@ -2080,6 +2083,7 @@ impl View {
                 // The preview already has reduced opacity. Dimming unsung words again
                 // would make the line nearly invisible on some themes.
                 _ if self.preview == Some(i) => 1.0,
+                _ if on && f.own.next_line => active_unsung,
                 _ if hovered && !on && cfg.hover_dim.is_some() => cfg.hover_dim.unwrap_or(cfg.dim_alpha),
                 _ if hovered && on && cfg.hover_unsung.is_some() => cfg.hover_unsung.unwrap_or(cfg.dim_alpha),
                 (Some(d), _) if user || hovered || (cfg.panel_reveal && pointer.is_some_and(|p| rect.contains(p))) => d,

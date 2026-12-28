@@ -758,6 +758,7 @@ impl App {
                     Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
                         app.queue_list = super::queue::QueueList::of(&source);
                         app.queue_source = Some(source);
+                        app.played_radio = None;
                         app.play_list(tracks, i);
                     }),
                     Ok(LinkTo::Search(q)) => {
@@ -777,6 +778,7 @@ impl App {
                     self.played_title = Some((target.clone(), title));
                     self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
+                    self.played_radio = None;
                     if shuffled {
                         self.play_shuffled(tracks, None);
                     } else {
@@ -1495,6 +1497,7 @@ impl App {
         self.queue_source = None;
         self.queue_list = None;
         self.played_search = None;
+        self.played_radio = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);

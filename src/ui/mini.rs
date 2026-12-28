@@ -2551,16 +2551,19 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
                 Some((label, name, origin)) => {
                     text_at(ui, pos2(l, head - 16.0), label, theme::regular(11.0), theme::text_faint(), head_w);
                     let (nr, elided) = widgets::text_at_elided(ui, pos2(l, head - 1.0), &name, theme::semibold(13.0), theme::text(), head_w);
-                    let sense = if live { Sense::click() } else { Sense::hover() };
+                    let clickable = live && origin.is_some();
+                    let sense = if clickable { Sense::click() } else { Sense::hover() };
                     let resp = named(ui.interact(nr, ui.scope_id().with("card-from"), sense), &name);
-                    let resp = if live { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+                    let resp = if clickable { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
                     let resp = if elided { resp.on_hover_text(&name) } else { resp };
-                    if resp.hovered() && live {
-                        ui.painter().hline(nr.x_range(), nr.bottom(), egui::Stroke::new(1.0, theme::text()));
-                    }
-                    if resp.clicked() {
-                        app.actions.push(Action::Mini(false));
-                        app.actions.push(Action::OpenPlayingFrom(origin));
+                    if let Some(origin) = origin {
+                        if resp.hovered() && live {
+                            ui.painter().hline(nr.x_range(), nr.bottom(), egui::Stroke::new(1.0, theme::text()));
+                        }
+                        if resp.clicked() {
+                            app.actions.push(Action::Mini(false));
+                            app.actions.push(Action::OpenPlayingFrom(origin));
+                        }
                     }
                 }
                 None => {

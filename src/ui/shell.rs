@@ -3480,20 +3480,24 @@ fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
     });
 }
 
-/// "Playing from playlist", and its name, which opens it.
+/// "Playing from playlist", and its name, which opens it when clickable.
 fn playing_from(app: &mut App, ui: &mut Ui) {
     let Some((label, name, origin)) = app.playing_from() else { return };
     ui.label(egui::RichText::new(label).font(theme::regular(12.5)).color(theme::text_dim()));
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
     let (r, elided) = widgets::text_at_elided(ui, pos2(rect.left(), rect.top() + 1.0), &name, theme::semibold(15.0), theme::text(), w);
-    let resp = named(ui.interact(r, ui.scope_id().with("playing-from"), Sense::click()), &name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let sense = if origin.is_some() { Sense::click() } else { Sense::hover() };
+    let resp = named(ui.interact(r, ui.scope_id().with("playing-from"), sense), &name);
+    let resp = if origin.is_some() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let resp = if elided { resp.on_hover_text(&name) } else { resp };
-    if resp.hovered() {
-        ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text()));
-    }
-    if resp.clicked() {
-        app.actions.push(Action::OpenPlayingFrom(origin));
+    if let Some(origin) = origin {
+        if resp.hovered() {
+            ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text()));
+        }
+        if resp.clicked() {
+            app.actions.push(Action::OpenPlayingFrom(origin));
+        }
     }
     ui.add_space(8.0);
 }

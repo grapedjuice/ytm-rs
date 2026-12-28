@@ -58,10 +58,12 @@ pub enum Kind {
     /// The plays of the listening history, each once. Nothing deleted on one side goes from the
     /// other: what was played on it stays there, and clearing it only clears it there.
     Plays,
+    /// How songs play and what lists show. Only with a phone that has it switched on for this computer.
+    Settings,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Sound, Kind::Hidden, Kind::Sources, Kind::Plays];
+    pub const ALL: [Kind; 5] = [Kind::Sound, Kind::Hidden, Kind::Sources, Kind::Plays, Kind::Settings];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -69,6 +71,7 @@ impl Kind {
             Kind::Hidden => "hidden",
             Kind::Sources => "sources",
             Kind::Plays => "plays",
+            Kind::Settings => "settings",
         }
     }
 
@@ -296,7 +299,7 @@ impl Ledger {
             _ if stamp > self.stamp => Settings::Newer,
             _ => return,
         };
-        self.apart = [Kind::Sound, Kind::Hidden].into_iter().filter(|k| self.kinds.contains_key(k)).collect();
+        self.apart = [Kind::Sound, Kind::Hidden, Kind::Settings].into_iter().filter(|k| self.kinds.contains_key(k)).collect();
         if !self.apart.is_empty() {
             log::warn!("link: the settings and what's kept of them don't belong together ({how:?}), so what's missing doesn't count as deleted");
         }

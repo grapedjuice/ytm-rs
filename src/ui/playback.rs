@@ -534,6 +534,12 @@ impl App {
             self.play_for_radio(t.clone());
             t
         };
+        let radio_name = mix
+            .as_ref()
+            .and_then(|_| self.page_source().and_then(|s| self.source_label_and_name(&s)).map(|(_, n)| n))
+            .or_else(|| (!seed.title.trim().is_empty()).then(|| seed.title.clone()))
+            .unwrap_or_else(|| crate::tr!("ui-radio").to_owned());
+        self.played_radio = Some(radio_name);
         // Asked for even with a top-up still on its way, whose answer is then dropped: it
         // was for the queue this one replaces, and may be the song's radio, not the mix.
         self.ask_radio(seed, mix);
@@ -721,6 +727,7 @@ impl App {
         self.queue_source = None;
         self.queue_list = None;
         self.played_search = None;
+        self.played_radio = None;
         self.listened_at = q.watched_at;
         self.audio.send(AudioCmd::Stop);
         self.hold_at_start(&track);
@@ -841,6 +848,7 @@ impl App {
         self.queue_source = None;
         self.queue_list = None;
         self.played_search = None;
+        self.played_radio = None;
         if g.playing {
             return self.play_current_at(g.pos, false);
         }

@@ -553,9 +553,10 @@ pub const SIDEBAR_W: f32 = 236.0;
 /// How much the shade over a dark page's art takes at its top, where it's least.
 const PAGE_SHADE_TOP: f32 = 0.12;
 
-/// The least the player bar's title gets before the thumbs-down, and then other buttons,
-/// make way for it.
+/// The least the player bar's title gets before the bar's buttons make way for it.
 const MIN_TITLE_W: f32 = 80.0;
+/// The least it gets beside the thumbs-down, which makes way first.
+const DISLIKE_TITLE_W: f32 = 160.0;
 /// The least of an album name the player bar's byline shows after the artists.
 const ALBUM_MIN_W: f32 = 48.0;
 
@@ -2572,11 +2573,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let half = transport_half(tight, fold, spread);
     let mid = transport_at(fold).2;
     let show_time = time_fits && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress;
-    // In a narrow window the thumbs-down folds into the song's menu (Dislike is there too)
-    // rather than leave the title a few points: it was cut to "…" at the smallest size. Only
-    // with the song on the left, where the room depends on the window's width alone. A disliked
-    // song keeps it, alone once the heart and menu have folded away too.
-    let show_dislike = disliked || show_dislike && fold < 5 && (song_middle || mid - half - 32.0 - 116.0 - song_x >= MIN_TITLE_W);
+    // The thumbs-down folds into the song's menu (Dislike is there too) rather than leave the
+    // title under `DISLIKE_TITLE_W`. Only with the song on the left, where the room depends on
+    // the window's width alone: it's measured from the tightened transport, as the usual one
+    // waits for the song's length. A disliked song keeps it, alone once the heart and menu have
+    // folded away too.
+    let show_dislike = disliked || show_dislike && fold < 5 && (song_middle || dislike_fits(mid - transport_half(true, fold, spread), song_x));
     let song_tail = least_tail(fold, show_dislike);
 
     // Left: now playing
@@ -3226,6 +3228,12 @@ fn least_tail(fold: usize, dislike: bool) -> f32 {
     }
 }
 
+/// Whether the thumbs-down has room beside the song's heart and menu, its title starting at
+/// `song_x` and the transport at `end`: it's the first to make way for the title.
+fn dislike_fits(end: f32, song_x: f32) -> bool {
+    end - 32.0 - least_tail(0, true) - song_x >= DISLIKE_TITLE_W
+}
+
 /// With the song on the left of a bar spanning `row`, its title starting at `song_x`, the
 /// buttons right of the transport `right` wide, `fold` of the bar's buttons folded away and
 /// the time `time_w` wide: (the transport tightened, half its width, its middle, the room
@@ -3821,7 +3829,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx};
+    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, dislike_fits, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx, transport_half};
 
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
@@ -4089,6 +4097,31 @@ mod tests {
         // Nothing playing, a narrow window folds too rather than run off the left.
         assert!(song_left_fold(egui::Rangef::new(16.0, 434.0), None, 0.0, 0.0, false, flat) > 0);
         assert_eq!(song_left_fold(egui::Rangef::new(16.0, 339.0), Some(83.0), 0.0, 80.0, false, flat), 6);
+    }
+
+    /// The thumbs-down makes way for the title before anything else does, only once the window
+    /// is narrower than it opens, and at the same width before the song's length is known.
+    #[test]
+    fn the_thumbs_down_makes_way_for_the_title_first() {
+        let flat = [1.0, 1.0];
+        let at = |width: f32, time_w: f32| {
+            let row = egui::Rangef::new(16.0, width - 16.0);
+            let song_x = row.min + 74.0;
+            let fold = song_left_fold(row, Some(song_x), 0.0, time_w, false, flat);
+            let mid = left_transport(row, Some(song_x), bar_right_buttons(fold), time_w, fold, false, flat).2;
+            (dislike_fits(mid - transport_half(true, fold, flat), song_x), fold)
+        };
+        for time_w in [0.0, 80.0] {
+            assert_eq!(at(crate::DEFAULT_SIZE[0], time_w), (true, 0));
+            assert_eq!(at(1046.0, time_w), (true, 0));
+            assert_eq!(at(1045.0, time_w), (false, 0));
+            assert_eq!(at(1000.0, time_w), (false, 0));
+        }
+        for width in 300..1400 {
+            let (fits, fold) = at(width as f32, 80.0);
+            assert_eq!(fits, at(width as f32, 0.0).0, "{width}");
+            assert_eq!(fits, width >= 1046, "{width}: fold {fold}");
+        }
     }
 
     /// With the song in the middle, as in Lucid, the cover never reaches the transport on its

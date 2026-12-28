@@ -1720,7 +1720,7 @@ impl View {
             if time < b.start {
                 return None;
             }
-            let mut timed = b.words.iter().filter(|w| !w.line_synced).peekable();
+            let mut timed = row_words(&b.words).peekable();
             Some(if timed.peek().is_none() {
                 // At its end a line-synced line is on its last row, not one past it.
                 let text_h = b.height - pad * 2.0;
@@ -2628,6 +2628,13 @@ struct WordLook {
     glow_alpha: f32,
 }
 
+/// The words that say which row of its line is being sung: its own, and the background vocals
+/// from its last word on. Ones sung over the line would have the view jump back and forth.
+fn row_words(words: &[Word]) -> impl Iterator<Item = &Word> {
+    let last = words.iter().filter(|w| !w.line_synced && !w.bg).map(|w| w.start).fold(f64::NEG_INFINITY, f64::max);
+    words.iter().filter(move |w| !w.line_synced && (!w.bg || w.start >= last))
+}
+
 fn word_look(w: &Word, lit: &LitState, cfg: &Cfg) -> WordLook {
     let glow_alpha = if w.long { cfg.long_glow_alpha } else { cfg.glow_alpha };
     let none = WordLook { opacity: 0.0, start: SWIPE_START.0, end: SWIPE_END.0, glow: 0.0, glow_alpha };
@@ -3045,9 +3052,8 @@ fn paint_words(
     const ROW_FADE: f64 = 0.3;
     let row_t = lit.exit.map_or(lit.t, |(_, exit_t)| exit_t);
     let active_row = if lit.rows && key.2 == 0 && lit.fill == Fill::Sweep {
-        words
-            .iter()
-            .filter(|w| !w.line_synced && w.start <= row_t)
+        row_words(words)
+            .filter(|w| w.start <= row_t)
             .max_by(|a, b| a.start.total_cmp(&b.start).then_with(|| a.bg.cmp(&b.bg).reverse()))
             .map(|w| w.pos.y)
     } else {
@@ -3056,7 +3062,7 @@ fn paint_words(
     let next_start = active_row
         .filter(|_| lit.exit.is_none())
         .map(|row| {
-            words.iter().filter(|w| !w.line_synced && (w.pos.y - row).abs() <= 0.5).map(|w| w.start).fold(f64::INFINITY, f64::min)
+            row_words(words).filter(|w| (w.pos.y - row).abs() <= 0.5).map(|w| w.start).fold(f64::INFINITY, f64::min)
         })
         .filter(|start| start.is_finite());
     for (wi, (w, (quads, wob))) in words.iter().zip(scratch.iter()).enumerate() {
@@ -4645,6 +4651,44 @@ mod tests {
                 assert!((t < 1.0 || (h - 2.0 * line_h - 12.0).abs() < 0.5) && (mid - line_h).abs() < 0.5, "{sync:?} at {t:.2} s: {h} px shown, the middle at {mid}");
             }
         }
+    }
+
+    /// Background vocals after a tall line turn the pill to their own row. Ones sung over the
+    /// line don't: the pill stays with the line's words instead of jumping between the two.
+    #[test]
+    fn the_pill_turns_to_background_vocals_only_after_the_lines_own_words() {
+        let ctx = shot_ctx();
+        let style = crate::preset::pill_lyrics();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(245.0, 54.0));
+        // The rows the pill turned to, one after another, with background words from `at` ms.
+        let rows = |at: i32| {
+            let word = |start: i32, text: String, bg: bool| Part { start, dur: 280, text, bg };
+            let mut parts: Vec<Part> = (0..40).map(|k| word(1000 + k * 300, format!("word{k} "), false)).collect();
+            parts.extend((0..4).map(|k| word(at + k * 300, format!("ooh{k} "), true)));
+            let text = parts.iter().map(|p| p.text.as_str()).collect::<String>().trim_end().to_owned();
+            let lyrics = Lyrics { lines: vec![Line { start: 1000, dur: 14_000, text, parts, ..Default::default() }], sync: Sync::Word, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+            let own = Own { size: Some(13.0), anchor: Some(0.5), padding: Some(6.0), follow: true, active_row: true, next_line: false, ..Own::default() };
+            let mut view = View::default();
+            let mut turned: Vec<i32> = Vec::new();
+            for k in 0..14 * 60 {
+                let t = 1.0 + k as f64 / 60.0;
+                let input = egui::RawInput { time: Some(100.0 + t), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let f = Frame { lyrics: &lyrics, key: 1, roman: vec![None], trans: vec![None], roman_only: true, t: t - RICHSYNC_OFFSET, playing: true, now: 100.0 + t, rect, style, accent: Color32::RED, centered: false, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                    view.show(ui, f);
+                });
+                out.textures_delta.clear();
+                if let Some((_, row)) = view.page
+                    && turned.last() != Some(&row)
+                {
+                    turned.push(row);
+                }
+            }
+            turned
+        };
+        let (after, over) = (rows(13_000), rows(3_000));
+        assert!(after.windows(2).all(|r| r[0] < r[1]) && over.windows(2).all(|r| r[0] < r[1]), "only ever down: {after:?}, {over:?}");
+        assert!(after.last() > over.last(), "their row is shown once the line's words are over: {after:?}, {over:?}");
     }
 
     /// With the next line previewed, the mini card keeps an earlier line in view while it is

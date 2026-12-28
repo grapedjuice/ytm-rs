@@ -168,6 +168,7 @@ pub(super) fn close_story(app: &mut App) {
     app.queue_source = None;
     app.queue_list = None;
     app.played_search = None;
+    app.played_radio = None;
     // A radio still on its way was for a queue that's gone.
     app.radio_pending = None;
     app.play_list_carrying(listed(&stats.top_songs), at);

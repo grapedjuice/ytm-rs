@@ -806,6 +806,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue_source = None;
     app.queue_list = None;
     app.played_search = None;
+    app.played_radio = None;
     app.queue.fill = None;
     // The host's queue, in the host's order.
     app.queue.clear_shuffle();

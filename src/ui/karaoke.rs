@@ -1720,13 +1720,16 @@ impl View {
             if time < b.start {
                 return None;
             }
-            let mut timed = b.words.iter().filter(|w| !w.line_synced && !w.bg).peekable();
+            let mut timed = b.words.iter().filter(|w| !w.line_synced).peekable();
             Some(if timed.peek().is_none() {
                 // At its end a line-synced line is on its last row, not one past it.
                 let text_h = b.height - pad * 2.0;
                 pad + (text_h * ((time - b.start) / b.dur.max(0.001)).clamp(0.0, 1.0) as f32).min((text_h - line_h).max(0.0))
             } else {
-                timed.filter(|w| w.start <= time).map(|w| w.pos.y).fold(pad, f32::max)
+                timed
+                    .filter(|w| w.start <= time)
+                    .max_by(|a, b| a.start.total_cmp(&b.start).then_with(|| a.bg.cmp(&b.bg).reverse()))
+                    .map_or(pad, |w| w.pos.y)
             })
         };
         // A line taller than the view pages down with the singing.
@@ -3040,32 +3043,29 @@ fn paint_words(
     // may light. Its words still fill in turn through the normal sweep; the row it leaves
     // fades out instead of cutting.
     const ROW_FADE: f64 = 0.3;
-    let active_row = if lit.rows && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep {
+    let row_t = lit.exit.map_or(lit.t, |(_, exit_t)| exit_t);
+    let active_row = if lit.rows && key.2 == 0 && lit.fill == Fill::Sweep {
         words
             .iter()
-            .filter(|w| !w.line_synced && !w.bg && w.start <= lit.t)
-            .max_by(|a, b| a.start.total_cmp(&b.start))
+            .filter(|w| !w.line_synced && w.start <= row_t)
+            .max_by(|a, b| a.start.total_cmp(&b.start).then_with(|| a.bg.cmp(&b.bg).reverse()))
             .map(|w| w.pos.y)
     } else {
         None
     };
     let next_start = active_row
+        .filter(|_| lit.exit.is_none())
         .map(|row| {
-            words.iter().filter(|w| !w.line_synced && !w.bg && (w.pos.y - row).abs() <= 0.5).map(|w| w.start).fold(f64::INFINITY, f64::min)
+            words.iter().filter(|w| !w.line_synced && (w.pos.y - row).abs() <= 0.5).map(|w| w.start).fold(f64::INFINITY, f64::min)
         })
         .filter(|start| start.is_finite());
     for (wi, (w, (quads, wob))) in words.iter().zip(scratch.iter()).enumerate() {
         let wob = *wob;
         let look = word_look(w, lit, cfg);
-        // The pill's background vocals stay on the dim layer for the line's whole life.
-        // Gating only the sung rows left them briefly lit while their line exited, which
-        // showed up as a flash as the row scrolled up.
-        let look = if cfg.active_row && w.bg {
-            WordLook { opacity: 0.0, ..look }
-        } else if lit.rows && key.2 == 0 && lit.exit.is_none() && lit.fill == Fill::Sweep && !w.line_synced {
+        let look = if lit.rows && key.2 == 0 && lit.fill == Fill::Sweep && !w.line_synced {
             match active_row {
                 Some(row) if (w.pos.y - row).abs() <= 0.5 => look,
-                Some(row) if w.pos.y < row => {
+                Some(row) if lit.exit.is_none() && w.pos.y < row => {
                     // The row above was active until the next row's first word: fade it down.
                     let p = next_start.map_or(1.0, |start| ((lit.t - start) / ROW_FADE).clamp(0.0, 1.0)) as f32;
                     WordLook { opacity: look.opacity * (1.0 - p), ..look }

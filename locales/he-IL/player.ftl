@@ -66,12 +66,19 @@ player-pitch-semitones =
        *[other] { $pitch } חצאי טון
     }
 player-reverb-amount = הדהוד { $percent }%
+player-bass-amount = בס +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = מואץ
 player-sound-saved = נשמר לשיר הזה
 player-remember-song = זכור לשיר הזה
 player-playing-playlist = מתנגן מפלייליסט
 player-playing-album = מתנגן מאלבום
 player-playing-artist = מתנגן מאומן
 player-playing-podcast = מתנגן מפודקאסט
+player-playing-library = מתנגן מהספרייה
+player-playing-search = מתנגן מהחיפוש
 player-shuffle-on = ערבוב פועל
 player-shuffle-off = ערבוב כבוי
 player-repeat-off = חזרה כבויה

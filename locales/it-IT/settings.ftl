@@ -73,10 +73,20 @@ settings-pick-up-queue = Riprendi la coda da altri dispositivi
 settings-pick-up-queue-desc = Quando qui non è in riproduzione nulla, porta la coda ascoltata per ultima sul telefono o altrove, in pausa. Richiede Premium.
 settings-resume-on-open = Riprendi la riproduzione all’apertura dell’app
 settings-resume-on-open-desc = Riprende l’ultimo brano da dove l’hai lasciato, anche quando l’app si avvia nell’area di notifica all’accesso.
+settings-shuffle-mode = Modalità riproduzione casuale
+settings-shuffle-mode-desc = Bilanciata distribuisce artisti e album in modo uniforme nella coda. Casuale pura usa un mescolamento completamente casuale senza distanziare gli artisti.
+settings-shuffle-mode-balanced = Bilanciata
+settings-shuffle-mode-random = Casuale pura
 settings-shuffle-unplayed-albums = Riproduzione casuale dei soli brani non ascoltati
 settings-shuffle-unplayed-albums-desc = Se attivi la riproduzione casuale durante un album, vengono messi in coda solo i brani che non sono ancora partiti nella coda corrente.
 settings-smart-shuffle = Casuale intelligente
-settings-smart-shuffle-desc = In casuale vengono inseriti brani simili a quello in riproduzione, uno ogni tre. Spariscono di nuovo quando disattivi la riproduzione casuale.
+settings-smart-shuffle-desc = Consente di passare da casuale a Casuale intelligente, inserendo brani simili a quello in riproduzione dopo ogni tre. Disattivando l’opzione si rimuovono i consigli inseriti e il controllo casuale resta a 2 stati.
+settings-shuffle-off = Casuale disattivata
+settings-shuffle-tip-off = Casuale disattivata (fai clic per attivare)
+settings-shuffle-tip-off-menu = Fai clic per attivare · Clic destro per le opzioni
+settings-shuffle-tip-on = Casuale attiva (fai clic per disattivare)
+settings-shuffle-tip-on-smart = Casuale attiva (fai clic per Casuale intelligente)
+settings-shuffle-tip-smart = Casuale intelligente attiva (fai clic per disattivare)
 settings-gapless-playback = Riproduzione senza interruzioni
 settings-gapless-playback-desc = Riproduce i brani di seguito senza pausa, per album e live che scorrono uno nell’altro.
 settings-crossfade-songs = Dissolvenza tra brani
@@ -94,7 +104,11 @@ settings-skip-silence-desc = Se un brano resta in silenzio per qualche secondo n
 settings-keep-screen-on = Mantieni lo schermo acceso durante la riproduzione musicale
 settings-keep-screen-on-desc = Mentre un brano è in riproduzione, l’app chiede al sistema di tenere acceso lo schermo, come per un video musicale. In ogni caso, la musica impedisce al computer di andare in sospensione.
 settings-double-click-play = Doppio clic per riprodurre i brani
-settings-double-click-play-desc = Un clic su un brano in un elenco lo seleziona invece di riprodurlo; fai doppio clic per riprodurlo.
+settings-double-click-play-desc = Un clic evidenzia la riga di un brano senza entrare in modalità selezione; fai doppio clic (o fai clic sull’icona di riproduzione sulla copertina) per riprodurre. Ctrl+clic, Maiusc+clic o Seleziona selezionano comunque le righe.
+settings-queue-up-next = Aggiungi alla coda riproduce per prossimo
+settings-queue-up-next-desc = Inserisce i brani aggiunti alla coda prima dei brani rimanenti della playlist e della riproduzione automatica, nell’ordine in cui li aggiungi.
+settings-hide-disconnected-outputs = Nascondi uscite audio non disponibili
+settings-hide-disconnected-outputs-desc = Nasconde le uscite audio HDMI e DisplayPort scollegate senza alcun monitor connesso.
 settings-hide-explicit-songs = Nascondi i brani espliciti
 settings-hide-explicit-songs-desc = Esclude i brani contrassegnati con E da elenchi, ricerca, coda e riproduzione automatica. I brani già in riproduzione proseguono fino alla fine.
 settings-hidden-artists = Artisti nascosti
@@ -203,7 +217,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Velocità ed effetti
-settings-playback-speed-desc = Riproduci i brani più velocemente o più lentamente, in un’altra tonalità o con riverbero, anche da un pulsante nella barra del lettore. I testi restano sincronizzati. Torna normale ogni volta che si avvia Aeri, tranne per i brani che gli hai fatto ricordare.
+settings-playback-speed-desc = Riproduci i brani più velocemente o più lentamente, in un’altra tonalità, con riverbero o più bassi, anche da un pulsante nella barra del lettore. I testi restano sincronizzati. Torna normale ogni volta che si avvia Aeri, tranne per i brani che gli hai fatto ricordare.
 settings-speed = Velocità
 settings-podcast-speed = Velocità podcast
 settings-podcast-speed-desc = Gli episodi di podcast vengono riprodotti a questa velocità, che rimane impostata al riavvio di Aeri. La velocità nella barra del lettore la modifica mentre è in riproduzione un episodio.
@@ -217,7 +231,9 @@ settings-reverb-room-size = Dimensione della stanza
 settings-reverb-room = Stanza
 settings-reverb-hall = Sala
 settings-reverb-big-hall = Sala grande
+settings-bass-desc = Potenzia le basse frequenze in aggiunta all’equalizzatore. Lo senti solo tu: i download non vengono modificati.
 settings-playback-speed-jam-note = Nelle sessioni di gruppo si torna alla velocità normale, così tutti ascoltano lo stesso brano.
+settings-playback-speed-phone-note = Il telefono sta riproducendo alla propria velocità e senza questi effetti. Torneranno quando la musica verrà riprodotta su questo computer.
 settings-remembered-songs = Brani ricordati
 settings-remembered-eq = Equalizzatore: { $preset }
 settings-remembered-forget = Dimentica
@@ -275,6 +291,8 @@ settings-skip-non-music-parts-desc = Salta dialoghi, scenette e sponsorizzazioni
 
 settings-romanization = Romanizzazione
 settings-romanization-desc = Trascrive in caratteri latini il giapponese, il coreano, il cinese, il cirillico e altre scritture. Segue i tempi del testo se la fonte li fornisce.
+settings-skip-romanization = Non romanizzare queste lingue
+settings-skip-romanization-desc = Mantieni la scrittura originale quando la fonte dei testi identifica una di queste lingue. La traduzione continua a funzionare.
 settings-roman-only = Solo testi romanizzati
 settings-roman-only-desc = Mostra la romanizzazione al posto di ogni riga. Tieni l’originale dove non c’è una romanizzazione.
 settings-translation = Traduzione
@@ -345,6 +363,8 @@ settings-accent-coloured-controls = Comandi nel colore d’accento
 settings-accent-coloured-controls-desc = Applica il colore d’accento al pulsante di riproduzione e al cursore del volume, come nella barra di avanzamento.
 settings-always-show-seek-knob = Mostra sempre l’indicatore di avanzamento
 settings-always-show-seek-knob-desc = Nei temi che lo prevedono, l’indicatore resta visibile anche quando il puntatore non è sulla barra di avanzamento.
+settings-waveform-seek-bar = Barra di avanzamento con forma d’onda
+settings-waveform-seek-bar-desc = Mostra l’intensità del brano lungo la linea di avanzamento in In riproduzione, e altrove quando passi il puntatore sulla linea. Appare dopo il download del brano.
 settings-quality-badge = Qualità accanto al nome del brano
 settings-quality-badge-desc = Mostra il badge della qualità audio accanto al titolo del brano invece che nell’intestazione di In riproduzione.
 settings-centered-search-bar = Barra di ricerca centrata
@@ -365,8 +385,14 @@ settings-brighter = Più chiaro
 settings-darker = Più scuro
 settings-animation-speed = Velocità delle animazioni
 settings-animation-speed-desc = Quanto velocemente si muovono e compaiono pagine, menu e pannelli. I testi restano sincronizzati con il brano. 100% è il valore del tema.
+settings-high-refresh = Frequenza di aggiornamento elevata
+settings-high-refresh-desc = Riproduzione e animazioni seguono la frequenza di aggiornamento dello schermo, come 120 fps. Consuma più energia mentre la finestra è visibile.
 settings-smooth-scrolling = Scorrimento fluido
 settings-smooth-scrolling-desc = Gli scatti della rotella del mouse scorrono in modo fluido. Disattivato, ogni scatto scorre subito. I touchpad scorrono allo stesso modo in entrambi i casi.
+settings-always-show-scrollbars = Mostra sempre le barre di scorrimento
+settings-always-show-scrollbars-desc = Mostra le barre di scorrimento anche nei temi che le nascondono.
+settings-compact-collection-actions = Azioni compatte nell’intestazione playlist
+settings-compact-collection-actions-desc = Usa pulsanti icona per Seleziona, Raccolta, Scarica e Ordina e sposta Radio nel menu extra, così i controlli dell’intestazione restano su una sola riga.
 settings-rubber-band-scrolling = Scorrimento elastico
 settings-rubber-band-scrolling-desc = Una pagina supera l’inizio o la fine e torna indietro. Disattivato, si ferma ai bordi.
 settings-flat-background = Sfondo piatto
@@ -374,6 +400,8 @@ settings-flat-background-desc = Un solo colore dietro le pagine e In riproduzion
 settings-flat-background-colour = Colore di sfondo
 settings-frosted-glass = Vetro satinato
 settings-frosted-glass-desc = Nei temi compatibili, menu e barre mobili sfocano ciò che sta dietro. Senza l’effetto sono un po’ più opachi.
+settings-up-next-beside-lyrics = Coda accanto ai testi
+settings-up-next-beside-lyrics-desc = In In riproduzione, i pulsanti Testi e Coda (e L e Q) possono essere attivi insieme, mostrando la coda in una colonna accanto ai testi. Richiede una finestra ampia e un tema che mostri la copertina accanto ai testi.
 settings-classic-title-bar = Barra del titolo classica
 settings-classic-title-bar-desc = Pulsanti della finestra quadrati in alto a destra, invece che in una tacca. I pulsanti di In riproduzione e il pulsante dell'account sono accanto.
 settings-pulse-with-the-music = Pulsa a ritmo di musica
@@ -454,6 +482,52 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Consente a un plugin Stream Deck su questo computer di controllare la riproduzione.
+settings-link-phone = Aeri sul tuo telefono
+settings-link = Aeri Link
+settings-link-desc = Riproduci su questo computer o su un telefono associato, controlla l’uno dall’altro e mantieni entrambi sincronizzati sulla rete domestica.
+settings-link-pair = Associa un telefono
+settings-link-pair-desc = Ottieni un codice da digitare sul telefono. Entrambi devono trovarsi sulla stessa rete.
+settings-link-show-code = Mostra codice
+settings-link-paired = Associato a { $name }.
+settings-link-here-now = Connesso ora
+settings-link-here-moment = Ultimo accesso un attimo fa
+settings-link-here-minutes =
+    { $count ->
+        [one] Ultimo accesso { $count } minuto fa
+       *[other] Ultimo accesso { $count } minuti fa
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] Ultimo accesso { $count } ora fa
+       *[other] Ultimo accesso { $count } ore fa
+    }
+settings-link-here-days =
+    { $count ->
+        [one] Ultimo accesso { $count } giorno fa
+       *[other] Ultimo accesso { $count } giorni fa
+    }
+settings-link-forget = Dimentica
+settings-link-not-forgotten = Impossibile dimenticare definitivamente { $name }, quindi ricomparirà al prossimo avvio di Aeri.
+settings-link-your-phone = Il tuo telefono
+settings-link-open-there = Apri Aeri sul telefono per connetterti
+settings-link-reconnecting = Riconnessione…
+settings-link-reconnecting-to = Riconnessione a { $name }…
+settings-link-not-moved = Impossibile spostare la musica su { $name }
+settings-link-not-back = Impossibile riportare la musica da { $name }
+settings-link-cant-play = { $name } non può riprodurre i file di questo computer
+settings-link-their-song = Un brano su { $name }
+settings-link-share-sources = Condividi le mie fonti con { $name }
+settings-link-share-sources-desc = Invia gli indirizzi delle tue fonti, comprese eventuali chiavi al loro interno, a { $name } tramite connessione crittografata.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] { $count } fonte su questo stesso computer è esclusa.
+       *[other] { $count } fonti su questo stesso computer sono escluse.
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] Aggiunta { $count } fonte da { $name }. È attiva, ma non usata per i download.
+       *[other] Aggiunte { $count } fonti da { $name }. Sono attive, ma non usate per i download.
+    }
 settings-lastfm-connected = Le riproduzioni vengono registrate nel profilo di { $name }.
 settings-lastfm-allow = Autorizza Aeri nella pagina Last.fm che si è aperta nel browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -507,10 +581,12 @@ settings-hidden-home-show = Mostra
 ## Window
 
 settings-window = Finestra
+settings-window-on-top = Mantieni la finestra in primo piano
+settings-window-on-top-desc = La finestra completa resta sopra le altre finestre. Il mini lettore ha una propria impostazione.
 settings-open-on = Pagina all’avvio
 settings-open-on-desc = Sceglie la pagina iniziale dell’app. Le schede della raccolta richiedono l’accesso, tranne Download. Senza accesso si apre Home.
 settings-home = Home
-settings-close-to-tray-desc-linux = Mantiene un’icona nell’area di notifica. Con × la finestra si nasconde e la musica continua. Fai clic sull’icona per mostrare o nascondere la finestra, oppure usa il menu per mostrarla, nasconderla o uscire. Su alcuni desktop, come GNOME, un clic apre il menu. Anche un clic sul brano nei controlli multimediali di sistema la riapre. Ctrl+Q chiude l’app.
+settings-close-to-tray-desc-linux = Mantiene un’icona nell’area di notifica. Con × la finestra si nasconde e la musica continua. Fai clic sull’icona per mostrare o nascondere la finestra, oppure usa il menu per mostrarla, nasconderla o uscire. Su alcuni desktop, come GNOME, un clic apre il menu. La rotellina del mouse sull’icona regola il volume, dove il desktop la inoltra. Anche un clic sul brano nei controlli multimediali di sistema la riapre. Ctrl+Q chiude l’app.
 settings-close-to-tray-desc = Mantiene un’icona nell’area di notifica. Con × la finestra si nasconde e la musica continua. Fai clic sull’icona per mostrare o nascondere la finestra, oppure fai clic destro per nasconderla, mostrarla o uscire.
 settings-close-to-tray = Chiudi nell’area di notifica
 settings-autostart = Apri all’accesso
@@ -579,6 +655,12 @@ settings-no-opus = Se un brano non ha Opus
 settings-no-opus-desc = Alcuni brani esistono solo in AAC.
 settings-no-opus-aac = Salvalo in AAC
 settings-no-opus-skip = Saltalo
+settings-opus-as-ogg = Salva i download Opus come .ogg
+settings-opus-as-ogg-desc = Usa l’estensione .ogg anziché .opus per una migliore compatibilità con altri lettori. Non avviene alcuna conversione: audio, copertina, metadati e testi restano identici.
+settings-opus-as-ogg-prompt = Rinominare anche { $count } file .opus esistenti in .ogg?
+settings-opus-as-ogg-rename = Rinomina ora
+settings-opus-as-ogg-keep = Mantieni come .opus
+settings-opus-as-ogg-renamed = Rinominati { $count } file .opus in .ogg.
 
 ## Network
 
@@ -630,6 +712,18 @@ settings-proxy-timed-out = il proxy non ha risposto in tempo.
 settings-proxy-sign-in-refused = il proxy non ha accettato nome utente o password.
 settings-proxy-not-found = impossibile trovare l’indirizzo di quel proxy.
 settings-proxy-restart-desc = La nuova impostazione del proxy si applica dal prossimo avvio.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Risolvi gli indirizzi dei server tramite HTTPS anziché il DNS di sistema. Ignorato quando è attivo un proxy.
+settings-dns-desc-macos = Risolvi gli indirizzi dei server tramite HTTPS anziché il DNS di sistema. Ignorato quando è attivo un proxy; su macOS le finestre di accesso usano comunque il DNS di sistema.
+settings-dns-system = Usa DNS di sistema
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = URL DNS-over-HTTPS
+settings-dns-custom-note = Qualsiasi indirizzo di server DNS-over-HTTPS RFC 8484 (https://).
+settings-dns-not-an-address = non è un URL DNS-over-HTTPS, ad esempio https://1.1.1.1/dns-query
+settings-dns-scheme = usa un indirizzo https://
+settings-dns-no-host = l’indirizzo richiede un host
+settings-dns-restart-desc = La nuova impostazione DNS verrà usata dal prossimo avvio.
 
 ## Storage
 

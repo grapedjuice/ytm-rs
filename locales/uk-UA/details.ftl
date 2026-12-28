@@ -19,6 +19,7 @@ backend-unexpected-reply = Неочікувана відповідь від YouT
 backend-offline = Не вдається зв’язатися з YouTube Music. Завантажені треки грають далі, з Бібліотека › Завантаження.
 backend-offline-in-downloads = Не вдається зв’язатися з YouTube Music. Завантажені треки грають далі.
 backend-offline-proxy = Не вдається зв’язатися з YouTube Music через проксі (Налаштування › Мережа › Проксі). Завантажені треки грають далі.
+backend-offline-dns = Не вдається зв’язатися з YouTube Music через ваш параметр DNS over HTTPS (Налаштування › Мережа › DNS over HTTPS). Завантажені треки все одно відтворюються.
 backend-unreachable = не вдається зв’язатися з YouTube Music
 backend-stream-refused = YouTube останнім часом відхиляв кожен доступний потік для цього треку; спробуйте ще раз пізніше
 backend-tool-downloading = { $name } ще завантажується; спробуйте ще раз за мить

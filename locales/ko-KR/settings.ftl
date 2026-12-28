@@ -73,10 +73,20 @@ settings-pick-up-queue = 다른 기기의 대기열 이어받기
 settings-pick-up-queue-desc = 여기서 아무것도 재생 중이 아닐 때, 휴대폰이나 다른 곳에서 마지막으로 재생하던 대기열을 일시정지 상태로 가져옵니다. Premium이 필요합니다.
 settings-resume-on-open = 앱을 열 때 재생 재개
 settings-resume-on-open-desc = 마지막으로 재생한 곡을 멈춘 곳부터 재생합니다. 로그인 시 앱이 트레이에서 시작될 때도 마찬가지입니다.
+settings-shuffle-mode = 셔플 모드
+settings-shuffle-mode-desc = 균형 모드는 대기줄 전체에 아티스트와 앨범을 고르게 배치합니다. 완전 무작위는 아티스트 간격 조정 없이 단순 무작위 셔플을 사용합니다.
+settings-shuffle-mode-balanced = 균형
+settings-shuffle-mode-random = 완전 무작위
 settings-shuffle-unplayed-albums = 앨범에서 아직 재생하지 않은 곡만 셔플
 settings-shuffle-unplayed-albums-desc = 앨범을 재생하는 중에 셔플을 켜면, 이 대기열에서 아직 재생이 시작되지 않은 곡만 다음에 섞입니다.
 settings-smart-shuffle = 스마트 셔플
-settings-smart-shuffle-desc = 셔플 중에는 재생 중인 곡과 비슷한 곡이 세 곡마다 하나씩 섞입니다. 셔플을 끄면 다시 빠집니다.
+settings-smart-shuffle-desc = 셔플을 스마트 셔플로 전환할 수 있도록 허용하여, 세 곡마다 재생 중인 곡과 비슷한 곡을 섞어 넣습니다. 이 옵션을 끄면 섞인 추천 곡이 제거되고 셔플 컨트롤이 2단계로 유지됩니다.
+settings-shuffle-off = 셔플 끄기
+settings-shuffle-tip-off = 셔플 꺼짐 (클릭하여 켜기)
+settings-shuffle-tip-off-menu = 클릭하여 셔플 · 오른쪽 클릭으로 옵션
+settings-shuffle-tip-on = 셔플 켜짐 (클릭하여 끄기)
+settings-shuffle-tip-on-smart = 셔플 켜짐 (클릭하여 스마트 셔플)
+settings-shuffle-tip-smart = 스마트 셔플 켜짐 (클릭하여 끄기)
 settings-gapless-playback = 끊김 없는 재생
 settings-gapless-playback-desc = 앨범이나 이어지는 라이브처럼 곡과 곡 사이를 멈추지 않고 재생합니다.
 settings-crossfade-songs = 크로스페이드 노래
@@ -94,7 +104,11 @@ settings-skip-silence-desc = 곡 후반에 몇 초간 조용해지면 다음 곡
 settings-keep-screen-on = 음악 재생 중 화면 켜짐 유지
 settings-keep-screen-on-desc = 곡이 재생되는 동안 뮤직 비디오와 마찬가지로 화면을 켜 두도록 시스템에 요청합니다. 어느 쪽이든 음악 재생 중에는 컴퓨터가 절전 모드로 들어가지 않도록 요청합니다.
 settings-double-click-play = 두 번 클릭해서 곡 재생
-settings-double-click-play-desc = 목록의 곡을 한 번 클릭하면 재생하지 않고 선택만 하며, 두 번 클릭하면 재생합니다.
+settings-double-click-play-desc = 한 번 클릭하면 선택 모드로 들어가지 않고 곡 행을 강조 표시합니다. 재생하려면 두 번 클릭하거나 커버의 재생 아이콘을 클릭하세요. Ctrl+클릭, Shift+클릭 또는 선택 버튼으로 여전히 행을 선택할 수 있습니다.
+settings-queue-up-next = 대기줄에 추가한 곡을 다음에 재생
+settings-queue-up-next-desc = 대기줄에 추가한 트랙을 남은 재생목록 및 자동 재생 곡보다 앞에, 추가한 순서대로 배치합니다.
+settings-hide-disconnected-outputs = 사용할 수 없는 오디오 출력 숨기기
+settings-hide-disconnected-outputs-desc = 모니터가 연결되지 않은 미연결 HDMI 및 DisplayPort 오디오 출력을 숨깁니다.
 settings-hide-explicit-songs = 노골적인 노래 숨기기
 settings-hide-explicit-songs-desc = E로 표시된 노래를 목록, 검색, 대기열 및 자동 재생에서 제외하세요. 이미 플레이 중인 게임은 종료됩니다.
 settings-hidden-artists = 숨긴 아티스트
@@ -203,7 +217,7 @@ settings-0-db = 0dB
 ## Speed and effects
 
 settings-playback-speed = 속도 및 효과
-settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 또는 리버브와 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. 기억하도록 지정한 곡을 제외하고, Aeri를 시작할 때마다 기본값으로 돌아갑니다.
+settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 리버브나 더 강한 저음과 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. 기억하도록 지정한 곡을 제외하고, Aeri를 시작할 때마다 기본값으로 돌아갑니다.
 settings-speed = 속도
 settings-podcast-speed = 팟캐스트 재생 속도
 settings-podcast-speed-desc = 팟캐스트 에피소드는 대신 이 속도로 재생되며 Aeri를 다시 시작해도 유지됩니다. 에피소드 재생 중에 플레이어 바의 속도를 바꾸면 이 설정도 변경됩니다.
@@ -217,7 +231,9 @@ settings-reverb-room-size = 공간 크기
 settings-reverb-room = 방
 settings-reverb-hall = 홀
 settings-reverb-big-hall = 큰 홀
+settings-bass-desc = 이퀄라이저에 더해 저음을 강조합니다. 재생 시에만 들리며 다운로드에는 적용되지 않습니다.
 settings-playback-speed-jam-note = 잼 중에도 정상으로 돌아가서 모두가 같은 노래를 듣게 됩니다.
+settings-playback-speed-phone-note = 휴대전화에서 자체 속도로 이 효과 없이 재생 중입니다. 이 컴퓨터에서 재생하면 다시 적용됩니다.
 settings-remembered-songs = 기억된 곡
 settings-remembered-eq = 평형 장치: { $preset }
 settings-remembered-forget = 잊기
@@ -275,6 +291,8 @@ settings-skip-non-music-parts-desc = SponsorBlock 커뮤니티에서 표시한 �
 
 settings-romanization = 로마자 표기
 settings-romanization-desc = 일본어, 한국어, 중국어, 키릴 문자 및 라틴 문자로 된 기타 스크립트. 소스에 가사가 있는 경우 해당 가사로 시간을 측정합니다.
+settings-skip-romanization = 이 언어들은 로마자 표기 안 함
+settings-skip-romanization-desc = 가사 출처가 이 언어 중 하나로 식별할 때 원래 문자를 유지합니다. 번역은 계속 작동합니다.
 settings-roman-only = 로마자 표기 가사만
 settings-roman-only-desc = 각 줄 대신 로마자 표기를 보여 줍니다. 로마자 표기가 없으면 원문을 유지합니다.
 settings-translation = 번역
@@ -345,6 +363,8 @@ settings-accent-coloured-controls = 악센트 색상의 컨트롤
 settings-accent-coloured-controls-desc = 진행 라인과 같은 강조 색상의 재생 버튼과 볼륨 슬라이더.
 settings-always-show-seek-knob = 항상 탐색 노브 표시
 settings-always-show-seek-knob-desc = 진행률 표시줄의 손잡이는 포인터를 가리킬 때뿐만 아니라 진행률 표시줄이 있는 테마에서도 계속 켜져 있습니다.
+settings-waveform-seek-bar = 파형 탐색 막대
+settings-waveform-seek-bar-desc = 지금 재생 중 화면의 진행 표시줄 위와 다른 화면에서 표시줄에 마우스를 올릴 때 곡의 음량 파형을 보여줍니다. 곡이 다운로드되면 표시됩니다.
 settings-quality-badge = 곡 이름 옆에 음질 표시
 settings-quality-badge-desc = 지금 재생 중 헤더 대신 곡 제목 옆에 음질 배지를 표시합니다.
 settings-centered-search-bar = 가운데 정렬된 검색창
@@ -365,8 +385,14 @@ settings-brighter = 더 밝게
 settings-darker = 더 어둡게
 settings-animation-speed = 애니메이션 속도
 settings-animation-speed-desc = 페이지, 메뉴, 패널이 움직이고 나타나는 속도입니다. 가사는 곡에 맞춰 동기화됩니다. 100%는 테마 기본값입니다.
+settings-high-refresh = 높은 주사율
+settings-high-refresh-desc = 120 fps 등 화면 주사율에 맞춰 재생과 애니메이션이 빠르게 동작합니다. 창이 보일 때 전력을 더 사용합니다.
 settings-smooth-scrolling = 부드러운 스크롤
 settings-smooth-scrolling-desc = 마우스 휠 눈금이 부드럽게 미끄러집니다. 끄면 한 눈금씩 즉시 스크롤됩니다. 터치패드는 어느 쪽이든 동일합니다.
+settings-always-show-scrollbars = 스크롤바 항상 표시
+settings-always-show-scrollbars-desc = 스크롤바를 숨기는 테마에서도 항상 표시합니다.
+settings-compact-collection-actions = 간결한 재생목록 헤더 작업
+settings-compact-collection-actions-desc = 선택, 보관함, 다운로드, 정렬에 아이콘 버튼을 사용하고 라디오를 더보기 메뉴로 옮겨 헤더 컨트롤을 한 줄에 유지합니다.
 settings-rubber-band-scrolling = 고무줄 스크롤
 settings-rubber-band-scrolling-desc = 페이지가 위나 아래 끝을 넘어 당겨졌다가 다시 돌아옵니다. 끄면 끝에서 멈춥니다.
 settings-flat-background = 단색 배경
@@ -374,6 +400,8 @@ settings-flat-background-desc = 페이지와 지금 재생 뒤를 한 색으로 
 settings-flat-background-colour = 배경색
 settings-frosted-glass = 젖빛 유리
 settings-frosted-glass-desc = 메뉴와 플로팅 바는 이를 사용하는 테마에서 뒤에 있는 내용을 흐리게 만듭니다. 꺼져, 좀 더 단단해졌어.
+settings-up-next-beside-lyrics = 가사 옆에 다음 곡 표시
+settings-up-next-beside-lyrics-desc = 지금 재생 중 화면에서 가사 및 대기줄 버튼(및 L, Q)을 함께 켤 수 있으며, 대기줄이 가사 옆 열에 표시됩니다. 넓은 창과 가사 옆에 커버를 표시하는 테마가 필요합니다.
 settings-classic-title-bar = 클래식 제목 표시줄
 settings-classic-title-bar-desc = 창 단추가 파인 자리 대신 오른쪽 위에 네모로 놓입니다. 지금 재생 중 단추와 계정 단추가 그 옆에 놓입니다.
 settings-pulse-with-the-music = 음악과 함께 펄스
@@ -454,6 +482,52 @@ settings-app-icon-warp = 워프
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 이 컴퓨터의 Stream Deck 플러그인으로 재생을 제어할 수 있습니다.
+settings-link-phone = 휴대전화의 Aeri
+settings-link = Aeri Link
+settings-link-desc = 이 컴퓨터나 페어링한 휴대전화에서 재생하고, 홈 네트워크에서 서로 제어하며 동기화를 유지합니다.
+settings-link-pair = 휴대전화 페어링
+settings-link-pair-desc = 휴대전화에 입력할 코드를 받습니다. 두 기기가 같은 네트워크에 있어야 합니다.
+settings-link-show-code = 코드 표시
+settings-link-paired = { $name }와(과) 페어링되었습니다.
+settings-link-here-now = 지금 연결됨
+settings-link-here-moment = 방금 전 마지막 연결
+settings-link-here-minutes =
+    { $count ->
+        [one] { $count }분 전 마지막 연결
+       *[other] { $count }분 전 마지막 연결
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] { $count }시간 전 마지막 연결
+       *[other] { $count }시간 전 마지막 연결
+    }
+settings-link-here-days =
+    { $count ->
+        [one] { $count }일 전 마지막 연결
+       *[other] { $count }일 전 마지막 연결
+    }
+settings-link-forget = 연결 해제
+settings-link-not-forgotten = { $name }을(를) 영구적으로 해제하지 못해 다음에 Aeri를 시작할 때 다시 나타납니다.
+settings-link-your-phone = 내 휴대전화
+settings-link-open-there = 연결하려면 휴대전화에서 Aeri를 여세요
+settings-link-reconnecting = 다시 연결 중…
+settings-link-reconnecting-to = { $name }에 다시 연결 중…
+settings-link-not-moved = 음악을 { $name }(으)로 옮길 수 없습니다
+settings-link-not-back = { $name }에서 음악을 되돌릴 수 없습니다
+settings-link-cant-play = { $name }에서 이 컴퓨터의 파일을 재생할 수 없습니다
+settings-link-their-song = { $name }의 곡
+settings-link-share-sources = { $name }와(과) 내 소스 공유
+settings-link-share-sources-desc = 암호화된 연결을 통해 소스 주소와 포함된 키를 { $name }(으)로 보냅니다.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] 이 컴퓨터 자체의 소스 { $count }개는 제외됩니다.
+       *[other] 이 컴퓨터 자체의 소스 { $count }개는 제외됩니다.
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] { $name }에서 소스 { $count }개를 추가했습니다. 켜져 있지만 다운로드에는 사용되지 않습니다.
+       *[other] { $name }에서 소스 { $count }개를 추가했습니다. 켜져 있지만 다운로드에는 사용되지 않습니다.
+    }
 settings-lastfm-connected = 플레이하는 내용을 { $name }의 프로필로 스크롤합니다.
 settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 Aeri를 허용합니다.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -507,10 +581,12 @@ settings-hidden-home-show = 표시
 ## Window
 
 settings-window = 창
+settings-window-on-top = 창을 항상 위에 유지
+settings-window-on-top-desc = 전체 창이 다른 창 위에 유지됩니다. 미니 플레이어에는 별도의 설정이 있습니다.
 settings-open-on = 시작 페이지
 settings-open-on-desc = 앱이 시작되는 페이지입니다. 다운로드를 제외한 라이브러리 자체 탭에는 로그인이 필요합니다. 로그아웃하면 홈에서 앱이 열립니다.
 settings-home = 홈
-settings-close-to-tray-desc-linux = 트레이에 아이콘을 유지합니다. ×를 클릭하면 창이 숨겨지고 음악이 계속 재생됩니다. 아이콘을 클릭하면 창을 표시하거나 숨기고, 메뉴에서 표시, 숨기기, 종료를 고를 수 있습니다. GNOME 같은 일부 데스크톱에서는 클릭하면 메뉴가 열립니다. 시스템 미디어 컨트롤에서 노래를 클릭해도 창이 돌아오고, Ctrl+Q로 종료합니다.
+settings-close-to-tray-desc-linux = 트레이에 아이콘을 유지합니다. ×를 클릭하면 창이 숨겨지고 음악이 계속 재생됩니다. 아이콘을 클릭하면 창을 표시하거나 숨기고, 메뉴에서 표시, 숨기기, 종료를 고를 수 있습니다. GNOME 같은 일부 데스크톱에서는 클릭하면 메뉴가 열립니다. 데스크톱이 전달하는 경우 아이콘 위에서 마우스 휠을 돌려 음량을 조절할 수 있습니다. 시스템 미디어 컨트롤에서 노래를 클릭해도 창이 돌아오고, Ctrl+Q로 종료합니다.
 settings-close-to-tray-desc = 트레이에 아이콘을 유지합니다. ×를 클릭하면 창이 숨겨지고 음악이 계속 재생됩니다. 아이콘을 클릭하면 창을 표시하거나 숨기고, 마우스 오른쪽 버튼을 클릭하면 숨기거나 표시하거나 종료할 수 있습니다.
 settings-close-to-tray = 닫을 때 시스템 트레이로 숨기기
 settings-autostart = 로그인 시 열기
@@ -579,6 +655,12 @@ settings-no-opus = 곡에 Opus가 없을 때
 settings-no-opus-desc = 일부 곡은 AAC로만 제공됩니다.
 settings-no-opus-aac = AAC로 저장
 settings-no-opus-skip = 건너뛰기
+settings-opus-as-ogg = Opus 다운로드를 .ogg로 저장
+settings-opus-as-ogg-desc = 다른 플레이어와의 호환성을 높이기 위해 .opus 대신 .ogg 파일 확장자를 사용합니다. 변환은 일어나지 않으며 오디오, 커버 아트, 메타데이터, 가사는 그대로 유지됩니다.
+settings-opus-as-ogg-prompt = 기존 .opus 파일 { $count }개의 이름도 .ogg로 바꿀까요?
+settings-opus-as-ogg-rename = 지금 이름 바꾸기
+settings-opus-as-ogg-keep = .opus로 유지
+settings-opus-as-ogg-renamed = .opus 파일 { $count }개의 이름을 .ogg로 바꿨습니다.
 
 ## Network
 
@@ -630,6 +712,18 @@ settings-proxy-timed-out = 프록시가 시간 내에 응답하지 않았습니�
 settings-proxy-sign-in-refused = 프록시가 사용자 이름 또는 비밀번호를 거부했습니다.
 settings-proxy-not-found = 해당 프록시 주소를 찾을 수 없습니다.
 settings-proxy-restart-desc = 다음 시작부터 새 프록시 설정이 사용됩니다.
+settings-dns = DNS over HTTPS
+settings-dns-desc = 시스템 DNS 대신 HTTPS를 통해 서버 주소를 조회합니다. 프록시가 활성화된 경우 무시됩니다.
+settings-dns-desc-macos = 시스템 DNS 대신 HTTPS를 통해 서버 주소를 조회합니다. 프록시가 활성화된 경우 무시되며, macOS의 로그인 창은 여전히 시스템 DNS를 사용합니다.
+settings-dns-system = 시스템 DNS 사용
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = 모든 RFC 8484 DNS-over-HTTPS 서버 주소(https://).
+settings-dns-not-an-address = https://1.1.1.1/dns-query 같은 DNS-over-HTTPS URL이 아닙니다
+settings-dns-scheme = https:// 주소를 사용하세요
+settings-dns-no-host = 주소에 호스트가 필요합니다
+settings-dns-restart-desc = 새 DNS 설정은 다음 시작부터 적용됩니다.
 
 ## Storage
 

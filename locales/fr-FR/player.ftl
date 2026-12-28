@@ -65,7 +65,6 @@ player-pitch-semitones = { $count ->
 }
 player-reverb-amount = Réverbération { $percent }%
 player-bass-amount = Basses +{ $percent }%
-# Ready-made sounds in the speed button's card, named as such versions of songs are online.
 player-vibe-slowed = Slowed
 player-vibe-daycore = Daycore
 player-vibe-nightcore = Nightcore
@@ -76,6 +75,8 @@ player-playing-playlist = Lecture depuis la playlist
 player-playing-album = Lecture depuis l’album
 player-playing-artist = Lecture depuis la page de l’artiste
 player-playing-podcast = Lecture depuis le podcast
+player-playing-library = Lecture depuis la bibliothèque
+player-playing-search = Lecture depuis la recherche
 player-shuffle-on = Activer la lecture aléatoire
 player-shuffle-off = Désactiver la lecture aléatoire
 player-repeat-off = Désactiver la répétition

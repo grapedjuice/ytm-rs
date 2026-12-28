@@ -66,15 +66,10 @@ player-pitch-semitones =
     }
 player-reverb-amount = リバーブ { $percent }%
 player-bass-amount = 低音 +{ $percent }%
-
 player-vibe-slowed = Slowed
-
 player-vibe-daycore = Daycore
-
 player-vibe-nightcore = Nightcore
-
 player-vibe-sped-up = Sped up
-
 player-sound-saved = この曲用に保存済み
 player-remember-song = この曲用に記憶する
 player-playing-playlist = プレイリストから再生中

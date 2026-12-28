@@ -64,12 +64,19 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } सेमीटोन
 }
 player-reverb-amount = रिवर्ब { $percent }%
+player-bass-amount = बास +{ $percent }%
+player-vibe-slowed = स्लोड
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = तेज़ गति
 player-sound-saved = इस गाने के लिए सहेजा गया
 player-remember-song = इस गाने के लिए याद रखें
 player-playing-playlist = प्लेलिस्ट से चलाया जा रहा है
 player-playing-album = एल्बम से चलाया जा रहा है
 player-playing-artist = कलाकार से बजाना
 player-playing-podcast = पॉडकास्ट से खेल रहा हूं
+player-playing-library = लाइब्रेरी से बज रहा है
+player-playing-search = खोज से बज रहा है
 player-shuffle-on = शफ़ल करें
 player-shuffle-off = शफ़ल बंद करें
 player-repeat-off = दोहराएँ

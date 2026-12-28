@@ -6,6 +6,7 @@ player-time-show-left = { $time }. แสดงเวลาที่เหลื
 player-time-show-length = { $time }. แสดงความยาวเพลง
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, เนื้อหาไม่เหมาะสม
+player-live = สด
 
 # From the interface-wide catalog (#228).
 player-full-screen = เต็มหน้าจอ
@@ -74,6 +75,9 @@ player-playing-artist = การเล่นจากศิลปิน
 player-playing-podcast = กำลังเล่นจากพอดแคสต์
 player-playing-library = กำลังเล่นจากคลังเพลง
 player-playing-search = กำลังเล่นจากผลการค้นหา
+player-playing-radio = กำลังเล่นจากวิทยุ
+player-playing-from = กำลังเล่นจาก
+player-reshuffle = สุ่มใหม่
 player-shuffle-on = เล่นแบบสุ่ม
 player-shuffle-off = ปิดการเล่นแบบสุ่ม
 player-repeat-off = ปิดซ้ำ

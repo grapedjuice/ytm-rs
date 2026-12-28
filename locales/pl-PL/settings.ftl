@@ -80,13 +80,22 @@ settings-shuffle-mode-random = Czysto losowy
 settings-shuffle-unplayed-albums = Losuj tylko nieodtworzone utwory albumu
 settings-shuffle-unplayed-albums-desc = Gdy włączysz losowanie w trakcie albumu, dalej losowane są tylko utwory, które jeszcze nie zaczęły grać w tej kolejce.
 settings-smart-shuffle = Inteligentne losowanie
-settings-smart-shuffle-desc = Pozwala przełączać losowanie na Inteligentne losowanie, dodając co trzy utwory jeden podobny do odtwarzanego. Wyłączenie tej opcji usuwa dodane rekomendacje i pozostawia dwustanowy przełącznik losowania.
+settings-smart-shuffle-desc = Pozwala przełączać losowanie na Inteligentne losowanie, wplatające podobne utwory w ustalonym odstępie. Wyłączenie usuwa wplecione rekomendacje i zostawia przełącznik 2-stanowy.
 settings-shuffle-off = Losowanie wyłączone
 settings-shuffle-tip-off = Losowanie wyłączone (kliknij, aby włączyć)
 settings-shuffle-tip-off-menu = Kliknij, aby włączyć losowanie · Kliknij prawym przyciskiem, aby otworzyć opcje
 settings-shuffle-tip-on = Losowanie włączone (kliknij, aby wyłączyć)
 settings-shuffle-tip-on-smart = Losowanie włączone (kliknij, aby włączyć Inteligentne losowanie)
 settings-shuffle-tip-smart = Inteligentne losowanie włączone (kliknij, aby wyłączyć)
+settings-smart-shuffle-interval = Odstęp inteligentnego losowania
+settings-smart-shuffle-interval-desc = Liczba utworów z kolejki odtwarzanych przed wpleceniem polecanego utworu (domyślnie: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } utwór
+        [few] { $count } utwory
+        [many] { $count } utworów
+       *[other] { $count } utworów
+    }
 settings-gapless-playback = Odtwarzanie bez przerw
 settings-gapless-playback-desc = Odtwarza kolejne utwory bez przerwy, przy albumach i nagraniach na żywo, które przechodzą jedno w drugie.
 settings-crossfade-songs = Płynne przejścia między utworami
@@ -107,6 +116,8 @@ settings-double-click-play = Dwuklik, aby odtworzyć utwory
 settings-double-click-play-desc = Pojedyncze kliknięcie podświetla wiersz utworu bez przechodzenia w tryb zaznaczania; kliknij dwukrotnie (lub kliknij ikonę odtwarzania na okładce), aby odtworzyć. Ctrl+kliknięcie, Shift+kliknięcie lub Wybierz nadal zaznaczają wiersze.
 settings-queue-up-next = Dodaj do kolejki jako następne
 settings-queue-up-next-desc = Umieszcza utwory dodane do kolejki przed pozostałymi utworami z playlisty i autoodtwarzania, w kolejności dodawania.
+settings-keep-queued-on-play = Zachowaj kolejkę przy odtwarzaniu czegoś innego
+settings-keep-queued-on-play-desc = Zachowuje utwory dodane przez Odtwórz jako następny lub Dodaj do kolejki przed nową playlistą, albumem albo utworem zamiast je czyścić.
 settings-hide-disconnected-outputs = Ukryj niedostępne wyjścia audio
 settings-hide-disconnected-outputs-desc = Ukrywa odłączone wyjścia audio HDMI i DisplayPort, do których nie jest podłączony żaden monitor.
 settings-hide-explicit-songs = Ukryj utwory z oznaczeniem E
@@ -373,6 +384,8 @@ settings-centered-search-bar = Wyśrodkowany pasek wyszukiwania
 settings-centered-search-bar-desc = Umieść pole wyszukiwania na środku górnego paska zamiast obok przycisków nawigacji.
 settings-artist-column = Kolumna wykonawcy na listach utworów
 settings-artist-column-desc = Pokazuje wykonawców w osobnej kolumnie na szerokich listach, zamiast pod tytułem.
+settings-playlist-track-numbers = Numery utworów na playlistach
+settings-playlist-track-numbers-desc = Pokazuje numer pozycji każdego utworu po lewej stronie jego okładki na playlistach.
 settings-hide-covers = Ukryj okładki
 settings-hide-covers-desc = Zostawia każdą okładkę jako neutralny kafelek i nie pobiera żadnych, dzięki czemu tło i kolory akcentów pochodzą z motywu zamiast z utworu.
 settings-animated-background = Animowane tło
@@ -394,7 +407,7 @@ settings-smooth-scrolling-desc = Skoki kółka myszy przesuwają się płynnie. 
 settings-always-show-scrollbars = Zawsze pokazuj paski przewijania
 settings-always-show-scrollbars-desc = Pokazuje paski przewijania nawet w motywach, które je ukrywają.
 settings-compact-collection-actions = Kompaktowe akcje w nagłówku playlisty
-settings-compact-collection-actions-desc = Używa przycisków z ikonami dla opcji Wybierz, Biblioteka, Pobierz i Sortuj oraz przenosi Radio do menu dodatkowego, aby elementy nagłówka mieściły się w jednym wierszu.
+settings-compact-collection-actions-desc = Używa przycisków z ikonami dla Biblioteki i Pobierania, przenosi Wybierz i Radio do menu dodatkowego, a pole wyszukiwania i Sortuj umieszcza w osobnym wierszu nad utworami.
 settings-rubber-band-scrolling = Elastyczne przewijanie
 settings-rubber-band-scrolling-desc = Strona wychodzi poza górę lub dół i wraca. Wyłączone, zatrzymuje się na końcach.
 settings-flat-background = Płaskie tło
@@ -540,6 +553,11 @@ settings-link-sources-added =
         [many] Dodano { $count } źródeł z urządzenia { $name }. Są włączone, ale nie służą do pobierania.
        *[other] Dodano { $count } źródła z urządzenia { $name }. Są włączone, ale nie służą do pobierania.
     }
+settings-link-share-plays = Udostępniaj moją historię słuchania urządzeniu { $name }
+settings-link-share-plays-desc = Wysyła odtworzenia z Twojej historii do { $name } i pobiera jego odtworzenia przez szyfrowane połączenie. Pozostaje wyłączone, dopóki nie włączysz go tutaj i na { $name }, ponieważ połączoną historię trudno później rozdzielić.
+settings-link-sync = Synchronizuj teraz
+settings-link-sync-desc = Wyślij telefonom zmiany stąd i poproś o zmiany stamtąd od razu, zamiast czekać na bieżącą synchronizację.
+settings-link-sync-done = Sprawdzono wszystko, co podlega synchronizacji, i powiadomiono telefony.
 settings-lastfm-connected = Odsłuchy są scrobblowane na profil użytkownika { $name }.
 settings-lastfm-allow = Autoryzuj Aeri na stronie Last.fm otwartej w przeglądarce.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -767,6 +785,7 @@ settings-audio-cache-limit = Miejsce na odtworzone utwory
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Wykorzystano { $used } z { $limit }
 settings-history = Zachowuj historię słuchania
+settings-history-desc = Zapisuje, czego słuchasz i jak długo, na potrzeby statystyk. Pozostaje na tym komputerze, chyba że udostępnisz ją telefonowi przez Aeri Link. Po wyłączeniu nic nowego nie jest zapisywane.
 settings-history-data = Historia słuchania
 settings-clear-history = Wyczyść historię
 settings-export-history = Eksportuj historię

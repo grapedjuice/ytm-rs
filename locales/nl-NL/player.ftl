@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Resterende tijd tonen
 player-time-show-length = { $time }. Duur van het nummer tonen
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Expliciet
+player-live = LIVE
 
 # From the interface-wide catalog (#228).
 player-full-screen = Volledig scherm
@@ -77,6 +78,9 @@ player-playing-artist = Speelt van de artiestenpagina
 player-playing-podcast = Speelt uit de podcast
 player-playing-library = Speelt af uit bibliotheek
 player-playing-search = Speelt af uit zoekresultaten
+player-playing-radio = Speelt af vanuit radio
+player-playing-from = Speelt af vanuit
+player-reshuffle = Opnieuw shuffelen
 player-shuffle-on = Willekeurig aan
 player-shuffle-off = Willekeurig uit
 player-repeat-off = Herhalen uit

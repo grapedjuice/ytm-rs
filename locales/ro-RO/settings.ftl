@@ -80,13 +80,21 @@ settings-shuffle-mode-random = Aleatoriu pur
 settings-shuffle-unplayed-albums = Amestecă doar piesele neredate de pe album
 settings-shuffle-unplayed-albums-desc = Când activezi redarea aleatorie în timpul unui album, se amestecă doar piesele a căror redare nu a început încă în această listă de redare.
 settings-smart-shuffle = Redare aleatorie inteligentă
-settings-smart-shuffle-desc = Permite comutarea redării aleatorii la Redare aleatorie inteligentă, intercalând piese similare cu cea redată după fiecare trei piese. Dezactivarea acestei opțiuni elimină recomandările intercalate și păstrează controlul redării aleatorii în 2 stări.
+settings-smart-shuffle-desc = Permite trecerea la Amestecare inteligentă, intercalând piese similare cu cea redată la un interval stabilit. Dezactivarea elimină recomandările intercalate și păstrează butonul cu 2 stări.
 settings-shuffle-off = Redare aleatorie dezactivată
 settings-shuffle-tip-off = Redare aleatorie dezactivată (clic pentru activare)
 settings-shuffle-tip-off-menu = Clic pentru redare aleatorie · Clic dreapta pentru opțiuni
 settings-shuffle-tip-on = Redare aleatorie activată (clic pentru dezactivare)
 settings-shuffle-tip-on-smart = Redare aleatorie activată (clic pentru Redare aleatorie inteligentă)
 settings-shuffle-tip-smart = Redare aleatorie inteligentă activată (clic pentru dezactivare)
+settings-smart-shuffle-interval = Interval amestecare inteligentă
+settings-smart-shuffle-interval-desc = Numărul de piese din coadă redate înainte de a intercala o piesă recomandată (implicit: 3).
+settings-smart-shuffle-interval-songs =
+    { RO_PLURAL($count) ->
+        [one] { $count } piesă
+        [few] { $count } piese
+       *[other] { $count } de piese
+    }
 settings-gapless-playback = Redare fără pauze
 settings-gapless-playback-desc = Redă piesele consecutiv, fără pauze între ele. Util pentru albume și concerte înregistrate fără întreruperi.
 settings-crossfade-songs = Tranziție între piese
@@ -107,6 +115,8 @@ settings-double-click-play = Dublu clic pentru a reda o piesă
 settings-double-click-play-desc = Un singur clic evidențiază rândul piesei fără a intra în modul de selecție; dă dublu clic (sau clic pe pictograma de redare de pe copertă) ca să o redai. Ctrl-clic, Shift-clic sau Selectează selectează în continuare rândurile.
 settings-queue-up-next = Redă mai întâi piesele adăugate în lista de redare
 settings-queue-up-next-desc = Redă piesele în ordinea în care le adaugi în lista de redare, înaintea celor rămase în playlist și a celor selectate automat.
+settings-keep-queued-on-play = Păstrează piesele din coadă când redai altceva
+settings-keep-queued-on-play-desc = Păstrează piesele adăugate cu Redă următoarea sau Adaugă în coadă înaintea noului playlist, album sau piesă, în loc să le șteargă.
 settings-hide-disconnected-outputs = Ascunde ieșirile audio indisponibile
 settings-hide-disconnected-outputs-desc = Ascunde ieșirile audio HDMI și DisplayPort deconectate care nu au un monitor conectat.
 settings-hide-explicit-songs = Ascunde piesele cu conținut explicit
@@ -370,6 +380,8 @@ settings-centered-search-bar = Bară de căutare centrată
 settings-centered-search-bar-desc = Mută câmpul de căutare de lângă butoanele de navigare în mijlocul barei de sus.
 settings-artist-column = Coloană pentru artiști în listele de piese
 settings-artist-column-desc = În listele de piese suficient de late, artiștii apar într-o coloană separată în loc să apară sub titlu.
+settings-playlist-track-numbers = Numere de ordine în playlisturi
+settings-playlist-track-numbers-desc = Afișează numărul de poziție al fiecărei piese la stânga copertei în playlisturi.
 settings-hide-covers = Ascunde coperțile
 settings-hide-covers-desc = Lasă fiecare copertă ca o dală neutră și nu descarcă imagini, astfel încât fundalul și culorile de accent să vină din temă, nu din piesă.
 settings-animated-background = Fundal animat
@@ -391,7 +403,7 @@ settings-smooth-scrolling-desc = Netezește derularea cu rotița mouse-ului. Dac
 settings-always-show-scrollbars = Afișează mereu barele de derulare
 settings-always-show-scrollbars-desc = Afișează barele de derulare chiar și în temele care le ascund.
 settings-compact-collection-actions = Acțiuni compacte în antetul playlistului
-settings-compact-collection-actions-desc = Folosește butoane cu pictograme pentru Selectează, Bibliotecă, Descărcare și Sortează și mută Radio în meniul suplimentar, astfel încât comenzile din antet să rămână pe un singur rând.
+settings-compact-collection-actions-desc = Folosește butoane cu pictogramă pentru Bibliotecă și Descarcă, mută Selectează și Radio în meniul suplimentar și pune căutarea și Sortează pe un rând separat deasupra pieselor.
 settings-rubber-band-scrolling = Derulare elastică
 settings-rubber-band-scrolling-desc = Pagina trece puțin de marginea de sus sau de jos și revine. Dacă dezactivezi opțiunea, se oprește la margine.
 settings-flat-background = Fundal uniform
@@ -532,6 +544,11 @@ settings-link-sources-added =
         [few] S-au adăugat { $count } surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
        *[other] S-au adăugat { $count } de surse de pe { $name }. Sunt active, dar nu sunt folosite pentru descărcări.
     }
+settings-link-share-plays = Partajează istoricul meu de ascultare cu { $name }
+settings-link-share-plays-desc = Trimite redările din istoricul tău către { $name } și le preia pe ale lui prin conexiunea criptată. Rămâne dezactivat până îl pornești aici și pe { $name }, deoarece un istoric combinat este greu de separat din nou.
+settings-link-sync = Sincronizează acum
+settings-link-sync-desc = Trimite telefoanelor ce s-a schimbat aici și cere ce s-a schimbat acolo acum, fără a aștepta.
+settings-link-sync-done = Tot ce se sincronizează a fost verificat și trimis telefoanelor.
 settings-lastfm-connected = Piesele ascultate se înregistrează pe profilul { $name }.
 settings-lastfm-allow = Autorizează Aeri pe pagina Last.fm deschisă în browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -759,6 +776,7 @@ settings-audio-cache-desc = Piesele redate rămân în memoria cache ca să nu f
 settings-audio-cache-limit = Spațiu pentru piesele redate
 settings-audio-cache-used = Spațiu utilizat: { $used } din { $limit }
 settings-history = Păstrează istoricul de ascultare
+settings-history-desc = Notează ce redai și cât asculți pentru statisticile tale. Rămâne pe acest computer, cu excepția cazului în care îl partajezi cu un telefon prin Aeri Link. Dezactivat, nu se mai notează nimic nou.
 settings-history-data = Istoric de ascultare
 settings-clear-history = Golește istoricul
 settings-export-history = Exportă istoricul

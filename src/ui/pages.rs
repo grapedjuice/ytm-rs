@@ -4996,6 +4996,8 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
         // On some Linux desktops a click on the icon opens its menu.
         let how = if cfg!(target_os = "linux") {
             tr!("settings-close-to-tray-desc-linux")
+        } else if cfg!(target_os = "macos") {
+            tr!("settings-close-to-tray-desc-macos")
         } else {
             tr!("settings-close-to-tray-desc")
         };

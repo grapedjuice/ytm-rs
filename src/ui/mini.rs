@@ -1642,6 +1642,7 @@ fn display_text<'a>(track: Option<&'a crate::model::Track>, buf: &'a mut String)
 /// The strip: cover, title and artists, rating and playback controls, a seek
 /// line along the bottom, and Up next / pin / full window / close at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
+    super::shell::sync_pointer(ui.ctx());
     let ctx = ui.ctx().clone();
     let full = ctx.content_rect();
     // The strip keeps its height; an open Up next list sits below it.
@@ -1650,7 +1651,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if titlebar::drag_strip(ui, r, "mini").double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(full, 0.0, theme::panel(0.18));
+    let strip_alpha = if crate::shader::glass_ready() { 0.10 } else { 0.18 };
+    ui.painter().rect_filled(full, 0.0, theme::panel(strip_alpha));
+    theme::liquid_sheen_rect(ui.painter(), r, 0.0, !theme::light(), 0.80);
+    super::shell::paint_specular_rim(ui.painter(), r, 0.0, 0.85);
 
     let track = app.current().cloned();
     let pad = 12.0;
@@ -1902,6 +1906,7 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
 /// previous, play, next, the card's button and close. Drag to move, double-click for the
 /// full window. The card grows out of it with more of the song and its controls.
 pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
+    super::shell::sync_pointer(ui.ctx());
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
     // Escape with the card's menu open closes just the menu.
@@ -1967,8 +1972,8 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     // opening, before the cover comes in: the cover's layers made see-through one by one
     // would add up to more than that opacity, and while a new song's cover loads there's
     // nothing in it.
-    let see_through = app.mini.pill_opacity / 100.0;
-    let solid = if app.mini.cover_bg && app.mini.cover_opacity > 0.0 && app.current().is_some() { egui::lerp(see_through..=1.0, (grow * 2.0).min(1.0)) } else { see_through };
+    let see_through = (app.mini.pill_opacity / 100.0) * if crate::shader::glass_ready() { 0.72 } else { 1.0 };
+    let solid = if app.mini.cover_bg && app.mini.cover_opacity > 0.0 && app.current().is_some() { egui::lerp(see_through..=0.88, (grow * 2.0).min(1.0)) } else { see_through };
     ui.painter().rect_filled(rect, radius, super::shell::base_color(app).gamma_multiply(solid));
     // The cover, full-bleed under everything the card draws: cropped to fill, dimmed the
     // theme's way so the normal lyrics and controls keep their colours over it. The blur
@@ -2015,8 +2020,9 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
             }
         }
     }
-    let px = 1.0 / ctx.pixels_per_point();
-    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(px, theme::glass(0.18)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, radius, theme::glass_rim_stroke(!theme::light(), active), egui::StrokeKind::Inside);
+    theme::liquid_sheen_rect(ui.painter(), rect, radius, !theme::light(), 0.90);
+    super::shell::paint_specular_rim(ui.painter(), rect, radius, 1.0);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -2423,7 +2429,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             next_line: app.mini.next_line,
         },
         fullscreen: false,
-        glass_chip: app.look().app.glass.instrumental,
+        glass_chip: theme::effective_glass(app.look().app.glass.instrumental, [8.0, 1.55, 1.06]),
         quick_scroll: app.quick_lyric_scroll,
         soft: true,
         // A right-click on the card opens its own menu.
@@ -2486,6 +2492,8 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
 
     if chrome > 0.001 {
+        theme::liquid_sheen_rect(ui.painter(), cr, CARD_RADIUS, !theme::light(), 0.70 * chrome);
+        super::shell::paint_top_sheen(ui.painter(), cr, CARD_RADIUS, 0.55 * chrome);
         let mut header_ui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
         header_ui.set_clip_rect(cr.intersect(ui.clip_rect()));
         header_ui.multiply_opacity(chrome);
@@ -2573,8 +2581,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         // The same capsule as the collapsed pill, sliding out the bottom of the card.
         if chrome > 0.001 {
             let bar = bar.translate(vec2(0.0, (1.0 - chrome) * (bar.height() + 16.0)));
-            ui.painter().rect_filled(bar, bar.height() / 2.0, theme::panel(0.4).gamma_multiply(chrome));
-            ui.painter().rect_stroke(bar, bar.height() / 2.0, egui::Stroke::new(1.0, theme::glass(0.16).gamma_multiply(chrome)), egui::StrokeKind::Inside);
+            let bar_r = bar.height() / 2.0;
+            ui.painter().rect_filled(bar, bar_r, theme::panel(if crate::shader::glass_ready() { 0.24 } else { 0.4 }).gamma_multiply(chrome));
+            ui.painter().rect_stroke(bar, bar_r, egui::Stroke::new(1.0, theme::glass_rim_stroke(!theme::light(), false).color.gamma_multiply(chrome)), egui::StrokeKind::Inside);
+            theme::liquid_sheen_rect(ui.painter(), bar, bar_r, !theme::light(), 0.85 * chrome);
             let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar));
             bar_ui.set_clip_rect(bar.intersect(ui.clip_rect()));
             bar_ui.multiply_opacity(chrome);
@@ -2972,7 +2982,13 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
     super::ab_loop::paint_loop(app, ui, bar, total, pos, thick / 2.0, theme::text());
     super::ab_loop::loop_menu(app, ui, &resp, bar, total, pos);
     if h > 0.0 {
-        ui.painter().circle_filled(pos2(fill.right(), bar.center().y), 6.0 * h, theme::text());
+        let active = theme::spring_bool(
+            ui.ctx(),
+            ui.scope_id().with("card-seek-active"),
+            resp.dragged_by(egui::PointerButton::Primary),
+            theme::SpringConfig::snappy(),
+        ).clamp(0.0, 1.0);
+        theme::paint_liquid_thumb(ui.painter(), pos2(fill.right(), bar.center().y), vec2(24.0, 14.5) * h.max(0.01), active, h, !theme::light());
     }
     let font = theme::regular(11.0);
     widgets::time_at(ui, pos2(bar.left(), bar.bottom() + 7.0), egui::Align2::LEFT_TOP, &fmt_time(pos as u32), font.clone(), theme::text_faint());

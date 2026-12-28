@@ -678,17 +678,40 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     let mut acts = Vec::new();
     let mut toggle_all = false;
     let mut done = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    egui::Area::new(egui::Id::unique("selection-bar"))
+    let bar_id = egui::Id::unique("selection-bar");
+    let glass = crate::shader::glass_ready();
+    let is_dark = !theme::light();
+    let bar_radius = theme::menu_radius() as f32;
+    if glass && let Some(rect) = ctx.memory(|m| m.area_rect(bar_id)) {
+        let look = crate::preset::active()
+            .app
+            .glass
+            .toast
+            .map_or([1.5, 1.75, 1.05], |[b, s, c]| [b.min(1.5), s.max(1.75), c]);
+        crate::shader::frost(&ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, bar_id)), rect, crate::shader::Frost { look, radius: bar_radius, opacity: 1.0, fade: 0.0 });
+    }
+    let bar_resp = egui::Area::new(bar_id)
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         // Above a floating player bar the page runs under.
         .fixed_pos(pos2(area.center().x, area.bottom() - 18.0 - app.page_insets[1]))
         .show(ctx, |ui| {
+            let fill = if glass {
+                if is_dark {
+                    let base = crate::preset::colour(&crate::preset::active().app.menu_color).unwrap_or(Color32::from_rgb(26, 24, 34));
+                    theme::with_alpha(base, 0.06)
+                } else {
+                    theme::with_alpha(Color32::from_rgb(246, 248, 255), 0.12)
+                }
+            } else {
+                theme::menu_fill_solid()
+            };
             egui::Frame::new()
-                .fill(theme::menu_fill_solid())
+                .fill(fill)
+                .stroke(egui::Stroke::NONE)
                 .corner_radius(ui.visuals().menu_corner_radius)
                 .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
-                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
+                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.36) })
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -721,6 +744,9 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                     });
                 });
         });
+    if glass {
+        theme::liquid_sheen_rect(&ctx.layer_painter(bar_resp.response.layer_id), bar_resp.response.rect, bar_radius, is_dark, 0.42);
+    }
     if toggle_all {
         let page = page.clone();
         app.selection.start(&page);
@@ -2919,21 +2945,29 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     let words = settings_words(&app.settings_query);
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let narrow = region.width() < SETTINGS_NARROW;
-    // Clear of the window's own buttons, which stay over it.
-    let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
+    // Clear of the window's own buttons, with generous breathing room on all 4 sides so
+    // the vivid aurora and colorful album art peek out clearly around the floating glass sheet.
+    let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 64.0 } else { 58.0 };
     let sheet = if narrow {
-        region.with_min_y(region.top() + top)
+        Rect::from_min_max(
+            pos2(region.left() + 20.0, region.top() + top),
+            pos2(region.right() - 20.0, region.bottom() - 20.0),
+        )
     } else {
-        let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
+        let room = Rect::from_min_max(
+            pos2(region.left() + 34.0, region.top() + top),
+            pos2(region.right() - 34.0, region.bottom() - 32.0),
+        );
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
     let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
     // Over the queue, when it floats over the page too.
     let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
     ctx.move_to_top(layer);
-    // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
-    // whole window so the bar does not remain visually bright under Settings.
-    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
+    // Soft backdrop dim so the vibrant aurora & colorful cards behind Settings pop brightly.
+    let glass = crate::shader::glass_ready();
+    let is_dark = !theme::light();
+    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade((if glass { 0.14 } else { 0.40 }) * e));
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
@@ -2941,17 +2975,39 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
-        let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
-        let radius = if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
-        let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
-        ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
+        let radius = egui::CornerRadius::same(28);
+        let radius_f = 28.0;
+        let frame = if glass {
+            if let Some(look) = theme::effective_glass(crate::preset::active().app.glass.dialog, [9.0, 1.62, 1.05]) {
+                let look = [look[0].min(9.0), look[1].max(1.62), look[2]];
+                crate::shader::frost(ui.painter(), sheet, crate::shader::Frost { look, radius: radius_f, opacity: e, fade: 0.0 });
+            }
+            // Smoked obsidian crystal tint (zero heavy blur!) so Settings text stays effortless
+            // while colorful album art still glows & refracts through the curved meniscus rim.
+            let alpha = ((if is_dark { 0.72_f32 } else { 0.80_f32 }) * 255.0_f32).round() as u8;
+            let fill = if is_dark {
+                Color32::from_rgba_unmultiplied(12, 11, 18, alpha)
+            } else {
+                Color32::from_rgba_unmultiplied(248, 248, 252, alpha)
+            };
+            frame
+                .fill(fill)
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(radius)
+        } else {
+            let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
+            frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius)
+        };
+        ui.painter().add(frame.paint(sheet));
+        if glass {
+            theme::liquid_sheen_rect(ui.painter(), sheet, radius_f, is_dark, 0.38);
+        }
         // Clicks on the sheet are its own.
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
-        let line = egui::Stroke::new(1.0, theme::glass(0.07));
+        let line = egui::Stroke::new(1.0, theme::glass(0.05));
         if narrow {
             settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
-            ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
-            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
+            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD);
             if app.settings_page && !filtering() {
                 settings_body(app, ui, below);
             } else {
@@ -2967,7 +3023,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         } else {
             let nav = sheet.with_max_x(sheet.left() + SETTINGS_NAV);
             let rr = egui::CornerRadius { nw: radius.nw, sw: radius.sw, ne: 0, se: 0 };
-            ui.painter().rect_filled(nav, rr, theme::glass(0.03));
+            ui.painter().rect_filled(nav, rr, theme::glass(0.018));
             ui.painter().vline(nav.right(), nav.y_range(), line);
             let mut side = ui.new_child(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(12.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)));
             settings_search(app, &mut side);
@@ -2975,8 +3031,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
             settings_nav(app, &mut side, false);
             let main = sheet.with_min_x(nav.right() + 1.0);
             settings_header(app, ui, Rect::from_min_size(main.min, vec2(main.width(), SETTINGS_HEAD)), false);
-            ui.painter().hline(main.x_range(), main.top() + SETTINGS_HEAD, line);
-            settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD + 1.0));
+            settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD));
         }
         if scrim.clicked() {
             app.settings_open = false;
@@ -3212,15 +3267,67 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 /// each one opens as a page of its own.
 fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
     let accent = app.accent_color();
+    let pill_mode = !chevrons && !filtering();
+    let row_h = if chevrons { 44.0 } else { 32.0 };
+    let gap = 2.0;
     let mut pick = None;
     egui::ScrollArea::vertical().id_salt("settings-nav").auto_shrink(false).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
+        ui.spacing_mut().item_spacing.y = gap;
+        let groups = SettingsTab::groups();
+        let content_top = ui.cursor().top();
+        let content_left = ui.cursor().left();
+        let row_w = ui.available_width();
+
+        // Compute the active tab's exact local Y offset before drawing so the single
+        // floating liquid pill glides underneath all icons & labels with zero frame lag.
+        if pill_mode {
+            let mut y = 0.0_f32;
+            let mut target_y = 24.0 + gap;
+            for (i, (_, tabs)) in groups.iter().enumerate() {
+                y += (if i == 0 { 24.0 } else { 34.0 }) + gap;
+                for &tab in *tabs {
+                    if tab == app.settings_tab {
+                        target_y = y;
+                    }
+                    y += row_h + gap;
+                }
+            }
+            let (pill_rel_y, pill_h, pill_vy) = theme::spring_rect_y(
+                ui.ctx(),
+                "settings-nav-pill",
+                target_y,
+                row_h,
+                theme::SpringConfig::fluid(),
+            );
+            let stretch = (pill_vy.abs() * 0.0005).min(0.18);
+            let drawn_h = pill_h * (1.0 + stretch);
+            let drawn_w = row_w / (1.0 + stretch * 0.5);
+            let center = pos2(content_left + row_w * 0.5, content_top + pill_rel_y + pill_h * 0.5);
+            let pill_rect = Rect::from_center_size(center, vec2(drawn_w, drawn_h));
+            // Concentric with the 28px Settings sheet and 12px rail padding -> 16px capsule.
+            let pill_r = 16.0_f32.min(drawn_h * 0.5);
+            let is_dark = !theme::light();
+            let fill = if is_dark {
+                theme::glass(0.085)
+            } else {
+                Color32::from_white_alpha(150)
+            };
+            ui.painter().rect_filled(pill_rect, pill_r, fill);
+            ui.painter().rect_stroke(
+                pill_rect,
+                pill_r,
+                egui::Stroke::new(0.75, Color32::from_white_alpha(if is_dark { 36 } else { 190 })),
+                egui::StrokeKind::Inside,
+            );
+            theme::liquid_sheen_rect(ui.painter(), pill_rect, pill_r, is_dark, 0.34);
+        }
+
+        for (i, (group, tabs)) in groups.into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
             ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
             for &tab in tabs {
-                let selected = !chevrons && !filtering() && tab == app.settings_tab;
-                if settings_nav_row(ui, tab, selected, chevrons, accent).clicked() {
+                let selected = pill_mode && tab == app.settings_tab;
+                if settings_nav_row(ui, tab, selected, chevrons, pill_mode, accent).clicked() {
                     pick = Some(tab);
                 }
             }
@@ -3232,17 +3339,20 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
     }
 }
 
-fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
+fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, pill_mode: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 44.0 } else { 32.0 }), Sense::click());
     let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
     // Too long for the column, it ends in "…", in full on hover.
     let room = rect.width() - 40.0 - if chevron { 32.0 } else { 10.0 };
     let text = widgets::galley_based(ui, tab.label(), theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base());
     let resp = if widgets::is_elided(&text, tab.label()) { resp.on_hover_text(tab.label()) } else { resp };
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
-    if h + s > 0.0 {
-        ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.05 * h + 0.09 * s));
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let s = theme::spring_bool(ui.ctx(), resp.id.with("s"), selected, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let pill_r = 16.0_f32.min(rect.height() * 0.5);
+    if !pill_mode && s > 0.02 {
+        ui.painter().rect_filled(rect, pill_r, theme::glass(0.06 * s));
+    } else if !selected && h > 0.01 {
+        ui.painter().rect_filled(rect, pill_r, theme::glass(0.035 * h));
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h.max(s));
     tab.paint_icon(ui, pos2(rect.left() + 20.0, rect.center().y), 16.0, theme::lerp_color(color, accent, s));
@@ -3256,7 +3366,15 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
 fn settings_search(app: &mut App, ui: &mut Ui) {
     let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), SETTINGS_SEARCH_H), Sense::click());
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
-    ui.painter().rect_filled(rect, theme::corner(9.0), theme::glass(0.07));
+    let search_id = egui::Id::unique("settings-search");
+    let focused_prev = ui.memory(|m| m.has_focus(search_id));
+    let focus_t = theme::spring_bool(ui.ctx(), search_id.with("focus"), focused_prev, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let hover_t = theme::spring_bool(ui.ctx(), search_id.with("hover"), field.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let r = SETTINGS_SEARCH_H * 0.5;
+    ui.painter().rect_filled(rect, r, theme::glass(0.032 + 0.02 * hover_t + 0.025 * focus_t));
+    if focus_t > 0.01 || hover_t > 0.01 {
+        ui.painter().rect_stroke(rect, r, egui::Stroke::new(0.75, theme::glass(0.05 + 0.05 * focus_t)), egui::StrokeKind::Inside);
+    }
     widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
     let clearable = !app.settings_query.is_empty();
     let end = rect.right() - if clearable { 32.0 } else { 34.0 };
@@ -3265,7 +3383,7 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
     let edit = ui.put(
         inner,
         egui::TextEdit::singleline(&mut app.settings_query)
-            .id(egui::Id::unique("settings-search"))
+            .id(search_id)
             .hint_text(widgets::ui_text(hint, egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
             .font(theme::regular(13.5))
             .frame(egui::Frame::NONE)
@@ -6241,26 +6359,29 @@ pub(super) fn phone_icon(ui: &Ui, center: egui::Pos2, size: f32, color: Color32)
 pub(super) fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
     // The label and hint wrap: in some languages they don't fit on one line beside the switch.
     let w = ui.available_width();
-    let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 89.0);
+    let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 114.0);
     let hint_g = hint.map(|h| ui.painter().layout(h.to_owned(), theme::regular(12.0), theme::text_faint(), w - 50.0));
     let height = 16.0 + label_g.size().y + hint_g.as_ref().map_or(0.0, |g| 1.0 + g.size().y);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, height.max(34.0)), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, height.max(46.0)), Sense::click_and_drag());
     let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
-    }
+    let track = Rect::from_center_size(pos2(rect.right() - 40.0, rect.top() + 23.0), vec2(62.0, 34.0));
+    let knob_w = (48.0 * (track.height() / 40.0)).min(track.width() * 0.632);
+    let (t, dragging, drag_vel) = theme::drag_toggle_step(ui, &mut resp, track, knob_w, on);
     let value = *on;
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, label));
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    if h > 0.0 {
-        ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || dragging, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    if h > 0.01 {
+        ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * h));
     }
-    let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
-    let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, if t < 0.5 { Color32::WHITE } else { knob_on(accent) });
+    let tc = t.clamp(0.0, 1.0);
+    let pressed = dragging || resp.is_pointer_button_down_on();
+    let active = theme::spring_bool(ui.ctx(), resp.id.with("a"), pressed, theme::SpringConfig::jelly()).clamp(0.0, 1.0);
+    let (jx, jy) = theme::spring_jelly(ui.ctx(), resp.id.with("j"), resp.hovered(), pressed);
+    let vel_stretch = 1.0 + (drag_vel.abs() * 0.045).min(0.24);
+    let (sx, sy) = (jx * vel_stretch, jy / vel_stretch.sqrt());
+    let moving = if dragging || (t - tc).abs() > 0.01 || (t > 0.01 && t < 0.99) { 1.0 } else { 0.0 };
+    let is_dark = !theme::light();
+    paint_liquid_switch(ui.painter(), track, tc, t, h, active, moving, (sx, sy), is_dark, if ui.is_enabled() { 1.0 } else { 0.45 });
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
     let label_h = label_g.size().y;
@@ -6269,12 +6390,6 @@ pub(super) fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hi
         ui.painter().galley(pos2(x, rect.top() + 9.0 + label_h), g, theme::text_faint());
     }
     resp
-}
-
-/// A switched-on switch's knob: on a pale accent a white one would vanish into its track.
-fn knob_on(accent: Color32) -> Color32 {
-    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
-    if pale { Color32::from_gray(24) } else { Color32::WHITE }
 }
 
 /// An equalizer preset's name (`eq::PRESETS`'), in the app's language.
@@ -6573,20 +6688,33 @@ fn eq_bands(ui: &mut Ui, gains: &mut crate::audio::eq::Gains) -> bool {
         let value = *g;
         resp.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), value as f64, name));
         let resp = resp.on_hover_cursor(egui::CursorIcon::ResizeVertical);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged() || resp.has_focus(), 0.12);
-        let track = Rect::from_center_size(pos2(x, mid), vec2(4.0, bottom - top));
-        p.rect_filled(track, 2.0, theme::glass(0.15 * fade));
+        let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged() || resp.has_focus(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+        let pressed = resp.dragged() || resp.is_pointer_button_down_on();
+        let a = theme::spring_bool(ui.ctx(), resp.id.with("a"), pressed, theme::SpringConfig::jelly()).clamp(0.0, 1.0);
+        let (sx, sy) = theme::spring_jelly(ui.ctx(), resp.id.with("j"), resp.hovered() || resp.dragged() || resp.has_focus(), pressed);
+        let is_dark = !theme::light();
+        let track = Rect::from_center_size(pos2(x, mid), vec2(8.0, bottom - top));
+        p.rect_filled(track, 4.0, theme::glass((if is_dark { 0.14 } else { 0.10 }) * fade));
         let knob = pos2(x, y_of(value));
-        p.rect_filled(Rect::from_two_pos(pos2(x - 2.0, mid), pos2(x + 2.0, knob.y)), 2.0, theme::with_alpha(accent, fade));
-        p.circle_filled(knob + vec2(0.0, 1.0), 7.0 + h, theme::shade(0.25 * fade));
-        p.circle_filled(knob, 7.0 + h, theme::with_alpha(Color32::WHITE, fade));
-        if h > 0.0 {
+        let fill_rect = Rect::from_two_pos(pos2(x - 4.0, mid), pos2(x + 4.0, knob.y));
+        if fill_rect.height() > 0.5 {
+            p.rect_filled(fill_rect, 4.0, theme::with_alpha(accent, 0.95 * fade));
+        }
+        if ui.is_enabled() {
+            paint_droplet_thumb(p, knob, vec2(26.0, 16.0), a, h, h.max(a), (sx, sy), is_dark);
+        } else {
+            p.circle_filled(knob, 7.0, theme::with_alpha(Color32::WHITE, fade));
+        }
+        if h > 0.02 {
             let text = match value {
                 0.0 => tr!("settings-0-db").to_owned(),
                 v if v > 0.0 => format!("+{v} dB"),
                 v => format!("−{} dB", -v),
             };
-            p.text(pos2(x, rect.top() + 9.0), Align2::CENTER_CENTER, text, theme::semibold(12.0), theme::with_alpha(theme::text(), h * fade));
+            let g = widgets::galley(ui, &text, theme::semibold(11.5), theme::with_alpha(theme::text(), h * fade), 80.0);
+            let badge = Rect::from_center_size(pos2(x, rect.top() + 9.0), g.size() + vec2(10.0, 4.0));
+            p.rect_filled(badge, badge.height() * 0.5, theme::glass(0.08 * h * fade));
+            p.galley(badge.center() - g.size() / 2.0, g, theme::with_alpha(theme::text(), h * fade));
         }
         p.text(pos2(x, rect.bottom() - 12.0), Align2::CENTER_CENTER, LABELS[i], theme::regular(12.0), theme::with_alpha(theme::text_dim(), fade));
     }
@@ -6654,11 +6782,14 @@ pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) 
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
-    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.05 * h));
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let o = theme::spring_bool(ui.ctx(), resp.id.with("o"), open, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let r = theme::corner(10.0);
+    ui.painter().rect_filled(rect, r, theme::glass(0.04 + 0.035 * h + 0.025 * o));
+    ui.painter().rect_stroke(rect, r, egui::Stroke::new(0.75, theme::glass(0.05 + 0.06 * o)), egui::StrokeKind::Inside);
     widgets::text_at(ui, pos2(rect.left() + 14.0, rect.center().y - 9.0), value, theme::regular(14.0), theme::text(), rect.width() - 44.0);
     let glyph = if open { theme::icon::CHEVRON_UP } else { theme::icon::CHEVRON_DOWN };
-    widgets::icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), glyph, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
+    widgets::icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), glyph, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h.max(o)));
     resp
 }
 
@@ -6743,11 +6874,24 @@ fn settings_value(value: Option<&str>) -> Option<String> {
     FILTER.with_borrow(|f| if f.words.is_empty() { value.map(str::to_owned) } else { Some(f.tab.to_owned()) })
 }
 
+const SETTINGS_CARD_RADIUS: f32 = 18.0;
+
 fn settings_frame() -> egui::Frame {
+    let glass = crate::shader::glass_ready();
+    let fill = if glass {
+        theme::glass(0.025)
+    } else {
+        theme::glass_panel(0.06)
+    };
+    let stroke = if glass {
+        egui::Stroke::NONE
+    } else {
+        egui::Stroke::new(0.75, theme::glass_panel(0.05))
+    };
     egui::Frame::new()
-        .fill(theme::glass_panel(0.06))
-        .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.05)))
-        .corner_radius(theme::panel_radius())
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(SETTINGS_CARD_RADIUS as u8))
         .inner_margin(egui::Margin::symmetric(20, 6))
 }
 
@@ -6789,7 +6933,7 @@ pub(super) fn settings_section(ui: &mut Ui, title: &str, value: Option<&str>, no
     card.content_ui.set_width(w);
     body(&mut card.content_ui);
     if FILTER.with_borrow(|f| f.in_section > 0) {
-        card.end(&mut child);
+        let _resp = card.end(&mut child);
         let heading = Rect::from_min_size(pos2(area.left(), area.top() + 30.0), vec2(area.width(), 20.0));
         section_heading(ui, heading, title, settings_value(value).as_deref().filter(|v| *v != title));
         ui.advance_cursor_after_rect(child.min_rect());
@@ -6855,44 +6999,138 @@ pub(super) fn divider(ui: &mut Ui) {
 
 fn divider_line(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, theme::glass_panel(0.07));
+    ui.painter().rect_filled(rect, 0.0, theme::glass_panel(0.05));
 }
 
-/// On/off switch tinted with the accent.
+/// Vivid Apple switch green (`#30D158`) and slider electric blue (`#0A84FF`) for
+/// exact `kube.io` optical contrast through the hollow crystal lens.
+const APPLE_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
+const APPLE_BLUE: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
+
+/// Paint a real zero-blur magnifying glass droplet thumb driven by jelly spring scale.
+#[allow(clippy::too_many_arguments)]
+fn paint_droplet_thumb(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    base_size: Vec2,
+    active: f32,
+    hovered: f32,
+    droplet_opacity: f32,
+    jelly: (f32, f32),
+    is_dark: bool,
+) {
+    let a = active.clamp(0.0, 1.0);
+    let h = hovered.clamp(0.0, 1.0);
+    let k = a.max(h * 0.55).clamp(0.0, 1.0);
+    let jelly_base = vec2(base_size.x * jelly.0, base_size.y * jelly.1);
+    let op = droplet_opacity.clamp(0.0, 1.0);
+    if op > 0.02 && crate::shader::glass_ready() {
+        let expanded = vec2(
+            jelly_base.x * (1.0 + 0.48 * k),
+            jelly_base.y * (1.0 + 0.44 * k),
+        );
+        let thumb_rect = Rect::from_center_size(center, expanded);
+        let r = expanded.x.min(expanded.y) * 0.5;
+        crate::shader::frost_droplet(painter, thumb_rect, r, op);
+    }
+    theme::paint_liquid_thumb(painter, center, jelly_base, a, h, is_dark);
+}
+
+/// Paint a big lush `kube.io` / Apple iOS 26 Liquid Glass toggle switch inside `rect`.
+#[allow(clippy::too_many_arguments)]
+fn paint_liquid_switch(
+    painter: &egui::Painter,
+    rect: Rect,
+    tc: f32,
+    t_raw: f32,
+    hovered: f32,
+    active: f32,
+    moving: f32,
+    jelly: (f32, f32),
+    is_dark: bool,
+    fade: f32,
+) {
+    let r = rect.height() * 0.5;
+    // Crisp cool gray track when off so it reads clearly through the hollow crystal lens.
+    if tc < 0.995 {
+        let off_fill = if is_dark {
+            Color32::from_rgba_unmultiplied(142, 142, 147, ((0.36 + 0.06 * hovered) * (1.0 - tc) * fade * 255.0).round() as u8)
+        } else {
+            Color32::from_rgba_unmultiplied(120, 120, 128, ((0.20 + 0.05 * hovered) * (1.0 - tc) * fade * 255.0).round() as u8)
+        };
+        painter.rect_filled(rect, r, off_fill);
+    }
+    // Vivid crisp Apple #30D158 green track when on so glowing green ribbons wrap around the lens.
+    if tc > 0.005 {
+        let green_fill = theme::with_alpha(APPLE_GREEN, (0.96 + 0.04 * hovered) * tc * fade);
+        painter.rect_filled(rect, r, green_fill);
+    }
+    // Big lush kube.io proportions: 76×40 track -> 48×32 resting white capsule thumb
+    // (expands to ~71×46 hollow crystal lens!). Scales proportionally for 62×34 inline switches.
+    let scale = rect.height() / 40.0;
+    let knob_h = 32.0 * scale;
+    let knob_w = (48.0 * scale).min(rect.width() * 0.632);
+    let pad = (rect.height() - knob_h) * 0.5;
+    let left_x = rect.left() + pad + knob_w * 0.5;
+    let right_x = rect.right() - pad - knob_w * 0.5;
+    let travel = right_x - left_x;
+    let cx = (left_x + travel * t_raw).clamp(rect.left() + knob_w * 0.28, rect.right() - knob_w * 0.28);
+    let center = pos2(cx, rect.center().y);
+    if fade > 0.75 {
+        let droplet_op = hovered.max(active).max(moving);
+        paint_droplet_thumb(painter, center, vec2(knob_w, knob_h), active, hovered, droplet_op, jelly, is_dark);
+    } else {
+        let thumb_rect = Rect::from_center_size(center, vec2(knob_w, knob_h));
+        painter.rect_filled(thumb_rect, knob_h * 0.5, theme::with_alpha(Color32::WHITE, fade));
+    }
+}
+
+/// On/off switch: big lush draggable `kube.io` hollow-crystal toggle (`76×40 px`).
 pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     let tl = crate::preset::active().app.toggle_look;
-    let [tw, th] = tl.size.unwrap_or([44.0, 26.0]);
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(tw, th), Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
-    }
+    let [tw, th] = tl.size.unwrap_or([76.0, 40.0]);
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(tw, th), Sense::click_and_drag());
+    let knob_w = (48.0 * (th / 40.0)).min(tw * 0.632);
+    let (t, dragging, drag_vel) = theme::drag_toggle_step(ui, &mut resp, rect, knob_w, on);
     let value = *on;
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, name));
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let resp = resp.on_hover_cursor(if dragging { egui::CursorIcon::Grabbing } else { egui::CursorIcon::PointingHand });
+    let tc = t.clamp(0.0, 1.0);
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || dragging, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let pressed = dragging || resp.is_pointer_button_down_on() || resp.has_focus();
+    let active = theme::spring_bool(ui.ctx(), resp.id.with("a"), pressed, theme::SpringConfig::jelly()).clamp(0.0, 1.0);
+    let (jx, jy) = theme::spring_jelly(ui.ctx(), resp.id.with("j"), resp.hovered(), pressed);
+    // Extra organic horizontal stretch while dragging/sliding fast!
+    let vel_stretch = 1.0 + (drag_vel.abs() * 0.045).min(0.24);
+    let (sx, sy) = (jx * vel_stretch, jy / vel_stretch.sqrt());
+    let moving = if dragging || (t - tc).abs() > 0.01 || (t > 0.01 && t < 0.99) { 1.0 } else { 0.0 };
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let fade = if ui.is_enabled() { 1.0 } else { 0.4 };
-    let off = theme::glass(0.16 + 0.06 * h);
-    let off = if tl.outline { Color32::TRANSPARENT } else { off };
-    ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::lerp_color(off, accent, t), fade));
-    if tl.outline && t < 1.0 {
-        let line = match tl.off_outline {
-            Some([px, a]) => egui::Stroke::new(px, theme::with_alpha(if theme::light() { Color32::BLACK } else { Color32::WHITE }, a * (1.0 - t) * fade)),
-            None => egui::Stroke::new(1.5, theme::with_alpha(theme::text_dim(), (1.0 - t) * fade)),
-        };
-        ui.painter().rect_stroke(rect, th / 2.0, line, egui::StrokeKind::Inside);
+    let is_dark = !theme::light();
+    if tl.outline || tl.on_outline {
+        let off = if tl.outline { Color32::TRANSPARENT } else { theme::glass(0.16 + 0.06 * h) };
+        ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::lerp_color(off, accent, tc), fade));
+        if tl.outline && tc < 1.0 {
+            let line = match tl.off_outline {
+                Some([px, a]) => egui::Stroke::new(px, theme::with_alpha(if theme::light() { Color32::BLACK } else { Color32::WHITE }, a * (1.0 - tc) * fade)),
+                None => egui::Stroke::new(1.5, theme::with_alpha(theme::text_dim(), (1.0 - tc) * fade)),
+            };
+            ui.painter().rect_stroke(rect, th / 2.0, line, egui::StrokeKind::Inside);
+        }
+        if tl.on_outline && tc > 0.0 {
+            ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::shade(1.0), tc * fade));
+            ui.painter().rect_stroke(rect, th / 2.0, egui::Stroke::new(2.0, theme::with_alpha(Color32::WHITE, tc * fade)), egui::StrokeKind::Inside);
+        }
+        let knob_d = tl.knob.unwrap_or(20.0);
+        let knob_x = egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t).clamp(rect.left() + knob_d * 0.45, rect.right() - knob_d * 0.45);
+        if ui.is_enabled() {
+            paint_droplet_thumb(ui.painter(), pos2(knob_x, rect.center().y), vec2(knob_d * 1.15, knob_d), active, h, h.max(active).max(moving), (sx, sy), is_dark);
+        } else {
+            ui.painter().circle_filled(pos2(knob_x, rect.center().y), knob_d / 2.0, theme::with_alpha(if tl.outline && tc < 0.5 { theme::text_dim() } else { Color32::WHITE }, fade));
+        }
+    } else {
+        paint_liquid_switch(ui.painter(), rect, tc, t, h, active, moving, (sx, sy), is_dark, fade);
     }
-    if tl.on_outline && t > 0.0 {
-        ui.painter().rect_filled(rect, th / 2.0, theme::with_alpha(theme::shade(1.0), t * fade));
-        ui.painter().rect_stroke(rect, th / 2.0, egui::Stroke::new(2.0, theme::with_alpha(Color32::WHITE, t * fade)), egui::StrokeKind::Inside);
-    }
-    let knob_r = tl.knob.unwrap_or(20.0) / 2.0;
-    let knob = pos2(egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t), rect.center().y);
-    ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
-    let on_knob = if tl.on_outline { Color32::WHITE } else { knob_on(accent) };
-    ui.painter().circle_filled(knob, knob_r, theme::with_alpha(if tl.outline && t < 0.5 { theme::text_dim() } else if t < 0.5 { Color32::WHITE } else { on_knob }, fade));
     resp
 }
 
@@ -6939,8 +7177,8 @@ pub(super) fn slider_track(ui: &mut Ui, v: &mut f32, range: (f32, f32, f32), fro
 
 /// [`slider_track`] with the fill's start and the double-click's home apart.
 pub(super) fn slider_track_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), fill_from: Option<f32>, home: Option<f32>, width: f32, name: &str) -> egui::Response {
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click_and_drag());
-    let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 4.0));
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click_and_drag());
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 20.0, 9.0));
     let old = *v;
     // Back home on a double-click, as the equalizer's bands go back to 0.
     if let Some(home) = home.filter(|_| resp.double_clicked()) {
@@ -6956,16 +7194,27 @@ pub(super) fn slider_track_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, 
     }
     let value = *v;
     resp.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), value as f64, name));
-    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged(), 0.12);
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let cursor = if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::PointingHand };
+    let resp = resp.on_hover_cursor(cursor);
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.dragged(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let pressed = resp.dragged() || resp.is_pointer_button_down_on();
+    let a = theme::spring_bool(ui.ctx(), resp.id.with("a"), pressed, theme::SpringConfig::jelly()).clamp(0.0, 1.0);
+    let (sx, sy) = theme::spring_jelly(ui.ctx(), resp.id.with("j"), resp.hovered() || resp.dragged(), pressed);
+    let is_dark = !theme::light();
     let x = |v: f32| egui::lerp(track.left()..=track.right(), (v - lo) / (hi - lo));
     let knob = pos2(x(value), track.center().y);
     let from = x(fill_from.unwrap_or(lo));
-    ui.painter().rect_filled(track, 2.0, theme::glass(0.15));
-    ui.painter().rect_filled(Rect::from_min_max(pos2(from.min(knob.x), track.min.y), pos2(from.max(knob.x), track.max.y)), 2.0, accent);
-    ui.painter().circle_filled(knob + vec2(0.0, 1.0), 7.0 + h, theme::shade(0.25));
-    ui.painter().circle_filled(knob, 7.0 + h, Color32::WHITE);
+    let off_fill = if is_dark {
+        Color32::from_rgba_unmultiplied(142, 142, 147, (0.34 * 255.0) as u8)
+    } else {
+        Color32::from_rgba_unmultiplied(120, 120, 128, (0.20 * 255.0) as u8)
+    };
+    ui.painter().rect_filled(track, 4.5, off_fill);
+    let active_bar = Rect::from_min_max(pos2(from.min(knob.x), track.min.y), pos2(from.max(knob.x), track.max.y));
+    if active_bar.width() > 0.5 {
+        ui.painter().rect_filled(active_bar, 4.5, APPLE_BLUE);
+    }
+    paint_droplet_thumb(ui.painter(), knob, vec2(38.0, 22.0), a, h, h.max(a), (sx, sy), is_dark);
     resp
 }
 
@@ -6974,9 +7223,9 @@ pub(super) fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
     let g = widgets::galley(ui, key, theme::semibold(12.5), theme::text(), 200.0);
     let size = vec2((g.size().x + 18.0).max(30.0), 26.0);
     let rect = Rect::from_min_size(pos2(right.x - size.x, right.y - size.y / 2.0), size);
-    ui.painter().rect_filled(rect, theme::corner(7.0), theme::glass(0.08));
-    ui.painter().rect_stroke(rect, theme::corner(7.0), egui::Stroke::new(1.0, theme::glass(0.12)), egui::StrokeKind::Inside);
-    ui.painter().rect_filled(Rect::from_min_max(pos2(rect.left() + 2.0, rect.bottom() - 2.0), pos2(rect.right() - 2.0, rect.bottom())), 2.0, theme::shade(0.25));
+    let r = theme::corner(7.0);
+    ui.painter().rect_filled(rect, r, theme::glass(0.05));
+    ui.painter().rect_stroke(rect, r, egui::Stroke::new(0.75, theme::glass(0.08)), egui::StrokeKind::Inside);
     ui.painter().galley(rect.center() - g.size() / 2.0, g, theme::text());
     rect.left()
 }

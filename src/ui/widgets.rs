@@ -49,11 +49,65 @@ pub fn named(resp: Response, name: &str) -> Response {
 pub fn side_tip(resp: Response, text: &str) -> Response {
     let mut tip = egui::containers::Tooltip::for_enabled(&resp);
     tip.popup = tip.popup.align(egui::RectAlign::RIGHT);
+    if crate::shader::glass_ready() {
+        tip.popup = tip.popup.frame(glass_tooltip_frame(&resp.ctx.global_style()));
+    }
     tip.show(|ui| {
         ui.set_max_width(ui.spacing().tooltip_width);
-        ui.label(text);
+        let r = ui.label(text).rect;
+        if crate::shader::glass_ready() {
+            let is_dark = !theme::light();
+            let frame_r = r.expand(f32::from(theme::MENU_INSET));
+            let rad = theme::menu_radius().min(10) as f32;
+            let p = ui.painter().with_clip_rect(frame_r.expand(1.0));
+            let inset = (rad * 0.45).clamp(2.0, 10.0);
+            if frame_r.width() > inset * 2.0 {
+                let top_a = if is_dark { 0.45 } else { 0.58 };
+                let bot_a = if is_dark { 0.12 } else { 0.22 };
+                p.hline(
+                    (frame_r.left() + inset)..=(frame_r.right() - inset),
+                    frame_r.top() + 0.65,
+                    egui::Stroke::new(0.85, Color32::from_white_alpha((top_a * 255.0) as u8)),
+                );
+                p.hline(
+                    (frame_r.left() + inset)..=(frame_r.right() - inset),
+                    frame_r.bottom() - 0.65,
+                    egui::Stroke::new(0.75, Color32::from_white_alpha((bot_a * 255.0) as u8)),
+                );
+            }
+            if frame_r.height() > inset * 2.0 {
+                let left_a = if is_dark { 0.20 } else { 0.32 };
+                p.vline(
+                    frame_r.left() + 0.65,
+                    (frame_r.top() + inset)..=(frame_r.bottom() - inset),
+                    egui::Stroke::new(0.75, Color32::from_white_alpha((left_a * 255.0) as u8)),
+                );
+            }
+        }
     });
     resp
+}
+
+/// Translucent Liquid Glass frame for hover tooltips when `shader::glass_ready()`.
+fn glass_tooltip_frame(style: &egui::Style) -> egui::Frame {
+    let is_dark = !theme::light();
+    let radius = theme::menu_radius().min(10);
+    let fill = theme::menu_fill_alpha(if is_dark { 0.09 } else { 0.18 });
+    let rim_col = if is_dark {
+        Color32::from_white_alpha((0.20 * 255.0) as u8)
+    } else {
+        Color32::from_black_alpha((0.10 * 255.0) as u8)
+    };
+    egui::Frame::popup(style)
+        .fill(fill)
+        .stroke(egui::Stroke::new(0.65, rim_col))
+        .corner_radius(CornerRadius::same(radius))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: theme::shade(if is_dark { 0.36 } else { 0.12 }),
+        })
 }
 
 /// Single-line text truncated with an ellipsis to `width`. Right-to-left text is put in
@@ -673,18 +727,44 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
     let c = &crate::preset::active().app.controls;
     let turned = hover.map_or(0.0, |_| theme::anim_bool(ui.ctx(), resp.id.with("turn"), resp.hovered(), 0.3));
     let [grow, degrees] = hover.map_or([1.0, 0.0], |[s, a]| [1.0 + (s - 1.0) * turned, a * turned]);
-    if h > 0.0 {
-        ui.painter().circle_filled(rect.center(), d / 2.0 * grow, theme::glass(0.10 * h));
-        if c.ghost_outline.max(c.hover_border) > 0.0 {
-            ui.painter().circle_stroke(rect.center(), d / 2.0 * grow, egui::Stroke::new(1.0, theme::glass(c.ghost_outline.max(c.hover_border) * h)));
+    let glass_on = crate::shader::glass_ready();
+    let is_dark = !theme::light();
+    let pressed = resp.is_pointer_button_down_on();
+    let (jx, jy) = if glass_on {
+        theme::spring_jelly(ui.ctx(), resp.id.with("icon-jelly"), resp.hovered(), pressed)
+    } else {
+        (1.0, 1.0)
+    };
+    let exo_r = Rect::from_center_size(rect.center(), vec2(d * jx * grow, d * jy * grow));
+    let cap_r = exo_r.width().min(exo_r.height()) * 0.5;
+    if glass_on {
+        // Ultra-clean `Jimi Hendrix` icon button: subtle whisper resting shell -> silky rounded glass glow on hover + jelly bounce.
+        let rest_a = if active { 0.08 } else { 0.03 };
+        let fill_a = rest_a + 0.07 * h + if pressed { 0.06 } else { 0.0 };
+        if fill_a > 0.005 {
+            ui.painter().rect_filled(exo_r, cap_r, theme::glass(fill_a));
+        }
+        if h > 0.02 || pressed || active {
+            let rim_a = if active { 0.14 } else { 0.10 * h + if pressed { 0.12 } else { 0.0 } };
+            ui.painter().rect_stroke(exo_r, cap_r, egui::Stroke::new(0.75, theme::glass(rim_a)), egui::StrokeKind::Inside);
+            if h > 0.05 || pressed {
+                theme::liquid_sheen_rect(ui.painter(), exo_r, cap_r, is_dark, (0.20 * h + if pressed { 0.16 } else { 0.0 }).min(0.32));
+            }
+        }
+    } else {
+        if h > 0.0 {
+            ui.painter().rect_filled(exo_r, cap_r, theme::glass(0.10 * h));
+            if c.ghost_outline.max(c.hover_border) > 0.0 {
+                ui.painter().rect_stroke(exo_r, cap_r, egui::Stroke::new(1.0, theme::glass(c.ghost_outline.max(c.hover_border) * h)), egui::StrokeKind::Inside);
+            }
+        }
+        if c.press_fill > 0.0 && pressed {
+            ui.painter().rect_filled(exo_r, cap_r, theme::glass(c.press_fill));
         }
     }
-    if c.press_fill > 0.0 && resp.is_pointer_button_down_on() {
-        ui.painter().circle_filled(rect.center(), d / 2.0, theme::glass(c.press_fill));
-    }
-    focus_ring(ui, &resp, rect, d / 2.0);
+    focus_ring(ui, &resp, rect, cap_r);
     let color = if active { theme::text() } else { theme::lerp_color(theme::with_alpha(theme::text_dim(), c.idle_alpha.clamp(0.5, 1.0)), theme::text(), h) };
-    let press = if resp.is_pointer_button_down_on() { c.press_scale } else { 1.0 + (c.hover_scale - 1.0) * h };
+    let press = if glass_on { (jx + jy) * 0.5 } else if pressed { c.press_scale } else { 1.0 + (c.hover_scale - 1.0) * h };
     if degrees != 0.0 {
         icon_turned(ui, rect.center(), glyph, size * press * grow, color, degrees);
     } else {
@@ -757,33 +837,75 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Optio
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
+    let glass_on = crate::shader::glass_ready();
+    let spring = c.spring || glass_on;
+    let h = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy())
+    } else {
+        theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15)
+    };
+    let h_c = h.clamp(0.0, 1.0);
+    let pressed = resp.is_pointer_button_down_on();
+    let press_t = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("p"), pressed, theme::SpringConfig::snappy()).clamp(0.0, 1.0)
+    } else if pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let (jx, jy) = if spring {
+        theme::spring_jelly(ui.ctx(), resp.id.with("jelly"), resp.hovered(), pressed)
+    } else {
+        (1.0, 1.0)
+    };
+    let j_s = ((jx + jy) * 0.5).clamp(0.85, 1.15);
+    let is_dark = !theme::light();
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let (fill, fg) = if primary && c.accent_primary {
-        (theme::lerp_color(accent, Color32::WHITE, 0.12 * h), theme::on_fill(accent))
+        (theme::lerp_color(accent, Color32::WHITE, 0.12 * h_c), theme::on_fill(accent))
     } else if primary {
-        if theme::light() { (theme::lerp_color(theme::text(), Color32::BLACK, h), Color32::WHITE) } else { (theme::lerp_color(Color32::from_gray(240), Color32::WHITE, h), Color32::from_gray(12)) }
+        if theme::light() { (theme::lerp_color(theme::text(), Color32::BLACK, h_c), Color32::WHITE) } else { (theme::lerp_color(Color32::from_gray(240), Color32::WHITE, h_c), Color32::from_gray(12)) }
     } else {
-        (theme::glass(c.button_fill + c.button_hover * h), theme::text())
+        (theme::glass(c.button_fill + c.button_hover * h_c), theme::text())
     };
-    let r = rect.shrink(if resp.is_pointer_button_down_on() { (1.0 - c.press_scale) * 10.0 } else { 0.0 });
+    let r = if spring {
+        Rect::from_center_size(rect.center(), vec2(rect.width() * jx, rect.height() * jy))
+    } else {
+        rect.shrink((1.0 - c.press_scale) * 10.0 * press_t)
+    };
+    let rr = r.height() * 0.5;
     if let Some([y, blur, a]) = c.shadow {
-        soft_shadow(ui, r.translate(vec2(0.0, y)), 19.0, blur, a);
+        soft_shadow(ui, r.translate(vec2(0.0, y)), rr, blur, a);
     }
-    ui.painter().rect_filled(r, 19.0, fill);
-    if c.press_fill > 0.0 && !primary && resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(r, 19.0, theme::glass(c.press_fill));
+    if !primary && glass_on {
+        let base_a = (c.button_fill * 0.45 + c.button_hover * 0.35 * h_c).clamp(0.04, 0.08);
+        theme::paint_glass_capsule(ui.painter(), r, rr, base_a, h_c, press_t, is_dark);
+    } else {
+        ui.painter().rect_filled(r, rr, fill);
+        let sheen_k = if primary { 0.22 + 0.16 * h_c } else { 0.40 + 0.30 * h_c };
+        theme::liquid_sheen_rect(ui.painter(), r, rr, is_dark, sheen_k);
     }
-    let edge = c.ghost_outline + c.hover_border * h;
-    if edge > 0.0 && !primary {
-        ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
+    if c.press_fill > 0.0 && !primary && press_t > 0.01 {
+        ui.painter().rect_filled(r, rr, theme::glass(c.press_fill * press_t));
     }
-    focus_ring(ui, &resp, r, 19.0);
-    let mut x = r.left() + 18.0 + (width - content) / 2.0;
+    let edge = c.ghost_outline + c.hover_border * h_c;
+    if primary {
+        let rim = theme::glass_rim_stroke(is_dark, h_c > 0.2);
+        let rim_a = if is_dark { 0.55 } else { 0.38 };
+        ui.painter().rect_stroke(r, rr, egui::Stroke::new(rim.width, theme::with_alpha(rim.color, rim_a)), egui::StrokeKind::Inside);
+    } else if !glass_on {
+        if edge > 0.0 {
+            ui.painter().rect_stroke(r, rr, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
+        } else {
+            ui.painter().rect_stroke(r, rr, theme::glass_rim_stroke(is_dark, h_c > 0.2), egui::StrokeKind::Inside);
+        }
+    }
+    focus_ring(ui, &resp, r, rr);
+    let mut x = r.left() + 18.0 + (r.width() - content) / 2.0;
     if let Some(gesture) = &gesture {
         let center = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
-        super::ratings::unlike_heart(ui, center, 17.0, 1.0, fg, fg, gesture.progress);
+        super::ratings::unlike_heart(ui, center, 17.0 * j_s, 1.0, fg, fg, gesture.progress);
         if gesture.hint {
             super::ratings::unlike_hint(ui, &resp);
         }
@@ -792,7 +914,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Optio
         draw(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, fg);
         x += icon_w;
     } else if let Some(g) = glyph {
-        icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0, fg);
+        icon_at(ui, if labelled { pos2(x + 8.0, r.center().y) } else { r.center() }, g, 17.0 * j_s, fg);
         x += icon_w;
     }
     if labelled {
@@ -807,9 +929,41 @@ pub fn more_pill(ui: &mut Ui, name: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
     let resp = named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.15);
-    ui.painter().circle_filled(rect.center(), 19.0, theme::glass(0.10 + 0.08 * h));
-    icon_at(ui, rect.center(), icon::ELLIPSIS_VERTICAL, 18.0, theme::text());
+    let glass_on = crate::shader::glass_ready();
+    let spring = crate::preset::active().app.controls.spring || glass_on;
+    let h = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, theme::SpringConfig::snappy())
+    } else {
+        theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.15)
+    };
+    let h_c = h.clamp(0.0, 1.0);
+    let pressed = resp.is_pointer_button_down_on();
+    let active = if open {
+        1.0
+    } else if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("p"), pressed, theme::SpringConfig::snappy()).clamp(0.0, 1.0)
+    } else if pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let (jx, jy) = if spring {
+        theme::spring_jelly(ui.ctx(), resp.id.with("jelly"), resp.hovered() || open, pressed)
+    } else {
+        (1.0, 1.0)
+    };
+    let j_s = ((jx + jy) * 0.5).clamp(0.85, 1.15);
+    let r = Rect::from_center_size(rect.center(), vec2(rect.width() * jx, rect.height() * jy));
+    let rr = r.height() * 0.5;
+    let is_dark = !theme::light();
+    if glass_on {
+        theme::paint_glass_capsule(ui.painter(), r, rr, 0.04 + 0.04 * h_c, h_c, active, is_dark);
+    } else {
+        ui.painter().circle_filled(r.center(), rr, theme::glass(0.10 + 0.08 * h_c));
+        theme::liquid_sheen_rect(ui.painter(), r, rr, is_dark, 0.42 + 0.30 * h_c);
+        ui.painter().circle_stroke(r.center(), (rr - 0.5).max(1.0), theme::glass_rim_stroke(is_dark, h_c > 0.2 || open));
+    }
+    icon_at(ui, r.center(), icon::ELLIPSIS_VERTICAL, 18.0 * j_s, theme::text());
     resp
 }
 
@@ -825,12 +979,37 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
     let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), chips.height), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
+    let glass_on = crate::shader::glass_ready();
+    let spring = crate::preset::active().app.controls.spring || glass_on;
+    let h = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy())
+    } else {
+        theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15)
+    };
+    let s = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("s"), selected, theme::SpringConfig::bouncy())
+    } else {
+        theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2)
+    };
+    let h_c = h.clamp(0.0, 1.0);
+    let s_c = s.clamp(0.0, 1.0);
+    let pressed = resp.is_pointer_button_down_on();
+    let press_t = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("p"), pressed, theme::SpringConfig::snappy()).clamp(0.0, 1.0)
+    } else if pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let is_dark = !theme::light();
     use crate::preset::ChipStyle;
     let look = crate::preset::active();
     let style = look.app.chip;
-    let radius = look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0));
+    let radius = if glass_on {
+        chips.height * 0.5
+    } else {
+        look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0))
+    };
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let (on_fill, on_fg) = match style {
         ChipStyle::Accent => (accent, theme::on_fill(accent)),
@@ -852,21 +1031,42 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
         ChipStyle::Ghost => (0.1, 0.05),
         _ => (0.09, 0.06),
     };
-    let off_fill = theme::glass(chips.fill.unwrap_or(rest) + chips.hover.unwrap_or(more) * h);
-    let fill = theme::lerp_color(off_fill, on_fill, s);
+    let off_alpha = chips.fill.unwrap_or(rest) + chips.hover.unwrap_or(more) * h_c;
+    let off_fill = theme::glass(off_alpha);
+    let fill = theme::lerp_color(off_fill, on_fill, s_c);
     let press = crate::preset::active().app.controls.press_chips;
-    let rect = if press < 1.0 && resp.is_pointer_button_down_on() { Rect::from_center_size(rect.center(), rect.size() * press) } else { rect };
+    let rect = if spring {
+        let (jx, jy) = theme::spring_jelly(ui.ctx(), resp.id.with("jelly"), resp.hovered(), pressed);
+        Rect::from_center_size(rect.center(), vec2(rect.width() * jx, rect.height() * jy))
+    } else if press < 1.0 && pressed {
+        Rect::from_center_size(rect.center(), rect.size() * press)
+    } else {
+        rect
+    };
     let rect = rect.translate(vec2(0.0, -chips.hover_lift * h));
     // In a segmented row the inner corners are small, the row's ends round by the gap's side.
     let radius = chips.segmented.map_or(radius, |[_, inner, _]| inner);
-    ui.painter().rect_filled(rect, radius, fill);
+    if glass_on {
+        theme::paint_glass_capsule(ui.painter(), rect, radius, (off_alpha * 0.50).clamp(0.04, 0.08), h_c, press_t.max(s_c * 0.45), is_dark);
+        if s_c > 0.005 {
+            ui.painter().rect_filled(rect, radius, theme::with_alpha(on_fill, s_c));
+            theme::liquid_sheen_rect(ui.painter(), rect, radius, is_dark, (0.24 + 0.18 * h_c) * s_c);
+        }
+    } else {
+        ui.painter().rect_filled(rect, radius, fill);
+        if s_c < 0.85 {
+            theme::liquid_sheen_rect(ui.painter(), rect, radius, is_dark, (1.0 - s_c) * (0.35 + 0.3 * h_c));
+        }
+    }
     if chips.border > 0.0 {
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(chips.border)), egui::StrokeKind::Inside);
+    } else if !glass_on && matches!(style, ChipStyle::Pill) && s_c < 0.9 {
+        ui.painter().rect_stroke(rect, radius, theme::glass_rim_stroke(is_dark, h_c > 0.2), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, rect, radius);
     match style {
         ChipStyle::Outline => {
-            ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.3 * (1.0 - s))), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.3 * (1.0 - s_c))), egui::StrokeKind::Inside);
         }
         ChipStyle::Ghost => {
             ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.2)), egui::StrokeKind::Inside);
@@ -874,7 +1074,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
         _ => {}
     }
     let off_fg = if chips.text_color.is_empty() || theme::light() { theme::text() } else { crate::preset::paint(&chips.text_color, accent) };
-    let fg = theme::lerp_color(off_fg, on_fg, s);
+    let fg = theme::lerp_color(off_fg, on_fg, s_c);
     ui.painter().galley(rect.center() - text.size() / 2.0, text, fg);
     resp
 }
@@ -886,13 +1086,48 @@ pub fn default_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.5), Color32::PLACEHOLDER);
     let (rect, resp) = ui.allocate_exact_size(vec2(text.size().x + 28.0, 34.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
+    let glass_on = crate::shader::glass_ready();
+    let spring = crate::preset::active().app.controls.spring || glass_on;
+    let h = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy())
+    } else {
+        theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15)
+    };
+    let s = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("s"), selected, theme::SpringConfig::bouncy())
+    } else {
+        theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2)
+    };
+    let h_c = h.clamp(0.0, 1.0);
+    let s_c = s.clamp(0.0, 1.0);
+    let pressed = resp.is_pointer_button_down_on();
+    let press_t = if spring {
+        theme::spring_bool(ui.ctx(), resp.id.with("p"), pressed, theme::SpringConfig::snappy()).clamp(0.0, 1.0)
+    } else if pressed {
+        1.0
+    } else {
+        0.0
+    };
+    let rect = if spring {
+        let (jx, jy) = theme::spring_jelly(ui.ctx(), resp.id.with("jelly"), resp.hovered(), pressed);
+        Rect::from_center_size(rect.center(), vec2(rect.width() * jx, rect.height() * jy))
+    } else {
+        rect
+    };
     let radius = (look.chrome.radius * 0.55).clamp(4.0, 17.0);
-    let off_fill = Color32::from_white_alpha(((0.09 + 0.06 * h) * 255.0) as u8);
-    ui.painter().rect_filled(rect, radius, theme::lerp_color(off_fill, theme::TEXT, s));
+    if glass_on {
+        theme::paint_glass_capsule(ui.painter(), rect, radius, 0.04 + 0.04 * h_c, h_c, press_t.max(s_c * 0.45), true);
+        if s_c > 0.005 {
+            ui.painter().rect_filled(rect, radius, theme::with_alpha(theme::TEXT, s_c));
+            theme::liquid_sheen_rect(ui.painter(), rect, radius, true, (0.24 + 0.18 * h_c) * s_c);
+        }
+    } else {
+        let off_fill = Color32::from_white_alpha(((0.09 + 0.06 * h_c) * 255.0) as u8);
+        ui.painter().rect_filled(rect, radius, theme::lerp_color(off_fill, theme::TEXT, s_c));
+        theme::liquid_sheen_rect(ui.painter(), rect, radius, true, (1.0 - s_c) * (0.35 + 0.3 * h_c));
+    }
     focus_ring(ui, &resp, rect, radius);
-    let fg = theme::lerp_color(theme::TEXT, Color32::from_gray(15), s);
+    let fg = theme::lerp_color(theme::TEXT, Color32::from_gray(15), s_c);
     ui.painter().galley(rect.center() - text.size() / 2.0, text, fg);
     resp
 }
@@ -1431,6 +1666,14 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if cl.image_outline > 0.0 {
         ui.painter().rect_stroke(img, radius, egui::Stroke::new(1.0, theme::glass(cl.image_outline)), egui::StrokeKind::Inside);
     }
+    let focus_h = theme::anim_bool(ui.ctx(), resp.id.with("fh"), resp.has_focus(), 0.16);
+    let rim_h = h.max(focus_h);
+    if rim_h > 0.01 && crate::shader::glass_ready() {
+        let is_dark = !theme::light();
+        theme::liquid_sheen_rect(ui.painter(), img, radius, is_dark, 0.30 * rim_h);
+        let rim = theme::glass_rim_stroke(is_dark, rim_h > 0.25);
+        ui.painter().rect_stroke(img, radius, egui::Stroke::new(rim.width, theme::with_alpha(rim.color, rim_h)), egui::StrokeKind::Inside);
+    }
     // Play button rises into the corner on hover; on the playing item it stays up
     // and shows pause.
     let active = active_state(ui, &c.target);
@@ -1459,23 +1702,43 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         let playing = active == Some(true);
         let label = if playing { crate::tr!("player-pause-item", title = c.title.as_str()) } else { crate::tr!("player-play-item", title = c.title.as_str()) };
         let p = named(p, &label).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let ph = theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), 0.12);
+        let ph = if look.controls.spring || crate::shader::glass_ready() {
+            theme::spring_bool(ui.ctx(), p.id.with("h"), p.hovered(), theme::SpringConfig::snappy())
+        } else {
+            theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), 0.12)
+        };
+        let ph_c = ph.clamp(0.0, 1.0);
         let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-        let rest_a = egui::lerp(cl.play_alpha..=cl.play_hover_alpha.unwrap_or(cl.play_alpha), ph) * h;
+        let rest_a = egui::lerp(cl.play_alpha..=cl.play_hover_alpha.unwrap_or(cl.play_alpha), ph_c) * h;
         let back = crate::preset::colour_or(&cl.play_color, accent).map_or(theme::shade(rest_a), |c| theme::with_alpha(c, rest_a));
-        let back = if cl.play_hover_accent { theme::lerp_color(back, accent, ph) } else { back };
-        if let Some(g) = look.glass.card_play {
-            crate::shader::frost(ui.painter(), Rect::from_center_size(center, prect.size() + Vec2::splat(4.0 * ph)), crate::shader::Frost { look: g, radius: 999.0, opacity: h * shelf_fade(ui, center.x), fade: 0.0 });
+        let back = if cl.play_hover_accent { theme::lerp_color(back, accent, ph_c) } else { back };
+        let (jx, jy) = if look.controls.spring || crate::shader::glass_ready() {
+            theme::spring_jelly(ui.ctx(), p.id.with("jelly"), p.hovered(), p.is_pointer_button_down_on())
+        } else {
+            (1.0, 1.0)
+        };
+        let j_s = ((jx + jy) * 0.5).clamp(0.85, 1.18);
+        let card_glass = theme::effective_glass(look.glass.card_play, [1.2, 1.75, 1.05]);
+        let drop_size = vec2(prect.width() * jx, prect.height() * jy);
+        let drop_rect = Rect::from_center_size(center, drop_size);
+        if let Some(g) = card_glass {
+            crate::shader::frost(ui.painter(), drop_rect, crate::shader::Frost { look: g, radius: 999.0, opacity: h * shelf_fade(ui, center.x), fade: 0.0 });
         }
-        let play_r = (prect.width() / 2.0 + 2.0 * ph) * (1.0 + (cl.play_hover_scale - 1.0) * ph);
+        let play_r = (prect.width() / 2.0) * j_s * (1.0 + (cl.play_hover_scale - 1.0) * ph_c * 0.35);
         if !cl.play_bare {
-            ui.painter().circle_filled(center, play_r, back);
+            let orb_fill = if card_glass.is_some() { theme::with_alpha(back, 0.14) } else { back };
+            ui.painter().circle_filled(center, play_r, orb_fill);
+            if card_glass.is_none() {
+                theme::liquid_sheen_rect(ui.painter(), Rect::from_center_size(center, Vec2::splat(play_r * 2.0)), play_r, true, h * (0.55 + 0.35 * ph_c));
+            }
         }
         if cl.play_ring > 0.0 {
             ui.painter().circle_stroke(center, play_r - 0.5, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, cl.play_ring * h)));
+        } else if !cl.play_bare && card_glass.is_none() {
+            ui.painter().circle_stroke(center, play_r - 0.5, egui::Stroke::new(1.0, theme::with_alpha(theme::glass_rim_stroke(true, ph_c > 0.2).color, h)));
         }
         let glyph_c = crate::preset::colour_or(&cl.play_glyph_color, accent).unwrap_or(Color32::WHITE);
-        play_pause_glyph(ui, center, cl.play_glyph_px * (1.0 + (cl.play_hover_scale - 1.0) * ph), theme::with_alpha(glyph_c, h), playing);
+        play_pause_glyph(ui, center, cl.play_glyph_px * j_s, theme::with_alpha(glyph_c, h), playing);
         play_hit = p.clicked();
     }
     let tcolor = theme::text();
@@ -1677,19 +1940,29 @@ pub fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Respon
 /// Paints a menu's look (frost, fill, edge and shadow) on `rect`, for a small popup that
 /// opens on hover and so can't be a [`menu_popup`]. `opacity` is what `ui` fades in by.
 pub(super) fn menu_panel(ui: &Ui, rect: Rect, radius: f32, opacity: f32) {
-    if let Some(look) = crate::preset::active().app.glass.menu {
+    if let Some(look) = theme::effective_glass(crate::preset::active().app.glass.menu, [6.0, 1.66, 1.05]) {
+        let is_dark = !theme::light();
         crate::shader::frost(ui.painter(), rect, crate::shader::Frost { look, radius, opacity, fade: 0.0 });
+        let fill = theme::with_alpha(theme::menu_fill(), opacity);
+        let frame = theme::menu_frame(ui.style()).inner_margin(0).corner_radius(radius).fill(fill).stroke(egui::Stroke::NONE);
+        ui.painter().add(frame.paint(rect));
+        theme::liquid_sheen_rect(ui.painter(), rect, radius, is_dark, 0.28 * opacity);
+        return;
     }
     let frame = theme::menu_frame(ui.style()).inner_margin(0).corner_radius(radius);
     // egui paints a frame's edge around what it's given.
     ui.painter().add(frame.paint(rect.shrink(frame.stroke.width)));
 }
 
-/// Frosts behind an open popup and lets it pop in, as the theme has it.
+/// Frosts behind an open popup and lets it pop in with Apple's popover spring.
 fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let opened = id.with("opened");
+    let pop_spring_id = id.with("pop-spring");
     if !open {
-        ctx.data_mut(|d| d.remove::<f64>(opened));
+        ctx.data_mut(|d| {
+            d.remove::<f64>(opened);
+            d.remove::<theme::SpringState>(pop_spring_id);
+        });
         return;
     }
     let look = &crate::preset::active().app;
@@ -1709,6 +1982,19 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
             }
             egui::lerp(from..=1.0, theme::ease_out(t))
         }
+        None if crate::shader::glass_ready() && !theme::anim_off() => {
+            let cfg = theme::SpringConfig::popover();
+            let dt = ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05) * theme::anim_speed();
+            let (s, settled) = ctx.data_mut(|d| {
+                let st = d.get_temp_mut_or_insert_with(pop_spring_id, || theme::SpringState::new(0.94, cfg));
+                st.config = cfg;
+                (st.step(1.0, dt), st.settled(1.0))
+            });
+            if !settled {
+                ctx.request_repaint();
+            }
+            s
+        }
         None => 1.0,
     };
     let Some(rect) = ctx.memory(|m| m.area_rect(id)) else { return };
@@ -1716,26 +2002,57 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let c = rect.center().to_vec2();
     let layer = egui::LayerId::new(egui::Order::Foreground, id);
     ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(c) * egui::emath::TSTransform::from_scaling(scale) * egui::emath::TSTransform::from_translation(-c));
-    if let Some(glass) = look.glass.menu {
+    if let Some(glass) = theme::effective_glass(look.glass.menu, [6.0, 1.66, 1.05]) {
         // In the menu's own layer, before its frame, so it frosts all that's under the menu
         // and zooms with it. A layer of its own fell under Settings' sheet once the menu had
         // been closed, and the sheet's rows showed sharp through the menu (#727).
+        let is_dark = !theme::light();
         let radius = ctx.global_style().visuals.menu_corner_radius.nw as f32;
-        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius, opacity: 1.0, fade: 0.0 });
+        let painter = ctx.layer_painter(layer);
+        crate::shader::frost(&painter, rect, crate::shader::Frost { look: glass, radius, opacity: 1.0, fade: 0.0 });
+        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, 0.30);
     }
 }
 
-/// Frost behind an open dialog, and the line along its bottom if the theme has only that.
-/// `id` is the dialog's `Order::Foreground` area, and this runs before the area is shown.
+/// Frost behind an open dialog, with Apple's popover spring, and the line along its bottom
+/// if the theme has only that. `id` is the dialog's `Order::Foreground` area, and this runs
+/// before the area is shown.
 pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     let look = &crate::preset::active().app;
     let Some(rect) = ctx.memory(|m| m.area_rect(id)) else { return };
-    if let Some(glass) = look.glass.dialog {
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
+    if crate::shader::glass_ready() && !theme::anim_off() {
+        let now = ctx.input(|i| i.time);
+        let seen_id = id.with("modal-last-seen");
+        let spring_id = id.with("modal-pop-spring");
+        let cfg = theme::SpringConfig::popover();
+        let dt = ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05) * theme::anim_speed();
+        let (scale, settled) = ctx.data_mut(|d| {
+            let last = d.get_temp::<f64>(seen_id);
+            let reopened = last.is_none_or(|t| now - t > 0.15);
+            d.insert_temp(seen_id, now);
+            if reopened {
+                d.insert_temp(spring_id, theme::SpringState::new(0.94, cfg));
+            }
+            let st = d.get_temp_mut_or_insert_with(spring_id, || theme::SpringState::new(0.94, cfg));
+            st.config = cfg;
+            (st.step(1.0, dt), st.settled(1.0))
+        });
+        if !settled {
+            ctx.request_repaint();
+        }
+        let c = rect.center().to_vec2();
+        ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(c) * egui::emath::TSTransform::from_scaling(scale) * egui::emath::TSTransform::from_translation(-c));
+    }
+    if let Some(glass) = theme::effective_glass(look.glass.dialog, [6.0, 1.66, 1.05]) {
         // In the dialog's own layer, before its frame, as a menu's. A layer of its own fell
         // under Settings' sheet once the dialog had been closed, and the sheet's rows showed
         // sharp through it (#727).
-        let layer = egui::LayerId::new(egui::Order::Foreground, id);
-        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius: theme::menu_radius() as f32, opacity: 1.0, fade: 0.0 });
+        let is_dark = !theme::light();
+        let radius = theme::menu_radius() as f32;
+        let painter = ctx.layer_painter(layer);
+        crate::shader::frost(&painter, rect, crate::shader::Frost { look: glass, radius, opacity: 1.0, fade: 0.0 });
+        theme::liquid_sheen_rect(&painter, rect, radius, is_dark, 0.26);
     }
     if look.dialog_bottom_line {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dialog-line")));
@@ -1856,6 +2173,9 @@ pub(super) fn show_submenu(ui: &mut Ui, response: &Response, contents: impl FnOn
     let config = MenuConfig::find(ui).style(|s: &mut egui::Style| {
         egui::containers::menu::menu_style(s);
         s.visuals.window_fill = theme::menu_fill();
+        if crate::shader::glass_ready() {
+            s.visuals.window_stroke = theme::glass_rim_stroke(!theme::light(), false);
+        }
     });
     SubMenu::new().config(config).show(ui, response, contents);
     if let Some(since) = menu_opened {
@@ -2212,8 +2532,19 @@ pub fn disc_shadow(ui: &Ui, center: Pos2, r: f32, blur: f32, alpha: f32) {
 }
 
 fn shadow_dropped(ui: &Ui, rect: Rect, radius: f32, blur: f32, alpha: f32, drop: i8) {
-    let s = egui::epaint::Shadow { offset: [0, drop], blur: blur as u8, spread: 0, color: theme::shade(alpha) };
-    ui.painter().add(s.as_shape(rect, CornerRadius::same(radius as u8)));
+    let cr = CornerRadius::same(radius.clamp(0.0, 255.0) as u8);
+    // Tight ambient contact shadow under deeper penumbras for layered Liquid Glass depth.
+    if blur >= 8.0 && alpha > 0.05 {
+        let contact = egui::epaint::Shadow {
+            offset: [0, (drop / 3).max(1)],
+            blur: (blur * 0.28).clamp(2.0, 24.0) as u8,
+            spread: 0,
+            color: theme::shade(alpha * 0.42),
+        };
+        ui.painter().add(contact.as_shape(rect, cr));
+    }
+    let s = egui::epaint::Shadow { offset: [0, drop], blur: blur.clamp(0.0, 255.0) as u8, spread: 0, color: theme::shade(alpha) };
+    ui.painter().add(s.as_shape(rect, cr));
 }
 
 /// What's playing, published by the app each frame so cards can show a pause button
@@ -3030,6 +3361,20 @@ pub fn time_toggle(ui: &Ui, hit: Rect, at: Pos2, g: std::sync::Arc<egui::Galley>
         ui.painter().rect_stroke(ring, 4.0, egui::Stroke::new(1.0, hover), egui::StrokeKind::Outside);
     }
     let lit = resp.hovered() || resp.has_focus();
+    if crate::shader::glass_ready() {
+        let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), lit, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+        let (jx, jy) = theme::spring_jelly(ui.ctx(), resp.id.with("jelly"), lit, resp.is_pointer_button_down_on());
+        if h > 0.01 || (jx - 1.0).abs() > 0.005 {
+            let is_dark = !theme::light();
+            let base = ring.expand2(vec2(4.0, 1.0));
+            let pill = Rect::from_center_size(base.center(), vec2(base.width() * jx, base.height() * jy));
+            let pill_r = pill.height() * 0.5;
+            if h > 0.01 {
+                ui.painter().rect_filled(pill, pill_r, theme::glass(0.055 * h));
+                theme::liquid_sheen_rect(ui.painter(), pill, pill_r, is_dark, 0.28 * h);
+            }
+        }
+    }
     ui.painter().galley_with_override_text_color(at, g, if lit { hover } else { rest });
 }
 

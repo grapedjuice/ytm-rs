@@ -183,7 +183,9 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     let error = app.hotkeys.capture.as_ref().and_then(|c| c.error.clone());
     let mut cancelled = false;
     let mut cleared = false;
-    egui::Modal::new(egui::Id::unique("hotkey-capture")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let modal_id = egui::Id::unique("hotkey-capture");
+    widgets::modal_extras(ctx, modal_id);
+    egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);

@@ -570,12 +570,54 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     let protect_unlike = app.heard_liked() && app.rating_settings.confirm_unlike;
     let playing_id = app.playing_id().unwrap_or_default().to_owned();
     let unlike_target = egui::Id::unique((app.playing_id(), app.generation));
+    let palette_frost = app
+        .look()
+        .app
+        .glass
+        .dialog
+        .map_or([8.0, 1.62, 1.05], |[b, s, c]| [b.min(8.0), s.max(1.72), c]);
     let p = &mut app.palette;
     let (up, down, enter, esc, enter_started) = std::mem::take(&mut p.keys);
     let screen = ctx.content_rect();
-    widgets::modal_extras(ctx, id());
-    let area = egui::Modal::default_area(id()).anchor(Align2::CENTER_TOP, vec2(0.0, (screen.height() * 0.12).max(24.0)));
-    let modal = egui::Modal::new(id()).area(area).frame(notes::surface()).backdrop_color(theme::shade(0.45)).show(ctx, |ui| {
+    let frosted = crate::shader::glass_ready();
+    let palette_radius: u8 = 24;
+    let pop = notes::popover_open(ctx, id());
+    let pop_clamped = pop.clamp(0.0, 1.0);
+    let drop_y = (1.0 - pop) * -14.0;
+    let area = egui::Modal::default_area(id()).anchor(Align2::CENTER_TOP, vec2(0.0, (screen.height() * 0.12).max(24.0) + drop_y));
+    if let Some(last) = ctx.memory(|m| m.area_rect(id())) {
+        let layer = egui::LayerId::new(egui::Order::Foreground, id());
+        let c = last.center().to_vec2();
+        let scale = (0.93 + 0.07 * pop).clamp(0.90, 1.05);
+        ctx.set_transform_layer(
+            layer,
+            egui::emath::TSTransform::from_translation(c)
+                * egui::emath::TSTransform::from_scaling(scale)
+                * egui::emath::TSTransform::from_translation(-c),
+        );
+    }
+    let modal = egui::Modal::new(id()).area(area).frame(egui::Frame::NONE).backdrop_color(theme::shade((if frosted { 0.12 } else { 0.42 }) * pop_clamped)).show(ctx, |ui| {
+        ui.multiply_opacity(pop_clamped);
+        if let Some(last) = ctx.memory(|m| m.area_rect(id()))
+            && frosted
+        {
+            crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: palette_frost, radius: palette_radius as f32, opacity: pop_clamped, fade: 0.0 });
+        }
+        let surface = if frosted {
+            let fill = if theme::light() {
+                theme::with_alpha(egui::Color32::from_rgb(248, 248, 252), 0.80)
+            } else {
+                theme::with_alpha(egui::Color32::from_rgb(12, 11, 18), 0.74)
+            };
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::same(palette_radius))
+                .shadow(egui::epaint::Shadow { offset: [0, 18], blur: 56, spread: 0, color: theme::shade(if theme::light() { 0.14 } else { 0.34 }) })
+        } else {
+            notes::surface()
+        };
+        let frame_resp = surface.show(ui, |ui| {
         ui.set_width(560.0_f32.min(screen.width() - 32.0));
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
@@ -612,7 +654,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         }
         let mut run = enter.then_some(p.selected).filter(|_| n > 0);
         let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-        ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
+        ui.painter().rect_filled(line, 0.0, theme::glass(0.05));
         let mut chosen = None;
         // Never empty: a blank query lists everything, any other searches for itself too.
         egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
@@ -659,6 +701,11 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             });
         });
         (edit.id, chosen, run.and_then(|i| list.get(i).map(|e| e.cmd.clone())))
+        });
+        if frosted {
+            theme::liquid_sheen_rect(ui.painter(), frame_resp.response.rect, palette_radius as f32, !theme::light(), 0.45);
+        }
+        frame_resp.inner
     });
     // Screen readers hear the row picked with the arrows, while the text box keeps the focus.
     let (edit, chosen, run) = modal.inner;

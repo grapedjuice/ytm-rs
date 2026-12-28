@@ -2665,7 +2665,13 @@ impl App {
 
     fn bar_height(&self) -> f32 {
         let c = &self.look().chrome;
-        if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
+        if self.glass_on && crate::shader::glass_ready() {
+            68.0 + 16.0
+        } else if c.player_bar == crate::preset::PlayerBar::Floating {
+            c.bar_height + c.bar_margin[1]
+        } else {
+            c.bar_height
+        }
     }
 
     pub(super) fn open_manual_lyrics_dialog(&mut self) {
@@ -3169,6 +3175,26 @@ impl eframe::App for App {
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
         crate::shader::set_glass_on(self.glass_on);
+        crate::shader::set_liquid_params(match self.look().app.liquid {
+            Some(l) => {
+                let mut p = crate::shader::LiquidParams::default();
+                p.ior = l.ior;
+                p.bevel_width = l.bevel_width;
+                p.bevel_curve = l.bevel_curve;
+                p.bevel_slope = (p.bevel_slope * l.refraction).clamp(0.0, 4.0);
+                p.thickness = (p.thickness * l.refraction.max(0.1)).clamp(0.0, 48.0);
+                p.dispersion = l.dispersion;
+                p.specular = (l.fresnel * 1.6).clamp(0.0, 2.0);
+                p.glint = l.glint;
+                p.adaptive_tint = if l.adaptive_tint { if l.clear_mode { 0.45 } else { 0.85 } } else { 0.0 };
+                p.enabled = self.glass_on;
+                p
+            }
+            None => crate::shader::LiquidParams {
+                enabled: self.glass_on,
+                ..crate::shader::LiquidParams::default()
+            },
+        });
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
         self.sync_heart_likes(&ctx, now);
@@ -3329,11 +3355,12 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
+        let liquid_layout = self.glass_on && crate::shader::glass_ready();
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
-        let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
+        let beside_bar = (liquid_layout || (app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating)) && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
         let mut side_foot = None;
-        if !self.fullscreen && !beside_bar {
+        if !self.fullscreen && !beside_bar && !liquid_layout {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -3392,27 +3419,39 @@ impl eframe::App for App {
             let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
             let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
-            let side_frame = match app_style.sidebar {
-                SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
-                SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
-                SidebarStyle::Solid => egui::Frame::new().fill(look.solid()).stroke(border).inner_margin(side_margin),
-                SidebarStyle::Floating => egui::Frame::new()
-                    .fill(theme::panel(side_alpha.max(0.3)))
-                    .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
-                    .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
-                    .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
-                    .inner_margin(egui::Margin::symmetric(12, 14)),
+            let side_frame = if liquid_layout {
+                // Floating macOS Tahoe glass island — zero opaque black fill!
+                egui::Frame::new()
+                    .fill(Color32::TRANSPARENT)
+                    .outer_margin(egui::Margin { left: 12, right: 4, top: 12 + below, bottom: 12 })
+                    .inner_margin(egui::Margin::symmetric(14, 14))
+            } else {
+                match app_style.sidebar {
+                    SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
+                    SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
+                    SidebarStyle::Solid => egui::Frame::new().fill(look.solid()).stroke(border).inner_margin(side_margin),
+                    SidebarStyle::Floating => egui::Frame::new()
+                        .fill(theme::panel(side_alpha.max(0.3)))
+                        .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
+                        .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
+                        .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
+                        .inner_margin(egui::Margin::symmetric(12, 14)),
+                }
             };
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+            let side_w = if liquid_layout {
+                full_side - (full_side - shell::rail_w(self).max(76.0)) * collapse
+            } else {
+                full_side - (full_side - shell::rail_w(self)) * collapse
+            };
             let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
                 .show(ui, |ui| {
-                    if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
+                    if !liquid_layout && let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
                         // The cover's blur showing through the top of the sidebar, fading out.
                         let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
                         let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
@@ -3429,39 +3468,90 @@ impl eframe::App for App {
                 shell::sidebar_resize_settle(self, &ctx);
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
+            let mut queue_right_inset = 0.0_f32;
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
+                let r = if liquid_layout {
+                    egui::Rect::from_min_size(egui::pos2(screen.right() - 12.0 - w * q, screen.top() + 12.0), egui::vec2(w, screen.height() - self.bar_height() - 16.0))
+                } else {
+                    egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()))
+                };
                 self.queue_float = Some(r);
-                // Read before the drawer draws: a click closes its menus as they're drawn. The first
-                // sees one the sidebar already closed that way, the second one yet to draw.
                 let covered = ctx.any_popup_open() || egui::Popup::is_any_open(&ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
                 egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).constrain(false).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
-                    ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
-                    // Its top is still the window's top: the window moves by it, around the heading.
+                    if liquid_layout {
+                        let qp = ui.painter().with_clip_rect(screen);
+                        qp.add(
+                            egui::epaint::Shadow {
+                                offset: [0, 8],
+                                blur: 28,
+                                spread: 0,
+                                color: theme::shade(if light { 0.16 } else { 0.36 }),
+                            }
+                            .as_shape(r, egui::CornerRadius::same(26)),
+                        );
+                        crate::shader::frost(&qp, r, crate::shader::Frost { look: [3.8, 1.72, 1.05], radius: 26.0, opacity: 1.0, fade: 0.0 });
+                        qp.rect_filled(r, 26.0, theme::panel(if light { 0.14 } else { 0.07 }));
+                    } else if crate::shader::glass_ready() {
+                        let q_look = app_style.glass.menu.unwrap_or([3.8, 1.72, 1.05]);
+                        let qp = ui.painter().with_clip_rect(r.intersect(screen));
+                        crate::shader::frost(&qp, r, crate::shader::Frost { look: q_look, radius: 0.0, opacity: 1.0, fade: 0.0 });
+                        qp.rect_filled(r, 0.0, theme::panel(if light { 0.14 } else { 0.07 }));
+                        qp.vline(r.left(), r.y_range(), theme::glass_rim_stroke(!light, false));
+                        theme::liquid_sheen_rect(&qp, r, 0.0, !light, 0.55);
+                    } else {
+                        ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
+                    }
                     titlebar::drag_area(ui, egui::Rect::from_min_size(r.min, egui::vec2(r.width(), titlebar::HEIGHT)), "queue-float");
                     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r.shrink2(egui::vec2(14.0, 16.0))));
                     inner.set_clip_rect(r);
                     shell::queue_drawer(self, &mut inner);
                 });
-                // A click on the page closes it; the player bar, menus and dialogs don't.
                 let clicked = ctx.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten());
                 if !covered && clicked.is_some_and(|p| p.y < r.bottom() && ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
                     self.queue_open = false;
                 }
             } else if q > 0.01 {
-                // As wide as it was dragged, leaving the page room beside it.
                 let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;
                 let w = shell::queue_w(self, room);
+                let q_look = app_style.glass.menu.unwrap_or([3.8, 1.72, 1.05]);
+                let q_outer = if liquid_layout {
+                    egui::Margin { left: 4, right: 12, top: 12, bottom: 12 }
+                } else {
+                    egui::Margin::ZERO
+                };
                 let panel = egui::Panel::right("queue").resizable(false)
                     .exact_size(w * q)
-                    .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
+                    .frame(egui::Frame::new().fill(Color32::TRANSPARENT).outer_margin(q_outer).inner_margin(egui::Margin::symmetric(14, 16)))
                     .show_separator_line(false)
-                    .show(ui, |ui| shell::queue_drawer(self, ui));
-                // Once it's all the way out: the left edge drags.
+                    .show(ui, |ui| {
+                        let qr = ui.max_rect().expand2(egui::vec2(14.0, 16.0));
+                        let qp = ui.painter().with_clip_rect(screen);
+                        if liquid_layout {
+                            qp.add(
+                                egui::epaint::Shadow {
+                                    offset: [0, 8],
+                                    blur: 28,
+                                    spread: 0,
+                                    color: theme::shade(if light { 0.16 } else { 0.36 }),
+                                }
+                                .as_shape(qr, egui::CornerRadius::same(26)),
+                            );
+                            crate::shader::frost(&qp, qr, crate::shader::Frost { look: [3.8, 1.72, 1.05], radius: 26.0, opacity: 1.0, fade: 0.0 });
+                            qp.rect_filled(qr, 26.0, theme::panel(if light { 0.14 } else { 0.07 }));
+                        } else if crate::shader::glass_ready() {
+                            crate::shader::frost_contained(&qp, qr, crate::shader::Frost { look: q_look, radius: 0.0, opacity: 1.0, fade: 0.0 }, 0.0);
+                            qp.rect_filled(qr, 0.0, theme::panel(if light { 0.14 } else { 0.07 }));
+                            qp.vline(qr.left(), qr.y_range(), theme::glass_rim_stroke(!light, false));
+                        } else {
+                            qp.rect_filled(qr, 0.0, theme::panel(0.42));
+                        }
+                        shell::queue_drawer(self, ui)
+                    });
+                queue_right_inset = panel.response.rect.width();
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
@@ -3471,7 +3561,11 @@ impl eframe::App for App {
             }
             // After Up next, so a full-height drawer reaches the window's bottom beside the
             // floating player bar instead of stopping above it (#1217).
-            if beside_bar {
+            if liquid_layout {
+                // Full-bleed! Do NOT reserve a bottom Panel — the capsule hovers directly OVER CentralPanel.
+                floating_slot = Some(shell::liquid_bar_rect(screen, side.response.rect.width(), queue_right_inset, np));
+                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
+            } else if beside_bar {
                 let [x, y] = look.chrome.bar_margin;
                 let r = egui::Panel::bottom("player").resizable(false)
                     .exact_size(self.bar_height())
@@ -3484,13 +3578,17 @@ impl eframe::App for App {
                 floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
                 side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
             }
-            let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
+            let sheet = if liquid_layout {
+                (Color32::TRANSPARENT, 0)
+            } else {
+                app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8))
+            };
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if liquid_layout { 20 } else { 28 }, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
-                    let glass = crate::shader::glass_ready() && !light;
-                    let under_top = glass && app_style.glass.top_bar.is_some();
-                    let under_bar = glass && app_style.glass.bar.is_some() && floating_slot.is_some();
+                    let glass = self.glass_on && crate::shader::glass_ready();
+                    let under_top = glass;
+                    let under_bar = glass && floating_slot.is_some();
                     // The page is one place in either arrangement, so where it's scrolled to (and
                     // the rest of what it remembers) stays when a theme switches between them.
                     let page_id = egui::Id::unique("main-page");
@@ -3503,7 +3601,7 @@ impl eframe::App for App {
                     }
                     // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
-                    let row_h = app_style.search_look.height.max(42.0) + 6.0;
+                    let row_h = if liquid_layout { 50.0 } else { app_style.search_look.height.max(42.0) + 6.0 };
                     let top = if under_top { screen.top() } else { panel.top() + row_h };
                     let bottom = if under_bar { screen.bottom() } else { panel.bottom() };
                     let page_rect = egui::Rect::from_min_max(egui::pos2(panel.left(), top), egui::pos2(panel.right(), bottom));
@@ -3528,11 +3626,14 @@ impl eframe::App for App {
                 shell::macos_sidebar_button(self, ui, r);
             }
         }
+        if liquid_layout && covered && !self.fullscreen {
+            floating_slot = Some(shell::liquid_bar_rect(screen, 0.0, 0.0, 1.0));
+        }
         if let Some(r) = floating_slot {
             let mut builder = egui::UiBuilder::new().max_rect(r);
             if let Some(layer) = over_np {
                 builder = builder.layer_id(layer);
-                bar_layer_state(&ctx, layer, shell::floating_rect(self.look(), r));
+                bar_layer_state(&ctx, layer, if liquid_layout { r } else { shell::floating_rect(self.look(), r) });
             }
             let mut bar = ui.new_child(builder);
             bar.set_clip_rect(screen);

@@ -1317,11 +1317,11 @@ impl Default for Chrome {
         Self {
             glass: 1.0,
             radius: 18.0,
-            player_bar: PlayerBar::Docked,
-            bar_height: 72.0,
-            bar_radius: 18.0,
+            player_bar: PlayerBar::Floating,
+            bar_height: 68.0,
+            bar_radius: 34.0,
             bar_color: String::new(),
-            bar_margin: [14.0, 14.0],
+            bar_margin: [0.0, 16.0],
             bar_max_px: None,
             bar_align: BarAlign::Window,
             progress_at: ProgressAt::Top,
@@ -1514,6 +1514,8 @@ pub struct AppStyle {
     pub header_title_px: f32,
     /// What really frosts what's behind it (OpenGL; elsewhere the plain tint stands in).
     pub glass: GlassLook,
+    /// Optional Apple Liquid Glass optical tuning parameters (ignored by older builds if omitted).
+    pub liquid: Option<LiquidLook>,
     /// Things loading show a shape morphing, not a spinner.
     pub morph_loader: bool,
     /// Corners on the cover, search box, rows, menus and toasts are squircles (`corner-shape: superellipse(2)`).
@@ -1617,6 +1619,47 @@ pub struct GlassLook {
     pub instrumental: Option<[f32; 3]>,
     /// The search box itself.
     pub search: Option<[f32; 3]>,
+}
+
+/// Optional Apple Liquid Glass optical tuning parameters (iOS 26 / macOS Tahoe).
+/// All fields default cleanly so existing JSON themes stay 100% backward-compatible.
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LiquidLook {
+    /// Overall refraction displacement multiplier (0.0..=2.0).
+    pub refraction: f32,
+    /// Bezel-masked RGB chromatic dispersion (0.0..=0.08).
+    pub dispersion: f32,
+    /// Curved meniscus bezel width in logical px (4.0..=48.0).
+    pub bevel_width: f32,
+    /// Superellipse height curve exponent (2.0..=4.0; higher = flatter interior plateau).
+    pub bevel_curve: f32,
+    /// Index of refraction (1.0..=1.6; UI sweet spot 1.18..=1.45).
+    pub ior: f32,
+    /// Schlick Fresnel grazing rim intensity (0.0..=1.0).
+    pub fresnel: f32,
+    /// Pointer-reactive directional specular glint intensity (0.0..=1.0).
+    pub glint: f32,
+    /// Content-aware backdrop luminance adaptive tinting.
+    pub adaptive_tint: bool,
+    /// Clear (high refraction, low tint) vs. Tinted (higher legibility scrim) mode.
+    pub clear_mode: bool,
+}
+
+impl Default for LiquidLook {
+    fn default() -> Self {
+        Self {
+            refraction: 1.0,
+            dispersion: 0.032,
+            bevel_width: 22.0,
+            bevel_curve: 3.0,
+            ior: 1.32,
+            fresnel: 0.42,
+            glint: 0.42,
+            adaptive_tint: true,
+            clear_mode: true,
+        }
+    }
 }
 
 /// Buttons in general.
@@ -1974,11 +2017,11 @@ impl Default for AppStyle {
             font: "inter".into(),
             page_bg: PageBg::Solid,
             page_dim: None,
-            sidebar: SidebarStyle::Transparent,
-            sidebar_alpha: 0.28,
+            sidebar: SidebarStyle::Floating,
+            sidebar_alpha: 0.14,
             sidebar_border: 0.0,
             sidebar_full_height: false,
-            bar_alpha: 1.0,
+            bar_alpha: 0.14,
             bar_border: false,
             nav: NavStyle::Pill,
             chip: ChipStyle::Pill,
@@ -2020,6 +2063,7 @@ impl Default for AppStyle {
             immersive_header: None,
             header_title_px: 40.0,
             glass: GlassLook::default(),
+            liquid: None,
             morph_loader: false,
             squircle: false,
             scrollbar_color: String::new(),
@@ -2525,6 +2569,16 @@ pub fn sanitize(p: &mut Preset) -> usize {
     fix.range(&mut a.card_look.play_glyph_px, 1.0, 400.0, d.app.card_look.play_glyph_px);
     fix.range(&mut a.card_look.play_px, 1.0, 1000.0, d.app.card_look.play_px);
     fix.range(&mut a.row_look.height, 8.0, 1000.0, d.app.row_look.height);
+    if let Some(lq) = &mut a.liquid {
+        let dl = LiquidLook::default();
+        fix.range(&mut lq.refraction, 0.0, 2.0, dl.refraction);
+        fix.range(&mut lq.dispersion, 0.0, 0.08, dl.dispersion);
+        fix.range(&mut lq.bevel_width, 4.0, 48.0, dl.bevel_width);
+        fix.range(&mut lq.bevel_curve, 2.0, 4.0, dl.bevel_curve);
+        fix.range(&mut lq.ior, 1.0, 1.6, dl.ior);
+        fix.range(&mut lq.fresnel, 0.0, 1.0, dl.fresnel);
+        fix.range(&mut lq.glint, 0.0, 1.0, dl.glint);
+    }
 
     fix.0
 }

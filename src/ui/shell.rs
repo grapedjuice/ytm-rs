@@ -288,6 +288,174 @@ fn page_art_dim(dim: f32, brightness: f32) -> f32 {
     dim * crate::art::readable_dim(brightness * dim * (1.0 - 0.335))
 }
 
+/// Smooth multi-ring radial glow mesh for the iridescent Apple Music aurora backdrop.
+fn aurora_orb(painter: &egui::Painter, center: Pos2, rx: f32, ry: f32, color: Color32, alpha: f32) {
+    const STEPS: usize = 52;
+    const RINGS: [(f32, f32); 5] = [(0.0, 1.0), (0.24, 0.88), (0.50, 0.54), (0.76, 0.18), (1.0, 0.0)];
+    let base = theme::with_alpha(color, alpha);
+    let mut m = egui::Mesh::default();
+    for &(t, a) in &RINGS {
+        let c = base.gamma_multiply(a);
+        for i in 0..STEPS {
+            let (sin, cos) = (i as f32 / STEPS as f32 * std::f32::consts::TAU).sin_cos();
+            m.colored_vertex(center + vec2(cos * rx, sin * ry) * t, c);
+        }
+    }
+    let at = |ring: usize, i: usize| (ring * STEPS + i % STEPS) as u32;
+    for ring in 0..RINGS.len() - 1 {
+        for i in 0..STEPS {
+            m.add_triangle(at(ring, i), at(ring, i + 1), at(ring + 1, i));
+            m.add_triangle(at(ring, i + 1), at(ring + 1, i + 1), at(ring + 1, i));
+        }
+    }
+    painter.add(m);
+}
+
+/// Sweeping high-contrast luminous wave ribbon inspired by `kube.io` Image 3 so every
+/// floating glass pill, orb, sidebar, and player capsule bends vivid ribbons of color.
+#[allow(clippy::too_many_arguments)]
+fn aurora_wave_ribbon(
+    painter: &egui::Painter,
+    screen: Rect,
+    base_y_frac: f32,
+    amp_frac: f32,
+    freq: f32,
+    phase: f32,
+    half_width_px: f32,
+    tilt_frac: f32,
+    c_left: Color32,
+    c_mid: Color32,
+    c_right: Color32,
+    alpha: f32,
+) {
+    const SEGS: usize = 56;
+    // 5 cross-section bands: outer clear -> feather -> bright luminous core -> feather -> outer clear
+    const BANDS: [(f32, f32); 5] = [(-1.0, 0.0), (-0.48, 0.42), (0.0, 1.0), (0.48, 0.42), (1.0, 0.0)];
+    let w = screen.width().max(1.0);
+    let h = screen.height().max(1.0);
+    let overscan = 120.0;
+    let total_w = w + overscan * 2.0;
+
+    let mut mesh = egui::Mesh::default();
+    let sample_pos = |u: f32| -> Pos2 {
+        let x = screen.left() - overscan + total_w * u;
+        let y_wave = (u * freq * std::f32::consts::TAU + phase).sin() * (h * amp_frac)
+            + (u * freq * 0.55 * std::f32::consts::TAU - phase * 0.65).cos() * (h * amp_frac * 0.38);
+        let y_tilt = (u - 0.5) * h * tilt_frac;
+        pos2(x, screen.top() + h * base_y_frac + y_wave + y_tilt)
+    };
+    let sample_color = |u: f32| -> Color32 {
+        if u < 0.5 {
+            c_left.lerp_to_gamma(c_mid, u * 2.0)
+        } else {
+            c_mid.lerp_to_gamma(c_right, (u - 0.5) * 2.0)
+        }
+    };
+
+    let cols = BANDS.len() as u32;
+    for i in 0..=SEGS {
+        let u = i as f32 / SEGS as f32;
+        let p0 = sample_pos(u);
+        let p1 = sample_pos((u + 0.01).min(1.0));
+        let pm = sample_pos((u - 0.01).max(0.0));
+        let tangent = (p1 - pm).normalized();
+        let normal = vec2(-tangent.y, tangent.x);
+        // Gentle width undulation keeps the ribbon organic and fluid.
+        let rib_w = half_width_px * (0.82 + 0.28 * (u * std::f32::consts::PI * 2.3 + phase * 0.8).sin());
+        let base_c = theme::with_alpha(sample_color(u), alpha);
+        for &(offset, falloff) in &BANDS {
+            mesh.colored_vertex(p0 + normal * (offset * rib_w), base_c.gamma_multiply(falloff));
+        }
+        if i > 0 {
+            let row = i as u32 * cols;
+            let prev = row - cols;
+            for b in 0..(cols - 1) {
+                mesh.add_triangle(prev + b, prev + b + 1, row + b);
+                mesh.add_triangle(prev + b + 1, row + b + 1, row + b);
+            }
+        }
+    }
+    painter.add(mesh);
+}
+
+/// Funky, bold, crisp Image-3-inspired Liquid Wave Aurora across the full window:
+/// sweeping electric magenta, hot pink, royal violet, cobalt blue, and deep cyan
+/// luminous ribbons so every floating glass pill bends dramatic stripes of color.
+fn paint_aurora_backdrop(painter: &egui::Painter, screen: Rect, now: f64, light: bool, opacity: f32) {
+    let w = screen.width().max(1.0);
+    let h = screen.height().max(1.0);
+    let t = now as f32;
+    let base = if light {
+        Color32::from_rgb(236, 232, 255)
+    } else {
+        Color32::from_rgb(8, 10, 28)
+    };
+    painter.rect_filled(screen, 0.0, theme::with_alpha(base, opacity));
+
+    let p = |fx: f32, fy: f32| pos2(screen.left() + w * fx, screen.top() + h * fy);
+    let (magenta, hot_pink, violet, cobalt, cyan, electric_blue) = if light {
+        (
+            Color32::from_rgb(236, 48, 186),
+            Color32::from_rgb(255, 76, 156),
+            Color32::from_rgb(138, 66, 255),
+            Color32::from_rgb(42, 102, 255),
+            Color32::from_rgb(14, 210, 240),
+            Color32::from_rgb(88, 148, 255),
+        )
+    } else {
+        (
+            Color32::from_rgb(238, 28, 178),
+            Color32::from_rgb(255, 58, 148),
+            Color32::from_rgb(128, 44, 255),
+            Color32::from_rgb(32, 92, 255),
+            Color32::from_rgb(12, 224, 248),
+            Color32::from_rgb(56, 132, 255),
+        )
+    };
+
+    // Deep luminous base color fields (tighter contrast anchors).
+    let orb_a = if light { 0.42 } else { 0.62 } * opacity;
+    aurora_orb(painter, p(0.16 + 0.06 * (t * 0.14).sin(), 0.24 + 0.06 * (t * 0.11).cos()), w * 0.42, h * 0.50, cobalt, orb_a);
+    aurora_orb(painter, p(0.84 + 0.06 * (t * 0.13 + 1.2).cos(), 0.18 + 0.06 * (t * 0.10 + 0.7).sin()), w * 0.40, h * 0.48, magenta, orb_a * 0.96);
+    aurora_orb(painter, p(0.76 + 0.07 * (t * 0.16 + 2.4).sin(), 0.84 + 0.05 * (t * 0.12 + 1.7).cos()), w * 0.44, h * 0.48, violet, orb_a * 0.92);
+    aurora_orb(painter, p(0.20 + 0.07 * (t * 0.15 + 3.8).cos(), 0.80 + 0.06 * (t * 0.13 + 2.9).sin()), w * 0.42, h * 0.48, cyan, orb_a * 0.88);
+
+    // Sweeping crisp high-contrast wave ribbons (Image 3 energy!).
+    let rib_a = if light { 0.54 } else { 0.76 } * opacity;
+    let scale_h = (h * 0.13).clamp(72.0, 150.0);
+    aurora_wave_ribbon(
+        painter, screen, 0.22, 0.11, 1.05, t * 0.19,
+        scale_h * 1.15, 0.16,
+        cobalt, violet, magenta,
+        rib_a * 0.88,
+    );
+    aurora_wave_ribbon(
+        painter, screen, 0.48, 0.14, 1.25, t * 0.23 + 1.6,
+        scale_h * 0.88, -0.22,
+        cyan, hot_pink, cobalt,
+        rib_a,
+    );
+    aurora_wave_ribbon(
+        painter, screen, 0.76, 0.11, 1.10, -t * 0.17 + 3.1,
+        scale_h * 0.96, 0.12,
+        electric_blue, magenta, cyan,
+        rib_a * 0.92,
+    );
+    // Razor-crisp bright highlight crest ribbon crossing top search bar & bottom player capsule.
+    aurora_wave_ribbon(
+        painter, screen, 0.36, 0.16, 1.45, -t * 0.21 + 0.8,
+        scale_h * 0.42, 0.28,
+        cyan, hot_pink, violet,
+        (if light { 0.44 } else { 0.62 }) * opacity,
+    );
+    aurora_wave_ribbon(
+        painter, screen, 0.86, 0.08, 1.35, t * 0.25 + 4.4,
+        scale_h * 0.46, -0.14,
+        magenta, cyan, hot_pink,
+        (if light { 0.48 } else { 0.68 }) * opacity,
+    );
+}
+
 pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     use crate::preset::BgMode;
     background_clock(app, now);
@@ -306,25 +474,17 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     let base = if light { 1.0 } else { (look.app.page_dim.unwrap_or(b.page_dim) * app.bg_brightness).clamp(0.02, 1.0) };
     let dim_for = |brightness: f32| if light || !app.dim_bright { base } else { page_art_dim(base, brightness) };
     let dim = dim_for(app.art_brightness);
-    // Windows' material shows through instead of the theme's colour, lightly tinted.
-    if crate::backdrop::shows() {
-        painter.rect_filled(screen, 0.0, if light { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
-        // Windows' dark material, over a bright desktop.
-        theme::set_behind(Color32::from_gray(44));
-        return;
-    }
     let art = matches!(mode, BgMode::Kawarp | BgMode::CoverStatic | BgMode::CoverFullbleed);
     let bg = app.bg.as_ref().filter(|_| art);
+    let glass = app.glass_on && crate::shader::glass_ready();
+    let shade_top = if glass { 0.02 } else { PAGE_SHADE_TOP };
     theme::set_behind(match (&bg, mode) {
         // Where the lists start, under little of the shade below.
-        (Some(bg), _) => Color32::from_gray((bg.light() * dim * (1.0 - PAGE_SHADE_TOP) * 255.0) as u8),
-        (None, BgMode::Solid) => base_color(app),
-        _ => theme::over(theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid()),
+        (Some(bg), _) => Color32::from_gray((bg.light() * dim * (1.0 - shade_top) * 255.0) as u8),
+        (None, BgMode::Solid) if !glass => base_color(app),
+        _ if light => Color32::from_rgb(236, 239, 250),
+        _ => Color32::from_rgb(18, 22, 44),
     });
-    // The art is drawn opaque over all of it (alpha 1): the colour would never show.
-    if bg.is_none() {
-        painter.rect_filled(screen, 0.0, base_color(app));
-    }
     if let Some(bg) = bg {
         let blend = app.art_blend_at(now);
         let level = if app.reactive_bg && app.playing() { (app.audio.status.level() - b.beat_threshold).max(0.0) * b.reactive } else { 0.0 };
@@ -349,25 +509,38 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
                 alpha: 1.0,
             },
         );
-    } else if mode == BgMode::Solid {
-        // Plain colour: nothing over it.
-    } else {
-        vgradient(&painter, screen, theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid());
-    }
-    if light {
-        // A solid theme's light colour needs no wash.
-        if mode != BgMode::Solid {
-            // Background brightness thins or thickens it (212 at 100%).
+        if light {
             let wash = 1.0 - (1.0 - 212.0 / 255.0) / app.bg_brightness;
             painter.rect_filled(screen, 0.0, Color32::from_white_alpha((wash * 255.0).round() as u8));
+        } else {
+            // Keep text readable while letting vivid Kawarp colours shine brightly through zero-blur Liquid Glass.
+            let (top_s, bot_s) = if glass { (0.02, 0.12) } else { (PAGE_SHADE_TOP, 0.55) };
+            vgradient(&painter, screen, theme::shade(top_s), theme::shade(bot_s));
         }
-    } else if mode != BgMode::Solid {
-        // Keep text readable: darken toward the bottom and under the sidebar.
-        vgradient(&painter, screen, theme::shade(PAGE_SHADE_TOP), theme::shade(0.55));
+    } else if glass || crate::backdrop::shows() {
+        // Never paint a dead flat olive-gray or black backdrop when Liquid Glass is active!
+        // Always provide a rich iridescent Apple Music aurora for true optical refraction.
+        let opacity = if crate::backdrop::shows() { 0.86 } else { 1.0 };
+        let drift_t = if app.anim_bg { now } else { 0.0 };
+        paint_aurora_backdrop(&painter, screen, drift_t, light, opacity);
+        if app.anim_bg {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    } else {
+        painter.rect_filled(screen, 0.0, base_color(app));
+        if mode != BgMode::Solid {
+            vgradient(&painter, screen, theme::with_alpha(app.accent_color(), 0.18 * dim / 0.5), look.solid());
+        }
+        if light && mode != BgMode::Solid {
+            let wash = 1.0 - (1.0 - 212.0 / 255.0) / app.bg_brightness;
+            painter.rect_filled(screen, 0.0, Color32::from_white_alpha((wash * 255.0).round() as u8));
+        } else if mode != BgMode::Solid {
+            vgradient(&painter, screen, theme::shade(PAGE_SHADE_TOP), theme::shade(0.55));
+        }
     }
     // A theme's own gradients over the pages.
     // A wash meant for dark pages would only dirty light ones.
-    if let Some([a, px]) = look.app.page_wash.filter(|_| !light) {
+    if let Some([a, px]) = look.app.page_wash.filter(|_| !light && !glass) {
         let c = crate::preset::paint(&look.app.page_wash_color, app.accent_color());
         vgradient(&painter, Rect::from_min_size(screen.min, vec2(screen.width(), px)), theme::with_alpha(c, a), Color32::TRANSPARENT);
     }
@@ -465,12 +638,24 @@ impl NavLook {
 
 /// A nav item's background in the theme's nav style; returns its icon colour.
 /// `h` and `s` are the hover and selected animations (0..1).
-fn nav_bg(ui: &Ui, look: NavLook, rect: Rect, h: f32, s: f32) -> Color32 {
+/// When `suppress_active_fill` is true, static per-row active fills are skipped so the
+/// continuous sliding liquid pill is the sole active highlight (zero double pill).
+fn nav_bg(ui: &Ui, look: NavLook, rect: Rect, h: f32, s: f32, suppress_active_fill: bool) -> Color32 {
     use crate::preset::NavStyle;
     let (nav_r, accent) = (look.radius, look.accent);
     let icon_fg = theme::lerp_color(theme::text_dim(), theme::text(), (h + s).min(1.0));
-    if look.outline > 0.0 && h + s > 0.0 {
+    if look.outline > 0.0 && h + s > 0.0 && !suppress_active_fill {
         ui.painter().rect_stroke(rect, nav_r, egui::Stroke::new(1.0, theme::glass(look.outline * (h + s).min(1.0))), egui::StrokeKind::Inside);
+    }
+    if suppress_active_fill {
+        let hover_alpha = (look.hover * h * (1.0 - s * 0.65)).clamp(0.0, 0.10);
+        if hover_alpha > 0.002 {
+            ui.painter().rect_filled(rect, 16.0_f32.min(rect.height() * 0.5), theme::glass(hover_alpha));
+        }
+        return match look.style {
+            NavStyle::Text => theme::lerp_color(icon_fg, accent, s),
+            _ => icon_fg,
+        };
     }
     match look.style {
         NavStyle::Text => {
@@ -681,6 +866,61 @@ fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> 
 /// and covers keep their column (24 pt from the left) and the labels fade and clip.
 pub fn sidebar(app: &mut App, ui: &mut Ui) {
     const ICON_X: f32 = 24.0;
+    let sidebar_style = app.look().app.sidebar;
+    let flat_sidebar = flat_bar_color(app).is_some();
+    let liquid_sidebar = app.glass_on && crate::shader::glass_ready() && !flat_sidebar;
+    if liquid_sidebar {
+        // Floating macOS Tahoe Liquid Glass sidebar island (26px squircle, pure optical crystal).
+        let screen = ui.ctx().content_rect();
+        let frost_rect = ui.max_rect().expand2(vec2(14.0, 14.0)).intersect(screen);
+        let radius = 26.0;
+        let bg_painter = ui.painter().with_clip_rect(screen);
+        bg_painter.add(
+            egui::epaint::Shadow {
+                offset: [0, 8],
+                blur: 28,
+                spread: 0,
+                color: theme::shade(if theme::light() { 0.14 } else { 0.34 }),
+            }
+            .as_shape(frost_rect, egui::CornerRadius::same(radius as u8)),
+        );
+        crate::shader::frost(
+            ui.painter(),
+            frost_rect,
+            crate::shader::Frost { look: [3.8, 1.72, 1.05], radius, opacity: 1.0, fade: 0.0 },
+        );
+        let tint_alpha = if theme::light() { 0.12 } else { 0.06 };
+        ui.painter().rect_filled(frost_rect, radius, theme::panel(tint_alpha));
+    } else if let Some(glass_look) = theme::effective_glass(app.look().app.glass.top_bar, [3.8, 1.72, 1.05]).filter(|_| !flat_sidebar) {
+        let screen = ui.ctx().content_rect();
+        let r = ui.max_rect().expand2(vec2(14.0, 0.0));
+        let is_floating = sidebar_style == crate::preset::SidebarStyle::Floating;
+        let frost_rect = if is_floating {
+            r.expand2(vec2(0.0, 14.0)).intersect(screen)
+        } else {
+            Rect::from_min_max(pos2(r.left(), screen.top()), pos2(r.right(), r.bottom().max(ui.clip_rect().bottom())))
+        };
+        let radius = if is_floating { theme::panel_radius().max(12) as f32 } else { 0.0 };
+        crate::shader::frost_contained(
+            ui.painter(),
+            frost_rect,
+            crate::shader::Frost { look: glass_look, radius, opacity: 1.0, fade: 0.0 },
+            0.0,
+        );
+        let tint_alpha = if theme::light() { 0.10 } else { 0.05 };
+        ui.painter().rect_filled(frost_rect, radius, theme::panel(tint_alpha));
+        if is_floating {
+            ui.painter().rect_stroke(frost_rect, radius, egui::Stroke::new(1.0, theme::glass(0.10)), egui::StrokeKind::Inside);
+            theme::liquid_sheen_rect(ui.painter(), frost_rect, radius, !theme::light(), 0.35);
+        } else {
+            let px = 1.0 / ui.ctx().pixels_per_point();
+            ui.painter().vline(
+                frost_rect.right() - px * 0.5,
+                frost_rect.y_range(),
+                egui::Stroke::new(px, theme::glass(0.08)),
+            );
+        }
+    }
     let t = sidebar_collapse(app, ui.ctx());
     let collapsed = is_rail(app);
     let rail_w = rail_w(app);
@@ -748,7 +988,55 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let p = app.page.clone();
     let logged_in = app.logged_in;
     let settings_open = app.settings_open;
-    let nav = |ui: &mut Ui, glyph: char, label: &str, page: Page, selected: bool, go_to: &mut Option<Page>| {
+
+    // Sliding morphing mercury liquid pill painted BEFORE nav labels/icons so glyphs stay razor-crisp on top.
+    let pill_target_id = egui::Id::unique("nav-liquid-pill-target");
+    let pill_last_id = egui::Id::unique("nav-liquid-pill-last");
+    let prev_pill_target = ui.ctx().data(|d| d.get_temp::<Option<(f32, f32)>>(pill_target_id)).flatten();
+    let pill_vis = theme::anim_bool(ui.ctx(), "nav-liquid-pill-vis", liquid_sidebar && prev_pill_target.is_some(), 0.16);
+    if liquid_sidebar && pill_vis > 0.005 {
+        let target_yh = prev_pill_target.or_else(|| ui.ctx().data(|d| d.get_temp::<(f32, f32)>(pill_last_id)));
+        if let Some((target_y, target_h)) = target_yh {
+            let (cur_y, cur_h, vel_y) = theme::spring_rect_y(ui.ctx(), "nav-liquid-pill", target_y, target_h, theme::SpringConfig::fluid());
+            let stretch = (vel_y.abs() * 0.0005).min(0.18);
+            let pill_left = ui.cursor().left() + item.side_margin;
+            let pill_w = (ui.available_width() - 2.0 * item.side_margin).max(16.0);
+            let draw_h = cur_h * (1.0 + stretch);
+            let draw_w = pill_w * (1.0 - stretch * 0.42);
+            let pill_rect = Rect::from_center_size(pos2(pill_left + pill_w * 0.5, cur_y + cur_h * 0.5), vec2(draw_w, draw_h));
+            // Concentric radius: sidebar outer radius 26px minus 10px padding -> 16px (capped to capsule).
+            let pill_r = 16.0_f32.min(pill_rect.height() * 0.5);
+            let pnt = ui.painter();
+            pnt.add(
+                egui::epaint::Shadow {
+                    offset: [0, 4],
+                    blur: 14,
+                    spread: 0,
+                    color: theme::shade(if theme::light() { 0.10 * pill_vis } else { 0.28 * pill_vis }),
+                }
+                .as_shape(pill_rect, egui::CornerRadius::same(pill_r as u8)),
+            );
+            crate::shader::frost_droplet(pnt, pill_rect, pill_r, pill_vis * 0.85);
+            let body_a = if theme::light() { 0.22 } else { 0.11 } * pill_vis;
+            let body_c = if theme::light() {
+                Color32::from_rgba_unmultiplied(255, 255, 255, (body_a * 255.0) as u8)
+            } else {
+                Color32::from_rgba_unmultiplied(245, 248, 255, (body_a * 255.0) as u8)
+            };
+            pnt.rect_filled(pill_rect, pill_r, body_c);
+            theme::liquid_sheen_rect(pnt, pill_rect, pill_r, !theme::light(), 0.28 * pill_vis);
+            let rim_a = (if theme::light() { 0.08 } else { 0.14 }) * pill_vis;
+            let rim_c = if theme::light() {
+                Color32::from_black_alpha((rim_a * 255.0) as u8)
+            } else {
+                Color32::from_white_alpha((rim_a * 255.0) as u8)
+            };
+            pnt.rect_stroke(pill_rect, pill_r, egui::Stroke::new(0.75, rim_c), egui::StrokeKind::Inside);
+        }
+    }
+
+    let mut active_nav_target: Option<(f32, f32)> = None;
+    let nav = |ui: &mut Ui, glyph: char, label: &str, page: Page, selected: bool, go_to: &mut Option<Page>, active_nav_target: &mut Option<(f32, f32)>| {
         // Settings open over the page, the page's row isn't the one you're on.
         let selected = selected && (page == Page::Settings || !settings_open);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), nav_h), Sense::click());
@@ -782,12 +1070,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         // `side_margin` insets: so the icons line up with the menu button and the covers
         // (on the rail too, centred in their highlight there) (#440).
         let rect = rect.shrink2(vec2(item.side_margin, 0.0));
-        let fill_rect = if item.hover_zoom != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (item.hover_zoom - 1.0) * h)) } else { rect };
-        let icon_fg = nav_bg(ui, look, fill_rect, h, s);
-        if item.press > 0.0 && resp.is_pointer_button_down_on() {
-            ui.painter().rect_filled(rect, look.radius, theme::glass(item.press));
+        if selected {
+            *active_nav_target = Some((rect.top(), rect.height()));
         }
-        widgets::focus_ring(ui, &resp, rect, look.radius);
+        let fill_rect = if item.hover_zoom != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (item.hover_zoom - 1.0) * h)) } else { rect };
+        let icon_fg = nav_bg(ui, look, fill_rect, h, s, liquid_sidebar);
+        if item.press > 0.0 && resp.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect, if liquid_sidebar { 16.0_f32.min(rect.height() * 0.5) } else { look.radius }, theme::glass(item.press));
+        }
+        widgets::focus_ring(ui, &resp, rect, if liquid_sidebar { 16.0_f32.min(rect.height() * 0.5) } else { look.radius });
         let icon_fg = theme::with_alpha(icon_fg, lerp(idle..=1.0, (h + s).min(1.0)));
         let slid = item.slide * h;
         let icon_y = if under.is_some() { rect.center().y - 9.0 } else { rect.center().y };
@@ -799,7 +1090,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             let fg = theme::lerp_color(theme::text_dim(), theme::text(), (h + s).min(1.0));
             let fg = match look.style {
                 crate::preset::NavStyle::Text => theme::lerp_color(fg, look.accent, s),
-                crate::preset::NavStyle::Inverse => theme::lerp_color(fg, theme::on_text(), s),
+                crate::preset::NavStyle::Inverse if !liquid_sidebar => theme::lerp_color(fg, theme::on_text(), s),
                 _ => fg,
             };
             let at = pos2(x0 + 48.0 + slid, rect.center().y - text.size().y / 2.0);
@@ -809,15 +1100,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             *go_to = Some(page);
         }
     };
-    nav(ui, icon::HOUSE, crate::tr!("settings-home"), Page::Home, matches!(p, Page::Home | Page::ListenAgain(_)), &mut go_to);
-    nav(ui, icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::NewReleases | Page::Mood(_)), &mut go_to);
-    nav(ui, icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_)), &mut go_to);
+    nav(ui, icon::HOUSE, crate::tr!("settings-home"), Page::Home, matches!(p, Page::Home | Page::ListenAgain(_)), &mut go_to, &mut active_nav_target);
+    nav(ui, icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::NewReleases | Page::Mood(_)), &mut go_to, &mut active_nav_target);
+    nav(ui, icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_)), &mut go_to, &mut active_nav_target);
     let jam_label = match app.jam.member_count() {
         n if app.jam.active() && n > 0 => crate::tr!("jam-listening-count", count = n),
         _ => crate::tr!("nav-listen-together").to_owned(),
     };
-    nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
-    nav(ui, icon::CHART, crate::tr!("nav-recap"), Page::Recap, p == Page::Recap, &mut go_to);
+    nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to, &mut active_nav_target);
+    nav(ui, icon::CHART, crate::tr!("nav-recap"), Page::Recap, p == Page::Recap, &mut go_to, &mut active_nav_target);
 
     let transferring = super::transfer::sidebar_visible(app, ui.input(|i| i.time));
     // A downloaded update (Restart), or for a packaged copy a new one that's out (its notes).
@@ -873,7 +1164,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     }
                 } else {
                     ui.multiply_opacity(2.0 * t - 1.0);
-                    nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut go_to);
+                    nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut go_to, &mut active_nav_target);
                     if go_to.is_some() {
                         app.settings_tab = super::pages::SettingsTab::Account;
                         app.settings_page = true;
@@ -1053,7 +1344,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     }
     let mut restart = false;
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-        nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open, &mut go_to);
+        nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open, &mut go_to, &mut active_nav_target);
         if transferring {
             super::transfer::sidebar_card(app, ui, collapsed, a, icon_x);
         }
@@ -1099,6 +1390,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         }
     });
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(pill_target_id, active_nav_target);
+        if let Some(yh) = active_nav_target {
+            d.insert_temp(pill_last_id, yh);
+        }
+    });
+    if active_nav_target != prev_pill_target {
+        ui.ctx().request_repaint();
+    }
     if restart {
         app.restart_to_update(ui.ctx());
     }
@@ -1280,6 +1580,7 @@ const TOP_FROST_BELOW: f32 = 20.0;
 const TOP_FROST_TAME: f32 = 1.0;
 
 pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
+    sync_pointer(ui.ctx());
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
     // is now playing's: the button doesn't come back to the row meanwhile.
@@ -1297,11 +1598,16 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     let search_h = app.look().app.search_look.height;
     // What the theme puts behind the row, under its widgets.
     let flat = flat_bar_color(app);
-    let glass = app.look().app.glass.top_bar.filter(|_| !theme::light() && flat.is_none());
+    let liquid_top = app.glass_on && crate::shader::glass_ready() && flat.is_none();
+    let glass = if flat.is_none() && !liquid_top {
+        theme::effective_glass(app.look().app.glass.top_bar, [3.8, 1.72, 1.05])
+    } else {
+        None
+    };
     // The page runs under the row only with working glass; without it, it starts below.
     let under = glass.filter(|_| crate::shader::glass_ready());
-    if tb.capsule_px.is_none() && (tb.band.is_some() || under.is_some()) && !theme::light() {
-        let shade = |a: f32| flat.map_or_else(|| theme::shade(a), |c| theme::with_alpha(c, a));
+    if !liquid_top && tb.capsule_px.is_none() && (tb.band.is_some() || under.is_some()) {
+        let shade = |a: f32| flat.map_or_else(|| theme::panel(a), |c| theme::with_alpha(c, a));
         let r = ui.max_rect();
         let screen = ui.ctx().content_rect();
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
@@ -1314,16 +1620,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             ui.interact(back, ui.scope_id().with("band-back"), Sense::click_and_drag());
             // It runs up over the window's top, so it moves the window as the title bar would.
             super::titlebar::drag_area_over_search(ui, back, "band-back");
-            // Fully blurred behind everything in the row, then fading out a little way into the
-            // page below it, so what scrolls up dissolves before it reaches the controls and
-            // the frost never ends in a line. It's there only once the page has moved, so at
-            // rest the row is clear.
             let row_bottom = r.top() + search_h.max(42.0) + 6.0;
             let frosted = band.with_max_y(row_bottom + TOP_FROST_BELOW);
             let look = [g[0].max(MIN_TOP_BLUR), g[1], g[2]];
             crate::shader::frost_under_controls(ui.painter(), frosted, crate::shader::Frost { look, radius: 0.0, opacity: scrolled, fade: TOP_FROST_BELOW + 12.0 }, 28.0, TOP_FROST_TAME);
             if a > 0.0 {
-                // The theme's own tint keeps its shape: down to where the page starts.
                 let top = crate::preset::colour(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
                 fade_out_down(ui.painter(), band.with_max_y(row_bottom), (search_h.max(42.0) * 0.8).round(), 28.0, top);
             }
@@ -1332,22 +1633,47 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             smooth_vgradient(ui.painter(), band, top, Color32::TRANSPARENT);
         }
     }
-    if let Some(max) = tb.capsule_px {
+    if !liquid_top && let Some(max) = tb.capsule_px {
         let r = ui.max_rect();
-        // Ends just past the search box (where it was last frame), not across the empty row.
         let box_right = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("search-box-right")));
         let w = box_right.map_or(r.width().min(max), |x| (x + 16.0 - r.left()).min(r.width()).min(max));
         let pill = Rect::from_min_size(r.min - vec2(10.0, 6.0), vec2(w + 4.0, search_h + 12.0));
-        // Dark glass on dark pages, light on light ones, so the box in it stays readable.
-        let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
+        let cap_alpha = if glass.is_some() {
+            tb.capsule[0].min(if theme::light() { 0.55 } else { 0.40 })
+        } else {
+            tb.capsule[0]
+        };
+        let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, cap_alpha) } else { theme::shade(cap_alpha) };
+        let cap_r = tb.capsule[1].min(127.0);
         if let Some(g) = glass {
             ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click_and_drag());
             super::titlebar::drag_area_over_search(ui, pill, "capsule-back");
-            crate::shader::frost_contained(ui.painter(), pill, crate::shader::Frost { look: g, radius: tb.capsule[1].min(127.0), opacity: 1.0, fade: 0.0 }, 0.0);
+            crate::shader::frost_contained(ui.painter(), pill, crate::shader::Frost { look: g, radius: cap_r, opacity: 1.0, fade: 0.0 }, 0.0);
         }
-        ui.painter().rect_filled(pill, tb.capsule[1].min(127.0), fill);
-        ui.painter().rect_stroke(pill, tb.capsule[1].min(127.0), egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(pill, cap_r, fill);
+        ui.painter().rect_stroke(pill, cap_r, theme::glass_rim_stroke(!theme::light(), false), egui::StrokeKind::Inside);
+        theme::liquid_sheen_rect(ui.painter(), pill, cap_r, !theme::light(), 0.90);
+        paint_specular_rim(ui.painter(), pill, cap_r, 0.42);
     }
+    let paint_floating_pill = |ui: &Ui, rect: Rect, r: f32, tint_extra: f32| {
+        let screen = ui.ctx().content_rect();
+        ui.painter().with_clip_rect(screen).add(
+            egui::epaint::Shadow {
+                offset: [0, 4],
+                blur: 16,
+                spread: 0,
+                color: theme::shade(if theme::light() { 0.12 } else { 0.28 }),
+            }
+            .as_shape(rect, egui::CornerRadius::same(r as u8)),
+        );
+        crate::shader::frost(
+            ui.painter(),
+            rect,
+            crate::shader::Frost { look: [2.8, 1.75, 1.05], radius: r, opacity: 1.0, fade: 0.0 },
+        );
+        let a = (if theme::light() { 0.28 } else { 0.20 }) + tint_extra;
+        ui.painter().rect_filled(rect, r, theme::panel(a));
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         // Clear of macOS's traffic lights, should the row start under them.
@@ -1371,16 +1697,37 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         #[cfg(target_os = "macos")]
         ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
-        let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
-        if back.clicked() {
-            app.nav_back(ui.ctx());
-        }
-        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
-            app.nav_forward();
-        }
-        if refresh_button(ui).clicked() {
-            app.refresh();
-        }
+        let back = if liquid_top {
+            // Detached floating frosted glass nav pill (< > ↻).
+            let (nav_pill, _) = ui.allocate_exact_size(vec2(124.0, 40.0), Sense::hover());
+            ui.interact(nav_pill, ui.scope_id().with("nav-pill-back"), Sense::click_and_drag());
+            paint_floating_pill(ui, nav_pill, 20.0, 0.0);
+            let mut nav_ui = ui.new_child(egui::UiBuilder::new().max_rect(nav_pill.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            nav_ui.spacing_mut().item_spacing.x = 2.0;
+            let back = icon_button(&mut nav_ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+            if back.clicked() {
+                app.nav_back(nav_ui.ctx());
+            }
+            if icon_button(&mut nav_ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+                app.nav_forward();
+            }
+            if refresh_button(&mut nav_ui).clicked() {
+                app.refresh();
+            }
+            back
+        } else {
+            let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+            if back.clicked() {
+                app.nav_back(ui.ctx());
+            }
+            if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+                app.nav_forward();
+            }
+            if refresh_button(ui).clicked() {
+                app.refresh();
+            }
+            back
+        };
         if show_logo && cfg!(target_os = "macos") {
             brand(app, ui);
         }
@@ -1388,7 +1735,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
-        let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
+        let reserve = if in_notch { 0.0 } else { 54.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
         let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
         let (lead, width) = search_box_layout(
@@ -1396,56 +1743,65 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             ui.cursor().left(),
             reserve,
             (narrowest, sl.max_px),
-            tb.capsule_px,
+            if liquid_top { None } else { tb.capsule_px },
             app.centered_search_bar,
         );
         if lead > 0.0 {
             ui.add_space(lead);
         }
         // Anywhere on the pill focuses the box, not just on the text area inside it.
-        let (rect, field) = ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click());
+        let box_h = if liquid_top { 40.0 } else { sl.height.max(30.0) };
+        let (rect, field) = ui.allocate_exact_size(vec2(width, box_h), Sense::click());
         // Where the box is, for the drag areas drawn behind it next pass: a drag that starts
         // in it selects text, and never moves the window.
         super::titlebar::set_search_box(ui.ctx(), rect);
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), rect.right()));
         let box_look = &app.look().app;
         // At most a pill, whatever the box's height.
-        let box_r = box_look.search_radius.min(rect.height() / 2.0);
-        if let Some(g) = box_look.glass.search.filter(|_| !theme::light()) {
-            crate::shader::frost(ui.painter(), rect, crate::shader::Frost { look: g, radius: box_r, opacity: 1.0, fade: 0.0 });
-        }
-        let field = field.on_hover_cursor(egui::CursorIcon::Text);
+        let box_r = if liquid_top { rect.height() / 2.0 } else { box_look.search_radius.min(rect.height() / 2.0) };
         let focus = theme::anim_bool(ui.ctx(), "search-focus", app.search_focused, 0.2);
-        let rest = egui::lerp(box_look.controls.idle_alpha.clamp(0.5, 1.0)..=1.0, focus);
         let suggesting = app.search_focused && suggesting_any(app) && !app.np_open;
-        let open = theme::anim_bool(ui.ctx(), "search-open", suggesting, 0.15);
-        let fill = match crate::preset::colour(&sl.color).filter(|_| !theme::light()) {
-            Some(c) => theme::with_alpha(c, box_look.search_alpha * rest + 0.05 * focus),
-            // A theme's own box colour is for dark pages: on light ones, the usual faint fill.
-            None if !sl.color.is_empty() => theme::glass(0.09 * rest + 0.05 * focus),
-            None => theme::glass(box_look.search_alpha * rest + 0.05 * focus),
-        };
-        let fill = match crate::preset::colour(&sl.open_color).filter(|_| !theme::light() && open > 0.0) {
-            Some(c) => theme::lerp_color(fill, c, open),
-            None => fill,
-        };
         // Attached to its open list: square at the bottom.
         let corners = if sl.attached && suggesting { egui::CornerRadius { nw: box_r as u8, ne: box_r as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(box_r as u8) };
-        if sl.attached && suggesting {
-            ui.painter().rect_filled(rect, corners, fill);
+        if liquid_top {
+            paint_floating_pill(ui, rect, box_r, 0.04 * focus);
         } else {
-            widgets::fill_rounded(ui, rect, box_r, fill);
+            let open = theme::anim_bool(ui.ctx(), "search-open", suggesting, 0.15);
+            if let Some(g) = theme::effective_glass(box_look.glass.search, [2.8, 1.75, 1.05]) {
+                crate::shader::frost(ui.painter(), rect, crate::shader::Frost { look: g, radius: box_r, opacity: 1.0, fade: 0.0 });
+            }
+            let rest = egui::lerp(box_look.controls.idle_alpha.clamp(0.5, 1.0)..=1.0, focus);
+            let fill = match crate::preset::colour(&sl.color).filter(|_| !theme::light()) {
+                Some(c) => theme::with_alpha(c, box_look.search_alpha * rest + 0.05 * focus),
+                None if !sl.color.is_empty() => theme::glass(0.09 * rest + 0.05 * focus),
+                None => theme::glass(box_look.search_alpha * rest + 0.05 * focus),
+            };
+            let fill = match crate::preset::colour(&sl.open_color).filter(|_| !theme::light() && open > 0.0) {
+                Some(c) => theme::lerp_color(fill, c, open),
+                None => fill,
+            };
+            if sl.attached && suggesting {
+                ui.painter().rect_filled(rect, corners, fill);
+            } else {
+                widgets::fill_rounded(ui, rect, box_r, fill);
+            }
+            let edge = box_look.search_border.max(0.25 * focus);
+            if edge > 0.0 {
+                ui.painter().rect_stroke(rect, corners, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
+            }
+            if sl.attached && suggesting {
+                paint_top_sheen(ui.painter(), rect, box_r, 0.70 + 0.25 * focus);
+            } else {
+                paint_specular_rim(ui.painter(), rect, box_r, 0.32 + 0.18 * focus);
+            }
         }
-        let edge = box_look.search_border.max(0.25 * focus);
-        if edge > 0.0 {
-            ui.painter().rect_stroke(rect, corners, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
-        }
+        let field = field.on_hover_cursor(egui::CursorIcon::Text);
         let focus_color = crate::preset::colour_or(&sl.focus_color, app.accent_color());
         if let Some(c) = focus_color.filter(|_| focus > 0.0) {
             if sl.underline {
                 ui.painter().hline(rect.shrink2(vec2(box_r, 0.0)).x_range(), rect.bottom() - 1.0, egui::Stroke::new(2.0, theme::with_alpha(c, focus)));
             } else {
-                ui.painter().rect_stroke(rect, corners, egui::Stroke::new(1.0, theme::with_alpha(c, focus)), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(rect, corners, egui::Stroke::new(1.0, theme::with_alpha(c, if liquid_top { 0.55 * focus } else { focus })), egui::StrokeKind::Inside);
             }
             if sl.focus_ring > 0.0 {
                 ui.painter().rect_stroke(rect.expand(sl.focus_ring), box_r + sl.focus_ring, egui::Stroke::new(sl.focus_ring, theme::with_alpha(c, 0.3 * focus)), egui::StrokeKind::Inside);
@@ -1561,13 +1917,34 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0));
-            if !in_notch {
-                let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
-                account_button(app, ui, r, resp, 18.0);
-            }
-            if app.loading {
-                ui.add_space(10.0);
-                widgets::loader(ui);
+            if liquid_top && (!in_notch || app.loading) {
+                let pill_w = match (!in_notch, app.loading) {
+                    (true, true) => 70.0,
+                    (true, false) => 40.0,
+                    (false, true) => 40.0,
+                    (false, false) => 0.0,
+                };
+                let (pill, _) = ui.allocate_exact_size(vec2(pill_w, 40.0), Sense::hover());
+                paint_floating_pill(ui, pill, 20.0, 0.0);
+                let mut r_ui = ui.new_child(egui::UiBuilder::new().max_rect(pill).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                if !in_notch {
+                    r_ui.add_space(2.0);
+                    let (r, resp) = r_ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                    account_button(app, &mut r_ui, r, resp, 16.0);
+                }
+                if app.loading {
+                    r_ui.add_space(if in_notch { 10.0 } else { 8.0 });
+                    widgets::loader(&mut r_ui);
+                }
+            } else {
+                if !in_notch {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                    account_button(app, ui, r, resp, 18.0);
+                }
+                if app.loading {
+                    ui.add_space(10.0);
+                    widgets::loader(ui);
+                }
             }
         });
         back.rect
@@ -1623,17 +2000,30 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
         .constrain(false)
         .show(ctx, |ui| {
             ui.set_opacity(t);
-            let drop_r = app.look().app.search_look.drop_radius.unwrap_or(14.0).clamp(0.0, 40.0);
-            let frosted = app.look().app.glass.search_drop.is_some_and(|g| g[0] > 0.0) && crate::shader::glass_ready() && !theme::light();
-            if let (Some(g), Some(last)) = (app.look().app.glass.search_drop, ctx.memory(|m| m.area_rect(egui::Id::unique("suggestions"))))
-                && !theme::light()
-            {
+            let drop_r = app.look().app.search_look.drop_radius.unwrap_or(18.0).clamp(0.0, 40.0);
+            let liquid = app.glass_on && crate::shader::glass_ready();
+            let drop_glass = if liquid {
+                Some([4.5, 1.70, 1.05])
+            } else {
+                theme::effective_glass(app.look().app.glass.search_drop, [4.5, 1.70, 1.05])
+            };
+            let frosted = drop_glass.is_some_and(|g| g[0] > 0.0);
+            let last_rect = ctx.memory(|m| m.area_rect(egui::Id::unique("suggestions")));
+            if let (Some(g), Some(last)) = (drop_glass, last_rect) {
                 crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius: drop_r, opacity: t, fade: 0.0 });
             }
-            egui::Frame::new()
-                .fill(if frosted { theme::menu_fill_alpha(sl.drop_alpha.unwrap_or(app.look().app.menu_look.alpha)) } else { theme::menu_fill_solid() })
+            let drop_fill = if liquid {
+                theme::panel(if theme::light() { 0.14 } else { 0.07 })
+            } else if frosted {
+                let wanted = sl.drop_alpha.unwrap_or(app.look().app.menu_look.alpha);
+                theme::menu_fill_alpha(wanted.min(if theme::light() { 0.14 } else { 0.07 }))
+            } else {
+                theme::menu_fill_solid()
+            };
+            let drop_frame = egui::Frame::new()
+                .fill(drop_fill)
                 .corner_radius(if sl.attached { egui::CornerRadius { nw: 0, ne: 0, sw: drop_r as u8, se: drop_r as u8 } } else { egui::CornerRadius::same(drop_r as u8) })
-                .stroke(if sl.drop_ring > 0.0 { egui::Stroke::new(1.0, theme::glass(sl.drop_ring)) } else if frosted { ui.style().visuals.window_stroke } else { egui::Stroke::NONE })
+                .stroke(if liquid { egui::Stroke::NONE } else if sl.drop_ring > 0.0 { egui::Stroke::new(1.0, theme::glass(sl.drop_ring)) } else if frosted { theme::glass_rim_stroke(!theme::light(), false) } else { egui::Stroke::NONE })
                 .inner_margin(6)
                 .shadow(if frosted { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: theme::shade(0.5) } })
                 .show(ui, |ui| {
@@ -1760,6 +2150,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         app.search_refocus = true;
                     }
                 });
+            let _ = drop_frame;
         });
 }
 
@@ -1927,32 +2318,134 @@ pub fn floating_rect_beside(look: &crate::preset::Preset, slot: Rect, left: f32)
     }
 }
 
+/// Paint only the top-edge Apple Liquid Glass specular sheen on `rect`.
+pub(super) fn paint_top_sheen(painter: &egui::Painter, rect: Rect, radius: f32, strength: f32) {
+    let s = strength.clamp(0.0, 1.0);
+    if s <= 0.001 || rect.width() < 8.0 || rect.height() < 6.0 {
+        return;
+    }
+    let px = 1.0 / painter.ctx().pixels_per_point();
+    let inset = (radius * 0.72).max(2.0).min(rect.width() * 0.45);
+    let (x0, x1) = (rect.left() + inset, rect.right() - inset);
+    if x1 <= x0 {
+        return;
+    }
+    let top_c = if theme::light() {
+        theme::with_alpha(Color32::WHITE, 0.58 * s)
+    } else {
+        theme::with_alpha(Color32::WHITE, 0.24 * s)
+    };
+    painter.hline(egui::Rangef::new(x0, x1), rect.top() + px * 0.5, egui::Stroke::new(px, top_c));
+}
+
+/// Paint a subtle Apple Liquid Glass inner specular rim (top-edge highlight + hairline bottom edge).
+/// Safe for any rect/radius including pills where `radius >= height / 2.0`.
+pub(super) fn paint_specular_rim(painter: &egui::Painter, rect: Rect, radius: f32, strength: f32) {
+    let s = strength.clamp(0.0, 1.0);
+    if s <= 0.001 || rect.width() < 8.0 || rect.height() < 6.0 {
+        return;
+    }
+    let px = 1.0 / painter.ctx().pixels_per_point();
+    let inset = (radius * 0.72).max(2.0).min(rect.width() * 0.45);
+    let (x0, x1) = (rect.left() + inset, rect.right() - inset);
+    if x1 <= x0 {
+        return;
+    }
+    let (top_c, bot_c) = if theme::light() {
+        (theme::with_alpha(Color32::WHITE, 0.58 * s), theme::with_alpha(Color32::BLACK, 0.07 * s))
+    } else {
+        (theme::with_alpha(Color32::WHITE, 0.24 * s), theme::with_alpha(Color32::WHITE, 0.06 * s))
+    };
+    let range = egui::Rangef::new(x0, x1);
+    painter.hline(range, rect.top() + px * 0.5, egui::Stroke::new(px, top_c));
+    painter.hline(range, rect.bottom() - px * 0.5, egui::Stroke::new(px, bot_c));
+}
+
+/// Push the latest pointer position, primary button state, and frame time into the Liquid Glass shader.
+pub(super) fn sync_pointer(ctx: &egui::Context) {
+    let screen = ctx.content_rect().size();
+    let (pos, pressed, time) = ctx.input(|i| {
+        let p = i.pointer.latest_pos().unwrap_or(pos2(-10000.0, -10000.0));
+        (p, i.pointer.primary_down(), i.time as f32)
+    });
+    crate::shader::set_pointer(pos, screen, pressed, time);
+}
+
+/// Centered floating macOS Tahoe Liquid Glass player capsule hovering directly over the
+/// full-bleed scrolling viewport (`height: 68px`, `radius: 34px`, `bottom margin: 16px`).
+pub fn liquid_bar_rect(screen: Rect, side_w: f32, right_inset: f32, np: f32) -> Rect {
+    let h = 68.0;
+    let bottom = screen.bottom() - 16.0;
+    let avail_beside = (screen.width() - side_w - right_inset).max(280.0);
+    let max_w_beside = (screen.width() - side_w - 24.0).min(960.0).clamp(280.0, (avail_beside - 16.0).max(280.0));
+    let cx_beside = screen.left() + side_w + avail_beside * 0.5;
+    let beside = Rect::from_min_max(pos2(cx_beside - max_w_beside * 0.5, bottom - h), pos2(cx_beside + max_w_beside * 0.5, bottom));
+
+    let max_w_full = (screen.width() - 48.0).clamp(280.0, 960.0);
+    let full = Rect::from_min_max(pos2(screen.center().x - max_w_full * 0.5, bottom - h), pos2(screen.center().x + max_w_full * 0.5, bottom));
+    beside.lerp_towards(&full, np.clamp(0.0, 1.0))
+}
+
 /// The floating bar, over the page. `slot`: its panel.
 pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
+    sync_pointer(ui.ctx());
     let look = app.look();
-    let r = floating_rect(look, slot);
-    let radius = look.chrome.bar_radius.min(r.height() / 2.0);
+    let liquid = app.glass_on && crate::shader::glass_ready();
+    let base_r = if liquid { slot } else { floating_rect(look, slot) };
+    // Subtle liquid jelly lift on the floating player capsule when hovered/interacted with.
+    let bar_hovered = liquid && ui.rect_contains_pointer(base_r);
+    let bar_lift = if liquid {
+        theme::spring_bool(ui.ctx(), "player-capsule-lift", bar_hovered, theme::SpringConfig::jelly())
+    } else {
+        0.0
+    };
+    let r = if liquid && bar_lift.abs() > 0.0005 {
+        let lift_clamped = bar_lift.clamp(-0.35, 1.45);
+        Rect::from_center_size(base_r.center() + vec2(0.0, -1.5 * lift_clamped), base_r.size() * (1.0 + 0.012 * lift_clamped))
+    } else {
+        base_r
+    };
+    let radius = if liquid { r.height() / 2.0 } else { look.chrome.bar_radius.min(r.height() / 2.0) };
     // Takes the pointer from the page under it, also between the buttons.
     ui.interact(r, ui.scope_id().with("bar-back"), Sense::click());
-    let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([0.0, 24.0, 0.45]);
-    widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
+    if liquid {
+        widgets::soft_shadow(ui, r.translate(vec2(0.0, 10.0 + 2.0 * bar_lift.max(0.0))), radius, 32.0, if theme::light() { 0.16 } else { 0.40 });
+    } else {
+        let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([0.0, 24.0, 0.45]);
+        widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
+    }
     let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0);
     let flat = flat_bar_color(app);
-    let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light() && flat.is_none());
+    let glass = if liquid && flat.is_none() {
+        Some([3.0, 1.75, 1.05])
+    } else if flat.is_none() {
+        theme::effective_glass(look.app.glass.bar, [3.0, 1.75, 1.05])
+    } else {
+        None
+    };
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
     }
-    // With no real blur: the art's colour through it, what a blur of the page would show.
-    let fill = if glass.is_some() { bar_fill(flat, look, bar_alpha) } else { bar_fill(flat, look, (bar_alpha + 0.07).min(1.0)) };
+    // Pure optical crystal Liquid Glass capsule with clean smoked `0.26` dark tint so colorful albums
+    // visibly bend & smear right through the curved capsule edges (matching `kube.io` Image 9!).
+    let fill = if liquid && flat.is_none() {
+        bar_fill(None, look, if theme::light() { 0.36 } else { 0.26 })
+    } else if glass.is_some() {
+        bar_fill(flat, look, bar_alpha.min(if theme::light() { 0.36 } else { 0.26 }))
+    } else {
+        bar_fill(flat, look, (bar_alpha + 0.07).min(1.0))
+    };
     let fill = match look.chrome.bar_np_alpha.filter(|_| app.np_open) {
-        Some(a) => theme::shade(a),
+        Some(a) => theme::shade(if glass.is_some() { a.min(0.20) } else { a }),
         None => fill,
     };
     ui.painter().rect_filled(r, radius, fill);
-    let edge = look.chrome.bar_border_alpha.unwrap_or(if look.app.bar_border { 0.14 } else { 0.08 });
-    if !(look.chrome.bar_np_no_edge && app.np_open) {
-        let c = crate::preset::colour(&look.chrome.bar_edge_color).map_or(theme::glass(edge), |c| theme::with_alpha(c, edge));
+    if !liquid && !(look.chrome.bar_np_no_edge && app.np_open) {
+        let edge = look.chrome.bar_border_alpha.unwrap_or(if look.app.bar_border { 0.14 } else { 0.08 });
+        let c = crate::preset::colour(&look.chrome.bar_edge_color).map_or(theme::glass_rim_stroke(!theme::light(), false).color, |c| theme::with_alpha(c, edge));
         ui.painter().rect_stroke(r, radius, egui::Stroke::new(1.0, c), egui::StrokeKind::Inside);
+        theme::liquid_sheen_rect(ui.painter(), r, radius, !theme::light(), 1.0);
+        paint_specular_rim(ui.painter(), r, radius, 0.45);
     }
     let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
     bar.set_clip_rect(r);
@@ -2240,12 +2733,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // A finger swiping up the bar opens it too, and down closes it.
     super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
     let look = app.look();
-    let (progress_px, progress_r, progress_thumb) = (look.chrome.progress_px, look.chrome.progress_radius, look.chrome.progress_thumb);
+    let liquid_floating = app.glass_on && crate::shader::glass_ready();
+    let (progress_px, progress_r, progress_thumb) = if liquid_floating {
+        (7.0, 3.5, true)
+    } else {
+        (look.chrome.progress_px, look.chrome.progress_radius, look.chrome.progress_thumb)
+    };
+    let is_floating = liquid_floating || look.chrome.player_bar == crate::preset::PlayerBar::Floating;
     // A floating bar is rounded (as `floating_bar` draws it). The progress line along its edge
-    // follows the corners, from where they leave room for it at its thickest. A theme that keeps
-    // the line off the bar's sides has it straight, and clear of the corners too.
-    let rounded = (look.chrome.player_bar == crate::preset::PlayerBar::Floating).then(|| look.chrome.bar_radius.min(full.height() / 2.0));
-    let corners = rounded.filter(|_| look.chrome.progress_inset <= 0.0 && look.chrome.progress_at != crate::preset::ProgressAt::AboveTransport);
+    // follows the corners when non-liquid, from where they leave room for it at its thickest.
+    let rounded = is_floating.then(|| {
+        if liquid_floating { full.height() / 2.0 } else { look.chrome.bar_radius.min(full.height() / 2.0) }
+    });
+    let corners = (!liquid_floating).then_some(rounded).flatten().filter(|_| look.chrome.progress_inset <= 0.0 && look.chrome.progress_at != crate::preset::ProgressAt::AboveTransport);
     let thickest = progress_px + if progress_thumb { 2.0 } else { 0.0 };
     let inset = match corners {
         Some(r) => corner_inset(r, thickest),
@@ -2260,7 +2760,29 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let readable = |c: Color32| if theme::light() { theme::deepen(c, progress_track, 3.0) } else { c };
     let progress_color = theme::with_alpha(readable(progress_color), look.chrome.progress_alpha);
     let chrome = &look.chrome;
-    if chrome.bar_tint.len() >= 2 && chrome.bar_tint_alpha > 0.0 && !theme::light() {
+    if !is_floating {
+        sync_pointer(ui.ctx());
+        let flat = flat_bar_color(app);
+        if flat.is_none()
+            && let Some(g) = theme::effective_glass(look.app.glass.bar, [3.0, 1.75, 1.05])
+        {
+            crate::shader::frost_contained(
+                ui.painter(),
+                full,
+                crate::shader::Frost { look: g, radius: 0.0, opacity: 1.0, fade: 0.0 },
+                0.0,
+            );
+            let tint_a = look.app.bar_alpha.min(if theme::light() { 0.10 } else { 0.05 });
+            ui.painter().rect_filled(full, 0.0, bar_fill(None, look, tint_a));
+            paint_top_sheen(ui.painter(), full, 0.0, 0.28);
+            ui.painter().hline(
+                full.x_range(),
+                full.top() + 0.5,
+                egui::Stroke::new(1.0, theme::glass(0.09)),
+            );
+        }
+    }
+    if !liquid_floating && chrome.bar_tint.len() >= 2 && chrome.bar_tint_alpha > 0.0 && !theme::light() {
         let stops = chrome.bar_tint.len();
         for i in 0..stops - 1 {
             let at = |k: usize| theme::with_alpha(crate::preset::paint(&chrome.bar_tint[k], app.accent_color()), chrome.bar_tint_alpha);
@@ -2268,7 +2790,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             hgradient(ui.painter(), seg, at(i), at(i + 1));
         }
     }
-    if chrome.player_bar != crate::preset::PlayerBar::Floating {
+    if !is_floating {
         if chrome.bar_edge_top && chrome.bar_border_alpha.is_some() && (chrome.bar_np_border || !app.np_open) {
             let a = chrome.bar_border_alpha.unwrap_or(0.1);
             let c = crate::preset::colour(&chrome.bar_edge_color).map_or(theme::glass(a), |c| theme::with_alpha(c, a));
@@ -2326,12 +2848,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // A knob shown all the time sticks out of the bar, past the clip that cuts the line's
     // target: it gets a target of its own, above now playing and under menus. Not where the
     // narrow window's queue floats over it.
-    let knob_size = chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h));
+    let knob_size = if liquid_floating {
+        vec2(32.0, 19.0)
+    } else {
+        chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h))
+    };
     // At either end of a line that follows the corners, it stays within the bar's sides, and
     // its middle within the curve.
     let knob_x = |x: f32| corners.map_or(x, |r| {
         let least = corner_inset(r, thickest / 2.0).max(knob_size.x / 2.0);
-        x.max(full.left() + least).min(full.right() - least)
+        x.clamp(full.left() + least, full.right() - least)
     });
     let knob_at = pos2(knob_x(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }), edge_y + progress_px / 2.0);
     let knob_rect = Rect::from_center_size(knob_at, knob_size);
@@ -2405,14 +2931,24 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // the shape is always up, and not pointed at it leaves the page's last row its clicks.
     let risen = heat_shown.max(wave_shown);
     ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown.max(wave_shown * h.max(WAVE_GRAB / HEAT_H))));
-    let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
+    let thick = progress_px + if progress_thumb && !liquid_floating { 2.0 * h } else { 0.0 };
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
     let line = Rect::from_min_size(pos2(track_rect.left(), line_y), vec2(track_rect.width(), thick));
+    let groove_a = if liquid_floating {
+        if theme::light() { 0.24 } else { 0.18 }
+    } else {
+        chrome.progress_track.min(if theme::light() { 0.22 } else { 0.16 })
+    };
     match corners {
-        Some(r) => edge_line(ui.painter(), full, r, line, theme::glass(chrome.progress_track)),
+        Some(r) => edge_line(ui.painter(), full, r, line, theme::glass(groove_a)),
         None => {
-            ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
+            // Clean recessed translucent glass groove (thick 7 px rounded track under Liquid Glass).
+            ui.painter().rect_filled(line, progress_r, theme::glass(groove_a));
+            if thick >= 3.0 {
+                let px = 1.0 / ui.ctx().pixels_per_point();
+                ui.painter().hline(line.shrink2(vec2(progress_r, 0.0)).x_range(), line.bottom() - px * 0.5, egui::Stroke::new(px, theme::glass(0.10)));
+            }
         }
     }
     let frac = if total > 0.0 { pos / total } else { 0.0 };
@@ -2465,32 +3001,36 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
             let k = if always { 1.0 } else { h };
             let knob = pos2(knob_x(filled.right()), line.center().y);
-            // A knob colour of the theme's own is for a dark bar: on a light one the knob is
-            // white with a hairline round it, as Windows' light sliders.
-            let edge = (theme::light() && crate::preset::colour(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
-            let knob_c = match edge {
-                Some(_) => Color32::WHITE,
-                None if chrome.progress_thumb_color.is_empty() => progress_color,
-                None => crate::preset::paint(&chrome.progress_thumb_color, app.accent_color()),
+            let is_dragging = any(|r| r.dragged_by(egui::PointerButton::Primary));
+            let is_hovered = pointed.iter().flatten().any(|r| r.hovered());
+            let drag_active = theme::spring_bool(
+                ui.ctx(),
+                ui.scope_id().with("seek-thumb-active"),
+                is_dragging,
+                theme::SpringConfig::snappy(),
+            ).clamp(0.0, 1.0);
+            let (tsx, tsy) = theme::spring_jelly(ui.ctx(), ui.scope_id().with("seek-thumb-jelly"), is_hovered, is_dragging);
+            let base_size = if liquid_floating {
+                vec2(32.0, 19.0) * vec2(tsx, tsy) * k.max(0.01)
+            } else {
+                chrome.progress_thumb_pill.map_or(
+                    vec2((chrome.progress_thumb_px * 3.0).max(24.0), (chrome.progress_thumb_px * 1.85).max(14.5)),
+                    |[kw, kh]| vec2(kw.max(20.0), kh.max(13.0)),
+                ) * vec2(tsx, tsy) * k.max(0.01)
             };
-            match chrome.progress_thumb_pill {
-                Some([kw, kh]) => {
-                    let r = Rect::from_center_size(knob, vec2(kw, kh) * k);
-                    over.rect_filled(r, kw.min(kh) / 2.0, knob_c);
-                    if let Some(s) = edge {
-                        over.rect_stroke(r, kw.min(kh) / 2.0, s, egui::StrokeKind::Outside);
-                    }
+            if k > 0.02 {
+                // Match `theme::paint_liquid_thumb` exact hollow `1.48×` / `1.44×` expansion.
+                let lk = drag_active.max(h * 0.55).clamp(0.0, 1.0);
+                let thumb_rect = Rect::from_center_size(knob, vec2(base_size.x * (1.0 + 0.48 * lk), base_size.y * (1.0 + 0.44 * lk)));
+                let drop_alpha = drag_active.max(h * k).clamp(0.0, 1.0);
+                if drop_alpha > 0.02 {
+                    crate::shader::frost_droplet(&over, thumb_rect, thumb_rect.height() * 0.5, drop_alpha);
                 }
-                None => {
-                    over.circle_filled(knob, chrome.progress_thumb_px * k, knob_c);
-                    if let Some(s) = edge {
-                        over.circle_stroke(knob, chrome.progress_thumb_px * k + 0.5, s);
-                    }
-                }
+                theme::paint_liquid_thumb(&over, knob, base_size, drag_active, h, !theme::light());
             }
-            if chrome.progress_thumb_dot {
+            if chrome.progress_thumb_dot && k > 0.02 {
                 let dot_c = if chrome.progress_thumb_dot_color.is_empty() { theme::on_text() } else { crate::preset::paint(&chrome.progress_thumb_dot_color, app.accent_color()) };
-                over.circle_filled(knob, chrome.progress_thumb_px * chrome.progress_thumb_dot_frac * k, dot_c);
+                over.circle_filled(knob, chrome.progress_thumb_px * chrome.progress_thumb_dot_frac * k * 0.7, theme::with_alpha(dot_c, 0.75));
             }
         }
         if let Some(p) = pointed.iter().flatten().find_map(|r| r.hover_pos()) {
@@ -2499,14 +3039,20 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
             // Above the graph, when that's up; at its most replayed part, saying so.
             let tip = pos2(p.x, line.top() - 16.0 - HEAT_H * risen);
-            let tip_text = crate::preset::colour(&chrome.tip_text).unwrap_or(Color32::WHITE);
+            let tip_text = crate::preset::colour(&chrome.tip_text).unwrap_or_else(theme::text);
             let at_peak = heat.as_ref().and_then(|h| h.peak).is_some_and(|k| heat_shown > 0.5 && (egui::lerp(line.x_range(), k) - p.x).abs() <= 10.0);
             let time = fmt_time(t as u32);
             let label = if at_peak { crate::tr!("player-most-replayed-at", time = time) } else { time };
             let g = widgets::time_galley(ui, &label, theme::semibold(12.0), tip_text);
-            let bg = widgets::keep_in_window(ui, Rect::from_center_size(tip, g.size() + vec2(12.0, 6.0)));
-            over.rect_filled(bg, theme::menu_radius() as f32, crate::preset::colour(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
-            over.galley(bg.min + vec2(6.0, 3.0), g, tip_text);
+            let bg = widgets::keep_in_window(ui, Rect::from_center_size(tip, g.size() + vec2(14.0, 8.0)));
+            let tip_r = (bg.height() / 2.0).min(theme::menu_radius() as f32);
+            if let Some(look) = theme::effective_glass(None, [2.8, 1.75, 1.05]) {
+                crate::shader::frost(&over, bg, crate::shader::Frost { look, radius: tip_r, opacity: 1.0, fade: 0.0 });
+                over.rect_filled(bg, tip_r, theme::panel(if theme::light() { 0.14 } else { 0.08 }));
+            } else {
+                over.rect_filled(bg, tip_r, crate::preset::colour(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
+            }
+            over.galley(bg.center() - g.size() / 2.0, g, tip_text);
         }
     }
     if total > 0.0
@@ -2906,11 +3452,33 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let ctl = |ui: &mut Ui, dx: f32, glyph: char, name: &str, active: bool, size: f32| -> bool {
         let r = transport_button(center, dx, size, spread);
         let size = size * spread[1];
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-        if matches!(glyph, icon::SKIP_BACK | icon::SKIP_FORWARD) {
-            child.multiply_opacity(chrome.side_alpha.clamp(0.5, 1.0));
+        let resp = named(ui.interact(r, ui.scope_id().with(("ctl", name)), Sense::click()), name)
+            .on_hover_text(name)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let hovered = resp.hovered();
+        let pressed = resp.is_pointer_button_down_on();
+        let (sx, sy) = theme::spring_jelly(ui.ctx(), ("ctl-jelly", name), hovered, pressed);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), hovered, 0.15);
+        let side_fade = if matches!(glyph, icon::SKIP_BACK | icon::SKIP_FORWARD) { chrome.side_alpha.clamp(0.5, 1.0) } else { 1.0 };
+        let pop_rect = Rect::from_center_size(r.center(), vec2(r.width() * sx, r.height() * sy));
+        let cap_r = pop_rect.width().min(pop_rect.height()) * 0.5;
+        if h > 0.01 || pressed {
+            // Image 9 luxury minimalist transport: float cleanly at rest, reveal only a silky
+            // subtle glowing rounded capsule on hover/press with lively jelly bounce.
+            let p_a = if pressed { 0.16 } else { 0.095 * h };
+            ui.painter().rect_filled(pop_rect, cap_r, theme::glass(p_a));
+            paint_top_sheen(ui.painter(), pop_rect, cap_r, if pressed { 0.65 } else { 0.40 * h });
+            ui.painter().rect_stroke(
+                pop_rect,
+                cap_r,
+                egui::Stroke::new(0.75, theme::glass(if pressed { 0.22 } else { 0.12 * h })),
+                egui::StrokeKind::Inside,
+            );
         }
-        let resp = icon_button(&mut child, glyph, size, name, active);
+        widgets::focus_ring(ui, &resp, r, cap_r);
+        let fg = if active { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) };
+        let glyph_size = size * ((sx + sy) * 0.5);
+        icon_at(ui, r.center(), glyph, glyph_size, theme::with_alpha(fg, side_fade));
         if active {
             ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 2.0).min(dot_floor)), 2.0, accent);
         }
@@ -2976,47 +3544,56 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let presp = ui.interact(pr, ui.scope_id().with("play"), Sense::click());
     let presp = named(presp, if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     let ph = theme::anim_bool(ui.ctx(), presp.id.with("h"), presp.hovered(), 0.15);
-    let controls = &app.look().app.controls;
-    let scale = play_size * if presp.is_pointer_button_down_on() { 0.92 } else { 1.0 + (controls.play_hover_scale - 1.0) * ph };
+    let pressed = presp.is_pointer_button_down_on();
+    let (psx, psy) = theme::spring_jelly(ui.ctx(), "play-jelly", presp.hovered(), pressed);
+    let rx = 23.0 * play_size * psx;
+    let ry = 23.0 * play_size * psy;
+    let play_rad = vec2(rx, ry);
+    let play_rect = Rect::from_center_size(center, play_rad * 2.0);
     use crate::preset::PlayButton;
     let kind = if app.look().app.accent_controls || app.accent_controls { PlayButton::Accent } else { app.look().chrome.play_button };
     let glyph = match kind {
         PlayButton::Disc => {
             let rest = if theme::light() { theme::text() } else { Color32::WHITE };
-            ui.painter().circle_filled(center, 23.0 * scale, rest);
+            ui.painter().add(egui::epaint::EllipseShape::filled(center, play_rad, rest));
             theme::on_text()
         }
         PlayButton::Bare => {
-            ui.painter().circle_filled(center, 23.0 * scale, theme::glass(0.1 * ph));
+            ui.painter().add(egui::epaint::EllipseShape::filled(center, play_rad, theme::glass(0.10 * ph + if pressed { 0.08 } else { 0.0 })));
             theme::text()
         }
         PlayButton::Ghost => {
-            ui.painter().circle_filled(center, 23.0 * scale, theme::glass(0.1 + 0.05 * ph));
-            ui.painter().circle_stroke(center, 23.0 * scale, egui::Stroke::new(1.0, theme::glass(0.2)));
+            ui.painter().add(egui::epaint::EllipseShape::filled(center, play_rad, theme::glass(0.08 + 0.06 * ph + if pressed { 0.06 } else { 0.0 })));
+            ui.painter().add(egui::epaint::EllipseShape::stroke(center, play_rad, egui::Stroke::new(1.0, theme::glass(0.22))));
             theme::text()
         }
         PlayButton::Accent => {
             let a = app.accent_color();
-            ui.painter().circle_filled(center, 23.0 * scale, a);
+            ui.painter().add(egui::epaint::EllipseShape::filled(center, play_rad, a));
             theme::on_fill(a)
         }
     };
+    // Crisp liquid specular sheen pop on hover/press.
+    if ph > 0.01 || pressed {
+        paint_top_sheen(ui.painter(), play_rect.shrink2(vec2(rx * 0.25, 1.0)), ry.min(rx), if pressed { 0.90 } else { 0.55 * ph });
+    }
+    let gscale = (psx + psy) * 0.5;
     let morph = theme::anim_bool(ui.ctx(), "play-morph", playing || app.buffering, 0.18);
     if app.buffering {
         let a = now as f32 * 6.0;
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(
             (0..20).map(|i| {
                 let t = a + i as f32 * 0.22;
-                center + vec2(t.cos(), t.sin()) * 9.0
+                center + vec2(t.cos(), t.sin()) * (9.0 * gscale)
             })
             .collect(),
             egui::epaint::PathStroke::new(2.5, glyph),
         )));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
     } else if morph > 0.5 {
-        widgets::pause_bars(ui, center, 8.0 * (2.0 * morph - 1.0).max(0.4), glyph);
+        widgets::pause_bars(ui, center, 8.0 * (2.0 * morph - 1.0).max(0.4) * gscale, glyph);
     } else {
-        widgets::play_triangle(ui, center, 8.5 * (1.0 - 2.0 * morph).max(0.4), glyph);
+        widgets::play_triangle(ui, center, 8.5 * (1.0 - 2.0 * morph).max(0.4) * gscale, glyph);
     }
     if presp.clicked() {
         app.toggle();
@@ -3131,7 +3708,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         let slider = Rect::from_min_size(pos2(rx - 96.0, cy - 10.0), vec2(90.0, 20.0));
         volume_slider(app, ui, slider, "vol");
-        Rect::from_center_size(pos2(slider.left() - 18.0, cy), Vec2::splat(32.0))
+        let mute_gap = if crate::shader::glass_ready() { 24.0 } else { 18.0 };
+        Rect::from_center_size(pos2(slider.left() - mute_gap, cy), Vec2::splat(32.0))
     };
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     let mresp = named(ui.interact(vi, ui.scope_id().with("mute"), Sense::click()), crate::tr!("ui-mute")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3215,13 +3793,34 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
     let vresp = ui.interact(slider, ui.scope_id().with(salt), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
     vresp.widget_info(|| egui::WidgetInfo::slider(true, vol as f64, crate::tr!("ui-volume")));
     let vh = theme::anim_bool(ui.ctx(), ui.scope_id().with((salt, "h")), vresp.hovered() || vresp.dragged(), 0.15);
-    let track_r = Rect::from_center_size(slider.center(), vec2(slider.width(), 4.0));
-    ui.painter().rect_filled(track_r, 2.0, theme::glass(0.15));
-    let fill = Rect::from_min_size(track_r.min, vec2(track_r.width() * vol, 4.0));
+    let drag_active = theme::spring_bool(
+        ui.ctx(),
+        ui.scope_id().with((salt, "active")),
+        vresp.dragged(),
+        theme::SpringConfig::snappy(),
+    ).clamp(0.0, 1.0);
+    let track_h = 7.0;
+    let track_r = Rect::from_center_size(slider.center(), vec2(slider.width(), track_h));
+    // Clean recessed translucent glass groove (Image 5 style: thick 7 px rounded track).
+    ui.painter().rect_filled(track_r, track_h / 2.0, theme::glass(if theme::light() { 0.22 } else { 0.16 }));
+    let fill = Rect::from_min_size(track_r.min, vec2(track_r.width() * vol, track_h));
     let accent = app.accent_color();
     let (rest, full) = if app.look().app.accent_controls || app.accent_controls { (accent, accent) } else { (theme::text_dim(), theme::text()) };
-    ui.painter().rect_filled(fill, 2.0, theme::lerp_color(rest, full, vh));
-    ui.painter().circle_filled(pos2(fill.right(), track_r.center().y), 2.0 + 4.5 * vh, full);
+    ui.painter().rect_filled(fill, track_h / 2.0, theme::lerp_color(rest, full, vh));
+    if vol > 0.02 {
+        paint_top_sheen(ui.painter(), fill, track_h / 2.0, 0.50 + 0.30 * vh);
+    }
+    let thumb_center = pos2(fill.right().clamp(track_r.left(), track_r.right()), track_r.center().y);
+    let (vsx, vsy) = theme::spring_jelly(ui.ctx(), ui.scope_id().with((salt, "jelly")), vresp.hovered(), vresp.dragged());
+    let vol_base = vec2(32.0 * vsx, 19.0 * vsy);
+    // Match `theme::paint_liquid_thumb` exact hollow `1.48×` / `1.44×` expansion.
+    let vk = drag_active.max(vh * 0.55).clamp(0.0, 1.0);
+    let vol_thumb_rect = Rect::from_center_size(thumb_center, vec2(vol_base.x * (1.0 + 0.48 * vk), vol_base.y * (1.0 + 0.44 * vk)));
+    let vol_drop = drag_active.max(vh).clamp(0.0, 1.0);
+    if vol_drop > 0.02 {
+        crate::shader::frost_droplet(ui.painter(), vol_thumb_rect, vol_thumb_rect.height() * 0.5, vol_drop);
+    }
+    theme::paint_liquid_thumb(ui.painter(), thumb_center, vol_base, drag_active, vh, !theme::light());
     if let Some(p) = vresp.interact_pointer_pos()
         && (vresp.dragged() || vresp.clicked())
     {
@@ -3237,9 +3836,17 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
         // Where the volume is now, after this frame's drag or scroll. Above everything,
         // so the player bar's popup slider doesn't cut it off.
         let now = app.audio.volume();
-        let at = pos2(track_r.left() + track_r.width() * now, track_r.top() - 12.0);
+        let at = pos2(track_r.left() + track_r.width() * now, track_r.top() - 18.0);
         let layer = egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with((salt, "pct")));
-        ui.ctx().layer_painter(layer).text(at, Align2::CENTER_BOTTOM, format!("{}%", (now * 100.0).round()), theme::semibold(12.0), theme::with_alpha(theme::text(), vh));
+        let over = ui.ctx().layer_painter(layer);
+        let g = widgets::time_galley(ui, &format!("{}%", (now * 100.0).round()), theme::semibold(11.5), theme::with_alpha(theme::text(), vh));
+        let pill = Rect::from_center_size(at, g.size() + vec2(12.0, 6.0));
+        let pill_r = pill.height() / 2.0;
+        if let Some(look) = theme::effective_glass(None, [2.8, 1.75, 1.05]) {
+            crate::shader::frost(&over, pill, crate::shader::Frost { look, radius: pill_r, opacity: vh, fade: 0.0 });
+        }
+        over.rect_filled(pill, pill_r, theme::panel((if theme::light() { 0.14 } else { 0.08 }) * vh));
+        over.galley(pill.center() - g.size() / 2.0, g, theme::with_alpha(theme::text(), vh));
     }
 }
 
@@ -3752,16 +4359,36 @@ fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
         app.queue.sel.pick_all(n);
     }
     let mut acts = Vec::new();
-    egui::Area::new(egui::Id::unique(("queue-pick-bar", salt)))
+    let liquid = app.glass_on && crate::shader::glass_ready();
+    let pick_glass = if liquid {
+        Some([4.5, 1.70, 1.05])
+    } else {
+        theme::effective_glass(app.look().app.glass.toast, [4.5, 1.70, 1.05])
+    };
+    let pick_id = egui::Id::unique(("queue-pick-bar", salt));
+    egui::Area::new(pick_id)
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(pos2(area.center().x, area.bottom() - 14.0))
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(theme::menu_fill_solid())
-                .corner_radius(ui.visuals().menu_corner_radius)
+            let radius = ui.visuals().menu_corner_radius;
+            let r_f = radius.nw as f32;
+            if let (Some(g), Some(last)) = (pick_glass, ctx.memory(|m| m.area_rect(pick_id))) {
+                crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius: r_f, opacity: 1.0, fade: 0.0 });
+            }
+            let fill = if liquid {
+                theme::panel(if theme::light() { 0.14 } else { 0.07 })
+            } else if pick_glass.is_some() {
+                if theme::light() { theme::with_alpha(Color32::WHITE, 0.14) } else { theme::menu_fill_alpha(0.07) }
+            } else {
+                theme::menu_fill_solid()
+            };
+            let bar_resp = egui::Frame::new()
+                .fill(fill)
+                .stroke(if liquid || pick_glass.is_none() { egui::Stroke::NONE } else { theme::glass_rim_stroke(!theme::light(), false) })
+                .corner_radius(radius)
                 .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
-                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
+                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.40) })
                 .show(ui, |ui| {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -3786,6 +4413,7 @@ fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
                         }
                     });
                 });
+            let _ = bar_resp;
         });
     // What the picks were for: with them gone, picking is done. Signed out, adding them to a
     // playlist only asks to sign in, so they stay picked.
@@ -3831,21 +4459,29 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
         .fixed_pos(Pos2::new(screen.center().x, if screen.height() < 200.0 { screen.center().y + 22.0 } else { screen.bottom() - 104.0 } + 14.0 * (1.0 - t)))
         .show(ctx, |ui| {
             ui.set_opacity(t);
-            let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
+            let liquid = app.glass_on && crate::shader::glass_ready();
+            let glass = if liquid {
+                Some([4.5, 1.70, 1.05])
+            } else {
+                theme::effective_glass(app.look().app.glass.toast, [4.5, 1.70, 1.05])
+            };
             // One radius for the frost and the frame, so the frost doesn't show past a capped corner.
             let radius = tl.radius.clamp(0.0, 40.0);
-            if let (Some(g), Some(last)) = (glass, ctx.memory(|m| m.area_rect(egui::Id::unique("toast")))) {
+            let toast_last = ctx.memory(|m| m.area_rect(egui::Id::unique("toast")));
+            if let (Some(g), Some(last)) = (glass, toast_last) {
                 crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius, opacity: t, fade: 0.0 });
             }
-            egui::Frame::new()
-                .fill(match crate::preset::colour(&tl.color).filter(|_| !theme::light()) {
-                    // A pale see-through toast under light text only works frosted.
-                    Some(c) if glass.is_none() && tl.alpha < 0.6 && tl.text_color.is_empty() && c.r() as u32 + c.g() as u32 + c.b() as u32 > 380 => theme::menu_fill_solid(),
-                    Some(c) => theme::with_alpha(c, if glass.is_some() { tl.alpha } else { tl.alpha.max(0.85) }),
-                    None if glass.is_some() => theme::menu_fill(),
-                    None => theme::menu_fill_solid(),
-                })
-                .stroke(if tl.border[1] > 0.0 { egui::Stroke::new(tl.border[1], theme::glass(tl.border[0])) } else if glass.is_some() { ui.style().visuals.window_stroke } else { egui::Stroke::NONE })
+            let toast_fill = match crate::preset::colour(&tl.color).filter(|_| !theme::light()) {
+                // A pale see-through toast under light text only works frosted.
+                Some(c) if glass.is_none() && tl.alpha < 0.6 && tl.text_color.is_empty() && c.r() as u32 + c.g() as u32 + c.b() as u32 > 380 => theme::menu_fill_solid(),
+                Some(c) => theme::with_alpha(c, if liquid { tl.alpha.min(0.09) } else if glass.is_some() { tl.alpha.min(0.11) } else { tl.alpha.max(0.85) }),
+                None if liquid => theme::panel(if theme::light() { 0.14 } else { 0.07 }),
+                None if glass.is_some() => theme::menu_fill_alpha(if theme::light() { 0.14 } else { 0.07 }),
+                None => theme::menu_fill_solid(),
+            };
+            let toast_resp = egui::Frame::new()
+                .fill(toast_fill)
+                .stroke(if liquid { egui::Stroke::NONE } else if tl.border[1] > 0.0 { egui::Stroke::new(tl.border[1], theme::glass(tl.border[0])) } else if glass.is_some() { theme::glass_rim_stroke(!theme::light(), false) } else { egui::Stroke::NONE })
                 .corner_radius(radius as u8)
                 .inner_margin(egui::Margin::symmetric(18, 12))
                 .shadow(if glass.is_some() { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) } })
@@ -3877,6 +4513,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                         }
                     });
                 });
+            let _ = toast_resp;
         });
     if clicked {
         app.actions.push(Action::Undo);

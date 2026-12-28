@@ -306,7 +306,11 @@ fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
 /// The fill behind a highlighted button in a notch.
 pub fn notch_highlight(ui: &Ui, r: Rect, h: f32, down: bool) {
     if h > 0.0 {
-        ui.painter().rect_filled(r, button_radius(), theme::glass(if down { 0.20 } else { 0.14 } * h));
+        let radius = button_radius();
+        ui.painter().rect_filled(r, radius, theme::glass(if down { 0.20 } else { 0.14 } * h));
+        if !down {
+            super::shell::paint_top_sheen(ui.painter(), r, radius, 0.65 * h);
+        }
     }
 }
 
@@ -337,14 +341,15 @@ pub fn notch_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
 
 /// The notches: darker than what's behind them, in its colour; lighter on light pages.
 fn notch_fill() -> Color32 {
-    if theme::light() { theme::with_alpha(Color32::WHITE, 0.55) } else { theme::with_alpha(Color32::BLACK, 0.42) }
+    if theme::light() { theme::with_alpha(Color32::WHITE, 0.56) } else { theme::with_alpha(Color32::BLACK, 0.40) }
 }
 
 /// A notch: `body` and the curve where it meets the window's top edge, beside it.
 fn paint_notch(painter: &egui::Painter, body: Rect, side: Side, fill: Color32) {
+    let curve = notch_curve();
     let corner = match side {
-        Side::End => egui::CornerRadius { sw: notch_curve(), ..Default::default() },
-        Side::Start => egui::CornerRadius { se: notch_curve(), ..Default::default() },
+        Side::End => egui::CornerRadius { sw: curve, ..Default::default() },
+        Side::Start => egui::CornerRadius { se: curve, ..Default::default() },
     };
     painter.rect_filled(body, corner, fill);
     // The curve: the corner between the notch's side and the window's top, less a
@@ -371,6 +376,29 @@ fn paint_notch(painter: &egui::Painter, body: Rect, side: Side, fill: Color32) {
         mesh.add_triangle(t0, t1, s1);
     }
     painter.add(mesh);
+    // Apple-style crisp top-biased Fresnel specular edge sheen along the notch rim.
+    let (edge_top, edge_bot) = if theme::light() {
+        (theme::with_alpha(Color32::BLACK, 0.10), theme::with_alpha(Color32::BLACK, 0.07))
+    } else {
+        (theme::with_alpha(Color32::WHITE, 0.22), theme::with_alpha(Color32::WHITE, 0.10))
+    };
+    let cr = curve as f32;
+    let bot_y = body.bottom() - px * 0.5;
+    let (bx0, bx1, side_x) = match side {
+        Side::End => (body.left() + cr, body.right(), body.left() + px * 0.5),
+        Side::Start => (body.left(), body.right() - cr, body.right() - px * 0.5),
+    };
+    if bx1 > bx0 {
+        painter.hline(egui::Rangef::new(bx0, bx1), bot_y, Stroke::new(px, edge_bot));
+    }
+    // Top-biased vertical side sheen tapering from stronger near the top edge to softer at the corner.
+    let y0 = body.top() + NOTCH_FLARE * 0.5;
+    let y1 = body.bottom() - cr;
+    if y1 > y0 {
+        let mid_y = (y0 + y1) * 0.5;
+        painter.vline(side_x, egui::Rangef::new(y0, mid_y), Stroke::new(px, edge_top));
+        painter.vline(side_x, egui::Rangef::new(mid_y, y1), Stroke::new(px, edge_bot));
+    }
 }
 
 /// The top margin above a row `row` tall at the top of the window: `normal`, or with the

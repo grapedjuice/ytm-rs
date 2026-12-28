@@ -1278,10 +1278,14 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
         let title_w = widgets::galley(ui, &track.title, theme::weighted(card_title, title_px), Color32::WHITE, room).size().x;
         let artist_w = widgets::galley(ui, &line, theme::weighted(card_artist, artist_px), Color32::WHITE, room).size().x;
         let r = Rect::from_min_size(r.min, vec2(title_w.max(artist_w).min(room) + 28.0, title_px * 1.3 + artist_px * 1.3 + 30.0));
-        if let Some(g) = app.look().app.glass.title_card {
+        if let Some(g) = theme::effective_glass(app.look().app.glass.title_card, [16.0, 1.50, 1.06]) {
             crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: 1.0, fade: 0.0 });
         }
-        ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
+        let card_alpha = if crate::shader::glass_ready() { np.info_card_look[0].min(0.36) } else { np.info_card_look[0] };
+        ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(card_alpha));
+        ui.painter().rect_stroke(r, np.info_card_look[1], theme::glass_rim_stroke(true, false), egui::StrokeKind::Inside);
+        theme::liquid_sheen_rect(ui.painter(), r, np.info_card_look[1], true, 0.90);
+        super::shell::paint_specular_rim(ui.painter(), r, np.info_card_look[1], 0.90);
         let at = r.min + vec2(14.0, 14.0);
         if let Some([y, a]) = np.title_shadow {
             text_at(ui, at + vec2(0.0, y), &track.title, theme::weighted(card_title, title_px), theme::shade(a), room);
@@ -1290,10 +1294,14 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
         widgets::linked_text(ui, at + vec2(0.0, title_px * 1.3 + 2.0), &line, &track.artists, theme::weighted(card_artist, artist_px), theme::text_dim(), room, &mut app.actions);
         return;
     }
-    if let Some(g) = app.look().app.glass.title_card {
+    if let Some(g) = theme::effective_glass(app.look().app.glass.title_card, [16.0, 1.50, 1.06]) {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: 1.0, fade: 0.0 });
     }
-    ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
+    let card_alpha = if crate::shader::glass_ready() { np.info_card_look[0].min(0.36) } else { np.info_card_look[0] };
+    ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(card_alpha));
+    ui.painter().rect_stroke(r, np.info_card_look[1], theme::glass_rim_stroke(true, false), egui::StrokeKind::Inside);
+    theme::liquid_sheen_rect(ui.painter(), r, np.info_card_look[1], true, 0.90);
+    super::shell::paint_specular_rim(ui.painter(), r, np.info_card_look[1], 0.90);
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
     let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
     super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, 8.0, px));
@@ -1658,10 +1666,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let total = status.duration().map_or(0.0, |d| d.as_secs_f32());
         let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
         let cap = Rect::from_center_size(pos2(art.center().x, art.bottom() - 34.0), vec2((art.width() - 40.0).max(120.0), 34.0));
-        if let Some(g) = look.app.glass.tabs {
+        if let Some(g) = theme::effective_glass(look.app.glass.tabs, [12.0, 1.50, 1.05]) {
             crate::shader::frost(ui.painter(), cap, crate::shader::Frost { look: g, radius: 17.0, opacity: 1.0, fade: 0.0 });
         }
-        ui.painter().rect_filled(cap, 17.0, theme::shade(0.4));
+        ui.painter().rect_filled(cap, 17.0, theme::shade(if crate::shader::glass_ready() { 0.28 } else { 0.4 }));
+        ui.painter().rect_stroke(cap, 17.0, theme::glass_rim_stroke(true, false), egui::StrokeKind::Inside);
+        theme::liquid_sheen_rect(ui.painter(), cap, 17.0, true, 0.90);
+        super::shell::paint_specular_rim(ui.painter(), cap, 17.0, 0.95);
         let font = theme::semibold(12.0);
         widgets::time_at(ui, cap.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, &super::fmt_time(pos as u32), font.clone(), Color32::WHITE);
         widgets::time_at(ui, cap.right_center() - vec2(14.0, 0.0), egui::Align2::RIGHT_CENTER, &super::fmt_end(pos, total, app.time_left), font, Color32::WHITE);
@@ -1727,7 +1738,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             if let Some([y, blur, a]) = card.shadow {
                 widgets::soft_shadow(ui, r.translate(vec2(0.0, y)), card.radius, blur, a);
             }
-            if let Some(g) = look.app.glass.title_card {
+            if let Some(g) = theme::effective_glass(look.app.glass.title_card, [16.0, 1.50, 1.06]) {
                 crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: if card.attached { 0.0 } else { card.radius }, opacity: 1.0, fade: 0.0 });
             }
             ui.painter().rect_filled(r, corners, theme::with_alpha(Color32::WHITE, card.fill));
@@ -1739,6 +1750,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
                     ui.painter().extend(egui::Shape::dashed_line(&path, c, 6.0, 4.0));
                 } else {
                     ui.painter().rect_stroke(r, corners, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, card.stroke)), egui::StrokeKind::Inside);
+                }
+            }
+            if !card.dashed {
+                if card.attached {
+                    super::shell::paint_top_sheen(ui.painter(), r, 0.0, 0.65);
+                } else {
+                    super::shell::paint_specular_rim(ui.painter(), r, card.radius, 0.90);
                 }
             }
         }
@@ -1811,25 +1829,39 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let (rect, header) = song_video_switch_at(app, ui, header);
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     row.spacing_mut().item_spacing.x = 6.0;
-    if look.back.is_some() || look.stroke > 0.0 {
+    let glass = theme::effective_glass(app.look().app.glass.switch, [12.0, 1.50, 1.05]);
+    if glass.is_some() || look.back.is_some() || look.stroke > 0.0 {
         let back = Rect::from_center_size(header.center(), vec2(150.0, 42.0));
         let radius = look.radius.unwrap_or(21.0);
-        if let Some(g) = app.look().app.glass.switch {
+        if let Some(g) = glass {
             crate::shader::frost(ui.painter(), back, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
         }
         if let Some([y, blur, a]) = look.shadow {
             widgets::soft_shadow(ui, back.translate(vec2(0.0, y)), radius, blur, a);
         }
         let base = if look.back_black { Color32::BLACK } else { Color32::WHITE };
-        ui.painter().rect_filled(back, radius, theme::with_alpha(base, look.back.unwrap_or(0.0)));
+        let back_a = look.back.unwrap_or(if glass.is_some() { 0.08 } else { 0.0 });
+        ui.painter().rect_filled(back, radius, theme::with_alpha(base, back_a));
         if look.stroke > 0.0 {
             ui.painter().rect_stroke(back, radius, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, look.stroke)), egui::StrokeKind::Inside);
+        } else {
+            ui.painter().rect_stroke(back, radius, theme::glass_rim_stroke(true, false), egui::StrokeKind::Inside);
         }
+        theme::liquid_sheen_rect(ui.painter(), back, radius, true, 0.80);
+        super::shell::paint_specular_rim(ui.painter(), back, radius, 0.95);
     }
     let picked = app.video_picked();
-    if let Some(a) = look.selected {
-        let cell = Rect::from_center_size(header.center() + vec2(if picked { 34.0 } else { -36.0 }, 0.0), vec2(68.0, 34.0));
-        ui.painter().rect_filled(cell, look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
+    let slide = theme::spring_bool(ui.ctx(), ui.scope_id().with("av-slide"), picked, theme::SpringConfig::fluid());
+    if glass.is_some() || look.selected.is_some() {
+        let x = egui::lerp(-36.0..=34.0, slide);
+        let cell = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
+        let cell_r = look.radius.unwrap_or(17.0);
+        if let Some(a) = look.selected {
+            ui.painter().rect_filled(cell, cell_r, theme::with_alpha(Color32::WHITE, a));
+            theme::liquid_sheen_rect(ui.painter(), cell, cell_r, true, 0.90);
+        } else {
+            theme::paint_glass_capsule(ui.painter(), cell, cell_r, 0.16, 0.45, 0.25, true);
+        }
     }
     let (song, video) = if look.plain {
         // Plain words in the same places as the selected fill above.
@@ -1986,8 +2018,8 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     let seek = if total > 0.0 { seek.on_hover_cursor(egui::CursorIcon::PointingHand) } else { seek };
     seek.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
     app.seek_wheel.hover(&seek);
-    let lit = theme::anim_bool(ui.ctx(), id.with("h"), seek.hovered() || seek.dragged(), 0.15);
-    let thick = 3.0 + 2.0 * lit;
+    let lit = theme::spring_bool(ui.ctx(), id.with("h"), seek.hovered() || seek.dragged(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let thick = 8.0;
     let track_r = Rect::from_center_size(pos2(hit.center().x, line_y), vec2(hit.width(), thick));
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(track_r.min, vec2(track_r.width() * frac, thick));
@@ -2005,14 +2037,37 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     }
     super::ab_loop::paint_loop(app, ui, track_r, total, pos, thick / 2.0, Color32::WHITE);
     super::ab_loop::loop_menu(app, ui, &seek, track_r, total, pos);
-    if lit > 0.0 && total > 0.0 {
-        ui.painter().circle_filled(pos2(filled.right(), line_y), 6.5 * lit, fill);
-        if let Some(p) = seek.hover_pos() {
+    if total > 0.0 {
+        let dragging = seek.dragged_by(egui::PointerButton::Primary);
+        let pressed = dragging || seek.is_pointer_button_down_on();
+        let drag_active = theme::spring_bool(
+            ui.ctx(),
+            id.with("active"),
+            pressed,
+            theme::SpringConfig::jelly(),
+        ).clamp(0.0, 1.0);
+        let (sx, sy) = theme::spring_jelly(ui.ctx(), id.with("j"), seek.hovered() || dragging, pressed);
+        let base_size = vec2(34.0 * sx, 20.0 * sy);
+        let knob = pos2(filled.right(), line_y);
+        let drop_op = lit.max(drag_active).clamp(0.0, 1.0);
+        if drop_op > 0.02 && crate::shader::glass_ready() {
+            let k = drag_active.max(lit * 0.55).clamp(0.0, 1.0);
+            let exp = vec2(base_size.x * (1.0 + 0.48 * k), base_size.y * (1.0 + 0.44 * k));
+            crate::shader::frost_droplet(ui.painter(), Rect::from_center_size(knob, exp), exp.x.min(exp.y) * 0.5, drop_op);
+        }
+        theme::paint_liquid_thumb(ui.painter(), knob, base_size, drag_active, lit, true);
+        if lit > 0.0 && let Some(p) = seek.hover_pos() {
             let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
             let g = widgets::time_galley(ui, &super::fmt_time(t as u32), theme::semibold(12.0), Color32::WHITE);
-            let tip = widgets::keep_in_window(ui, Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0)));
-            ui.painter().rect_filled(tip, theme::menu_radius() as f32, theme::shade(0.75));
-            ui.painter().galley(tip.min + vec2(6.0, 3.0), g, Color32::WHITE);
+            let tip = widgets::keep_in_window(ui, Rect::from_center_size(pos2(p.x, line_y - 28.0), g.size() + vec2(14.0, 8.0)));
+            let tip_r = (tip.height() / 2.0).min(theme::menu_radius() as f32);
+            if let Some(look) = theme::effective_glass(None, [10.0, 1.55, 1.05]) {
+                crate::shader::frost(ui.painter(), tip, crate::shader::Frost { look, radius: tip_r, opacity: lit, fade: 0.0 });
+                theme::paint_glass_capsule(ui.painter(), tip, tip_r, 0.30 * lit, 0.25 * lit, 0.0, true);
+            } else {
+                ui.painter().rect_filled(tip, tip_r, theme::shade(0.75));
+            }
+            ui.painter().galley(tip.center() - g.size() / 2.0, g, Color32::WHITE);
         }
     }
     if total > 0.0
@@ -2230,10 +2285,14 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
     let pill = |size: Vec2| {
         let r = Rect::from_center_size(pos2(picture.center().x, picture.bottom() - 34.0), size + vec2(24.0, 12.0));
-        if let Some(look) = app.look().app.glass.resume {
+        if let Some(look) = theme::effective_glass(app.look().app.glass.resume, [12.0, 1.50, 1.05]) {
             crate::shader::frost(ui.painter(), r, crate::shader::Frost { look, radius: r.height() / 2.0, opacity: 1.0, fade: 0.0 });
         }
-        ui.painter().rect_filled(r, r.height() / 2.0, theme::shade(0.45));
+        let rad = r.height() / 2.0;
+        ui.painter().rect_filled(r, rad, theme::shade(if crate::shader::glass_ready() { 0.28 } else { 0.45 }));
+        ui.painter().rect_stroke(r, rad, theme::glass_rim_stroke(true, false), egui::StrokeKind::Inside);
+        theme::liquid_sheen_rect(ui.painter(), r, rad, true, 0.90);
+        super::shell::paint_specular_rim(ui.painter(), r, rad, 0.90);
         r.center() - size / 2.0
     };
     if let Some((i, line)) = lyrics.lines.iter().enumerate().find(|(_, l)| !l.instrumental && l.start <= t && t < l.start + l.dur) {
@@ -2627,7 +2686,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     };
     let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, ..Default::default() };
     let fullscreen = app.fullscreen;
-    let glass_chip = app.look().app.glass.instrumental;
+    let glass_chip = theme::effective_glass(app.look().app.glass.instrumental, [8.0, 1.55, 1.06]);
     let quick_scroll = app.quick_lyric_scroll;
     let frame = karaoke::Frame { lyrics, key, roman, trans, roman_only: app.roman_only, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false, copy_menu: true };
     // The view lives in `app`; the frame borrows `app` for decorations, so swap it out.
@@ -2677,7 +2736,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         if let Some([sy, blur, a]) = style.resume_shadow {
             p.add(egui::epaint::Shadow { offset: [0, sy as i8], blur: blur as u8, spread: 0, color: theme::shade(a * shown) }.as_shape(r, egui::CornerRadius::same(style.resume_look[0].min(255.0) as u8)));
         }
-        if let Some(g) = app.look().app.glass.resume {
+        if let Some(g) = theme::effective_glass(app.look().app.glass.resume, [12.0, 1.50, 1.05]) {
             crate::shader::frost(&p, r, crate::shader::Frost { look: g, radius: style.resume_look[0], opacity: shown, fade: 0.0 });
         }
         let [res_r, res_fill, res_line] = style.resume_look;
@@ -3018,24 +3077,50 @@ const ROW: f32 = 32.0;
 
 /// A label with an on/off switch; the whole row toggles.
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.clicked() {
-        *on = !*on;
-    }
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    if h > 0.0 {
-        ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
+    const APPLE_GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW.max(46.0)), Sense::click_and_drag());
+    let mut resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let track = Rect::from_center_size(pos2(rect.right() - 38.0, rect.center().y), vec2(62.0, 34.0));
+    let knob_w = (48.0 * (track.height() / 40.0)).min(track.width() * 0.632);
+    let knob_h = 32.0 * (track.height() / 40.0);
+    let (t, dragging, drag_vel) = theme::drag_toggle_step(ui, &mut resp, track, knob_w, on);
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || dragging, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    if h > 0.01 {
+        ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.06 * h));
     }
     ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
-    let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
-    let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(32.0, 18.0));
-    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
-    // On a pale accent a white knob would vanish into its track (as in Settings' toggles).
-    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
-    ui.painter().circle_filled(knob, 7.0, if pale && t >= 0.5 { Color32::from_gray(24) } else { Color32::WHITE });
+    let tc = t.clamp(0.0, 1.0);
+    let pressed = dragging || resp.is_pointer_button_down_on();
+    let active = theme::spring_bool(ui.ctx(), resp.id.with("act"), pressed, theme::SpringConfig::jelly()).clamp(0.0, 1.0);
+    let (jx, jy) = theme::spring_jelly(ui.ctx(), resp.id.with("j"), resp.hovered(), pressed);
+    let vel_stretch = 1.0 + (drag_vel.abs() * 0.045).min(0.24);
+    let track_r = track.height() / 2.0;
+    let is_dark = !theme::light();
+    // Vivid Apple #30D158 green ON track over crisp cool gray OFF track.
+    if tc < 0.995 {
+        let off_fill = if is_dark {
+            Color32::from_rgba_unmultiplied(142, 142, 147, ((0.36 + 0.06 * h) * (1.0 - tc) * 255.0).round() as u8)
+        } else {
+            Color32::from_rgba_unmultiplied(120, 120, 128, ((0.20 + 0.05 * h) * (1.0 - tc) * 255.0).round() as u8)
+        };
+        ui.painter().rect_filled(track, track_r, off_fill);
+    }
+    if tc > 0.005 {
+        ui.painter().rect_filled(track, track_r, theme::with_alpha(APPLE_GREEN, (0.96 + 0.04 * h) * tc));
+    }
+    let pad = (track.height() - knob_h) * 0.5;
+    let knob_x = egui::lerp(track.left() + pad + knob_w * 0.5..=track.right() - pad - knob_w * 0.5, t)
+        .clamp(track.left() + knob_w * 0.28, track.right() - knob_w * 0.28);
+    let knob = pos2(knob_x, track.center().y);
+    let base = vec2(knob_w * jx * vel_stretch, knob_h * jy / vel_stretch.sqrt());
+    let moving = if dragging || (t - tc).abs() > 0.01 || (t > 0.01 && t < 0.99) { 1.0 } else { 0.0 };
+    let drop_op = h.max(active).max(moving);
+    if drop_op > 0.02 && crate::shader::glass_ready() {
+        let k = active.max(h * 0.55).clamp(0.0, 1.0);
+        let exp = vec2(base.x * (1.0 + 0.48 * k), base.y * (1.0 + 0.44 * k));
+        crate::shader::frost_droplet(ui.painter(), Rect::from_center_size(knob, exp), exp.x.min(exp.y) * 0.5, drop_op);
+    }
+    theme::paint_liquid_thumb(ui.painter(), knob, base, active, h, is_dark);
 }
 
 /// A small icon button (24 × 24).

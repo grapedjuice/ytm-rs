@@ -208,8 +208,9 @@ impl App {
         let reached_at = self.phones.reached_at();
         let accent = self.accent_color();
         let id = egui::Id::unique("pair-phone");
-        widgets::modal_extras(ctx, id);
-        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        let pop = notes::modal_glass(ctx, id, [2.5, 1.72, 1.05], 24.0);
+        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade((if crate::shader::glass_ready() { 0.14 } else { 0.45 }) * pop)).show(ctx, |ui| {
+            ui.multiply_opacity(pop);
             ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -368,7 +369,36 @@ impl App {
             if !song_changed {
                 let mut open = true;
                 let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0));
+                let win_id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
+                let glass = crate::shader::glass_ready();
+                let is_dark = !theme::light();
+                let pop = notes::popover_open(ctx, win_id);
+                let pop_clamped = pop.clamp(0.0, 1.0);
+                if let Some(rect) = ctx.memory(|m| m.area_rect(win_id)) {
+                    let layer = egui::LayerId::new(egui::Order::Foreground, win_id);
+                    let c = rect.center().to_vec2();
+                    let scale = (0.93 + 0.07 * pop).clamp(0.90, 1.06);
+                    let dy = (1.0 - pop) * -12.0;
+                    ctx.set_transform_layer(
+                        layer,
+                        egui::emath::TSTransform::from_translation(c + egui::vec2(0.0, dy))
+                            * egui::emath::TSTransform::from_scaling(scale)
+                            * egui::emath::TSTransform::from_translation(-c),
+                    );
+                    if glass {
+                        let look = crate::preset::active()
+                            .app
+                            .glass
+                            .dialog
+                            .map_or([2.5, 1.72, 1.05], |[b, s, k]| [b.min(2.5), s.max(1.72), k]);
+                        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look, radius: 24.0, opacity: pop_clamped, fade: 0.0 });
+                    }
+                }
                 let window = manual_lyrics_window(&d.video_id, size, &mut open).show(ctx, |ui| {
+                    ui.multiply_opacity(pop_clamped);
+                    if glass {
+                        theme::liquid_sheen_rect(ui.painter(), ui.max_rect(), 24.0, is_dark, 0.30 * pop_clamped);
+                    }
                     egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                         // The window sizes to what it holds: a set height, so the
@@ -435,8 +465,9 @@ impl App {
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
-        widgets::modal_extras(ctx, modal_id);
-        let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        let pop = notes::modal_glass(ctx, modal_id, [2.5, 1.72, 1.05], 24.0);
+        let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade((if crate::shader::glass_ready() { 0.14 } else { 0.45 }) * pop)).show(ctx, |ui| {
+            ui.multiply_opacity(pop);
             ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -732,8 +763,9 @@ impl App {
 
     fn backup_stream_dialog(&mut self, ctx: &egui::Context) {
         let id = egui::Id::unique("backup-stream-dialog");
-        widgets::modal_extras(ctx, id);
-        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        let pop = notes::modal_glass(ctx, id, [2.5, 1.72, 1.05], 24.0);
+        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade((if crate::shader::glass_ready() { 0.14 } else { 0.45 }) * pop)).show(ctx, |ui| {
+            ui.multiply_opacity(pop);
             ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
@@ -899,8 +931,13 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
 /// Whether the query changed.
 pub(super) fn search_field(ui: &mut Ui, query: &mut String, height: f32) -> bool {
     use egui::{Sense, pos2, vec2};
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    ui.painter().rect_filled(rect, height / 2.0, theme::glass(0.08));
+    let (rect, hover_resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let is_dark = !theme::light();
+    let focus_id = ui.scope_id().with("dialog-search-focus");
+    let prev_focus = ui.ctx().data(|d| d.get_temp::<bool>(focus_id).unwrap_or(false));
+    let focus_t = theme::spring_bool(ui.ctx(), focus_id.with("s"), prev_focus, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let hover_t = theme::spring_bool(ui.ctx(), focus_id.with("h"), hover_resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    theme::paint_glass_capsule(ui.painter(), rect, height / 2.0, if is_dark { 0.10 } else { 0.08 }, hover_t, focus_t, is_dark);
     widgets::icon_at(ui, pos2(rect.left() + 18.0, rect.center().y), theme::icon::SEARCH, 15.0, theme::text_dim());
     let inner = egui::Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
     let edit = ui.put(
@@ -915,46 +952,95 @@ pub(super) fn search_field(ui: &mut Ui, query: &mut String, height: f32) -> bool
     if ui.memory(|m| m.focused().is_none()) {
         edit.request_focus();
     }
+    ui.ctx().data_mut(|d| d.insert_temp(focus_id, edit.has_focus()));
     edit.changed()
 }
 
-/// A labelled text box on a glass fill, like the jam and transfer pages' inputs.
+/// A labelled text box on a Liquid Glass capsule fill, with inner sheen and focus rim glow.
 pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline: bool, hint: &str) -> egui::Response {
     use egui::{Sense, vec2};
     field_label(ui, label);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if multiline { 96.0 } else { 42.0 }), Sense::hover());
-    // Painted first, so the text box draws over it.
-    let bg = ui.painter().add(egui::Shape::Noop);
+    let (rect, hover_resp) = ui.allocate_exact_size(vec2(ui.available_width(), if multiline { 96.0 } else { 42.0 }), Sense::hover());
+    let is_dark = !theme::light();
+    let focus_id = ui.scope_id().with(("text-field-focus", label));
+    let prev_focus = ui.ctx().data(|d| d.get_temp::<bool>(focus_id).unwrap_or(false));
+    let focus_t = theme::spring_bool(ui.ctx(), focus_id.with("f"), prev_focus, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let hover_t = theme::spring_bool(ui.ctx(), focus_id.with("h"), hover_resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let r = theme::corner(if multiline { 12.0 } else { 11.0 });
+    theme::paint_glass_capsule(ui.painter(), rect, r, if is_dark { 0.09 } else { 0.07 }, hover_t, focus_t, is_dark);
+    if focus_t > 0.01 {
+        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+        ui.painter().rect_stroke(rect, r, egui::Stroke::new(1.25, theme::with_alpha(accent, 0.55 * focus_t)), egui::StrokeKind::Inside);
+    }
     let inner = rect.shrink2(vec2(14.0, if multiline { 10.0 } else { 4.0 }));
     let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER) };
     let resp = ui.put(
         inner,
         edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),
     );
-    let focus = theme::anim_bool(ui.ctx(), resp.id.with("focus"), resp.has_focus(), 0.15);
-    ui.painter().set(bg, egui::Shape::Vec(vec![
-        egui::Shape::rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.03 * focus)),
-        egui::Shape::rect_stroke(rect, theme::corner(10.0), egui::Stroke::new(1.0, theme::glass(0.06 + 0.18 * focus)), egui::StrokeKind::Inside),
-    ]));
+    ui.ctx().data_mut(|d| d.insert_temp(focus_id, resp.has_focus()));
     resp
 }
 
-/// Private / Unlisted / Public as one segmented control; nothing picked keeps the current setting.
+/// Private / Unlisted / Public as one frosted Liquid Glass segmented control with a smoothly
+/// sliding floating glass lens pill; nothing picked keeps the current setting.
 fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
     use egui::{Sense, vec2};
-    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-    ui.painter().rect_filled(track, theme::corner(10.0), theme::glass(0.08));
+    let is_dark = !theme::light();
+    let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let track_r = theme::corner(12.0);
+    theme::paint_glass_capsule(ui.painter(), track, track_r, if is_dark { 0.06 } else { 0.05 }, 0.0, 0.0, is_dark);
     let options = [("PRIVATE", crate::tr!("dialog-private")), ("UNLISTED", crate::tr!("dialog-unlisted")), ("PUBLIC", crate::tr!("dialog-public"))];
     let w = (track.width() - 6.0) / options.len() as f32;
+    let selected_idx = options.iter().position(|(v, _)| privacy.as_deref() == Some(*v));
+    let lens_id = ui.scope_id().with("privacy-lens");
+    let vis_t = theme::spring_bool(ui.ctx(), lens_id.with("vis"), selected_idx.is_some(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let target_idx = selected_idx.map_or_else(|| ui.ctx().data(|d| d.get_temp::<f32>(lens_id.with("last")).unwrap_or(0.0)), |i| i as f32);
+    if selected_idx.is_some() {
+        ui.ctx().data_mut(|d| d.insert_temp(lens_id.with("last"), target_idx));
+    }
+    let dt = ui.ctx().input(|i| i.unstable_dt).clamp(0.0, 0.05) * theme::anim_speed();
+    let (slide_pos, slide_vel, slide_settled) = if theme::anim_off() {
+        (target_idx, 0.0, true)
+    } else {
+        ui.ctx().data_mut(|d| {
+            let st = d.get_temp_mut_or_insert_with(lens_id.with("spring"), || theme::SpringState::new(target_idx, theme::SpringConfig::jelly()));
+            st.config = theme::SpringConfig::jelly();
+            let v = st.step(target_idx, dt);
+            (v, st.velocity(), st.settled(target_idx))
+        })
+    };
+    if !slide_settled {
+        ui.ctx().request_repaint();
+    }
+    if vis_t > 0.01 {
+        let clamped_idx = slide_pos.clamp(-0.18, (options.len() - 1) as f32 + 0.18);
+        let stretch = (slide_vel.abs() * 0.025).min(0.16);
+        let lens_w = w * (1.0 + stretch);
+        let lens_h = (track.height() - 6.0) / (1.0 + stretch * 0.5).max(1.0);
+        let lens_cx = track.left() + 3.0 + w * (clamped_idx + 0.5);
+        let lens = egui::Rect::from_center_size(egui::pos2(lens_cx, track.center().y), vec2(lens_w, lens_h));
+        let lens_r = theme::corner(9.0);
+        let fill = if is_dark {
+            Color32::from_white_alpha((0.14 * vis_t * 255.0) as u8)
+        } else {
+            Color32::from_white_alpha((0.72 * vis_t * 255.0) as u8)
+        };
+        ui.painter().rect_filled(lens.translate(vec2(0.0, 1.5)), lens_r, theme::shade((if is_dark { 0.24 } else { 0.10 }) * vis_t));
+        ui.painter().rect_filled(lens, lens_r, fill);
+        ui.painter().rect_stroke(lens, lens_r, egui::Stroke::new(1.0, theme::with_alpha(theme::glass_rim_stroke(is_dark, true).color, vis_t)), egui::StrokeKind::Inside);
+        theme::liquid_sheen_rect(ui.painter(), lens, lens_r, is_dark, 0.9 * vis_t);
+    }
     for (i, (value, label)) in options.into_iter().enumerate() {
         let r = egui::Rect::from_min_size(track.min + vec2(3.0 + w * i as f32, 3.0), vec2(w, track.height() - 6.0));
         let resp = widgets::named(ui.interact(r, ui.scope_id().with(("privacy", value)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let on = privacy.as_deref() == Some(value);
-        let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), on, 0.15);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-        let fill = theme::lerp_color(theme::glass(0.06 * h), theme::text(), s);
-        if fill.a() > 0 { ui.painter().rect_filled(r, theme::corner(8.0), fill); }
-        let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.7 + 0.3 * h), theme::on_text(), s);
+        let on = selected_idx == Some(i);
+        let s = theme::spring_bool(ui.ctx(), resp.id.with("s"), on, theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+        let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+        if !on && h > 0.01 {
+            ui.painter().rect_filled(r, theme::corner(9.0), theme::glass(0.06 * h));
+        }
+        let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.68 + 0.32 * h), theme::text(), s);
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.0), color);
         if resp.clicked() {
             *privacy = if on { None } else { Some(value.to_owned()) };
@@ -980,9 +1066,11 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
 /// The "Search lyrics" window, kept on `Order::Foreground` like `egui::Modal` so the
 /// seek bar's `Order::Middle` overlays (waveform, heatmap, knob) stay behind it.
 fn manual_lyrics_window<'open>(video_id: &str, size: egui::Vec2, open: &'open mut bool) -> egui::Window<'open> {
+    let frame = notes::surface().inner_margin(egui::Margin { left: 6, right: 6, top: 8, bottom: 6 });
     egui::Window::new(crate::tr!("dialog-lyrics-title"))
         .id(egui::Id::unique(("lyrics-search-window", video_id)))
         .order(egui::Order::Foreground)
+        .frame(frame)
         .fixed_size(size)
         .collapsible(false)
         .resizable(false)
@@ -1042,8 +1130,13 @@ fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) ->
     let h = if preview.is_empty() { 40.0 } else if preview.len() == 1 { 56.0 } else { 72.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let resp = widgets::named(resp, lyrics.provider.name()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hover = theme::anim_bool(ui.ctx(), ui.scope_id().with(("lyrics-res", idx)), resp.hovered(), 0.12);
-    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.05 + 0.06 * hover));
+    let hover = theme::spring_bool(ui.ctx(), ui.scope_id().with(("lyrics-res", idx)), resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    let r = theme::corner(10.0);
+    ui.painter().rect_filled(rect, r, theme::glass(0.06 + 0.06 * hover));
+    if hover > 0.02 {
+        ui.painter().rect_stroke(rect, r, egui::Stroke::new(1.0, theme::with_alpha(theme::glass_rim_stroke(!theme::light(), true).color, 0.7 * hover)), egui::StrokeKind::Inside);
+        theme::liquid_sheen_rect(ui.painter(), rect, r, !theme::light(), 0.45 * hover);
+    }
     let pad = 12.0;
     let top_y = rect.top() + 18.0;
     let name_g = widgets::galley(ui, lyrics.provider.name(), theme::semibold(13.5), theme::text(), rect.width() * 0.55);
@@ -1290,8 +1383,11 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     use egui::{Sense, pos2, vec2};
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    if h > 0.0 { ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 * h)); }
+    let h = theme::spring_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), theme::SpringConfig::snappy()).clamp(0.0, 1.0);
+    if h > 0.01 {
+        ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 * h));
+        theme::liquid_sheen_rect(ui.painter(), rect, theme::corner(10.0), !theme::light(), 0.35 * h);
+    }
     let art = egui::Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(40.0, 40.0));
     match (thumbs, glyph) {
         (Some(t), _) => widgets::paint_cover(ui, art, t, theme::corner(6.0), 1.0),
@@ -1330,8 +1426,9 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
         crate::tr!("dialog-download-body", count = *count)
     };
     let id = egui::Id::unique("confirm-download");
-    widgets::modal_extras(ctx, id);
-    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let pop = notes::modal_glass(ctx, id, [2.5, 1.72, 1.05], 24.0);
+    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade((if crate::shader::glass_ready() { 0.14 } else { 0.45 }) * pop)).show(ctx, |ui| {
+        ui.multiply_opacity(pop);
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1357,8 +1454,9 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
 /// accent: Some(true) yes, Some(false) cancel, None still open.
 fn question(ctx: &egui::Context, heading: &str, body: &str, label: &str, accent: Color32) -> Option<bool> {
     let id = egui::Id::unique("confirm-question");
-    widgets::modal_extras(ctx, id);
-    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let pop = notes::modal_glass(ctx, id, [2.5, 1.72, 1.05], 24.0);
+    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade((if crate::shader::glass_ready() { 0.14 } else { 0.45 }) * pop)).show(ctx, |ui| {
+        ui.multiply_opacity(pop);
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
@@ -1390,8 +1488,10 @@ fn dismissed<T>(modal: &egui::ModalResponse<T>) -> bool {
 /// yes, Some(false) cancel, None still open. `name` is the button's, for screen readers.
 fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &str) -> Option<bool> {
     let mut answer = None;
-    widgets::modal_extras(ctx, egui::Id::unique("confirm-delete"));
-    let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let modal_id = egui::Id::unique("confirm-delete");
+    let pop = notes::modal_glass(ctx, modal_id, [2.5, 1.72, 1.05], 24.0);
+    let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade((if crate::shader::glass_ready() { 0.14 } else { 0.45 }) * pop)).show(ctx, |ui| {
+        ui.multiply_opacity(pop);
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);

@@ -236,17 +236,119 @@ fn rule_color() -> Color32 {
     if theme::light() { Color32::from_gray(222) } else { Color32::from_gray(44) }
 }
 
+/// Frost behind a modal, sheet, or dialog when the Liquid Glass shader is active.
+#[allow(dead_code)]
+pub fn frost_modal(painter: &egui::Painter, rect: egui::Rect, radius: f32) {
+    if !crate::shader::glass_ready() {
+        return;
+    }
+    let look = crate::preset::active()
+        .app
+        .glass
+        .dialog
+        .map_or([8.5, 1.62, 1.05], |[b, s, c]| [b.min(8.5), s.max(1.72), c]);
+    crate::shader::frost(painter, rect, crate::shader::Frost { look, radius, opacity: 1.0, fade: 0.0 });
+}
+
+/// Underdamped popover spring (`0.0 -> 1.0`) that automatically resets whenever a modal
+/// or dialog was closed for at least one frame, so every open feels buoyant and fresh.
+pub(super) fn popover_open(ctx: &egui::Context, id: egui::Id) -> f32 {
+    if theme::anim_off() {
+        return 1.0;
+    }
+    let frame = ctx.cumulative_frame_nr();
+    let frame_key = id.with("pop-frame");
+    let state_key = id.with("pop-state");
+    let last_frame = ctx.data(|d| d.get_temp::<u64>(frame_key));
+    let reopened = last_frame.is_none_or(|prev| frame > prev.saturating_add(1));
+    let dt = ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05) * theme::anim_speed();
+    let cfg = theme::SpringConfig::popover();
+    let (val, settled) = ctx.data_mut(|d| {
+        d.insert_temp(frame_key, frame);
+        let st = d.get_temp_mut_or_insert_with(state_key, || theme::SpringState::new(0.0, cfg));
+        if reopened {
+            *st = theme::SpringState::new(0.0, cfg);
+        }
+        st.config = cfg;
+        let v = st.step(1.0, dt);
+        (v, st.settled(1.0))
+    });
+    if !settled {
+        ctx.request_repaint();
+    }
+    val
+}
+
+/// Apply pure crystal glass frost, subtle sheen, and `SpringConfig::popover()` scale/drop
+/// animation to a modal/window layer without double-frosting through `widgets::modal_extras`.
+pub(super) fn modal_glass(ctx: &egui::Context, id: egui::Id, look: [f32; 3], radius: f32) -> f32 {
+    let pop = popover_open(ctx, id);
+    let pop_clamped = pop.clamp(0.0, 1.0);
+    let preset_look = &crate::preset::active().app;
+    let Some(rect) = ctx.memory(|m| m.area_rect(id)) else {
+        return pop_clamped;
+    };
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
+    let c = rect.center().to_vec2();
+    let scale = (0.93 + 0.07 * pop).clamp(0.90, 1.06);
+    let dy = (1.0 - pop) * -12.0;
+    ctx.set_transform_layer(
+        layer,
+        egui::emath::TSTransform::from_translation(c + vec2(0.0, dy))
+            * egui::emath::TSTransform::from_scaling(scale)
+            * egui::emath::TSTransform::from_translation(-c),
+    );
+    if crate::shader::glass_ready() {
+        let painter = ctx.layer_painter(layer);
+        let resolved = preset_look
+            .glass
+            .dialog
+            .map_or(look, |[b, s, k]| [b.min(look[0]), s.max(look[1]), k]);
+        crate::shader::frost(&painter, rect, crate::shader::Frost { look: resolved, radius, opacity: pop_clamped, fade: 0.0 });
+        theme::liquid_sheen_rect(&painter, rect, radius, !theme::light(), 0.28 * pop_clamped);
+    }
+    if preset_look.dialog_bottom_line {
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dialog-line")));
+        p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::glass(preset_look.menu_border.max(0.2))));
+    }
+    pop_clamped
+}
+
 pub(super) fn surface() -> egui::Frame {
     let look = &crate::preset::active().app;
-    // A theme's own dialog fill; see-through only when what's behind is really frosted.
+    let is_dark = !theme::light();
     let wanted = look.menu_look.dialog_alpha.unwrap_or(look.menu_look.alpha);
-    let alpha = if look.glass.dialog.is_some() && crate::shader::glass_ready() { wanted } else { wanted.max(0.85) };
-    let dark = crate::preset::colour(&look.menu_color).map_or(Color32::from_gray(28), |c| theme::with_alpha(c, alpha));
+    let glass = crate::shader::glass_ready();
+    let fill = if glass {
+        let alpha = if is_dark {
+            if wanted >= 0.85 { 0.10 } else { wanted.clamp(0.08, 0.14) }
+        } else if wanted >= 0.85 {
+            0.18
+        } else {
+            wanted.clamp(0.14, 0.24)
+        };
+        let base = if is_dark {
+            crate::preset::colour(&look.menu_color).unwrap_or(Color32::from_rgb(26, 24, 34))
+        } else {
+            Color32::from_rgb(246, 248, 255)
+        };
+        theme::with_alpha(base, alpha)
+    } else if theme::light() {
+        theme::surface_fill()
+    } else {
+        let alpha = wanted.max(0.85);
+        crate::preset::colour(&look.menu_color).map_or(Color32::from_gray(28), |c| theme::with_alpha(c, alpha))
+    };
+    let stroke = if look.dialog_bottom_line || glass {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0, rule_color())
+    };
     egui::Frame::new()
-        .fill(if theme::light() { theme::surface_fill() } else { dark })
-        .stroke(if look.dialog_bottom_line { Stroke::NONE } else { Stroke::new(1.0, rule_color()) })
-        .corner_radius(theme::menu_radius())
-        .shadow(egui::epaint::Shadow { offset: [0, 24], blur: 70, spread: 0, color: theme::shade(0.55) })
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(24))
+        .shadow(egui::epaint::Shadow { offset: [0, 18], blur: 56, spread: 0, color: theme::shade(if is_dark { 0.34 } else { 0.14 }) })
 }
 
 fn hline(ui: &mut Ui) {
@@ -283,8 +385,10 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
     let ready = app.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { version, .. } if d.ready && version == d.version));
     let (mut close, mut restart, mut dismiss_update) = (false, false, false);
     let accent = app.accent_color();
-    widgets::modal_extras(ctx, egui::Id::unique("release-notes"));
-    let modal = egui::Modal::new(egui::Id::unique("release-notes")).frame(surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+    let modal_id = egui::Id::unique("release-notes");
+    let pop = modal_glass(ctx, modal_id, [8.5, 1.62, 1.05], 24.0);
+    let modal = egui::Modal::new(modal_id).frame(surface()).backdrop_color(theme::shade((if crate::shader::glass_ready() { 0.14 } else { 0.45 }) * pop)).show(ctx, |ui| {
+        ui.multiply_opacity(pop);
         let w = 540.0_f32.min(ctx.content_rect().width() - 48.0);
         ui.set_width(w);
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -390,9 +494,10 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
     let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height() - 20.0);
     let t = theme::anim_bool(ctx, "whats-new-in", true, 0.35);
     // A see-through dialog fill needs its frost here too.
-    widgets::modal_extras(ctx, egui::Id::unique("whats-new"));
+    let card_id = egui::Id::unique("whats-new");
+    let _pop = modal_glass(ctx, card_id, [8.5, 1.62, 1.05], 24.0);
     let (mut dismiss, mut all) = (false, false);
-    egui::Area::new(egui::Id::unique("whats-new"))
+    egui::Area::new(card_id)
         .order(egui::Order::Foreground)
         .pivot(egui::Align2::RIGHT_BOTTOM)
         .fixed_pos(at + vec2(0.0, 16.0 * (1.0 - t)))

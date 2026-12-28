@@ -99,32 +99,56 @@ pub fn menu_fill() -> Color32 {
     if let Some(c) = filed(F_MENU) {
         return c;
     }
+    let look = &crate::preset::active().app;
+    if crate::shader::glass_ready() {
+        let raw = look.menu_look.alpha;
+        if light() {
+            let alpha = if raw >= 0.85 { 0.18 } else { raw.clamp(0.10, 0.28) };
+            return with_alpha(Color32::from_rgb(246, 246, 252), alpha);
+        }
+        let alpha = if raw >= 0.85 { 0.08 } else { raw.clamp(0.04, 0.14) };
+        let color = crate::preset::colour(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+        return with_alpha(color, alpha);
+    }
     if light() {
         return Color32::WHITE;
     }
-    let look = &crate::preset::active().app;
-    // See-through only when what's behind is really frosted: menus have to stay readable.
-    let alpha = if look.glass.menu.is_some_and(|g| g[0] > 0.0) && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
-    let color = crate::preset::colour(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
+    let alpha = look.menu_look.alpha.max(0.85);
+    let color = crate::preset::colour(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
     with_alpha(color, alpha)
 }
 
 /// Menu colour for what has no frost behind it (toasts, the selection bar): never so
 /// see-through that it needs the blur to stay readable.
 pub fn menu_fill_solid() -> Color32 {
-    menu_fill_alpha(crate::preset::active().app.menu_look.alpha.max(0.85))
-}
-
-/// Menu colour at an `alpha` of its own, for a menu with its own frost behind it. A theme
-/// file's colour and light mode's white stay solid.
-pub fn menu_fill_alpha(alpha: f32) -> Color32 {
     if let Some(c) = filed(F_MENU) {
         return c;
     }
     if light() {
         return Color32::WHITE;
     }
+    let alpha = crate::preset::active().app.menu_look.alpha.max(0.85);
     let color = crate::preset::colour(&crate::preset::active().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+    with_alpha(color, alpha)
+}
+
+/// Menu colour at an `alpha` of its own, for a menu with its own frost behind it. A theme
+/// file's colour stays solid; when Liquid Glass is active, both dark and light stay pure
+/// ultra-clear crystal (`0.04..0.14` dark / `0.10..0.28` light).
+pub fn menu_fill_alpha(alpha: f32) -> Color32 {
+    if let Some(c) = filed(F_MENU) {
+        return c;
+    }
+    if light() {
+        if crate::shader::glass_ready() {
+            return with_alpha(Color32::from_rgb(246, 246, 252), alpha.clamp(0.10, 0.28));
+        }
+        return Color32::WHITE;
+    }
+    let color = crate::preset::colour(&crate::preset::active().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+    if crate::shader::glass_ready() {
+        return with_alpha(color, alpha.clamp(0.04, 0.14));
+    }
     with_alpha(color, alpha)
 }
 
@@ -133,9 +157,24 @@ pub fn menu_frame(style: &egui::Style) -> egui::Frame {
     egui::Frame::popup(style).fill(menu_fill())
 }
 
+/// Translucent surface fill for dialogs, windows, and floating cards over Liquid Glass.
+pub fn glass_surface_fill(alpha: f32) -> Color32 {
+    let base = filed(F_SURFACE).unwrap_or(if light() { Color32::from_rgb(248, 247, 252) } else { Color32::from_rgb(28, 24, 34) });
+    with_alpha(base, alpha)
+}
+
 /// Dialogs and cards that float over the page.
 pub fn surface_fill() -> Color32 {
-    filed(F_SURFACE).unwrap_or(if light() { Color32::from_rgb(252, 251, 253) } else { Color32::from_rgb(28, 24, 32) })
+    if let Some(c) = filed(F_SURFACE) {
+        return if crate::shader::glass_ready() { with_alpha(c, if light() { 0.20 } else { 0.09 }) } else { c };
+    }
+    if crate::shader::glass_ready() {
+        glass_surface_fill(if light() { 0.20 } else { 0.09 })
+    } else if light() {
+        Color32::from_rgb(252, 251, 253)
+    } else {
+        Color32::from_rgb(28, 24, 32)
+    }
 }
 
 pub fn luma(c: Color32) -> f32 {
@@ -978,6 +1017,588 @@ fn ease_back(t: f32) -> f32 {
     const C: f32 = 1.70158;
     let u = t.clamp(0.0, 1.0) - 1.0;
     1.0 + (C + 1.0) * u * u * u + C * u * u
+}
+
+/// Damped harmonic oscillator parameters for Liquid Glass spring physics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpringConfig {
+    /// Approximate period / response time in seconds (smaller = snappier).
+    pub response_sec: f32,
+    /// Damping ratio (`ζ`): `1.0` = critically damped, `0.6..0.85` = tactile gel rebound.
+    pub damping_ratio: f32,
+}
+
+impl Default for SpringConfig {
+    fn default() -> Self {
+        Self::fluid()
+    }
+}
+
+impl SpringConfig {
+    /// Prompt, near-zero wobble (hover lifts, specular fades, small pills).
+    pub const fn snappy() -> Self {
+        Self { response_sec: 0.24, damping_ratio: 0.85 }
+    }
+
+    /// Silky, slightly bouncy sliding liquid pill (`stiffness: 340.0, damping: 22.0`).
+    pub const fn fluid() -> Self {
+        Self { response_sec: 0.34075356, damping_ratio: 0.59655874 }
+    }
+
+    /// Lively elastic bounce & wobble (`stiffness: 420.0, damping: 16.0`).
+    pub const fn jelly() -> Self {
+        Self { response_sec: 0.30658805, damping_ratio: 0.39036004 }
+    }
+
+    /// Exact Apple spring for menus, popovers, and modals (`stiffness: 380.0, damping: 28.0`).
+    pub const fn popover() -> Self {
+        Self { response_sec: 0.3223206, damping_ratio: 0.718_184_8 }
+    }
+
+    /// Tactile gel rebound (press/release, playful chips, glass droplets).
+    pub const fn bouncy() -> Self {
+        Self { response_sec: 0.28, damping_ratio: 0.62 }
+    }
+
+    /// Angular frequency squared (`ω²`).
+    pub fn stiffness(self) -> f32 {
+        let omega = core::f32::consts::TAU / self.response_sec.max(0.05);
+        omega * omega
+    }
+
+    /// Viscous damping coefficient (`2ζω`).
+    pub fn damping(self) -> f32 {
+        let omega = core::f32::consts::TAU / self.response_sec.max(0.05);
+        2.0 * self.damping_ratio.clamp(0.05, 2.0) * omega
+    }
+}
+
+/// Runtime state of a 1D damped harmonic oscillator.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpringState {
+    value: f32,
+    velocity: f32,
+    pub config: SpringConfig,
+}
+
+impl SpringState {
+    pub const fn new(initial: f32, config: SpringConfig) -> Self {
+        Self { value: initial, velocity: 0.0, config }
+    }
+
+    /// Advance toward `target` using sub-stepped semi-implicit Euler integration
+    /// so motion stays stable across 60 Hz, 120 Hz, 144 Hz, and frame hitches.
+    pub fn step(&mut self, target: f32, dt: f32) -> f32 {
+        let clamped_dt = dt.clamp(0.0, 0.05);
+        if clamped_dt <= 0.0 {
+            return self.value;
+        }
+        let stiffness = self.config.stiffness();
+        let damping = self.config.damping();
+        let substeps = ((clamped_dt / 0.004).ceil() as usize).clamp(1, 8);
+        let h = clamped_dt / substeps as f32;
+        for _ in 0..substeps {
+            let accel = (target - self.value) * stiffness - self.velocity * damping;
+            self.velocity += accel * h;
+            self.value += self.velocity * h;
+        }
+        if self.settled(target) {
+            self.value = target;
+            self.velocity = 0.0;
+        }
+        self.value
+    }
+
+    /// Whether the oscillator has come to rest at `target`.
+    pub fn settled(&self, target: f32) -> bool {
+        (target - self.value).abs() < 0.001 && self.velocity.abs() < 0.01
+    }
+
+    /// Current velocity in units per second.
+    #[allow(dead_code)]
+    pub fn velocity(&self) -> f32 {
+        self.velocity
+    }
+
+    /// Current position.
+    #[allow(dead_code)]
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+}
+
+/// Area-preserving `(stretch, squash)` scale factors driven by motion velocity.
+#[allow(dead_code)]
+pub fn squash_stretch(velocity: f32) -> (f32, f32) {
+    let stretch = 1.0 + (velocity.abs() * 0.00045).min(0.22);
+    let squash = 1.0 / stretch.sqrt();
+    (stretch, squash)
+}
+
+/// Drive a boolean toggle through a persistent [`SpringState`] stored in egui temp data.
+/// Sleeps cleanly once [`SpringState::settled`] and honours [`anim_off`].
+pub fn spring_bool(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug, on: bool, config: SpringConfig) -> f32 {
+    let target = if on { 1.0 } else { 0.0 };
+    if anim_off() {
+        return target;
+    }
+    let key = egui::Id::unique(id);
+    let dt = ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05) * anim_speed();
+    let (val, settled) = ctx.data_mut(|d| {
+        let state = d.get_temp_mut_or_insert_with(key, || SpringState::new(target, config));
+        state.config = config;
+        let v = state.step(target, dt);
+        (v, state.settled(target))
+    });
+    if !settled {
+        ctx.request_repaint();
+    }
+    val
+}
+
+/// Drive a sliding vertical pill's `(y, height)` through two persistent [`SpringState`]s
+/// stored in egui temp data. Returns `(current_y, current_h, velocity_y)` so navigation
+/// pills glide smoothly, stretch vertically while traveling fast, and jiggle into place.
+pub fn spring_rect_y(
+    ctx: &egui::Context,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    target_y: f32,
+    target_h: f32,
+    config: SpringConfig,
+) -> (f32, f32, f32) {
+    if anim_off() {
+        return (target_y, target_h, 0.0);
+    }
+    let key = egui::Id::unique(id);
+    let ky = key.with("y");
+    let kh = key.with("h");
+    let dt = ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05) * anim_speed();
+    let (y, h, vy, settled) = ctx.data_mut(|d| {
+        let sy = d.get_temp_mut_or_insert_with(ky, || SpringState::new(target_y, config));
+        sy.config = config;
+        let y = sy.step(target_y, dt);
+        let vy = sy.velocity();
+        let y_ok = sy.settled(target_y);
+
+        let sh = d.get_temp_mut_or_insert_with(kh, || SpringState::new(target_h, config));
+        sh.config = config;
+        let h = sh.step(target_h, dt);
+        let h_ok = sh.settled(target_h);
+
+        (y, h, vy, y_ok && h_ok)
+    });
+    if !settled {
+        ctx.request_repaint();
+    }
+    (y, h, vy)
+}
+
+/// Underdamped [`SpringConfig::jelly`] scale oscillator (`1.0` rest, `1.09` hovered,
+/// `0.91` pressed) with area-preserving velocity wobble `(sx, sy)` so interactive pills,
+/// chips, and transport controls feel alive, bouncy, and liquid-jelly tactile.
+pub fn spring_jelly(
+    ctx: &egui::Context,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    hovered: bool,
+    pressed: bool,
+) -> (f32, f32) {
+    let target = if pressed {
+        0.91
+    } else if hovered {
+        1.09
+    } else {
+        1.0
+    };
+    if anim_off() {
+        return (target, target);
+    }
+    let config = SpringConfig::jelly();
+    let key = egui::Id::unique(id);
+    let dt = ctx.input(|i| i.unstable_dt).clamp(0.0, 0.05) * anim_speed();
+    let (scale, vel, settled) = ctx.data_mut(|d| {
+        let state = d.get_temp_mut_or_insert_with(key, || SpringState::new(target, config));
+        state.config = config;
+        let s = state.step(target, dt);
+        (s, state.velocity(), state.settled(target))
+    });
+    if !settled {
+        ctx.request_repaint();
+    }
+    let wobble = (-vel * 0.038).clamp(-0.13, 0.13);
+    let deform = 1.0 + wobble;
+    let sx = (scale * deform).clamp(0.75, 1.32);
+    let sy = (scale / deform).clamp(0.75, 1.32);
+    (sx, sy)
+}
+
+/// Resolve a surface's glass parameters, falling back to a global default whenever the
+/// Liquid Glass shader is active so glass is enabled app-wide across all themes.
+pub fn effective_glass(opt: Option<[f32; 3]>, default: [f32; 3]) -> Option<[f32; 3]> {
+    if crate::shader::glass_ready() { Some(opt.unwrap_or(default)) } else { None }
+}
+
+/// Paint an ultra-clear pure Liquid Glass capsule with Apple's layered inset specular &
+/// caustic lighting (ultra-low `0.04–0.12` body tint, `0.45` soft white top specular
+/// highlight, `0.20` left edge catch, `0.12` bottom caustic bounce) and a soft ambient
+/// elevation shadow underneath (`0 12px 32px -8px rgba(0,0,0,0.45)`).
+pub fn paint_glass_capsule(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    fill_alpha: f32,
+    hovered: f32,
+    active: f32,
+    is_dark: bool,
+) {
+    if rect.width() < 2.0 || rect.height() < 2.0 {
+        return;
+    }
+    let h = hovered.clamp(0.0, 1.0);
+    let a = active.clamp(0.0, 1.0);
+    let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
+
+    // 1. Soft ambient elevation shadow underneath (~0 12px 32px -8px rgba(0,0,0,0.45)).
+    let elev = 1.0 + h * 0.18 + a * 0.12;
+    let shadow_inset = (rect.width().min(rect.height()) * 0.08).clamp(1.0, 8.0);
+    let base_shadow: f32 = if is_dark { 0.45 } else { 0.18 };
+    let shadow_base = egui::Rect::from_center_size(
+        rect.center() + egui::vec2(0.0, (12.0 * elev).min(rect.height() * 0.45 + 6.0)),
+        egui::vec2((rect.width() - shadow_inset * 2.0).max(2.0), (rect.height() - shadow_inset * 1.2).max(2.0)),
+    );
+    for (expand, weight) in [(10.0_f32, 0.11_f32), (5.0, 0.19), (1.0, 0.28)] {
+        let sr = shadow_base.expand(expand * elev);
+        let s_rad = (r + expand * 0.55).min(sr.width().min(sr.height()) * 0.5);
+        painter.rect_filled(
+            sr,
+            s_rad,
+            Color32::from_black_alpha(((base_shadow * weight).min(0.45_f32) * 255.0_f32) as u8),
+        );
+    }
+
+    // 2. Ultra-low translucent glass body tint (0.04–0.12 dark, lightly lifted in light mode).
+    let body_a = if is_dark {
+        (fill_alpha.clamp(0.04, 0.12) + h * 0.025 + a * 0.035).clamp(0.04, 0.18)
+    } else {
+        (fill_alpha.clamp(0.06, 0.16) + h * 0.035 + a * 0.045).clamp(0.06, 0.24)
+    };
+    let body_col = if is_dark {
+        Color32::from_rgba_unmultiplied(244, 247, 255, (body_a * 255.0) as u8)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, (body_a * 255.0) as u8)
+    };
+    painter.rect_filled(rect, r, body_col);
+
+    // 3. Silky seamless liquid sheen (NO broken hline/vline/segmented corner arcs!).
+    let inset = (r * 0.50).clamp(2.0, (rect.width() * 0.30).max(2.0));
+    let left = rect.left() + inset;
+    let right = rect.right() - inset;
+    let boost = 1.0 + h * 0.20 + a * 0.26;
+    if right > left {
+        // Smooth top interior glow fading gracefully into fluid glass body.
+        let band_h = (rect.height() * 0.44).clamp(4.0, 16.0);
+        let top = rect.top() + 0.5;
+        let mid = rect.center().x;
+        let bot = (top + band_h).min(rect.bottom() - 1.0);
+        let peak_a = ((if is_dark { 0.11 } else { 0.22 }) * boost).min(0.36);
+        let peak = Color32::from_white_alpha((peak_a * 255.0) as u8);
+        let edge = Color32::from_white_alpha((peak_a * 0.08 * 255.0) as u8);
+        let clear = Color32::TRANSPARENT;
+
+        let mut mesh = egui::Mesh::default();
+        mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, top), uv: egui::Pos2::ZERO, color: edge });
+        mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid, top), uv: egui::Pos2::ZERO, color: peak });
+        mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, top), uv: egui::Pos2::ZERO, color: edge });
+        mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, bot), uv: egui::Pos2::ZERO, color: clear });
+        mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid, bot), uv: egui::Pos2::ZERO, color: clear });
+        mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, bot), uv: egui::Pos2::ZERO, color: clear });
+        mesh.indices.extend_from_slice(&[0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4]);
+        painter.with_clip_rect(rect).add(egui::Shape::mesh(mesh));
+
+        // Subtle soft bottom caustic glow (fades smoothly upward, zero hard line).
+        let b_h = (rect.height() * 0.28).clamp(3.0, 10.0);
+        let b_bot = rect.bottom() - 0.5;
+        let b_top = (b_bot - b_h).max(rect.top() + 1.0);
+        let b_a = ((if is_dark { 0.045 } else { 0.09 }) * boost).min(0.16);
+        let b_peak = Color32::from_rgba_unmultiplied(214, 236, 255, (b_a * 255.0) as u8);
+        let mut bmesh = egui::Mesh::default();
+        bmesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, b_top), uv: egui::Pos2::ZERO, color: clear });
+        bmesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid, b_top), uv: egui::Pos2::ZERO, color: clear });
+        bmesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, b_top), uv: egui::Pos2::ZERO, color: clear });
+        bmesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, b_bot), uv: egui::Pos2::ZERO, color: clear });
+        bmesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid, b_bot), uv: egui::Pos2::ZERO, color: b_peak });
+        bmesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, b_bot), uv: egui::Pos2::ZERO, color: clear });
+        bmesh.indices.extend_from_slice(&[0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4]);
+        painter.with_clip_rect(rect).add(egui::Shape::mesh(bmesh));
+    }
+
+    // 4. ONE silky continuous anti-aliased hairline rim (zero seams, zero double borders).
+    let rim_a = if is_dark {
+        (0.13 + h * 0.09 + a * 0.12).min(0.32)
+    } else {
+        (0.08 + h * 0.06 + a * 0.08).min(0.22)
+    };
+    let rim_col = if is_dark {
+        Color32::from_white_alpha((rim_a * 255.0) as u8)
+    } else {
+        Color32::from_black_alpha((rim_a * 255.0) as u8)
+    };
+    painter.rect_stroke(rect, r, egui::Stroke::new(0.8, rim_col), egui::StrokeKind::Inside);
+}
+
+/// Paint an exact `kube.io` / Apple iOS 26 crystal magnifying-glass lens thumb
+/// (horizontal capsule `base_size`). At rest (`k = 0`) it is a crisp pure solid white
+/// horizontal pill (`alpha = 0.98`, soft contact shadow, delicate hairline border).
+/// As `k = active.max(hovered * 0.55)` rises toward `1.0`, it expands to `1.48×` width
+/// and `1.44×` height so it overflows above and below the track, fades its white fill
+/// all the way down to `0.02` hollow crystal, and keeps a single silky anti-aliased
+/// hairline rim with subtle top/bottom inner sheen meshes.
+pub fn paint_liquid_thumb(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    base_size: egui::Vec2,
+    active: f32,
+    hovered: f32,
+    is_dark: bool,
+) {
+    if base_size.x < 4.0 || base_size.y < 4.0 {
+        return;
+    }
+    let a = active.clamp(0.0, 1.0);
+    let h = hovered.clamp(0.0, 1.0);
+    let k = a.max(h * 0.55).clamp(0.0, 1.0);
+
+    let size = egui::vec2(
+        base_size.x * (1.0 + 0.48 * k),
+        base_size.y * (1.0 + 0.44 * k),
+    );
+    let rect = egui::Rect::from_center_size(center, size);
+    let r = size.x.min(size.y) * 0.5;
+
+    // 1. Soft subtle contact & lift drop shadow (3 concentric rounded-rect layers).
+    let shadow_a = if is_dark { 0.14 + 0.16 * k } else { 0.08 + 0.12 * k };
+    painter.rect_filled(
+        rect.translate(egui::vec2(0.0, 2.2 + 3.6 * k)).expand(1.6 + 2.6 * k),
+        r + 1.6 + 2.6 * k,
+        Color32::from_black_alpha(((shadow_a * 0.36).min(0.22) * 255.0).round() as u8),
+    );
+    painter.rect_filled(
+        rect.translate(egui::vec2(0.0, 1.2 + 1.8 * k)).expand(0.6 + 1.0 * k),
+        r + 0.6 + 1.0 * k,
+        Color32::from_black_alpha(((shadow_a * 0.58).min(0.26) * 255.0).round() as u8),
+    );
+    painter.rect_filled(
+        rect.translate(egui::vec2(0.0, 0.6 + 0.8 * k)),
+        r,
+        Color32::from_black_alpha(((shadow_a * 0.82).min(0.30) * 255.0).round() as u8),
+    );
+
+    // 2. Pure crisp solid white body at rest (0.98) -> fades all the way to 0.02 hollow
+    // crystal so the refracted track shines cleanly right through the lens.
+    let inv = 1.0 - k;
+    let fill_a = 0.02 + (0.98 - 0.02) * inv * inv;
+    let body_col = Color32::from_rgba_unmultiplied(255, 255, 255, (fill_a * 255.0).round() as u8);
+    painter.rect_filled(rect, r, body_col);
+
+    // 3. Soft subtle top & bottom inner sheen meshes, tapered inside the curved ends.
+    if k > 0.02 && size.x > 10.0 && size.y > 8.0 {
+        let inset_x = (r * 0.62).min(size.x * 0.36);
+        let left = rect.left() + inset_x;
+        let right = rect.right() - inset_x;
+        if right > left + 1.0 {
+            let mid_x = rect.center().x;
+            let clear = Color32::TRANSPARENT;
+
+            let top_h = (size.y * 0.34).max(2.0);
+            let top_y = rect.top() + 0.9;
+            let top_peak = Color32::from_white_alpha(((0.18 + 0.24 * k).min(0.42) * 255.0).round() as u8);
+            let mut top_mesh = egui::Mesh::default();
+            top_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, top_y), uv: egui::Pos2::ZERO, color: clear });
+            top_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid_x, top_y), uv: egui::Pos2::ZERO, color: top_peak });
+            top_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, top_y), uv: egui::Pos2::ZERO, color: clear });
+            top_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, top_y + top_h), uv: egui::Pos2::ZERO, color: clear });
+            top_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid_x, top_y + top_h), uv: egui::Pos2::ZERO, color: clear });
+            top_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, top_y + top_h), uv: egui::Pos2::ZERO, color: clear });
+            top_mesh.indices.extend_from_slice(&[0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4]);
+            painter.add(egui::Shape::mesh(top_mesh));
+
+            let bot_h = (size.y * 0.26).max(1.5);
+            let bot_y = rect.bottom() - 0.9;
+            let bot_peak = Color32::from_white_alpha(((0.10 + 0.16 * k).min(0.26) * 255.0).round() as u8);
+            let mut bot_mesh = egui::Mesh::default();
+            bot_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, bot_y), uv: egui::Pos2::ZERO, color: clear });
+            bot_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid_x, bot_y), uv: egui::Pos2::ZERO, color: bot_peak });
+            bot_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, bot_y), uv: egui::Pos2::ZERO, color: clear });
+            bot_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, bot_y - bot_h), uv: egui::Pos2::ZERO, color: clear });
+            bot_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid_x, bot_y - bot_h), uv: egui::Pos2::ZERO, color: clear });
+            bot_mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, bot_y - bot_h), uv: egui::Pos2::ZERO, color: clear });
+            bot_mesh.indices.extend_from_slice(&[0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5]);
+            painter.add(egui::Shape::mesh(bot_mesh));
+        }
+    }
+
+    // 4. Single silky, seamless anti-aliased hairline rim (no segmented arcs or double hlines).
+    if k > 0.02 {
+        let rim_w = 0.9 + 0.25 * k;
+        if is_dark {
+            let rim_col = Color32::from_white_alpha(((0.22 + 0.56 * k).min(0.80) * 255.0).round() as u8);
+            painter.rect_stroke(rect, r, egui::Stroke::new(rim_w, rim_col), egui::StrokeKind::Inside);
+        } else {
+            let outer_col = Color32::from_black_alpha(((0.08 + 0.09 * k).min(0.18) * 255.0).round() as u8);
+            painter.rect_stroke(rect, r, egui::Stroke::new(0.85, outer_col), egui::StrokeKind::Inside);
+            let inner = rect.shrink(0.95);
+            let ir = (r - 0.95).max(0.5);
+            let inner_col = Color32::from_white_alpha(((0.45 + 0.35 * k).min(0.82) * 255.0).round() as u8);
+            painter.rect_stroke(inner, ir, egui::Stroke::new(rim_w, inner_col), egui::StrokeKind::Inside);
+        }
+    } else {
+        let rest_rim = Color32::from_black_alpha((0.06f32 * 255.0).round() as u8);
+        painter.rect_stroke(rect, r, egui::Stroke::new(0.75, rest_rim), egui::StrokeKind::Inside);
+    }
+}
+
+/// Persistent state for a silky, draggable Apple Liquid Glass toggle switch.
+#[derive(Clone, Copy)]
+struct DragToggleState {
+    spring: SpringState,
+    dragging: bool,
+    drag_t: f32,
+    drag_vel: f32,
+    last_x: f32,
+}
+
+/// Step a smooth, click-and-draggable Liquid Glass toggle switch.
+/// Returns `(visual_t, is_dragging, velocity)` where `visual_t` tracks the pointer 1:1
+/// while dragging and settles smoothly through an underdamped liquid spring on release/click.
+/// Mutates `*on` and calls `resp.mark_changed()` on tap or drag release past midpoint / flick.
+pub fn drag_toggle_step(
+    ui: &egui::Ui,
+    resp: &mut egui::Response,
+    track: egui::Rect,
+    knob_w: f32,
+    on: &mut bool,
+) -> (f32, bool, f32) {
+    let id = resp.id.with("liquid-drag-toggle");
+    let cfg = SpringConfig { response_sec: 0.36, damping_ratio: 0.68 };
+    let pad = (track.height() - knob_w * 0.68).max(3.0) * 0.5;
+    let left_x = track.left() + pad + knob_w * 0.5;
+    let right_x = track.right() - pad - knob_w * 0.5;
+    let travel = (right_x - left_x).max(1.0);
+    let dt = ui.ctx().input(|i| i.unstable_dt).clamp(0.001, 0.05) * anim_speed();
+    let target_init = if *on { 1.0 } else { 0.0 };
+
+    if anim_off() {
+        if resp.clicked() {
+            *on = !*on;
+            resp.mark_changed();
+        }
+        return (if *on { 1.0 } else { 0.0 }, false, 0.0);
+    }
+
+    let (t_out, dragging, vel_out, needs_repaint, flipped_to) = ui.ctx().data_mut(|d| {
+        let st = d.get_temp_mut_or_insert_with(id, || DragToggleState {
+            spring: SpringState::new(target_init, cfg),
+            dragging: false,
+            drag_t: target_init,
+            drag_vel: 0.0,
+            last_x: 0.0,
+        });
+        st.spring.config = cfg;
+        let mut flipped = None;
+
+        if resp.drag_started() {
+            st.dragging = true;
+            st.drag_t = st.spring.value.clamp(0.0, 1.0);
+            st.drag_vel = 0.0;
+            st.last_x = resp.interact_pointer_pos().map_or(track.center().x, |p| p.x);
+        }
+
+        if st.dragging && resp.dragged() {
+            if let Some(p) = resp.interact_pointer_pos() {
+                let raw_t = ((p.x - left_x) / travel).clamp(0.0, 1.0);
+                let dx = p.x - st.last_x;
+                st.last_x = p.x;
+                let inst_v = dx / (travel * dt);
+                st.drag_vel = st.drag_vel * 0.65 + inst_v * 0.35;
+                // Silky subtle tracking lag (feels like dense liquid crystal under your finger!).
+                st.drag_t += (raw_t - st.drag_t) * (1.0 - (-dt * 28.0).exp());
+                st.spring.value = st.drag_t;
+                st.spring.velocity = st.drag_vel * 0.55;
+            }
+            return (st.drag_t, true, st.drag_vel, true, None);
+        }
+
+        if st.dragging {
+            st.dragging = false;
+            let commit = (st.drag_t + st.drag_vel * 0.12) >= 0.5;
+            if commit != *on {
+                flipped = Some(commit);
+            }
+            st.spring.velocity = st.drag_vel.clamp(-5.0, 5.0);
+            let target = if commit { 1.0 } else { 0.0 };
+            let v = st.spring.step(target, dt);
+            return (v, false, st.spring.velocity, !st.spring.settled(target), flipped);
+        }
+
+        if resp.clicked() {
+            flipped = Some(!*on);
+        }
+        let target = if flipped.unwrap_or(*on) { 1.0 } else { 0.0 };
+        let v = st.spring.step(target, dt);
+        (v, false, st.spring.velocity, !st.spring.settled(target), flipped)
+    });
+
+    if let Some(next) = flipped_to {
+        *on = next;
+        resp.mark_changed();
+    }
+    if needs_repaint {
+        ui.ctx().request_repaint();
+    }
+    (t_out, dragging, vel_out)
+}
+
+/// Subtle translucent specular rim stroke for Liquid Glass surfaces instead of flat borders.
+pub fn glass_rim_stroke(is_dark: bool, hovered: bool) -> egui::Stroke {
+    let color = match (is_dark, hovered) {
+        (true, true) => Color32::from_white_alpha((0.24 * 255.0) as u8),
+        (true, false) => Color32::from_white_alpha((0.12 * 255.0) as u8),
+        (false, true) => Color32::from_black_alpha((0.14 * 255.0) as u8),
+        (false, false) => Color32::from_black_alpha((0.08 * 255.0) as u8),
+    };
+    egui::Stroke::new(1.0, color)
+}
+
+/// Paint a delicate top-edge specular gradient arc inside a glass rounded rect.
+pub fn liquid_sheen_rect(painter: &egui::Painter, rect: egui::Rect, radius: f32, is_dark: bool, intensity: f32) {
+    let k = intensity.clamp(0.0, 1.5);
+    if k <= 0.005 || rect.width() < 6.0 || rect.height() < 6.0 {
+        return;
+    }
+    let top_alpha = ((if is_dark { 0.16 } else { 0.28 }) * k).min(0.65);
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let inset = (r * 0.45).clamp(2.0, 14.0);
+    let band_h = (rect.height() * 0.42).clamp(4.0, 20.0);
+    let left = rect.left() + inset;
+    let right = rect.right() - inset;
+    if right <= left {
+        return;
+    }
+    let top = rect.top() + 0.75;
+    let mid = rect.center().x;
+    let bot = top + band_h;
+    let peak = Color32::from_white_alpha((top_alpha * 255.0) as u8);
+    let edge = Color32::from_white_alpha((top_alpha * 0.25 * 255.0) as u8);
+    let clear = Color32::TRANSPARENT;
+
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, top), uv: egui::Pos2::ZERO, color: edge });
+    mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid, top), uv: egui::Pos2::ZERO, color: peak });
+    mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, top), uv: egui::Pos2::ZERO, color: edge });
+    mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(left, bot), uv: egui::Pos2::ZERO, color: clear });
+    mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(mid, bot), uv: egui::Pos2::ZERO, color: clear });
+    mesh.vertices.push(egui::epaint::Vertex { pos: egui::pos2(right, bot), uv: egui::Pos2::ZERO, color: clear });
+    mesh.indices.extend_from_slice(&[0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4]);
+    painter.with_clip_rect(rect).add(egui::Shape::mesh(mesh));
 }
 
 // ------------------------------------------------------------------ type
@@ -1912,7 +2533,7 @@ pub fn install_style(ctx: &egui::Context) {
 fn visuals() -> egui::Visuals {
     let p = crate::preset::active();
     let mut v = if light() { egui::Visuals::light() } else { egui::Visuals::dark() };
-    v.panel_fill = bg();
+    v.panel_fill = if crate::shader::glass_ready() { with_alpha(bg(), if light() { 0.16 } else { 0.06 }) } else { bg() };
     v.window_fill = surface_fill();
     v.extreme_bg_color = glass(0.08);
     v.override_text_color = Some(text());

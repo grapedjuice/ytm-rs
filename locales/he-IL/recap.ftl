@@ -154,8 +154,26 @@ recap-month-12 = דצמ׳
 recap-date = { $day } ב{ $month }
 recap-date-year = { $day } ב{ $month } { $year }
 recap-date-range = { $from } – { $to }
-recap-hour-am = { $h } AM
-recap-hour-pm = { $h } PM
+recap-hour-am = { $h ->
+        [12] 00:00
+        [10] 10:00
+        [11] 11:00
+       *[other] 0{ $h }:00
+    }
+recap-hour-pm = { $h ->
+        [1] 13:00
+        [2] 14:00
+        [3] 15:00
+        [4] 16:00
+        [5] 17:00
+        [6] 18:00
+        [7] 19:00
+        [8] 20:00
+        [9] 21:00
+        [10] 22:00
+        [11] 23:00
+       *[other] { $h }:00
+    }
 recap-period-week = 7 הימים האחרונים
 recap-period-month = 30 הימים האחרונים
 recap-period-all = כל הזמנים

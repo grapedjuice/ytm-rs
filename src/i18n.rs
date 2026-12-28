@@ -578,18 +578,13 @@ mod tests {
         assert_eq!(upper_in("de", "Schließen"), "SCHLIESSEN");
     }
 
-    /// Recap hands over an hour of the 12-hour clock; Turkish writes the 24-hour one.
+    /// Recap hands over an hour of the 12-hour clock; these languages write the 24-hour one.
     #[test]
-    fn turkish_hours_are_of_the_24_hour_clock() {
-        for (id, h, expected) in [("recap-hour-am", 12, "00:00"), ("recap-hour-am", 9, "09:00"), ("recap-hour-am", 10, "10:00"), ("recap-hour-pm", 12, "12:00"), ("recap-hour-pm", 1, "13:00"), ("recap-hour-pm", 11, "23:00")] {
-            assert_eq!(lookup("tr-TR", id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected);
-        }
-    }
-
-    #[test]
-    fn indonesian_hours_are_of_the_24_hour_clock() {
-        for (id, h, expected) in [("recap-hour-am", 12, "00:00"), ("recap-hour-am", 9, "09:00"), ("recap-hour-am", 10, "10:00"), ("recap-hour-pm", 12, "12:00"), ("recap-hour-pm", 1, "13:00"), ("recap-hour-pm", 11, "23:00")] {
-            assert_eq!(lookup("id-ID", id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected);
+    fn hours_are_of_the_24_hour_clock_where_people_write_it() {
+        for lang in ["de-DE", "es-ES", "he-IL", "id-ID", "it-IT", "nl-NL", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU", "th-TH", "tr-TR", "uk-UA"] {
+            for (id, h, expected) in [("recap-hour-am", 12, "00:00"), ("recap-hour-am", 9, "09:00"), ("recap-hour-am", 10, "10:00"), ("recap-hour-pm", 12, "12:00"), ("recap-hour-pm", 1, "13:00"), ("recap-hour-pm", 11, "23:00")] {
+                assert_eq!(lookup(lang, id, Some(&FluentArgs::from_iter([("h", arg(h))]))), expected, "{lang}");
+            }
         }
     }
 

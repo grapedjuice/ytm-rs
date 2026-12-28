@@ -126,7 +126,7 @@ begin
 end;
 
 var
-  KeepDesktopClear: Boolean;
+  KeepDesktopClear, TasksSeen: Boolean;
 
 // Whether the app is installed already, with no desktop shortcut by its name now or from
 // before the rename: never asked for, or deleted since.
@@ -145,10 +145,13 @@ begin
 end;
 
 // Run by hand, Setup shows the box: unticked when the shortcut's gone, and what's ticked then
-// is what the user wants.
+// is what the user wants, also after going back to that page.
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if (CurPageID = wpSelectTasks) and not WizardSilent and UpdatesWithoutDesktopIcon then
+  if (CurPageID <> wpSelectTasks) or TasksSeen then
+    Exit;
+  TasksSeen := True;
+  if not WizardSilent and UpdatesWithoutDesktopIcon then
     WizardSelectTasks('!desktopicon');
 end;
 

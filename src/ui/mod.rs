@@ -686,6 +686,7 @@ pub struct App {
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
     played_search: Option<String>,
+    played_radio: Option<String>,
     /// Song id to scroll into view once its list is drawn (e.g. after clicking "Playing from"),
     /// paired with the destination page so it can never jump another page.
     scroll_to_song: Option<(Page, String)>,
@@ -1670,6 +1671,7 @@ impl App {
             queue_list: None,
             played_title: None,
             played_search: None,
+            played_radio: None,
             scroll_to_song: None,
             play_pending: None,
             play_failed: false,

@@ -24,39 +24,44 @@ fn playlist_label(id: &str, opened_show: bool) -> &'static str {
 
 impl App {
     /// What the queue was started from, while the song playing is one of it: what kind
-    /// of thing it is, its name, and where it opens.
-    pub(super) fn playing_from(&self) -> Option<(&'static str, String, super::PlayingOrigin)> {
-        if self.queue.plays_elsewhere() {
-            return None;
+    /// of thing it is, its name, and where it opens (if it has a page to open).
+    pub(super) fn playing_from(&self) -> Option<(&'static str, String, Option<super::PlayingOrigin>)> {
+        if self.queue.current_entry().is_some_and(|e| e.queued) {
+            return Some((crate::tr!("player-playing-from"), crate::tr!("ui-queue").to_owned(), None));
         }
-        if let Some(source) = self.queue_source.as_ref()
-            && let Some((label, name)) = self.source_label_and_name(source)
-        {
-            return Some((label, name, super::PlayingOrigin::Target(source.clone())));
-        }
-        if let Some(list) = self.queue_list.as_ref() {
-            match list {
-                QueueList::History => {
-                    return Some((crate::tr!("player-playing-library"), crate::tr!("nav-history").to_owned(), super::PlayingOrigin::Page(super::Page::Library(super::LibTab::History))));
+        if !self.queue.plays_elsewhere() {
+            if let Some(source) = self.queue_source.as_ref()
+                && let Some((label, name)) = self.source_label_and_name(source)
+            {
+                return Some((label, name, Some(super::PlayingOrigin::Target(source.clone()))));
+            }
+            if let Some(list) = self.queue_list.as_ref() {
+                match list {
+                    QueueList::History => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-history").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::History)))));
+                    }
+                    QueueList::Uploads => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-uploads").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Uploads)))));
+                    }
+                    QueueList::Downloads => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("settings-downloads").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Downloads)))));
+                    }
+                    QueueList::Offline(id) => {
+                        let name = self
+                            .source_label_and_name(&Target::Playlist(id.clone()))
+                            .map(|(_, n)| n)
+                            .unwrap_or_else(|| crate::tr!("settings-downloads").to_owned());
+                        return Some((playlist_label(id, false), name, Some(super::PlayingOrigin::OfflinePlaylist(id.clone()))));
+                    }
+                    _ => {}
                 }
-                QueueList::Uploads => {
-                    return Some((crate::tr!("player-playing-library"), crate::tr!("nav-uploads").to_owned(), super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Uploads))));
-                }
-                QueueList::Downloads => {
-                    return Some((crate::tr!("player-playing-library"), crate::tr!("settings-downloads").to_owned(), super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Downloads))));
-                }
-                QueueList::Offline(id) => {
-                    let name = self
-                        .source_label_and_name(&Target::Playlist(id.clone()))
-                        .map(|(_, n)| n)
-                        .unwrap_or_else(|| crate::tr!("settings-downloads").to_owned());
-                    return Some((playlist_label(id, false), name, super::PlayingOrigin::OfflinePlaylist(id.clone())));
-                }
-                _ => {}
+            }
+            if let Some(query) = self.played_search.as_ref().filter(|q| !q.trim().is_empty()) {
+                return Some((crate::tr!("player-playing-search"), query.clone(), Some(super::PlayingOrigin::Page(super::Page::Search(query.clone())))));
             }
         }
-        if let Some(query) = self.played_search.as_ref().filter(|q| !q.trim().is_empty()) {
-            return Some((crate::tr!("player-playing-search"), query.clone(), super::PlayingOrigin::Page(super::Page::Search(query.clone()))));
+        if let Some(name) = self.played_radio.as_ref().filter(|n| !n.trim().is_empty()) {
+            return Some((crate::tr!("player-playing-radio"), name.clone(), None));
         }
         None
     }
@@ -334,6 +339,7 @@ impl App {
         let target = if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) };
         self.queue_list = QueueList::of(&target);
         self.queue_source = Some(target);
+        self.played_radio = None;
         let tracks = self.listed(tracks);
         if shuffled {
             self.play_shuffled(tracks, fill);

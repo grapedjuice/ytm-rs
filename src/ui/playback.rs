@@ -654,6 +654,7 @@ impl App {
         self.played_title = self.queue_source.clone().zip(s.source_title);
         self.queue.restore_mixed(s.mixed);
         self.queue.restore_queued(s.queued);
+        self.queue.restore_joined(s.joined);
         self.queue.hidden_asked = s.hidden_asked;
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
@@ -892,6 +893,7 @@ impl App {
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
             queued: self.queue.saved_queued(),
+            joined: self.queue.saved_joined(),
             hidden_asked: self.queue.hidden_asked,
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration().map_or(0, |d| d.as_millis() as u64),

@@ -109,6 +109,13 @@ const QUEUE: usize = 100_000;
 pub const NAMED: usize = 5000;
 /// The settings of the `Sound` kind, by the names they're saved under.
 pub const SOUND: [&str; 4] = ["eq", "eq_gains", "eq_no_clip", "normalize"];
+/// The settings of the `Settings` kind, by the names they're saved under: those a phone has too,
+/// with the same meaning. One added later would count as changed on whichever side has it first,
+/// and overwrite the other's: it needs a kind of its own.
+pub const SETTINGS: [&str; 13] = [
+    "autoplay", "crossfade", "crossfade_secs", "crossfade_skips", "gapless", "hide_explicit", "pause_fade", "play_songs",
+    "ratings_dim_disliked", "ratings_skip_disliked", "shuffle_unplayed_albums", "skip_silence", "sponsorblock",
+];
 /// The item of the `Sources` kind that has their order.
 pub const ORDER: &str = "order";
 
@@ -1630,6 +1637,7 @@ fn valid_item(kind: Kind, id: &str) -> bool {
         },
         Kind::Sources => id == ORDER || valid_id(id),
         Kind::Plays => play_of(id).is_some(),
+        Kind::Settings => SETTINGS.contains(&id),
     }
 }
 

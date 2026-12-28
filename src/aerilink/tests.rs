@@ -649,7 +649,7 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     phone.hello(&["sources"]).await;
     let caps = phone.hear().await.unwrap()["caps"].clone();
     // The sources are switched on for it here, the listening history isn't.
-    let said: Vec<&str> = ALL.iter().copied().filter(|c| *c != "plays").collect();
+    let said: Vec<&str> = ALL.iter().copied().filter(|c| *c != "plays").chain(["settings"]).collect();
     assert_eq!(caps, json!(said));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
@@ -691,6 +691,23 @@ fn a_play_is_told_apart_by_when_it_started_and_its_song() {
     }
     assert_eq!(play_id(5, "dQw4w9WgXcQ").as_deref(), Some("p:5:dQw4w9WgXcQ"));
     assert!(play_id(5, "not a video id").is_none());
+}
+
+#[tokio::test]
+async fn settings_are_for_a_phone_that_has_them_switched_on() {
+    let desk = desk().await;
+    desk.knows(PHONE, [1; 32], false);
+    // One without the switch, or with it off, says nothing of them.
+    let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
+    assert_eq!(desk.opened().await.1, [Kind::Sound, Kind::Hidden]);
+    let mut phone = desk.dial(PHONE, &[1; 32]).await.unwrap();
+    phone.hello(&["hidden", "settings"]).await;
+    let kinds = loop {
+        if let Event::Open { kinds, .. } = desk.event().await {
+            break kinds;
+        }
+    };
+    assert_eq!(kinds, [Kind::Hidden, Kind::Settings]);
 }
 
 #[tokio::test]
@@ -1474,6 +1491,7 @@ fn only_items_there_can_be_are_kept_the_same() {
     for (kind, good, bad) in [
         (Kind::Sound, &["eq", "normalize"][..], &["eq_other", "volume", ""][..]),
         (Kind::Hidden, &["s:dQw4w9WgXcQ", "a:UCabc-_1"][..], &["dQw4w9WgXcQ", "s:short", "a:", "a:x y", "b:dQw4w9WgXcQ"][..]),
+        (Kind::Settings, &["gapless", "crossfade_secs", "hide_explicit"][..], &["volume", "crossfade_style", "eq", ""][..]),
         (Kind::Sources, &["0123456789abcdef", "order"][..], &["0123456789ABCDEF", "https://x", ""][..]),
     ] {
         for id in good {

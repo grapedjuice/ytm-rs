@@ -66,7 +66,7 @@ const TEXT: &[&str] = &[
 const MAX_TEXT: usize = 1000;
 
 /// Whether `v` is the kind of value the app saves for `k`.
-fn fits(k: &str, v: &str) -> bool {
+pub(super) fn fits(k: &str, v: &str) -> bool {
     let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
     match k {
         "eq_gains" => v.split(',').all(number),

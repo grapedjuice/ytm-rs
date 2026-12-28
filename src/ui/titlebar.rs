@@ -855,7 +855,8 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
     if custom() {
-        let var = |name| std::env::var(name).ok();
+        // Trimmed: Command Prompt's `set X=frame && ytm-rs.exe` leaves a space after it.
+        let var = |name| std::env::var(name).ok().map(|v| v.trim().to_owned());
         frame::init(hwnd, strip(gl_vendor, var("YTM_DROP_CAPTION").as_deref(), frame::windhawk(), var("YTM_CAPTION_FIX").as_deref()));
     }
 }
@@ -874,16 +875,19 @@ enum Strip {
 
 /// Which style the frameless window goes without.
 ///
-/// The caption and the resize frame. winit keeps both (for snapping and the minimize and
-/// maximize animations) though the window shows neither. Intel's OpenGL drivers for older
-/// chips (HD 4000 to 5500) then put the picture where the drawable area of a window that
-/// shows them would start, while the pointer lands where it should: a caption's height too
-/// low (#196), and without the caption still a resize frame's width, 7 pixels, too low and
-/// too far right, which leaves black lines along the top and left (#787, #1306). Full
-/// screen, which drops both styles, and the system title bar, whose drawable area does
-/// start inside them, show it in place. Dropping them costs those animations and Windows'
-/// snapping, so it's for those drivers alone; Windhawk's mods need only the caption gone.
-/// `YTM_DROP_CAPTION=1` drops the caption anywhere, `=0` keeps both.
+/// The caption (#196). winit keeps it (for snapping and the minimize and maximize
+/// animations) though the window shows no caption. Intel's OpenGL drivers for older chips
+/// (HD 5500) then put the picture where a captioned window's drawable area would start,
+/// a caption's height lower than the window's, while the pointer lands where it should.
+/// Full screen, which drops the style, and the system title bar, whose drawable area does
+/// start below a caption, show it in place. Dropping the style costs only those
+/// animations, so it's for those drivers and Windhawk alone. `YTM_DROP_CAPTION=1` drops
+/// it anywhere, `=0` keeps it.
+///
+/// Some of those chips (HD 4000 and 4600) then still put it a resize frame's width, 7
+/// pixels, too low and too far right, which leaves black lines along the top and left
+/// (#787, #1306). `YTM_CAPTION_FIX=frame` drops the resize frame too. Only when asked for:
+/// it most likely costs Windows' snapping, and most chips on that list have no such report.
 ///
 /// Only the older chips have that offset: an Xe or Arc driver draws in place, and
 /// dropping the caption there costs the animations for nothing (#701, where an Iris Xe
@@ -895,10 +899,9 @@ enum Strip {
 /// draws none on a window without the caption or the system menu style. Windows can't
 /// say whether something else extended the frame, so `windhawk` is whether a Windhawk mod
 /// is in the process. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
-/// caption (as with Windhawk), `frame` the resize frame too (as on those Intel chips),
-/// `menu` the system menu instead (the animations stay, the
-/// Alt+Space menu goes), `off` neither for Windhawk. `YTM_DROP_CAPTION=0` keeps the caption
-/// whatever this says, while `menu` keeps it anyway.
+/// caption (as with Windhawk), `frame` the resize frame too, `menu` the system menu
+/// instead (the animations stay, the Alt+Space menu goes), `off` neither for Windhawk.
+/// `YTM_DROP_CAPTION=0` keeps the caption whatever this says, while `menu` keeps it anyway.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Option<&str>) -> Strip {
     match (fix, forced) {
@@ -906,8 +909,8 @@ fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Opt
         (_, Some("0")) => Strip::Nothing,
         (Some("frame"), _) => Strip::Frame,
         (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
-        _ if gl_vendor.is_some_and(older_intel) => Strip::Frame,
         _ if windhawk && fix != Some("off") => Strip::Caption,
+        _ if gl_vendor.is_some_and(older_intel) => Strip::Caption,
         _ => Strip::Nothing,
     }
 }
@@ -1655,40 +1658,32 @@ mod tests {
     }
 
     #[test]
-    fn only_intel_opengl_drops_the_caption_and_the_resize_frame_unless_forced() {
+    fn only_intel_opengl_drops_the_caption_style_unless_forced() {
         use super::{Strip, strip};
-        let dropped = |vendor, forced| strip(vendor, forced, false, None);
-        assert_eq!(dropped(Some("Intel"), None), Strip::Frame);
-        assert_eq!(dropped(Some("NVIDIA Corporation"), None), Strip::Nothing);
-        assert_eq!(dropped(None, None), Strip::Nothing);
-        assert_eq!(dropped(None, Some("1")), Strip::Caption);
-        assert_eq!(dropped(Some("Intel"), Some("0")), Strip::Nothing);
-        assert_eq!(dropped(Some("ATI Technologies Inc."), Some("")), Strip::Nothing);
+        let drop_caption = |vendor, forced| strip(vendor, forced, false, None) == Strip::Caption;
+        assert!(drop_caption(Some("Intel"), None));
+        assert!(!drop_caption(Some("NVIDIA Corporation"), None));
+        assert!(!drop_caption(None, None));
+        assert!(drop_caption(None, Some("1")));
+        assert!(!drop_caption(Some("Intel"), Some("0")));
+        assert!(!drop_caption(Some("ATI Technologies Inc."), Some("")));
     }
 
-    /// The chips that draw in place keep both, so they keep their animations (#701) and
-    /// Windows' snapping.
+    /// The chips that draw in place keep the caption, so they keep their animations (#701).
     #[test]
-    fn the_newer_intel_chips_keep_the_caption_and_the_resize_frame() {
+    fn the_newer_intel_chips_keep_the_caption_style() {
         use super::{Strip, strip};
-        let drops = |gl: &str| match strip(Some(gl), None, false, None) {
-            Strip::Frame => true,
-            Strip::Nothing => false,
-            other => panic!("{gl}: {other:?}"),
-        };
-        // #787 and #1306.
-        assert!(drops("Intel(R) HD Graphics 4000 (Intel)"));
-        assert!(drops("Intel(R) HD Graphics 4600 (Intel)"));
-        assert!(drops("Intel(R) HD Graphics 5500 (4.4.0 - Build 20.19.15.4835, Intel)"));
-        assert!(drops("Intel(R) UHD Graphics 630 (4.6.0, Intel)"));
-        assert!(!drops("Intel(R) Iris(R) Xe Graphics (3.3.0 - Build 32.0.101.7092, Intel)"));
-        assert!(!drops("Intel(R) Arc(TM) A770 Graphics (4.6.0, Intel)"));
+        let drop_caption = |gl: &str| strip(Some(gl), None, false, None) == Strip::Caption;
+        assert!(drop_caption("Intel(R) HD Graphics 5500 (4.4.0 - Build 20.19.15.4835, Intel)"));
+        assert!(drop_caption("Intel(R) UHD Graphics 630 (4.6.0, Intel)"));
+        assert!(!drop_caption("Intel(R) Iris(R) Xe Graphics (3.3.0 - Build 32.0.101.7092, Intel)"));
+        assert!(!drop_caption("Intel(R) Arc(TM) A770 Graphics (4.6.0, Intel)"));
         // Iris names chips on both sides: these two are as old as the HD 5500 and UHD 630.
-        assert!(drops("Intel(R) Iris(R) Plus Graphics 640 (Intel)"));
-        assert!(drops("Intel(R) Iris(TM) Graphics 6100 (Intel)"));
+        assert!(drop_caption("Intel(R) Iris(R) Plus Graphics 640 (Intel)"));
+        assert!(drop_caption("Intel(R) Iris(TM) Graphics 6100 (Intel)"));
         // A name that says neither is left on the old side, and only the vendor matters there.
-        assert!(drops("Intel(R) Graphics (4.6.0, Intel)"));
-        assert!(!drops("AMD Radeon RX 6800 XT (4.6.0, ATI Technologies Inc.)"));
+        assert!(drop_caption("Intel(R) Graphics (4.6.0, Intel)"));
+        assert!(!drop_caption("AMD Radeon RX 6800 XT (4.6.0, ATI Technologies Inc.)"));
     }
 
     /// Windhawk's frame mods draw Windows' own buttons over the app's unless a style goes.
@@ -1697,17 +1692,27 @@ mod tests {
         use super::{Strip, strip};
         assert_eq!(strip(None, None, true, None), Strip::Caption);
         assert_eq!(strip(None, None, true, Some("off")), Strip::Nothing);
-        // Where the older Intel driver needs more gone, Windhawk or not.
-        assert_eq!(strip(Some("Intel"), None, true, None), Strip::Frame);
-        assert_eq!(strip(Some("Intel"), None, true, Some("off")), Strip::Frame);
+        assert_eq!(strip(Some("Intel"), None, true, Some("off")), Strip::Caption);
         assert_eq!(strip(None, Some("0"), true, None), Strip::Nothing);
         assert_eq!(strip(None, None, false, Some("menu")), Strip::SystemMenu);
         assert_eq!(strip(None, None, false, Some("caption")), Strip::Caption);
-        assert_eq!(strip(None, None, false, Some("frame")), Strip::Frame);
-        assert_eq!(strip(Some("Intel"), None, false, Some("caption")), Strip::Caption);
         assert_eq!(strip(None, None, false, Some("typo")), Strip::Nothing);
         assert_eq!(strip(None, Some("0"), false, Some("caption")), Strip::Nothing);
         assert_eq!(strip(None, Some("0"), false, Some("menu")), Strip::SystemMenu);
+    }
+
+    /// Only the variable drops the resize frame, on the chips with the black lines (#787,
+    /// #1306) as anywhere: without it they lose the caption alone.
+    #[test]
+    fn the_resize_frame_goes_only_when_asked_for() {
+        use super::{Strip, strip};
+        for gl in ["Intel(R) HD Graphics 4000 (Intel)", "Intel(R) HD Graphics 4600 (Intel)", "Intel(R) UHD Graphics 630 (Intel)"] {
+            assert_eq!(strip(Some(gl), None, false, None), Strip::Caption, "{gl}");
+            assert_eq!(strip(Some(gl), None, false, Some("frame")), Strip::Frame, "{gl}");
+        }
+        assert_eq!(strip(None, None, false, Some("frame")), Strip::Frame);
+        assert_eq!(strip(None, None, true, Some("frame")), Strip::Frame);
+        assert_eq!(strip(None, Some("0"), false, Some("frame")), Strip::Nothing);
     }
 
     #[test]

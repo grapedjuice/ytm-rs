@@ -64,12 +64,19 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } demi-tons
 }
 player-reverb-amount = Réverbération { $percent }%
+player-bass-amount = Basses +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Sped up
 player-sound-saved = Enregistré pour ce titre
 player-remember-song = Mémoriser pour ce titre
 player-playing-playlist = Lecture depuis la playlist
 player-playing-album = Lecture depuis l’album
 player-playing-artist = Lecture depuis la page de l’artiste
 player-playing-podcast = Lecture depuis le podcast
+player-playing-library = Lecture depuis la bibliothèque
+player-playing-search = Lecture depuis la recherche
 player-shuffle-on = Activer la lecture aléatoire
 player-shuffle-off = Désactiver la lecture aléatoire
 player-repeat-off = Désactiver la répétition

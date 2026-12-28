@@ -117,3 +117,13 @@ dialog-move-downloads-to = 새 폴더
 dialog-move-downloads = Aeri로 옮기기
 dialog-move-downloads-keep = 이전 폴더 유지
 dialog-move-downloads-moving = 음악을 옮기는 중…
+dialog-pair-phone-title = 휴대전화 페어링
+dialog-pair-phone-body = 휴대전화에서 설정 › 컴퓨터를 열고 이 코드를 입력하세요. 코드는 2분 동안 유효합니다.
+dialog-pair-phone-left = { $time } 남음
+dialog-pair-phone-out = 코드가 만료되었습니다.
+dialog-pair-phone-new = 새 코드
+dialog-pair-phone-address =
+    { $count ->
+        [one] 휴대전화에 이 컴퓨터가 표시되지 않으면 다음 주소를 입력하세요: { $address }
+       *[other] 휴대전화에 이 컴퓨터가 표시되지 않으면 다음 주소 중 하나를 입력하세요: { $address }
+    }

@@ -202,6 +202,26 @@ fn paired_again_nothing_goes_whichever_side_had_forgotten_the_other() {
 }
 
 #[test]
+fn a_phone_carries_settings_between_computers_that_never_meet() {
+    let one = |gapless, skip| Side::new(&[(Kind::Settings, &[("gapless", gapless), ("skip_silence", skip)])], 0);
+    let (mut phone, mut home, mut work) = (one("1", "0"), one("1", "0"), one("1", "0"));
+    talk(&mut phone, &mut home, START, START);
+    talk(&mut phone, &mut work, START + MINUTE, START + MINUTE);
+    // Changed at home; the phone goes to work the next day.
+    home.set(Kind::Settings, "gapless", "0", START + 2 * MINUTE);
+    talk(&mut phone, &mut home, START, START + 3 * MINUTE);
+    talk(&mut phone, &mut work, START + MINUTE, START + DAY);
+    assert_eq!(work.here, home.here);
+    // Another one there, and the first one again: both are home in the evening.
+    work.set(Kind::Settings, "skip_silence", "1", START + DAY + MINUTE);
+    work.set(Kind::Settings, "gapless", "1", START + DAY + MINUTE);
+    talk(&mut phone, &mut work, START + MINUTE, START + DAY + 2 * MINUTE);
+    talk(&mut phone, &mut home, START, START + DAY + 10 * MINUTE);
+    assert_eq!(home.here[&Kind::Settings], BTreeMap::from([("gapless".to_owned(), "1".to_owned()), ("skip_silence".to_owned(), "1".to_owned())]));
+    assert_eq!(home.here, work.here);
+}
+
+#[test]
 fn a_deletion_another_phone_tells_late_is_from_before_as_well() {
     // The clock of the one it was deleted on is right, ahead or behind.
     for ahead in [0, 5 * MINUTE as i64, -5 * MINUTE as i64] {

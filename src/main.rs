@@ -40,6 +40,7 @@ mod images;
 mod jam;
 mod japanese;
 mod innertube;
+mod h264;
 mod jsc;
 mod heatmap;
 mod history;
@@ -651,8 +652,7 @@ fn trim_heap_periodically() {
         .name("heap-trim".into())
         .spawn(|| loop {
             std::thread::sleep(std::time::Duration::from_secs(180));
-            // SAFETY: takes no pointers; glibc locks each heap while it trims it.
-            unsafe { libc::malloc_trim(0) };
+            trim::heap();
         })
         .ok();
 }

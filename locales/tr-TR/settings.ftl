@@ -73,10 +73,20 @@ settings-pick-up-queue = Sırayı diğer cihazlardan al
 settings-pick-up-queue-desc = Burada bir şey çalmıyorken, telefonda veya başka bir yerde en son çaldığınız sırayı duraklatılmış olarak getirir. Premium gerekir.
 settings-resume-on-open = Uygulama açıldığında oynatmayı sürdür
 settings-resume-on-open-desc = Son şarkıyı bıraktığınız yerden çalmaya devam eder; uygulama oturum açılışında sistem tepsisinde başladığında da.
+settings-shuffle-mode = Karıştırma modu
+settings-shuffle-mode-desc = Dengeli, sanatçıları ve albümleri sıraya eşit şekilde dağıtır. Gerçek rastgele, sanatçı aralığı gözetmeden düz rastgele karıştırma kullanır.
+settings-shuffle-mode-balanced = Dengeli
+settings-shuffle-mode-random = Gerçek rastgele
 settings-shuffle-unplayed-albums = Yalnızca çalınmamış albüm parçalarını karıştır
 settings-shuffle-unplayed-albums-desc = Bir albüm sırasında karıştırmayı açtığınızda, bu sırada henüz çalmaya başlamamış parçalar sıradaki olarak karıştırılır.
 settings-smart-shuffle = Akıllı karıştırma
-settings-smart-shuffle-desc = Karışık çalarken, çalan şarkıya benzeyen şarkılar araya girer; her üç şarkıda bir. Karıştırma kapanınca onlar da gider.
+settings-smart-shuffle-desc = Karıştırmayı Akıllı karıştırmaya geçirmeye izin verin; her üç şarkıdan sonra çalan şarkıya benzeyen şarkılar araya eklenir. Bunu kapatmak eklenen önerileri kaldırır ve karıştırma denetimini 2 durumlu tutar.
+settings-shuffle-off = Karıştırma kapalı
+settings-shuffle-tip-off = Karıştırma kapalı (karıştırmak için tıklayın)
+settings-shuffle-tip-off-menu = Karıştırmak için tıklayın · Seçenekler için sağ tıklayın
+settings-shuffle-tip-on = Karıştırma açık (kapatmak için tıklayın)
+settings-shuffle-tip-on-smart = Karıştırma açık (Akıllı karıştırma için tıklayın)
+settings-shuffle-tip-smart = Akıllı karıştırma açık (kapatmak için tıklayın)
 settings-gapless-playback = Arasız oynatma
 settings-gapless-playback-desc = Albümler ve birbirine bağlanan canlı kayıtlarda şarkıları arada duraksamadan çalar.
 settings-crossfade-songs = Crossfade şarkıları
@@ -94,7 +104,11 @@ settings-skip-silence-desc = Bir şarkı ikinci yarısında birkaç saniye sessi
 settings-keep-screen-on = Müzik çalarken ekranı açık tut
 settings-keep-screen-on-desc = Bir şarkı çalarken uygulama, müzik videosunda olduğu gibi sistemden ekranı açık tutmasını ister. Her iki durumda da müzik, bilgisayarın uyku moduna geçmesini engeller.
 settings-double-click-play = Şarkıları çalmak için çift tıklayın
-settings-double-click-play-desc = Listedeki bir şarkıya tek tıklama onu çalmak yerine seçer; çalmak için çift tıklayın.
+settings-double-click-play-desc = Tek tıklama seçim moduna girmeden şarkı satırını vurgular; çalmak için çift tıklayın (veya kapaktaki oynat simgesine tıklayın). Ctrl+tıklama, Shift+tıklama veya Seç yine satırları seçer.
+settings-queue-up-next = Sıraya eklenenler sonraki çalsın
+settings-queue-up-next-desc = Sıraya eklenen parçaları, eklediğiniz sırayla kalan çalma listesi ve otomatik oynatma şarkılarının önüne yerleştirir.
+settings-hide-disconnected-outputs = Kullanılamayan ses çıkışlarını gizle
+settings-hide-disconnected-outputs-desc = Monitör takılı olmayan bağlantısız HDMI ve DisplayPort ses çıkışlarını gizler.
 settings-hide-explicit-songs = Müstehcen şarkıları gizle
 settings-hide-explicit-songs-desc = E işaretli şarkıları listelerin, aramanın, kuyruğun ve otomatik oynatmanın dışında bırakın. Zaten oynayanlar bitiriyor.
 settings-hidden-artists = Gizli sanatçılar
@@ -203,7 +217,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Hız ve efektler
-settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş, başka bir tonda veya yankıyla çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. Hatırlamasını istediğiniz şarkılar dışında Aeri her başladığında normale döner.
+settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş, başka bir tonda, yankıyla ya da daha fazla basla çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. Hatırlamasını istediğiniz şarkılar dışında Aeri her başladığında normale döner.
 settings-speed = Hız
 settings-podcast-speed = Podcast hızı
 settings-podcast-speed-desc = Podcast bölümleri bunun yerine bu hızda çalar ve Aeri yeniden başladığında da korunur. Bölüm çalarken oynatıcı çubuğundaki hız bunu değiştirir.
@@ -217,7 +231,9 @@ settings-reverb-room-size = Oda boyutu
 settings-reverb-room = Oda
 settings-reverb-hall = Salon
 settings-reverb-big-hall = Büyük salon
+settings-bass-desc = Ekolayzırın üzerine basları güçlendirir. Yalnızca siz duyarsınız; indirilen dosyalara uygulanmaz.
 settings-playback-speed-jam-note = Jam'deyken normale döner, böylece herkes aynı şarkıyı duyar.
+settings-playback-speed-phone-note = Müzik telefonunuzda, kendi hızında ve bu efektler olmadan çalıyor. Müzik bu bilgisayarda çaldığında efektler geri gelir.
 settings-remembered-songs = Hatırlanan şarkılar
 settings-remembered-eq = Ekolayzer: { $preset }
 settings-remembered-forget = Unut
@@ -275,6 +291,8 @@ settings-skip-non-music-parts-desc = SponsorBlock topluluğu tarafından işaret
 
 settings-romanization = Latin harfleriyle yazım
 settings-romanization-desc = Japonca, Korece, Çince, Kiril ve Latin harfleriyle yazılmış diğer alfabeler. Kaynakta mevcut olduğunda şarkı sözleriyle zamanlanmıştır.
+settings-skip-romanization = Bu dilleri Latin harflerine çevirme
+settings-skip-romanization-desc = Şarkı sözü kaynağı bu dillerden birini algıladığında özgün yazıyı korur. Çeviri çalışmaya devam eder.
 settings-roman-only = Yalnızca latin harfli şarkı sözleri
 settings-roman-only-desc = Her satırın yerine latin harfli yazımı gösterin. Latin harfli yazım yoksa özgün metni koruyun.
 settings-translation = Çeviri
@@ -345,6 +363,8 @@ settings-accent-coloured-controls = Vurgu renkli kontroller
 settings-accent-coloured-controls-desc = İlerleme çizgisi gibi vurgu renginde oynat düğmesi ve ses düzeyi kaydırıcısı.
 settings-always-show-seek-knob = Her zaman arama düğmesini göster
 settings-always-show-seek-knob-desc = İlerleme çizgisi üzerindeki düğme, yalnızca ona işaret ettiğinizde değil, bu çizgiye sahip temalarda da yukarıda kalıyor.
+settings-waveform-seek-bar = Dalga formu ilerleme çubuğu
+settings-waveform-seek-bar-desc = Şimdi çalıyor ekranındaki ilerleme çizgisinin üzerinde ve diğer yerlerde çizginin üzerine geldiğinizde şarkının ne kadar yüksek sesli olduğunu görün. Şarkı indirildikten sonra görünür.
 settings-quality-badge = Şarkı adının yanında kalite
 settings-quality-badge-desc = Ses kalitesi rozetini Şimdi oynatılıyor üstbilgisi yerine şarkı adının yanında göster.
 settings-centered-search-bar = Ortalanmış arama çubuğu
@@ -369,6 +389,10 @@ settings-high-refresh = Yüksek yenileme hızı
 settings-high-refresh-desc = Oynatma ve animasyonlar ekranınızın hızında çalışır, örneğin 120 fps. Pencere görünürken daha fazla enerji harcar.
 settings-smooth-scrolling = Yumuşak kaydırma
 settings-smooth-scrolling-desc = Fare tekerleği adımları yumuşakça kayar. Kapalıyken her adım anında kayar. Dokunmatik yüzeyler her iki durumda da aynı şekilde kaydırır.
+settings-always-show-scrollbars = Kaydırma çubuklarını her zaman göster
+settings-always-show-scrollbars-desc = Kaydırma çubuklarını gizleyen temalarda bile gösterir.
+settings-compact-collection-actions = Kompakt çalma listesi üst bilgi eylemleri
+settings-compact-collection-actions-desc = Üst bilgi denetimlerinin tek satırda kalması için Seç, Kitaplık, İndir ve Sırala için simge düğmeleri kullanır ve Radyo'yu taşma menüsüne taşır.
 settings-rubber-band-scrolling = Lastik bant kaydırma
 settings-rubber-band-scrolling-desc = Sayfa üstünün veya altının ötesine çekilir ve geri yaylanır. Kapalıyken uçlarında durur.
 settings-flat-background = Düz arka plan
@@ -376,6 +400,8 @@ settings-flat-background-desc = Sayfaların ve Şimdi çalıyor'un arkasında te
 settings-flat-background-colour = Arka plan rengi
 settings-frosted-glass = Buzlu cam
 settings-frosted-glass-desc = Menüler ve kayan çubuklar, onları kullanan temalarda arkalarında olanı bulanıklaştırıyor. Kapalı, biraz daha sağlamlar.
+settings-up-next-beside-lyrics = Şarkı sözlerinin yanında sıradakiler
+settings-up-next-beside-lyrics-desc = Şimdi çalıyor ekranında Şarkı sözleri ve Sıra düğmeleri (ve L ile Q tuşları) birlikte açık olabilir; sıra şarkı sözlerinin yanında bir sütunda görünür. Geniş bir pencere ve kapağı şarkı sözlerinin yanında gösteren bir tema gerekir.
 settings-classic-title-bar = Klasik başlık çubuğu
 settings-classic-title-bar-desc = Bir çentik içinde değil, sağ üstte kare pencere düğmeleri. Şimdi oynatılıyor düğmeleri ve hesap düğmesi yanlarında durur.
 settings-pulse-with-the-music = Müzikle nabız atın
@@ -456,6 +482,52 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Bu bilgisayardaki bir Stream Deck eklentisinin oynatmayı kontrol etmesine izin verin.
+settings-link-phone = Telefonunuzdaki Aeri
+settings-link = Aeri Link
+settings-link-desc = Ev ağınızda bu bilgisayarda veya eşleştirdiğiniz bir telefonda çalın, birinden diğerini kontrol edin ve ikisini senkronize tutun.
+settings-link-pair = Telefon eşleştir
+settings-link-pair-desc = Telefona yazmak için bir kod alın. Her iki cihazın da aynı ağda olması gerekir.
+settings-link-show-code = Kodu göster
+settings-link-paired = { $name } ile eşleştirildi.
+settings-link-here-now = Şu an bağlı
+settings-link-here-moment = Az önce buradaydı
+settings-link-here-minutes =
+    { $count ->
+        [one] En son { $count } dakika önce buradaydı
+       *[other] En son { $count } dakika önce buradaydı
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] En son { $count } saat önce buradaydı
+       *[other] En son { $count } saat önce buradaydı
+    }
+settings-link-here-days =
+    { $count ->
+        [one] En son { $count } gün önce buradaydı
+       *[other] En son { $count } gün önce buradaydı
+    }
+settings-link-forget = Unut
+settings-link-not-forgotten = { $name } kalıcı olarak unutulamadı, bu yüzden Aeri bir sonraki başladığında geri gelecek.
+settings-link-your-phone = Telefonunuz
+settings-link-open-there = Bağlanmak için orada Aeri'yi açın
+settings-link-reconnecting = Yeniden bağlanılıyor…
+settings-link-reconnecting-to = { $name } cihazına yeniden bağlanılıyor…
+settings-link-not-moved = Müzik { $name } cihazına taşınamadı
+settings-link-not-back = Müzik { $name } cihazından geri getirilemedi
+settings-link-cant-play = { $name } bu bilgisayardaki dosyaları çalamıyor
+settings-link-their-song = { $name } cihazında bir şarkı
+settings-link-share-sources = Kaynaklarımı { $name } ile paylaş
+settings-link-share-sources-desc = Kaynaklarınızın adreslerini, içlerindeki anahtarlarla birlikte, şifreli bağlantı üzerinden { $name } cihazına gönderir.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] Bu bilgisayardaki { $count } kaynak dışarıda bırakıldı.
+       *[other] Bu bilgisayardaki { $count } kaynak dışarıda bırakıldı.
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] { $name } cihazından { $count } kaynak eklendi. Etkin, ancak indirmeler için kullanılmıyor.
+       *[other] { $name } cihazından { $count } kaynak eklendi. Etkin, ancak indirmeler için kullanılmıyor.
+    }
 settings-lastfm-connected = Oynadığınız içerik { $name }'nin profiline aktarılıyor.
 settings-lastfm-allow = Tarayıcınızda açılan Last.fm sayfasında Aeri'ye izin verin.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -509,10 +581,12 @@ settings-hidden-home-show = Göster
 ## Window
 
 settings-window = Pencere
+settings-window-on-top = Pencereyi her zaman üstte tut
+settings-window-on-top-desc = Tam pencere diğer pencerelerin üzerinde kalır. Mini oynatıcının kendi ayarı vardır.
 settings-open-on = Başlangıç sayfası
 settings-open-on-desc = Uygulamanın başladığı sayfa. İndirilenler dışında Kitaplığın kendi sekmelerinde oturum açmanız gerekir; Oturum kapatıldığında uygulama Ana Sayfa'da açılır.
 settings-home = Ana Sayfa
-settings-close-to-tray-desc-linux = Tepside bir simge tutar. × öğesine tıklamak pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Pencereyi göstermek veya gizlemek için simgeye tıklayın ya da göstermek, gizlemek veya çıkmak için menüyü kullanın. GNOME gibi bazı masaüstlerinde tıklamak menüyü açar. Sistemin medya kontrollerinde şarkıya tıklamak da pencereyi geri getirir ve Ctrl+Q çıkar.
+settings-close-to-tray-desc-linux = Tepside bir simge tutar. × öğesine tıklamak pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Pencereyi göstermek veya gizlemek için simgeye tıklayın ya da göstermek, gizlemek veya çıkmak için menüyü kullanın. GNOME gibi bazı masaüstlerinde tıklamak menüyü açar. Masaüstü destekliyorsa simge üzerinde fare tekerleğini kaydırmak ses düzeyini değiştirir. Sistemin medya kontrollerinde şarkıya tıklamak da pencereyi geri getirir ve Ctrl+Q çıkar.
 settings-close-to-tray-desc = Tepside bir simge tutar. × öğesine tıklamak pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Pencereyi göstermek veya gizlemek için simgeye tıklayın ya da gizlemek, göstermek veya çıkmak için sağ tıklayın.
 settings-close-to-tray = Kapatınca sistem tepsisine küçült
 settings-autostart = Oturum açıldığında aç
@@ -581,6 +655,12 @@ settings-no-opus = Bir şarkının Opus'u yoksa
 settings-no-opus-desc = Bazı şarkılar yalnızca AAC olarak var.
 settings-no-opus-aac = AAC olarak kaydet
 settings-no-opus-skip = Atla
+settings-opus-as-ogg = Opus indirmelerini .ogg olarak kaydet
+settings-opus-as-ogg-desc = Diğer oynatıcılarla daha iyi uyumluluk için .opus yerine .ogg dosya uzantısını kullanır. Dönüştürme yapılmaz; ses, kapak resmi, üst veriler ve şarkı sözleri aynı kalır.
+settings-opus-as-ogg-prompt = Mevcut { $count } .opus dosyası da .ogg olarak yeniden adlandırılsın mı?
+settings-opus-as-ogg-rename = Şimdi yeniden adlandır
+settings-opus-as-ogg-keep = .opus olarak tut
+settings-opus-as-ogg-renamed = { $count } .opus dosyası .ogg olarak yeniden adlandırıldı.
 
 ## Network
 
@@ -632,6 +712,18 @@ settings-proxy-timed-out = proxy zamanında yanıt vermedi.
 settings-proxy-sign-in-refused = proxy kullanıcı adını veya parolayı kabul etmedi.
 settings-proxy-not-found = bu proxy’nin adresi bulunamadı.
 settings-proxy-restart-desc = Yeni proxy ayarı bir sonraki başlangıçtan itibaren kullanılır.
+settings-dns = HTTPS üzerinden DNS
+settings-dns-desc = Sunucu adreslerini sistem DNS'i yerine HTTPS üzerinden sorgular. Bir proxy etkinken yok sayılır.
+settings-dns-desc-macos = Sunucu adreslerini sistem DNS'i yerine HTTPS üzerinden sorgular. Bir proxy etkinken yok sayılır; oturum açma pencereleri macOS'ta yine sistem DNS'ini kullanır.
+settings-dns-system = Sistem DNS'ini kullan
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL'si
+settings-dns-custom-note = Herhangi bir RFC 8484 DNS-over-HTTPS sunucu adresi (https://).
+settings-dns-not-an-address = bu geçerli bir DNS-over-HTTPS URL'si değil, örneğin https://1.1.1.1/dns-query
+settings-dns-scheme = https:// ile başlayan bir adres kullanın
+settings-dns-no-host = adreste bir ana bilgisayar adı olmalı
+settings-dns-restart-desc = Yeni DNS ayarı bir sonraki başlangıçta kullanılacaktır.
 
 ## Storage
 

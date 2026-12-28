@@ -62,6 +62,7 @@ widget-hide-from-sidebar = Masquer de la barre latérale
 widget-show-in-sidebar = Afficher dans la barre latérale
 widget-pin-speed-dial = Épingler dans Réécouter
 widget-unpin-speed-dial = Désépingler de Réécouter
+widget-not-interested = Pas intéressé
 widget-show-in-folder = Afficher dans le dossier
 widget-delete-download = Supprimer du dossier de téléchargements
 palette-pages = Pages

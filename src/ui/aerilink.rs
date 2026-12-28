@@ -194,7 +194,12 @@ struct Seen {
     sources: u64,
     /// Which change of the history's plays it is.
     plays: u64,
+    settings: Settings,
 }
+
+/// The settings that are kept the same: the switches by the names they're saved under, and how
+/// many seconds a crossfade takes.
+type Settings = ([(&'static str, bool); 12], u32);
 
 impl Seen {
     /// The kinds that may have changed since `before`.
@@ -204,6 +209,7 @@ impl Seen {
             (Kind::Hidden, !Arc::ptr_eq(&self.hidden, &before.hidden)),
             (Kind::Sources, self.sources != before.sources),
             (Kind::Plays, self.plays != before.plays),
+            (Kind::Settings, self.settings != before.settings),
         ];
         changed.into_iter().filter_map(|(kind, changed)| changed.then_some(kind))
     }
@@ -601,6 +607,7 @@ impl App {
             hidden: Arc::clone(&self.hiding),
             sources: crate::sources::changes(),
             plays: self.listening.changes(),
+            settings: self.shared_settings(),
         };
         if let Some(before) = &self.phones.seen {
             for kind in now.changed(before) {
@@ -1216,6 +1223,7 @@ impl App {
             Kind::Hidden => self.change_hidden(|h| take_hidden(h, &items)),
             Kind::Sources => return self.take_sources(serial, items),
             Kind::Plays => return self.take_plays(serial, items),
+            Kind::Settings => self.take_settings(&items),
         }
         let items: Vec<(String, When, bool)> = items.into_iter().map(|i| (i.id, i.at, i.data.is_some())).collect();
         self.note_taken(kind, &items, Some(serial));
@@ -1262,6 +1270,7 @@ impl App {
             Kind::Sound => Arc::new(sound_values(self.usual_sound().eq, self.eq_no_clip, self.normalize)),
             Kind::Hidden => Arc::new(hidden_values(&self.hiding)),
             Kind::Sources => Arc::new(source_values(&crate::sources::current())),
+            Kind::Settings => Arc::new(setting_values(self.shared_settings())),
             // Nothing while they're being read: they're only asked for once they're there.
             Kind::Plays => match &self.phones.plays {
                 PlaysRead::Ready(here) => here.items.clone(),
@@ -1327,6 +1336,72 @@ impl App {
         }
         self.set_usual_eq(eq);
         self.set_eq();
+    }
+
+    fn shared_settings(&self) -> Settings {
+        let switches = [
+            ("autoplay", self.autoplay),
+            ("crossfade", self.crossfade),
+            ("crossfade_skips", self.crossfade_skips),
+            ("gapless", self.gapless),
+            ("hide_explicit", self.hide_explicit),
+            ("pause_fade", self.pause_fade),
+            ("play_songs", self.play_songs),
+            ("ratings_dim_disliked", self.rating_settings.dim_disliked),
+            ("ratings_skip_disliked", self.rating_settings.skip_disliked),
+            ("shuffle_unplayed_albums", self.shuffle_unplayed_albums),
+            ("skip_silence", self.skip_silence),
+            ("sponsorblock", self.sponsorblock),
+        ];
+        (switches, self.crossfade_secs)
+    }
+
+    /// Settings a phone sent, each as if it was changed on its page here.
+    fn take_settings(&mut self, items: &[Item]) {
+        for item in items {
+            let Some(value) = item.data.as_ref().and_then(Value::as_str) else { continue };
+            if item.id == "crossfade_secs" {
+                let secs = value.parse().ok().filter(|s| (1..=super::CROSSFADE_MAX).contains(s) && *s != self.crossfade_secs);
+                if let Some(secs) = secs {
+                    self.crossfade_secs = secs;
+                    self.set_crossfade();
+                }
+                continue;
+            }
+            let on = match value {
+                "1" => true,
+                "0" => false,
+                _ => continue,
+            };
+            let switch = match item.id.as_str() {
+                "autoplay" => &mut self.autoplay,
+                "crossfade" => &mut self.crossfade,
+                "crossfade_skips" => &mut self.crossfade_skips,
+                "gapless" => &mut self.gapless,
+                "hide_explicit" => &mut self.hide_explicit,
+                "pause_fade" => &mut self.pause_fade,
+                "play_songs" => &mut self.play_songs,
+                "ratings_dim_disliked" => &mut self.rating_settings.dim_disliked,
+                "ratings_skip_disliked" => &mut self.rating_settings.skip_disliked,
+                "shuffle_unplayed_albums" => &mut self.shuffle_unplayed_albums,
+                "skip_silence" => &mut self.skip_silence,
+                "sponsorblock" => &mut self.sponsorblock,
+                _ => continue,
+            };
+            // What follows a change isn't for nothing: a song made ready is let go of, for one.
+            if std::mem::replace(switch, on) == on {
+                continue;
+            }
+            match item.id.as_str() {
+                "crossfade" => self.set_crossfade(),
+                "gapless" => self.set_gapless(),
+                "hide_explicit" => self.set_hide_explicit(),
+                "pause_fade" => self.audio.set_pause_fade(on),
+                "skip_silence" => self.audio.set_skip_silence(on),
+                "sponsorblock" => self.request_segments(),
+                _ => {}
+            }
+        }
     }
 
     /// Sources a phone sent. A new one is asked first, off this thread, as one typed in is;
@@ -1466,6 +1541,14 @@ fn sound_values(eq: Eq, no_clip: bool, normalize: Normalize) -> BTreeMap<String,
         ("eq_no_clip".to_owned(), b(no_clip).into()),
         ("normalize".to_owned(), normalize.key().into()),
     ])
+}
+
+/// Each as the settings save it.
+fn setting_values((switches, secs): Settings) -> BTreeMap<String, Value> {
+    let mut values: BTreeMap<String, Value> = switches.into_iter().map(|(id, on)| (id.to_owned(), if on { "1" } else { "0" }.into())).collect();
+    values.insert("crossfade_secs".to_owned(), secs.to_string().into());
+    debug_assert!(values.keys().eq(crate::aerilink::SETTINGS.iter()), "one that's here can't go over, or the other way round");
+    values
 }
 
 /// The history's plays as they're kept the same with a phone, or why they can't be read. For a
@@ -1658,10 +1741,16 @@ mod tests {
         Item { id: id.into(), at: 1.into(), data: None }
     }
 
+    /// Every switch `on`, and a crossfade of `secs` seconds.
+    fn settings(on: bool, secs: u32) -> Settings {
+        let mut switches = crate::aerilink::SETTINGS.into_iter().filter(|id| *id != "crossfade_secs").map(|id| (id, on));
+        (std::array::from_fn(|_| switches.next().unwrap()), secs)
+    }
+
     #[test]
     fn a_change_here_is_seen_at_the_next_frame() {
         let changed = |a: &Seen, b: &Seen| b.changed(a).collect::<Vec<_>>();
-        let before = Seen { sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1, plays: 1 };
+        let before = Seen { sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1, plays: 1, settings: settings(true, 5) };
         let mut now = before.clone();
         assert!(changed(&before, &now).is_empty());
         // As `App::change_hidden` does it: with this one held, it can't be changed in place.
@@ -1669,7 +1758,8 @@ mod tests {
         assert_eq!(changed(&before, &now), [Kind::Hidden]);
         now.sound.0.gains[3] = 2.0;
         assert_eq!(changed(&before, &now), [Kind::Sound, Kind::Hidden]);
-        let all = Seen { sources: 2, plays: 2, ..now };
+        assert_eq!(changed(&now, &Seen { settings: settings(true, 6), ..now.clone() }), [Kind::Settings]);
+        let all = Seen { sources: 2, plays: 2, settings: settings(false, 5), ..now };
         assert_eq!(changed(&before, &all), Kind::ALL);
     }
 
@@ -1816,6 +1906,18 @@ mod tests {
         assert_eq!((&values["eq"], &values["eq_no_clip"], &values["normalize"]), (&json!("1"), &json!("0"), &json!("quiet")));
         assert_eq!(values["eq_gains"], "3.5,0,0,0,0,0,0,0,0,0");
         assert_eq!(super::super::parse_gains(values["eq_gains"].as_str().unwrap()), Some(gains));
+    }
+
+    #[test]
+    fn the_settings_go_over_as_theyre_saved() {
+        let values = setting_values(settings(true, 12));
+        assert_eq!(values.keys().map(String::as_str).collect::<Vec<_>>(), crate::aerilink::SETTINGS);
+        assert_eq!((&values["gapless"], &values["crossfade_secs"]), (&json!("1"), &json!("12")));
+        assert_eq!(setting_values(settings(false, 12))["gapless"], "0");
+        // What a settings file may hold is what may go over.
+        for (id, value) in &values {
+            assert!(super::super::settings_file::fits(id, value.as_str().unwrap()), "{id}");
+        }
     }
 
     #[test]

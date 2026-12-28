@@ -496,6 +496,7 @@ impl App {
                 self.queue_source = None;
                 self.queue_list = None;
                 self.played_search = None;
+                self.played_radio = None;
                 self.phones.put.from = (None, None);
                 self.phones.put.queued.clear();
             }

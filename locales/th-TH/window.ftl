@@ -59,6 +59,7 @@ widget-hide-from-sidebar = ซ่อนจากแถบด้านข้า�
 widget-show-in-sidebar = แสดงในแถบด้านข้าง
 widget-pin-speed-dial = ปักหมุดไว้ที่โปรดฟังอีกครั้ง
 widget-unpin-speed-dial = เลิกปักหมุดจากโปรดฟังอีกครั้ง
+widget-not-interested = ไม่สนใจ
 widget-show-in-folder = แสดงในโฟลเดอร์
 widget-delete-download = ลบจากโฟลเดอร์ดาวน์โหลด
 palette-pages = หน้า

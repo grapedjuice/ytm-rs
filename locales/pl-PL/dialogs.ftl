@@ -127,3 +127,15 @@ dialog-move-downloads-to = Nowy folder
 dialog-move-downloads = Przenieś do Aeri
 dialog-move-downloads-keep = Zachowaj stary folder
 dialog-move-downloads-moving = Przenoszenie muzyki…
+dialog-pair-phone-title = Sparuj telefon
+dialog-pair-phone-body = Na telefonie otwórz Ustawienia › Komputer i wpisz ten kod. Jest ważny przez dwie minuty.
+dialog-pair-phone-left = Pozostało: { $time }
+dialog-pair-phone-out = Ten kod wygasł.
+dialog-pair-phone-new = Nowy kod
+dialog-pair-phone-address =
+    { $count ->
+        [one] Jeśli telefon nie wyświetla tego komputera, wpisz tam ten adres: { $address }
+        [few] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
+        [many] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
+       *[other] Jeśli telefon nie wyświetla tego komputera, wpisz tam jeden z tych adresów: { $address }
+    }

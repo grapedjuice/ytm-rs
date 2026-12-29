@@ -1996,21 +1996,21 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
             let alpha = (app.mini.cover_opacity / 100.0).clamp(0.0, 1.0) * fade;
             let blur = (app.mini.cover_blur / 10.0).clamp(0.0, 1.0);
             if alpha > 0.001 {
-                let mut art = ui.new_child(egui::UiBuilder::new().max_rect(card));
+                let mut art = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 art.set_clip_rect(rect.intersect(ui.clip_rect()));
+                let tint = if theme::light() { Color32::from_gray(224) } else { Color32::from_gray(140) };
                 if let Some((_, tex)) = &app.mini.cover_tex {
                     // The 64×64 backdrop art, cropped to the card's shape like the cover.
-                    let aspect = card.width() / card.height().max(1.0);
+                    let aspect = rect.width() / rect.height().max(1.0);
                     let size = if aspect >= 1.0 { vec2(1.0, 1.0 / aspect) } else { vec2(aspect, 1.0) };
                     let uv = Rect::from_center_size(pos2(0.5, 0.5), size);
-                    egui::Image::from_texture(tex).uv(uv).tint(Color32::WHITE).paint_at(&art, card);
+                    egui::Image::from_texture(tex).uv(uv).corner_radius(radius).tint(tint).paint_at(&art, rect);
                 }
                 // The sharp cover over it: at blur 0 it covers the blurred layer whole;
                 // higher indices let more of the blur through.
                 let sharp = if app.mini.cover_tex.is_some() { 1.0 - blur } else { 1.0 };
                 if sharp > 0.001 {
-                    let tint = if theme::light() { Color32::from_gray(224) } else { Color32::from_gray(140) };
-                    widgets::paint_song_cover_fill(&art, card, t, tint.gamma_multiply(sharp));
+                    widgets::paint_song_cover_fill_rounded(&art, rect, radius, t, tint.gamma_multiply(sharp));
                 }
                 let scrim = if theme::light() { theme::with_alpha(Color32::WHITE, 0.5) } else { theme::shade(0.3) };
                 ui.painter().rect_filled(rect, radius, scrim);

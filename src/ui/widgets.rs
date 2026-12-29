@@ -1298,24 +1298,29 @@ pub fn paint_cover_corners(ui: &Ui, rect: Rect, song: &Track, corners: CornerRad
 
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
 pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
-    cover_fill(ui, rect, thumbs, None, tint);
+    cover_fill(ui, rect, 0.0, thumbs, None, tint);
 }
 
 /// [`paint_cover_fill`] for a song: the cover in its file when its own can't be fetched,
 /// like [`paint_song_cover`].
 pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) {
-    cover_fill(ui, rect, &t.thumbs, Some(t), tint);
+    cover_fill(ui, rect, 0.0, &t.thumbs, Some(t), tint);
 }
 
-fn cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
+/// Like [`paint_song_cover_fill`], with rounded corners.
+pub fn paint_song_cover_fill_rounded(ui: &Ui, rect: Rect, radius: f32, t: &Track, tint: Color32) {
+    cover_fill(ui, rect, radius, &t.thumbs, Some(t), tint);
+}
+
+fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
     let thumb = pick_thumb(thumbs, px);
     let url = thumb.map(|t| steady_url(ui.ctx(), &t.url, px));
     if let Some((texture, uv)) = song.and_then(|song| file_cover_for(ui, song, url.as_deref(), px)) {
-        egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).tint(tint).paint_at(ui, rect);
+        egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).corner_radius(radius).tint(tint).paint_at(ui, rect);
     } else if let (Some(t), Some(url)) = (thumb, url) {
-        paint_remote(ui, &url, rect, 0.0, fill_uv(t.square_uv(), rect.size()), tint);
+        paint_remote(ui, &url, rect, radius, fill_uv(t.square_uv(), rect.size()), tint);
     }
 }
 

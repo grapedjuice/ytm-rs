@@ -200,7 +200,10 @@ impl App {
         let romanize = self.romanize_lyrics(l);
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone(), fallback_target.clone());
-        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, || needs_extras(l, &target, romanize, translate)) else {
+        let detect = !self.lyric_prefs.skip_translation.is_empty();
+        // Lyrics that ship a translation can still be in a language to leave as it is.
+        let needs = || needs_extras(l, &target, romanize, translate) || (translate && detect && l.language.is_none());
+        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, needs) else {
             return;
         };
         let generation = self.lyrics_extras_gen + 1;
@@ -213,6 +216,7 @@ impl App {
             fallback_target,
             roman: romanize,
             translate,
+            detect,
             generation,
         });
         self.extras_asked = Some(asked);

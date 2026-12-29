@@ -2250,8 +2250,8 @@ fn pill_lines<'a>(roman: &mut [Option<super::karaoke::Roman<'a>>], trans: &[Opti
     }
 }
 
-fn mini_translates(app: &App, lyrics: &crate::lyrics::Lyrics) -> bool {
-    app.mini.translation && app.show_trans && !app.lyric_prefs.skips_translation(lyrics.language.as_deref())
+fn mini_translates(app: &App, id: &str, lyrics: &crate::lyrics::Lyrics) -> bool {
+    app.mini.translation && app.show_trans && !super::nowplaying::left_untranslated(&app.lyric_prefs, app.lyrics_extras.as_ref(), id, lyrics)
 }
 
 /// The pill's lyric line: Lucid's look and word sweep, always, whatever theme the rest of
@@ -2279,7 +2279,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
-    let translate = mini_translates(app, lyrics);
+    let translate = mini_translates(app, id, lyrics);
     let (mut roman, trans) = super::nowplaying::decorations(app.romanize_lyrics(lyrics), translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     if translate {
         pill_lines(&mut roman, &trans);
@@ -2366,7 +2366,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
-    let translate = mini_translates(app, lyrics);
+    let translate = mini_translates(app, id, lyrics);
     let (roman, trans) = super::nowplaying::decorations(app.romanize_lyrics(lyrics), translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};

@@ -34,10 +34,20 @@ pub struct Extras {
     /// translation must not be served in its place.
     #[serde(default)]
     pub lines_hash: u64,
-    /// Source language detected while translating (for fallback target selection when the
-    /// lyrics provider omitted or misreported its language metadata).
+    /// Source language detected while translating (for fallback target selection and the
+    /// languages left untranslated, when the lyrics provider omitted or misreported its
+    /// language metadata).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_lang: Option<String>,
+}
+
+impl Extras {
+    /// What's missing here comes from `had`, made from the same lines.
+    fn fill_from(&mut self, had: Extras) {
+        for (now, had) in self.roman.iter_mut().zip(had.roman).chain(self.trans.iter_mut().zip(had.trans)) {
+            *now = now.take().or(had);
+        }
+    }
 }
 
 /// The folder's size, past which the least recently used entries go.
@@ -89,23 +99,25 @@ impl Client {
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// When `fallback_target` is set and the lyrics turn out to already be in `target`
     /// (even if `lang` is missing or wrong), retries with `fallback_target` and returns
-    /// the language actually used alongside the extras.
+    /// the language actually used alongside the extras. `detect`: the listener goes by the
+    /// detected language, so an entry cached before it was kept is asked for again.
     #[allow(clippy::too_many_arguments)]
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, fallback_target: Option<&str>, roman: bool, translate: bool) -> Option<(String, Extras)> {
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, fallback_target: Option<&str>, roman: bool, translate: bool, detect: bool) -> Option<(String, Extras)> {
         let fallback = translate.then_some(fallback_target).flatten().filter(|fb| !fb.is_empty() && !same_lang(fb, target));
-        let first = self.extras_once(cache_key, lines, lang, target, fallback.is_some(), roman, translate).await?;
+        let first = self.extras_once(cache_key, lines, lang, target, fallback.is_some(), roman, translate, detect).await?;
         if let Some(fb) = fallback
             && first.detected_lang.as_deref().is_some_and(|d| same_lang(d, target))
         {
             let retry_lang = first.detected_lang.as_deref().or(lang);
             // One that came back without a translation (offline, say) doesn't take away what
             // the first found, nor does one without the romanization.
-            if let Some(mut second) = self.extras_once(cache_key, lines, retry_lang, fb, false, roman, translate).await
+            if let Some(mut second) = self.extras_once(cache_key, lines, retry_lang, fb, false, roman, translate, false).await
                 && second.trans.iter().any(Option::is_some)
             {
                 for (r, had) in second.roman.iter_mut().zip(first.roman) {
                     *r = r.take().or(had);
                 }
+                second.detected_lang = second.detected_lang.or(first.detected_lang);
                 return Some((fb.to_owned(), second));
             }
         }
@@ -113,7 +125,7 @@ impl Client {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn extras_once(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, redetect: bool, roman: bool, translate: bool) -> Option<Extras> {
+    async fn extras_once(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, redetect: bool, roman: bool, translate: bool, detect: bool) -> Option<Extras> {
         // Distinct non-empty lines only; choruses repeat.
         let mut uniq: Vec<&str> = Vec::new();
         for l in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty() && *l != "♪") {
@@ -135,18 +147,19 @@ impl Client {
         };
         let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}{suffix}"))));
         let hash = lines_hash(lines);
-        if let Some(mut e) = self.load(&file, hash, lines.len(), SystemTime::now()) {
+        let mut cached = self.load(&file, hash, lines.len(), SystemTime::now());
+        if let Some(e) = &mut cached {
             // Entries cached before detected_lang existed have no way to say whether empty
             // translations meant the lyrics were already in `target`.
-            let stale_for_fallback = redetect && translate && e.detected_lang.is_none() && e.trans.iter().all(Option::is_none);
-            if !stale_for_fallback {
+            let stale = translate && e.detected_lang.is_none() && (detect || (redetect && e.trans.iter().all(Option::is_none)));
+            if !stale {
                 // Over what an older version (or a run without the dictionary) got online.
                 for (r, l) in e.roman.iter_mut().zip(lines) {
                     if let Some(j) = pick(&local, l) {
                         *r = Some(j);
                     }
                 }
-                return Some(e);
+                return cached;
             }
         }
         let romanize = roman;
@@ -161,8 +174,10 @@ impl Client {
         if !ask.is_empty() {
             let texts: Vec<&str> = ask.iter().map(|&i| uniq[i]).collect();
             match self.unison(&texts, lang, target).await {
-                Ok((rows, all_unneeded)) => {
+                Ok((rows, all_unneeded, named)) => {
                     unison_unneeded = translate && all_unneeded;
+                    // Naming `target` while some lines did need translating doesn't settle it.
+                    detected_lang = named.filter(|l| translate && !same_lang(l, target));
                     for (&i, (t, r)) in ask.iter().zip(rows) {
                         if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
                             trans[i] = Some(t);
@@ -206,7 +221,7 @@ impl Client {
                 Ok((out, detected)) => {
                     // A few lines Unison left as they are (names, "la la") don't say what
                     // the song is in.
-                    detected_lang = detected.filter(|_| speaks_for_song(need_trans.len(), uniq.len()));
+                    detected_lang = detected.filter(|_| speaks_for_song(need_trans.len(), uniq.len())).or(detected_lang);
                     for (k, &i) in order.iter().enumerate() {
                         trans[i] = out.get(k).cloned().flatten().filter(|t| !t.eq_ignore_ascii_case(uniq[i]));
                     }
@@ -218,7 +233,7 @@ impl Client {
             }
         }
 
-        let e = Extras {
+        let mut e = Extras {
             roman: lines.iter().map(|l| pick(&roman, l)).collect(),
             trans: lines.iter().map(|l| pick(&trans, l)).collect(),
             lines_hash: hash,
@@ -226,6 +241,9 @@ impl Client {
         };
         if complete {
             self.store(&file, &e, SystemTime::now());
+        } else if let Some(had) = cached {
+            // Offline, say: what was cached is better than nothing.
+            e.fill_from(had);
         }
         Some(e)
     }
@@ -239,13 +257,14 @@ impl Client {
     }
 
     /// Unison answers translation and romanization for every line in one request.
-    async fn unison(&self, lines: &[&str], lang: Option<&str>, target: &str) -> anyhow::Result<(Vec<UnisonRow>, bool)> {
+    async fn unison(&self, lines: &[&str], lang: Option<&str>, target: &str) -> anyhow::Result<(Vec<UnisonRow>, bool, Option<String>)> {
         let mut body = serde_json::json!({ "lines": lines, "to": target });
         if let Some(l) = lang {
             body["from"] = l.into();
         }
         let v: Value = self.http.post(UNISON_TRANSLATE).json(&body).timeout(Duration::from_secs(15)).send().await?.error_for_status()?.json().await?;
-        parse_unison_rows(&v, lines.len())
+        let (rows, all_unneeded) = parse_unison_rows(&v, lines.len())?;
+        Ok((rows, all_unneeded, named_lang(&v["detectedLang"])))
     }
 
     async fn call(&self, query: &[(&str, &str)], text: &str) -> anyhow::Result<Value> {
@@ -296,6 +315,11 @@ fn speaks_for_song(asked: usize, all: usize) -> bool {
 
 type UnisonRow = (Option<String>, Option<String>);
 
+/// The source language a service names in its answer, if it does.
+fn named_lang(v: &Value) -> Option<String> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto")).map(str::to_owned)
+}
+
 fn parse_unison_rows(v: &Value, expected: usize) -> anyhow::Result<(Vec<UnisonRow>, bool)> {
     let rows = v["lines"].as_array().ok_or_else(|| anyhow::anyhow!("{}", v["error"].as_str().unwrap_or("no lines")))?;
     anyhow::ensure!(rows.len() == expected, "unison answered {} lines for {}", rows.len(), expected);
@@ -325,8 +349,7 @@ fn parse_google_translate(v: &Value, expected: usize) -> anyhow::Result<(Vec<Opt
             anyhow::bail!("translation failed to split: expected {}, got 1", expected);
         }
     }
-    let detected = v[2].as_str().map(str::trim).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto")).map(str::to_owned);
-    Ok(((0..expected).map(|i| out.get(i).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())).collect(), detected))
+    Ok(((0..expected).map(|i| out.get(i).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())).collect(), named_lang(&v[2])))
 }
 
 /// Whether an entry last used at its modified time has gone unused for `TTL`.
@@ -556,7 +579,7 @@ mod tests {
             c.store(&c.dir.join(format!("{}.json", safe_name(&format!("s_{lang}")))), &e, SystemTime::now());
         };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let ask = || rt.block_on(c.extras("s", &lines, Some("ru"), "ru", Some("en"), true, true)).unwrap();
+        let ask = || rt.block_on(c.extras("s", &lines, Some("ru"), "ru", Some("en"), true, true, false)).unwrap();
 
         store("ru", Some("Privet"), Some("Привет"));
         store("en", None, None);
@@ -618,26 +641,64 @@ mod tests {
         let en = Extras { roman: vec![None], trans: vec![Some("I love you".into())], lines_hash: lines_hash(&lines), detected_lang: Some("de".into()) };
         c.store(&en_file, &en, SystemTime::now());
 
-        let (used, got) = rt.block_on(c.extras("song1_src", &lines, None, "de", Some("en"), false, true)).unwrap();
+        let (used, got) = rt.block_on(c.extras("song1_src", &lines, None, "de", Some("en"), false, true, false)).unwrap();
         assert_eq!(used, "en");
         assert_eq!(got.trans[0].as_deref(), Some("I love you"));
 
         // Without a fallback target, the primary result is kept as-is.
-        let (used, got) = rt.block_on(c.extras("song1_src", &lines, None, "de", None, false, true)).unwrap();
+        let (used, got) = rt.block_on(c.extras("song1_src", &lines, None, "de", None, false, true, false)).unwrap();
         assert_eq!(used, "de");
         assert_eq!(got.trans[0], None);
 
         // Wrong provider metadata is still overridden when detected_lang matches primary.
-        let (used, got) = rt.block_on(c.extras("song1_src", &lines, Some("fr"), "de", Some("en"), false, true)).unwrap();
+        let (used, got) = rt.block_on(c.extras("song1_src", &lines, Some("fr"), "de", Some("en"), false, true, false)).unwrap();
         assert_eq!(used, "en");
         assert_eq!(got.trans[0].as_deref(), Some("I love you"));
 
         // A detected language different from primary keeps primary.
         de.detected_lang = Some("fr".into());
         c.store(&de_file, &de, SystemTime::now());
-        let (used, _) = rt.block_on(c.extras("song1_src", &lines, None, "de", Some("en"), false, true)).unwrap();
+        let (used, _) = rt.block_on(c.extras("song1_src", &lines, None, "de", Some("en"), false, true, false)).unwrap();
         assert_eq!(used, "de");
 
         let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn unison_names_the_source_language() {
+        let answer = serde_json::json!({
+            "lines": [{ "translation": "I'm waiting for you", "romanization": null, "needsTranslation": true }],
+            "detectedLang": "de",
+            "provider": "google-lyrics-translate",
+            "cached": false
+        });
+        assert_eq!(named_lang(&answer["detectedLang"]).as_deref(), Some("de"));
+        for none in [serde_json::json!(null), serde_json::json!(""), serde_json::json!("auto")] {
+            assert_eq!(named_lang(&none), None);
+        }
+    }
+
+    #[test]
+    fn a_translation_cached_without_its_language_is_kept_when_asking_again_fails() {
+        // A proxy nothing listens on: every request fails at once.
+        let mut c = client("detect-offline");
+        c.http = reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap()).build().unwrap();
+        std::fs::create_dir_all(&c.dir).unwrap();
+        let lines = vec!["Ich liebe dich".to_owned()];
+        let old = Extras { roman: vec![None], trans: vec![Some("I love you".into())], lines_hash: lines_hash(&lines), detected_lang: None };
+        c.store(&c.dir.join(format!("{}.json", safe_name("s_en_trans_only"))), &old, SystemTime::now());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (used, got) = rt.block_on(c.extras("s", &lines, None, "en", None, false, true, true)).unwrap();
+        assert_eq!((used.as_str(), got.trans[0].as_deref()), ("en", Some("I love you")));
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn a_partial_answer_keeps_the_cached_lines_it_lacks() {
+        let some = |s: &str| Some(s.to_owned());
+        let mut e = Extras { roman: vec![None, some("new")], trans: vec![some("new"), None], lines_hash: 1, detected_lang: some("de") };
+        e.fill_from(Extras { roman: vec![some("old"), some("old")], trans: vec![some("old"), some("old")], lines_hash: 1, detected_lang: None });
+        assert_eq!((e.roman, e.trans), (vec![some("old"), some("new")], vec![some("new"), some("old")]));
+        assert_eq!(e.detected_lang.as_deref(), Some("de"));
     }
 }

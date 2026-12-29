@@ -566,6 +566,18 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
         super::vector::lucide(ui, super::vector::BAN, center, size, color);
         return;
     }
+    if glyph == theme::icon::EYE {
+        super::vector::lucide(ui, super::vector::EYE, center, size, color);
+        return;
+    }
+    if glyph == theme::icon::EYE_OFF {
+        super::vector::lucide(ui, super::vector::EYE_OFF, center, size, color);
+        return;
+    }
+    if glyph == theme::icon::MIC_VOCAL_OFF {
+        super::vector::lucide(ui, super::vector::MIC_VOCAL_OFF, center, size, color);
+        return;
+    }
     // The same sharp heart a liked song shows, not the font's: menus show both (#505).
     if glyph == theme::icon::HEART {
         heart(ui, center, size, 0.0, color, color);

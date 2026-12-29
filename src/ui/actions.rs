@@ -517,6 +517,11 @@ impl App {
                     self.remove_playlist_rows(row.playlist.clone(), &[i]);
                 }
             }
+            Action::RemoveRecognized(ids) => {
+                self.recognized.remove(&ids);
+                // Picks are by row number.
+                self.selection.clear();
+            }
             Action::PlaylistMove { from, gap, id } => {
                 // A load that started during the drag would answer with the old order.
                 if self.page_list().is_some_and(|p| self.lists.loading(p)) {
@@ -573,11 +578,15 @@ impl App {
                     if crate::jam::is_video_id(&t.id) {
                         self.backend.request(Req::UploadDate(t.id.clone()));
                     }
+                    // Not every list gives a song's plays (album pages often don't).
+                    if t.plays.is_none() {
+                        self.backend.request(Req::SongPlays(t.clone()));
+                    }
                     SongCredits::Loading
                 } else {
                     SongCredits::None
                 };
-                self.dialog = Some(Dialog::SongInfo { track: t, uploaded: None, credits });
+                self.dialog = Some(Dialog::SongInfo { plays: t.plays, track: t, uploaded: None, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),
@@ -699,6 +708,7 @@ impl App {
                 Some(id) => QueueList::Offline(id.clone()),
                 None => QueueList::Downloads,
             }),
+            Page::Library(LibTab::Recognized) => Some(QueueList::Recognized),
             _ => self.page_source().as_ref().and_then(QueueList::of),
         }
     }

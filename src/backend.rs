@@ -127,9 +127,10 @@ pub enum Req {
     /// Romanization and translation for the lyric lines of one source. `roman` and
     /// `translate`: which of them is showing. `fallback_target`: used when the lyrics
     /// are detected to already be in `target` despite missing or wrong provider metadata.
+    /// `detect`: the language the lines are in matters, not only their translation.
     /// `generation` comes back with the answer, so one about lines the lyrics no longer
     /// are is never shown.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, fallback_target: Option<String>, roman: bool, translate: bool, generation: u64 },
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, fallback_target: Option<String>, roman: bool, translate: bool, detect: bool, generation: u64 },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -208,6 +209,9 @@ pub enum Req {
     /// The day a video was uploaded, for Song info: apart from the credits, so neither waits
     /// for the other.
     UploadDate(String),
+    /// How many times a song played, for Song info: a search, as some lists (album pages)
+    /// leave it out.
+    SongPlays(Track),
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
@@ -279,7 +283,7 @@ impl Req {
             Req::MoveInPlaylist { .. } => crate::tr!("backend-move-playlist"),
             Req::DeletePlaylist(_) => crate::tr!("dialog-delete-playlist"),
             Req::DeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
-            Req::Credits(_) | Req::UploadDate(_) => crate::tr!("ui-song-info"),
+            Req::Credits(_) | Req::UploadDate(_) | Req::SongPlays(_) => crate::tr!("ui-song-info"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
             Req::SaveToLibrary { save: true, .. } => crate::tr!("ui-save-library"),
@@ -796,6 +800,8 @@ pub enum Resp {
     Credits { video_id: String, credits: Option<Vec<ytm::Credit>> },
     /// `day`: since 1970-01-01, None if YouTube didn't say.
     UploadDate { video_id: String, day: Option<i64> },
+    /// How many times YouTube Music counts the song played; None if it didn't say.
+    SongPlays { video_id: String, plays: Option<u64> },
     Collaboration(ytm::Collaboration),
     /// Playback for `generation` failed before reaching the audio engine. `without_premium`:
     /// no stream was found, and the signed-in account is known not to have Premium, which
@@ -2150,10 +2156,10 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target, fallback_target, roman, translate, generation } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, fallback_target, roman, translate, detect, generation } => {
                     let key = format!("{video_id}_{source}");
                     let asked_target = target;
-                    let Some((target, extras)) = self.translate.extras(&key, &lines, lang.as_deref(), &asked_target, fallback_target.as_deref(), roman, translate).await else { return Ok(None) };
+                    let Some((target, extras)) = self.translate.extras(&key, &lines, lang.as_deref(), &asked_target, fallback_target.as_deref(), roman, translate, detect).await else { return Ok(None) };
                     Resp::LyricsExtras { video_id, source, asked_target, target, extras, generation }
                 }
                 Req::Art { key, url } => {
@@ -2530,6 +2536,13 @@ impl Backend {
                         .ok()
                         .flatten();
                     Resp::UploadDate { video_id, day }
+                }
+                Req::SongPlays(t) => {
+                    let plays = ytm::song_plays(api, &t).await
+                        .inspect_err(|e| log::debug!("song plays {}: {e:#}", t.id))
+                        .ok()
+                        .flatten();
+                    Resp::SongPlays { video_id: t.id, plays }
                 }
                 Req::Collaboration(id) => Resp::Collaboration(ytm::collaboration(api, &id).await?),
                 Req::SetCollaboration { info, change } => {

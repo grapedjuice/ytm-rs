@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Mostrar tiempo restante
 player-time-show-length = { $time }. Mostrar duración de la canción
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Explícita
+player-live = EN DIRECTO
 
 # From the interface-wide catalog (#228).
 player-full-screen = Pantalla completa
@@ -77,6 +78,9 @@ player-playing-artist = Reproduciendo desde la página del artista
 player-playing-podcast = Reproduciendo desde el pódcast
 player-playing-library = Reproduciendo desde la biblioteca
 player-playing-search = Reproduciendo desde la búsqueda
+player-playing-radio = Reproduciendo desde radio
+player-playing-from = Reproduciendo desde
+player-reshuffle = Volver a mezclar
 player-shuffle-on = Activar aleatorio
 player-shuffle-off = Desactivar aleatorio
 player-repeat-off = Desactivar repetición

@@ -25,4 +25,6 @@ The app itself sends no analytics, telemetry or crash reports.
 
 **Listening history** (Settings › Storage › Keep listening history, on unless you turn it off) notes on your PC which songs you play, when, and how much of each you hear, for your listening stats. It's kept in `history.db` in the app's data folder, never sent anywhere except to a phone you share it with over Aeri Link, and you can export it or clear it in the same place. Each play also carries a short code made from your account and channel (a hash, not the ID itself), to tell accounts apart, and exports include it.
 
+**Recognized songs** (Library › Recognized), the songs **Recognize song** found, are kept on your PC in `recognized.json` in the app's data folder and never sent anywhere. You can remove each one, or clear them all, there.
+
 **Recent searches** made while you're signed out (the last 8) are kept on your PC and never sent anywhere, so the search box can offer them again. You can remove each one there. Signed in, the list is your YouTube Music account's own.

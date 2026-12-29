@@ -2621,6 +2621,14 @@ fn matching_extras<'a>(
     extras.filter(|e| e.video_id == id && e.source == lyrics.provider.key() && e.asked_target == target).map(|e| (e.target.as_str(), &e.extras))
 }
 
+/// Whether the listener wants these lyrics' language left as it is: the one their source
+/// gives, or the one found while translating, as many sources give none or a wrong one.
+pub(super) fn left_untranslated(prefs: &super::lyric_prefs::Prefs, extras: Option<&super::LyricsExtras>, id: &str, lyrics: &Lyrics) -> bool {
+    let tag = lyrics.language.as_deref();
+    let found = matching_extras(extras, id, lyrics, prefs.target_for(tag)).and_then(|(_, e)| e.detected_lang.as_deref());
+    prefs.skips_translation(tag) || prefs.skips_translation(found)
+}
+
 fn roman_for<'a>(line: &'a crate::lyrics::Line, extras: Option<&'a crate::translate::Extras>, i: usize) -> Option<karaoke::Roman<'a>> {
     if line.instrumental {
         return None;
@@ -2689,7 +2697,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
-    let translate = app.show_trans && !app.lyric_prefs.skips_translation(lyrics.language.as_deref());
+    let translate = app.show_trans && !left_untranslated(&app.lyric_prefs, app.lyrics_extras.as_ref(), id, lyrics);
     let (roman, trans) = decorations(app.romanize_lyrics(lyrics), translate, app.lyric_prefs.target_for(lyrics.language.as_deref()), app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
@@ -3152,6 +3160,33 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_language_found_while_translating_can_be_left_untranslated() {
+        use crate::lyrics::{Lyrics, Provider, Sync};
+        let lyrics = |language: Option<&str>| Lyrics { lines: vec![], sync: Sync::Line, provider: Provider::LrclibSynced, language: language.map(Into::into), songwriters: vec![], unison: None };
+        let extras = |id: &str, detected: Option<&str>| super::super::LyricsExtras {
+            video_id: id.to_owned(),
+            source: Provider::LrclibSynced.key().to_owned(),
+            asked_target: "en".to_owned(),
+            target: "en".to_owned(),
+            extras: crate::translate::Extras { detected_lang: detected.map(Into::into), ..Default::default() },
+        };
+        let mut prefs = super::super::lyric_prefs::Prefs::load(&|k| (k == "lyric_skip_languages").then(|| "de".into()));
+        let skips = |prefs: &_, tag, extras: Option<super::super::LyricsExtras>| super::left_untranslated(prefs, extras.as_ref(), "v", &lyrics(tag));
+        // The source doesn't say, or says wrong.
+        assert!(skips(&prefs, None, Some(extras("v", Some("de")))));
+        assert!(skips(&prefs, Some("en"), Some(extras("v", Some("de-DE")))));
+        // The source says, before anything is translated.
+        assert!(skips(&prefs, Some("de"), None));
+        assert!(!skips(&prefs, None, None));
+        assert!(!skips(&prefs, None, Some(extras("v", None))));
+        assert!(!skips(&prefs, None, Some(extras("v", Some("fr")))));
+        // Another song's answer.
+        assert!(!skips(&prefs, None, Some(extras("other", Some("de")))));
+        prefs.skip_translation.clear();
+        assert!(!skips(&prefs, None, Some(extras("v", Some("de")))));
+    }
+
     #[test]
     fn the_bar_leaves_the_lyrics_once_nothing_holds_it() {
         use {super::bar_stays, crate::ui::pointer_hide::STILL_SECS};

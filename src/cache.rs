@@ -30,18 +30,21 @@ const UPDATES: &str = "updates";
 /// from one snapshot of the folder setting, so they describe the same place. When the
 /// kept songs moved to another place, the ones left in the data folder's own
 /// `audio_cache` still take room, so they count too.
-fn measure(data_dir: &Path) -> (u64, u64) {
+fn measure(data_dir: &Path) -> std::io::Result<(u64, u64)> {
     let (active, old) = crate::audio_cache::folders(data_dir);
-    let audio = crate::audio_cache::size_at(&active) + old.as_deref().map_or(0, crate::audio_cache::size_at);
+    let mut audio = crate::audio_cache::checked_size(&active)?;
+    if let Some(old) = old {
+        audio += crate::audio_cache::checked_size(&old)?;
+    }
     let rest: u64 = DIRS.iter().map(|d| dir_size(&data_dir.join(d))).sum();
-    (rest + audio, audio)
+    Ok((rest + audio, audio))
 }
 
 /// Bytes the cache takes up. When the kept songs moved to another place, the ones left in
 /// the data folder's own `audio_cache` still take room, so they count too.
 #[cfg(test)]
 pub fn size(data_dir: &Path) -> u64 {
-    measure(data_dir).0
+    measure(data_dir).map_or(0, |(size, _)| size)
 }
 
 /// Delete the cache, keeping downloaded updates when `keep_updates`. Files in use (the
@@ -246,7 +249,10 @@ impl Storage {
             std::thread::spawn(move || {
                 let measured = measure(&dir);
                 let mut g = inner.lock().unwrap();
-                g.publish(generation, measured);
+                // An unreadable folder keeps the last size measured, not zero.
+                if let Ok(measured) = measured {
+                    g.publish(generation, measured);
+                }
                 drop(g);
                 ctx.request_repaint();
             });
@@ -291,12 +297,16 @@ impl Storage {
         let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
         std::thread::spawn(move || {
             let freed = clear(&dir, keep_updates);
-            let (left, audio) = measure(&dir);
-            log::info!("storage: cleared the cache, {freed} bytes freed, {left} left");
+            let measured = measure(&dir);
+            match &measured {
+                Ok((left, _)) => log::info!("storage: cleared the cache, {freed} bytes freed, {left} left"),
+                Err(e) => log::info!("storage: cleared the cache, {freed} bytes freed; couldn't measure what's left: {e}"),
+            }
             let mut g = inner.lock().unwrap();
             g.freed = Some(freed);
             g.clearing = false;
-            if !g.publish(generation, (left, audio)) {
+            let published = measured.ok().is_some_and(|measured| g.publish(generation, measured));
+            if !published {
                 (g.size, g.audio) = (None, None);
             }
             drop(g);
@@ -404,15 +414,24 @@ mod tests {
         std::fs::write(chosen.join("song.cache"), vec![0u8; 40]).unwrap();
         std::fs::write(chosen.join("backup export.cache"), vec![0u8; 9]).unwrap();
         std::fs::write(place.join("keep.txt"), vec![0u8; 7]).unwrap();
-        assert_eq!(measure(&data), (170, 70), "the old folder's cache still counts as songs");
+        assert_eq!(measure(&data).unwrap(), (170, 70), "the old folder's cache still counts as songs");
         assert_eq!(size(&data), 170);
         assert_eq!(clear(&data, false), 170);
         assert!(place.join("keep.txt").exists());
         assert!(chosen.join("backup export.cache").exists(), "a file the cache couldn't have named stays");
         assert!(!chosen.join("song.cache").exists());
         assert!(!data.join(crate::audio_cache::DIR).join("old.cache").exists(), "Clear cache takes the old folder's songs too");
-        assert_eq!(measure(&data), (0, 0), "the file the cache couldn't have named isn't cache");
+        assert_eq!(measure(&data).unwrap(), (0, 0), "the file the cache couldn't have named isn't cache");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_cache_folder_that_cant_be_read_isnt_measured_as_zero() {
+        let path = std::env::temp_dir().join(format!("ytm-rs-cache-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::write(&path, b"not a folder").unwrap();
+        assert!(measure(&path).is_err());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

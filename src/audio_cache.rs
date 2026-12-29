@@ -209,14 +209,26 @@ fn app_file(name: &std::ffi::OsStr) -> bool {
     digits(count) && digits(pid) && (base == "tracks" || valid_id(base))
 }
 
-/// Bytes the cache's own files take in `dir`, which is the cache folder itself.
-pub fn size_at(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    entries
+/// Bytes the cache's own files take in `dir`, which is the cache folder itself. A folder
+/// that isn't there yet has none; an unreadable one (an unmounted drive, say) is an error,
+/// not zero.
+pub fn checked_size(dir: &Path) -> std::io::Result<u64> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    Ok(entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()) && app_file(&entry.file_name()))
         .filter_map(|entry| entry.metadata().ok().map(|m| m.len()))
-        .sum()
+        .sum())
+}
+
+/// Bytes the cache's own files take in `dir`, which is the cache folder itself.
+#[cfg(test)]
+pub fn size_at(dir: &Path) -> u64 {
+    checked_size(dir).unwrap_or(0)
 }
 
 /// Bytes the cache's own files take in its folder.
@@ -773,6 +785,16 @@ mod tests {
         assert_eq!(cap_bytes(1), 1 << 30);
         assert_eq!(cap_bytes(10), 10 << 30);
         assert_eq!(cap_bytes(3), 2 << 30, "one not offered is the default");
+    }
+
+    #[test]
+    fn an_unreadable_cache_folder_is_an_error_not_zero() {
+        let d = data_dir("unreadable-size");
+        let file = d.join("file");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(checked_size(&file).is_err(), "a folder that can't be read isn't empty");
+        assert_eq!(checked_size(&d.join("missing")).unwrap(), 0, "a folder not there yet is empty");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

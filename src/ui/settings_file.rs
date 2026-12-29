@@ -37,7 +37,7 @@ pub const KEYS: &[&str] = &[
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
-    "high_refresh", "smooth_scroll", "always_show_scrollbars", "compact_collection_actions", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside",
+    "high_refresh", "smooth_scroll", "always_show_scrollbars", "compact_collection_actions", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "playlist_track_numbers", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside", "lyrics_hide_bar",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_offset",
     "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",
@@ -66,7 +66,7 @@ const TEXT: &[&str] = &[
 const MAX_TEXT: usize = 1000;
 
 /// Whether `v` is the kind of value the app saves for `k`.
-fn fits(k: &str, v: &str) -> bool {
+pub(super) fn fits(k: &str, v: &str) -> bool {
     let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
     match k {
         "eq_gains" => v.split(',').all(number),
@@ -253,6 +253,7 @@ mod tests {
             ("autostart", "tray"),
             ("jam_name", "Me"),
             ("remote_enabled", "1"),
+            ("remote_playlists_enabled", "1"),
             ("link_enabled", "1"),
             ("pinned_a", "wasapi:desk-card"),
             ("pinned_a_name", "Desk Speakers"),
@@ -260,7 +261,7 @@ mod tests {
             ("pinned_b_name", "USB Headset"),
         ]);
         let text = export(|k| saved.get(k).map(|v| (*v).to_owned()));
-        for kept_out in ["account_cache", "recent_searches", "quiet song", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "link_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
+        for kept_out in ["account_cache", "recent_searches", "quiet song", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "remote_playlists_enabled", "link_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
@@ -273,7 +274,7 @@ mod tests {
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
             "account_cache", "session", "window", "egui", "download_dir", "download_default", "download_move_asked", "output_device", "output_device_name", "autostart", "jam_name",
-            "remote_enabled", "link_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
+            "remote_enabled", "remote_playlists_enabled", "link_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
             "mini_x11", "pinned_a", "pinned_a_name", "pinned_b", "pinned_b_name",
         ];
         for k in KEYS {

@@ -133,8 +133,8 @@ impl App {
                 }
             }
         }
-        for cmd in self.remote.drain() {
-            self.on_remote(cmd);
+        for (cmd, reply) in self.remote.drain() {
+            self.on_remote(cmd, reply);
         }
         self.on_phones();
         // Playing here (not at a jam host's position): where it's left is noted.
@@ -198,7 +198,7 @@ impl App {
         }
     }
 
-    fn on_remote(&mut self, cmd: Cmd) {
+    fn on_remote(&mut self, cmd: Cmd, reply: crate::remote::Reply) {
         match cmd {
             Cmd::Toggle => self.toggle(),
             Cmd::Next => self.next(),
@@ -268,6 +268,52 @@ impl App {
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
                 }
+            }
+            Cmd::GetPlaylists => {
+                let (playlists, error) = if !self.remote_playlists_enabled {
+                    (Vec::new(), Some("playlist access is disabled"))
+                } else if !self.logged_in {
+                    (Vec::new(), Some("not signed in"))
+                } else if self.library.is_none() {
+                    (Vec::new(), Some("playlists not loaded yet"))
+                } else {
+                    let list = self
+                        .playlists_to_add_to("")
+                        .into_iter()
+                        .filter_map(|c| match c.target {
+                            Target::Playlist(id) => Some(crate::remote::PlaylistItem { id, title: c.title }),
+                            _ => None,
+                        })
+                        .collect();
+                    (list, None)
+                };
+                reply.send(crate::remote::playlists_json(&playlists, error));
+            }
+            Cmd::AddToPlaylist { playlist_id, video_id } => {
+                // (A song that only exists on a paired phone has no id.)
+                let resolved_video = video_id.or_else(|| self.playing_track().map(|t| t.id.clone()).filter(|id| !id.is_empty()));
+                let video_for_err = resolved_video.as_deref().unwrap_or("");
+                if !self.remote_playlists_enabled {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, video_for_err, Some("playlist access is disabled")));
+                    return;
+                }
+                if !self.logged_in {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, video_for_err, Some("not signed in")));
+                    return;
+                }
+                let Some(video_id) = resolved_video else {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, "", Some("nothing playing")));
+                    return;
+                };
+                if self.library.is_none() {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, &video_id, Some("playlists not loaded yet")));
+                    return;
+                }
+                if !self.playlists_to_add_to("").iter().any(|c| matches!(&c.target, Target::Playlist(p) if p == &playlist_id)) {
+                    reply.send(crate::remote::playlist_result_json(crate::remote::PlaylistStatus::Error, &playlist_id, &video_id, Some("playlist not found")));
+                    return;
+                }
+                self.backend.request(Req::RemoteAddToPlaylist { playlist_id, video_id, reply });
             }
         }
     }
@@ -515,6 +561,13 @@ impl App {
                     self.loading = false;
                 }
             }
+            Resp::KeptSongs(t) => {
+                // The picked rows are by place: not other songs' now.
+                if self.selection.page == Some(Page::Library(LibTab::Cached)) && self.cached.as_ref() != Some(&t) {
+                    self.selection.clear();
+                }
+                self.cached = Some(t);
+            }
             Resp::PlaylistExported { title, path } => {
                 log::info!("exported to {}", path.display());
                 let msg = crate::tr!("status-playlist-exported", title = title.as_str());
@@ -758,6 +811,7 @@ impl App {
                     Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
                         app.queue_list = super::queue::QueueList::of(&source);
                         app.queue_source = Some(source);
+                        app.played_radio = None;
                         app.play_list(tracks, i);
                     }),
                     Ok(LinkTo::Search(q)) => {
@@ -777,6 +831,7 @@ impl App {
                     self.played_title = Some((target.clone(), title));
                     self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
+                    self.played_radio = None;
                     if shuffled {
                         self.play_shuffled(tracks, None);
                     } else {
@@ -961,6 +1016,27 @@ impl App {
                 self.on_playlist_changed(id, PlaylistChange::Added, !quiet && quick.is_none());
                 if let Some(add) = quick {
                     self.quick_added(add);
+                }
+            }
+            Resp::RemoteAddResult { playlist_id, video_id, status, error, reply } => {
+                reply.send(crate::remote::playlist_result_json(status, &playlist_id, &video_id, error.as_deref()));
+                if status == crate::remote::PlaylistStatus::Success {
+                    if let Some(track) = self
+                        .playing_track()
+                        .filter(|t| t.id == video_id)
+                        .or_else(|| self.queue.entries.iter().find(|e| e.track.id == video_id).map(|e| &e.track))
+                        .cloned()
+                    {
+                        self.lists.added(&playlist_id, std::slice::from_ref(&track));
+                        self.sync_card_count(&playlist_id);
+                        if self.kept_asking.contains(&playlist_id) && !self.kept_pending.contains_key(&playlist_id) {
+                            self.kept_followup.entry(playlist_id.clone()).or_default().push(track);
+                        } else {
+                            self.download_kept(&playlist_id, std::slice::from_ref(&track));
+                        }
+                    }
+                    self.lists.edits.confirm_add(&playlist_id, std::slice::from_ref(&video_id));
+                    self.on_playlist_changed(playlist_id, PlaylistChange::Added, false);
                 }
             }
             Resp::AlreadyInPlaylist { id, tracks, done } => {
@@ -1495,6 +1571,7 @@ impl App {
         self.queue_source = None;
         self.queue_list = None;
         self.played_search = None;
+        self.played_radio = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);

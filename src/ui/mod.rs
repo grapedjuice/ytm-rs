@@ -137,20 +137,19 @@ pub enum LibTab {
     Uploads,
     /// Songs saved on this computer: played from their files, so offline and signed out too.
     Downloads,
+    /// The songs kept on disk as they played (with Settings › Storage › Keep played songs on
+    /// disk on), which play offline and signed out too.
+    Cached,
     /// What Recognize song found, kept on this computer.
     Recognized,
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
-        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads, Self::Recognized,
+        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads, Self::Cached,
+        Self::Recognized,
     ];
-
-    /// Kept on this computer, so it shows signed out too; the rest is the account's.
-    pub(super) fn local(self) -> bool {
-        matches!(self, Self::Downloads | Self::Recognized)
-    }
 
     pub(super) fn label(self) -> &'static str {
         match self {
@@ -163,7 +162,22 @@ impl LibTab {
             Self::History => crate::tr!("nav-history"),
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
+            Self::Cached => crate::tr!("nav-cached"),
             Self::Recognized => crate::tr!("nav-recognized"),
+        }
+    }
+
+    /// It lists what's kept here, and needs no account.
+    pub(super) fn on_this_computer(self) -> bool {
+        matches!(self, Self::Downloads | Self::Cached | Self::Recognized)
+    }
+
+    /// Whether the Library shows it, with podcasts shown and played songs kept or not.
+    pub(super) fn offered(self, podcasts: bool, kept: bool) -> bool {
+        match self {
+            Self::Podcasts => podcasts,
+            Self::Cached => kept,
+            _ => true,
         }
     }
 }
@@ -182,7 +196,7 @@ pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
-pub(super) const START_PAGES: [(&str, Page); 12] = [
+pub(super) const START_PAGES: [(&str, Page); 13] = [
     ("home", Page::Home),
     ("explore", Page::Explore),
     ("library", Page::Library(LibTab::Playlists)),
@@ -194,6 +208,7 @@ pub(super) const START_PAGES: [(&str, Page); 12] = [
     ("history", Page::Library(LibTab::History)),
     ("uploads", Page::Library(LibTab::Uploads)),
     ("downloads", Page::Library(LibTab::Downloads)),
+    ("cached", Page::Library(LibTab::Cached)),
     ("recognized", Page::Library(LibTab::Recognized)),
 ];
 
@@ -216,11 +231,11 @@ fn start_choice(saved: &str) -> Page {
 }
 
 /// The page the app opens on: the one picked, or Home when it can't show this time (the
-/// account's Library signed out, Podcasts hidden). The pick itself stays for next time.
-fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
+/// account's Library signed out, Podcasts hidden, no songs `kept`). The pick itself stays for
+/// next time.
+fn start_page(choice: &Page, logged_in: bool, podcasts: bool, kept: bool) -> Page {
     match choice {
-        Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
-        Page::Library(t) if !logged_in && !t.local() => Page::Home,
+        Page::Library(t) if !t.offered(podcasts, kept) || !(logged_in || t.on_this_computer()) => Page::Home,
         p => p.clone(),
     }
 }
@@ -645,6 +660,8 @@ pub struct App {
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
+    /// Separate opt-in allowing remote clients to list and add to editable playlists.
+    remote_playlists_enabled: bool,
     /// Aeri Link, the paired phones' connection. Off until Connections enables it.
     phones: aerilink::Phones,
     link_enabled: bool,
@@ -700,6 +717,7 @@ pub struct App {
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
     played_search: Option<String>,
+    played_radio: Option<String>,
     /// Song id to scroll into view once its list is drawn (e.g. after clicking "Playing from"),
     /// paired with the destination page so it can never jump another page.
     scroll_to_song: Option<(Page, String)>,
@@ -817,6 +835,10 @@ pub struct App {
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
+    /// Library › Cached, read from the folder when the tab opens.
+    cached: Option<Vec<Track>>,
+    /// The play, song and title last noted for it (`name_kept_song`).
+    kept_named: Option<(u64, String, String)>,
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
     offline_playlists: offline_playlists::Snapshots,
@@ -1083,6 +1105,11 @@ pub struct App {
     classic_titlebar: bool,
     /// Now playing can show Up next in a column beside the lyrics.
     np_queue_beside: bool,
+    /// The player bar leaves while now playing shows lyrics (`nowplaying::tuck_bar`), how far
+    /// out of the window it is (0..1), and when something last held it there.
+    lyrics_hide_bar: bool,
+    bar_away: f32,
+    bar_held: f64,
     /// Now playing has the room for that, open or not, as of the last frame.
     np_beside_fits: bool,
     reactive_bg: bool,
@@ -1113,6 +1140,7 @@ pub struct App {
     centered_search_bar: bool,
     /// On a wide song list, the artists in a column of their own instead of under the title.
     artist_column: bool,
+    playlist_track_numbers: bool,
     /// Leave every cover as the neutral tile and fetch none (see `crate::covers`).
     hide_covers: bool,
     /// The time left in place of the song's length beside a running time (click the time).
@@ -1563,6 +1591,7 @@ impl App {
         theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
+        let remote_playlists_enabled = get("remote_playlists_enabled").is_some_and(|v| v == "1");
         let link_enabled = get("link_enabled").is_some_and(|v| v == "1");
         let link_stamp = get(crate::aerilink::STAMP).and_then(|v| v.parse().ok()).unwrap_or(0);
         let sing_on = get("sing_on").is_some_and(|v| v == "1");
@@ -1623,7 +1652,7 @@ impl App {
         // Load 1, which Home waits for (`home_load`).
         backend.request_load(Req::Home(None, home_videos), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
-        let start = start_page(&start_choice, logged_in, show_podcasts);
+        let start = start_page(&start_choice, logged_in, show_podcasts, get("audio_cache").is_some_and(|v| v == "1"));
         // Opening on the Library asks for it below, as visiting the page does.
         let start_asks_library = matches!(start, Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts));
         if logged_in {
@@ -1655,6 +1684,7 @@ impl App {
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
+            remote_playlists_enabled,
             phones: aerilink::Phones::new(link_stamp),
             link_enabled,
             lastfm_user: crate::lastfm::user(),
@@ -1685,6 +1715,7 @@ impl App {
             queue_list: None,
             played_title: None,
             played_search: None,
+            played_radio: None,
             scroll_to_song: None,
             play_pending: None,
             play_failed: false,
@@ -1742,6 +1773,8 @@ impl App {
             listen_again_asked: 0,
             uploads: None,
             downloads: None,
+            cached: None,
+            kept_named: None,
             downloads_seen: 0,
             offline_playlists,
             offline_playlist_scope,
@@ -1968,6 +2001,9 @@ impl App {
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
+            lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
+            bar_away: 0.0,
+            bar_held: 0.0,
             np_beside_fits: true,
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
@@ -1984,6 +2020,7 @@ impl App {
             quality_badge: get("quality_badge").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             artist_column: artist_column(get("artist_column").as_deref()),
+            playlist_track_numbers: get("playlist_track_numbers").is_some_and(|v| v == "1"),
             hide_covers: get("hide_covers").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
@@ -2436,6 +2473,10 @@ impl App {
                 self.all_downloaded.clear();
                 None
             }
+            Page::Library(LibTab::Cached) => {
+                self.backend.list_kept_songs();
+                None
+            }
             Page::Library(LibTab::Recognized) => None,
             Page::Library(_) if self.logged_in => Some(Req::Library),
             _ => None,
@@ -2454,7 +2495,7 @@ impl App {
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
-            Page::Library(LibTab::Downloads | LibTab::Recognized) => true,
+            Page::Library(LibTab::Downloads | LibTab::Cached | LibTab::Recognized) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };
@@ -2685,6 +2726,11 @@ impl App {
     fn bar_height(&self) -> f32 {
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
+    }
+
+    /// What now playing leaves the player bar at its bottom.
+    fn np_bar_height(&self) -> f32 {
+        if self.fullscreen { 0.0 } else { self.bar_height() * (1.0 - self.bar_away) }
     }
 
     pub(super) fn open_manual_lyrics_dialog(&mut self) {
@@ -3350,10 +3396,12 @@ impl eframe::App for App {
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
         let over_np = (!self.fullscreen && np > 0.001).then(|| {
-            let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
+            let bar = nowplaying::bar_layer();
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
+        nowplaying::tuck_bar(self, &ctx, now);
+        let tucked = egui::vec2(0.0, self.bar_height() * self.bar_away);
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
         let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
@@ -3392,7 +3440,7 @@ impl eframe::App for App {
                     }
                     match over_np {
                         Some(layer) => {
-                            let r = ui.max_rect();
+                            let r = ui.max_rect().translate(tucked);
                             let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
                             bar.painter().add(frame.paint(r));
                             bar_layer_state(&ctx, layer, r);
@@ -3553,7 +3601,7 @@ impl eframe::App for App {
                 shell::macos_sidebar_button(self, ui, r);
             }
         }
-        if let Some(r) = floating_slot {
+        if let Some(r) = floating_slot.map(|r| r.translate(tucked)) {
             let mut builder = egui::UiBuilder::new().max_rect(r);
             if let Some(layer) = over_np {
                 builder = builder.layer_id(layer);
@@ -3890,6 +3938,7 @@ impl App {
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
+        storage.set_string("remote_playlists_enabled", b(self.remote_playlists_enabled));
         storage.set_string("link_enabled", b(self.link_enabled));
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
@@ -3918,6 +3967,7 @@ impl App {
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
+        storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
@@ -3931,6 +3981,7 @@ impl App {
         storage.set_string("quality_badge", b(self.quality_badge));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("artist_column", b(self.artist_column));
+        storage.set_string("playlist_track_numbers", b(self.playlist_track_numbers));
         storage.set_string("hide_covers", b(self.hide_covers));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
@@ -4790,13 +4841,16 @@ mod start_page_tests {
         assert_eq!(start_choice(""), Page::Home);
         assert_eq!(start_choice("nowhere"), Page::Home);
         let lib = |t| Page::Library(t);
-        assert_eq!(start_page(&lib(LibTab::Playlists), true, false), lib(LibTab::Playlists));
-        assert_eq!(start_page(&lib(LibTab::Playlists), false, false), Page::Home);
-        assert_eq!(start_page(&lib(LibTab::Downloads), false, false), lib(LibTab::Downloads));
-        assert_eq!(start_page(&lib(LibTab::Recognized), false, false), lib(LibTab::Recognized));
-        assert_eq!(start_page(&Page::Explore, false, false), Page::Explore);
-        assert_eq!(start_page(&lib(LibTab::Podcasts), true, false), Page::Home);
-        assert_eq!(start_page(&lib(LibTab::Podcasts), true, true), lib(LibTab::Podcasts));
+        assert_eq!(start_page(&lib(LibTab::Playlists), true, false, false), lib(LibTab::Playlists));
+        assert_eq!(start_page(&lib(LibTab::Playlists), false, false, false), Page::Home);
+        assert_eq!(start_page(&lib(LibTab::Downloads), false, false, false), lib(LibTab::Downloads));
+        assert_eq!(start_page(&lib(LibTab::Recognized), false, false, false), lib(LibTab::Recognized));
+        assert_eq!(start_page(&Page::Explore, false, false, false), Page::Explore);
+        assert_eq!(start_page(&lib(LibTab::Podcasts), true, false, false), Page::Home);
+        assert_eq!(start_page(&lib(LibTab::Podcasts), true, true, false), lib(LibTab::Podcasts));
+        // On this computer, so signed out too, but only while songs are kept.
+        assert_eq!(start_page(&lib(LibTab::Cached), false, false, true), lib(LibTab::Cached));
+        assert_eq!(start_page(&lib(LibTab::Cached), true, true, false), Page::Home);
     }
 }
 

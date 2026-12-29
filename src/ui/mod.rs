@@ -2112,7 +2112,7 @@ impl App {
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
             hook_preview: Default::default(),
-            quiz: Default::default(),
+            quiz: quiz::Quiz::saved(get("quiz_best")),
             jam: Default::default(),
             recap,
             toast: None,
@@ -4007,6 +4007,7 @@ impl App {
         storage.set_string("roman_only", b(self.roman_only));
         storage.set_string("show_trans", b(self.show_trans));
         storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));
+        self.quiz.save(storage);
         storage.set_string("lyrics_full_rate", b(self.lyrics_full_rate));
         // Background test runs mustn't change the listener's sources or per-song picks.
         if std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_SAVE_SESSION").is_some() {

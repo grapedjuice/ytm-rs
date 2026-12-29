@@ -9,7 +9,7 @@ use super::{Action, App, Page};
 use crate::backend::Req;
 use crate::destination::Destination;
 use crate::hook::Clip;
-use crate::lyrics::{Line, LyricsSet, Sync};
+use crate::lyrics::{Line, Lyrics, LyricsSet, Sync};
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
@@ -26,6 +26,8 @@ const LOOKUP: f64 = 3.0;
 const POINTS: u32 = 500;
 const FAST: f64 = 10.0;
 const STREAK: u32 = 100;
+/// The best games kept for each mode.
+const BEST: usize = 5;
 const GREEN: egui::Color32 = egui::Color32::from_rgb(52, 199, 116);
 const RED: egui::Color32 = egui::Color32::from_rgb(255, 82, 82);
 /// A clip that hasn't started after this long isn't coming (offline, a refused stream): the
@@ -39,11 +41,23 @@ const EACH: usize = 50;
 /// How long to wait for them all.
 const GATHER: f64 = 12.0;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Mode {
     #[default]
     Song,
     Lyrics,
+}
+
+/// A game played to its end, among the best of its mode.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Best {
+    mode: Mode,
+    points: u32,
+    won: usize,
+    of: usize,
+    /// What it was played from, and the day (since 1970-01-01).
+    title: String,
+    day: i64,
 }
 
 struct Round {
@@ -51,9 +65,11 @@ struct Round {
     /// The part of it to play, or its hook, and what's heard once answered, if not the same.
     clip: Option<Clip>,
     reveal: Option<Clip>,
-    /// The lines of its lyrics around the missing one.
-    before: Vec<String>,
-    after: Vec<String>,
+    /// The lines of its lyrics to show: the first, the missing one and the last.
+    lines: Option<(usize, usize, usize)>,
+    /// Those lines with a blank for the missing one, and as they're sung.
+    blank: Option<Lyrics>,
+    sung: Option<Lyrics>,
     /// Its lyrics were looked at: the clip can play.
     ready: bool,
     /// What to pick from, with a second line of text under each. None until the lyrics came.
@@ -65,7 +81,7 @@ struct Round {
 
 impl Round {
     fn new(song: &Track) -> Self {
-        Self { song: song.clone(), clip: None, reveal: None, before: Vec::new(), after: Vec::new(), ready: false, choices: Vec::new(), right: 0, picked: None, points: 0 }
+        Self { song: song.clone(), clip: None, reveal: None, lines: None, blank: None, sung: None, ready: false, choices: Vec::new(), right: 0, picked: None, points: 0 }
     }
 
     fn won(&self) -> bool {
@@ -131,12 +147,46 @@ pub(super) struct Quiz {
     /// When the clip got to where it can be answered, and when it was.
     clock: Option<f64>,
     picked_at: f64,
+    /// The lyrics as they're sung.
+    view: super::karaoke::View,
+    view_key: u64,
+    sung_clock: super::lyric_prefs::Clock,
+    /// The best games so far, the most points first, and whether this one's the best of its
+    /// mode: None until it's over.
+    best: Vec<Best>,
+    record: Option<bool>,
 }
 
 impl Quiz {
     /// No game: back to the picks.
     fn clear(&mut self) {
-        *self = Self { mode: self.mode, picks: std::mem::take(&mut self.picks), ..Default::default() };
+        *self = Self { mode: self.mode, picks: std::mem::take(&mut self.picks), best: std::mem::take(&mut self.best), ..Default::default() };
+    }
+
+    /// With the best games of the runs before this one.
+    pub(super) fn saved(best: Option<String>) -> Self {
+        Self { best: best.and_then(|b| serde_json::from_str(&b).ok()).unwrap_or_default(), ..Default::default() }
+    }
+
+    pub(super) fn save(&self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("quiz_best", serde_json::to_string(&self.best).unwrap_or_default());
+    }
+
+    /// The game is over: kept if it's one of the best of its mode.
+    fn finish(&mut self, day: i64) {
+        let (points, won, mode) = (self.points(), self.rounds.iter().filter(|r| r.won()).count(), self.mode);
+        let others: Vec<u32> = self.best.iter().filter(|b| b.mode == mode).map(|b| b.points).collect();
+        self.record = Some(points > 0 && others.iter().all(|&p| points > p));
+        if points == 0 || others.iter().filter(|&&p| p >= points).count() >= BEST {
+            return;
+        }
+        self.best.push(Best { mode, points, won, of: self.rounds.len(), title: self.title.clone(), day });
+        self.best.sort_by_key(|b| std::cmp::Reverse(b.points));
+        let mut kept = 0;
+        self.best.retain(|b| {
+            kept += usize::from(b.mode == mode);
+            b.mode != mode || kept <= BEST
+        });
     }
 
     fn go(&mut self, at: usize) {
@@ -195,6 +245,8 @@ fn points(secs: f64, streak: u32) -> u32 {
 
 /// A line that's sung, and when, in ms.
 struct Timed {
+    /// Its place in the lyrics.
+    line: usize,
     text: String,
     key: String,
     start: i32,
@@ -206,9 +258,9 @@ struct Timed {
 fn timed(lines: &[Line], later: i32) -> Vec<Timed> {
     let end = |i: usize| lines.get(i + 1).map_or(lines[i].end(), |n| n.start);
     let sung = lines.iter().enumerate().filter(|(_, l)| !l.instrumental);
-    sung.map(|(i, l)| (crate::lyrics::line_words(l).trim().to_owned(), l.start + later, end(i) + later))
-        .filter(|(text, ..)| !text.is_empty())
-        .map(|(text, start, end)| Timed { key: key(&text), text, start, end })
+    sung.map(|(i, l)| (i, crate::lyrics::line_words(l).trim().to_owned(), l.start + later, end(i) + later))
+        .filter(|(_, text, ..)| !text.is_empty())
+        .map(|(line, text, start, end)| Timed { line, key: key(&text), text, start, end })
         .collect()
 }
 
@@ -269,9 +321,7 @@ fn missing_line(r: &mut Round, lines: &[Timed], rng: &mut Rng) -> bool {
         let silent = (ms(gap.start - 150), ms(gap.end));
         r.clip = Some(Clip { from: ms(lines[first].start - 300), to, gap: Some(silent) });
         r.reveal = Some(Clip { from: ms(gap.start - 1500), to, gap: None });
-        // Two lines before and one after, so the choices fit under them.
-        r.before = (first.max(i.saturating_sub(2))..i).map(|k| lines[k].text.clone()).collect();
-        r.after = vec![lines[i + 1].text.clone()];
+        r.lines = Some((lines[first].line, gap.line, lines[last].line));
         (r.choices, r.right) = (picks.into_iter().map(|p| (lines[p].text.clone(), String::new())).collect(), right);
         return true;
     }
@@ -342,7 +392,7 @@ pub(super) fn start(app: &mut App, title: String, mut songs: Vec<Track>) {
 /// A new game.
 fn deal(app: &mut App) {
     let (q, rng) = (&mut app.quiz, &mut rng());
-    q.asked = None;
+    (q.asked, q.record) = (None, None);
     q.go(0);
     match q.mode {
         Mode::Song => q.rounds = song_rounds(&q.songs, rng),
@@ -367,8 +417,18 @@ pub(super) fn lyrics_in(app: &mut App, id: &str, set: &LyricsSet) {
     // The source shown for it, or the first with times.
     let prefs = &app.lyric_prefs;
     let shown = prefs.choose(id, set).into_iter().chain(prefs.available(set)).find_map(|p| set.get(p).filter(|l| l.sync != Sync::None));
-    let lines = shown.map(|l| timed(&l.lines, (prefs.song_offset(id, l.provider) * 1000.0) as i32)).unwrap_or_default();
+    let shown = shown.cloned();
+    let lines = shown.as_ref().map(|l| timed(&l.lines, (prefs.song_offset(id, l.provider) * 1000.0) as i32)).unwrap_or_default();
     app.quiz.lyrics(id, &lines, &mut rng());
+    let Some(r) = app.quiz.rounds.get_mut(app.quiz.at).filter(|r| r.song.id == id && r.sung.is_none()) else { return };
+    if let (Some((first, gap, last)), Some(mut l)) = (r.lines, shown) {
+        l.lines = l.lines[first..=last].to_vec();
+        (l.songwriters, l.unison) = (Vec::new(), None);
+        let mut blank = l.clone();
+        let line = &mut blank.lines[gap - first];
+        *line = Line { start: line.start, dur: line.dur, agent: line.agent.take(), text: "? ? ?".to_owned(), ..Default::default() };
+        (r.blank, r.sung) = (Some(blank), Some(l));
+    }
 }
 
 /// The song whose clip the page plays now, and which part of it.
@@ -461,6 +521,7 @@ fn pick(app: &mut App, ui: &mut Ui, now: f64) {
         }
     });
     ui.add_space(18.0);
+    best(&app.quiz.best, app.quiz.mode, ui);
     heading(ui, tr!("quiz-more"));
     for (on, glyph, title, under) in [
         (&mut picks.mine, icon::CHART, tr!("quiz-mine"), tr!("quiz-mine-desc")),
@@ -476,7 +537,23 @@ fn pick(app: &mut App, ui: &mut Ui, now: f64) {
             if cards.is_empty() {
                 continue;
             }
-            heading(ui, title);
+            let ids = || cards.iter().filter_map(|c| if let Target::Playlist(id) | Target::Album(id) = &c.target { Some(id) } else { None });
+            ui.horizontal(|ui| {
+                ui.set_min_height(34.0);
+                ui.label(RichText::new(title).font(theme::semibold(18.0)).color(theme::text()));
+                ui.add_space(6.0);
+                let all = ids().all(|id| picks.lists.contains(id));
+                if chip(ui, tr!("quiz-all-of"), all).clicked() {
+                    for id in ids() {
+                        if all {
+                            picks.lists.remove(id);
+                        } else {
+                            picks.lists.insert(id.clone());
+                        }
+                    }
+                }
+            });
+            ui.add_space(6.0);
             for c in cards {
                 let (Target::Playlist(id) | Target::Album(id)) = &c.target else { continue };
                 let on = picks.lists.contains(id);
@@ -673,7 +750,7 @@ fn round(app: &mut App, ui: &mut Ui, now: f64) {
     }
     if clip_row(app, ui, now) && app.quiz.at == at {
         if app.quiz.mode == Mode::Lyrics {
-            words(&app.quiz.rounds[at], ui, now);
+            words(app, ui, now);
         }
         choices(&mut app.quiz, ui, now);
     }
@@ -732,25 +809,64 @@ fn clip_row(app: &mut App, ui: &mut Ui, now: f64) -> bool {
     !silent
 }
 
-/// The lyrics around the missing line, and the line itself once it's answered.
-fn words(r: &Round, ui: &mut Ui, now: f64) {
+/// The lyrics around the missing line, followed as they're sung, and the line itself once
+/// it's answered. Between two clips they stay at that line.
+fn words(app: &mut App, ui: &mut Ui, now: f64) {
+    use std::hash::{Hash, Hasher};
+    let accent = app.accent_color();
+    let style = app.lyric_prefs.style(app.look());
+    let q = &mut app.quiz;
+    let r = &q.rounds[q.at];
     dim(ui, &format!("{} · {}", r.song.title, r.song.artist_line()));
-    ui.add_space(8.0);
-    let line = |ui: &mut Ui, text: &str| {
-        ui.add(egui::Label::new(RichText::new(text).font(theme::semibold(17.0)).color(theme::text_dim())).wrap());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 150.0), Sense::hover());
+    let picked = r.picked.is_some();
+    let (Some(lyrics), Some(clip)) = (if picked { &r.sung } else { &r.blank }, r.clip) else { return };
+    let status = &app.audio.status;
+    let playing = status.preview_at().filter(|_| app.hook_preview.sounds(status, &r.song.id));
+    let (from, to) = clip.gap.unwrap_or((clip.from, clip.to));
+    let pos = match playing {
+        Some(at) => at.as_secs_f64() - status.lyric_latency().as_secs_f64(),
+        None => f64::from(if picked { to - 100 } else if q.heard { from + 200 } else { clip.from }) / 1000.0,
     };
-    r.before.iter().for_each(|l| line(ui, l));
-    if r.picked.is_some() {
-        ui.add(egui::Label::new(RichText::new(&r.choices[r.right].0).font(theme::bold(22.0)).color(GREEN)).wrap());
-    } else {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(320.0), 30.0), Sense::hover());
-        let pulse = if theme::anim_off() { 0.5 } else { (now * 4.0).sin() as f32 * 0.5 + 0.5 };
-        ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.08 + 0.08 * pulse));
-        widgets::text_at(ui, rect.min + vec2(12.0, 2.0), "?", theme::bold(20.0), theme::text(), 40.0);
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    let pos = q.sung_clock.tick(pos, playing.is_some(), now, 1.0);
+    let mut key = std::collections::hash_map::DefaultHasher::new();
+    (&r.song.id, picked, &app.theme_id).hash(&mut key);
+    let key = key.finish();
+    if q.view_key != key {
+        q.view_key = key;
+        q.view.reset();
     }
-    r.after.iter().for_each(|l| line(ui, l));
-    ui.add_space(14.0);
+    let frame = super::karaoke::Frame {
+        lyrics,
+        key,
+        roman: Vec::new(),
+        trans: Vec::new(),
+        roman_only: false,
+        t: pos - app.lyric_prefs.offset(&r.song.id, lyrics.provider, lyrics.sync == Sync::Word),
+        playing: playing.is_some(),
+        now,
+        rect,
+        style,
+        accent,
+        centered: false,
+        own: super::karaoke::Own { size: Some(20.0), anchor: Some(0.5), padding: Some(4.0), ink: theme::light().then_some(egui::Color32::BLACK), ..Default::default() },
+        fullscreen: false,
+        glass_chip: None,
+        quick_scroll: false,
+        // The lines around it are there to be read.
+        soft: true,
+        copy_menu: false,
+    };
+    let mut lines = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    lines.set_clip_rect(rect.intersect(ui.clip_rect()));
+    if q.view.show(&mut lines, frame).animating {
+        super::pace::repaint_after(ui.ctx(), std::time::Duration::from_millis(16));
+    }
+    // A line can't be clicked to go to it here.
+    if ui.rect_contains_pointer(rect) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
+    }
+    ui.add_space(10.0);
 }
 
 fn choices(q: &mut Quiz, ui: &mut Ui, now: f64) {
@@ -831,11 +947,36 @@ fn choice(ui: &mut Ui, n: usize, (text, under): &(String, String), mark: Option<
     resp.clicked()
 }
 
+/// The best games of the mode picked.
+fn best(best: &[Best], mode: Mode, ui: &mut Ui) {
+    if !best.iter().any(|b| b.mode == mode) {
+        return;
+    }
+    heading(ui, tr!("quiz-best"));
+    for b in best.iter().filter(|b| b.mode == mode) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr!("quiz-points", count = b.points)).font(theme::semibold(14.0)).color(theme::text()));
+            let day = super::recap_cards::date(b.day);
+            let about = format!("{} · {day} · {}", tr!("quiz-result", count = b.won, total = b.of), b.title);
+            ui.add(egui::Label::new(RichText::new(about).font(theme::regular(13.0)).color(theme::text_dim())).truncate());
+        });
+    }
+    ui.add_space(18.0);
+}
+
 fn score(app: &mut App, ui: &mut Ui, now: f64) {
+    if app.quiz.record.is_none() {
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        app.quiz.finish(crate::recap::today(now_ms, crate::ytmapi::utc_offset_minutes()));
+    }
     let won = app.quiz.rounds.iter().filter(|r| r.won()).count();
     let total = theme::anim(ui.ctx(), "quiz-total", app.quiz.points() as f32, 0.8).round() as u32;
     ui.label(RichText::new(tr!("quiz-points", count = total)).font(theme::bold(34.0)).color(app.accent_color()));
     dim(ui, &tr!("quiz-result", count = won, total = app.quiz.rounds.len()));
+    if app.quiz.record == Some(true) {
+        ui.add_space(4.0);
+        ui.label(RichText::new(tr!("quiz-record")).font(theme::bold(20.0)).color(GREEN));
+    }
     ui.add_space(16.0);
     if pill(ui, tr!("quiz-replay"), Some(icon::REPEAT), true).clicked() {
         if app.quiz.picked {
@@ -846,6 +987,7 @@ fn score(app: &mut App, ui: &mut Ui, now: f64) {
         return;
     }
     ui.add_space(20.0);
+    best(&app.quiz.best, app.quiz.mode, ui);
     let rows = super::pages::Rows::new(app, now);
     let songs: Vec<Track> = app.quiz.rounds.iter().map(|r| r.song.clone()).collect();
     let marks: Vec<bool> = app.quiz.rounds.iter().map(Round::won).collect();
@@ -881,7 +1023,7 @@ mod tests {
 
     /// Lines sung three seconds each.
     fn lines(text: &str) -> Vec<Timed> {
-        let line = |(i, l): (usize, &str)| Timed { text: l.to_owned(), key: key(l), start: i as i32 * 3000, end: (i as i32 + 1) * 3000 };
+        let line = |(i, l): (usize, &str)| Timed { line: i, text: l.to_owned(), key: key(l), start: i as i32 * 3000, end: (i as i32 + 1) * 3000 };
         text.lines().enumerate().filter(|(_, l)| !l.is_empty()).map(line).collect()
     }
 
@@ -936,8 +1078,9 @@ mod tests {
             let answer = &r.choices[r.right].0;
             // Not the title's, nor one too short, nor one shown.
             assert!(!key(answer).contains("lighthouse") && answer != "Oh", "{answer}");
-            assert!(r.before.iter().chain(&r.after).all(|l| r.choices.iter().all(|c| key(l) != key(&c.0))));
-            assert!(!r.before.is_empty() && !r.after.is_empty());
+            let (first, gap, last) = r.lines.unwrap();
+            assert!(first < gap && gap < last);
+            assert!(all[first..=last].iter().filter(|l| l.line != gap).all(|l| r.choices.iter().all(|c| l.key != key(&c.0))));
             assert_eq!(r.choices.iter().map(|c| key(&c.0)).collect::<HashSet<_>>().len(), CHOICES);
             let (clip, reveal) = (r.clip.unwrap(), r.reveal.unwrap());
             let (from, to) = clip.gap.unwrap();
@@ -979,6 +1122,32 @@ mod tests {
         }
         assert_eq!(q.rounds.iter().map(|r| r.points).collect::<Vec<_>>(), [750, 850, 0, 750, 0]);
         assert_eq!((q.points(), q.streak()), (2350, 1));
+    }
+
+    #[test]
+    fn the_best_games_are_kept_for_each_mode() {
+        let mut q = Quiz::default();
+        let mut play = |points: u32, mode: Mode| {
+            q.mode = mode;
+            q.rounds = vec![Round { points, picked: Some(0), ..Round::new(&Track::default()) }];
+            q.finish(20_000);
+            // Leaving the game doesn't lose them.
+            let record = q.record;
+            q.clear();
+            (record.unwrap(), q.best.iter().filter(|b| b.mode == mode).map(|b| b.points).collect::<Vec<_>>(), q.best.len(), serde_json::to_string(&q.best).unwrap())
+        };
+        assert!(!play(0, Mode::Song).0);
+        assert!(play(500, Mode::Song).0);
+        assert!(play(400, Mode::Lyrics).0);
+        // As good isn't better.
+        assert!(!play(500, Mode::Song).0);
+        for p in [100, 200, 300, 900] {
+            play(p, Mode::Song);
+        }
+        let (_, best, all, json) = play(150, Mode::Song);
+        assert_eq!((best, all), (vec![900, 500, 500, 300, 200], 6));
+        assert_eq!(Quiz::saved(Some(json)).best.len(), 6);
+        assert!(Quiz::saved(Some("?".to_owned())).best.is_empty() && Quiz::saved(None).best.is_empty());
     }
 
     #[test]

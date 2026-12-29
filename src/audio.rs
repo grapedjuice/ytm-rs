@@ -351,7 +351,8 @@ impl AudioStatus {
         self.preview_at().filter(|_| self.carry_gen.load(Ordering::Acquire) == generation)
     }
 
-    fn preview_at(&self) -> Option<Duration> {
+    /// Where the preview playing is in its song.
+    pub fn preview_at(&self) -> Option<Duration> {
         let zero = self.preview_zero.load(Ordering::Acquire);
         self.previewing.load(Ordering::Acquire).then(|| Duration::from_millis((now_ms() as i64 - zero).max(0) as u64))
     }

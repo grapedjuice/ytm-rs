@@ -17,6 +17,7 @@ use crate::stream::{self, Shared};
 
 pub use crate::stream::TrackDecoder;
 
+mod at_rate;
 pub mod bass;
 pub mod eq;
 mod improve;
@@ -1646,7 +1647,7 @@ impl Output {
             *status.remote.lock().unwrap() = RemoteState::Failed(destination::describe(kind, &anyhow::anyhow!("the audio wasn't handed over")));
             return false;
         };
-        let bridge = Bridge::new(source, self.slot.clone(), status, true);
+        let bridge = Bridge::new(source, self.slot.clone(), status, kind.rate(), true);
         let volume = session.volume();
         match session.play(bridge, has_track, self.reporter(tx)) {
             Ok(stream) => {
@@ -1769,7 +1770,7 @@ impl Output {
         sink.log_on_drop(false);
         // A mono device would keep only the left of what it's given: balanced right, nothing.
         let stereo = sink.config().channel_count().get() >= 2;
-        sink.mixer().add(Bridge::new(source, self.slot.clone(), status, stereo));
+        sink.mixer().add(Bridge::new(source, self.slot.clone(), status, sink.config().sample_rate(), stereo));
         // The position counts samples handed to the device; it plays them a buffer later
         // (rodio asks for ~50 ms), plus the shared-mode device period (~10 ms) and the
         // limiter's lookahead.
@@ -2292,7 +2293,8 @@ fn alsa_rank(id: &str) -> Option<u8> {
 /// Our mixer's output, as a source in the device's mixer. Never ends, so the device
 /// keeps it; gives the mixer back when the device's stream drops it.
 struct Bridge {
-    inner: Option<MixerSource>,
+    /// Brought to the device's rate first, so what follows runs at it and the limiter comes last.
+    inner: Option<at_rate::AtRate<MixerSource>>,
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     /// A frame is taken from the mixer whole, so crossfeed, mono and balance can mix its
     /// sides, and the mixer's always given back on a frame boundary (else the next device
@@ -2312,9 +2314,10 @@ struct Bridge {
 }
 
 impl Bridge {
-    fn new(source: MixerSource, slot: Arc<std::sync::Mutex<Option<MixerSource>>>, status: &AudioStatus, stereo: bool) -> Self {
+    fn new(source: MixerSource, slot: Arc<std::sync::Mutex<Option<MixerSource>>>, status: &AudioStatus, rate: rodio::SampleRate, stereo: bool) -> Self {
         let channels = rodio::Source::channels(&source).get();
-        let rate = rodio::Source::sample_rate(&source).get();
+        let source = at_rate::AtRate::new(source, rate);
+        let rate = rate.get();
         let eq = eq::Eq::new(status.eq.clone(), rate, channels);
         let bass = bass::Bass::new(status.bass.clone(), rate, channels);
         let reverb = reverb::Reverb::new(status.reverb.clone(), rate);
@@ -2330,8 +2333,11 @@ impl Iterator for Bridge {
         let channel = self.at;
         self.at = (self.at + 1) % self.frame.len();
         if channel == 0 {
+            if let Some(inner) = &mut self.inner {
+                inner.frame(&mut self.frame);
+            }
             for (c, s) in self.frame.iter_mut().enumerate() {
-                *s = self.eq.process(self.inner.as_mut().and_then(Iterator::next).unwrap_or(0.0), c);
+                *s = self.eq.process(*s, c);
             }
             // Both add to the music's peaks.
             if self.bass.process(&mut self.frame) | self.reverb.process(&mut self.frame) {
@@ -2357,10 +2363,10 @@ impl rodio::Source for Bridge {
         None
     }
     fn channels(&self) -> rodio::ChannelCount {
-        self.inner.as_ref().map_or(std::num::NonZero::new(self.frame.len() as u16).unwrap(), |s| s.channels())
+        std::num::NonZero::new(self.frame.len() as u16).unwrap()
     }
     fn sample_rate(&self) -> rodio::SampleRate {
-        self.inner.as_ref().map_or(std::num::NonZero::new(48_000).unwrap(), |s| s.sample_rate())
+        self.inner.as_ref().map_or(std::num::NonZero::new(48_000).unwrap(), at_rate::AtRate::rate)
     }
     fn total_duration(&self) -> Option<Duration> {
         None
@@ -2370,7 +2376,7 @@ impl rodio::Source for Bridge {
 impl Drop for Bridge {
     fn drop(&mut self) {
         if let Some(source) = self.inner.take() {
-            *self.slot.lock().unwrap() = Some(source);
+            *self.slot.lock().unwrap() = Some(source.into_inner());
         }
     }
 }
@@ -4340,9 +4346,7 @@ mod tests {
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         mixer.add(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), samples.clone()));
         let slot = Arc::new(std::sync::Mutex::new(None));
-        let (eq, stereo, limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), Some(stereo::Stereo::new(status.stereo.clone(), 48_000)), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
-        let (bass, reverb) = (bass::Bass::new(status.bass.clone(), 48_000, 2), reverb::Reverb::new(status.reverb.clone(), 48_000));
-        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, bass, reverb, stereo, limiter };
+        let bridge = Bridge::new(source, slot.clone(), &status, NonZero::new(48_000).unwrap(), true);
         let (mut eq, mut limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let want = samples.iter().enumerate().map(|(n, s)| limiter.process(eq.process(*s, n % 2), n % 2));
         assert!(bridge.take(samples.len()).map(f32::to_bits).eq(want.map(f32::to_bits)));

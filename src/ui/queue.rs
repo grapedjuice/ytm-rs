@@ -886,10 +886,13 @@ impl Queue {
     }
 
     /// The place of the first radio song still to come, or the end when there's none (or
-    /// nothing plays): what the listener adds goes ahead of what autoplay did.
+    /// nothing plays): what the listener adds goes ahead of what autoplay did, but after what
+    /// they added before.
     fn before_radio(&self) -> usize {
         let from = self.index.map_or(self.entries.len(), |i| i + 1);
-        self.entries.iter().skip(from).position(|e| e.radio).map_or(self.entries.len(), |i| from + i)
+        let radio = self.entries.iter().skip(from).position(|e| e.radio).map_or(self.entries.len(), |i| from + i);
+        // Never ahead of what was added before.
+        self.entries.iter().rposition(|e| e.queued).map_or(radio, |i| radio.max(i + 1))
     }
 
     /// The entry is the current song, the one before it played and what was to come
@@ -1694,6 +1697,48 @@ mod tests {
         q.enqueue(track("x"));
         assert_eq!(ids(&q)[..4], before[..4]);
         assert_eq!(ids(&q)[4..], ["x", "r1"]);
+    }
+
+    /// A song added never plays before one added earlier, wherever autoplay's songs are: after
+    /// Previous, one of them dragged up, or a shuffle.
+    #[test]
+    fn added_songs_never_go_ahead_of_earlier_ones() {
+        // Added during autoplay's first song, then back to the one before it.
+        let mut q = queue(&["a"], 0, Repeat::Off);
+        q.add_radio("a", vec![track("r1"), track("r2")]);
+        q.index = Some(1);
+        q.enqueue(track("x"));
+        q.index = Some(0);
+        q.enqueue(track("y"));
+        q.add_many(vec![track("z1").into(), track("z2").into()], false);
+        assert_eq!(ids(&q), ["a", "r1", "x", "y", "z1", "z2", "r2"]);
+
+        let mut q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        q.enqueue(track("x"));
+        q.add_radio("a", vec![track("r1"), track("r2")]);
+        assert!(q.move_track(4, 1));
+        q.enqueue(track("y"));
+        assert_eq!(ids(&q), ["a", "r1", "b", "c", "x", "y", "r2"]);
+
+        // Whatever order the shuffle comes up with.
+        for _ in 0..50 {
+            let mut q = queue(&["a", "b", "c"], 0, Repeat::Off);
+            q.enqueue(track("x"));
+            q.add_radio("a", (0..8).map(|i| track(&format!("r{i}"))).collect());
+            q.toggle_shuffle();
+            q.enqueue(track("y"));
+            q.enqueue(track("z"));
+            let at = |id: &str| ids(&q).iter().position(|i| *i == id).unwrap();
+            assert!(at("x") < at("y") && at("y") < at("z"), "{:?}", ids(&q));
+        }
+
+        // One that has played already holds nothing back.
+        let mut q = queue(&["a"], 0, Repeat::Off);
+        q.enqueue(track("x"));
+        q.add_radio("a", vec![track("r1"), track("r2")]);
+        q.index = Some(2);
+        q.enqueue(track("y"));
+        assert_eq!(ids(&q), ["a", "x", "r1", "y", "r2"]);
     }
 
     /// A radio song taken out and brought back is still one.

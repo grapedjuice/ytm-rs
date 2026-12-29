@@ -1103,6 +1103,13 @@ impl App {
                     *uploaded = day;
                 }
             }
+            Resp::SongPlays { video_id, plays } => {
+                if let Some(Dialog::SongInfo { track, plays: slot, .. }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *slot = plays;
+                }
+            }
             Resp::Collaboration(c) => {
                 if let Some(Dialog::Collaborate { id, info, busy, .. }) = &mut self.dialog
                     && *id == c.playlist_id

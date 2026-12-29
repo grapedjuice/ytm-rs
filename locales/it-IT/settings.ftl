@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = Quando passi a un’altra app, la finestra dive
 settings-pill-mini-player = Mini lettore a capsula
 settings-mini-autohide = Nascondi i controlli automaticamente
 settings-mini-swipe = Scorri verso un angolo
-settings-mini-swipe-desc = Uno scorrimento a due dita sul touchpad sopra il mini lettore lo manda in un angolo dello schermo, invece di cambiare il volume.
 settings-mini-autohide-desc = Nella modalità testi, la barra in alto e i controlli del lettore si ritirano, e restano solo i testi. Tornano quando punti il mini lettore.
 settings-mini-next-line = Mostra la riga di testo successiva
 settings-mini-next-line-desc = Mostra la riga successiva sotto quella attuale in un colore più tenue quando ci stanno entrambe.

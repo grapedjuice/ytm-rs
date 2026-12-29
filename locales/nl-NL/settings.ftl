@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = Als je naar een andere app gaat, wordt het vens
 settings-pill-mini-player = Pilvormige minispeler
 settings-mini-autohide = Bediening automatisch verbergen
 settings-mini-swipe = Naar een hoek vegen
-settings-mini-swipe-desc = Een veeg met twee vingers op de touchpad over de minispeler stuurt die naar een schermhoek, in plaats van het volume te wijzigen.
 settings-mini-autohide-desc = In de songtekstmodus schuiven de bovenbalk en de bediening weg, en blijven alleen de songteksten. Ze komen terug als je naar de minispeler wijst.
 settings-mini-next-line = Volgende tekstregel tonen
 settings-mini-next-line-desc = Toon de volgende regel in een zachtere kleur onder de huidige wanneer beide regels passen.

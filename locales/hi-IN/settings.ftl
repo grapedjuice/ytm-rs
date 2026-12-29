@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = जब आप किसी और ऐप पर
 settings-pill-mini-player = पिल मिनी प्लेयर
 settings-mini-autohide = नियंत्रण अपने आप छिपाएँ
 settings-mini-swipe = कोने तक स्वाइप करें
-settings-mini-swipe-desc = मिनी प्लेयर पर दो उँगलियों का टचपैड स्वाइप वॉल्यूम बदलने के बजाय उसे स्क्रीन के कोने पर भेजता है।
 settings-mini-autohide-desc = बोल वाले मोड में ऊपर की पट्टी और प्लेयर के नियंत्रण हट जाते हैं, सिर्फ़ बोल रहते हैं। मिनी प्लेयर पर इंगित करने से वे लौट आते हैं।
 settings-mini-next-line = अगली बोल पंक्ति दिखाएँ
 settings-mini-next-line-desc = जब दोनों पंक्तियाँ समा जाएँ तो वर्तमान पंक्ति के नीचे अगली पंक्ति हल्के रंग में दिखाएँ।

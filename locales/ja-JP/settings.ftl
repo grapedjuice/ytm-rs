@@ -448,7 +448,6 @@ settings-auto-mini-player-desc = 別のアプリに切り替えるとミニプ�
 settings-pill-mini-player = カプセル型ミニプレーヤー
 settings-mini-autohide = 操作ボタンを自動で隠す
 settings-mini-swipe = スワイプで画面の隅へ移動
-settings-mini-swipe-desc = ミニプレーヤーの上でタッチパッドを2本指でスワイプすると、音量調整の代わりに画面の隅へ移動します。
 settings-mini-autohide-desc = 歌詞モードでは上部バーと操作ボタンが隠れ、歌詞だけが表示されます。ミニプレーヤーにポインターを合わせると再表示されます。
 settings-mini-next-line = 次の歌詞行を表示
 settings-mini-next-line-desc = 2 行収まる場合、現在の行の下に次の行を控えめな色で表示します。

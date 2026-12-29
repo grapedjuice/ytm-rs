@@ -5260,9 +5260,31 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
-        setting_row(ui, tr!("settings-mini-swipe"), Some(tr!("settings-mini-swipe-desc")), |ui| {
-            toggle(ui, &mut app.mini.swipe_to_corner, tr!("settings-mini-swipe"));
-        });
+        {
+            use super::mini::ScrollAction;
+            let label = |a: ScrollAction| match a {
+                ScrollAction::Volume => tr!("settings-mini-scroll-volume"),
+                ScrollAction::Seek => tr!("settings-mini-scroll-seek"),
+                ScrollAction::Swipe => tr!("settings-mini-swipe"),
+            };
+            let current = app.mini.scroll_action.effective();
+            setting_row(ui, tr!("settings-mini-scroll-action"), Some(tr!("settings-mini-scroll-action-desc")), |ui| {
+                let btn = dropdown_button(ui, label(current), 170.0, tr!("settings-mini-scroll-action"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 170.0);
+                    let mut opts = vec![ScrollAction::Volume, ScrollAction::Seek];
+                    if !crate::wayland_window() {
+                        opts.push(ScrollAction::Swipe);
+                    }
+                    for action in opts {
+                        if option_row(ui, label(action), action == current).clicked() {
+                            app.mini.scroll_action = action;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
         // winit can't keep a Wayland window above others; an X11 one (XWayland) can.
         if crate::wayland_session() {
             divider(ui);

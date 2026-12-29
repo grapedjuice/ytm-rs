@@ -449,7 +449,6 @@ settings-auto-mini-player-desc = כשעוברים לאפליקציה אחרת, �
 settings-pill-mini-player = נגן מוקטן בצורת כמוסה
 settings-mini-autohide = הסתרת בקרים אוטומטית
 settings-mini-swipe = החלקה לפינה
-settings-mini-swipe-desc = החלקה בשתי אצבעות על משטח המגע מעל הנגן המוקטן שולחת אותו לפינת המסך, במקום לשנות את עוצמת השמע.
 settings-mini-autohide-desc = במצב מילים, הסרגל העליון ובקרי הנגן מחליקים החוצה ונשארות רק המילים. הם חוזרים כשמצביעים על הנגן המוקטן.
 settings-mini-next-line = הצגת שורת המילים הבאה
 settings-mini-next-line-desc = מציג את השורה הבאה מתחת לנוכחית בצבע עמום יותר כששתי השורות נכנסות.

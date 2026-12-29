@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = Başka bir uygulamaya geçtiğinizde pencere mi
 settings-pill-mini-player = Hap mini oynatıcısı
 settings-mini-autohide = Denetimleri otomatik gizle
 settings-mini-swipe = Köşeye kaydır
-settings-mini-swipe-desc = Mini oynatıcı üzerinde iki parmakla dokunmatik yüzey kaydırması, sesi değiştirmek yerine onu ekran köşesine gönderir.
 settings-mini-autohide-desc = Şarkı sözü kipinde üst çubuk ve oynatıcı denetimleri kaybolur, yalnız sözler kalır. Mini oynatıcıyı gösterdiğinizde geri gelirler.
 settings-mini-next-line = Sonraki şarkı sözü satırını göster
 settings-mini-next-line-desc = İki satır da sığdığında sonraki satırı geçerli satırın altında daha soluk bir renkte gösterir.

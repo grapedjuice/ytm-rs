@@ -445,7 +445,6 @@ settings-auto-mini-player-desc = Khi bạn chuyển sang ứng dụng khác, c�
 settings-pill-mini-player = Máy nghe nhạc mini
 settings-mini-autohide = Tự ẩn điều khiển
 settings-mini-swipe = Vuốt vào góc
-settings-mini-swipe-desc = Vuốt hai ngón trên touchpad phía trên máy nghe nhạc mini sẽ đưa nó vào góc màn hình, thay vì đổi âm lượng.
 settings-mini-autohide-desc = Ở chế độ lời, thanh trên và điều khiển trình phát trượt đi, chỉ còn lời. Chúng trở lại khi bạn chỉ vào máy nghe mini.
 settings-mini-next-line = Hiện dòng lời bài hát tiếp theo
 settings-mini-next-line-desc = Hiện dòng tiếp theo bên dưới dòng hiện tại với màu dịu hơn khi cả hai dòng đều vừa khung.

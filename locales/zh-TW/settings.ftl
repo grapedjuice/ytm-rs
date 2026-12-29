@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = 切到別的應用程式時，視窗會變成�
 settings-pill-mini-player = 膠囊迷你播放器
 settings-mini-autohide = 自動隱藏控制項
 settings-mini-swipe = 滑到角落
-settings-mini-swipe-desc = 在迷你播放器上用觸控板兩指滑，會把它送到螢幕角落，而不是調音量。
 settings-mini-autohide-desc = 歌詞模式下，頂端列和播放控制項滑開，只留歌詞。停在迷你播放器上它們就回來。
 settings-mini-next-line = 顯示下一行歌詞
 settings-mini-next-line-desc = 兩行都放得下時，在目前這行下方以較淡的顏色顯示下一行。

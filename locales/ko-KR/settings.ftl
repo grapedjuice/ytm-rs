@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = 다른 앱으로 바꾸면 창이 미니 플레
 settings-pill-mini-player = 알약 미니 플레이어
 settings-mini-autohide = 컨트롤 자동 숨기기
 settings-mini-swipe = 쓸어서 모서리로 보내기
-settings-mini-swipe-desc = 미니 플레이어 위에서 터치패드를 두 손가락으로 쓸면 음량을 바꾸는 대신 화면 모서리로 보냅니다.
 settings-mini-autohide-desc = 가사 모드에서는 위 막대와 플레이어 컨트롤이 들어가고 가사만 남습니다. 미니 플레이어를 가리키면 돌아옵니다.
 settings-mini-next-line = 다음 가사 줄 표시
 settings-mini-next-line-desc = 두 줄이 모두 들어갈 때 현재 줄 아래에 다음 줄을 더 흐리게 표시합니다.

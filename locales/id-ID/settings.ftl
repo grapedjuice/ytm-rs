@@ -445,7 +445,6 @@ settings-auto-mini-player-desc = Saat Anda beralih ke aplikasi lain, jendela men
 settings-pill-mini-player = Mini player model pil
 settings-mini-autohide = Sembunyikan kontrol otomatis
 settings-mini-swipe = Geser ke sudut
-settings-mini-swipe-desc = Gesekan dua jari di touchpad di atas mini player mengirimnya ke sudut layar, bukan mengubah volume.
 settings-mini-autohide-desc = Di mode lirik, bilah atas dan kontrol pemutar masuk, tinggal liriknya. Mereka kembali saat Anda menunjuk mini player.
 settings-mini-next-line = Tampilkan baris lirik berikutnya
 settings-mini-next-line-desc = Tampilkan baris berikutnya di bawah baris saat ini dengan warna lebih redup saat kedua baris muat.

@@ -455,7 +455,6 @@ settings-auto-mini-player-desc = عند الانتقال إلى تطبيق آخ�
 settings-pill-mini-player = المشغّل المصغّر الكبسولي
 settings-mini-autohide = إخفاء عناصر التحكم تلقائياً
 settings-mini-swipe = السحب إلى زاوية
-settings-mini-swipe-desc = سحب بإصبعين على لوحة اللمس فوق المشغّل المصغّر يرسله إلى زاوية الشاشة، بدل تغيير مستوى الصوت.
 settings-mini-autohide-desc = في وضع الكلمات يختفي الشريط العلوي وعناصر تحكم المشغّل، وتبقى الكلمات فقط. تعود عندما تشير إلى المشغّل المصغّر.
 settings-mini-next-line = إظهار سطر الكلمات التالي
 settings-mini-next-line-desc = اعرض السطر التالي أسفل السطر الحالي بلون أخفت عندما يتسع المكان للسطرين.

@@ -172,7 +172,7 @@ impl super::Mini {
             self.swipe = Swipe::default();
             return;
         }
-        if !self.swipe_to_corner {
+        if !self.swipe_active() {
             // The snapping pill's slide goes on without swiping.
             self.swipe = Swipe { slide: self.swipe.slide.take(), ..Swipe::default() };
             return;

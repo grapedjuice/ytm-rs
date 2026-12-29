@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = Lorsque vous passez à une autre application, l
 settings-pill-mini-player = Mini-lecteur en pilule
 settings-mini-autohide = Masquer les commandes automatiquement
 settings-mini-swipe = Glisser vers un coin
-settings-mini-swipe-desc = Un glissement à deux doigts sur le pavé tactile au-dessus du mini-lecteur l’envoie dans un coin de l’écran, au lieu de changer le volume.
 settings-mini-autohide-desc = En mode paroles, la barre du haut et les commandes du lecteur se retirent, et il ne reste que les paroles. Elles reviennent quand vous pointez le mini-lecteur.
 settings-mini-next-line = Afficher la ligne de paroles suivante
 settings-mini-next-line-desc = Affiche la ligne suivante sous la ligne actuelle en plus discret lorsque les deux tiennent.

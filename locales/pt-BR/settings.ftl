@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = Quando você muda para outro app, a janela vira
 settings-pill-mini-player = Mini player em pílula
 settings-mini-autohide = Ocultar os controles automaticamente
 settings-mini-swipe = Deslizar para um canto
-settings-mini-swipe-desc = Um deslize de dois dedos no touchpad sobre o mini player o manda para um canto da tela, em vez de mudar o volume.
 settings-mini-autohide-desc = No modo de letras, a barra de cima e os controles do player somem, e ficam só as letras. Eles voltam quando você aponta para o mini player.
 settings-mini-next-line = Mostrar a próxima linha da letra
 settings-mini-next-line-desc = Mostra a próxima linha abaixo da atual em uma cor mais suave quando as duas cabem.

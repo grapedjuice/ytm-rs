@@ -575,6 +575,39 @@ pub enum Layout {
     Blank,
 }
 
+/// What scrolling over the mini player does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ScrollAction {
+    #[default]
+    Volume,
+    Seek,
+    Swipe,
+}
+
+impl ScrollAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Seek => "seek",
+            Self::Swipe => "swipe",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "volume" => Some(Self::Volume),
+            "seek" => Some(Self::Seek),
+            "swipe" => Some(Self::Swipe),
+            _ => None,
+        }
+    }
+
+    /// Effective action on this platform: Wayland windows can't move themselves to a corner.
+    pub fn effective(self) -> Self {
+        if self == Self::Swipe && crate::wayland_window() { Self::Volume } else { self }
+    }
+}
+
 pub struct Mini {
     /// Activation behavior of the full macOS window, saved while showing the mini player.
     #[cfg(target_os = "macos")]
@@ -606,8 +639,8 @@ pub struct Mini {
     pub next_line: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
-    /// A two-finger swipe over it moves it to a screen corner, instead of scrolling.
-    pub swipe_to_corner: bool,
+    /// What scrolling over the mini player does: adjust volume, seek, or swipe to a corner.
+    pub scroll_action: ScrollAction,
     /// The card shows the song's cover art, dimmed, as its background.
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
@@ -738,7 +771,9 @@ impl Mini {
             translation: get("mini_translation").is_some_and(|v| v == "1"),
             next_line: get("mini_next_line").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
-            swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
+            scroll_action: get("mini_scroll_action")
+                .and_then(|v| ScrollAction::parse(&v))
+                .unwrap_or_else(|| if get("mini_swipe_to_corner").is_some_and(|v| v == "1") { ScrollAction::Swipe } else { ScrollAction::Volume }),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
             pill_snap: get("mini_pill_snap").is_some_and(|v| v == "1"),
@@ -932,7 +967,7 @@ impl Mini {
         storage.set_string("mini_translation", if self.translation { "1" } else { "0" }.into());
         storage.set_string("mini_next_line", if self.next_line { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
-        storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
+        storage.set_string("mini_scroll_action", self.scroll_action.as_str().into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_pill_snap", if self.pill_snap { "1" } else { "0" }.into());
@@ -999,6 +1034,11 @@ impl Mini {
     /// The strip is showing (not mid-switch).
     pub fn showing(&self) -> bool {
         self.on && self.switch.is_none()
+    }
+
+    /// Two-finger swipe to a corner is active (disabled on Wayland, where windows can't move themselves).
+    pub(super) fn swipe_active(&self) -> bool {
+        self.scroll_action.effective() == ScrollAction::Swipe
     }
 
     /// The pill is up, on the way back included (it's drawn until the window starts
@@ -1625,6 +1665,26 @@ impl Mini {
     }
 }
 
+/// Route wheel scrolling over the mini player to volume, seek, or cover-only volume (while
+/// swipe owns two-finger gestures). `exclude` keeps dedicated volume controls (strip speaker,
+/// card volume slider) out of the seek hover area so scrolling on them still changes volume.
+fn mini_scroll_target(app: &mut App, ui: &Ui, area: Rect, art: Rect, round: bool, exclude: Option<Rect>) {
+    if egui::Popup::is_any_open(ui.ctx()) {
+        app.volume_wheel.cover(ui, art, round);
+        return;
+    }
+    match app.mini.scroll_action.effective() {
+        ScrollAction::Volume => app.volume_wheel.cover(ui, area, false),
+        ScrollAction::Seek => {
+            let over_excluded = exclude.is_some_and(|ex| ui.ctx().input(|i| i.pointer.hover_pos()).is_some_and(|p| ex.contains(p)));
+            if !over_excluded {
+                app.seek_wheel.hover_rect(ui, area);
+            }
+        }
+        ScrollAction::Swipe => app.volume_wheel.cover(ui, art, round),
+    }
+}
+
 /// The same song can get better metadata without a new playback generation.
 fn display_text<'a>(track: Option<&'a crate::model::Track>, buf: &'a mut String) -> (&'a str, &'a str) {
     let Some(track) = track else { return (crate::tr!("player-nothing-playing"), "") };
@@ -1667,12 +1727,8 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
             icon_at(ui, art.center(), icon::MUSIC, 28.0, theme::text_faint());
         }
     }
-    // The wheel over the cover sets the volume.
-    if !app.mini.swipe_to_corner && !egui::Popup::is_any_open(ui.ctx()) {
-        app.volume_wheel.cover(ui, r, false);
-    } else {
-        app.volume_wheel.cover(ui, art, false);
-    }
+    // The wheel over the mini player follows the configured scroll action (registered below
+    // once the speaker button rect is known so scrolling on it still adjusts volume).
 
     // Leave the title the full row until the window controls appear.
     let scope = ui.scope_id();
@@ -1825,6 +1881,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if vresp.clicked() {
         toggle_mute(app, ui);
     }
+    mini_scroll_target(app, ui, r, art, false, Some(vresp.rect));
 
     seek_line(app, ui, r, track.as_ref());
     if app.mini.up_next && full.height() > r.height() {
@@ -2056,8 +2113,14 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let enabled = track.is_some();
     let c = pos2(rect.left() + 27.0, rect.center().y);
     let status = app.audio.status.clone();
+    let live_stream = app.is_live();
     let total = song_length(app, track);
-    let frac = if total > 0.0 { (status.position_smooth().as_secs_f32() / total).clamp(0.0, 1.0) } else { 0.0 };
+    let pos = if live_stream {
+        status.position_smooth().as_secs_f32()
+    } else {
+        app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0))
+    };
+    let frac = if total > 0.0 { (pos / total).clamp(0.0, 1.0) } else { 0.0 };
     ui.painter().circle_stroke(c, 18.5, egui::Stroke::new(2.0, theme::glass(0.2)));
     if frac > 0.0 {
         let steps = ((frac * 64.0).ceil() as usize).max(2);
@@ -2075,11 +2138,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             icon_at(ui, c, icon::MUSIC, 15.0, theme::text_faint());
         }
     }
-    if !app.mini.swipe_to_corner && !egui::Popup::is_any_open(ui.ctx()) {
-        app.volume_wheel.cover(ui, rect, false);
-    } else {
-        app.volume_wheel.cover(ui, art, true);
-    }
+    mini_scroll_target(app, ui, rect, art, true, None);
 
     // Title and artists, making room for the buttons as they slide out. The collapsed
     // pill's mic takes one more button's room there (the card's capsule has its own).
@@ -2088,6 +2147,10 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let x0 = c.x + 30.0;
     let text_w = (rect.right() - 14.0 - (126.0 + shift + extra) * reveal - x0).max(10.0);
     let cy = rect.center().y;
+    // While wheel-seeking, show the live target timestamp in place of lyrics/title.
+    let seek_readout = (!live_stream && total > 0.0 && app.seek_wheel.seeking())
+        .then(|| format!("{} / {}", fmt_time(pos as u32), fmt_time(total as u32)));
+    let toast = seek_readout.or(toast);
     // The pill's lyric line: Lucid's look whatever theme the app uses, opening when the
     // lyrics are on and the pointer is away while the title and artists slide up out of it.
     let lyrics_on = app.mini.lyrics && !in_card;
@@ -2640,11 +2703,8 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             icon_at(ui, art.center(), icon::MUSIC, 26.0, theme::text_faint());
         }
     }
-    if !app.mini.swipe_to_corner && !egui::Popup::is_any_open(ui.ctx()) {
-        app.volume_wheel.cover(ui, cr, false);
-    } else {
-        app.volume_wheel.cover(ui, art, false);
-    }
+    let vol_row = Rect::from_min_max(pos2(cr.left(), top + 216.0), cr.max);
+    mini_scroll_target(app, ui, cr, art, false, Some(vol_row));
     // The cover is the card's play/pause: a click there, and again to carry on.
     let art_hit = ui.interact(art, ui.scope_id().with("card-art"), Sense::click());
     let art_hit = named(art_hit, if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
@@ -3921,9 +3981,11 @@ mod tests {
             assert!(m.all_spaces);
             assert!(!Mini::load(|k| (k == "mini_all_spaces").then(|| "0".to_owned())).all_spaces);
         }
-        // Two-finger scrolling over it changes the volume unless swiping is turned on.
-        assert!(!m.swipe_to_corner);
-        assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);
+        // Scrolling over the mini player changes volume by default, migrates legacy
+        // `mini_swipe_to_corner=1` to Swipe, and supports Volume / Seek / Swipe.
+        assert_eq!(m.scroll_action, ScrollAction::Volume);
+        assert_eq!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).scroll_action, ScrollAction::Swipe);
+        assert_eq!(Mini::load(|k| (k == "mini_scroll_action").then(|| "seek".to_owned())).scroll_action, ScrollAction::Seek);
         // The pill stays where it's put unless snapping is turned on.
         assert!(!m.pill_snap);
         assert!(Mini::load(|k| (k == "mini_pill_snap").then(|| "1".to_owned())).pill_snap);

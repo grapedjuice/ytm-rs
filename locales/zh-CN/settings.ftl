@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = 切换到其他应用时，窗口会变成迷�
 settings-pill-mini-player = 药丸迷你播放器
 settings-mini-autohide = 自动隐藏控件
 settings-mini-swipe = 滑动到角落
-settings-mini-swipe-desc = 在迷你播放器上用触控板双指滑动，会把它送到屏幕角落，而不是调节音量。
 settings-mini-autohide-desc = 歌词模式下，顶栏和播放控件滑开，只留下歌词。指向迷你播放器时它们会回来。
 settings-mini-next-line = 显示下一行歌词
 settings-mini-next-line-desc = 空间足够容纳两行时，在当前行下方以较暗的颜色显示下一行。

@@ -451,7 +451,6 @@ settings-auto-mini-player-desc = Gdy przełączysz się na inną aplikację, okn
 settings-pill-mini-player = Miniplayer w kształcie kapsuły
 settings-mini-autohide = Ukrywaj sterowanie automatycznie
 settings-mini-swipe = Przesuń do rogu
-settings-mini-swipe-desc = Przesunięcie dwoma palcami po gładziku nad mini odtwarzaczem przenosi go do rogu ekranu, zamiast zmieniać głośność.
 settings-mini-autohide-desc = W trybie tekstu górny pasek i sterowanie miniplayera znikają, zostaje sam tekst. Wracają, gdy wskażesz miniplayer.
 settings-mini-next-line = Pokaż następną linijkę tekstu
 settings-mini-next-line-desc = Pokazuje następną linijkę pod bieżącą w przygaszonym kolorze, gdy obie się mieszczą.

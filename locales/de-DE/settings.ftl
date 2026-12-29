@@ -447,7 +447,6 @@ settings-auto-mini-player-desc = Wenn du zu einer anderen App wechselst, wird da
 settings-pill-mini-player = Kapselförmiger Miniplayer
 settings-mini-autohide = Steuerung automatisch ausblenden
 settings-mini-swipe = In eine Ecke wischen
-settings-mini-swipe-desc = Ein Wischen mit zwei Fingern auf dem Touchpad über dem Miniplayer schickt ihn in eine Bildschirmecke, statt die Lautstärke zu ändern.
 settings-mini-autohide-desc = Im Liedtextmodus gleiten die obere Leiste und die Steuerung weg, und nur der Liedtext bleibt. Sie kommen zurück, wenn du auf den Miniplayer zeigst.
 settings-mini-next-line = Nächste Textzeile anzeigen
 settings-mini-next-line-desc = Zeigt die nächste Zeile gedimmt unter der aktuellen an, wenn beide Zeilen passen.

@@ -1545,6 +1545,7 @@ impl View {
 
     pub fn resume(&mut self) {
         self.user_until = 0.0;
+        self.coast = 0.0;
     }
 
     /// CSS `text-shadow: 0 0 <blur>` for a laid-out text at `at`: the same Gaussian the
@@ -1928,7 +1929,7 @@ impl View {
         // taken above, and the lines stay put (centred credits past the end too).
         if wheel != 0.0 && !super::autoscroll::probing(ui.ctx()) {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
-            self.user_until = f.now + USER_SCROLL_RESUME;
+            self.user_until = f.now + if f.soft { 5.0 } else { USER_SCROLL_RESUME };
             self.scrolls.clear();
         }
         let user = f.now < self.user_until;

@@ -55,8 +55,9 @@ pub(super) const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
 const PILL_OPEN: f32 = 368.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
-/// Fixed width for the expanded card on Windows so widening the hover pill doesn't bloat it.
-const CARD_SIZE: Vec2 = vec2(316.0, 252.0);
+/// Fixed width for the expanded card so widening the hover pill doesn't bloat it,
+/// wide enough for song title and artist in the bottom capsule.
+const CARD_SIZE: Vec2 = vec2(356.0, 252.0);
 const CARD_RADIUS: f32 = 22.0;
 /// The card header's height: where its lyrics begin while the top bar shows, and how far
 /// the bar slides to leave the card.
@@ -672,6 +673,9 @@ pub struct Mini {
     lyric_key: u64,
     /// The line being sung's block height, for the card's one-line window.
     lyric_h: f32,
+    /// Last resolved card layout (lyrics vs controls), kept while a new song's lyrics load
+    /// so consecutive songs without synced lyrics don't bounce through "Loading lyrics".
+    card_lyrics_shown: bool,
     /// When the right-edge volume hint last showed (app time, s).
     volume_at: f64,
     /// When the card last had the pointer: its chrome shows while it does, and a moment
@@ -789,6 +793,7 @@ impl Mini {
             lyric_view: Default::default(),
             lyric_key: 0,
             lyric_h: 0.0,
+            card_lyrics_shown: true,
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
             place,
@@ -2141,11 +2146,13 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     mini_scroll_target(app, ui, rect, art, true, None);
 
     // Title and artists, making room for the buttons as they slide out. The collapsed
-    // pill's mic takes one more button's room there (the card's capsule has its own).
+    // pill's mic takes one more button's room there; the card's bottom capsule only keeps
+    // prev / play / next (collapse and close live in the card header) so titles have room.
     let shift = if CARD { 26.0 } else { 0.0 };
     let extra = if in_card { 0.0 } else { 26.0 };
+    let controls_w = if in_card { 112.0 } else { 126.0 + shift + extra };
     let x0 = c.x + 30.0;
-    let text_w = (rect.right() - 14.0 - (126.0 + shift + extra) * reveal - x0).max(10.0);
+    let text_w = (rect.right() - 14.0 - controls_w * reveal - x0).max(10.0);
     let cy = rect.center().y;
     // While wheel-seeking, show the live target timestamp in place of lyrics/title.
     let seek_readout = (!live_stream && total > 0.0 && app.seek_wheel.seeking())
@@ -2216,25 +2223,48 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let right = rect.right();
     // Which way it'll open from here, while the window is the pill's.
     let up = if app.mini.card { app.mini.up } else { app.mini.opens_up(&ctx) };
-    let mut buttons = vec![(113.0 + shift + extra, icon::SKIP_BACK, "prev", crate::tr!("ui-previous")), (47.0 + shift + extra, icon::SKIP_FORWARD, "next", crate::tr!("ui-next")), (21.0, icon::X, "close", crate::tr!("ui-close"))];
-    if CARD {
-        let (glyph, name) = if in_card { (icon::CHEVRON_UP, crate::tr!("player-less")) } else if up { (icon::CHEVRON_UP, crate::tr!("player-more")) } else { (icon::CHEVRON_DOWN, crate::tr!("player-more")) };
+    let mut buttons = if in_card {
+        vec![(92.0, icon::SKIP_BACK, "prev", crate::tr!("ui-previous")), (26.0, icon::SKIP_FORWARD, "next", crate::tr!("ui-next"))]
+    } else {
+        vec![(113.0 + shift + extra, icon::SKIP_BACK, "prev", crate::tr!("ui-previous")), (47.0 + shift + extra, icon::SKIP_FORWARD, "next", crate::tr!("ui-next")), (21.0, icon::X, "close", crate::tr!("ui-close"))]
+    };
+    if CARD && !in_card {
+        let (glyph, name) = if up {
+            (icon::CHEVRON_UP, crate::tr!("player-more"))
+        } else {
+            (icon::CHEVRON_DOWN, crate::tr!("player-more"))
+        };
         buttons.push((47.0, glyph, "card", name));
     }
+    let lyrics_unavail = enabled.then(|| mini_lyrics_unavailable(app)).flatten();
     if !in_card {
         // Left of the expand chevron: prev, play, next, lyrics, more, close. The mic
         // takes the card button's slot where there is no card button (Linux/macOS).
-        buttons.push((47.0 + shift, icon::MIC_VOCAL, "lyrics", crate::tr!("settings-lyrics")));
+        let (glyph, name) = match lyrics_unavail {
+            Some(reason) => (icon::MIC_VOCAL_OFF, reason),
+            None => (icon::MIC_VOCAL, crate::tr!("settings-lyrics")),
+        };
+        buttons.push((47.0 + shift, glyph, "lyrics", name));
     }
     for (dx, glyph, key, name) in buttons {
         let center = pos2(right - dx, cy);
+        let disabled_lyrics = key == "lyrics" && lyrics_unavail.is_some();
         let resp = button(ui, center, key, name);
-        let hot = live && resp.hovered();
+        let resp = if disabled_lyrics { resp.on_hover_text(name) } else { resp };
+        let hot = live && !disabled_lyrics && resp.hovered();
         if hot {
             ui.painter().circle_filled(center, 13.0, theme::glass(0.12));
         }
-        let active_lyrics = key == "lyrics" && app.mini.lyrics;
-        let color = if active_lyrics { app.accent_color() } else if hot { theme::text() } else { theme::text_dim() };
+        let active_lyrics = key == "lyrics" && app.mini.lyrics && !disabled_lyrics;
+        let color = if disabled_lyrics {
+            theme::text_faint()
+        } else if active_lyrics {
+            app.accent_color()
+        } else if hot {
+            theme::text()
+        } else {
+            theme::text_dim()
+        };
         icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(controls_alpha));
         if active_lyrics {
             ui.painter().circle_filled(center + vec2(0.0, 12.5), 2.0, color.gamma_multiply(controls_alpha));
@@ -2243,14 +2273,15 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             match key {
                 "prev" if enabled => app.prev(),
                 "next" if enabled => app.next(),
-                "lyrics" => app.mini.lyrics = !app.mini.lyrics,
+                "lyrics" if !disabled_lyrics => app.mini.lyrics = !app.mini.lyrics,
                 "card" => app.mini.set_card(&ctx, !in_card),
                 "close" => close_window(app, &ctx),
                 _ => {}
             }
         }
     }
-    let center = pos2(right - 80.0 - shift - extra, cy);
+    let play_dx = if in_card { 59.0 } else { 80.0 + shift + extra };
+    let center = pos2(right - play_dx, cy);
     let resp = button(ui, center, "play", if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
     ui.painter().circle_filled(center, 15.0, if theme::light() { theme::text() } else { Color32::WHITE }.gamma_multiply(controls_alpha));
     play_glyph(app, ui, center, 0.82, theme::on_text().gamma_multiply(controls_alpha), now);
@@ -2466,7 +2497,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     // The whole lyrics are fed to the renderer, so its normal scroll runs between lines.
     // Keep the band around the pair in preview mode. Otherwise hiding the controls
     // opens it to the whole card, including the surrounding lyrics.
-    let target_h = if app.mini.lyric_h > 0.0 { (app.mini.lyric_h + 12.0).min(area.height()) } else { 96.0_f32.min(area.height()) };
+    let target_h = if app.mini.lyric_h > 0.0 { app.mini.lyric_h.min(area.height()) } else { 96.0_f32.min(area.height()) };
     let one_h = ui.ctx().animate_value_with_time(egui::Id::unique(("mini-lyric-band", key)), target_h, 0.2);
     let band_h = if app.mini.next_line { one_h } else { egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0)) };
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
@@ -2486,12 +2517,12 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         accent: app.accent_color(),
         centered: true,
         own: super::karaoke::Own {
-            scale: app.lyric_prefs.text_scale,
+            scale: app.lyric_prefs.text_scale * 0.9,
             weight: app.lyric_prefs.weight,
             deco_scale: app.lyric_prefs.deco_scale,
             size: None,
             anchor: None,
-            padding: None,
+            padding: Some(4.0),
             // The card goes light in light mode: its lyrics go black to stay readable.
             ink: theme::light().then_some(Color32::BLACK),
             follow: false,
@@ -2518,8 +2549,34 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_view.resume();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
-    if out.animating {
+    if out.user_scrolling {
+        let font = theme::semibold(11.5);
+        let label = crate::tr!("player-resume-autoscroll");
+        let g = widgets::galley(ui, label, font, theme::text(), area.width() - 24.0);
+        let size = g.size() + vec2(18.0, 8.0);
+        let pill = Rect::from_min_size(pos2(area.center().x - size.x / 2.0, area.top() + 4.0), size);
+        let resp = named(ui.interact(pill, ui.scope_id().with("card-resume-scroll"), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let bg = if resp.hovered() { theme::panel(0.75) } else { theme::panel(0.6) };
+        ui.painter().rect_filled(pill, size.y / 2.0, bg);
+        ui.painter().rect_stroke(pill, size.y / 2.0, egui::Stroke::new(1.0, theme::glass(0.22)), egui::StrokeKind::Inside);
+        ui.painter().galley(pill.center() - g.size() / 2.0, g, theme::text());
+        if resp.clicked() {
+            app.mini.lyric_view.resume();
+        }
+    }
+    if out.animating || out.user_scrolling {
         super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
+    }
+}
+
+/// Reason synced lyrics can't be shown for the current track, once lyrics have finished
+/// loading (`None` while loading or when synced lyrics are available).
+fn mini_lyrics_unavailable(app: &App) -> Option<&'static str> {
+    let (id, set) = app.lyrics.as_ref()?;
+    match app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) {
+        None => Some(crate::tr!("player-no-lyrics")),
+        Some(lyrics) if lyrics.sync == crate::lyrics::Sync::None => Some(crate::tr!("player-lyrics-unsynced")),
+        Some(_) => None,
     }
 }
 
@@ -2536,9 +2593,22 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     };
 
     // In lyrics mode the card can be just the lyrics: its top bar and player controls
-    // slide away until the pointer comes back, and a moment after it leaves.
-    let lyrics_mode = app.mini.lyrics && enabled;
-    let wants_autohide = lyrics_mode && app.mini.lyrics_autohide && !ctx.input(|i| i.has_touch_screen());
+    // slide away until the pointer comes back, and a moment after it leaves. If the current
+    // song has no synced lyrics, fall back to the player controls while keeping `mini.lyrics`
+    // enabled so the next synced song returns to lyrics automatically. Keep the last layout
+    // while a new song's lyrics are still loading so consecutive unsynced songs don't flash
+    // "Loading lyrics" and shift the Next button.
+    let playing_id = app.playing_id();
+    let lyrics_loaded = app.lyrics.as_ref().is_some_and(|(id, _)| Some(id.as_str()) == playing_id);
+    let lyrics_unavail = (enabled && lyrics_loaded).then(|| mini_lyrics_unavailable(app)).flatten();
+    if !app.mini.lyrics || !enabled {
+        app.mini.card_lyrics_shown = false;
+    } else if lyrics_loaded {
+        app.mini.card_lyrics_shown = lyrics_unavail.is_none();
+    }
+    let lyrics_mode = app.mini.lyrics && enabled && app.mini.card_lyrics_shown;
+    let touch = ctx.input(|i| i.has_touch_screen());
+    let wants_autohide = lyrics_mode && app.mini.lyrics_autohide && !touch;
     // Only while a line is there to keep the card's company: messages and the lead-in
     // before the first line keep the bars. A song change keeps the old answer for its
     // first frame, so the chrome doesn't flash back in.
@@ -2571,29 +2641,65 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             header_ui.disable();
         }
         let ui = &mut header_ui;
-        // Where it's playing from (its name opens it in the full window); keep on top, the full
-        // window and back to the pill beside it.
+        // Where it's playing from (its name opens it in the full window); collapse, full
+        // window, and close stay visible at top-right, while pin, lyrics (fixed slot so
+        // toggling never shifts it), auto-hide, and menu reveal on hover (or menu open).
         let head = top + 30.0 - (1.0 - chrome) * HEADER_H;
-        if button(ui, pos2(rt - 8.0, head), if app.mini.up { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 16.0, crate::tr!("player-less"), false) {
-            app.mini.set_card(&ctx, false);
+        let pinned = app.mini.pinned;
+        if button(ui, pos2(rt - 8.0, head), icon::X, 13.0, crate::tr!("ui-close"), false) {
+            close_window(app, &ctx);
         }
-        if button(ui, pos2(rt - 42.0, head), icon::MAXIMIZE_2, 14.0, &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false) {
+        if button(ui, pos2(rt - 38.0, head), icon::MAXIMIZE_2, 14.0, &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false) {
             app.actions.push(Action::Mini(false));
         }
-        let pinned = app.mini.pinned;
-        if button(ui, pos2(rt - 76.0, head), if pinned { icon::PIN } else { icon::PIN_OFF }, 14.0, if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, pinned) {
-            app.mini.set_pinned(&ctx, !pinned);
+        if button(ui, pos2(rt - 68.0, head), if app.mini.up { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 15.0, crate::tr!("player-less"), false) {
+            app.mini.set_card(&ctx, false);
         }
-        let lyrics = app.mini.lyrics;
-        let mic = pos2(rt - 110.0, head);
-        if button(ui, mic, icon::MIC_VOCAL, 14.0, crate::tr!("settings-lyrics"), lyrics) && enabled {
-            app.mini.lyrics = !lyrics;
+        let tools_shown = hovered || menu_open || touch || ctx.memory(|m| m.focused()).is_some();
+        let tools_k = theme::anim_bool(&ctx, "mini-card-tools", tools_shown, 0.16).clamp(0.0, 1.0);
+        {
+            let mut tools_ui = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+            tools_ui.set_clip_rect(cr.intersect(ui.clip_rect()));
+            tools_ui.multiply_opacity(tools_k);
+            let tui = &mut tools_ui;
+            if button(tui, pos2(rt - 98.0, head), if pinned { icon::PIN } else { icon::PIN_OFF }, 14.0, if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, pinned) {
+                app.mini.set_pinned(&ctx, !pinned);
+            }
+            let mic = pos2(rt - 128.0, head);
+            if let Some(reason) = lyrics_unavail {
+                let child = tui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(mic, Vec2::splat(30.0))));
+                let r = child.max_rect();
+                let resp = named(child.interact(r, child.scope_id().with("card-mic-off"), Sense::hover()), reason).on_hover_text(reason);
+                let _ = resp;
+                icon_at(&child, r.center(), icon::MIC_VOCAL_OFF, 14.0, theme::text_faint());
+            } else {
+                let lyrics = app.mini.lyrics;
+                if button(tui, mic, icon::MIC_VOCAL, 14.0, crate::tr!("settings-lyrics"), lyrics) && enabled {
+                    app.mini.lyrics = !lyrics;
+                    if app.mini.lyrics {
+                        app.mini.card_lyrics_shown = true;
+                    }
+                }
+                if lyrics {
+                    tui.painter().circle_filled(mic + vec2(0.0, 12.0), 2.0, app.accent_color());
+                }
+            }
+            let menu_x = if lyrics_mode {
+                let auto = app.mini.lyrics_autohide;
+                if button(tui, pos2(rt - 158.0, head), if auto { icon::EYE_OFF } else { icon::EYE }, 14.0, crate::tr!("settings-mini-autohide"), !auto) {
+                    app.mini.lyrics_autohide = !auto;
+                }
+                rt - 188.0
+            } else {
+                rt - 158.0
+            };
+            match &track {
+                Some(t) => card_menu(app, tui, pos2(menu_x, head), t, tools_shown),
+                None => app.mini.menu_button = None,
+            }
         }
-        match &track {
-            Some(t) => card_menu(app, ui, pos2(rt - 144.0, head), t, hovered || menu_open),
-            None => app.mini.menu_button = None,
-        }
-        let head_w = rt - 168.0 - l;
+        let tools_w = if lyrics_mode { 206.0 } else { 176.0 };
+        let head_w = (rt - egui::lerp(86.0..=tools_w, tools_k) - l).max(20.0);
         // A toast ("Only the host can shuffle the jam", "Sign in to like songs") takes the header's place while
         // it lasts, kept through its fade-out.
         let toast_id = egui::Id::unique("card-toast");
@@ -2647,7 +2753,9 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         // bottom put the line being sung at the card's own centre.
         let area_top = egui::lerp(top + HEADER_H..=top + 12.0, 1.0 - chrome);
         let area_bottom = egui::lerp(bar.top() - 8.0..=cr.bottom() - 12.0, 1.0 - chrome);
-        let area = Rect::from_min_max(pos2(l, area_top), pos2(cr.right() - 38.0, area_bottom));
+        // Symmetric 38px horizontal inset keeps lyrics centered and clear of the right-edge
+        // volume scroll strip (`cr.right() - 36.0`).
+        let area = Rect::from_min_max(pos2(cr.left() + 38.0, area_top), pos2(cr.right() - 38.0, area_bottom));
         card_lyrics(app, ui, area, open, now);
         // The same capsule as the collapsed pill, sliding out the bottom of the card.
         if chrome > 0.001 {

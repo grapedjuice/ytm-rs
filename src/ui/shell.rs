@@ -2340,7 +2340,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     });
     let knob_at = pos2(knob_x(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }), edge_y + progress_px / 2.0);
     let knob_rect = Rect::from_center_size(knob_at, knob_size);
-    let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
+    // Nor once the bar has slid away (`nowplaying::tuck_bar`): half of it would stay in sight.
+    let always = progress_thumb && app.seek_knob_always && total > 0.0 && app.bar_away < 1.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
     let knob_resp = always.then(|| {
         let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
         ui.ctx().move_to_top(knob.response.layer_id);
@@ -2404,7 +2405,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let open = heat.is_some() && on_bar && (was_open || alt);
     ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
     let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };
-    let wave_open = wave.is_some() && !open && (app.np_open || pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged));
+    // It goes down as the bar leaves (`nowplaying::tuck_bar`), or it would stand there alone.
+    let wave_open = wave.is_some() && !open && app.bar_away <= 0.0 && (app.np_open || pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged));
     let wave_shown = if wave.is_some() { theme::anim_bool(ui.ctx(), "wave-shown", wave_open, 0.2) } else { 0.0 };
     // How far up either of them is, and how much of that takes the pointer: in now playing
     // the shape is always up, and not pointed at it leaves the page's last row its clicks.

@@ -803,6 +803,9 @@ settings-audio-cache-desc = Songs you play are kept in the cache, so playing one
 settings-audio-cache-limit = Space for played songs
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } of { $limit } used
+settings-audio-cache-folder = Played songs folder
+settings-audio-cache-folder-desc = Where songs you play are kept on disk. A folder named audio_cache is kept inside the folder you pick. Changing it leaves the songs already kept in the old folder.
+settings-audio-cache-folder-reset = Reset to default
 settings-history = Keep listening history
 settings-history-desc = Notes what you play and how much of it you hear, for your listening stats. It stays on this computer unless you share it with a phone over Aeri Link. Turned off, nothing new is noted.
 settings-history-data = Listening history

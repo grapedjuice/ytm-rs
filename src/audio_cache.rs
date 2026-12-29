@@ -1,8 +1,10 @@
 //! Settings › Storage › Keep played songs on disk: songs streamed in full, kept as YouTube
 //! sent them, so playing one again doesn't download it again. Off unless turned on.
 //!
-//! One file per song in `audio_cache/` in the data folder, `<video id>.cache`: a short
-//! tag, the length of a JSON header, the header (what the audio is), then the audio.
+//! One file per song in the cache folder, `<video id>.cache`: a short tag, the length of
+//! a JSON header, the header (what the audio is), then the audio. The folder is
+//! `audio_cache/` in the data folder unless Settings › Downloads › Storage chose another
+//! place for it (its own `audio_cache/` folder).
 //!
 //! - Read after Downloads and before the network (`Backend::find_stream`). A song read is
 //!   marked as used, which is what the trim goes by.
@@ -28,6 +30,8 @@ use crate::stream::Shared;
 
 /// The folder in the data folder.
 pub const DIR: &str = "audio_cache";
+/// The file in the data folder that names another cache folder, when one was chosen.
+const SETTING: &str = "audio_cache_dir";
 const EXT: &str = ".cache";
 /// What the songs kept are called, by their ids: the audio files don't say.
 const NAMES: &str = "tracks.json";
@@ -74,9 +78,111 @@ fn codec_name(c: Codec) -> &'static str {
     }
 }
 
-/// The cache folder in `data_dir`.
+/// The folder songs are kept in: `audio_cache` in the data folder, or in the place
+/// Settings chose for it.
 pub fn dir(data_dir: &Path) -> PathBuf {
-    data_dir.join(DIR)
+    base_dir(data_dir).join(DIR)
+}
+
+/// The folder that holds `audio_cache`: the data folder, unless Settings chose another.
+fn base_dir(data_dir: &Path) -> PathBuf {
+    custom_base(data_dir).unwrap_or_else(|| data_dir.to_path_buf())
+}
+
+/// The chosen place, when it isn't the data folder. Read from the data folder, like the
+/// rest of the settings that belong to this computer.
+fn custom_base(data_dir: &Path) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(data_dir.join(SETTING)).ok()?;
+    let picked = PathBuf::from(raw.trim_end_matches(['\r', '\n']));
+    (!picked.as_os_str().is_empty() && picked != data_dir).then_some(picked)
+}
+
+/// Whether Settings chose another place for the kept songs.
+pub fn custom(data_dir: &Path) -> bool {
+    custom_base(data_dir).is_some()
+}
+
+/// Keep songs under `chosen` (in its own `audio_cache` folder), or the data folder when
+/// it's `None` (or the data folder itself). The cache folder is created when missing.
+/// Blocking.
+pub fn set_dir(data_dir: &Path, chosen: Option<&Path>) -> std::io::Result<()> {
+    let setting = data_dir.join(SETTING);
+    match chosen.filter(|base| *base != data_dir) {
+        Some(base) => {
+            std::fs::create_dir_all(base.join(DIR))?;
+            crate::cache::write_atomic(&setting, base.to_string_lossy().as_bytes())
+        }
+        None => match std::fs::remove_file(&setting) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    }
+}
+
+/// Ask for a place for the cache folder (the system picker, on its own thread).
+pub fn pick_folder(ctx: &egui::Context, data_dir: &Path) {
+    let (ctx, data_dir) = (ctx.clone(), data_dir.to_owned());
+    std::thread::spawn(move || {
+        let current = base_dir(&data_dir);
+        if let Some(picked) = crate::ui::picking(|| rfd::FileDialog::new().set_title(crate::tr!("settings-audio-cache-folder")).set_directory(&current).pick_folder()) {
+            if let Err(e) = set_dir(&data_dir, Some(&picked)) {
+                log::warn!("audio cache: couldn't use {}: {e}", picked.display());
+            }
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// Open the cache folder in the file manager, making it first when it isn't there yet.
+pub fn open_folder(data_dir: &Path) {
+    let dir = dir(data_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    crate::downloads::open_dir(&dir);
+}
+
+/// Whether `name` is a file this cache writes: a kept song, the names, or a spare of an
+/// unfinished write. A chosen folder may hold other things, which aren't the cache's.
+fn app_file(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name == NAMES || name.ends_with(EXT) || name.ends_with(".tmp")
+}
+
+/// Bytes the cache's own files take in `dir`, which is the cache folder itself.
+pub fn size_at(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()) && app_file(&entry.file_name()))
+        .filter_map(|entry| entry.metadata().ok().map(|m| m.len()))
+        .sum()
+}
+
+/// Bytes the cache's own files take in its folder.
+pub fn size(data_dir: &Path) -> u64 {
+    size_at(&dir(data_dir))
+}
+
+/// Delete the songs kept in `dir`, their names and leftovers of unfinished writes. Only the
+/// files this cache writes go, since a folder may hold things that aren't the cache's.
+pub fn clear_at(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut freed = 0;
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) || !app_file(&entry.file_name()) {
+            continue;
+        }
+        let path = entry.path();
+        let len = entry.metadata().map_or(0, |m| m.len());
+        if std::fs::remove_file(&path).is_ok() {
+            freed += len;
+        }
+    }
+    freed
+}
+
+/// Delete the songs kept, their names and leftovers of unfinished writes. Returns the bytes freed.
+pub fn clear(data_dir: &Path) -> u64 {
+    clear_at(&dir(data_dir))
 }
 
 /// `video_id`'s file, for an id that's one: letters, digits, `-` and `_` only, so no name
@@ -576,6 +682,55 @@ mod tests {
         assert_eq!(cap_bytes(1), 1 << 30);
         assert_eq!(cap_bytes(10), 10 << 30);
         assert_eq!(cap_bytes(3), 2 << 30, "one not offered is the default");
+    }
+
+    #[test]
+    fn chosen_folder_holds_the_kept_songs_and_clear_leaves_other_files() {
+        let d = data_dir("chosen-folder");
+        let place = d.join("on-another-drive");
+        let chosen = place.join(DIR);
+        assert_eq!(dir(&d), d.join(DIR));
+        assert!(!custom(&d));
+        set_dir(&d, Some(&place)).unwrap();
+        // Read from the data folder, so the choice is still there after a restart.
+        assert_eq!(dir(&d), chosen);
+        assert!(custom(&d));
+        let s = finished(mp4(5000), Origin::Stream);
+        store(&d, "moved", &s, epoch(&d), || false).unwrap();
+        assert!(chosen.join("moved.cache").exists());
+        assert!(!d.join(DIR).join("moved.cache").exists());
+        remember(&d, &song("moved", "Moved"));
+        assert_eq!(tracks(&d), [song("moved", "Moved")]);
+        assert!(open(&d, "moved", false).is_some());
+        // Clear cache takes what's in the chosen folder, and leaves what's beside it.
+        std::fs::write(place.join("notes.txt"), b"not ours").unwrap();
+        assert!(crate::cache::clear(&d, false) > 5000);
+        assert!(open(&d, "moved", false).is_none());
+        assert!(place.join("notes.txt").exists());
+        assert!(!chosen.join("tracks.json").exists());
+        // The data folder comes back, also when it's picked explicitly.
+        set_dir(&d, None).unwrap();
+        assert_eq!(dir(&d), d.join(DIR));
+        assert!(!custom(&d));
+        set_dir(&d, Some(&place)).unwrap();
+        set_dir(&d, Some(&d)).unwrap();
+        assert_eq!(dir(&d), d.join(DIR));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn songs_in_the_old_folder_dont_show_up_in_the_new_one() {
+        let d = data_dir("old-folder");
+        let place = d.join("chosen");
+        let s = finished(mp4(1000), Origin::Stream);
+        store(&d, "old", &s, epoch(&d), || false).unwrap();
+        set_dir(&d, Some(&place)).unwrap();
+        assert!(open(&d, "old", false).is_none(), "the new folder starts empty");
+        store(&d, "new", &s, epoch(&d), || false).unwrap();
+        set_dir(&d, None).unwrap();
+        assert!(open(&d, "old", false).is_some());
+        assert!(open(&d, "new", false).is_none());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn song(id: &str, title: &str) -> Track {

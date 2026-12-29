@@ -21,16 +21,19 @@ const DIRS: &[&str] = &[
     "updates",
     // Error reports from versions up to 0.2.11.
     "rustypipe_reports",
-    // Songs kept on disk as they played (Settings › Storage › Keep played songs on disk).
-    crate::audio_cache::DIR,
 ];
 
 /// The folder of downloaded updates, left alone while one downloads or waits to install.
 const UPDATES: &str = "updates";
 
-/// Bytes the cache takes up.
+/// Bytes the cache takes up. When the kept songs moved to another place, the ones left in
+/// the data folder's own `audio_cache` still take room, so they count too.
 pub fn size(data_dir: &Path) -> u64 {
-    DIRS.iter().map(|d| dir_size(&data_dir.join(d))).sum()
+    let mut audio = crate::audio_cache::size(data_dir);
+    if crate::audio_cache::custom(data_dir) {
+        audio += crate::audio_cache::size_at(&data_dir.join(crate::audio_cache::DIR));
+    }
+    DIRS.iter().map(|d| dir_size(&data_dir.join(d))).sum::<u64>() + audio
 }
 
 /// Delete the cache, keeping downloaded updates when `keep_updates`. Files in use (the
@@ -38,7 +41,12 @@ pub fn size(data_dir: &Path) -> u64 {
 pub fn clear(data_dir: &Path, keep_updates: bool) -> u64 {
     // Songs finishing now aren't written back after it.
     crate::audio_cache::bump_epoch(data_dir);
-    DIRS.iter().filter(|d| !(keep_updates && **d == UPDATES)).map(|d| clear_dir(&data_dir.join(d))).sum()
+    let mut freed: u64 = DIRS.iter().filter(|d| !(keep_updates && **d == UPDATES)).map(|d| clear_dir(&data_dir.join(d))).sum();
+    freed += crate::audio_cache::clear(data_dir);
+    if crate::audio_cache::custom(data_dir) {
+        freed += crate::audio_cache::clear_at(&data_dir.join(crate::audio_cache::DIR));
+    }
+    freed
 }
 
 pub fn dir_size(dir: &Path) -> u64 {
@@ -174,7 +182,7 @@ impl Storage {
             self.measured = Some(now);
             let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
             std::thread::spawn(move || {
-                let (n, audio) = (size(&dir), dir_size(&crate::audio_cache::dir(&dir)));
+                let (n, audio) = (size(&dir), crate::audio_cache::size(&dir));
                 let mut g = inner.lock().unwrap();
                 (g.size, g.audio) = (Some(n), Some(audio));
                 drop(g);
@@ -198,6 +206,11 @@ impl Storage {
         self.inner.lock().unwrap().clearing
     }
 
+    /// Measure again now: the cache folder changed, so the last size is of another place.
+    pub fn remeasure(&mut self) {
+        self.measured = None;
+    }
+
     pub fn clear(&mut self, ctx: &egui::Context, data_dir: &Path, keep_updates: bool) {
         let mut g = self.inner.lock().unwrap();
         if g.clearing {
@@ -208,7 +221,7 @@ impl Storage {
         let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
         std::thread::spawn(move || {
             let freed = clear(&dir, keep_updates);
-            let (left, audio) = (size(&dir), dir_size(&crate::audio_cache::dir(&dir)));
+            let (left, audio) = (size(&dir), crate::audio_cache::size(&dir));
             log::info!("storage: cleared the cache, {freed} bytes freed, {left} left");
             let mut g = inner.lock().unwrap();
             (g.size, g.audio, g.freed, g.clearing) = (Some(left), Some(audio), Some(freed), false);
@@ -300,6 +313,29 @@ mod tests {
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["entry.json"], "only the folder is there, no spare");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn size_and_clear_follow_the_chosen_audio_cache_folder() {
+        let data = std::env::temp_dir().join(format!("ytm-rs-cache-chosen-{}", std::process::id()));
+        let place = data.join("custom");
+        let chosen = place.join(crate::audio_cache::DIR);
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(data.join("thumbs")).unwrap();
+        std::fs::write(data.join("thumbs/a"), vec![0u8; 100]).unwrap();
+        // A song kept while the data folder's own audio_cache was in use.
+        std::fs::create_dir_all(data.join(crate::audio_cache::DIR)).unwrap();
+        std::fs::write(data.join(crate::audio_cache::DIR).join("old.cache"), vec![0u8; 30]).unwrap();
+        crate::audio_cache::set_dir(&data, Some(&place)).unwrap();
+        std::fs::write(chosen.join("song.cache"), vec![0u8; 40]).unwrap();
+        std::fs::write(place.join("keep.txt"), vec![0u8; 7]).unwrap();
+        assert_eq!(size(&data), 170, "the old folder's cache still counts");
+        assert_eq!(clear(&data, false), 170);
+        assert!(place.join("keep.txt").exists());
+        assert!(!chosen.join("song.cache").exists());
+        assert!(!data.join(crate::audio_cache::DIR).join("old.cache").exists(), "Clear cache takes the old folder's songs too");
+        assert_eq!(size(&data), 0, "the file beside the cache folder isn't cache");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

@@ -91,10 +91,16 @@ fn base_dir(data_dir: &Path) -> PathBuf {
 
 /// The active cache folder and, when another place is chosen, the data folder's own
 /// `audio_cache`, where songs kept before the change may still be. One reading of the
-/// setting, so both describe the same choice.
+/// setting, so both describe the same choice. When the chosen `audio_cache` is the data
+/// folder's own (a link to it, say), it's counted once and no old folder is returned.
 pub fn folders(data_dir: &Path) -> (PathBuf, Option<PathBuf>) {
     match custom_base(data_dir) {
-        Some(base) => (base.join(DIR), Some(data_dir.join(DIR))),
+        Some(base) => {
+            let active = base.join(DIR);
+            let old = data_dir.join(DIR);
+            let old = (!same_folder(&active, &old)).then_some(old);
+            (active, old)
+        }
         None => (data_dir.join(DIR), None),
     }
 }
@@ -116,7 +122,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 /// rest of the settings that belong to this computer.
 fn custom_base(data_dir: &Path) -> Option<PathBuf> {
     let raw = std::fs::read_to_string(data_dir.join(SETTING)).ok()?;
-    let picked = PathBuf::from(raw.trim_end_matches(['\r', '\n']));
+    let picked = PathBuf::from(raw);
     (!picked.as_os_str().is_empty() && !same_folder(&picked, data_dir)).then_some(picked)
 }
 
@@ -146,8 +152,18 @@ pub fn set_dir(data_dir: &Path, chosen: Option<&Path>) -> std::io::Result<()> {
     let setting = data_dir.join(SETTING);
     match chosen.filter(|base| !same_folder(base, data_dir)) {
         Some(base) => {
+            if crate::cache::is_cleared_folder(data_dir, base) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "the chosen folder is one Clear cache empties, or lies inside one",
+                ));
+            }
+            // The setting is a plain text file, so the path has to be one.
+            let Some(text) = base.to_str() else {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the chosen folder's path isn't valid UTF-8"));
+            };
             std::fs::create_dir_all(base.join(DIR))?;
-            crate::cache::write_atomic(&setting, base.to_string_lossy().as_bytes())
+            crate::cache::write_atomic(&setting, text.as_bytes())
         }
         None => match std::fs::remove_file(&setting) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -892,6 +908,65 @@ mod tests {
         assert_eq!(crate::cache::size(&link), 4);
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_file(&link);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chosen_cache_that_links_to_the_old_one_counts_once() {
+        let d = data_dir("linked-cache");
+        let place = d.join("place");
+        std::fs::create_dir_all(d.join(DIR)).unwrap();
+        std::fs::write(d.join(DIR).join("song.cache"), vec![0u8; 10]).unwrap();
+        std::fs::create_dir_all(&place).unwrap();
+        std::os::unix::fs::symlink(d.join(DIR), place.join(DIR)).unwrap();
+        set_dir(&d, Some(&place)).unwrap();
+        assert_eq!(crate::cache::size(&d), 10, "the same cache folder isn't counted twice");
+        assert_eq!(crate::cache::clear(&d, false), 10);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_clear_cache_empties_isnt_taken_as_the_cache_place() {
+        let d = data_dir("cleared-subfolder");
+        let thumbs = d.join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        std::fs::write(thumbs.join("notes.txt"), b"keep").unwrap();
+        assert!(set_dir(&d, Some(&thumbs)).is_err(), "thumbs is emptied by Clear cache");
+        assert!(set_dir(&d, Some(&thumbs.join("new"))).is_err(), "inside thumbs is no safer");
+        assert!(!thumbs.join("new").exists() && !thumbs.join(DIR).exists());
+        assert!(!custom(&d));
+        // A folder Clear cache doesn't reach is fine, inside the data folder or elsewhere.
+        let inside = d.join("kept-songs");
+        set_dir(&d, Some(&inside)).unwrap();
+        assert_eq!(dir(&d), inside.join(DIR));
+        let outside = d.parent().unwrap().join(format!("ytm-rs-audio-cache-outside-{}", std::process::id()));
+        set_dir(&d, Some(&outside)).unwrap();
+        assert_eq!(dir(&d), outside.join(DIR));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_with_trailing_whitespace_is_kept_exactly() {
+        let d = data_dir("trailing-newline");
+        let place = d.join("songs\n");
+        set_dir(&d, Some(&place)).unwrap();
+        assert_eq!(dir(&d), place.join(DIR));
+        assert!(place.join(DIR).is_dir(), "the folder that was chosen is the one used");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_isnt_text_is_refused_before_anything_is_created() {
+        use std::os::unix::ffi::OsStringExt;
+        let d = data_dir("non-utf8");
+        let bad = d.join(std::ffi::OsString::from_vec(b"not-text\xff".to_vec()));
+        assert!(set_dir(&d, Some(&bad)).is_err());
+        assert!(!bad.join(DIR).exists());
+        assert!(!custom(&d));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn song(id: &str, title: &str) -> Track {

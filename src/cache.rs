@@ -65,6 +65,43 @@ pub fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// `path` as the filesystem resolves it, with the part that doesn't exist yet kept on the
+/// end when the folder it would be made in can be resolved. Falls back to the path as given.
+fn resolved(path: &Path) -> std::path::PathBuf {
+    if let Ok(p) = std::fs::canonicalize(path) {
+        return p;
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    };
+    let mut tail = Vec::new();
+    let mut cur = absolute.as_path();
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else { break };
+        if let Ok(mut base) = std::fs::canonicalize(parent) {
+            for part in tail.iter().rev() {
+                base.push(part);
+            }
+            return base;
+        }
+        cur = parent;
+    }
+    absolute
+}
+
+/// Whether `path` is a folder Clear cache empties (one of `DIRS` in the data folder), or
+/// lies inside one. A chosen cache there would have unrelated files cleared with it.
+pub fn is_cleared_folder(data_dir: &Path, path: &Path) -> bool {
+    let path = resolved(path);
+    DIRS.iter().any(|d| {
+        let folder = resolved(&data_dir.join(d));
+        path == folder || path.starts_with(&folder)
+    })
+}
+
 /// Everything in `dir`, but `dir` itself stays: what's running writes into it.
 fn clear_dir(dir: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
@@ -232,11 +269,13 @@ impl Storage {
     }
 
     /// Measure again now: the cache folder changed, so the last size is of another place.
-    /// A measurement still running for the previous folder is dropped when it finishes.
+    /// The old folder's sizes go, and a measurement still running for it is dropped when it
+    /// finishes.
     pub fn remeasure(&mut self) {
         self.measured = None;
         let mut g = self.inner.lock().unwrap();
         g.generation = g.generation.wrapping_add(1);
+        (g.size, g.audio) = (None, None);
     }
 
     pub fn clear(&mut self, ctx: &egui::Context, data_dir: &Path, keep_updates: bool) {
@@ -245,6 +284,8 @@ impl Storage {
             return;
         }
         g.clearing = true;
+        // A measurement begun before the clear must not publish its pre-clear sizes after.
+        g.generation = g.generation.wrapping_add(1);
         let generation = g.generation;
         drop(g);
         let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
@@ -377,14 +418,41 @@ mod tests {
     #[test]
     fn a_measurement_of_the_previous_folder_is_dropped() {
         let mut s = Storage::default();
+        {
+            let mut g = s.inner.lock().unwrap();
+            (g.size, g.audio) = (Some(100), Some(50));
+        }
         let previous = s.inner.lock().unwrap().generation;
         s.remeasure();
         let mut g = s.inner.lock().unwrap();
+        assert_eq!((g.size, g.audio), (None, None), "the old folder's sizes go at once");
         assert!(!g.publish(previous, (100, 50)), "a measurement from before the folder changed is rejected");
         assert_eq!((g.size, g.audio), (None, None));
         let current = g.generation;
         assert!(g.publish(current, (70, 20)));
         assert_eq!((g.size, g.audio), (Some(70), Some(20)));
+    }
+
+    #[test]
+    fn clearing_starts_a_new_measurement_generation() {
+        let data = std::env::temp_dir().join(format!("ytm-rs-cache-clear-gen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(data.join("thumbs")).unwrap();
+        std::fs::write(data.join("thumbs/a"), vec![0u8; 20]).unwrap();
+        let ctx = egui::Context::default();
+        let mut s = Storage::default();
+        let before = s.inner.lock().unwrap().generation;
+        s.clear(&ctx, &data, false);
+        assert_eq!(s.inner.lock().unwrap().generation, before + 1, "measurements started before the clear are dropped");
+        for _ in 0..200 {
+            if !s.clearing() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!s.clearing());
+        assert_eq!((s.known(), s.audio_size()), (Some(0), Some(0)), "the clear's own measurement is published");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

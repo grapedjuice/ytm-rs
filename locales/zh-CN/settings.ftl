@@ -73,10 +73,20 @@ settings-pick-up-queue = 从其他设备接续队列
 settings-pick-up-queue-desc = 当此处没有播放时，将您在手机或其他地方上次播放的队列以暂停状态取回。需要 Premium。
 settings-resume-on-open = 打开应用时继续播放
 settings-resume-on-open-desc = 从上次停下的地方继续播放最后一首歌，应用在登录时从托盘启动时也一样。
+settings-shuffle-mode = 随机播放模式
+settings-shuffle-mode-desc = “均衡”会将艺人和专辑均匀分布在队列中。“纯随机”则使用普通的随机打乱，不控制艺人间距。
+settings-shuffle-mode-balanced = 均衡
+settings-shuffle-mode-random = 纯随机
 settings-shuffle-unplayed-albums = 只随机播放专辑中尚未播放的曲目
 settings-shuffle-unplayed-albums-desc = 在播放专辑时打开随机播放，接下来只会打乱此队列里还没开始播放的曲目。
 settings-smart-shuffle = 智能随机播放
-settings-smart-shuffle-desc = 随机播放时，会混入与当前歌曲相近的歌，每三首之后一首。关闭随机播放后，这些歌会去掉。
+settings-smart-shuffle-desc = 允许将随机播放切换到智能随机播放，每三首歌后混入一首与当前歌曲相近的歌。关闭此项会移除混入的推荐歌曲，并使随机播放控件保持两态切换。
+settings-shuffle-off = 随机播放已关闭
+settings-shuffle-tip-off = 随机播放已关闭（单击以开启）
+settings-shuffle-tip-off-menu = 单击以随机播放 · 右键查看选项
+settings-shuffle-tip-on = 随机播放已开启（单击以关闭）
+settings-shuffle-tip-on-smart = 随机播放已开启（单击切换为智能随机播放）
+settings-shuffle-tip-smart = 智能随机播放已开启（单击以关闭）
 settings-gapless-playback = 无缝播放
 settings-gapless-playback-desc = 连续播放歌曲，中间不停顿，适合本就连在一起的专辑和现场录音。
 settings-crossfade-songs = 淡入淡出歌曲
@@ -94,7 +104,11 @@ settings-skip-silence-desc = 歌曲在后半段安静几秒时，就接着放下
 settings-keep-screen-on = 播放音乐时保持屏幕常亮
 settings-keep-screen-on-desc = 播放歌曲时，应用会像播放音乐视频一样请求系统保持屏幕常亮。无论是否开启，播放音乐都会请求电脑不要进入睡眠。
 settings-double-click-play = 双击播放歌曲
-settings-double-click-play-desc = 在列表里单击歌曲只会选中而不会播放；双击才会播放。
+settings-double-click-play-desc = 单击歌曲行只会高亮显示而不会进入选择模式；双击（或单击封面上的播放图标）即可播放。按住 Ctrl 单击、按住 Shift 单击或使用“选择”仍可选中多行。
+settings-queue-up-next = 添加到队列时插播在下一首
+settings-queue-up-next-desc = 将添加到队列的曲目按添加顺序排在剩余播放列表和自动播放歌曲之前。
+settings-hide-disconnected-outputs = 隐藏不可用的音频输出
+settings-hide-disconnected-outputs-desc = 隐藏未连接显示器的已断开 HDMI 和 DisplayPort 音频输出。
 settings-hide-explicit-songs = 隐藏露骨歌曲
 settings-hide-explicit-songs-desc = 将标记为 E 的歌曲保留在列表、搜索、队列和自动播放之外。那些已经玩完了。
 settings-hidden-artists = 已隐藏的艺人
@@ -203,7 +217,7 @@ settings-0-db = 0 分贝
 ## Speed and effects
 
 settings-playback-speed = 速度与效果
-settings-playback-speed-desc = 加快、放慢、变调或加入混响播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。除你要求记住的歌曲外，每次启动 Aeri 时恢复正常。
+settings-playback-speed-desc = 加快、放慢、变调、加入混响或增强低音播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。除你要求记住的歌曲外，每次启动 Aeri 时恢复正常。
 settings-speed = 速度
 settings-podcast-speed = 播客倍速
 settings-podcast-speed-desc = 播客单集改用此速度播放，并在重新启动 Aeri 后保持不变。播放单集时，播放栏中的倍速会调整此设置。
@@ -217,7 +231,9 @@ settings-reverb-room-size = 空间大小
 settings-reverb-room = 房间
 settings-reverb-hall = 大厅
 settings-reverb-big-hall = 大礼堂
+settings-bass-desc = 在均衡器之上增强低频。仅你能听到：下载的文件不会包含此效果。
 settings-playback-speed-jam-note = 当你陷入困境时恢复正常，这样每个人都会听到同一首歌。
+settings-playback-speed-phone-note = 当前正在你的手机上播放，使用手机自身的速度且不带这些效果。切回本电脑播放时效果会恢复。
 settings-remembered-songs = 已记住的歌曲
 settings-remembered-eq = 均衡器：{ $preset }
 settings-remembered-forget = 清除
@@ -275,6 +291,8 @@ settings-skip-non-music-parts-desc = 跳过音乐视频中的谈话、短剧和�
 
 settings-romanization = 拉丁字母转写
 settings-romanization-desc = 日语、韩语、中文、西里尔字母和其他拉丁字母文字。当来源有歌词时，与歌词同步。
+settings-skip-romanization = 不对这些语言进行罗马音标注
+settings-skip-romanization-desc = 当歌词来源识别为这些语言之一时保留原始文字。翻译功能仍可正常使用。
 settings-roman-only = 仅显示罗马音歌词
 settings-roman-only-desc = 用罗马音替换每一行。没有罗马音的地方保留原文。
 settings-translation = 翻译
@@ -345,6 +363,8 @@ settings-accent-coloured-controls = 强调色控件
 settings-accent-coloured-controls-desc = 播放按钮和音量滑块采用强调色，就像进度线一样。
 settings-always-show-seek-knob = 始终显示搜索旋钮
 settings-always-show-seek-knob-desc = 进度线上的旋钮保持向上状态，不仅是当您指向它时，在有进度线上的主题中也是如此。
+settings-waveform-seek-bar = 波形进度条
+settings-waveform-seek-bar-desc = 在“正在播放”的进度条上，以及在其他界面将指针移到进度条上时，查看整首歌的响度变化。歌曲下载完成后即会显示。
 settings-quality-badge = 在歌名旁显示音质
 settings-quality-badge-desc = 将音质标识显示在歌曲标题旁，而不是“正在播放”的顶部标题栏中。
 settings-centered-search-bar = 居中搜索栏
@@ -365,8 +385,14 @@ settings-brighter = 更亮
 settings-darker = 更暗
 settings-animation-speed = 动画速度
 settings-animation-speed-desc = 页面、菜单和面板移动及淡入的速度。歌词仍与歌曲保持同步。100% 为主题默认速度。
+settings-high-refresh = 高刷新率
+settings-high-refresh-desc = 播放与动画以屏幕的刷新率运行（例如 120 fps）。窗口可见时会消耗更多电量。
 settings-smooth-scrolling = 平滑滚动
 settings-smooth-scrolling-desc = 鼠标滚轮每一格平滑滑动。关闭后每格立即滚动。触控板在两种情况下滚动方式相同。
+settings-always-show-scrollbars = 始终显示滚动条
+settings-always-show-scrollbars-desc = 即使在隐藏滚动条的主题中也显示滚动条。
+settings-compact-collection-actions = 紧凑的播放列表标题栏操作
+settings-compact-collection-actions-desc = 将“选择”、“媒体库”、“下载”和“排序”改为图标按钮，并将“收音机”移入溢出菜单，使标题栏控件保持在一行内。
 settings-rubber-band-scrolling = 橡皮筋滚动
 settings-rubber-band-scrolling-desc = 页面可以拉过顶部或底部再弹回来。关闭后会停在两端。
 settings-flat-background = 纯色背景
@@ -374,6 +400,8 @@ settings-flat-background-desc = 页面和正在播放后面只用一种颜色，
 settings-flat-background-colour = 背景颜色
 settings-frosted-glass = 磨砂玻璃
 settings-frosted-glass-desc = 在使用菜单和浮动栏的主题中，菜单和浮动栏会模糊其后面的内容。关闭，它们更坚固一些。
+settings-up-next-beside-lyrics = 在歌词旁显示接下来播放
+settings-up-next-beside-lyrics-desc = 在“正在播放”中，“歌词”和“队列”按钮（以及 L 和 Q 键）可同时开启，队列会显示在歌词旁的一列中。需要较宽的窗口以及支持在歌词旁显示封面的主题。
 settings-classic-title-bar = 经典标题栏
 settings-classic-title-bar-desc = 方形窗口按钮排在右上角，而不是嵌在凹槽里。正在播放的按钮和账号按钮在它们旁边。
 settings-pulse-with-the-music = 与音乐一起脉动
@@ -454,6 +482,52 @@ settings-app-icon-warp = 跃迁
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 让这台计算机上的 Stream Deck 插件控制播放。
+settings-link-phone = 手机上的 Aeri
+settings-link = Aeri Link
+settings-link-desc = 在家庭网络上通过这台电脑或已配对的手机播放，互相控制并保持两者同步。
+settings-link-pair = 配对手机
+settings-link-pair-desc = 获取一个用于在手机上输入的代码。两台设备需要在同一网络中。
+settings-link-show-code = 显示代码
+settings-link-paired = 已与 { $name } 配对。
+settings-link-here-now = 当前已连接
+settings-link-here-moment = 片刻前曾在线
+settings-link-here-minutes =
+    { $count ->
+        [one] 上次在线于 { $count } 分钟前
+       *[other] 上次在线于 { $count } 分钟前
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] 上次在线于 { $count } 小时前
+       *[other] 上次在线于 { $count } 小时前
+    }
+settings-link-here-days =
+    { $count ->
+        [one] 上次在线于 { $count } 天前
+       *[other] 上次在线于 { $count } 天前
+    }
+settings-link-forget = 忘记
+settings-link-not-forgotten = 无法永久忘记 { $name }，因此下次启动 Aeri 时它还会回来。
+settings-link-your-phone = 你的手机
+settings-link-open-there = 在手机上打开 Aeri 以连接
+settings-link-reconnecting = 正在重新连接…
+settings-link-reconnecting-to = 正在重新连接到 { $name }…
+settings-link-not-moved = 无法将音乐移至 { $name }
+settings-link-not-back = 无法从 { $name } 切回音乐播放
+settings-link-cant-play = { $name } 无法播放此电脑上的文件
+settings-link-their-song = { $name } 上的一首歌
+settings-link-share-sources = 与 { $name } 共享我的来源
+settings-link-share-sources-desc = 通过加密连接将你的来源地址（包含其中的任何密钥）发送到 { $name }。
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] 已排除此电脑本地的 { $count } 个来源。
+       *[other] 已排除此电脑本地的 { $count } 个来源。
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] 已从 { $name } 添加 { $count } 个来源。已启用，但不会用于下载。
+       *[other] 已从 { $name } 添加 { $count } 个来源。已启用，但不会用于下载。
+    }
 settings-lastfm-connected = 将您所玩的内容记录到 { $name } 的个人资料中。
 settings-lastfm-allow = 允许在浏览器中打开的 Last.fm 页面上使用 Aeri。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -507,10 +581,12 @@ settings-hidden-home-show = 显示
 ## Window
 
 settings-window = 窗口
+settings-window-on-top = 保持窗口置顶
+settings-window-on-top-desc = 完整窗口保持在其他窗口之上。迷你播放器有单独的设置。
 settings-open-on = 启动页面
 settings-open-on-desc = 应用程序启动的页面。图书馆自己的选项卡需要您登录（下载除外）；注销后，应用程序将在主页上打开。
 settings-home = 首页
-settings-close-to-tray-desc-linux = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。单击该图标可显示或隐藏窗口，或使用菜单显示、隐藏或退出。在 GNOME 等部分桌面上，单击会打开菜单。单击系统媒体控件中的歌曲也会恢复窗口，然后按 Ctrl+Q 退出。
+settings-close-to-tray-desc-linux = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。单击该图标可显示或隐藏窗口，或使用菜单显示、隐藏或退出。在 GNOME 等部分桌面上，单击会打开菜单。如果桌面环境支持，在图标上滚动鼠标滚轮可调节音量。单击系统媒体控件中的歌曲也会恢复窗口，按 Ctrl+Q 退出。
 settings-close-to-tray-desc = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。单击该图标可显示或隐藏窗口，或右键单击以隐藏、显示或退出。
 settings-close-to-tray = 关闭时隐藏到系统托盘
 settings-autostart = 登录时打开
@@ -579,6 +655,12 @@ settings-no-opus = 歌曲没有 Opus 时
 settings-no-opus-desc = 少数歌曲只有 AAC。
 settings-no-opus-aac = 保存为 AAC
 settings-no-opus-skip = 跳过
+settings-opus-as-ogg = 将 Opus 下载保存为 .ogg
+settings-opus-as-ogg-desc = 使用 .ogg 文件扩展名而非 .opus，以便更好地兼容其他播放器。不进行转码；音频、封面、元数据和歌词均保持完全一致。
+settings-opus-as-ogg-prompt = 是否同时将现有的 { $count } 个 .opus 文件重命名为 .ogg？
+settings-opus-as-ogg-rename = 立即重命名
+settings-opus-as-ogg-keep = 保留为 .opus
+settings-opus-as-ogg-renamed = 已将 { $count } 个 .opus 文件重命名为 .ogg。
 
 ## Network
 
@@ -630,6 +712,18 @@ settings-proxy-timed-out = 代理未在规定时间内响应。
 settings-proxy-sign-in-refused = 代理未接受用户名或密码。
 settings-proxy-not-found = 找不到该代理的地址。
 settings-proxy-restart-desc = 下次启动时将使用新的代理设置。
+settings-dns = DNS over HTTPS
+settings-dns-desc = 通过 HTTPS 而非系统 DNS 解析服务器地址。启用代理时忽略此设置。
+settings-dns-desc-macos = 通过 HTTPS 而非系统 DNS 解析服务器地址。启用代理时忽略此设置；在 macOS 上登录窗口仍使用系统 DNS。
+settings-dns-system = 使用系统 DNS
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = DNS-over-HTTPS URL
+settings-dns-custom-note = 任意符合 RFC 8484 的 DNS-over-HTTPS 服务器地址（https://）。
+settings-dns-not-an-address = 这不是有效的 DNS-over-HTTPS URL，例如 https://1.1.1.1/dns-query
+settings-dns-scheme = 请使用 https:// 地址
+settings-dns-no-host = 该地址需要包含主机名
+settings-dns-restart-desc = 新的 DNS 设置将在下次启动时生效。
 
 ## Storage
 

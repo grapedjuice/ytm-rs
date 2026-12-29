@@ -117,3 +117,13 @@ dialog-move-downloads-to = Pasta nova
 dialog-move-downloads = Mover para Aeri
 dialog-move-downloads-keep = Manter a pasta antiga
 dialog-move-downloads-moving = A mover as tuas músicas…
+dialog-pair-phone-title = Emparelhar um telemóvel
+dialog-pair-phone-body = No telemóvel, abra Definições › Computador e introduza este código. É válido durante dois minutos.
+dialog-pair-phone-left = Faltam { $time }
+dialog-pair-phone-out = Este código expirou.
+dialog-pair-phone-new = Novo código
+dialog-pair-phone-address =
+    { $count ->
+        [one] Se o telemóvel não listar este computador, introduza lá este endereço: { $address }
+       *[other] Se o telemóvel não listar este computador, introduza lá um destes endereços: { $address }
+    }

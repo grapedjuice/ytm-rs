@@ -59,6 +59,7 @@ widget-hide-from-sidebar = 사이드바에서 숨기기
 widget-show-in-sidebar = 사이드바에 표시
 widget-pin-speed-dial = “다시 들어보세요”에 고정
 widget-unpin-speed-dial = “다시 들어보세요”에서 고정 해제
+widget-not-interested = 관심 없음
 widget-show-in-folder = 폴더에 표시
 widget-delete-download = 다운로드 폴더에서 삭제
 palette-pages = 페이지

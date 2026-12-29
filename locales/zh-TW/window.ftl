@@ -59,6 +59,7 @@ widget-hide-from-sidebar = 從側邊欄隱藏
 widget-show-in-sidebar = 在側邊欄顯示
 widget-pin-speed-dial = 釘選到再聽一次
 widget-unpin-speed-dial = 從再聽一次取消釘選
+widget-not-interested = 不感興趣
 widget-show-in-folder = 在資料夾中顯示
 widget-delete-download = 從下載資料夾刪除
 palette-pages = 頁面

@@ -19,6 +19,7 @@ backend-unexpected-reply = لم يستجب YouTube بشكل صحيح
 backend-offline = تعذّر الوصول إلى YouTube Music. الأغاني المنزَّلة ما زالت تُشغَّل، من المكتبة › التنزيلات.
 backend-offline-in-downloads = تعذّر الوصول إلى YouTube Music. الأغاني المنزَّلة ما زالت تُشغَّل.
 backend-offline-proxy = تعذّر الوصول إلى YouTube Music عبر الوكيل (الإعدادات › الشبكة › الوكيل). الأغاني المنزَّلة ما زالت تُشغَّل.
+backend-offline-dns = تعذّر الوصول إلى YouTube Music باستخدام إعداد DNS عبر HTTPS (الإعدادات › الشبكة › DNS عبر HTTPS). لا تزال الأغاني المنزّلة قابلة للتشغيل.
 backend-unreachable = تعذّر الوصول إلى YouTube Music
 backend-stream-refused = رفض YouTube كل بثّ توفّر لهذه الأغنية مؤخراً؛ أعد المحاولة لاحقاً
 backend-tool-downloading = لا يزال { $name } قيد التنزيل؛ أعد المحاولة بعد لحظات

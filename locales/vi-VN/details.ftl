@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube không phản hồi chính xác
 backend-offline = Không kết nối được YouTube Music. Bài đã tải vẫn phát, từ Thư viện › Tải xuống.
 backend-offline-in-downloads = Không kết nối được YouTube Music. Bài đã tải vẫn phát.
 backend-offline-proxy = Không kết nối được YouTube Music qua proxy (Cài đặt › Mạng › Ủy nhiệm). Bài đã tải vẫn phát.
+backend-offline-dns = Không thể kết nối tới YouTube Music bằng cài đặt DNS over HTTPS của bạn (Cài đặt › Mạng › DNS over HTTPS). Các bài hát đã tải xuống vẫn phát được.
 backend-unreachable = không kết nối được YouTube Music
 backend-stream-refused = YouTube gần đây đã từ chối mọi luồng phát có sẵn cho bài hát này; hãy thử lại sau
 backend-tool-downloading = { $name } vẫn đang được tải xuống; hãy thử lại sau giây lát

@@ -127,3 +127,15 @@ dialog-move-downloads-to = Новая папка
 dialog-move-downloads = Переместить в Aeri
 dialog-move-downloads-keep = Оставить старую папку
 dialog-move-downloads-moving = Музыка перемещается…
+dialog-pair-phone-title = Подключить телефон
+dialog-pair-phone-body = На телефоне откройте «Настройки › Компьютер» и введите этот код. Он действует две минуты.
+dialog-pair-phone-left = Осталось { $time }
+dialog-pair-phone-out = Срок действия кода истёк.
+dialog-pair-phone-new = Новый код
+dialog-pair-phone-address =
+    { $count ->
+        [one] Если телефон не находит этот компьютер, введите там этот адрес: { $address }
+        [few] Если телефон не находит этот компьютер, введите там один из этих адресов: { $address }
+        [many] Если телефон не находит этот компьютер, введите там один из этих адресов: { $address }
+       *[other] Если телефон не находит этот компьютер, введите там один из этих адресов: { $address }
+    }

@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } min
 ui-duration-minutes-seconds = { $minutes } min, { $seconds } s
 ui-duration-hours = { $hours } u
 ui-duration-hours-minutes = { $hours } u, { $minutes } min
+ui-upload-date = Uploaddatum
 ui-now-playing = Speelt nu
 ui-open-now-playing = Speelt nu openen
 ui-close-now-playing = Speelt nu sluiten

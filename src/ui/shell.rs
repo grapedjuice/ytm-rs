@@ -2282,11 +2282,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let status = app.audio.status.clone();
     let track = app.current().cloned();
     let playing = app.playing();
-    let total = status
-        .duration()
-        .map(|d| d.as_secs_f32())
-        .or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32))
-        .unwrap_or(0.0);
+    let live = app.is_live();
+    let total = if live {
+        0.0
+    } else {
+        status
+            .duration()
+            .map(|d| d.as_secs_f32())
+            .or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32))
+            .unwrap_or(0.0)
+    };
     let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
 
     // The cover showing through the bar while now playing is closed, under the progress line.
@@ -2547,11 +2552,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // volume slider folds into its icon (hover to show it), then the time goes (the
     // progress line still shows it on hover). The title shortens to keep clear on the left.
     let time_c = [theme::with_alpha(theme::text_dim(), chrome.time_alpha), theme::text()];
-    let time_galley = |pos: f32, left: bool| widgets::time_galley(ui, &super::fmt_running(pos, total, left), theme::weighted(chrome.time_weight, 13.0), time_c[0]);
-    let time_g = (total > 0.0).then(|| time_galley(pos, app.time_left));
+    let time_font = theme::weighted(chrome.time_weight, 13.0);
+    let time_galley = |pos: f32, left: bool| widgets::time_galley(ui, &super::fmt_running(pos, total, left), time_font.clone(), time_c[0]);
+    let time_g = (!live && total > 0.0).then(|| time_galley(pos, app.time_left));
     // Room for the widest it gets, all the time left from the start, so neither a click on
     // the time nor its counting down folds it away or moves it.
-    let time_w = time_g.as_ref().map_or(0.0, |_| time_galley(0.0, true).size().x);
+    let time_w = if live {
+        widgets::live_badge_size(ui, time_font.clone()).x
+    } else {
+        time_g.as_ref().map_or(0.0, |_| time_galley(0.0, true).size().x)
+    };
     // Where the song starts: at the left, or just right of the left-hand transport, the
     // middle of what's left then being about the bar's.
     let art_side = chrome.thumb_px.unwrap_or(full.height() - 26.0).clamp(28.0, 64.0);
@@ -3021,21 +3031,25 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if presp.clicked() {
         app.toggle();
     }
-    if time_under
-        && let Some(g) = time_g.clone()
-    {
-        let at = pos2(center.x - g.size().x / 2.0, center.y + 21.0);
-        // As wide as the wider of the two, so a second click lands on it too; clear of Play above.
-        let hit = Rect::from_x_y_ranges(center.x - time_w / 2.0..=center.x + time_w / 2.0, at.y.max(pr.bottom())..=at.y + g.size().y);
-        widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+    if time_under {
+        if live {
+            widgets::live_badge_at(ui, pos2(center.x, center.y + 21.0), egui::Align2::CENTER_TOP, time_font.clone(), time_c[0]);
+        } else if let Some(g) = time_g.clone() {
+            let at = pos2(center.x - g.size().x / 2.0, center.y + 21.0);
+            // As wide as the wider of the two, so a second click lands on it too; clear of Play above.
+            let hit = Rect::from_x_y_ranges(center.x - time_w / 2.0..=center.x + time_w / 2.0, at.y.max(pr.bottom())..=at.y + g.size().y);
+            widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        }
     }
-    if time_over
-        && let Some(g) = time_g.clone()
-    {
-        let at = pos2(line.center().x - g.size().x / 2.0, edge_y - g.size().y - 3.0);
-        // Clear of the progress line's target below, which a press there drags.
-        let hit = Rect::from_x_y_ranges(line.center().x - time_w / 2.0..=line.center().x + time_w / 2.0, at.y..=(at.y + g.size().y).min(bar_hit.top()));
-        widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+    if time_over {
+        if live {
+            widgets::live_badge_at(ui, pos2(line.center().x, edge_y - 3.0), egui::Align2::CENTER_BOTTOM, time_font.clone(), time_c[0]);
+        } else if let Some(g) = time_g.clone() {
+            let at = pos2(line.center().x - g.size().x / 2.0, edge_y - g.size().y - 3.0);
+            // Clear of the progress line's target below, which a press there drags.
+            let hit = Rect::from_x_y_ranges(line.center().x - time_w / 2.0..=line.center().x + time_w / 2.0, at.y..=(at.y + g.size().y).min(bar_hit.top()));
+            widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        }
     }
 
     // Right: time, volume, lyrics, queue, expand
@@ -3162,12 +3176,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if mresp.clicked() {
         super::mini::toggle_mute(app, ui);
     }
-    if let Some(g) = time_g.filter(|_| show_time) {
+    if show_time {
         let gap = if compact_vol { 4.0 } else { 10.0 };
         let right = vi.left() - gap;
-        let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
-        let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
-        widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        if live {
+            widgets::live_badge_at(ui, pos2(right, cy), egui::Align2::RIGHT_CENTER, time_font.clone(), time_c[0]);
+        } else if let Some(g) = time_g {
+            let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
+            let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
+            widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
+        }
     }
 }
 
@@ -3462,20 +3480,24 @@ fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
     });
 }
 
-/// "Playing from playlist", and its name, which opens it.
+/// "Playing from playlist", and its name, which opens it when clickable.
 fn playing_from(app: &mut App, ui: &mut Ui) {
     let Some((label, name, origin)) = app.playing_from() else { return };
     ui.label(egui::RichText::new(label).font(theme::regular(12.5)).color(theme::text_dim()));
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
     let (r, elided) = widgets::text_at_elided(ui, pos2(rect.left(), rect.top() + 1.0), &name, theme::semibold(15.0), theme::text(), w);
-    let resp = named(ui.interact(r, ui.scope_id().with("playing-from"), Sense::click()), &name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let sense = if origin.is_some() { Sense::click() } else { Sense::hover() };
+    let resp = named(ui.interact(r, ui.scope_id().with("playing-from"), sense), &name);
+    let resp = if origin.is_some() { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let resp = if elided { resp.on_hover_text(&name) } else { resp };
-    if resp.hovered() {
-        ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text()));
-    }
-    if resp.clicked() {
-        app.actions.push(Action::OpenPlayingFrom(origin));
+    if let Some(origin) = origin {
+        if resp.hovered() {
+            ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text()));
+        }
+        if resp.clicked() {
+            app.actions.push(Action::OpenPlayingFrom(origin));
+        }
     }
     ui.add_space(8.0);
 }

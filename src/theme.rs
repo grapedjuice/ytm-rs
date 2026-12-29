@@ -266,6 +266,9 @@ pub fn ensure_theme_file(path: &std::path::Path, accent: Color32) -> std::io::Re
 /// Open a text file to edit: Notepad on Windows (a .conf file has no program of its own
 /// there), the system's text editor elsewhere.
 pub fn open_in_editor(path: &std::path::Path) {
+    if crate::open::blocked() {
+        return;
+    }
     #[cfg(windows)]
     let cmd = std::process::Command::new("notepad").arg(path).spawn();
     #[cfg(target_os = "macos")]

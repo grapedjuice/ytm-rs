@@ -2328,6 +2328,8 @@ pub fn equalizer_shown(ctx: &egui::Context) -> bool {
 
 pub struct RowOpts {
     pub number: Option<usize>,
+    /// Playlist position shown to the left of the cover (`(1-based index, total tracks)`).
+    pub playlist_number: Option<(usize, usize)>,
     pub show_album: bool,
     /// Leave room for a plays column, whether or not this song has a count: set for a
     /// whole list, so its album and plays columns line up from row to row.
@@ -2754,6 +2756,22 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         checkbox(ui, base.id.with("pick"), pos2(x + 10.0, cy), on, resp.hovered(), resp.is_pointer_button_down_on());
         x += 30.0;
     }
+    // The accent is deepened on light pages and lightened on dark ones, as far as it takes to
+    // read on the playing row's fill: a pale one fell to 2:1 there, and a deep blue in the dark.
+    let title_col = if dimmed || o.hidden {
+        theme::with_alpha(theme::text_dim(), opacity)
+    } else if o.current {
+        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { theme::lighten(o.accent, row_bg, 4.5) }
+    } else {
+        theme::text()
+    };
+    if let Some((n, total)) = o.playlist_number {
+        let digits = total.max(1).ilog10() as f32 + 1.0;
+        let num_w = (digits * 8.0 + 4.0).max(20.0);
+        let color = if o.current { title_col } else { theme::with_alpha(theme::text_dim(), opacity) };
+        ui.painter().text(pos2(x + num_w, cy), Align2::RIGHT_CENTER, n.to_string(), theme::regular(13.0), color);
+        x += num_w + 12.0;
+    }
     let play_rect = if let Some(n) = o.number {
         let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
         if bars {
@@ -2801,15 +2819,6 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // An album's own artists are left out, so those rows keep the usual columns.
     let RowColumns { title_w, artist_x, album_x, plays_x } = row_columns(x, avail, o.show_album, o.plays_col, o.artist_col && !o.album_artists);
     let plays = o.plays.or(t.plays).map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
-    // The accent is deepened on light pages and lightened on dark ones, as far as it takes to
-    // read on the playing row's fill: a pale one fell to 2:1 there, and a deep blue in the dark.
-    let title_col = if dimmed || o.hidden {
-        theme::with_alpha(theme::text_dim(), opacity)
-    } else if o.current {
-        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { theme::lighten(o.accent, row_bg, 4.5) }
-    } else {
-        theme::text()
-    };
     let artists = if o.album_artists || artist_x.is_some() { String::new() } else { t.artist_line() };
     let sub = match (&plays, plays_x) {
         (Some(p), None) if artists.is_empty() => Some(p.clone()),
@@ -3045,6 +3054,27 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
     let g = time_galley(ui, s, font, color);
     let rect = align.anchor_size(pos, g.size());
     ui.painter().galley(rect.min, g, color);
+    rect
+}
+
+/// Size of the `● LIVE` indicator drawn by [`live_badge_at`].
+pub fn live_badge_size(ui: &Ui, font: egui::FontId) -> Vec2 {
+    let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
+    let gap = (font.size * 0.38).clamp(4.0, 6.0);
+    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, Color32::PLACEHOLDER);
+    vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0))
+}
+
+/// A compact `● LIVE` indicator anchored at `pos` with `align`.
+pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, font: egui::FontId, color: Color32) -> Rect {
+    let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
+    let gap = (font.size * 0.38).clamp(4.0, 6.0);
+    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, color);
+    let size = vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0));
+    let rect = align.anchor_size(pos, size);
+    let dot = pos2(rect.left() + dot_r, rect.center().y);
+    ui.painter().circle_filled(dot, dot_r, theme::RED);
+    ui.painter().galley(pos2(rect.left() + dot_r * 2.0 + gap, rect.center().y - g.size().y / 2.0), g, color);
     rect
 }
 
@@ -5187,6 +5217,7 @@ mod double_click_tests {
     pub(super) fn opts(selected: Option<bool>) -> RowOpts {
         RowOpts {
             number: None,
+            playlist_number: None,
             show_album: false,
             plays_col: false,
             plays: None,

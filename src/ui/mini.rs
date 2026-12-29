@@ -2093,13 +2093,21 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     // With the wide lyrics pill the line gets the extended text area even at rest.
     let lyric_rest = if lyrics_on && app.mini.pill_extended { PILL_OPEN } else { PILL_REST };
     let lyric_area = Rect::from_min_max(pos2(rect.right() - lyric_rest + 57.0, rect.top() + 1.0), pos2(rect.right() - 14.0, rect.bottom() - 1.0));
-    if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_k > 0.001 || !active) {
+    // Fade lyrics out before the hover controls appear, and clip them clear of the
+    // controls zone so lyrics text never overlaps the buttons during hover transitions.
+    let lyrics_alpha = (lyrics_k * (1.0 - reveal).powi(2)).clamp(0.0, 1.0);
+    let lyric_clip = Rect::from_min_max(
+        lyric_area.min,
+        pos2((rect.right() - 14.0 - (126.0 + shift + extra) * reveal).max(lyric_area.left()), lyric_area.max.y),
+    );
+    if lyrics_on && toast.is_none() && credit.is_none() && (lyrics_alpha > 0.001 || !active) {
         let shifted = lyric_area.translate(vec2(0.0, (1.0 - lyrics_k) * 18.0));
         let mut lyric_ui = ui.new_child(egui::UiBuilder::new().max_rect(lyric_area));
-        lyric_ui.set_clip_rect(lyric_area);
-        lyric_ui.multiply_opacity(lyrics_k);
-        pill_lyrics(app, &mut lyric_ui, shifted, lyric_area, now);
+        lyric_ui.set_clip_rect(lyric_clip);
+        lyric_ui.multiply_opacity(lyrics_alpha);
+        pill_lyrics(app, &mut lyric_ui, shifted, lyric_clip, now);
     }
+    let controls_alpha = if lyrics_on { ((reveal - 0.25) / 0.75).clamp(0.0, 1.0) } else { reveal };
     let details_k = 1.0 - lyrics_k;
     if let Some(msg) = toast {
         let g = ui.painter().layout(msg, theme::semibold(13.0), theme::text(), text_w);
@@ -2159,9 +2167,9 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         }
         let active_lyrics = key == "lyrics" && app.mini.lyrics;
         let color = if active_lyrics { app.accent_color() } else if hot { theme::text() } else { theme::text_dim() };
-        icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(reveal));
+        icon_at(ui, center, glyph, if key == "close" { 13.0 } else { 16.0 }, color.gamma_multiply(controls_alpha));
         if active_lyrics {
-            ui.painter().circle_filled(center + vec2(0.0, 12.5), 2.0, color.gamma_multiply(reveal));
+            ui.painter().circle_filled(center + vec2(0.0, 12.5), 2.0, color.gamma_multiply(controls_alpha));
         }
         if resp.clicked() {
             match key {
@@ -2176,8 +2184,8 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     }
     let center = pos2(right - 80.0 - shift - extra, cy);
     let resp = button(ui, center, "play", if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
-    ui.painter().circle_filled(center, 15.0, if theme::light() { theme::text() } else { Color32::WHITE }.gamma_multiply(reveal));
-    play_glyph(app, ui, center, 0.82, theme::on_text().gamma_multiply(reveal), now);
+    ui.painter().circle_filled(center, 15.0, if theme::light() { theme::text() } else { Color32::WHITE }.gamma_multiply(controls_alpha));
+    play_glyph(app, ui, center, 0.82, theme::on_text().gamma_multiply(controls_alpha), now);
     if resp.clicked() && enabled {
         app.toggle();
     }
@@ -2543,16 +2551,19 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
                 Some((label, name, origin)) => {
                     text_at(ui, pos2(l, head - 16.0), label, theme::regular(11.0), theme::text_faint(), head_w);
                     let (nr, elided) = widgets::text_at_elided(ui, pos2(l, head - 1.0), &name, theme::semibold(13.0), theme::text(), head_w);
-                    let sense = if live { Sense::click() } else { Sense::hover() };
+                    let clickable = live && origin.is_some();
+                    let sense = if clickable { Sense::click() } else { Sense::hover() };
                     let resp = named(ui.interact(nr, ui.scope_id().with("card-from"), sense), &name);
-                    let resp = if live { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+                    let resp = if clickable { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
                     let resp = if elided { resp.on_hover_text(&name) } else { resp };
-                    if resp.hovered() && live {
-                        ui.painter().hline(nr.x_range(), nr.bottom(), egui::Stroke::new(1.0, theme::text()));
-                    }
-                    if resp.clicked() {
-                        app.actions.push(Action::Mini(false));
-                        app.actions.push(Action::OpenPlayingFrom(origin));
+                    if let Some(origin) = origin {
+                        if resp.hovered() && live {
+                            ui.painter().hline(nr.x_range(), nr.bottom(), egui::Stroke::new(1.0, theme::text()));
+                        }
+                        if resp.clicked() {
+                            app.actions.push(Action::Mini(false));
+                            app.actions.push(Action::OpenPlayingFrom(origin));
+                        }
                     }
                 }
                 None => {
@@ -2956,26 +2967,35 @@ pub(super) fn toggle_mute(app: &mut App, ui: &Ui) {
 
 /// The card's seek bar along `line`, with the time so far and the song's length under it.
 fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model::Track>) {
+    let live = app.is_live();
     let total = song_length(app, track);
-    let pos = app.seek_drag.unwrap_or(app.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0));
+    let pos = if live { app.audio.status.position_smooth().as_secs_f32() } else { app.seek_drag.unwrap_or(app.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0)) };
     let resp = ui.interact(line.expand2(vec2(4.0, 9.0)), ui.scope_id().with("card-seek"), Sense::click_and_drag());
     let resp = if total > 0.0 { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     resp.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
-    app.seek_wheel.hover(&resp);
+    if !live {
+        app.seek_wheel.hover(&resp);
+    }
     let h = theme::anim_bool(ui.ctx(), "card-seek-h", total > 0.0 && (resp.hovered() || resp.dragged()), 0.15);
     let thick = 4.0 + 2.0 * h;
     let bar = Rect::from_center_size(line.center(), vec2(line.width(), thick));
     ui.painter().rect_filled(bar, thick / 2.0, theme::glass(0.18));
-    let frac = if total > 0.0 { pos / total } else { 0.0 };
+    let frac = if live { 1.0 } else if total > 0.0 { pos / total } else { 0.0 };
     let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac, thick));
-    ui.painter().rect_filled(fill, thick / 2.0, app.accent_color());
-    super::ab_loop::paint_loop(app, ui, bar, total, pos, thick / 2.0, theme::text());
-    super::ab_loop::loop_menu(app, ui, &resp, bar, total, pos);
+    ui.painter().rect_filled(fill, thick / 2.0, if live { theme::RED } else { app.accent_color() });
+    if !live {
+        super::ab_loop::paint_loop(app, ui, bar, total, pos, thick / 2.0, theme::text());
+        super::ab_loop::loop_menu(app, ui, &resp, bar, total, pos);
+    }
     if h > 0.0 {
         ui.painter().circle_filled(pos2(fill.right(), bar.center().y), 6.0 * h, theme::text());
     }
     let font = theme::regular(11.0);
     widgets::time_at(ui, pos2(bar.left(), bar.bottom() + 7.0), egui::Align2::LEFT_TOP, &fmt_time(pos as u32), font.clone(), theme::text_faint());
+    if live {
+        widgets::live_badge_at(ui, pos2(bar.right(), bar.bottom() + 7.0), egui::Align2::RIGHT_TOP, theme::semibold(11.0), theme::text_faint());
+        return;
+    }
     let g = widgets::time_galley(ui, &super::fmt_end(pos, total, app.time_left), font.clone(), theme::text_faint());
     let r = Rect::from_min_size(pos2(bar.right() - g.size().x, bar.bottom() + 7.0), g.size());
     // With no length yet there's no time left to show: just the 0:00.
@@ -3278,23 +3298,39 @@ fn cover(ui: &mut Ui, place: &str, art: Rect, t: &crate::model::Track, radius: f
 }
 
 fn song_length(app: &App, track: Option<&crate::model::Track>) -> f32 {
+    if app.is_live() {
+        return 0.0;
+    }
     app.audio.status.duration().map(|d| d.as_secs_f32()).or(track.and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0)
 }
 
 /// A line along the bottom; thicker on hover, with the time under the pointer.
 fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::Track>) {
     let status = app.audio.status.clone();
+    let live = app.is_live();
     let total = song_length(app, track);
     let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
     let hit = Rect::from_min_max(pos2(r.left(), r.bottom() - 10.0), r.max);
     let resp = ui.interact(hit, ui.scope_id().with("mini-seek"), Sense::click_and_drag());
     let resp = if total > 0.0 { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     resp.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
-    app.seek_wheel.hover(&resp);
-    let h = theme::anim_bool(ui.ctx(), "mini-seek-h", total > 0.0 && (resp.hovered() || resp.dragged()), 0.15);
+    if !live {
+        app.seek_wheel.hover(&resp);
+    }
+    let h = theme::anim_bool(ui.ctx(), "mini-seek-h", (live || total > 0.0) && (resp.hovered() || resp.dragged()), 0.15);
     let thick = 4.0 + 2.0 * h;
     let line = Rect::from_min_max(pos2(r.left(), r.bottom() - thick), r.max);
     ui.painter().rect_filled(line, 0.0, theme::glass(0.2));
+    if live {
+        ui.painter().rect_filled(line, 0.0, theme::RED);
+        if h > 0.0 {
+            let size = widgets::live_badge_size(ui, theme::semibold(11.5)) + vec2(12.0, 5.0);
+            let bg = Rect::from_center_size(pos2(r.center().x, line.top() - 13.0), size);
+            ui.painter().rect_filled(bg, theme::menu_radius() as f32, theme::shade(0.8).gamma_multiply(h));
+            widgets::live_badge_at(ui, bg.center(), egui::Align2::CENTER_CENTER, theme::semibold(11.5), Color32::WHITE.gamma_multiply(h));
+        }
+        return;
+    }
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * frac, thick)), 0.0, app.accent_color());
     super::ab_loop::paint_loop(app, ui, line, total, pos, 0.0, theme::text());

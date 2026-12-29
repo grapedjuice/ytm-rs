@@ -686,6 +686,7 @@ pub struct App {
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
     played_search: Option<String>,
+    played_radio: Option<String>,
     /// Song id to scroll into view once its list is drawn (e.g. after clicking "Playing from"),
     /// paired with the destination page so it can never jump another page.
     scroll_to_song: Option<(Page, String)>,
@@ -1099,6 +1100,7 @@ pub struct App {
     centered_search_bar: bool,
     /// On a wide song list, the artists in a column of their own instead of under the title.
     artist_column: bool,
+    playlist_track_numbers: bool,
     /// Leave every cover as the neutral tile and fetch none (see `crate::covers`).
     hide_covers: bool,
     /// The time left in place of the song's length beside a running time (click the time).
@@ -1669,6 +1671,7 @@ impl App {
             queue_list: None,
             played_title: None,
             played_search: None,
+            played_radio: None,
             scroll_to_song: None,
             play_pending: None,
             play_failed: false,
@@ -1968,6 +1971,7 @@ impl App {
             quality_badge: get("quality_badge").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             artist_column: artist_column(get("artist_column").as_deref()),
+            playlist_track_numbers: get("playlist_track_numbers").is_some_and(|v| v == "1"),
             hide_covers: get("hide_covers").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
@@ -2782,7 +2786,13 @@ const FOCUS_MINI_STALE: f64 = 0.5;
 static PICKERS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Runs a system file picker, which blocks until it's closed (call it off the UI thread).
-pub(crate) fn picking<T>(pick: impl FnOnce() -> T) -> T {
+/// `None`: nothing picked.
+pub(crate) fn picking<T>(pick: impl FnOnce() -> Option<T>) -> Option<T> {
+    if crate::open::blocked() { None } else { while_picking(pick) }
+}
+
+/// `pick`, counted as an open picker for as long as it runs.
+fn while_picking<T>(pick: impl FnOnce() -> T) -> T {
     PICKERS_OPEN.fetch_add(1, Ordering::Relaxed);
     let picked = pick();
     PICKERS_OPEN.fetch_sub(1, Ordering::Relaxed);
@@ -3906,6 +3916,7 @@ impl App {
         storage.set_string("quality_badge", b(self.quality_badge));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("artist_column", b(self.artist_column));
+        storage.set_string("playlist_track_numbers", b(self.playlist_track_numbers));
         storage.set_string("hide_covers", b(self.hide_covers));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
@@ -4922,8 +4933,10 @@ mod focus_mini_tests {
     fn an_open_file_picker_suppresses_auto_mini() {
         assert!(!auto_mini_allowed(true, false, false, false, true));
         let open = || super::PICKERS_OPEN.load(std::sync::atomic::Ordering::Relaxed) > 0;
-        assert!(super::picking(open));
+        assert!(super::while_picking(open));
         assert!(!open());
+        // A test never opens a real one.
+        assert_eq!(super::picking(|| -> Option<()> { panic!("opened") }), None);
     }
 
     #[test]

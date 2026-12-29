@@ -1054,6 +1054,20 @@ fn lyrics_route(server: Option<&str>, direct: Option<&str>, keyed: bool) -> Lyri
     LyricsRoute { proxy: proxy.filter(|_| !no_key), direct, no_key }
 }
 
+/// Whether proxy-backed lyrics sources are unavailable in this build: `LYRICS_PROXY`
+/// has no built-in key and neither a custom server nor direct fallback is configured.
+pub fn proxy_unavailable() -> bool {
+    static UNAVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *UNAVAILABLE.get_or_init(|| {
+        let route = lyrics_route(
+            std::env::var("YTM_LYRICS_SERVER").ok().as_deref(),
+            std::env::var("YTM_LYRICS_DIRECT").ok().as_deref(),
+            built_in_key().is_some(),
+        );
+        route.no_key && route.proxy.is_none() && !route.direct
+    })
+}
+
 /// Whether a request to `url` goes to `LYRICS_PROXY`'s own address, whichever way it's
 /// written: parsed, it has to be `LYRICS_PROXY_STREAM` to the letter, so not over plain
 /// HTTP, at another port, or with a login or a query.

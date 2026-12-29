@@ -4421,6 +4421,10 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(12.0);
         widgets::note(ui, tr!("settings-lyrics-sources-note"), theme::regular(12.5), theme::text_dim());
+        if crate::lyrics::proxy_unavailable() {
+            ui.add_space(4.0);
+            widgets::note(ui, tr!("settings-lyrics-sources-no-key"), theme::regular(12.5), theme::text_dim());
+        }
         ui.add_space(8.0);
         let n = app.lyric_prefs.order.len();
         let mut swap: Option<(usize, usize)> = None;

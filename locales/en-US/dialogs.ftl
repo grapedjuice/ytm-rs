@@ -125,6 +125,8 @@ dialog-move-downloads-keep = Keep the old folder
 dialog-move-downloads-moving = Moving your music…
 # The code to pair a phone by, from Settings › Connections › Aeri on your phone.
 dialog-pair-phone-title = Pair a phone
+dialog-pair-phone-remote-id = Remote ID
+dialog-pair-phone-copy-id = Copy ID
 dialog-pair-phone-body = On your phone, open Settings › Computer and type this code. It works for two minutes.
 # { $time } counts down, such as "1:45".
 dialog-pair-phone-left = { $time } left

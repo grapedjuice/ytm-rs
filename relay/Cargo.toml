@@ -1,0 +1,15 @@
+[package]
+name = "aeri-relay"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Zero-knowledge encrypted WebSocket relay for Aeri Connect (desktop + mobile)"
+
+[dependencies]
+futures-util = "0.3.34"
+serde_json = "1"
+sha2 = "0.10.9"
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+tokio-tungstenite = "0.30.0"
+
+[workspace]

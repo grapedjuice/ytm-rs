@@ -12,3 +12,4 @@ server/node_modules/
 target-bisect/
 result
 /.wrangler/
+relay/target/

@@ -252,6 +252,10 @@ impl Phones {
         Self { stamp, ..Self::default() }
     }
 
+    pub(super) fn desktop_id(&self) -> Option<String> { self.link.desktop_id() }
+
+    pub(super) fn relay_status(&self) -> crate::aerilink::RelayStatus { self.link.relay_status() }
+
     /// The app closes, and its settings are being saved. It's gone from the network, and when
     /// each thing here last changed is kept, once those are on the disk.
     pub(super) fn quit(&mut self, data_dir: &Path) {
@@ -443,6 +447,12 @@ impl App {
     /// Every frame: Aeri Link runs while it's switched on, a code is good while it's on show,
     /// and the phones hear of what changed.
     pub(super) fn sync_phones(&mut self, ctx: &egui::Context) {
+        let relay = match std::env::var("YTM_LINK_RELAY") {
+            Ok(v) => crate::aerilink::normalize_relay_url(&v),
+            Err(_) if self.link_relay_enabled => crate::aerilink::normalize_relay_url(&self.link_relay_url),
+            Err(_) => None,
+        };
+        self.phones.link.set_relay(relay);
         let fixed = fixed_code();
         if !self.link_enabled && fixed.is_none() {
             if self.phones.link.is_running() {
@@ -1655,6 +1665,35 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         });
         if !app.phones.link.is_running() {
             return;
+        }
+        let env_relay = std::env::var("YTM_LINK_RELAY").ok().and_then(|v| crate::aerilink::normalize_relay_url(&v));
+        let relay_on = app.link_relay_enabled || env_relay.is_some();
+        let mut relay_enabled = app.link_relay_enabled;
+        setting_row(ui, tr!("settings-link-relay"), Some(tr!("settings-link-relay-desc")), |ui| {
+            if toggle(ui, &mut relay_enabled, tr!("settings-link-relay")).changed() { app.link_relay_enabled = relay_enabled; }
+        });
+        if relay_on {
+            divider(ui);
+            setting_row(ui, tr!("settings-link-relay-url"), Some(tr!("settings-link-relay-url-desc")), |ui| {
+                ui.add(egui::TextEdit::singleline(&mut app.link_relay_url).hint_text("wss://relay.example.com"));
+                let status = match app.phones.relay_status() {
+                    crate::aerilink::RelayStatus::Off => tr!("settings-link-relay-enter-url").to_owned(),
+                    crate::aerilink::RelayStatus::Connecting => tr!("settings-link-relay-connecting").to_owned(),
+                    crate::aerilink::RelayStatus::Connected => tr!("settings-link-relay-connected").to_owned(),
+                    crate::aerilink::RelayStatus::Error(msg) => tr!("settings-link-relay-error", error = msg.as_str()),
+                };
+                ui.label(status);
+            });
+            if let Some(id) = app.phones.desktop_id() {
+                divider(ui);
+                let formatted = crate::aerilink::format_desktop_id(&id);
+                setting_row(ui, tr!("settings-link-remote-id"), Some(&formatted), |ui| {
+                    if pill(ui, tr!("settings-link-copy-id"), None, false).clicked() {
+                        ui.ctx().copy_text(formatted.clone());
+                        app.toast(tr!("settings-link-id-copied"));
+                    }
+                });
+            }
         }
         divider(ui);
         let mut pair = false;

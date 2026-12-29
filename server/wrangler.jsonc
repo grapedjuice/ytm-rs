@@ -12,13 +12,15 @@
   "durable_objects": {
     "bindings": [
       { "name": "ROOMS", "class_name": "Room" },
+      { "name": "LINKS", "class_name": "LinkRelay" },
       { "name": "STATS", "class_name": "Stats" }
     ]
   },
   // SQLite-backed Durable Objects are what the free plan allows.
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Room"] },
-    { "tag": "v2", "new_sqlite_classes": ["Stats"] }
+    { "tag": "v2", "new_sqlite_classes": ["Stats"] },
+    { "tag": "v3", "new_sqlite_classes": ["LinkRelay"] }
   ],
   "observability": { "enabled": true }
 }

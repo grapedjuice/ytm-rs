@@ -235,6 +235,23 @@ impl App {
                         }
                     }
                 });
+                let remote_id = self.phones.desktop_id().filter(|_| {
+                    self.link_relay_enabled || std::env::var("YTM_LINK_RELAY").ok().and_then(|v| crate::aerilink::normalize_relay_url(&v)).is_some()
+                });
+                if let Some(id) = remote_id {
+                    ui.add_space(12.0);
+                    let formatted = crate::aerilink::format_desktop_id(&id);
+                    ui.vertical_centered(|ui| {
+                        ui.label(crate::tr!("dialog-pair-phone-remote-id"));
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&formatted).font(theme::bold(18.0)));
+                            if widgets::pill(ui, crate::tr!("dialog-pair-phone-copy-id"), None, false).clicked() {
+                                ctx.copy_text(formatted.clone());
+                                self.toast(crate::tr!("settings-link-id-copied"));
+                            }
+                        });
+                    });
+                }
                 if !reached_at.is_empty() {
                     ui.add_space(14.0);
                     let line = crate::tr!("dialog-pair-phone-address", count = reached_at.len(), address = reached_at.join(", "));

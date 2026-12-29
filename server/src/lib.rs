@@ -26,6 +26,17 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     if url.path() == "/stats" {
         return stats_stub(&env)?.fetch_with_str("https://stats/stats").await;
     }
+    if let Some(raw) = url.path().strip_prefix("/connect/") {
+        let desktop_id = raw.to_ascii_lowercase();
+        if !valid_device_id(&desktop_id) {
+            return Response::error("bad device id", 400);
+        }
+        let upgrade = req.headers().get("Upgrade")?.unwrap_or_default();
+        if !upgrade.eq_ignore_ascii_case("websocket") {
+            return Response::error("expected a websocket upgrade", 426);
+        }
+        return env.durable_object("LINKS")?.id_from_name(&desktop_id)?.get_stub()?.fetch_with_request(req).await;
+    }
     let Some(raw) = url.path().strip_prefix("/jam/") else {
         return Response::error("not found", 404);
     };
@@ -39,6 +50,185 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
     let stub = env.durable_object("ROOMS")?.id_from_name(&code)?.get_stub()?;
     stub.fetch_with_request(req).await
+}
+
+#[derive(Serialize, Deserialize)]
+enum LinkRole {
+    Desktop { claim: String, #[serde(default)] gone: bool },
+    Phone { sid: u32, #[serde(default)] gone: bool },
+}
+
+#[derive(Serialize, Deserialize)]
+struct LinkMeta {
+    claim: String,
+    next_sid: u32,
+    last_seen: f64,
+}
+
+#[durable_object]
+pub struct LinkRelay {
+    state: State,
+}
+
+impl DurableObject for LinkRelay {
+    fn new(state: State, _env: Env) -> Self {
+        if let Ok(pair) = WebSocketRequestResponsePair::new("ping", "pong") {
+            state.set_websocket_auto_response(&pair);
+        }
+        Self { state }
+    }
+
+    async fn fetch(&self, req: Request) -> Result<Response> {
+        let url = req.url()?;
+        let param = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+        let pair = WebSocketPair::new()?;
+        let (Some(v), Some(role)) = (param("v"), param("role")) else {
+            return self.reject(pair, "bad", "invalid connect parameters", 4000);
+        };
+        if v != "1" || !matches!(role.as_str(), "desktop" | "phone") {
+            return self.reject(pair, "bad", "invalid connect parameters", 4000);
+        }
+        let storage = self.state.storage();
+        let meta = storage.get::<LinkMeta>("meta").await?;
+        let now = now();
+        let desktop = self.link_sockets().into_iter().find(|(_, r)| matches!(r, LinkRole::Desktop { .. }));
+        if role == "desktop" {
+            let Some(claim) = param("claim").map(|claim| claim.to_ascii_lowercase()) else {
+                return self.reject(pair, "bad", "bad claim", 4000);
+            };
+            if !valid_claim(&claim) {
+                return self.reject(pair, "bad", "bad claim", 4000);
+            }
+            if meta.as_ref().is_some_and(|m| m.claim != claim && (desktop.is_some() || now - m.last_seen < 86_400_000.0)) {
+                return self.reject(pair, "claimed", "device id claimed", 4003);
+            }
+            let next_sid = meta.as_ref().map_or(1, |m| m.next_sid);
+            if let Some((old, _)) = desktop {
+                self.mark_gone(&old);
+                let _ = old.close(Some(1000), Some("replaced"));
+                self.close_phones(4004, "offline");
+            }
+            let claim_for_meta = claim.clone();
+            storage.put("meta", &LinkMeta { claim, next_sid, last_seen: now }).await?;
+            let ws = pair.server;
+            self.state.accept_web_socket(&ws);
+            ws.serialize_attachment(&LinkRole::Desktop { claim: claim_for_meta, gone: false })?;
+            let id = self.state.id().name().unwrap_or_default();
+            send(&ws, &json!({ "t": "welcome", "id": id }));
+            return Response::from_websocket(pair.client);
+        }
+
+        let Some((desktop_ws, _)) = desktop else {
+            return self.reject_with_type(pair, json!({ "t": "offline" }), 4004, "offline");
+        };
+        let sockets = self.link_sockets();
+        let phones: Vec<_> = sockets.iter().filter_map(|(ws, r)| match r { LinkRole::Phone { sid, .. } => Some((ws.clone(), *sid)), _ => None }).collect();
+        if phones.len() >= 8 {
+            return self.reject_with_type(pair, json!({ "t": "busy" }), 4029, "busy");
+        }
+        let mut m = meta.unwrap_or(LinkMeta { claim: String::new(), next_sid: 1, last_seen: now });
+        let sid = allocate_sid(&mut m.next_sid, &phones.iter().map(|(_, sid)| *sid).collect::<Vec<_>>());
+        storage.put("meta", &m).await?;
+        let ws = pair.server;
+        self.state.accept_web_socket(&ws);
+        ws.serialize_attachment(&LinkRole::Phone { sid, gone: false })?;
+        send(&desktop_ws, &json!({ "t": "open", "sid": sid }));
+        send(&ws, &json!({ "t": "ready", "sid": sid }));
+        Response::from_websocket(pair.client)
+    }
+
+    async fn websocket_message(&self, ws: WebSocket, msg: WebSocketIncomingMessage) -> Result<()> {
+        let Some(role) = ws.deserialize_attachment::<LinkRole>()? else { return Ok(()) };
+        if role_gone(&role) { return Ok(()); }
+        let max = match role { LinkRole::Desktop { .. } => 128 * 1024 + 4, LinkRole::Phone { .. } => 128 * 1024 };
+        if let WebSocketIncomingMessage::Binary(ref bytes) = msg {
+            if bytes.len() > max { self.link_leave(&ws).await?; let _ = ws.close(Some(1009), Some("too_large")); return Ok(()); }
+        }
+        match role {
+            LinkRole::Phone { sid, .. } => if let WebSocketIncomingMessage::Binary(bytes) = msg {
+                let frame = pack_frame(sid, &bytes);
+                if let Some((desktop, _)) = self.link_sockets().into_iter().find(|(_, r)| matches!(r, LinkRole::Desktop { .. })) { let _ = desktop.send_with_bytes(frame); }
+            },
+            LinkRole::Desktop { .. } => match msg {
+                WebSocketIncomingMessage::Binary(bytes) => if let Some((sid, payload)) = unpack_frame(&bytes) {
+                    if let Some((phone, _)) = self.link_sockets().into_iter().find(|(_, r)| matches!(r, LinkRole::Phone { sid: x, .. } if *x == sid)) { let _ = phone.send_with_bytes(payload); }
+                },
+                WebSocketIncomingMessage::String(text) => if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    if v["t"] == "close" { if let Some(sid) = v["sid"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+                        if let Some((phone, mut r)) = self.link_sockets().into_iter().find(|(_, r)| matches!(r, LinkRole::Phone { sid: x, .. } if *x == sid)) { set_gone(&mut r); let _ = phone.serialize_attachment(&r); let _ = phone.close(Some(1000), Some("closed")); }
+                    }}
+                },
+            },
+        }
+        Ok(())
+    }
+
+    async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> { self.link_leave(&ws).await?; let _ = ws.close(Some(1000), Some("bye")); Ok(()) }
+    async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> { self.link_leave(&ws).await }
+}
+
+impl LinkRelay {
+    fn reject(&self, pair: WebSocketPair, code: &str, msg: &str, close: u16) -> Result<Response> {
+        self.reject_with_type(pair, json!({ "t": "error", "code": code, "msg": msg }), close, code)
+    }
+    fn reject_with_type(&self, pair: WebSocketPair, body: Value, close: u16, reason: &str) -> Result<Response> {
+        self.state.accept_web_socket(&pair.server); send(&pair.server, &body); pair.server.close(Some(close), Some(reason))?; Response::from_websocket(pair.client)
+    }
+    fn link_sockets(&self) -> Vec<(WebSocket, LinkRole)> {
+        self.state.get_websockets().into_iter().filter_map(|ws| { let r = ws.deserialize_attachment::<LinkRole>().ok().flatten()?; (!role_gone(&r)).then_some((ws, r)) }).collect()
+    }
+    fn mark_gone(&self, ws: &WebSocket) { if let Ok(Some(mut r)) = ws.deserialize_attachment::<LinkRole>() { set_gone(&mut r); let _ = ws.serialize_attachment(&r); } }
+    fn close_phones(&self, code: u16, reason: &str) { for (ws, r) in self.link_sockets() { if matches!(r, LinkRole::Phone { .. }) { self.mark_gone(&ws); let _ = ws.close(Some(code), Some(reason)); } } }
+    async fn link_leave(&self, ws: &WebSocket) -> Result<()> {
+        let Some(mut role) = ws.deserialize_attachment::<LinkRole>()? else { return Ok(()) };
+        if role_gone(&role) { return Ok(()); }
+        set_gone(&mut role); let _ = ws.serialize_attachment(&role);
+        match role {
+            LinkRole::Phone { sid, .. } => if let Some((desktop, _)) = self.link_sockets().into_iter().find(|(_, r)| matches!(r, LinkRole::Desktop { .. })) { send(&desktop, &json!({ "t": "close", "sid": sid })); },
+            LinkRole::Desktop { .. } => { if let Some(mut meta) = self.state.storage().get::<LinkMeta>("meta").await? { meta.last_seen = now(); self.state.storage().put("meta", &meta).await?; } self.close_phones(4004, "offline"); },
+        }
+        Ok(())
+    }
+}
+
+fn role_gone(r: &LinkRole) -> bool { match r { LinkRole::Desktop { gone, .. } | LinkRole::Phone { gone, .. } => *gone } }
+fn set_gone(r: &mut LinkRole) { match r { LinkRole::Desktop { gone, .. } | LinkRole::Phone { gone, .. } => *gone = true } }
+fn valid_device_id(s: &str) -> bool { s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()) }
+fn valid_claim(s: &str) -> bool { (16..=128).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()) }
+fn pack_frame(sid: u32, payload: &[u8]) -> Vec<u8> { let mut out = sid.to_be_bytes().to_vec(); out.extend_from_slice(payload); out }
+fn unpack_frame(frame: &[u8]) -> Option<(u32, &[u8])> { (frame.len() >= 4).then(|| (u32::from_be_bytes(frame[..4].try_into().unwrap()), &frame[4..])) }
+fn allocate_sid(next: &mut u32, active: &[u32]) -> u32 {
+    loop {
+        let sid = *next;
+        *next = next.wrapping_add(1);
+        if *next == 0 { *next = 1; }
+        if sid != 0 && !active.contains(&sid) { return sid; }
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn validates_device_ids_and_claims() {
+        assert!(valid_device_id("0123456789abcdef"));
+        assert!(!valid_device_id("0123456789abcde"));
+        assert!(!valid_device_id("0123456789abcdeg"));
+        assert!(valid_claim("0123456789abcdef"));
+        assert!(valid_claim(&"a".repeat(128)));
+        assert!(!valid_claim(&"a".repeat(15)));
+        assert!(!valid_claim(&"a".repeat(129)));
+        assert!(!valid_claim("0123456789abcdeg"));
+    }
+
+    #[test]
+    fn frames_keep_sid_big_endian_and_payload_opaque() {
+        let frame = pack_frame(0x0102_0304, &[0, 0xff, 7]);
+        assert_eq!(&frame[..4], &[1, 2, 3, 4]);
+        assert_eq!(unpack_frame(&frame), Some((0x0102_0304, &[0, 0xff, 7][..])));
+        assert_eq!(unpack_frame(&[0, 1, 2]), None);
+    }
 }
 
 /// Room-wide settings, kept in storage under "meta".

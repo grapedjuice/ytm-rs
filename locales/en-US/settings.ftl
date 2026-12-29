@@ -510,6 +510,17 @@ settings-stream-deck-playlists-desc = Let a Stream Deck plugin or other controll
 settings-link-phone = Aeri on your phone
 # A name, like the app's own.
 settings-link = Aeri Link
+settings-link-relay = Remote Connect (Relay)
+settings-link-relay-desc = Connect paired phones over Wi-Fi, cellular data, or a phone hotspot.
+settings-link-relay-url = Relay server URL
+settings-link-relay-url-desc = Enter the Aeri Connect relay address.
+settings-link-relay-enter-url = Enter a relay URL
+settings-link-relay-connecting = Connecting…
+settings-link-relay-connected = Connected
+settings-link-relay-error = Error: { $error }
+settings-link-remote-id = This computer's Remote ID
+settings-link-copy-id = Copy
+settings-link-id-copied = Remote ID copied.
 settings-link-desc = Play on this computer or a phone you pair, control either from the other and keep both in sync, on your home network.
 settings-link-pair = Pair a phone
 settings-link-pair-desc = Get a code to type on the phone. Both need to be on the same network.

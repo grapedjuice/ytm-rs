@@ -173,6 +173,7 @@ fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
         events,
         wake: Box::new(|| {}),
         position: Box::new(|| Some(4321)),
+        relay_status: Arc::new(Mutex::new(RelayStatus::Off)),
     })
 }
 
@@ -182,7 +183,7 @@ async fn desk() -> Desk {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let mut served = tokio::task::JoinSet::new();
-    served.spawn(accept(listener, shared.clone()));
+    served.spawn(accept(listener, shared.clone(), Arc::new(Semaphore::new(CONNECTIONS)), Arc::new(Semaphore::new(UNPROVEN))));
     Desk { shared, events: rx, port, _served: served }
 }
 
@@ -1078,15 +1079,15 @@ fn a_phone_is_told_the_addresses_it_can_reach() {
         ("vEthernet (WSL (Hyper-V firewall))", "172.28.64.1"),
         ("VirtualBox Host-Only Network", "192.168.56.1"),
         ("docker0", "172.17.0.1"),
-        // Nobody is let in from these.
+        // Tailscale's CGNAT address is reachable; public and duplicate addresses are not.
         ("Tailscale", "100.101.102.103"),
         ("wan", "203.0.113.7"),
         ("Ethernet", "192.168.1.210"),
         ("Ethernet", "192.168.1.210"),
     ];
     let found = || found.iter().map(|(name, at)| (*name, ip(at)));
-    assert_eq!(reachable(found(), Some(ip("192.168.1.210"))), [ip("192.168.1.210"), ip("192.168.86.38")]);
-    assert_eq!(reachable(found(), None), [ip("192.168.86.38"), ip("192.168.1.210")]);
+    assert_eq!(reachable(found(), Some(ip("192.168.1.210"))), [ip("192.168.1.210"), ip("192.168.86.38"), ip("100.101.102.103")]);
+    assert_eq!(reachable(found(), None), [ip("192.168.86.38"), ip("100.101.102.103"), ip("192.168.1.210")]);
     // A virtual switch that has the computer's real network.
     assert_eq!(reachable(found(), Some(ip("172.28.64.1")))[0], ip("172.28.64.1"));
     let many = (1..30).map(|n| ("Ethernet", Ipv4Addr::new(10, 0, 0, n)));
@@ -1528,4 +1529,162 @@ fn the_name_of_a_device_is_cut_and_cleaned() {
     assert_eq!(shown_name("  Pixel\u{202e} 9\n "), "Pixel 9");
     assert_eq!(shown_name(&"x".repeat(99)).len(), 40);
     assert!(!computer_name().is_empty());
+}
+
+#[test]
+fn allowed_peers_include_tailscale_cgnat() {
+    for ip in ["192.168.1.2", "10.0.0.3", "127.0.0.1", "169.254.2.1", "100.64.0.1", "100.127.255.254"] {
+        assert!(allowed_peer(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in ["8.8.8.8", "100.128.0.1"] {
+        assert!(!allowed_peer(ip.parse().unwrap()), "{ip}");
+    }
+}
+
+#[test]
+fn relay_urls_are_normalized_and_ids_are_grouped() {
+    assert_eq!(normalize_relay_url(" https://relay.example.com/ ").as_deref(), Some("wss://relay.example.com"));
+    assert_eq!(normalize_relay_url("http://localhost:8080/").as_deref(), Some("ws://localhost:8080"));
+    assert_eq!(normalize_relay_url("relay.example.com:443").as_deref(), Some("wss://relay.example.com:443"));
+    assert_eq!(normalize_relay_url("HTTPS://relay.example.com///").as_deref(), Some("wss://relay.example.com"));
+    assert_eq!(normalize_relay_url("relay.example.com///").as_deref(), Some("wss://relay.example.com"));
+    for bad in ["", "wss://", "wss://relay.example.com/a b", "ws://relay.example.com\n", "ftp://relay.example.com", "https://user:pass@relay.example.com", "wss://relay.example.com/path?token=x", "wss://relay.example.com/path#fragment"] {
+        assert_eq!(normalize_relay_url(bad), None, "{bad:?}");
+    }
+    assert_eq!(format_desktop_id(DESKTOP), "8899-aabb-ccdd-eeff");
+}
+
+#[tokio::test]
+async fn relay_pairs_and_carries_encrypted_sessions() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{accept_async, connect_async, tungstenite::Message};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let relay_task = tokio::spawn(async move {
+        let mut desktop = None;
+        while desktop.is_none() {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(tcp).await.unwrap();
+            ws.send(Message::Text(json!({"t":"welcome","id":DESKTOP}).to_string().into())).await.unwrap();
+            desktop = Some(ws);
+        }
+        let mut desktop = desktop.unwrap();
+        desktop.send(Message::Text(json!({"t":"open","sid":17}).to_string().into())).await.unwrap();
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut phone = accept_async(tcp).await.unwrap();
+        phone.send(Message::Text(json!({"t":"ready","sid":17}).to_string().into())).await.unwrap();
+        loop {
+            tokio::select! {
+                msg = phone.next() => match msg {
+                    Some(Ok(Message::Binary(bytes))) => { let mut frame = 17u32.to_be_bytes().to_vec(); frame.extend_from_slice(&bytes); if desktop.send(Message::Binary(frame.into())).await.is_err() { break; } }
+                    _ => break,
+                },
+                msg = desktop.next() => match msg {
+                    Some(Ok(Message::Binary(bytes))) if bytes.len() >= 4 => { if phone.send(Message::Binary(bytes[4..].to_vec().into())).await.is_err() { break; } }
+                    Some(Ok(Message::Text(text))) if serde_json::from_str::<Value>(&text).ok().is_some_and(|v| v["t"] == "close" && v["sid"] == 17) => { phone.send(Message::Text(text)).await.unwrap(); break; }
+                    Some(Ok(Message::Text(text))) if text == "ping" => {},
+                    Some(Ok(_)) => {},
+                    _ => break,
+                }
+            }
+        }
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut phone = accept_async(tcp).await.unwrap();
+        desktop.send(Message::Text(json!({"t":"open","sid":18}).to_string().into())).await.unwrap();
+        phone.send(Message::Text(json!({"t":"ready","sid":18}).to_string().into())).await.unwrap();
+        loop {
+            tokio::select! {
+                msg = phone.next() => match msg {
+                    Some(Ok(Message::Binary(bytes))) => { let mut frame = 18u32.to_be_bytes().to_vec(); frame.extend_from_slice(&bytes); if desktop.send(Message::Binary(frame.into())).await.is_err() { break; } }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {},
+                },
+                msg = desktop.next() => match msg {
+                    Some(Ok(Message::Binary(bytes))) if bytes.len() >= 4 => { if phone.send(Message::Binary(bytes[4..].to_vec().into())).await.is_err() { break; } }
+                    Some(Ok(Message::Text(text))) if text == "ping" => {},
+                    Some(Ok(_)) => {},
+                    _ => break,
+                }
+            }
+        }
+    });
+    let (events, event_rx) = unbounded();
+    let shared = shared(None, events);
+    *lock(&shared.code) = Some(Code { digits: CODE.to_owned(), until: Some(Instant::now() + CODE_FOR), tries: 0, serial: serial() });
+    let (relay_tx, relay_rx) = watch::channel(Some(format!("ws://{addr}")));
+    let relay_run = tokio::spawn(relay::run_relay(shared.clone(), Arc::new(Semaphore::new(CONNECTIONS)), Arc::new(Semaphore::new(UNPROVEN)), relay_rx));
+    tokio::time::timeout(Duration::from_secs(5), async { while *lock(&shared.relay_status) != RelayStatus::Connected { tokio::task::yield_now().await; } }).await.unwrap();
+
+    type PhoneWs = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+    async fn receive_json(phone: &mut PhoneWs, buffer: &mut Vec<u8>) -> Value {
+        loop {
+            if buffer.len() >= 4 {
+                let len = u32::from_be_bytes(buffer[..4].try_into().unwrap()) as usize;
+                if buffer.len() >= 4 + len {
+                    let payload = buffer.drain(..4 + len).skip(4).collect::<Vec<_>>();
+                    return serde_json::from_slice(&payload).unwrap();
+                }
+            }
+            if let Some(Ok(Message::Binary(bytes))) = phone.next().await { buffer.extend_from_slice(&bytes); }
+        }
+    }
+    async fn receive_preamble(phone: &mut PhoneWs, buffer: &mut Vec<u8>) {
+        while buffer.len() < PREAMBLE.len() {
+            if let Some(Ok(Message::Binary(bytes))) = phone.next().await { buffer.extend_from_slice(&bytes); }
+        }
+        assert_eq!(buffer.drain(..PREAMBLE.len()).collect::<Vec<_>>(), PREAMBLE);
+    }
+
+    let (mut phone, _) = connect_async(format!("ws://{addr}/phone")).await.unwrap();
+    let ready: Value = serde_json::from_str(phone.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(ready, json!({"t":"ready","sid":17}));
+    phone.send(Message::Binary(PREAMBLE.to_vec().into())).await.unwrap();
+    let mut buffer = Vec::new();
+    async fn send_json(phone: &mut PhoneWs, v: Value) { phone.send(Message::Binary(frame(&v.to_string()).into())).await.unwrap(); }
+    let srp = Srp::new(CODE, &[0x31; 16], &[0x42; 32]);
+    send_json(&mut phone, json!({"t":"pair","v":1,"id":PHONE,"name":"Pocket","salt":BASE64.encode(&srp.salt),"B":BASE64.encode(&srp.b_pub)})).await;
+    receive_preamble(&mut phone, &mut buffer).await;
+    let said = receive_json(&mut phone, &mut buffer).await;
+    let (m1, m2, _) = srp.meet(&BASE64.decode(said["A"].as_str().unwrap()).unwrap());
+    assert_eq!(BASE64.decode(said["M1"].as_str().unwrap()).unwrap(), m1);
+    send_json(&mut phone, json!({"t":"pair","M2":BASE64.encode(m2)})).await;
+    assert_eq!(receive_json(&mut phone, &mut buffer).await, json!({"t":"pair","ok":true}));
+    assert!(matches!(event_rx.try_recv(), Ok(Event::Paired { name }) if name == "Pocket"));
+    assert_eq!(lock(&shared.phones).len(), 1);
+    let key = BASE64.decode(&lock(&shared.phones)[0].key).unwrap();
+
+    let closed: Value = serde_json::from_str(phone.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(closed, json!({"t":"close","sid":17}));
+    drop(phone);
+    let (mut phone, _) = connect_async(format!("ws://{addr}/phone")).await.unwrap();
+    let ready: Value = serde_json::from_str(phone.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(ready, json!({"t":"ready","sid":18}));
+    phone.send(Message::Binary(PREAMBLE.to_vec().into())).await.unwrap();
+    let mut buffer = Vec::new();
+    let r = [0x55; 32];
+    let ours = Start { n: vec![0x33; 32], e: half(&r) };
+    send_json(&mut phone, json!({"t":"open","v":1,"id":PHONE,"n":BASE64.encode(&ours.n),"e":BASE64.encode(&ours.e)})).await;
+    receive_preamble(&mut phone, &mut buffer).await;
+    let said = receive_json(&mut phone, &mut buffer).await;
+    let theirs = Start { n: BASE64.decode(said["n"].as_str().unwrap()).unwrap(), e: BASE64.decode(said["e"].as_str().unwrap()).unwrap() };
+    let (p2d, d2p) = session_keys(&key, &meet(&r, &theirs.e).unwrap(), &ours, &theirs);
+    let mut cipher = Cipher::with(p2d, d2p);
+    let hello = cipher.seal(&frame(&json!({"t":"hello","app":"phone","ver":"1","name":"Pocket","now":1,"caps":["remote","play","control"],"mood":"good"}).to_string()));
+    phone.send(Message::Binary(hello.into())).await.unwrap();
+    let opened = tokio::time::timeout(Duration::from_secs(5), async { loop { if let Ok(Event::Open { .. }) = event_rx.try_recv() { break; } tokio::task::yield_now().await; } }).await;
+    assert!(opened.is_ok());
+    let sealed = cipher.seal(&frame(&json!({"t":"cmd","n":1,"k":"play"}).to_string()));
+    phone.send(Message::Binary(sealed.into())).await.unwrap();
+    let sealed = cipher.seal(&frame(&json!({"t":"queue"}).to_string()));
+    phone.send(Message::Binary(sealed.into())).await.unwrap();
+    let mut asks = Vec::new();
+    while asks.len() < 2 {
+        if let Ok(Event::Asked { ask, .. }) = event_rx.try_recv() { asks.push(ask); } else { tokio::task::yield_now().await; }
+    }
+    assert!(asks.iter().any(|a| matches!(a, Ask::Cmd { cmd: Cmd::Play, .. })));
+    assert!(asks.iter().any(|a| matches!(a, Ask::Queue)));
+    relay_tx.send(None).unwrap();
+    relay_run.abort();
+    relay_task.abort();
 }

@@ -655,6 +655,8 @@ pub struct App {
     /// Aeri Link, the paired phones' connection. Off until Connections enables it.
     phones: aerilink::Phones,
     link_enabled: bool,
+    link_relay_enabled: bool,
+    link_relay_url: String,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
     lastfm_busy: Arc<AtomicBool>,
@@ -1582,6 +1584,8 @@ impl App {
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let remote_playlists_enabled = get("remote_playlists_enabled").is_some_and(|v| v == "1");
         let link_enabled = get("link_enabled").is_some_and(|v| v == "1");
+        let link_relay_enabled = get("link_relay_enabled").is_some_and(|v| v == "1");
+        let link_relay_url = get("link_relay_url").unwrap_or_default();
         let link_stamp = get(crate::aerilink::STAMP).and_then(|v| v.parse().ok()).unwrap_or(0);
         let sing_on = get("sing_on").is_some_and(|v| v == "1");
         let sing_model = get("sing_model");
@@ -1675,6 +1679,8 @@ impl App {
             remote_playlists_enabled,
             phones: aerilink::Phones::new(link_stamp),
             link_enabled,
+            link_relay_enabled,
+            link_relay_url,
             lastfm_user: crate::lastfm::user(),
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
@@ -3925,6 +3931,8 @@ impl App {
         storage.set_string("remote_enabled", b(self.remote_enabled));
         storage.set_string("remote_playlists_enabled", b(self.remote_playlists_enabled));
         storage.set_string("link_enabled", b(self.link_enabled));
+        storage.set_string("link_relay_enabled", b(self.link_relay_enabled));
+        storage.set_string("link_relay_url", self.link_relay_url.clone());
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());

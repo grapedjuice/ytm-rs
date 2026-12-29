@@ -27,8 +27,11 @@
 //! The log has ids, kinds and counts, never a title, an address, a code or a key.
 
 mod ledger;
+mod relay;
 #[cfg(test)]
 mod tests;
+
+pub use relay::{RelayStatus, format_desktop_id, normalize_relay_url};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
@@ -43,10 +46,13 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use num_bigint::BigUint;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 use crate::airplay::pair::{self, Cipher};
 use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
@@ -401,6 +407,7 @@ struct Shared {
     wake: Box<dyn Fn() + Send + Sync>,
     /// Where the song playing is (ms), while one plays.
     position: Box<dyn Fn() -> Option<u64> + Send + Sync>,
+    relay_status: Arc<Mutex<RelayStatus>>,
 }
 
 /// What a click changes in the credential store is written by a thread of its own, one after
@@ -613,16 +620,33 @@ pub struct Link {
     event_tx: Sender<Event>,
     /// What `keep_plays` was last told, to start with.
     keeps_plays: bool,
+    relay_url: Mutex<Option<String>>,
+    relay_tx: watch::Sender<Option<String>>,
+    relay_status: Arc<Mutex<RelayStatus>>,
 }
 
 impl Default for Link {
     fn default() -> Self {
         let (event_tx, events) = unbounded();
-        Self { running: None, events, event_tx, keeps_plays: false }
+        let (relay_tx, _) = watch::channel(None);
+        Self { running: None, events, event_tx, keeps_plays: false, relay_url: Mutex::new(None), relay_tx, relay_status: Arc::new(Mutex::new(RelayStatus::Off)) }
     }
 }
 
 impl Link {
+    pub fn set_relay(&self, url: Option<String>) {
+        *lock(&self.relay_url) = url.clone();
+        self.relay_tx.send_replace(url);
+    }
+
+    pub fn relay_status(&self) -> RelayStatus {
+        lock(&self.relay_status).clone()
+    }
+
+    pub fn desktop_id(&self) -> Option<String> {
+        self.shared().map(|s| s.id.clone())
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.is_some()
     }
@@ -648,11 +672,14 @@ impl Link {
             events: self.event_tx.clone(),
             wake: Box::new(wake),
             position: Box::new(position),
+            relay_status: self.relay_status.clone(),
         });
         let (stop, stopped) = oneshot::channel();
+        self.relay_tx.send_replace(lock(&self.relay_url).clone());
+        let relay_rx = self.relay_tx.subscribe();
         let theirs = shared.clone();
         let spawned = std::thread::Builder::new().name("link".into()).spawn(move || match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(rt) => rt.block_on(run(theirs, stopped)),
+            Ok(rt) => rt.block_on(run(theirs, stopped, relay_rx)),
             Err(e) => log::warn!("link: {e}"),
         });
         match spawned {
@@ -885,23 +912,28 @@ fn shown_name(name: &str) -> String {
 
 // ---- the thread ----
 
-async fn run(shared: Arc<Shared>, stop: oneshot::Receiver<()>) {
+async fn run(shared: Arc<Shared>, stop: oneshot::Receiver<()>, relay_rx: watch::Receiver<Option<String>>) {
     // The credential store can take its time, or ask something first.
     shared.load_phones();
     // They're in the list from now on, and what's kept the same with them is looked at.
     (shared.wake)();
+    let (all, unproven) = (Arc::new(Semaphore::new(CONNECTIONS)), Arc::new(Semaphore::new(UNPROVEN)));
     let listen = async {
         let Some(listener) = bind().await else { return };
         let port = listener.local_addr().map_or(PORT, |a| a.port());
         log::info!("link: listening on port {port}");
         // Neither ends by itself. Gone with this, and with it the advertising.
-        tokio::join!(accept(listener, shared.clone()), advertise(&shared, port));
+        tokio::join!(accept(listener, shared.clone(), all.clone(), unproven.clone()), advertise(&shared, port));
     };
+    let relay_shared = shared.clone();
+    let relay = relay::run_relay(relay_shared, all.clone(), unproven.clone(), relay_rx);
     tokio::select! {
         // Stopped, or the app's side of it dropped.
         _ = stop => {}
-        () = listen => {}
+        _ = async { tokio::join!(listen, relay); } => {}
     }
+    *lock(&shared.relay_status) = RelayStatus::Off;
+    (shared.wake)();
     // When the ones still connected were last here.
     if !lock(&shared.phones).is_empty()
         && let Err(e) = shared.save_phones()
@@ -955,13 +987,21 @@ fn reachable<'a>(found: impl Iterator<Item = (&'a str, Ipv4Addr)>, main: Option<
     for (name, ip) in found {
         let name = name.to_ascii_lowercase();
         let real = Some(ip) == main || !VIRTUAL.iter().any(|v| name.starts_with(v));
-        if ip.is_private() && real && !all.contains(&ip) {
+        if (ip.is_private() || cgnat(ip)) && real && !all.contains(&ip) {
             all.push(ip);
         }
     }
     all.sort_by_key(|ip| Some(*ip) != main);
     all.truncate(ADDRESSES);
     all
+}
+
+fn cgnat(ip: Ipv4Addr) -> bool {
+    ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1])
+}
+
+fn allowed_peer(ip: IpAddr) -> bool {
+    crate::sources::nearby(ip) || matches!(ip, IpAddr::V4(v4) if cgnat(v4))
 }
 
 /// Has this computer in the phones' lists, with the addresses it has. When those change it's
@@ -1049,9 +1089,8 @@ impl Lines {
     }
 }
 
-async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+async fn accept(listener: TcpListener, shared: Arc<Shared>, all: Arc<Semaphore>, unproven: Arc<Semaphore>) {
     let lines = Arc::new(Mutex::new(Lines { said: 0, since: Instant::now() }));
-    let (all, unproven) = (Arc::new(Semaphore::new(CONNECTIONS)), Arc::new(Semaphore::new(UNPROVEN)));
     // Dropped with this, and every connection with it.
     let mut open = tokio::task::JoinSet::new();
     loop {
@@ -1067,7 +1106,7 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             },
             Some(_) = open.join_next() => continue,
         };
-        if !crate::sources::nearby(peer.ip()) {
+        if !allowed_peer(peer.ip()) {
             Lines::turned_away(&lines, "from outside the network");
             continue;
         }
@@ -1091,7 +1130,10 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
 
 /// Tells one that's too many so. What it says is read until it hangs up: closing with some of
 /// it unread would take back the answer.
-async fn turn_away(mut stream: TcpStream) {
+async fn turn_away<S>(mut stream: S)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     let mut busy = PREAMBLE.to_vec();
     busy.extend_from_slice(&frame(&json!({ "t": "no", "code": "busy" }).to_string()));
     let told = async {
@@ -1161,9 +1203,53 @@ type Said = Map<String, Value>;
 /// A connection, until it ends. `Err`: it didn't get to pair or to prove itself, for this
 /// reason.
 async fn serve(stream: TcpStream, shared: Arc<Shared>, trial: OwnedSemaphorePermit) -> Result<(), End> {
-    let until = Instant::now() + HANDSHAKE;
     let _ = stream.set_nodelay(true);
-    let (mut read, mut write) = stream.into_split();
+    let (read, write) = stream.into_split();
+    serve_parts(LinkRead::Tcp(read), LinkWrite::Tcp(write), shared, trial).await
+}
+
+enum LinkRead {
+    Tcp(OwnedReadHalf),
+    Relay(tokio::io::ReadHalf<tokio::io::DuplexStream>),
+}
+
+impl AsyncRead for LinkRead {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            Self::Tcp(read) => Pin::new(read).poll_read(cx, buf),
+            Self::Relay(read) => Pin::new(read).poll_read(cx, buf),
+        }
+    }
+}
+
+enum LinkWrite {
+    Tcp(OwnedWriteHalf),
+    Relay(tokio::io::WriteHalf<tokio::io::DuplexStream>),
+}
+
+impl AsyncWrite for LinkWrite {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        match &mut *self {
+            Self::Tcp(write) => Pin::new(write).poll_write(cx, buf),
+            Self::Relay(write) => Pin::new(write).poll_write(cx, buf),
+        }
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            Self::Tcp(write) => Pin::new(write).poll_flush(cx),
+            Self::Relay(write) => Pin::new(write).poll_flush(cx),
+        }
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match &mut *self {
+            Self::Tcp(write) => Pin::new(write).poll_shutdown(cx),
+            Self::Relay(write) => Pin::new(write).poll_shutdown(cx),
+        }
+    }
+}
+
+async fn serve_parts(mut read: LinkRead, mut write: LinkWrite, shared: Arc<Shared>, trial: OwnedSemaphorePermit) -> Result<(), End> {
+    let until = Instant::now() + HANDSHAKE;
     let first = timeout_at(until, async {
         write.write_all(&PREAMBLE).await?;
         let mut theirs = [0u8; PREAMBLE.len()];
@@ -1201,7 +1287,7 @@ fn object(bytes: &[u8]) -> Result<Said, End> {
 }
 
 /// A message before there are keys.
-async fn hear_plain(read: &mut OwnedReadHalf) -> Result<Said, End> {
+async fn hear_plain(read: &mut LinkRead) -> Result<Said, End> {
     let len = read.read_u32().await? as usize;
     if len == 0 || len > SMALL {
         return Err(End::Garbled);
@@ -1211,12 +1297,12 @@ async fn hear_plain(read: &mut OwnedReadHalf) -> Result<Said, End> {
     object(&bytes)
 }
 
-async fn say_plain(write: &mut OwnedWriteHalf, message: Value) -> Result<(), End> {
+async fn say_plain(write: &mut LinkWrite, message: Value) -> Result<(), End> {
     Ok(write.write_all(&frame(&message.to_string())).await?)
 }
 
 /// Sends a connection away, saying why. Nothing else is told: no name, no version.
-async fn refuse(write: &mut OwnedWriteHalf, code: &'static str) -> End {
+async fn refuse(write: &mut LinkWrite, code: &'static str) -> End {
     let _ = say_plain(write, json!({ "t": "no", "code": code })).await;
     let _ = write.shutdown().await;
     End::Refused(code)
@@ -1281,7 +1367,7 @@ fn pair_key(srp_key: &[u8], phone: &str, desktop: &str) -> [u8; 32] {
     pair::derive(srp_key, format!("{phone}{desktop}").as_bytes(), b"aeri-link pair")
 }
 
-async fn pair_phone(first: &Said, read: &mut OwnedReadHalf, write: &mut OwnedWriteHalf, shared: &Shared) -> Result<(), End> {
+async fn pair_phone(first: &Said, read: &mut LinkRead, write: &mut LinkWrite, shared: &Shared) -> Result<(), End> {
     same_version(first)?;
     let (id, name) = (phone_id(first)?, phone_name(first));
     let (salt, b_pub) = (bytes(first, "salt", 16..=16)?, bytes(first, "B", 1..=384)?);
@@ -1362,7 +1448,7 @@ fn session_keys(pair_key: &[u8], dh: &[u8], phone: &Start, desktop: &Start) -> (
 
 /// What's heard from a phone, once there are keys.
 struct Ear {
-    read: OwnedReadHalf,
+    read: LinkRead,
     cipher: Cipher,
     raw: Vec<u8>,
     plain: Vec<u8>,
@@ -1402,7 +1488,7 @@ impl Ear {
 
 /// What's said to a phone, once there are keys.
 struct Mouth {
-    write: OwnedWriteHalf,
+    write: LinkWrite,
     cipher: Cipher,
     last: Instant,
 }
@@ -1442,7 +1528,7 @@ struct Proven {
     caps: Caps,
 }
 
-async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shared: &Shared) -> Result<Proven, End> {
+async fn open(first: &Said, read: LinkRead, mut write: LinkWrite, shared: &Shared) -> Result<Proven, End> {
     same_version(first)?;
     let id = phone_id(first)?;
     let theirs = Start { n: bytes(first, "n", 32..=32)?, e: bytes(first, "e", 384..=384)? };

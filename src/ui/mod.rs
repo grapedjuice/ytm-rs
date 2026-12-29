@@ -4210,6 +4210,9 @@ struct Session {
     /// Songs the user explicitly queued (`Entry::queued`), kept across restarts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queued: Vec<String>,
+    /// Places in `queue` of the songs a radio added (`Entry::radio`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    radio: Vec<usize>,
     /// Started from a hidden artist's own page or album (`Queue::hidden_asked`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden_asked: bool,
@@ -4694,11 +4697,11 @@ mod session_tests {
     fn sessions_saved_before_song_versions_still_load() {
         let old = r#"{"queue":[{"id":"a","title":"A","artists":[],"album":null,"duration":null,"thumbs":[],"track_nr":null,"plays":null}],"index":0,"position_ms":5000,"duration_ms":0}"#;
         let s: Session = serde_json::from_str(old).unwrap();
-        assert!(!s.queue[0].music_video && !s.queue[0].explicit && s.playing_as.is_none());
+        assert!(!s.queue[0].music_video && !s.queue[0].explicit && s.playing_as.is_none() && s.radio.is_empty());
         // A song (or a session without a song version) saves as before, so an older
         // version, or a jam guest on one, reads it too.
         let saved = serde_json::to_string(&s).unwrap();
-        assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("playing_as") && !saved.contains("source_title"), "{saved}");
+        assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("playing_as") && !saved.contains("source_title") && !saved.contains("radio"), "{saved}");
         let video = Track { music_video: true, explicit: true, ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
         assert!(back.music_video && back.explicit);
@@ -4707,6 +4710,43 @@ mod session_tests {
         let stand_in = Track { stands_for: Some("u6Pr452s_2s".into()), ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&stand_in).unwrap()).unwrap();
         assert_eq!(back.stands_for.as_deref(), Some("u6Pr452s_2s"));
+    }
+
+    /// Autoplay's songs are still autoplay's after a restart: songs added go ahead of them, and
+    /// a mix takes them out, but not the same song added by hand.
+    #[test]
+    fn a_restart_keeps_which_songs_a_radio_added() {
+        let track = |id: &str| Track { id: id.into(), title: id.into(), explicit: id.starts_with("explicit"), ..Default::default() };
+        let ids = |q: &queue::Queue| q.entries.iter().map(|e| e.track.id.clone()).collect::<Vec<_>>();
+        // More songs before the current one than are saved, so places in the queue and in what's saved differ.
+        let mut songs: Vec<Track> = (0..80).map(|i| track(&format!("s{i}"))).collect();
+        songs.extend([track("explicit"), track("now")]);
+        let mut q = queue::Queue::new(Repeat::Off);
+        assert!(q.replace(songs, 81, None));
+        q.add_radio("now", vec![track("r1"), track("explicit2"), track("r2"), track("r3")]);
+        q.enqueue(track("r2"));
+
+        let (queue, index) = q.saved().unwrap();
+        let session = Session { queue, index, queued: q.saved_queued(), radio: q.saved_radio(), ..serde_json::from_str(r#"{"queue":[],"index":0,"position_ms":0,"duration_ms":0}"#).unwrap() };
+        let s: Session = serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
+
+        // Explicit songs were hidden since: they go, and the marks stay on their songs.
+        let mut back = queue::Queue::new(Repeat::Off);
+        back.hide_explicit = true;
+        back.adopt(queue::with_radio(s.queue, &s.radio), s.index, None);
+        back.restore_queued(s.queued);
+        assert_eq!(back.current().unwrap().id, "now");
+        let to_come = |q: &queue::Queue| ids(q).split_off(q.index.unwrap() + 1);
+        assert_eq!(to_come(&back), ["r2", "r1", "r2", "r3"]);
+        // Only the one added by hand is kept when something else plays.
+        assert_eq!(back.queued_to_come().len(), 1);
+        back.enqueue(track("x"));
+        assert_eq!(to_come(&back), ["r2", "x", "r1", "r2", "r3"]);
+        back.take_mix(None, "now", &[track("m1")]);
+        back.add_radio("now", vec![track("m1")]);
+        assert_eq!(to_come(&back), ["r2", "x", "m1"]);
+        // A place past the end names nothing.
+        assert!(queue::with_radio(vec![track("a")], &[1, 9]).iter().all(|e| !e.radio));
     }
 }
 

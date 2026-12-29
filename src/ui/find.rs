@@ -179,12 +179,24 @@ impl ListFind {
         if self.held.as_ref() == Some(page) {
             return Sort::Default;
         }
-        list_id(page).and_then(|id| self.sorts.iter().find(|(k, _)| *k == id)).map_or(Sort::Default, |(_, s)| *s)
+        list_id(page).map_or(Sort::Default, |id| self.sort_by_id(&id))
+    }
+
+    /// How a list with remembered `id` is sorted.
+    pub fn sort_by_id(&self, id: &str) -> Sort {
+        self.sorts.iter().find(|(k, _)| k == id).map_or(Sort::Default, |(_, s)| *s)
     }
 
     /// Sort `page`'s list, remembered for next time.
     pub fn set_sort(&mut self, page: &Page, sort: Sort) {
-        let Some(id) = list_id(page) else { return };
+        if let Some(id) = list_id(page) {
+            self.set_sort_by_id(id, sort);
+        }
+    }
+
+    /// Sort a list with remembered `id`.
+    pub fn set_sort_by_id(&mut self, id: impl Into<String>, sort: Sort) {
+        let id = id.into();
         self.sorts.retain(|(k, _)| *k != id);
         if sort != Sort::Default {
             self.sorts.insert(0, (id, sort));
@@ -209,7 +221,15 @@ impl ListFind {
 
     /// The Library grid on `page` in its sorted order, as indices into `cards`.
     pub fn cards(&self, page: &Page, cards: &[Card]) -> Rc<[usize]> {
-        let sort = self.sort(page);
+        self.cards_sorted(self.sort(page), cards)
+    }
+
+    /// A card grid with remembered sort `id`, in its sorted order.
+    pub fn cards_by_id(&self, id: &str, cards: &[Card]) -> Rc<[usize]> {
+        self.cards_sorted(self.sort_by_id(id), cards)
+    }
+
+    fn cards_sorted(&self, sort: Sort, cards: &[Card]) -> Rc<[usize]> {
         if !matches!(sort, Sort::Title | Sort::TitleDesc) {
             return (0..cards.len()).collect::<Vec<_>>().into();
         }

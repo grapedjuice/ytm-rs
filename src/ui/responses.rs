@@ -16,7 +16,7 @@ use crate::remote::{Cmd, RepeatMode};
 use super::dialogs::DownloadConfirmation;
 use super::history_pages::HistoryPages;
 use super::playback::strip_not_interested;
-use super::{Action, App, Dialog, HISTORY_LIST, HistoryState, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HISTORY_LIST, HistoryState, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, UploadsTab, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -553,11 +553,24 @@ impl App {
             }
             Resp::UploadDeleted(t) => {
                 self.set_uploads(t);
+                self.invalidate_upload_grids();
                 self.toast(crate::tr!("status-upload-deleted"));
             }
             Resp::Uploads(t) => {
                 self.set_uploads(t);
-                if self.page == Page::Library(LibTab::Uploads) {
+                if self.page == Page::Library(LibTab::Uploads) && self.uploads_tab == UploadsTab::Songs {
+                    self.loading = false;
+                }
+            }
+            Resp::UploadAlbums(cards) => {
+                self.upload_albums = Some(cards);
+                if self.page == Page::Library(LibTab::Uploads) && self.uploads_tab == UploadsTab::Albums {
+                    self.loading = false;
+                }
+            }
+            Resp::UploadArtists(cards) => {
+                self.upload_artists = Some(cards);
+                if self.page == Page::Library(LibTab::Uploads) && self.uploads_tab == UploadsTab::Artists {
                     self.loading = false;
                 }
             }
@@ -608,6 +621,9 @@ impl App {
                 self.download_confirmations.push(DownloadConfirmation { target, title, tracks, count, kept: kept.is_some(), manual: kept.is_none() });
             }
             Resp::Uploaded { done, failed } => {
+                if done > 0 {
+                    self.invalidate_upload_grids();
+                }
                 self.toast(match (done, failed.len()) {
                     (_, 0) => crate::tr!("status-upload-complete", count = done),
                     (0, _) => crate::tr!("status-upload-failed", details = failed.join(", ")),
@@ -1211,6 +1227,22 @@ impl App {
         self.uploads = Some(t);
     }
 
+    /// Drop stale upload grids, or reload the one currently on screen so it stays filled
+    /// until the replacement arrives.
+    fn invalidate_upload_grids(&mut self) {
+        let on_uploads = self.page == Page::Library(LibTab::Uploads);
+        if on_uploads && self.uploads_tab == UploadsTab::Albums {
+            self.backend.request(Req::UploadAlbums);
+        } else {
+            self.upload_albums = None;
+        }
+        if on_uploads && self.uploads_tab == UploadsTab::Artists {
+            self.backend.request(Req::UploadArtists);
+        } else {
+            self.upload_artists = None;
+        }
+    }
+
     fn on_offline(&mut self, load: Option<u64>, browsing: bool) {
         let on_downloads = self.page == Page::Library(LibTab::Downloads);
         self.end_waits(load, true);
@@ -1547,6 +1579,8 @@ impl App {
         self.history_asked.clear();
         self.listen_again = None;
         self.uploads = None;
+        self.upload_albums = None;
+        self.upload_artists = None;
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
         self.artist = None;

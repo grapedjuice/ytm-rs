@@ -76,6 +76,10 @@ pub enum Req {
     ListenAgainMore(String),
     /// Songs the account uploaded to YouTube Music.
     Uploads,
+    /// Albums from the account's uploaded songs.
+    UploadAlbums,
+    /// Artists from the account's uploaded songs.
+    UploadArtists,
     /// The signed-in account's name and photo.
     Account,
     /// The channels the signed-in Google account can act as.
@@ -240,7 +244,7 @@ impl Req {
             Req::Library => crate::tr!("nav-library"),
             Req::History | Req::HistoryMore(_) => crate::tr!("nav-history"),
             Req::ListenAgain(..) | Req::ListenAgainMore(_) => crate::tr!("nav-listen-again"),
-            Req::Uploads => crate::tr!("nav-uploads"),
+            Req::Uploads | Req::UploadAlbums | Req::UploadArtists => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
             Req::SwitchChannel { .. } => crate::tr!("backend-channel-switch"),
@@ -298,7 +302,7 @@ impl Req {
     /// listener asked for. Some are asked for without a visit: Home and the library at
     /// launch, the playlists kept downloaded.
     fn browses(&self) -> bool {
-        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore(..) | Req::Mood(_) | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::Playlist { .. } | Req::Library | Req::History | Req::HistoryMore(_) | Req::ListenAgain(..) | Req::ListenAgainMore(_) | Req::Uploads)
+        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore(..) | Req::Mood(_) | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::Playlist { .. } | Req::Library | Req::History | Req::HistoryMore(_) | Req::ListenAgain(..) | Req::ListenAgainMore(_) | Req::Uploads | Req::UploadAlbums | Req::UploadArtists)
     }
 
     /// Background requests fail quietly (logged, no toast).
@@ -689,6 +693,8 @@ pub enum Resp {
     /// The next page of Listen again's own page; `token` is the page it was asked by.
     ListenAgainMore { token: String, cards: Vec<Card>, continuation: Option<String> },
     Uploads(Vec<Track>),
+    UploadAlbums(Vec<Card>),
+    UploadArtists(Vec<Card>),
     /// An upload was deleted: the uploads as they are now.
     UploadDeleted(Vec<Track>),
     Account { name: Option<String>, photo: Option<String> },
@@ -845,6 +851,8 @@ impl Resp {
                 | Resp::ListenAgain { .. }
                 | Resp::ListenAgainMore { .. }
                 | Resp::Uploads(_)
+                | Resp::UploadAlbums(_)
+                | Resp::UploadArtists(_)
                 | Resp::Account { .. }
                 | Resp::Channels(_)
                 | Resp::ServerQueue(_)
@@ -1979,6 +1987,8 @@ impl Backend {
                     Resp::ListenAgainMore { token, cards: page.cards, continuation: page.continuation }
                 }
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
+                Req::UploadAlbums => Resp::UploadAlbums(ytm::upload_albums(api).await?),
+                Req::UploadArtists => Resp::UploadArtists(ytm::upload_artists(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;
                     Resp::Account { name, photo }

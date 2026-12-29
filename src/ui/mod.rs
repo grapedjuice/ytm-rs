@@ -141,6 +141,26 @@ pub enum LibTab {
     Cached,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum UploadsTab {
+    #[default]
+    Songs,
+    Albums,
+    Artists,
+}
+
+impl UploadsTab {
+    pub(super) const ALL: [Self; 3] = [Self::Songs, Self::Albums, Self::Artists];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Songs => crate::tr!("nav-songs"),
+            Self::Albums => crate::tr!("nav-albums"),
+            Self::Artists => crate::tr!("nav-artists"),
+        }
+    }
+}
+
 impl LibTab {
     pub(super) const ALL: [Self; 10] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
@@ -823,6 +843,9 @@ pub struct App {
     /// The last request for it: an earlier one's late answer is dropped.
     listen_again_asked: u64,
     uploads: Option<Vec<Track>>,
+    uploads_tab: UploadsTab,
+    upload_albums: Option<Vec<Card>>,
+    upload_artists: Option<Vec<Card>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
     /// Library › Cached, read from the folder when the tab opens.
@@ -1760,6 +1783,9 @@ impl App {
             listen_again: None,
             listen_again_asked: 0,
             uploads: None,
+            uploads_tab: UploadsTab::default(),
+            upload_albums: None,
+            upload_artists: None,
             downloads: None,
             cached: None,
             kept_named: None,
@@ -2440,7 +2466,11 @@ impl App {
             Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
             // Going back to it keeps the pages loaded so far (see `reload_listen_again`).
             Page::ListenAgain(params) if self.logged_in && !self.listen_again_loaded(params) => Some(self.listen_again_req(params.clone())),
-            Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
+            Page::Library(LibTab::Uploads) if self.logged_in => Some(match self.uploads_tab {
+                UploadsTab::Songs => Req::Uploads,
+                UploadsTab::Albums => Req::UploadAlbums,
+                UploadsTab::Artists => Req::UploadArtists,
+            }),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {
                     self.visit_list(LIKED_MUSIC, false);
@@ -2477,7 +2507,11 @@ impl App {
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
             Page::Library(LibTab::History) => self.history.is_some(),
             Page::ListenAgain(params) => self.listen_again_loaded(params),
-            Page::Library(LibTab::Uploads) => self.uploads.is_some(),
+            Page::Library(LibTab::Uploads) => match self.uploads_tab {
+                UploadsTab::Songs => self.uploads.is_some(),
+                UploadsTab::Albums => self.upload_albums.is_some(),
+                UploadsTab::Artists => self.upload_artists.is_some(),
+            },
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads | LibTab::Cached) => true,

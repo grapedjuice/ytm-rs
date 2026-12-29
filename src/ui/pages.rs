@@ -4661,6 +4661,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.quality_badge, tr!("settings-quality-badge"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-np-playlist"), Some(tr!("settings-np-playlist-desc")), |ui| {
+            toggle(ui, &mut app.np_playlist, tr!("settings-np-playlist"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
         });

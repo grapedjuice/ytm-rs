@@ -450,8 +450,48 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, title_badge, switch_at)
     };
+    if app.np_playlist && app.np_tab != NpTab::UpNext && !(app.queue_open && app.queue_beside()) {
+        playlist_link(app, ui, header, extras, switch_at);
+    }
     if switch && clears_switch(extras, switch_at) {
         song_video_switch(app, ui, header);
+    }
+}
+
+/// Leave the close arrow and window controls clear, even as the extras slide out.
+fn playlist_width(header: Rect, left: f32, extras: Rect, switch_at: Option<Rect>) -> f32 {
+    let mut right = header.center().x.min(extras.left() - 12.0);
+    if let Some(switch) = switch_at.filter(|s| s.intersects(header)) {
+        right = right.min(switch.left() - 12.0);
+    }
+    (right - left).min(360.0)
+}
+
+fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_at: Option<Rect>) {
+    use super::PlayingOrigin;
+    let Some((label, name, Some(origin))) = app.playing_from() else { return };
+    let (PlayingOrigin::Target(crate::model::Target::Playlist(id)) | PlayingOrigin::OfflinePlaylist(id)) = &origin else { return };
+    if crate::ytm::is_show(id) || app.opened(id).is_some_and(|o| o.c.is_show()) {
+        return;
+    }
+    let x = header.left() + super::titlebar::left_gap(ui.ctx(), header, 0.0) + 52.0;
+    let width = playlist_width(header, x, extras, switch_at);
+    if width < 80.0 {
+        return;
+    }
+    let y = header.center().y;
+    let (top, cut) = widgets::text_at_elided(ui, pos2(x, y - 17.0), label, theme::regular(12.0), theme::text_dim(), width);
+    let (bottom, elided) = widgets::text_at_elided(ui, pos2(x, y - 2.0), &name, theme::semibold(14.0), theme::text(), width);
+    let link = ui.interact(top.union(bottom), ui.scope_id().with("np-playlist"), Sense::click());
+    let link = named(link, &format!("{label} {name}")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if link.hovered() {
+        ui.painter().hline(bottom.x_range(), bottom.bottom(), egui::Stroke::new(1.0, theme::text()));
+    }
+    if link.clicked() {
+        app.actions.push(Action::OpenPlayingFrom(origin));
+    }
+    if cut || elided {
+        link.on_hover_text(format!("{label} {name}"));
     }
 }
 
@@ -3188,6 +3228,17 @@ mod tests {
         assert!(!skips(&prefs, None, Some(extras("other", Some("de")))));
         prefs.skip_translation.clear();
         assert!(!skips(&prefs, None, Some(extras("v", Some("de")))));
+    }
+
+    #[test]
+    fn playlist_link_leaves_room_for_header_controls_but_ignores_a_corner_switch() {
+        use egui::{Rect, pos2, vec2};
+        let header = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 44.0));
+        let switch = Rect::from_center_size(header.center(), vec2(170.0, 44.0));
+        let width = |extras, at| super::playlist_width(header, 52.0, extras, Some(at));
+        assert_eq!(width(Rect::NOTHING, switch), 151.0);
+        assert_eq!(width(Rect::NOTHING, switch.translate(vec2(0.0, 400.0))), 248.0);
+        assert!(width(switch.translate(vec2(-90.0, 0.0)), switch) < 80.0);
     }
 
     #[test]

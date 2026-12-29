@@ -4739,6 +4739,8 @@ mod session_tests {
         let to_come = |q: &queue::Queue| ids(q).split_off(q.index.unwrap() + 1);
         assert_eq!(to_come(&back), ["r2", "r1", "r2", "r3"]);
         // Only the one added by hand is kept when something else plays.
+        let copies: Vec<_> = back.entries.iter().filter(|e| e.track.id == "r2").map(|e| (e.queued, e.radio)).collect();
+        assert_eq!(copies, [(true, false), (false, true)]);
         assert_eq!(back.queued_to_come().len(), 1);
         back.enqueue(track("x"));
         assert_eq!(to_come(&back), ["r2", "x", "r1", "r2", "r3"]);

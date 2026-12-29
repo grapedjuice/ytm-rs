@@ -2699,15 +2699,45 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
 
     card_seek(app, ui, Rect::from_min_max(pos2(l, top + 146.0), pos2(rt, top + 146.0)), track.as_ref());
 
-    // Shuffle, previous, play, next, repeat.
+    // Shuffle (Off -> Shuffle -> Smart shuffle when enabled), previous, play, next, repeat.
     let cy = top + 192.0;
     let cx = cr.center().x;
     let spos = pos2(cx - 104.0, cy);
-    if button(ui, spos, icon::SHUFFLE, 16.0, crate::tr!("ui-shuffle"), app.queue.shuffled()) {
-        app.toggle_shuffle();
-    }
-    if app.queue.shuffled() {
+    let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
+    let shuffle_mode = if app.queue.shuffled() {
+        if smart_ok && app.smart_shuffle { super::ShuffleState::Smart } else { super::ShuffleState::On }
+    } else {
+        super::ShuffleState::Off
+    };
+    let shuffle_active = shuffle_mode != super::ShuffleState::Off;
+    let shuffle_tip = match (shuffle_mode, smart_ok) {
+        (super::ShuffleState::Off, _) => crate::tr!("settings-shuffle-tip-off"),
+        (super::ShuffleState::On, true) => crate::tr!("settings-shuffle-tip-on-smart"),
+        (super::ShuffleState::On, false) => crate::tr!("settings-shuffle-tip-on"),
+        (super::ShuffleState::Smart, _) => crate::tr!("settings-shuffle-tip-smart"),
+    };
+    let srect = Rect::from_center_size(spos, Vec2::splat(32.0));
+    let mut schild = ui.new_child(egui::UiBuilder::new().max_rect(srect));
+    let sresp = if shuffle_mode == super::ShuffleState::Smart {
+        let resp = schild.interact(srect, ui.scope_id().with("card-smart-shuffle"), Sense::click());
+        let resp = named(resp, shuffle_tip).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(shuffle_tip);
+        let h = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.12);
+        let fg = app.accent_color().lerp_to_gamma(theme::text(), h * 0.25);
+        super::vector::lucide(&schild, super::vector::SMART_SHUFFLE, srect.center(), 16.0, fg);
+        resp
+    } else {
+        widgets::icon_button(&mut schild, icon::SHUFFLE, 16.0, shuffle_tip, shuffle_active)
+    };
+    if shuffle_active {
         ui.painter().circle_filled(spos + vec2(0.0, 15.0), 2.0, app.accent_color());
+    }
+    if sresp.clicked() {
+        let next = match (shuffle_mode, smart_ok) {
+            (super::ShuffleState::Off, _) => super::ShuffleState::On,
+            (super::ShuffleState::On, true) => super::ShuffleState::Smart,
+            (super::ShuffleState::On, false) | (super::ShuffleState::Smart, _) => super::ShuffleState::Off,
+        };
+        app.actions.push(Action::SetShuffleMode(next));
     }
     if button(ui, pos2(cx - 54.0, cy), icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), false) && enabled {
         app.prev();

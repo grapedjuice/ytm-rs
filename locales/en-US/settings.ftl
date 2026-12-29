@@ -363,6 +363,7 @@ settings-earlier = Earlier
 settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
 settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the ⋯ menu in Now playing picks a different one for a single song.
+settings-lyrics-sources-no-key = Better Lyrics, BiniLyrics, QQ Music (Portato) and KuGou (Legato) only work in official Aeri releases. The other sources work here too.
 settings-lower = Lower
 settings-higher = Higher
 

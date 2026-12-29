@@ -271,12 +271,13 @@ impl App {
             }
             Action::Enqueue(t) => {
                 let entry = super::jam::host_entry(self, t, false);
+                let next = self.queue.upcoming().map(|t| t.id.clone());
                 let start = if self.queue_up_next { self.queue.enqueue_up_next(entry) } else { self.queue.enqueue(entry) };
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
-                } else if self.queue_up_next {
+                } else if self.queue_up_next || self.queue.upcoming().map(|t| &t.id) != next.as_ref() {
                     self.prefetch_next();
                 }
             }
@@ -826,7 +827,7 @@ impl App {
     }
 
     /// An album's or playlist's songs after the current one (`next`), in their order, or at
-    /// the end of the queue. Nothing playing, they start.
+    /// the end of the queue, ahead of autoplay's. Nothing playing, they start.
     pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool) {
         let hidden = self.hide_explicit;
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).collect();
@@ -841,6 +842,7 @@ impl App {
         }
         // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
         let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
+        let was_next = self.queue.upcoming().map(|t| t.id.clone());
         let start = if !next && self.queue_up_next {
             self.queue.add_many_up_next(entries)
         } else {
@@ -850,7 +852,7 @@ impl App {
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
         if start {
             self.play_current();
-        } else if next || self.queue_up_next {
+        } else if next || self.queue_up_next || self.queue.upcoming().map(|t| &t.id) != was_next.as_ref() {
             self.prefetch_next();
         }
     }

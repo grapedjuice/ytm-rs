@@ -1396,6 +1396,19 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, song: &Track, angle: f32, tint:
     true
 }
 
+const CARD_SUBTITLE_OFFSET: f32 = 14.0;
+const CARD_MENU_SIZE: f32 = 30.0;
+const CARD_SUBTITLE_CENTER: f32 = 8.0;
+
+/// Reserve two title lines on every card so the shelf stays level. The menu centered
+/// on the subtitle extends below the text and its entire hit area must fit too.
+pub(super) fn card_caption_height(ui: &Ui) -> f32 {
+    let cl = &crate::preset::active().app.card_look;
+    let font = theme::weighted(cl.title_weight, cl.title_px);
+    let line = ui.fonts_mut(|f| f.row_height(&font)).ceil();
+    CARD_SUBTITLE_OFFSET + 2.0 * line + CARD_SUBTITLE_CENTER + CARD_MENU_SIZE / 2.0
+}
+
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
 /// `card_menu_contents`.
 pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
@@ -1405,7 +1418,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
 /// [`card`] with an explicit image size (`size.x × size.y`), using 16:9 framing when `wide`.
 pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     let (width, img_h) = (size.x, size.y);
-    let height = img_h + 58.0;
+    let height = img_h + card_caption_height(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
@@ -1496,17 +1509,19 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let tcolor = theme::text();
     let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
     let title_h = title.size().y;
-    let title_pos = pos2(rect.left(), img.bottom() + 10.0);
+    // Don't let a cover that grows on hover push the menu past the bottom.
+    let caption_top = img.bottom().min(rect.top() + img_h);
+    let title_pos = pos2(rect.left(), caption_top + 10.0);
     galley_tipped(ui, title_pos, title, tcolor, &c.title);
-    let sub_y = img.bottom() + 14.0 + title_h;
+    let sub_y = caption_top + CARD_SUBTITLE_OFFSET + title_h;
     // A playlist kept downloaded is marked at the start of its subtitle.
     let mark_w = if kept_downloaded(ui, &c.target) { DOWNLOAD_MARK_W } else { 0.0 };
     if mark_w > 0.0 {
-        download_mark(ui, rect.left(), sub_y + 8.0, 1.0);
+        download_mark(ui, rect.left(), sub_y + CARD_SUBTITLE_CENTER, 1.0);
     }
     linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + CARD_SUBTITLE_CENTER), Vec2::splat(CARD_MENU_SIZE));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
     menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
@@ -4467,6 +4482,23 @@ mod time_tests {
         });
         out.textures_delta.clear();
     }
+}
+
+#[test]
+fn a_wrapped_card_title_leaves_the_whole_menu_inside_the_card() {
+    let ctx = egui::Context::default();
+    let cl = &crate::preset::active().app.card_look;
+    let font = theme::weighted(cl.title_weight, cl.title_px);
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("title".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"))));
+    fonts.families.insert(font.family.clone(), vec!["title".into()]);
+    ctx.set_fonts(fonts);
+    ctx.run_ui(egui::RawInput::default(), |ui| {
+        let title = galley_wrapped(ui, "A Summer in the Northern Mountains", font.clone(), egui::Color32::WHITE, 180.0, 2);
+        assert_eq!(title.rows.len(), 2);
+        let menu_bottom = CARD_SUBTITLE_OFFSET + title.size().y + CARD_SUBTITLE_CENTER + CARD_MENU_SIZE / 2.0;
+        assert!(menu_bottom <= card_caption_height(ui));
+    }).textures_delta.clear();
 }
 
 #[cfg(test)]

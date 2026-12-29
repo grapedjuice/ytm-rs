@@ -364,10 +364,11 @@ fn overview(app: &mut App, ui: &mut Ui, s: &Stats, accent: Color32) {
     let age = app.recap.since.map_or(f64::INFINITY, |x| now - x.2);
     ui.add_space(34.0);
     let top = lead_cards(s);
+    let caption = widgets::card_caption_height(ui);
     if w >= 900.0 {
         let left = (w * 0.36).clamp(330.0, 480.0);
         let gap = 48.0;
-        let m = Mosaic::fit(w - left - gap, top.len());
+        let m = Mosaic::fit(w - left - gap, top.len(), caption);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             column(ui, left, |ui| statement(app, ui, s, m.big));
@@ -376,7 +377,7 @@ fn overview(app: &mut App, ui: &mut Ui, s: &Stats, accent: Color32) {
     } else {
         statement(app, ui, s, 0.0);
         ui.add_space(36.0);
-        albums(ui, &top, &Mosaic::fit(w, top.len()), &app.liked, &mut acts);
+        albums(ui, &top, &Mosaic::fit(w, top.len(), caption), &app.liked, &mut acts);
     }
     ui.add_space(SECTION);
     timeline(ui, s, age, &mut acts);
@@ -587,12 +588,10 @@ impl Mosaic {
     /// Between the two rows: a long name's second line comes close to the row below.
     const ROW_GAP: f32 = 26.0;
     const BIG_GAP: f32 = 20.0;
-    /// What a card's text takes under its picture.
-    const TEXT: f32 = 58.0;
 
     /// The most small ones that fill the width `w` with the big one, of `cards` in all.
-    fn fit(w: f32, cards: usize) -> Self {
-        let small = |n: usize| (w - Self::BIG_GAP - Self::TEXT - Self::ROW_GAP - Self::GAP * (n as f32 - 1.0)) / (n as f32 + 2.0);
+    fn fit(w: f32, cards: usize, caption: f32) -> Self {
+        let small = |n: usize| (w - Self::BIG_GAP - caption - Self::ROW_GAP - Self::GAP * (n as f32 - 1.0)) / (n as f32 + 2.0);
         // Past four in a row they only get smaller and busier, so more come in once four
         // have grown as large as they get.
         let fits = (1..=8).rev().find(|n| small(*n) >= if *n > 4 { 150.0 } else { 120.0 }).unwrap_or(1);
@@ -601,7 +600,7 @@ impl Mosaic {
             return Self { big: w.min(360.0), side: 0.0, n };
         }
         let side = small(n).clamp(60.0, 176.0).floor();
-        Self { big: 2.0 * side + Self::TEXT + Self::ROW_GAP, side, n }
+        Self { big: 2.0 * side + caption + Self::ROW_GAP, side, n }
     }
 }
 
@@ -802,7 +801,7 @@ fn artists(app: &mut App, ui: &mut Ui, s: &Stats, acts: &mut Vec<Action>) {
     // stay together instead.
     let widest = if n >= 6 { f32::INFINITY } else { 56.0 };
     let gap = if n > 1 { (GAP + (w - total(n, first)) / (n as f32 - 1.0)).min(widest) } else { GAP };
-    ui.allocate_ui_with_layout(vec2(w, first + 58.0), egui::Layout::left_to_right(egui::Align::BOTTOM), |ui| {
+    ui.allocate_ui_with_layout(vec2(w, first + widgets::card_caption_height(ui)), egui::Layout::left_to_right(egui::Align::BOTTOM), |ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (a, id) in &top[..n] {
             // Not while covers are hidden: it's asked for once they show again.

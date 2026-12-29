@@ -2688,8 +2688,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let time_g = (!live && total > 0.0).then(|| time_galley(pos, app.time_left));
     // Room for the widest it gets, all the time left from the start, so neither a click on
     // the time nor its counting down folds it away or moves it.
-    let time_w = if live {
-        widgets::live_badge_size(ui, time_font.clone()).x
+    let live_kind = app.live_kind();
+    let time_w = if let Some(kind) = live_kind {
+        widgets::live_badge_size(ui, kind, time_font.clone()).x
     } else {
         time_g.as_ref().map_or(0.0, |_| time_galley(0.0, true).size().x)
     };
@@ -3182,8 +3183,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         app.toggle();
     }
     if time_under {
-        if live {
-            widgets::live_badge_at(ui, pos2(center.x, center.y + 21.0), egui::Align2::CENTER_TOP, time_font.clone(), time_c[0]);
+        if let Some(kind) = live_kind {
+            widgets::live_badge_at(ui, pos2(center.x, center.y + 21.0), egui::Align2::CENTER_TOP, kind, time_font.clone(), time_c[0]);
         } else if let Some(g) = time_g.clone() {
             let at = pos2(center.x - g.size().x / 2.0, center.y + 21.0);
             // As wide as the wider of the two, so a second click lands on it too; clear of Play above.
@@ -3192,8 +3193,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
     if time_over {
-        if live {
-            widgets::live_badge_at(ui, pos2(line.center().x, edge_y - 3.0), egui::Align2::CENTER_BOTTOM, time_font.clone(), time_c[0]);
+        if let Some(kind) = live_kind {
+            widgets::live_badge_at(ui, pos2(line.center().x, edge_y - 3.0), egui::Align2::CENTER_BOTTOM, kind, time_font.clone(), time_c[0]);
         } else if let Some(g) = time_g.clone() {
             let at = pos2(line.center().x - g.size().x / 2.0, edge_y - g.size().y - 3.0);
             // Clear of the progress line's target below, which a press there drags.
@@ -3329,8 +3330,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if show_time {
         let gap = if compact_vol { 4.0 } else { 10.0 };
         let right = vi.left() - gap;
-        if live {
-            widgets::live_badge_at(ui, pos2(right, cy), egui::Align2::RIGHT_CENTER, time_font.clone(), time_c[0]);
+        if let Some(kind) = live_kind {
+            widgets::live_badge_at(ui, pos2(right, cy), egui::Align2::RIGHT_CENTER, kind, time_font.clone(), time_c[0]);
         } else if let Some(g) = time_g {
             let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
             let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);

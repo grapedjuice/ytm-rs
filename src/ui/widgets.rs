@@ -2831,9 +2831,16 @@ fn row_duration_width(dur_w: f32, queue_remove: bool) -> f32 {
 /// after the like button (#1092).
 pub fn list_dur_w<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> f32 {
     let mut w = 0.0_f32;
-    for d in tracks.into_iter().filter_map(|t| t.duration) {
-        w = w.max(time_col_w(d));
-        if d >= TEN_HOURS {
+    for t in tracks {
+        if let Some(d) = t.duration {
+            w = w.max(time_col_w(d));
+        }
+        match t.live {
+            Some(crate::model::LiveKind::Live) => w = w.max(54.0),
+            Some(crate::model::LiveKind::Station) => w = w.max(72.0),
+            None => {}
+        }
+        if t.duration.is_some_and(|d| d >= TEN_HOURS) && t.live != Some(crate::model::LiveKind::Station) {
             break;
         }
     }
@@ -3152,7 +3159,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             }
         }
         None => {
-            if let Some(d) = t.duration {
+            if let Some(kind) = t.live {
+                live_pill_at(ui, pos2(right, cy), Align2::RIGHT_CENTER, kind, theme::bold(10.0));
+            } else if let Some(d) = t.duration {
                 digits_at(ui, pos2(right, cy), &super::fmt_time(d), theme::regular(13.0), dim);
             }
         }
@@ -3253,24 +3262,41 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
     rect
 }
 
-/// Size of the `● LIVE` indicator drawn by [`live_badge_at`].
-pub fn live_badge_size(ui: &Ui, font: egui::FontId) -> Vec2 {
+fn live_label(kind: crate::model::LiveKind) -> &'static str {
+    match kind {
+        crate::model::LiveKind::Live => tr!("player-live"),
+        crate::model::LiveKind::Station => tr!("player-station"),
+    }
+}
+
+/// Size of the `● LIVE` / `● STATION` indicator drawn by [`live_badge_at`].
+pub fn live_badge_size(ui: &Ui, kind: crate::model::LiveKind, font: egui::FontId) -> Vec2 {
     let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
     let gap = (font.size * 0.38).clamp(4.0, 6.0);
-    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, Color32::PLACEHOLDER);
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::PLACEHOLDER);
     vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0))
 }
 
-/// A compact `● LIVE` indicator anchored at `pos` with `align`.
-pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, font: egui::FontId, color: Color32) -> Rect {
+/// A compact `● LIVE` or `● STATION` indicator anchored at `pos` with `align`.
+pub fn live_badge_at(ui: &Ui, pos: Pos2, align: Align2, kind: crate::model::LiveKind, font: egui::FontId, color: Color32) -> Rect {
     let dot_r = (font.size * 0.24).clamp(2.5, 4.0);
     let gap = (font.size * 0.38).clamp(4.0, 6.0);
-    let g = ui.painter().layout_no_wrap(tr!("player-live").to_owned(), font, color);
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, color);
     let size = vec2(dot_r * 2.0 + gap + g.size().x, g.size().y.max(dot_r * 2.0));
     let rect = align.anchor_size(pos, size);
     let dot = pos2(rect.left() + dot_r, rect.center().y);
     ui.painter().circle_filled(dot, dot_r, theme::RED);
     ui.painter().galley(pos2(rect.left() + dot_r * 2.0 + gap, rect.center().y - g.size().y / 2.0), g, color);
+    rect
+}
+
+/// A red `LIVE` or `STATION` box badge for search rows, cards, and queue entries.
+pub fn live_pill_at(ui: &Ui, pos: Pos2, align: Align2, kind: crate::model::LiveKind, font: egui::FontId) -> Rect {
+    let g = ui.painter().layout_no_wrap(live_label(kind).to_owned(), font, Color32::WHITE);
+    let pad = vec2(5.0, 2.0);
+    let rect = align.anchor_size(pos, g.size() + pad * 2.0);
+    ui.painter().rect_filled(rect, 3.0, theme::RED);
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
     rect
 }
 

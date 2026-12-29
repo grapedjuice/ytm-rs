@@ -1771,8 +1771,15 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let pos = pos2(x, img.bottom() + 52.0);
         let font = theme::regular(14.0);
         let color = theme::text_dim();
-        let badge_w = widgets::album_badge_before(ui, pos, c.album_explicit, &font, color);
-        widgets::linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, rect.width() - 20.0 - 82.0 - badge_w, acts);
+        let mut badge_w = widgets::album_badge_before(ui, pos, c.album_explicit, &font, color);
+        if let Target::Song(t) = &c.target
+            && let Some(kind) = t.live
+        {
+            let pill = widgets::live_pill_at(ui, pos2(pos.x + badge_w, img.bottom() + 60.0), egui::Align2::LEFT_CENTER, kind, theme::bold(10.5));
+            badge_w += pill.width() + 8.0;
+        }
+        let sub_w = (rect.width() - 20.0 - 82.0 - badge_w).max(0.0);
+        widgets::linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, sub_w, acts);
         // Floating play button
         let pc = rect.right_bottom() + vec2(-44.0, -44.0 + 6.0 * (1.0 - h));
         let pr = Rect::from_center_size(pc, Vec2::splat(52.0));

@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } דק׳
 ui-duration-minutes-seconds = { $minutes } דק׳, { $seconds } שנ׳
 ui-duration-hours = { $hours } שע׳
 ui-duration-hours-minutes = { $hours } שע׳, { $minutes } דק׳
+ui-upload-date = תאריך העלאה
 ui-now-playing = מתנגן עכשיו
 ui-open-now-playing = פתיחת מתנגן עכשיו
 ui-close-now-playing = סגירת מתנגן עכשיו

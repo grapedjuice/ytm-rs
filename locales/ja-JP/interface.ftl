@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } 分
 ui-duration-minutes-seconds = { $minutes } 分 { $seconds } 秒
 ui-duration-hours = { $hours } 時間
 ui-duration-hours-minutes = { $hours } 時間 { $minutes } 分
+ui-upload-date = アップロード日
 ui-now-playing = 再生中
 ui-open-now-playing = 再生中画面を開く
 ui-close-now-playing = 再生中画面を閉じる

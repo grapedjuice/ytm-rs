@@ -1,6 +1,6 @@
 //! The listening history kept on this computer: every play, how much of it was heard,
-//! and how it ended, for stats to be worked out from later. Nothing here leaves the
-//! computer.
+//! and how it ended, for stats to be worked out from later. It stays on the computer unless
+//! it's shared with a phone (Aeri Link).
 //!
 //! A play is a row in `history.db` (SQLite, in the data folder), written on its own
 //! thread: the UI only sends messages. A row goes in as `open` when the song starts and
@@ -11,10 +11,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
 
 use crate::audio::AudioStatus;
 
@@ -101,6 +103,123 @@ pub struct Context {
     pub id: Option<String>,
 }
 
+/// One play as it goes across Aeri Link, under the names a phone's own log keeps too: what
+/// played, when, how much of it was heard, and how it ended. A play is told apart by when it
+/// started and its song, so each goes in once whatever device it was heard on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Play {
+    pub song: Song,
+    /// When it started, by the clock where it was heard (ms since 1970).
+    pub started_ms: u64,
+    /// How far ahead of UTC that clock was, in minutes.
+    pub utc_offset_min: i64,
+    pub heard_ms: u64,
+    /// How it ended, by the word the log keeps: [End]'s, or `crash`.
+    pub ended: String,
+    pub ended_ms: Option<u64>,
+    /// Where it came from: the context's kind and id.
+    pub context: Option<(String, Option<String>)>,
+    pub account: Option<String>,
+}
+
+/// How a play ended, by the word it goes under. A crash is one of ours too, though [End]
+/// doesn't say it; anything else is a play that was stopped.
+fn end_word(word: &str) -> String {
+    match word {
+        "done" | "changed" | "stopped" | "quit" | "crash" => word.to_owned(),
+        _ => End::Stopped.word().to_owned(),
+    }
+}
+
+impl Play {
+    /// As one line of the history's export, with what a phone's log keeps too: the artists'
+    /// and album's ids, and the cover.
+    pub fn value(&self) -> Value {
+        let mut v = json!({
+            "started_ms": self.started_ms,
+            "utc_offset_min": self.utc_offset_min,
+            "video_id": self.song.id,
+            "title": self.song.title,
+            "artists": self.song.artists.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>(),
+            "heard_ms": self.heard_ms,
+            "ended": self.ended.as_str(),
+        });
+        let o = v.as_object_mut().unwrap();
+        if self.song.artists.iter().any(|(id, _)| id.is_some()) {
+            o.insert("artist_ids".into(), json!(self.song.artists.iter().map(|(id, _)| id.as_deref()).collect::<Vec<_>>()));
+        }
+        if let Some((id, name)) = &self.song.album {
+            o.insert("album".into(), name.as_str().into());
+            if let Some(id) = id {
+                o.insert("album_id".into(), id.as_str().into());
+            }
+        }
+        if let Some(art) = &self.song.art {
+            o.insert("art".into(), art.as_str().into());
+        }
+        if let Some(len) = self.song.length_ms {
+            o.insert("length_ms".into(), len.into());
+        }
+        if let Some(at) = self.ended_ms {
+            o.insert("ended_ms".into(), at.into());
+        }
+        if let Some((kind, id)) = &self.context {
+            o.insert("context".into(), kind.as_str().into());
+            if let Some(id) = id {
+                o.insert("context_id".into(), id.as_str().into());
+            }
+        }
+        if let Some(account) = &self.account {
+            o.insert("account".into(), account.as_str().into());
+        }
+        v
+    }
+
+    /// The play such a line holds, or `None` when it isn't one: what a phone sends is held to
+    /// what it may be, as what it types into the app is.
+    pub fn of(v: &Value) -> Option<Self> {
+        /// How long a name or an id may be.
+        const MOST: usize = 200;
+        /// How far a clock may be off UTC, in minutes: as far as the zones go.
+        const OFFSET: i64 = 18 * 60;
+        /// No play is heard for longer than a week.
+        const WEEK: u64 = 7 * 24 * 3600 * 1000;
+        let id = v.get("video_id")?.as_str()?;
+        if !crate::jam::is_video_id(id) {
+            return None;
+        }
+        let names: Vec<&str> = v.get("artists")?.as_array()?.iter().filter_map(Value::as_str).collect();
+        let ids = v.get("artist_ids").and_then(Value::as_array);
+        let artists: Vec<(Option<String>, String)> = names.iter().enumerate().map(|(i, name)| {
+            let id = ids.and_then(|a| a.get(i)).and_then(Value::as_str).map(|id| crate::sources::shown(id, MOST));
+            (id, crate::sources::shown(name, MOST))
+        }).collect();
+        let album = v.get("album").and_then(Value::as_str).map(|name| {
+            (v.get("album_id").and_then(Value::as_str).map(|id| crate::sources::shown(id, MOST)), crate::sources::shown(name, MOST))
+        });
+        let song = Song {
+            id: id.to_owned(),
+            title: crate::sources::shown(v.get("title").and_then(Value::as_str).unwrap_or_default(), MOST),
+            artists,
+            album,
+            length_ms: v.get("length_ms").and_then(Value::as_u64).filter(|l| *l > 0 && *l <= WEEK),
+            art: v.get("art").and_then(Value::as_str).and_then(|url| crate::jam::youtube_image(url).then(|| url.to_owned())),
+        };
+        Some(Self {
+            song,
+            started_ms: v.get("started_ms")?.as_u64()?,
+            utc_offset_min: v.get("utc_offset_min").and_then(Value::as_i64).unwrap_or_default().clamp(-OFFSET, OFFSET),
+            heard_ms: v.get("heard_ms").and_then(Value::as_u64).unwrap_or_default().min(WEEK),
+            ended: v.get("ended").and_then(Value::as_str).map_or_else(|| End::Stopped.word().to_owned(), end_word),
+            ended_ms: v.get("ended_ms").and_then(Value::as_u64),
+            context: v.get("context").and_then(Value::as_str).map(|kind| {
+                (crate::sources::shown(kind, MOST), v.get("context_id").and_then(Value::as_str).map(|id| crate::sources::shown(id, MOST)))
+            }).filter(|(kind, _)| !kind.is_empty()),
+            account: v.get("account").and_then(Value::as_str).map(|a| crate::sources::shown(a, MOST)),
+        })
+    }
+}
+
 enum Msg {
     /// A play starts: its song, the account it's under, where it came from, when it
     /// started (unix ms), and `listened_us` as it did.
@@ -113,6 +232,8 @@ enum Msg {
     /// Forget the play going on, unsaved (it never started, or history was turned off or
     /// cleared).
     Drop,
+    /// Plays from another device (Aeri Link), to go in unless they're here already.
+    Merge(Vec<Play>),
     Clear,
     Export(PathBuf),
     Quit,
@@ -143,6 +264,8 @@ pub struct History {
     open: Option<Open>,
     /// Plays are recorded (the setting, and not a test instance).
     on: bool,
+    /// Counts up whenever the plays in the history change: Aeri Link looks for what did.
+    changes: Arc<AtomicU64>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -152,12 +275,32 @@ impl History {
         let (note_tx, notes) = crossbeam_channel::unbounded();
         let dir = data_dir.to_owned();
         let writer_status = status.clone();
+        let changes = Arc::new(AtomicU64::new(0));
+        let writer_changes = changes.clone();
         let thread = std::thread::Builder::new()
             .name("history".into())
-            .spawn(move || run(&dir, &writer_status, &rx, &note_tx))
+            .spawn(move || run(&dir, &writer_status, &rx, &note_tx, &writer_changes))
             .inspect_err(|e| log::warn!("history: couldn't start its thread: {e}"))
             .ok();
-        Self { tx, notes, status, open: None, on, thread }
+        Self { tx, notes, status, open: None, on, changes, thread }
+    }
+
+    /// Which change of the plays in the history this is: another one whenever they change.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Acquire)
+    }
+
+    /// Plays from another device (Aeri Link), to go in unless they're here already. Turned
+    /// off, none are taken in.
+    pub fn merge(&self, plays: Vec<Play>) {
+        if self.on {
+            let _ = self.tx.send(Msg::Merge(plays));
+        }
+    }
+
+    /// Whether plays are recorded.
+    pub fn on(&self) -> bool {
+        self.on
     }
 
     /// Turned off, the play going on isn't kept either.
@@ -286,7 +429,7 @@ struct Row {
     saved_ms: u64,
 }
 
-fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note>) {
+fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note>, changes: &AtomicU64) {
     let mut db = match open(dir) {
         Ok(db) => db,
         Err(e) => {
@@ -323,6 +466,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             Msg::Begin { song, account, context, started_ms, since } => {
                 if let Some(r) = row.take() {
                     log_err(finish(&db, r.id, heard(&r), End::Changed));
+                    changes.fetch_add(1, Ordering::Release);
                 }
                 match begin(&mut db, &song, account.as_deref(), context.as_ref(), started_ms) {
                     Ok(id) => row = Some(Row { id, since, saved_ms: 0 }),
@@ -342,11 +486,26 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             Msg::End(end) => {
                 if let Some(r) = row.take() {
                     log_err(finish(&db, r.id, heard(&r), end));
+                    changes.fetch_add(1, Ordering::Release);
                 }
             }
             Msg::Drop => {
                 if let Some(r) = row.take() {
                     log_err(db.execute("DELETE FROM plays WHERE id = ?1", [r.id]).map(drop).map_err(Into::into));
+                }
+            }
+            Msg::Merge(list) => {
+                if let Some(r) = &mut row {
+                    let heard_ms = heard(r);
+                    log_err(save_progress(&db, r, heard_ms));
+                }
+                match merge(&mut db, &list) {
+                    Ok(0) => {}
+                    Ok(n) => {
+                        changes.fetch_add(1, Ordering::Release);
+                        log::info!("history: {n} plays came from another device");
+                    }
+                    Err(e) => log::warn!("history: couldn't take in plays from another device: {e:#}"),
                 }
             }
             Msg::Clear => {
@@ -355,6 +514,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
                     Ok(()) => Note::Cleared,
                     Err(e) => Note::Failed(format!("{e:#}")),
                 });
+                changes.fetch_add(1, Ordering::Release);
             }
             Msg::Export(path) => {
                 if let Some(r) = &mut row {
@@ -369,6 +529,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             Msg::Quit => {
                 if let Some(r) = row.take() {
                     log_err(finish(&db, r.id, heard(&r), End::Quit));
+                    changes.fetch_add(1, Ordering::Release);
                 }
                 break;
             }
@@ -580,6 +741,74 @@ fn finish(db: &Connection, id: i64, heard_ms: u64, end: End) -> anyhow::Result<(
     Ok(())
 }
 
+/// Plays from another device: those that aren't here already go in, each once. How many went in.
+fn merge(db: &mut Connection, plays: &[Play]) -> anyhow::Result<usize> {
+    let tx = db.transaction()?;
+    let mut came = 0;
+    for p in plays {
+        let here = tx.query_row("SELECT 1 FROM plays WHERE song_id = ?1 AND started_ms = ?2", params![p.song.id, p.started_ms as i64], |_| Ok(())).optional()?;
+        if here.is_some() {
+            continue;
+        }
+        // A song that's here keeps what it has: the other device may know less of it.
+        let known = tx.query_row("SELECT 1 FROM songs WHERE id = ?1", [&p.song.id], |_| Ok(())).optional()?;
+        if known.is_none() {
+            upsert_song(&tx, &p.song)?;
+        }
+        tx.execute(
+            "INSERT INTO plays (song_id, account, started_ms, utc_offset_min, length_ms, heard_ms, ended, ended_ms, context, context_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![p.song.id, p.account, p.started_ms as i64, p.utc_offset_min, length(&p.song), p.heard_ms as i64, p.ended, p.ended_ms.map(|at| at as i64), p.context.as_ref().map(|(kind, _)| kind.as_str()), p.context.as_ref().and_then(|(_, id)| id.as_deref())],
+        )?;
+        came += 1;
+    }
+    tx.commit()?;
+    Ok(came)
+}
+
+/// Every play in the history, oldest first, as it goes across Aeri Link: the one going on
+/// isn't one yet. `Ok(None)`: there's no history here.
+pub fn plays(dir: &Path) -> anyhow::Result<Option<Vec<Play>>> {
+    let Some(db) = open_read(dir)? else { return Ok(None) };
+    let mut q = db.prepare(
+        "SELECT p.song_id, s.title, s.album_id, s.album, coalesce(p.length_ms, s.length_ms), s.art, p.account,
+                p.started_ms, p.utc_offset_min, p.heard_ms, p.ended, p.ended_ms, p.context, p.context_id
+         FROM plays p JOIN songs s ON s.id = p.song_id
+         WHERE p.ended != 'open'
+         ORDER BY p.started_ms",
+    )?;
+    let mut artists = db.prepare("SELECT artist_id, name FROM song_artists WHERE song_id = ?1 ORDER BY pos")?;
+    let mut rows = q.query([])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let id: String = r.get(0)?;
+        let (album_id, album): (Option<String>, Option<String>) = (r.get(2)?, r.get(3)?);
+        let length: Option<i64> = r.get(4)?;
+        let mut song_artists = Vec::new();
+        for a in artists.query_map([&id], |a| Ok((a.get::<_, Option<String>>(0)?, a.get::<_, String>(1)?)))? {
+            song_artists.push(a?);
+        }
+        let (context, context_id): (Option<String>, Option<String>) = (r.get(12)?, r.get(13)?);
+        out.push(Play {
+            song: Song {
+                id,
+                title: r.get(1)?,
+                artists: song_artists,
+                album: album.map(|name| (album_id, name)),
+                length_ms: length.filter(|l| *l > 0).map(|l| l as u64),
+                art: r.get(5)?,
+            },
+            started_ms: r.get::<_, i64>(7)?.max(0) as u64,
+            utc_offset_min: r.get(8)?,
+            heard_ms: r.get::<_, i64>(9)?.max(0) as u64,
+            ended: r.get(10)?,
+            ended_ms: r.get::<_, Option<i64>>(11)?.map(|at| at.max(0) as u64),
+            context: context.map(|kind| (kind, context_id)),
+            account: r.get(6)?,
+        });
+    }
+    Ok(Some(out))
+}
+
 fn clear(db: &Connection, dir: &Path) -> anyhow::Result<()> {
     db.execute_batch("BEGIN; DELETE FROM plays; DELETE FROM song_artists; DELETE FROM songs; COMMIT;")?;
     // Nothing of it stays behind in free pages, the journal, the backup, or damaged files
@@ -718,6 +947,119 @@ mod tests {
         assert!(!counts(239_000, None) && counts(240_000, None));
         assert!(skipped(10_000, "changed") && !skipped(10_000, "done") && !skipped(31_000, "changed"));
         assert!(!skipped(10_000, End::Stopped.word()), "it went on to a phone, or nothing came after it");
+    }
+
+    /// The play of `song`, heard for `heard`, ended `done`, as one from another device.
+    fn play(song: &Song, started_ms: u64, heard_ms: u64) -> Play {
+        Play {
+            song: song.clone(),
+            started_ms,
+            utc_offset_min: 60,
+            heard_ms,
+            ended: End::Done.word().to_owned(),
+            ended_ms: Some(started_ms + heard_ms),
+            context: Some(("album".to_owned(), Some("MPRE1".to_owned()))),
+            account: Some("0123456789abcdef".to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_play_goes_across_and_comes_back() {
+        let whole = Play {
+            song: Song { id: "dQw4w9WgXcQ".into(), title: "Song".into(), artists: vec![(Some("UC1".into()), "Artist".into()), (None, "Other".into())], album: Some((Some("MPRE2".into()), "Album".into())), length_ms: Some(200_000), art: Some("https://i.ytimg.com/vi/a/w.jpg".into()) },
+            started_ms: 5,
+            utc_offset_min: 60,
+            heard_ms: 100_000,
+            ended: "crash".into(),
+            ended_ms: Some(6),
+            context: Some(("album".to_owned(), Some("MPRE1".to_owned()))),
+            account: Some("0123456789abcdef".to_owned()),
+        };
+        assert_eq!(Play::of(&whole.value()).unwrap(), whole);
+        // What a line leaves out is read as it can be: no ids, no album, nothing heard.
+        let short = Play::of(&serde_json::json!({ "started_ms": 7, "video_id": "dQw4w9WgXcQ", "title": "Song", "artists": ["Artist"], "heard_ms": 0, "ended": "changed" })).unwrap();
+        assert_eq!(short, Play { song: Song { id: "dQw4w9WgXcQ".into(), title: "Song".into(), artists: vec![(None, "Artist".into())], album: None, length_ms: None, art: None }, started_ms: 7, utc_offset_min: 0, heard_ms: 0, ended: "changed".into(), ended_ms: None, context: None, account: None });
+        // What isn't a play, or can't be one here.
+        for line in [
+            serde_json::json!({}),
+            serde_json::json!({ "started_ms": 1, "video_id": "short", "artists": [] }),
+            serde_json::json!({ "started_ms": 1, "video_id": "dQw4w9WgXcQ", "artists": "x" }),
+            serde_json::json!({ "started_ms": -1, "video_id": "dQw4w9WgXcQ", "artists": [] }),
+        ] {
+            assert!(Play::of(&line).is_none(), "{}", line);
+        }
+        // Held to what it may be: no end of the world, no cover from elsewhere.
+        let held = Play::of(&serde_json::json!({ "started_ms": 1, "video_id": "dQw4w9WgXcQ", "title": "\u{202e}Song\u{7}", "artists": ["Artist"], "utc_offset_min": 99_999, "heard_ms": 9_000_000_000u64, "ended": "whatever", "art": "http://not.ours/x.jpg" })).unwrap();
+        assert_eq!((held.song.title.as_str(), held.utc_offset_min, held.heard_ms, held.ended.as_str(), held.song.art.as_deref()), ("Song", 1080, 604_800_000, "stopped", None));
+    }
+
+    #[test]
+    fn plays_from_elsewhere_go_in_once_each() {
+        let dir = temp_dir();
+        {
+            let mut db = open(&dir).unwrap();
+            let id = begin(&mut db, &song("a"), None, None, 5).unwrap();
+            finish(&db, id, 30_000, End::Done).unwrap();
+            let same = play(&song("a"), 5, 30_000);
+            let other = play(&song("b"), 6, 100_000);
+            assert_eq!(merge(&mut db, &[same, other]).unwrap(), 1);
+        }
+        {
+            let db = open(&dir).unwrap();
+            let mut q = db.prepare("SELECT song_id, started_ms, heard_ms, ended, context FROM plays ORDER BY started_ms").unwrap();
+            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+            assert_eq!(rows, [("a".into(), 5, 30_000, "done".into(), None), ("b".into(), 6, 100_000, "done".into(), Some("album".into()))]);
+        }
+        // What's here already, as one from another device: nothing new comes of it.
+        assert_eq!(merge(&mut open(&dir).unwrap(), &[play(&song("b"), 6, 100_000)]).unwrap(), 0);
+        // The whole of it reads back as it went in.
+        let all = super::plays(&dir).unwrap().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[1].song.id.as_str(), all[1].started_ms, all[1].heard_ms, all[1].ended.as_str(), all[1].context.as_ref().map(|(kind, _)| kind.as_str())), ("b", 6, 100_000, "done", Some("album")));
+        // Nothing is read where there's no history.
+        assert_eq!(super::plays(&dir.join("nowhere")).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_play_from_elsewhere_leaves_a_song_thats_here_as_it_is() {
+        let dir = temp_dir();
+        let here = Song { id: "a".into(), title: "Song".into(), artists: vec![(Some("UC1".into()), "Artist".into())], album: Some((Some("MPRE1".into()), "Album".into())), length_ms: Some(200_000), art: None };
+        let less = Song { title: String::new(), artists: vec![(None, "Someone".into())], album: None, ..here.clone() };
+        let new = Song { id: "b".into(), ..here.clone() };
+        let mut db = open(&dir).unwrap();
+        let id = begin(&mut db, &here, None, None, 5).unwrap();
+        finish(&db, id, 30_000, End::Done).unwrap();
+        assert_eq!(merge(&mut db, &[play(&less, 6, 100_000), play(&new, 7, 100_000)]).unwrap(), 2);
+        drop(db);
+        let all = super::plays(&dir).unwrap().unwrap();
+        assert_eq!(all.iter().map(|p| &p.song).collect::<Vec<_>>(), [&here, &here, &new]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plays_that_come_in_are_noted_as_a_change() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status, true);
+        let before = h.changes();
+        h.merge(vec![play(&song("b"), 6, 100_000)]);
+        quit(&mut h);
+        assert!(h.changes() > before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn turned_off_no_plays_come_in() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status, false);
+        let before = h.changes();
+        h.merge(vec![play(&song("b"), 6, 100_000)]);
+        quit(&mut h);
+        assert_eq!(h.changes(), before);
+        assert!(plays(&open(&dir).unwrap()).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -568,6 +568,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     }
     let all = entries(app);
     let protect_unlike = app.heard_liked() && app.rating_settings.confirm_unlike;
+    let playing_id = app.playing_id().unwrap_or_default().to_owned();
     let unlike_target = egui::Id::unique((app.playing_id(), app.generation));
     let p = &mut app.palette;
     let (up, down, enter, esc, enter_started) = std::mem::take(&mut p.keys);
@@ -630,12 +631,16 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                         group = Some(e.group);
                         heading(ui, e.group.label());
                     }
-                    let unlike = protect_unlike && e.cmd == Command::Act(Act::Like);
+                    let like = e.cmd == Command::Act(Act::Like);
+                    let unlike = protect_unlike && like;
                     if unlike && run == Some(i) {
                         run = None;
                     }
                     let selected = i == p.selected;
-                    let (resp, activate) = row(ui, e, selected, unlike.then_some(unlike_target), selected.then_some(enter_started));
+                    let (resp, activate, hint) = row(ui, e, selected, unlike.then_some(unlike_target), selected.then_some(enter_started));
+                    if like {
+                        super::ratings::likes_tip(&resp, &playing_id, None, hint);
+                    }
                     if i == p.selected {
                         chosen = Some(resp.id);
                         if up || down {
@@ -683,13 +688,14 @@ fn heading(ui: &mut Ui, label: &str) {
     ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, crate::i18n::upper(label), theme::semibold(11.0), theme::text_faint());
 }
 
-fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_pressed: Option<bool>) -> (egui::Response, bool) {
+/// Its response, whether it was picked, and whether "hold to remove" shows over it.
+fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_pressed: Option<bool>) -> (egui::Response, bool, bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
     let name = [e.label.as_str(), e.detail, e.group.label()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, &name));
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
-        return (resp, false);
+        return (resp, false, false);
     }
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.1);
     if s > 0.0 {
@@ -719,8 +725,9 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     let g = widgets::galley(ui, &e.label, theme::regular(14.0), theme::text(), rect.right() - 12.0 - detail_w - x);
     let pos = pos2(x, mid - g.size().y / 2.0);
     widgets::galley_tipped(ui, pos, g, theme::text(), &e.label);
+    let hint = gesture.as_ref().is_some_and(|gesture| gesture.hint);
     let activated = gesture.map_or_else(|| resp.clicked(), |gesture| gesture.activate);
-    (resp, activated)
+    (resp, activated, hint)
 }
 
 /// Does what it says, the way its button or key does.

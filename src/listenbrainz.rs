@@ -303,7 +303,7 @@ fn metadata(l: &Listen) -> Value {
         "music_service_name": "YouTube Music",
         "origin_url": format!("https://music.youtube.com/watch?v={}", l.video_id),
     });
-    if let Some(d) = l.duration {
+    if let Some(d) = l.duration.filter(|&d| d > 0) {
         info["duration_ms"] = json!(u64::from(d) * 1000);
     }
     let mut m = json!({ "artist_name": l.artist, "track_name": l.track, "additional_info": info });
@@ -377,6 +377,14 @@ mod tests {
         let m = metadata(&listen(None, None));
         assert!(m.get("release_name").is_none());
         assert!(m["additional_info"].get("duration_ms").is_none());
+    }
+
+    #[test]
+    fn zero_duration_is_left_out() {
+        let m = metadata(&listen(None, Some(0)));
+        assert!(m["additional_info"].get("duration_ms").is_none());
+        let m = metadata(&listen(None, Some(180)));
+        assert_eq!(m["additional_info"]["duration_ms"], 180_000);
     }
 
     #[test]

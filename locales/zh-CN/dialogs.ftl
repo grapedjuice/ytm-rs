@@ -117,3 +117,13 @@ dialog-move-downloads-to = 新文件夹
 dialog-move-downloads = 移到 Aeri
 dialog-move-downloads-keep = 保留旧文件夹
 dialog-move-downloads-moving = 正在移动你的音乐…
+dialog-pair-phone-title = 配对手机
+dialog-pair-phone-body = 在手机上打开“设置 › 电脑”并输入此代码。该代码两分钟内有效。
+dialog-pair-phone-left = 剩余 { $time }
+dialog-pair-phone-out = 该代码已过期。
+dialog-pair-phone-new = 新代码
+dialog-pair-phone-address =
+    { $count ->
+        [one] 如果你的手机没有列出这台电脑，请在那里输入此地址：{ $address }
+       *[other] 如果你的手机没有列出这台电脑，请在那里输入以下地址之一：{ $address }
+    }

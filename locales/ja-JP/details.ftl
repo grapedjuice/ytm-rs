@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube から正常な応答がありませんでし
 backend-offline = YouTube Music に接続できません。ダウンロードした曲は「ライブラリ › ダウンロード」から再生できます。
 backend-offline-in-downloads = YouTube Music に接続できません。ダウンロードした曲は再生できます。
 backend-offline-proxy = プロキシ経由で YouTube Music に接続できません（設定 › ネットワーク › プロキシ）。ダウンロードした曲は再生できます。
+backend-offline-dns = DNS over HTTPS の設定（設定 › ネットワーク › DNS over HTTPS）では YouTube Music に接続できません。ダウンロード済みの曲は再生できます。
 backend-unreachable = YouTube Music に接続できません
 backend-stream-refused = YouTube がこの曲の利用可能なストリームをすべて拒否しました。しばらくしてからもう一度お試しください
 backend-tool-downloading = { $name } をまだダウンロードしています。しばらくしてからもう一度お試しください

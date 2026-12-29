@@ -118,3 +118,13 @@ dialog-move-downloads-to = 新資料夾
 dialog-move-downloads = 移到 Aeri
 dialog-move-downloads-keep = 保留舊資料夾
 dialog-move-downloads-moving = 正在移動你的音樂…
+dialog-pair-phone-title = 配對手機
+dialog-pair-phone-body = 在手機上開啟「設定 › 電腦」，並輸入這組代碼。代碼有效時間為兩分鐘。
+dialog-pair-phone-left = 剩餘 { $time }
+dialog-pair-phone-out = 該代碼已過期。
+dialog-pair-phone-new = 新代碼
+dialog-pair-phone-address =
+    { $count ->
+        [one] 如果手機沒有列出這台電腦，請在那裡輸入這個位址：{ $address }
+       *[other] 如果手機沒有列出這台電腦，請在那裡輸入其中一個位址：{ $address }
+    }

@@ -122,16 +122,22 @@ impl App {
             Action::PlayFound(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.played_radio = None;
                 self.play_list(tracks, i);
             }
             Action::PlayOffline(tracks, i) => {
                 self.queue_source = None;
                 self.queue_list = self.page_queue_list();
+                self.played_search = None;
+                self.played_radio = None;
                 self.play_offline_list(tracks, i);
             }
             Action::PlayAll(tracks) => {
                 self.queue_source = None;
                 self.queue_list = None;
+                self.played_search = None;
+                self.played_radio = None;
                 // A radio still on its way was for the queue this replaces, even if its song is in it.
                 self.radio_pending = None;
                 self.play_list(tracks, 0);
@@ -139,12 +145,33 @@ impl App {
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.played_radio = None;
                 self.play_page(tracks, |app, tracks, fill| app.play_list_filling(tracks, i, fill));
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
+                self.played_search = None;
+                self.played_radio = None;
                 self.play_page(tracks, Self::play_shuffled);
+            }
+            Action::ShuffleWithMode(tracks, smart) => {
+                self.smart_shuffle = smart && self.smart_shuffle_enabled;
+                self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
+                self.played_search = None;
+                self.played_radio = None;
+                self.play_page(tracks, Self::play_shuffled);
+            }
+            Action::SetShuffleMode(mode) => self.set_shuffle_mode(mode),
+            Action::Reshuffle => {
+                if self.jam.guest() {
+                    self.toast(crate::tr!("jam-host-only-shuffle"));
+                } else if !self.phone_plays() && self.queue.shuffled() {
+                    self.queue.reshuffle();
+                    self.prefetch_next();
+                }
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
@@ -192,13 +219,44 @@ impl App {
                 }
                 self.queue_source = None;
                 self.queue_list = None;
+                self.played_search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.played_radio = None;
                 // A radio still on its way was for the queue this replaces, even if its
                 // song comes back.
                 self.radio_pending = None;
                 self.play_for_radio(t);
             }
-            Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
-            Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
+            Action::Open(Target::Song(t)) => {
+                let search = match &self.page { Page::Search(q) if !self.np_open => Some(q.clone()), _ => None };
+                self.start_radio(t, None);
+                self.played_search = search;
+            }
+            Action::Radio(t) => {
+                self.played_search = None;
+                self.start_radio(t, None);
+            }
+            Action::Mix(first, mix) => {
+                self.played_search = None;
+                self.start_radio(first, Some(mix));
+            }
+            Action::OpenPlayingFrom(origin) => {
+                let song_id = self.current().map(|t| t.id.clone());
+                match origin {
+                    super::PlayingOrigin::Target(Target::Playlist(id)) if id == LIKED_MUSIC => self.go(Page::Library(LibTab::Songs)),
+                    super::PlayingOrigin::Target(t) => self.apply(Action::Open(t)),
+                    super::PlayingOrigin::Page(p) => {
+                        if matches!(p, Page::Library(LibTab::Downloads)) {
+                            self.offline_playlist = None;
+                        }
+                        self.go(p);
+                    }
+                    super::PlayingOrigin::OfflinePlaylist(id) => {
+                        self.offline_playlist = Some(id);
+                        self.go(Page::Library(LibTab::Downloads));
+                    }
+                }
+                self.scroll_to_song = song_id.map(|id| (self.page.clone(), id));
+            }
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
             // Library › Songs is a tab, not a playlist page.
             Action::Open(Target::Playlist(id)) if id == LIBRARY_SONGS => self.go(Page::Library(LibTab::Saved)),
@@ -517,11 +575,14 @@ impl App {
                 // Uploads have none to ask for.
                 let credits = if crate::ytm::upload_entity(&t.id).is_none() {
                     self.backend.request(Req::Credits(t.clone()));
+                    if crate::jam::is_video_id(&t.id) {
+                        self.backend.request(Req::UploadDate(t.id.clone()));
+                    }
                     SongCredits::Loading
                 } else {
                     SongCredits::None
                 };
-                self.dialog = Some(Dialog::SongInfo { track: t, credits });
+                self.dialog = Some(Dialog::SongInfo { track: t, uploaded: None, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),
@@ -621,7 +682,7 @@ impl App {
     }
 
     /// What a play from this page plays from: play buttons and rows live on the page they play from.
-    fn page_source(&self) -> Option<Target> {
+    pub(super) fn page_source(&self) -> Option<Target> {
         match &self.page {
             Page::Album(id) => Some(Target::Album(id.clone())),
             Page::Playlist(id) => Some(Target::Playlist(id.clone())),

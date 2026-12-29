@@ -19,6 +19,7 @@ backend-unexpected-reply = YouTube ने ठीक से प्रतिक्
 backend-offline = YouTube Music तक नहीं पहुँच पा रहे। डाउनलोड किए गाने चलते रहते हैं, लाइब्रेरी › डाउनलोड से।
 backend-offline-in-downloads = YouTube Music तक नहीं पहुँच पा रहे। डाउनलोड किए गाने चलते रहते हैं।
 backend-offline-proxy = प्रॉक्सी के ज़रिए YouTube Music तक नहीं पहुँच पा रहे (सेटिंग › नेटवर्क › प्रॉक्सी)। डाउनलोड किए गाने चलते रहते हैं।
+backend-offline-dns = आपकी DNS over HTTPS सेटिंग (सेटिंग › नेटवर्क › DNS over HTTPS) का उपयोग करके YouTube Music तक नहीं पहुँच सके। डाउनलोड किए गए गाने अब भी बजते हैं।
 backend-unreachable = YouTube Music तक नहीं पहुँच पा रहे
 backend-stream-refused = YouTube ने हाल ही में इस गाने के लिए मौजूद हर स्ट्रीम को अस्वीकार कर दिया; बाद में फिर से कोशिश करें
 backend-tool-downloading = { $name } अभी भी डाउनलोड हो रहा है; थोड़ी देर बाद फिर कोशिश करें

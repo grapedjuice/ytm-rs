@@ -63,12 +63,19 @@ player-pitch-semitones = { RO_PLURAL($count) ->
    *[other] { $pitch } de semitonuri
 }
 player-reverb-amount = Reverberație { $percent }%
+player-bass-amount = Bas +{ $percent }%
+player-vibe-slowed = Încetinit
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Accelerat
 player-sound-saved = Salvat pentru această piesă
 player-remember-song = Memorează pentru această piesă
 player-playing-playlist = Se redă din playlist
 player-playing-album = Se redă de pe album
 player-playing-artist = Se redă de la artist
 player-playing-podcast = Se redă din podcast
+player-playing-library = Se redă din bibliotecă
+player-playing-search = Se redă din căutare
 player-shuffle-on = Redare aleatorie activată
 player-shuffle-off = Redare aleatorie dezactivată
 player-repeat-off = Repetare dezactivată

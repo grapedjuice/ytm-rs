@@ -389,8 +389,29 @@ pub const WIFI_OFF: &str = "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0
 /// Lucide's chart-no-axes-column (ISC): the Recap's.
 pub const CHART: &str = "M18 20V10M12 20V4M6 20v-6";
 
+/// Lucide's bookmark (ISC): outlined when unsaved, filled when in the library.
+const BOOKMARK: &str = "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z";
+
+/// Bookmark icon, outlined (`filled == false`) or solid (`filled == true`).
+pub fn bookmark(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
+    use std::sync::OnceLock;
+    static OUTLINE: OnceLock<crate::preset::VectorIcon> = OnceLock::new();
+    static FILL: OnceLock<crate::preset::VectorIcon> = OnceLock::new();
+    let make = |stroke| crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: BOOKMARK.to_owned(), flip: false, stroke };
+    if filled {
+        paint_icon(ui, "bookmark-fill", FILL.get_or_init(|| make(0.0)), center, size, color);
+    }
+    paint_icon(ui, "bookmark", OUTLINE.get_or_init(|| make(2.0)), center, size, color);
+}
+
 /// Lucide's ban (ISC): Not interested's circle with a slash.
 pub const BAN: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M4.929 4.929l14.142 14.142";
+
+/// Lucide's arrow-up-down (ISC): the compact Sort button in a list's header.
+pub const ARROW_UP_DOWN: &str = "M21 16l-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16";
+
+/// Shuffle arrows paired with a small four-point sparkle to mark Smart shuffle.
+pub const SMART_SHUFFLE: &str = "M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22M18 2l4 4-4 4M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8M18 14l4 4-4 4M5.5 3.2v6.6M2.2 6.5h6.6";
 
 /// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.
 pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32) {

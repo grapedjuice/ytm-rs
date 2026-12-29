@@ -179,11 +179,16 @@ jobs:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Not the cache from before nasm: the video decoder in it is built without.
+          key: nasm
 
+      # nasm: without it the video decoder (openh264) is built without its fast code, and says
+      # nothing. The Windows runner has it.
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev dpkg-dev
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev dpkg-dev nasm
 
       - name: Build
         env:
@@ -307,6 +312,69 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # Native ARM64 Linux AppImage (aeri-<version>-linux-aarch64.AppImage). Optional so a
+  # failure here never holds up the release or nightly for other platforms.
+  linux-arm64:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    # The oldest supported Ubuntu ARM runner, so the binary runs on older glibc (e.g. Debian 12) too.
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 120
+    continue-on-error: true
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      YTM_VERSION: ${{ needs.prepare.outputs.version }}
+      YTM_LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+      YTM_LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev
+
+      - name: Build
+        env:
+          LYRICS_PROXY_KEY: ${{ needs.prepare.outputs.nightly != '' && secrets.LYRICS_PROXY_KEY_DESKTOP_NIGHTLY || needs.prepare.outputs.nightly == '' && secrets.LYRICS_PROXY_KEY_DESKTOP_STABLE || '' }}
+        run: cargo build --release --locked
+
+      # OpenSSL is built in (Cargo.toml, #496): a system libssl.so.3 it needed would keep
+      # the AppImage from starting where there's none.
+      - name: Check it doesn't link the system's OpenSSL
+        run: |
+          needed=$(readelf -d target/release/ytm-rs)
+          ! grep -E 'NEEDED.*lib(ssl|crypto)' <<< "$needed"
+
+      - name: Build the aarch64 AppImage
+        env:
+          RUNTIME_TAG: "20251108"
+        run: |
+          mkdir -p tools
+          get() { curl -fsSL --retry 3 --connect-timeout 30 --max-time 300 -o "$1" "$2"; }
+          get tools/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage
+          get tools/runtime https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_TAG/runtime-aarch64
+          get tools/runtime.LICENSE https://raw.githubusercontent.com/AppImage/type2-runtime/$RUNTIME_TAG/LICENSE
+          printf '%s  %s\n' \
+            f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158 tools/appimagetool \
+            00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 tools/runtime \
+            aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1 tools/runtime.LICENSE | sha256sum -c
+          chmod 755 tools/appimagetool
+          APPIMAGETOOL=$PWD/tools/appimagetool APPIMAGE_RUNTIME=$PWD/tools/runtime APPIMAGE_RUNTIME_LICENSE=$PWD/tools/runtime.LICENSE APPIMAGE_RUNTIME_TAG=$RUNTIME_TAG \
+            sh linux/appimage.sh target/release/ytm-rs "$VERSION" out
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: linux-arm64
+          path: out/aeri-${{ env.VERSION }}-linux-aarch64.AppImage
+          if-no-files-found: error
+
   # One job per architecture, side by side, as on Windows. Both run on the Apple
   # silicon runner; the Intel build is cross-compiled there.
   macos:
@@ -379,12 +447,12 @@ jobs:
             out/aeri-portable-${{ env.VERSION }}-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
 
-  # Waits for the Arch package, but goes ahead without it if it failed.
+  # Waits for the Arch and ARM64 AppImage builds, but goes ahead without them if they failed.
   attach:
     if: >-
       !cancelled() && github.ref_type == 'tag' && needs.prepare.outputs.nightly == '' &&
       needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success'
-    needs: [prepare, windows, linux, arch, macos]
+    needs: [prepare, windows, linux, linux-arm64, arch, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -424,7 +492,7 @@ jobs:
     if: >-
       !cancelled() && needs.prepare.outputs.nightly != '' &&
       needs.windows.result == 'success' && needs.linux.result == 'success' && needs.macos.result == 'success'
-    needs: [prepare, windows, linux, arch, macos]
+    needs: [prepare, windows, linux, linux-arm64, arch, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

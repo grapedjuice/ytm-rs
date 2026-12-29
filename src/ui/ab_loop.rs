@@ -188,10 +188,32 @@ pub(super) fn loop_menu(app: &mut App, ui: &Ui, resp: &Response, line: Rect, tot
 /// end it has. The ticks have a dark edge, to show on a played part filled in `mark` too.
 /// While it loops, the part played before its start (at `pos`) is dimmed: not the loop's.
 pub(super) fn paint_loop(app: &App, ui: &Ui, line: Rect, total: f32, pos: f32, radius: f32, mark: Color32) {
+    paint_loop_within(app, ui, line, total, pos, radius, mark, None);
+}
+
+/// [`paint_loop`] on a line along the edge of a rounded bar, `within` its rect and radius:
+/// what's in its corners is cut to them.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_loop_within(app: &App, ui: &Ui, line: Rect, total: f32, pos: f32, radius: f32, mark: Color32, within: Option<(Rect, f32)>) {
     let Some(l) = app.ab_loop().filter(|_| total > 0.0) else { return };
     let x = |s: f64| line.left() + line.width() * (s as f32 / total).clamp(0.0, 1.0);
+    let cornered = |r: Rect| within.filter(|(bar, corner)| r.left() < bar.left() + corner || r.right() > bar.right() - corner);
+    let stretch = |r: Rect, c: Color32| match cornered(r) {
+        Some((bar, corner)) => super::shell::edge_line(ui.painter(), bar, corner, r, c),
+        None => {
+            ui.painter().rect_filled(r, radius, c);
+        }
+    };
     let tick = |at: f32| {
         let r = Rect::from_center_size(pos2(at, line.center().y), vec2(2.0, line.height() + 8.0));
+        if let Some((bar, corner)) = cornered(r.expand(1.0)) {
+            // In from the very end, where there's no more of the line than of the corner.
+            let least = super::shell::corner_inset(corner, line.height() / 2.0) + 1.0;
+            let r = r.translate(vec2(at.max(bar.left() + least).min(bar.right() - least) - at, 0.0));
+            super::shell::edge_line(ui.painter(), bar, corner, r.expand(1.0), theme::shade(0.35));
+            super::shell::edge_line(ui.painter(), bar, corner, r, theme::with_alpha(mark, 0.9));
+            return;
+        }
         ui.painter().rect_filled(r, 1.0, theme::with_alpha(mark, 0.9));
         ui.painter().rect_stroke(r, 1.0, egui::Stroke::new(1.0, theme::shade(0.35)), egui::StrokeKind::Outside);
     };
@@ -199,10 +221,10 @@ pub(super) fn paint_loop(app: &App, ui: &Ui, line: Rect, total: f32, pos: f32, r
     if let Some((_, end)) = app.ab_stretch() {
         let before = Rect::from_min_max(line.min, pos2(x(l.start).min(x(pos as f64)), line.bottom()));
         if before.width() > 0.0 {
-            ui.painter().rect_filled(before, radius, theme::shade(0.55));
+            stretch(before, theme::shade(0.55));
         }
         let band = Rect::from_min_max(pos2(x(l.start), line.top()), pos2(x(end), line.bottom()));
-        ui.painter().rect_filled(band, radius, theme::with_alpha(mark, 0.35));
+        stretch(band, theme::with_alpha(mark, 0.35));
         tick(x(end));
     }
     tick(x(l.start));

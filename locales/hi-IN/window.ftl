@@ -62,6 +62,7 @@ widget-hide-from-sidebar = साइडबार से छिपाएँ
 widget-show-in-sidebar = साइडबार में दिखाएँ
 widget-pin-speed-dial = फिर से सुनो में पिन करें
 widget-unpin-speed-dial = फिर से सुनो से पिन हटाएँ
+widget-not-interested = दिलचस्पी नहीं है
 widget-show-in-folder = फ़ोल्डर में दिखाएँ
 widget-delete-download = डाउनलोड फ़ोल्डर से हटाएँ
 palette-pages = पेज

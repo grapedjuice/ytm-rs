@@ -281,6 +281,7 @@ fn entries(app: &App) -> Vec<Entry> {
         }
     }
     add(Group::Pages, Command::Go(Page::Jam), crate::tr!("nav-listen-together"), "", icon::USERS);
+    add(Group::Pages, Command::Go(Page::Quiz), crate::tr!("quiz-title"), "", icon::MUSIC);
     add(Group::Pages, Command::Go(Page::Recap), crate::tr!("nav-recap"), "", icon::CHART);
     add(Group::Pages, Command::Go(Page::Transfer), crate::tr!("transfer-title"), "", icon::UPLOAD);
     add(Group::Pages, Command::Go(Page::Settings), crate::tr!("settings-title"), "", icon::SETTINGS);

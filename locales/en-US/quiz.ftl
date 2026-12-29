@@ -3,6 +3,8 @@
 quiz-title = Quiz
 quiz-name-song = Name the song
 quiz-finish-lyrics = Finish the lyrics
+quiz-pick = Pick a playlist or an album to play with.
+quiz-other-list = Pick another
 quiz-start = Play a quiz
 quiz-round = Round { $n } of { $total }
 quiz-right = Right: { $count }

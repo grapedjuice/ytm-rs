@@ -10,7 +10,7 @@ use super::{Action, App, Page};
 use crate::backend::Req;
 use crate::destination::Destination;
 use crate::lyrics::LyricsSet;
-use crate::model::Track;
+use crate::model::{Card, Target, Track};
 use crate::theme::{self, icon};
 
 const ROUNDS: usize = 10;
@@ -51,6 +51,9 @@ pub(super) struct Quiz {
     /// The album or playlist it's made from.
     title: String,
     songs: Vec<Track>,
+    /// The one picked on the page, by id and title, while its songs load.
+    waiting: Option<(String, String)>,
+    failed: bool,
     mode: Mode,
     rounds: Vec<Round>,
     at: usize,
@@ -211,9 +214,11 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, now: f64) {
         ui.vertical(|ui| {
             ui.set_width(w);
             super::pages::page_title(ui, tr!("quiz-title"));
-            if !app.quiz.title.is_empty() {
-                dim(ui, &app.quiz.title);
+            if app.quiz.title.is_empty() {
+                pick(app, ui);
+                return;
             }
+            dim(ui, &app.quiz.title);
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -222,6 +227,9 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, now: f64) {
                         app.quiz.mode = mode;
                         deal(app);
                     }
+                }
+                if chip(ui, tr!("quiz-other-list"), false).clicked() {
+                    app.quiz = Quiz { mode: app.quiz.mode, ..Default::default() };
                 }
             });
             ui.add_space(24.0);
@@ -232,10 +240,94 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, now: f64) {
             } else if app.quiz.mode == Mode::Lyrics || can_play(app) {
                 round(app, ui, now);
             } else {
-                dim(ui, tr!("quiz-elsewhere"));
+                elsewhere(app, ui);
             }
         });
     });
+}
+
+fn elsewhere(app: &mut App, ui: &mut Ui) {
+    dim(ui, tr!("quiz-elsewhere"));
+    if app.jam.active() {
+        ui.add_space(10.0);
+        if pill(ui, tr!("nav-listen-together"), Some(icon::USERS), true).clicked() {
+            app.actions.push(Action::Go(Page::Jam));
+        }
+    }
+}
+
+/// The library's playlists and albums, to pick the game's songs from.
+fn pick(app: &mut App, ui: &mut Ui) {
+    if let Some((id, title)) = app.quiz.waiting.clone() {
+        // A long playlist's first page is enough to play with.
+        // shortcut: the rest of it isn't in the game, wait for it all if that's missed.
+        if let Some(songs) = app.opened(&id).map(|o| o.c.tracks.clone()).filter(|s| !s.is_empty()) {
+            start(app, title, songs);
+            return;
+        }
+        if app.lists.loading(&id) {
+            widgets::loader(ui);
+            return;
+        }
+        (app.quiz.waiting, app.quiz.failed) = (None, true);
+    }
+    dim(ui, tr!("quiz-pick"));
+    ui.add_space(14.0);
+    if !can_play(app) {
+        elsewhere(app, ui);
+        ui.add_space(20.0);
+    }
+    if app.quiz.failed {
+        dim(ui, tr!("nav-load-failed"));
+        ui.add_space(10.0);
+    }
+    if !app.logged_in {
+        dim(ui, tr!("nav-sign-in-playlists"));
+        return;
+    }
+    let Some(lib) = &app.library else {
+        widgets::loader(ui);
+        return;
+    };
+    let mut picked = None;
+    for (heading, cards) in [(tr!("nav-playlists"), &lib.playlists), (tr!("nav-albums"), &lib.albums)] {
+        if cards.is_empty() {
+            continue;
+        }
+        ui.label(RichText::new(heading).font(theme::semibold(18.0)).color(theme::text()));
+        ui.add_space(6.0);
+        for c in cards {
+            if list_row(ui, c) {
+                picked = Some(c.clone());
+            }
+            ui.add_space(6.0);
+        }
+        ui.add_space(14.0);
+    }
+    if let Some(Card { title, target: Target::Playlist(id) | Target::Album(id), .. }) = &picked {
+        app.quiz.waiting = Some((id.clone(), title.clone()));
+        app.quiz.failed = false;
+        app.visit_list(id, matches!(picked.as_ref().map(|c| &c.target), Some(Target::Album(_))));
+    }
+}
+
+/// One of them. Whether it was picked.
+fn list_row(ui: &mut Ui, c: &Card) -> bool {
+    let (Target::Playlist(id) | Target::Album(id)) = &c.target else { return false };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
+    let resp = widgets::named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(if resp.hovered() { 0.14 } else { 0.07 }));
+    widgets::focus_ring(ui, &resp, rect, 10.0);
+    let art = Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), vec2(40.0, 40.0));
+    widgets::paint_list_cover(ui, art, &c.thumbs, id, theme::thumb_radius().min(6.0), 1.0);
+    let at = egui::pos2(art.right() + 12.0, rect.center().y);
+    let w = rect.right() - at.x - 12.0;
+    widgets::text_at(ui, at - vec2(0.0, 19.0), &c.title, theme::semibold(14.0), theme::text(), w);
+    widgets::text_at(ui, at + vec2(0.0, 2.0), &c.subtitle, theme::regular(13.0), theme::text_dim(), w);
+    resp.clicked()
 }
 
 fn dim(ui: &mut Ui, text: &str) {

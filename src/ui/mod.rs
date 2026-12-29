@@ -2186,6 +2186,7 @@ impl App {
             Ok("transfer") => app.go(Page::Transfer),
             Ok("jam") => app.go(Page::Jam),
             Ok("recap") => app.go(Page::Recap),
+            Ok("quiz") => app.go(Page::Quiz),
             Ok(p) if p.starts_with("album:") => app.go(Page::Album(p[6..].to_owned())),
             Ok(p) if p.starts_with("mood:") => app.go(Page::Mood(p[5..].to_owned())),
             Ok(p) if p.starts_with("artist:") => app.go(Page::Artist(p[7..].to_owned())),
@@ -2471,6 +2472,7 @@ impl App {
                 None
             }
             Page::Library(_) if self.logged_in => Some(Req::Library),
+            Page::Quiz if self.logged_in && self.library.is_none() => Some(Req::Library),
             _ => None,
         };
         // The spinner is only for a page with nothing to show yet.

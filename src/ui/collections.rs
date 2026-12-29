@@ -49,6 +49,9 @@ impl App {
                     QueueList::Cached => {
                         return Some((crate::tr!("player-playing-library"), crate::tr!("nav-cached").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Cached)))));
                     }
+                    QueueList::Recognized => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-recognized").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Recognized)))));
+                    }
                     QueueList::Offline(id) => {
                         let name = self
                             .source_label_and_name(&Target::Playlist(id.clone()))

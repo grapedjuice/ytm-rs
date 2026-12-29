@@ -51,7 +51,7 @@
           - "src/{audio_cache,cache,downloads,history,mp3,playlist_export,recap}.rs"
           - src/downloads/**
           - src/transfer/**
-          - "src/ui/{collections,find,hidden,history_pages,lists,move_downloads,offline_playlists,ratings,recap,recap_cards,recap_share,related,saved,suggested,transfer,undo}.rs"
+          - "src/ui/{collections,find,hidden,history_pages,lists,move_downloads,offline_playlists,ratings,recap,recap_cards,recap_share,recognized,related,saved,suggested,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:

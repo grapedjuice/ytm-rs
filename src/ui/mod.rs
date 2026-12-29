@@ -63,6 +63,7 @@ pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as ti
 pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
 mod recognize;
+mod recognized;
 mod hook_preview;
 mod song_sound;
 mod undo;
@@ -139,12 +140,15 @@ pub enum LibTab {
     /// The songs kept on disk as they played (with Settings › Storage › Keep played songs on
     /// disk on), which play offline and signed out too.
     Cached,
+    /// What Recognize song found, kept on this computer.
+    Recognized,
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
         Self::Podcasts, Self::History, Self::Uploads, Self::Downloads, Self::Cached,
+        Self::Recognized,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -159,12 +163,13 @@ impl LibTab {
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
             Self::Cached => crate::tr!("nav-cached"),
+            Self::Recognized => crate::tr!("nav-recognized"),
         }
     }
 
-    /// It lists files here, and needs no account.
+    /// It lists what's kept here, and needs no account.
     pub(super) fn on_this_computer(self) -> bool {
-        matches!(self, Self::Downloads | Self::Cached)
+        matches!(self, Self::Downloads | Self::Cached | Self::Recognized)
     }
 
     /// Whether the Library shows it, with podcasts shown and played songs kept or not.
@@ -191,7 +196,7 @@ pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
-pub(super) const START_PAGES: [(&str, Page); 12] = [
+pub(super) const START_PAGES: [(&str, Page); 13] = [
     ("home", Page::Home),
     ("explore", Page::Explore),
     ("library", Page::Library(LibTab::Playlists)),
@@ -204,6 +209,7 @@ pub(super) const START_PAGES: [(&str, Page); 12] = [
     ("uploads", Page::Library(LibTab::Uploads)),
     ("downloads", Page::Library(LibTab::Downloads)),
     ("cached", Page::Library(LibTab::Cached)),
+    ("recognized", Page::Library(LibTab::Recognized)),
 ];
 
 fn start_page_label(page: &Page) -> String {
@@ -393,6 +399,8 @@ pub enum Action {
     RemoveFromPlaylist(Vec<usize>),
     /// The playlist row a queued song was played from, to take out of that playlist.
     RemoveQueuedFromPlaylist(std::sync::Arc<queue::Row>),
+    /// Songs, by id, to take out of Library › Recognized.
+    RemoveRecognized(Vec<String>),
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
     PlaylistMove { from: usize, gap: usize, id: String },
     Download(Track),
@@ -471,6 +479,8 @@ enum Dialog {
     ConfirmClearCache,
     /// Clearing the listening history (Settings › Storage), asked about first.
     ConfirmClearHistory,
+    /// Clearing Library › Recognized, asked about first.
+    ConfirmClearRecognized,
     /// The code to pair a phone by (Settings › Connections › Aeri on your phone).
     PairPhone,
     /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
@@ -1285,6 +1295,7 @@ pub struct App {
     recognize: Arc<crate::recognize::Recognizer>,
     /// It paused our playback to listen; play again once it has.
     recognizing: recognize::Recognizing,
+    recognized: recognized::Recognized,
     /// Alt over a song row: the preview of its hook it's playing.
     hook_preview: hook_preview::HookPreview,
     /// Listen together: the room we're in, if any.
@@ -1657,6 +1668,7 @@ impl App {
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let recap = recap::Recap::new(backend.data_dir());
+        let recognized = recognized::Recognized::load(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
         let mut app = Self {
             song_sound: song_sound::SongSound::load(backend.data_dir(), get("podcast_speed").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(crate::audio::tempo::MIN_SPEED, crate::audio::tempo::MAX_SPEED)),
@@ -2105,6 +2117,7 @@ impl App {
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
+            recognized,
             hook_preview: Default::default(),
             jam: Default::default(),
             recap,
@@ -2175,6 +2188,7 @@ impl App {
             Ok("history") => app.go(Page::Library(LibTab::History)),
             Ok("listen-again") => app.go(Page::ListenAgain(None)),
             Ok("downloads") => app.go(Page::Library(LibTab::Downloads)),
+            Ok("recognized") => app.go(Page::Library(LibTab::Recognized)),
             Ok("settings") => app.go(Page::Settings),
             Ok("transfer") => app.go(Page::Transfer),
             Ok("jam") => app.go(Page::Jam),
@@ -2463,6 +2477,7 @@ impl App {
                 self.backend.list_kept_songs();
                 None
             }
+            Page::Library(LibTab::Recognized) => None,
             Page::Library(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
@@ -2480,7 +2495,7 @@ impl App {
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
-            Page::Library(LibTab::Downloads | LibTab::Cached) => true,
+            Page::Library(LibTab::Downloads | LibTab::Cached | LibTab::Recognized) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };
@@ -4832,6 +4847,7 @@ mod start_page_tests {
         assert_eq!(start_page(&lib(LibTab::Playlists), true, false, false), lib(LibTab::Playlists));
         assert_eq!(start_page(&lib(LibTab::Playlists), false, false, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Downloads), false, false, false), lib(LibTab::Downloads));
+        assert_eq!(start_page(&lib(LibTab::Recognized), false, false, false), lib(LibTab::Recognized));
         assert_eq!(start_page(&Page::Explore, false, false, false), Page::Explore);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, false, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, true, false), lib(LibTab::Podcasts));

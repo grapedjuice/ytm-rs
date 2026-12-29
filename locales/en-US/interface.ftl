@@ -64,6 +64,7 @@ ui-suggested-songs = Suggested songs
 ui-suggested-refresh = Refresh
 ui-suggested-add = Add to this playlist
 ui-remove-playlist = Remove from playlist
+ui-remove-recognized = Remove from recognized songs
 ui-save-library = Save to library
 ui-remove-library = Remove from library
 ui-like = Like

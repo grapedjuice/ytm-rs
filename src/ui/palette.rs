@@ -274,6 +274,7 @@ fn entries(app: &App) -> Vec<Entry> {
                 Page::Home => icon::HOUSE,
                 Page::Explore => icon::COMPASS,
                 Page::Library(LibTab::Downloads | LibTab::Cached) => icon::DOWNLOAD,
+                Page::Library(LibTab::Recognized) => icon::HEADPHONES,
                 _ => icon::LIBRARY,
             };
             let label = super::start_page_label(&page);

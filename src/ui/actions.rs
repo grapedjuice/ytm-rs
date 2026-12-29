@@ -516,6 +516,11 @@ impl App {
                     self.remove_playlist_rows(row.playlist.clone(), &[i]);
                 }
             }
+            Action::RemoveRecognized(ids) => {
+                self.recognized.remove(&ids);
+                // Picks are by row number.
+                self.selection.clear();
+            }
             Action::PlaylistMove { from, gap, id } => {
                 // A load that started during the drag would answer with the old order.
                 if self.page_list().is_some_and(|p| self.lists.loading(p)) {
@@ -698,6 +703,7 @@ impl App {
                 Some(id) => QueueList::Offline(id.clone()),
                 None => QueueList::Downloads,
             }),
+            Page::Library(LibTab::Recognized) => Some(QueueList::Recognized),
             _ => self.page_source().as_ref().and_then(QueueList::of),
         }
     }

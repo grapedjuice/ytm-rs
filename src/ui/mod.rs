@@ -497,9 +497,9 @@ enum Dialog {
     /// `info` until it loads; `busy` while a change is on its way; `confirm_off` asks
     /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
-    /// A song's length, the day it was uploaded (since 1970-01-01, once known) and credits
-    /// (`track`).
-    SongInfo { track: Track, uploaded: Option<i64>, credits: SongCredits },
+    /// A song's length, how many times it played (once known), the day it was uploaded
+    /// (since 1970-01-01, once known) and credits (`track`).
+    SongInfo { track: Track, uploaded: Option<i64>, plays: Option<u64>, credits: SongCredits },
     /// An album's or playlist's description, in full under its `title`.
     Description { title: String, text: String },
     /// Manual lyrics search and local file import for a track.

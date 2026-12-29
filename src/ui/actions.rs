@@ -577,11 +577,15 @@ impl App {
                     if crate::jam::is_video_id(&t.id) {
                         self.backend.request(Req::UploadDate(t.id.clone()));
                     }
+                    // Not every list gives a song's plays (album pages often don't).
+                    if t.plays.is_none() {
+                        self.backend.request(Req::SongPlays(t.clone()));
+                    }
                     SongCredits::Loading
                 } else {
                     SongCredits::None
                 };
-                self.dialog = Some(Dialog::SongInfo { track: t, uploaded: None, credits });
+                self.dialog = Some(Dialog::SongInfo { plays: t.plays, track: t, uploaded: None, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),

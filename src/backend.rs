@@ -209,6 +209,9 @@ pub enum Req {
     /// The day a video was uploaded, for Song info: apart from the credits, so neither waits
     /// for the other.
     UploadDate(String),
+    /// How many times a song played, for Song info: a search, as some lists (album pages)
+    /// leave it out.
+    SongPlays(Track),
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
@@ -280,7 +283,7 @@ impl Req {
             Req::MoveInPlaylist { .. } => crate::tr!("backend-move-playlist"),
             Req::DeletePlaylist(_) => crate::tr!("dialog-delete-playlist"),
             Req::DeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
-            Req::Credits(_) | Req::UploadDate(_) => crate::tr!("ui-song-info"),
+            Req::Credits(_) | Req::UploadDate(_) | Req::SongPlays(_) => crate::tr!("ui-song-info"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
             Req::SaveToLibrary { save: true, .. } => crate::tr!("ui-save-library"),
@@ -797,6 +800,8 @@ pub enum Resp {
     Credits { video_id: String, credits: Option<Vec<ytm::Credit>> },
     /// `day`: since 1970-01-01, None if YouTube didn't say.
     UploadDate { video_id: String, day: Option<i64> },
+    /// How many times YouTube Music counts the song played; None if it didn't say.
+    SongPlays { video_id: String, plays: Option<u64> },
     Collaboration(ytm::Collaboration),
     /// Playback for `generation` failed before reaching the audio engine. `without_premium`:
     /// no stream was found, and the signed-in account is known not to have Premium, which
@@ -2531,6 +2536,13 @@ impl Backend {
                         .ok()
                         .flatten();
                     Resp::UploadDate { video_id, day }
+                }
+                Req::SongPlays(t) => {
+                    let plays = ytm::song_plays(api, &t).await
+                        .inspect_err(|e| log::debug!("song plays {}: {e:#}", t.id))
+                        .ok()
+                        .flatten();
+                    Resp::SongPlays { video_id: t.id, plays }
                 }
                 Req::Collaboration(id) => Resp::Collaboration(ytm::collaboration(api, &id).await?),
                 Req::SetCollaboration { info, change } => {

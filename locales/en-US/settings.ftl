@@ -504,6 +504,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
+settings-stream-deck-playlists = Manage playlists
+settings-stream-deck-playlists-desc = Let a Stream Deck plugin or other controller list your playlists and add songs to them.
 # The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
 settings-link-phone = Aeri on your phone
 # A name, like the app's own.

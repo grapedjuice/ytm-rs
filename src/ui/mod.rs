@@ -631,6 +631,8 @@ pub struct App {
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
+    /// Separate opt-in allowing remote clients to list and add to editable playlists.
+    remote_playlists_enabled: bool,
     /// Aeri Link, the paired phones' connection. Off until Connections enables it.
     phones: aerilink::Phones,
     link_enabled: bool,
@@ -1555,6 +1557,7 @@ impl App {
         theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
+        let remote_playlists_enabled = get("remote_playlists_enabled").is_some_and(|v| v == "1");
         let link_enabled = get("link_enabled").is_some_and(|v| v == "1");
         let link_stamp = get(crate::aerilink::STAMP).and_then(|v| v.parse().ok()).unwrap_or(0);
         let sing_on = get("sing_on").is_some_and(|v| v == "1");
@@ -1646,6 +1649,7 @@ impl App {
             artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
+            remote_playlists_enabled,
             phones: aerilink::Phones::new(link_stamp),
             link_enabled,
             lastfm_user: crate::lastfm::user(),
@@ -3890,6 +3894,7 @@ impl App {
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
+        storage.set_string("remote_playlists_enabled", b(self.remote_playlists_enabled));
         storage.set_string("link_enabled", b(self.link_enabled));
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {

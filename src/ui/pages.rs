@@ -5306,6 +5306,7 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
 /// Settings › Connections, above Discord's sections (`presence::settings`).
 fn settings_connections(app: &mut App, ui: &mut Ui) {
     let mut remote_enabled = app.remote_enabled;
+    let mut remote_playlists_enabled = app.remote_playlists_enabled;
     settings_section(ui, tr!("settings-connections"), None, None, |ui| {
         let busy = app.lastfm_busy.load(Ordering::Relaxed);
         let available = crate::lastfm::available();
@@ -5372,8 +5373,15 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
             toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
         });
+        if remote_enabled {
+            divider(ui);
+            setting_row(ui, tr!("settings-stream-deck-playlists"), Some(tr!("settings-stream-deck-playlists-desc")), |ui| {
+                toggle(ui, &mut remote_playlists_enabled, tr!("settings-stream-deck-playlists"));
+            });
+        }
     });
     app.remote_enabled = remote_enabled;
+    app.remote_playlists_enabled = remote_playlists_enabled;
     super::aerilink::settings(app, ui);
 }
 

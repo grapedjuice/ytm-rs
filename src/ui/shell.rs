@@ -834,9 +834,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let card_h = |h: f32| 6.0 + ui.spacing().item_spacing.y + h;
     let divider_h = if item.hide_divider { 0.0 } else { 1.0 + 16.0 + ui.spacing().item_spacing.y };
     let bottom_h = nav_h + 8.0 + divider_h + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
-    // The Library page asks to sign in itself (all but Downloads, which needs no account): two
+    // The Library page asks to sign in itself (all but what's on this computer, which needs no account): two
     // prompts side by side would be one too many.
-    let asks = !app.logged_in && !matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads);
+    let asks = !app.logged_in && !matches!(&p, Page::Library(tab) if !tab.on_this_computer());
     let ask = asks.then(|| {
         let note_h = widgets::galley_wrapped(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim(), ui.available_width(), usize::MAX).size().y;
         sign_in_room(ui.available_height() - bottom_h - ui.spacing().item_spacing.y, note_h + ui.spacing().item_spacing.y + 8.0, if t < 0.5 { 38.0 } else { nav_h }, t, divider_h)

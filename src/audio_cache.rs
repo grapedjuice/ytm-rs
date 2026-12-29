@@ -22,12 +22,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::model::Track;
 use crate::quality::{Codec, Origin, StreamInfo};
 use crate::stream::Shared;
 
 /// The folder in the data folder.
 pub const DIR: &str = "audio_cache";
 const EXT: &str = ".cache";
+/// What the songs kept are called, by their ids: the audio files don't say.
+const NAMES: &str = "tracks.json";
 /// What a file starts with, and its version.
 const TAG: &[u8; 8] = b"ytmac\x001\n";
 /// The sizes it can be kept to, in GB.
@@ -113,6 +116,66 @@ pub fn decode(data: &[u8]) -> Option<(Header, usize)> {
     let header = serde_json::from_slice(rest.get(4..4 + len)?).ok()?;
     let start = TAG.len() + 4 + len;
     audio_magic(&data[start..]).then_some((header, start))
+}
+
+/// Held while `NAMES` is written, or two songs noted at once would lose one of them.
+static NAMING: Mutex<()> = Mutex::new(());
+
+fn names(data_dir: &Path) -> HashMap<String, Track> {
+    std::fs::read(dir(data_dir).join(NAMES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Notes what `track`, which plays, is called, for `tracks` to list it by once it's kept.
+/// Names of songs that aren't any more go. Blocking.
+pub fn remember(data_dir: &Path, track: &Track) {
+    // One played from a bare link goes by its id until its name is in.
+    if path(data_dir, &track.id).is_none() || track.title.is_empty() || track.title == track.id {
+        return;
+    }
+    let _naming = NAMING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut names = names(data_dir);
+    // (Its play count and place on an album's page are of the list it was played from.)
+    let track = Track { plays: None, track_nr: None, ..track.clone() };
+    if names.get(&track.id) == Some(&track) {
+        return;
+    }
+    names.retain(|id, _| kept(data_dir, id));
+    names.insert(track.id.clone(), track);
+    let written = serde_json::to_vec(&names).map_err(std::io::Error::other).and_then(|json| crate::cache::write_atomic(&dir(data_dir).join(NAMES), &json));
+    if let Err(e) = written {
+        log::warn!("couldn't note what a kept song is called: {e}");
+    }
+}
+
+/// The songs kept, the last played first. Only the folder and the names are read, none of
+/// the audio. One kept before names were gets its from the listening history; without one
+/// there either, it's left out until it plays again. Blocking.
+pub fn tracks(data_dir: &Path) -> Vec<Track> {
+    let Ok(files) = std::fs::read_dir(dir(data_dir)) else { return Vec::new() };
+    let mut songs: Vec<(std::time::SystemTime, String)> = files
+        .flatten()
+        .filter_map(|f| {
+            let id = f.file_name().to_str()?.strip_suffix(EXT)?.to_owned();
+            path(data_dir, &id)?;
+            // Playing one marks it (`open`), which is what the trim goes by too.
+            Some((f.metadata().ok()?.modified().ok()?, id))
+        })
+        .collect();
+    songs.sort_by(|a, b| b.cmp(a));
+    let mut names = names(data_dir);
+    let nameless: Vec<&str> = songs.iter().map(|(_, id)| id.as_str()).filter(|id| !names.contains_key(*id)).collect();
+    if !nameless.is_empty() {
+        match crate::history::songs(data_dir, &nameless) {
+            Ok(found) => names.extend(found.into_iter().map(|t| (t.id.clone(), t))),
+            Err(e) => log::info!("no names from the listening history for kept songs: {e:#}"),
+        }
+    }
+    let all = songs.len();
+    let tracks: Vec<Track> = songs.into_iter().filter_map(|(_, id)| names.remove(&id)).collect();
+    if tracks.len() < all {
+        log::info!("{} kept songs have no name yet and aren't listed", all - tracks.len());
+    }
+    tracks
 }
 
 /// `video_id`'s audio, as a complete stream buffer, if it's kept. `want_premium`: the
@@ -513,5 +576,61 @@ mod tests {
         assert_eq!(cap_bytes(1), 1 << 30);
         assert_eq!(cap_bytes(10), 10 << 30);
         assert_eq!(cap_bytes(3), 2 << 30, "one not offered is the default");
+    }
+
+    fn song(id: &str, title: &str) -> Track {
+        Track { id: id.into(), title: title.into(), ..Track::default() }
+    }
+
+    #[test]
+    fn kept_songs_are_listed_by_name_the_last_played_first() {
+        let d = data_dir("tracks");
+        assert!(tracks(&d).is_empty());
+        let at = |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        for (id, played) in [("older", 100), ("newer", 300), ("nameless", 200)] {
+            std::fs::create_dir_all(dir(&d)).unwrap();
+            let file = path(&d, id).unwrap();
+            // Not even audio: only the folder is looked at.
+            std::fs::write(&file, b"x").unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(at(played)).unwrap();
+        }
+        remember(&d, &Track { plays: Some(7), track_nr: Some(3), ..song("older", "Older") });
+        // Noted as it starts to play, before it's kept.
+        remember(&d, &song("coming", "Coming"));
+        remember(&d, &song("newer", "Newer"));
+        assert_eq!(tracks(&d), [song("newer", "Newer"), song("older", "Older")]);
+        // One that never was kept (skipped) isn't noted for good.
+        assert!(!names(&d).contains_key("coming"));
+        // Not ids: nothing outside the folder, and no song of a phone's, which has none.
+        remember(&d, &song("", "Nothing"));
+        remember(&d, &song("../x", "Outside"));
+        remember(&d, &song("nameless", "nameless"));
+        assert_eq!(names(&d).len(), 2);
+        // A trim leaves the names alone; once its file is gone, a song isn't listed.
+        trim(&d, u64::MAX);
+        std::fs::remove_file(path(&d, "newer").unwrap()).unwrap();
+        assert_eq!(tracks(&d), [song("older", "Older")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn songs_kept_before_names_were_get_theirs_from_the_listening_history() {
+        let d = data_dir("history-names");
+        std::fs::create_dir_all(dir(&d)).unwrap();
+        for id in ["heard", "never"] {
+            std::fs::write(path(&d, id).unwrap(), b"x").unwrap();
+        }
+        let db = crate::history::open_for_tests(&d);
+        db.execute_batch(
+            "INSERT INTO songs (id, title, album_id, album, length_ms, art) VALUES ('heard', 'Heard', 'MPRE1', 'Album', 200000, 'https://i.ytimg.com/vi/a/w.jpg'), ('gone', 'Gone', NULL, NULL, NULL, NULL);
+             INSERT INTO song_artists (song_id, pos, artist_id, name) VALUES ('heard', 1, NULL, 'Two'), ('heard', 0, 'UC1', 'One');",
+        )
+        .unwrap();
+        let got = tracks(&d);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].id.as_str(), got[0].artist_line().as_str(), got[0].duration, got[0].thumbs.len()), ("heard", "One, Two", Some(200), 1));
+        assert_eq!(got[0].album.as_ref().and_then(|a| a.id.as_deref()), Some("MPRE1"));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

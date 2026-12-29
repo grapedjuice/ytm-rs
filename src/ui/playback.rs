@@ -1644,14 +1644,32 @@ impl App {
                 L::History => ("history", None),
                 L::Uploads => ("uploads", None),
                 L::Downloads => ("downloads", None),
+                L::Cached => ("cached", None),
             }
         };
         Some(crate::history::Context { kind, id: id.cloned() })
     }
 
+    /// With played songs kept on disk, the one playing is noted by name for Library › Cached:
+    /// once a play, and again when its name comes in or a music video turns out to play as
+    /// its song version.
+    fn name_kept_song(&mut self) {
+        if !self.audio_cache || self.phone_plays() || !self.audio.status.started(self.generation) {
+            return;
+        }
+        let Some(track) = self.playing_track() else { return };
+        if self.kept_named.as_ref().is_some_and(|(generation, id, title)| *generation == self.generation && *id == track.id && *title == track.title) {
+            return;
+        }
+        let track = track.clone();
+        self.kept_named = Some((self.generation, track.id.clone(), track.title.clone()));
+        self.backend.name_kept_song(track);
+    }
+
     /// Every frame: the listening history notes a stop and the song version a music
     /// video turned out to play as, and what it has to say is shown.
     pub(super) fn sync_history(&mut self) {
+        self.name_kept_song();
         let note = self.listening.frame(self.generation);
         let song = self.playing_as.as_ref().filter(|p| p.generation == self.generation && !p.song.has_video()).map(|p| &p.song);
         if self.listening.wants_song(song)

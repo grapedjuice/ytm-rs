@@ -779,6 +779,8 @@ pub enum Resp {
     /// A removal from the library answered: `Ok`, the list it changed; `Err`, why YouTube
     /// Music didn't take it, though it's gone from here already.
     RemovedFromLibrary { target: Target, result: Result<String, String> },
+    /// The songs kept on disk as they played, the last played first.
+    KeptSongs(Vec<Track>),
     /// `done`, here and below: an answer to an add the Add to playlist dialog's Done sent.
     AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String>, done: bool },
     /// Answer to a remote controller's `add_to_playlist`.
@@ -3877,6 +3879,21 @@ impl Backend {
                 }
                 Err(why) => log::debug!("{video_id}: not kept on disk ({why:?})"),
             }
+        });
+    }
+
+    /// `track` plays: should it be kept on disk, this is what it's called.
+    pub fn name_kept_song(&self, track: Track) {
+        let dir = self.data_dir.clone();
+        self.rt.spawn_blocking(move || crate::audio_cache::remember(&dir, &track));
+    }
+
+    /// Asks for the songs kept on disk (`Resp::KeptSongs`).
+    pub fn list_kept_songs(&self) {
+        let (dir, tx, wake) = (self.data_dir.clone(), self.tx.clone(), self.wake.clone());
+        self.rt.spawn_blocking(move || {
+            let _ = tx.send(Resp::KeptSongs(crate::audio_cache::tracks(&dir)));
+            wake();
         });
     }
 

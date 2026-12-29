@@ -5250,6 +5250,24 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        {
+            const STEPS: [f32; 9] = [0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+            let pct = |z: f32| format!("{}%", (z * 100.0).round() as i32);
+            let scale = app.mini.scale;
+            setting_row(ui, tr!("settings-mini-scale"), Some(tr!("settings-mini-scale-desc")), |ui| {
+                let btn = dropdown_button(ui, &pct(scale), 120.0, tr!("settings-mini-scale"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 120.0);
+                    for z in STEPS {
+                        if option_row(ui, &pct(z), (z - scale).abs() < 0.005).clicked() {
+                            app.mini.set_scale(z);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
+        divider(ui);
         setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {
             let mut on = app.mini.pinned;
             if toggle(ui, &mut on, tr!("settings-keep-on-top")).changed() {

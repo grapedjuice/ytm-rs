@@ -530,6 +530,41 @@ fn adjust_pill_x(x: f32, old_w_px: f32, new_w_px: f32, scale: f32, area: Option<
     }
 }
 
+/// Reposition a single axis when a mini player's physical extent changes (e.g. zoom change),
+/// anchoring to the nearest screen edge and clamping inside `bounds`.
+fn anchor_axis(pos: f32, old_len: f32, new_len: f32, bounds: Option<(f32, f32)>) -> f32 {
+    let delta = old_len - new_len;
+    if let Some((min, max)) = bounds {
+        let space = (max - min - old_len).max(1.0);
+        let align = ((pos - min) / space).clamp(0.0, 1.0);
+        let shifted = pos + align * delta;
+        let hi = (max - new_len).max(min);
+        shifted.clamp(min, hi)
+    } else {
+        pos
+    }
+}
+
+/// Re-anchor a mini player's `Place` when opening or resizing at `new_zoom`, keeping the
+/// visible pill or strip pinned to whichever screen edge it is nearest to.
+fn reanchor_for_zoom(p: Place, new_zoom: f32, frame: Vec2, pad: f32, area: Option<Rect>) -> Place {
+    if (p.zoom - new_zoom).abs() < 0.001 {
+        return p;
+    }
+    let old_ppp = p.scale * p.zoom;
+    let new_ppp = p.scale * new_zoom;
+    let old_pad_px = pad * old_ppp;
+    let new_pad_px = pad * new_ppp;
+    let old_w = (p.w + frame.x) * old_ppp;
+    let new_w = (p.w + frame.x) * new_ppp;
+    let old_y = p.y + old_pad_px;
+    let old_h = (p.h + frame.y - 2.0 * pad) * old_ppp;
+    let new_h = (p.h + frame.y - 2.0 * pad) * new_ppp;
+    let new_x = anchor_axis(p.x, old_w, new_w, area.map(|a| (a.left(), a.right())));
+    let new_y = anchor_axis(old_y, old_h, new_h, area.map(|a| (a.top(), a.bottom())));
+    Place { x: new_x.round(), y: (new_y - new_pad_px).round(), zoom: new_zoom, ..p }
+}
+
 /// The inner size (points) for a window going to `target` at the app's zoom now. The full
 /// window keeps its size in pixels; the mini player keeps its size in points, in its limits,
 /// as its height is set in points. Kept in pixels, a strip saved at 100% came out short at
@@ -576,6 +611,8 @@ fn up_next_key(index: Option<usize>, len: usize, id: impl Fn(usize) -> Option<u6
 enum Step {
     /// Waiting for a maximized full window to come down, so its normal place is known.
     Unmaximize,
+    /// Waiting a frame for a new zoom factor to take effect before resizing the window.
+    Zoom(f32),
     /// Move and resize now.
     Resize,
     /// Moved onto a monitor with another scale: size it once the window has that scale.
@@ -686,6 +723,12 @@ pub struct Mini {
     /// How solid the pill's and the card's background is, in percent: lower, what's
     /// behind the window shows through it.
     pub pill_opacity: f32,
+    /// Independent zoom factor while in mini mode (0.75..=2.0).
+    pub scale: f32,
+    /// Whether the user has saved an explicit mini player scale (otherwise follows main zoom).
+    scale_saved: bool,
+    /// Main window zoom saved while in mini mode, restored on exit.
+    full_zoom: f32,
     /// Reused when more than one artist needs to be joined for display.
     artist_buf: String,
     /// The blurred cover texture currently made for the card's background.
@@ -815,6 +858,9 @@ impl Mini {
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
+            scale: get("mini_scale").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.75, 2.0),
+            scale_saved: get("mini_scale").and_then(|v| v.parse::<f32>().ok()).is_some_and(f32::is_finite),
+            full_zoom: 1.0,
             artist_buf: String::new(),
             cover_tex: None,
             pill_lyric_view: Default::default(),
@@ -1016,6 +1062,9 @@ impl Mini {
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
+        if self.scale_saved {
+            storage.set_string("mini_scale", self.scale.to_string());
+        }
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         // The pill's own corner: the room around it in its window isn't part of its place.
         let strip = self.place.map(|p| {
@@ -1083,6 +1132,24 @@ impl Mini {
         self.scroll_action.effective() == ScrollAction::Swipe
     }
 
+    /// Set an explicit mini player scale (marks it saved so it stays independent of main zoom).
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale.clamp(0.75, 2.0);
+        self.scale_saved = true;
+    }
+
+    /// Before the user saves a mini player scale of their own, follow the main window's zoom.
+    pub fn seed_scale_from_main(&mut self, main_zoom: f32) {
+        if !self.scale_saved && main_zoom.is_finite() {
+            self.scale = main_zoom.clamp(0.75, 2.0);
+        }
+    }
+
+    /// Currently transitioning between the full window and mini player.
+    pub fn switching(&self) -> bool {
+        self.switch.is_some()
+    }
+
     /// The pill is up, on the way back included (it's drawn until the window starts
     /// changing size): the window around it is see-through.
     pub fn pill_showing(&self) -> bool {
@@ -1105,6 +1172,13 @@ impl Mini {
     /// The old layout stays until the window starts changing size.
     pub fn layout(&self, ctx: &egui::Context) -> Layout {
         match &self.switch {
+            Some(sw) if matches!(sw.step, Step::Zoom(_)) => {
+                if self.on {
+                    Layout::Mini
+                } else {
+                    Layout::Full
+                }
+            }
             Some(sw) if (ctx.content_rect().size() - sw.from).length() > 1.0 => Layout::Blank,
             _ if self.on => Layout::Mini,
             _ => Layout::Full,
@@ -1217,10 +1291,29 @@ impl Mini {
             // floating the full-sized window prematurely.
             #[cfg(all(target_os = "linux", not(test)))]
             hypr_record_pre_mini();
+            self.full_zoom = ctx.zoom_factor();
             self.was_maximized = ctx.input(|i| i.viewport().maximized == Some(true));
             if self.was_maximized {
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                 step = Step::Unmaximize;
+            } else {
+                // Note the full window's place at its own zoom before switching zoom.
+                self.full = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), false));
+                if (self.scale - self.full_zoom).abs() > 0.001 {
+                    ctx.set_zoom_factor(self.scale);
+                    step = Step::Zoom(self.scale);
+                }
+            }
+        } else {
+            // Note the mini player's place at its own zoom before restoring main zoom.
+            if let Some(p) = Place::current(ctx) {
+                let p = self.unlifted(ctx, clamp_size(p));
+                self.set_place(p);
+            }
+            self.up_next_lift = None;
+            if (self.full_zoom - ctx.zoom_factor()).abs() > 0.001 {
+                ctx.set_zoom_factor(self.full_zoom);
+                step = Step::Zoom(self.full_zoom);
             }
         }
         self.switch = Some(Switch { to_mini, step, since: now, from: ctx.content_rect().size() });
@@ -1372,9 +1465,26 @@ impl Mini {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
+            let new_ppp = ctx.pixels_per_point();
             self.limits(ctx, self.on);
-            // Nor through a zoom: the strip is asked for its own size again.
-            if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
+            // Anchor to the nearest screen edge before resizing on a live zoom change.
+            if self.on
+                && !video_active()
+                && let Some(p) = self.place
+                && (p.zoom - ctx.zoom_factor()).abs() >= 0.001
+            {
+                let f = if cfg!(target_os = "macos") || pill_now() { Vec2::ZERO } else { frame(ctx) };
+                let area = (self.screens.work_area)();
+                let anchored = reanchor_for_zoom(p, ctx.zoom_factor(), f, pad(), area);
+                self.place = Some(anchored);
+                if !crate::wayland_window() {
+                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(place_pos(anchored, ctx.zoom_factor(), new_ppp)));
+                }
+            }
+            // Nor through a zoom: the mini player is asked for its own size again.
+            if self.on && pill_now() {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(pill_window(self.card)));
+            } else if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(clamp_size(p).w, self.strip_h())));
             }
         }
@@ -1416,11 +1526,27 @@ impl Mini {
         let next = match sw.step {
             Step::Unmaximize => {
                 let down = ctx.input(|i| i.viewport().maximized != Some(true));
-                // Its normal place, at once: closing before the next step still saves it.
+                // Its normal place, at once (still at the full window's zoom): closing before
+                // the next step still saves it.
                 if down {
                     self.full = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), true));
                 }
-                (down || waited > 0.5).then_some(Step::Resize)
+                (down || waited > 0.5).then(|| {
+                    if (self.scale - self.full_zoom).abs() > 0.001 {
+                        ctx.set_zoom_factor(self.scale);
+                        Step::Zoom(self.scale)
+                    } else {
+                        Step::Resize
+                    }
+                })
+            }
+            Step::Zoom(target) => {
+                if (ctx.zoom_factor() - target).abs() < 0.001 || waited > 0.2 {
+                    sw.from = ctx.content_rect().size();
+                    Some(self.resize(ctx, to_mini))
+                } else {
+                    None
+                }
             }
             Step::Resize => Some(self.resize(ctx, to_mini)),
             #[cfg(target_os = "macos")]
@@ -1575,7 +1701,9 @@ impl Mini {
         }
         if to_mini {
             self.up_next_lift = None;
-            self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
+            if self.full.is_none() {
+                self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
+            }
             if pill_now()
                 && let Some(old_w) = self.saved_pill_w.take()
                 && let Some(p) = self.place.as_mut()
@@ -1587,6 +1715,17 @@ impl Mini {
                 // saved on another monitor so it isn't pulled onto the main one.
                 let area = (self.screens.work_area)().filter(|a| a.contains(pill_center));
                 p.x = adjust_pill_x(p.x, old_w_px, pill_window(false).x * ppp, p.scale, area);
+            }
+            // If mini scale changed since this place was saved, re-anchor to the nearest edge
+            // so enlarging a corner pill or strip never pushes it off-screen.
+            if !video_active()
+                && let Some(p) = self.place.as_mut()
+                && (p.zoom - ctx.zoom_factor()).abs() >= 0.001
+            {
+                let old_ppp = p.scale * p.zoom;
+                let vis_center = pos2(p.x + (p.w + frame.x) * old_ppp * 0.5, p.y + (pad() + (p.h + frame.y - 2.0 * pad()) * 0.5) * old_ppp);
+                let area = (self.screens.work_area)().filter(|a| a.contains(vis_center));
+                *p = reanchor_for_zoom(*p, ctx.zoom_factor(), frame, pad(), area);
             }
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
@@ -1607,10 +1746,7 @@ impl Mini {
             set_level(ctx, self.pinned);
             self.go(ctx, target, false, true)
         } else {
-            if let Some(p) = now_place {
-                let p = self.unlifted(ctx, clamp_size(p));
-                self.set_place(p);
-            }
+            // `self.place` was already recorded in `toggle` before restoring `full_zoom`.
             self.up_next_lift = None;
             set_level(ctx, false);
             #[cfg(target_os = "macos")]
@@ -2852,7 +2988,9 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
 
     // The cover, title, artists, album and rating controls.
-    let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(68.0));
+    let seek_y = cr.bottom() - 106.0;
+    let art_s = (seek_y - (top + 60.0) - 18.0).clamp(56.0, 116.0);
+    let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(art_s));
     match &track {
         Some(t) => cover(ui, "mini", art, t, theme::thumb_radius() + 4.0),
         None => {
@@ -2914,7 +3052,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         }
     }
 
-    card_seek(app, ui, Rect::from_min_max(pos2(l, top + 146.0), pos2(rt, top + 146.0)), track.as_ref());
+    card_seek(app, ui, Rect::from_min_max(pos2(l, seek_y), pos2(rt, seek_y)), track.as_ref());
 
     // Shuffle (Off -> Shuffle -> Smart shuffle when enabled), previous, play, next, repeat.
     let cy = top + 192.0;
@@ -2988,7 +3126,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
 
     // Volume: the speaker mutes, the slider sets it.
-    let vy = top + 232.0;
+    let vy = cr.bottom() - 20.0;
     let vol = app.audio.volume();
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     if button(ui, pos2(l + 6.0, vy), vglyph, 16.0, if vol == 0.0 { crate::tr!("ui-unmute") } else { crate::tr!("ui-mute") }, false) {
@@ -4216,5 +4354,76 @@ mod tests {
         save_pill(&dir, false).unwrap();
         assert!(!pill_saved(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mini_scale_anchors_to_nearest_edge_and_seeds_from_main_zoom() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1040.0));
+
+        // Strip in the bottom-right corner at 100%, scaled up to 150%: stays inside the
+        // work area anchored near the bottom-right edge instead of running past the right edge.
+        let strip_br = corner_place(area, Vec2::ZERO, 1.0, 1.0);
+        let scaled = reanchor_for_zoom(strip_br, 1.5, Vec2::ZERO, 0.0, Some(area));
+        assert_eq!(scaled.zoom, 1.5);
+        assert!(scaled.x + scaled.w * 1.5 <= area.right());
+        assert!(scaled.y + scaled.h * 1.5 <= area.bottom());
+        assert!(scaled.x < strip_br.x);
+        assert!(scaled.y < strip_br.y);
+
+        // Pill with vertical padding in the bottom-right corner at 100%, scaled to 150%:
+        // visible pill stays inside the bottom-right corner with room for the scaled padding.
+        let pad = CARD_TRAVEL;
+        let pill_h = PILL_HEIGHT + 2.0 + 2.0 * pad;
+        let pill_w = PILL_OPEN + 2.0;
+        let pill_br = Place {
+            x: area.right() - pill_w - MARGIN,
+            y: area.bottom() - (PILL_HEIGHT + 2.0) - MARGIN - pad,
+            w: pill_w,
+            h: pill_h,
+            scale: 1.0,
+            zoom: 1.0,
+        };
+        let pill_150 = reanchor_for_zoom(pill_br, 1.5, Vec2::ZERO, pad, Some(area));
+        let vis_top = pill_150.y + pad * 1.5;
+        let vis_bottom = vis_top + (PILL_HEIGHT + 2.0) * 1.5;
+        assert!(pill_150.x + pill_w * 1.5 <= area.right());
+        assert!(vis_bottom <= area.bottom());
+        assert!(vis_bottom >= area.bottom() - MARGIN - 2.0);
+
+        // Top-left corner stays pinned to top-left when scaling up to 150%.
+        let strip_tl = Place { x: MARGIN, y: MARGIN, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 };
+        let scaled_tl = reanchor_for_zoom(strip_tl, 1.5, Vec2::ZERO, 0.0, Some(area));
+        assert!(scaled_tl.x >= area.left() && scaled_tl.x <= MARGIN + 1.0);
+        assert!(scaled_tl.y >= area.top() && scaled_tl.y <= MARGIN + 1.0);
+
+        // Unsaved `mini_scale` starts from the main window's zoom; explicit scale stays independent.
+        let mut mini = Mini::load(|_: &str| None);
+        mini.seed_scale_from_main(1.25);
+        assert_eq!(mini.scale, 1.25);
+        mini.set_scale(1.5);
+        mini.seed_scale_from_main(1.0);
+        assert_eq!(mini.scale, 1.5);
+
+        // Switching to mini at 150% from a 100% full window saves `self.full` at 100% first,
+        // waits a frame in `Step::Zoom(1.5)` without flashing `Layout::Blank`, then resizes.
+        let ctx = egui::Context::default();
+        let full_outer = Rect::from_min_size(pos2(100.0, 80.0), vec2(1200.0, 800.0));
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            mini.toggle(ui.ctx(), 0.0, false);
+            assert_eq!(mini.full.map(|(p, _)| p.zoom), Some(1.0));
+            assert!(mini.layout(ui.ctx()) == Layout::Full);
+            mini.tick(ui.ctx(), 0.0, false);
+            // Zoom hasn't taken effect yet on this frame, so it stays in `Step::Zoom`.
+            assert!(matches!(mini.switch.as_ref().map(|s| s.step), Some(Step::Zoom(z)) if (z - 1.5).abs() < 0.001));
+            assert!(mini.layout(ui.ctx()) == Layout::Full);
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            assert!((ui.ctx().zoom_factor() - 1.5).abs() < 0.001);
+            mini.tick(ui.ctx(), 0.02, false);
+            // Now at 150%, `Step::Zoom` has transitioned into `Step::Settle`.
+            assert!(matches!(mini.switch.as_ref().map(|s| s.step), Some(Step::Settle(_))));
+        });
+        out.textures_delta.clear();
     }
 }

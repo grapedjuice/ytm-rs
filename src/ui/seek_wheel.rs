@@ -47,11 +47,13 @@ pub(super) struct SeekWheel {
     notched: f64,
     /// The time of the frame last drawn, for a seek that goes from elsewhere (`hold`).
     now: f64,
+    /// Invert touchpad (`MouseWheelUnit::Point`) scroll direction without affecting mouse wheels.
+    pub(super) invert_touchpad: bool,
 }
 
 impl Default for SeekWheel {
     fn default() -> Self {
-        Self { over: None, drawn: Vec::new(), secs: 0.0, target: None, song: None, sent: None, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY, now: 0.0 }
+        Self { over: None, drawn: Vec::new(), secs: 0.0, target: None, song: None, sent: None, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY, now: 0.0, invert_touchpad: false }
     }
 }
 
@@ -108,13 +110,14 @@ impl SeekWheel {
             if *source == MouseWheelSource::Momentum {
                 return false;
             }
+            let tp_sign = if self.invert_touchpad { -1.0 } else { 1.0 };
             let secs = STEP
                 * match unit {
                     MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
                     // A high-resolution wheel's part notches, between its whole ones (see
                     // `wheel::Glide`): the notches count already.
                     MouseWheelUnit::Point if time - self.notched <= PAUSE => 0.0,
-                    MouseWheelUnit::Point => delta.y / NOTCH_PT,
+                    MouseWheelUnit::Point => delta.y / NOTCH_PT * tp_sign,
                 };
             // A sideways swipe turns nothing.
             if secs != 0.0 {
@@ -251,6 +254,7 @@ impl App {
         if down || self.jam.guest_without_control() {
             self.seek_wheel.over = None;
         }
+        self.seek_wheel.invert_touchpad = self.invert_touchpad_scroll;
         if self.seek_wheel.take(events, time, pointer, pos, total) {
             // Nor does a page coasting under it scroll on.
             self.wheel.stop_coast();

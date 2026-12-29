@@ -3915,6 +3915,10 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
+        setting_row(ui, tr!("settings-invert-touchpad-scroll"), Some(tr!("settings-invert-touchpad-scroll-desc")), |ui| {
+            toggle(ui, &mut app.invert_touchpad_scroll, tr!("settings-invert-touchpad-scroll"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-fade-when-pausing"), Some(tr!("settings-fade-when-pausing-desc")), |ui| {
             if toggle(ui, &mut app.pause_fade, tr!("settings-fade-when-pausing")).changed() {
                 app.audio.set_pause_fade(app.pause_fade);

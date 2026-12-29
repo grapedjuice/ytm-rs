@@ -931,6 +931,7 @@ pub struct App {
     log_volume: bool,
     /// How far a notch of the wheel, or Volume up / down, moves the volume, in percent.
     volume_step: u32,
+    invert_touchpad_scroll: bool,
     /// Pausing and playing again fade, rather than cut off and start at once.
     pause_fade: bool,
     /// Songs end where they go silent for good.
@@ -1823,6 +1824,7 @@ impl App {
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
+            invert_touchpad_scroll: get("invert_touchpad_scroll").is_some_and(|v| v == "1"),
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
@@ -3822,6 +3824,7 @@ impl App {
         storage.set_string("normalize", self.normalize.key().to_owned());
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("volume_step", self.volume_step.to_string());
+        storage.set_string("invert_touchpad_scroll", b(self.invert_touchpad_scroll));
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("pick_up_queue", b(self.pick_up_queue));

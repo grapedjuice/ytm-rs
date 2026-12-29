@@ -45,11 +45,13 @@ pub(super) struct VolumeWheel {
     /// When the wheel last turned, and last turned a whole notch.
     last: f64,
     notched: f64,
+    /// Invert touchpad (`MouseWheelUnit::Point`) scroll direction without affecting mouse wheels.
+    pub(super) invert_touchpad: bool,
 }
 
 impl Default for VolumeWheel {
     fn default() -> Self {
-        Self { over: None, ours: false, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY }
+        Self { over: None, ours: false, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY, invert_touchpad: false }
     }
 }
 
@@ -110,6 +112,7 @@ impl VolumeWheel {
             if !self.ours {
                 return true;
             }
+            let tp_sign = if self.invert_touchpad { -1.0 } else { 1.0 };
             volume += per_px
                 * match unit {
                     _ if coast => 0.0,
@@ -119,8 +122,8 @@ impl VolumeWheel {
                     MouseWheelUnit::Point if time - self.notched <= PAUSE => 0.0,
                     // Scaled as smooth scrolling scales a touchpad's (not on macOS, which
                     // scales its own).
-                    MouseWheelUnit::Point if cfg!(target_os = "macos") => delta.y,
-                    MouseWheelUnit::Point => delta.y * TOUCHPAD_SCALE,
+                    MouseWheelUnit::Point if cfg!(target_os = "macos") => delta.y * tp_sign,
+                    MouseWheelUnit::Point => delta.y * TOUCHPAD_SCALE * tp_sign,
                 };
             false
         });
@@ -143,6 +146,7 @@ impl App {
             self.volume_wheel.ours = false;
         }
         let before = events.len();
+        self.volume_wheel.invert_touchpad = self.invert_touchpad_scroll;
         let turned = self.volume_wheel.take(events, time, pointer, bars, self.volume_per_px());
         if events.len() != before {
             // Nor does a page gliding or coasting under it scroll on.
@@ -329,5 +333,15 @@ mod tests {
             let (v, left) = frame(&mut w, vec![e.clone()], 1.0, IN);
             assert_eq!((v, left), (0.0, vec![e]));
         }
+    }
+
+    #[test]
+    fn invert_touchpad_flips_point_scroll_without_affecting_mouse_wheel() {
+        let mut w = VolumeWheel { invert_touchpad: true, ..Default::default() };
+        let tp = Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, 20.0), phase: TouchPhase::Start, modifiers: Modifiers::NONE, source: MouseWheelSource::Trackpad };
+        let (v_tp, _) = frame(&mut w, vec![tp], 1.0, IN);
+        assert!(v_tp < 0.0, "expected inverted touchpad delta, got {v_tp}");
+        let (v_line, _) = frame(&mut w, vec![notch(1.0)], 5.0, IN);
+        assert!(v_line > 0.0, "mouse wheel should remain uninverted, got {v_line}");
     }
 }

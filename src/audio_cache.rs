@@ -152,7 +152,8 @@ pub fn set_dir(data_dir: &Path, chosen: Option<&Path>) -> std::io::Result<()> {
     let setting = data_dir.join(SETTING);
     match chosen.filter(|base| !same_folder(base, data_dir)) {
         Some(base) => {
-            if crate::cache::is_cleared_folder(data_dir, base) {
+            let cache_folder = base.join(DIR);
+            if crate::cache::is_cleared_folder(data_dir, base) || crate::cache::is_cleared_folder(data_dir, &cache_folder) {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "the chosen folder is one Clear cache empties, or lies inside one",
@@ -218,11 +219,33 @@ pub fn checked_size(dir: &Path) -> std::io::Result<u64> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
     };
-    Ok(entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()) && app_file(&entry.file_name()))
-        .filter_map(|entry| entry.metadata().ok().map(|m| m.len()))
-        .sum())
+    let mut bytes = 0;
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            // Gone while measuring: nothing to add, and nothing wrong with the folder.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if !app_file(&entry.file_name()) {
+            continue;
+        }
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        bytes += meta.len();
+    }
+    Ok(bytes)
 }
 
 /// Bytes the cache's own files take in `dir`, which is the cache folder itself.
@@ -966,6 +989,29 @@ mod tests {
         assert_eq!(dir(&d), outside.join(DIR));
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_folder_linked_into_a_cleared_folder_is_refused() {
+        let d = data_dir("linked-cleared");
+        let thumbs = d.join("thumbs");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        std::fs::write(thumbs.join("notes.txt"), b"keep").unwrap();
+        let sneaky = d.join("sneaky");
+        std::fs::create_dir_all(&sneaky).unwrap();
+        std::os::unix::fs::symlink(&thumbs, sneaky.join(DIR)).unwrap();
+        assert!(set_dir(&d, Some(&sneaky)).is_err(), "its audio_cache leads into thumbs");
+        assert!(!custom(&d));
+        assert!(thumbs.join("notes.txt").exists());
+        // Linking to the default audio_cache folder is still allowed.
+        let link = d.join("links-to-default");
+        std::fs::create_dir_all(&link).unwrap();
+        std::fs::create_dir_all(d.join(DIR)).unwrap();
+        std::os::unix::fs::symlink(d.join(DIR), link.join(DIR)).unwrap();
+        set_dir(&d, Some(&link)).unwrap();
+        assert_eq!(dir(&d), link.join(DIR));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(unix)]

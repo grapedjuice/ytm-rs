@@ -362,8 +362,15 @@ impl Queue {
 
     fn note_added(&mut self, id: &str) {
         if !self.entries.iter().any(|e| e.track.id == id) {
-            self.elsewhere.insert(id.to_owned());
+            self.joins(id.to_owned());
         }
+    }
+
+    /// A song not in the queue joins it: new, even if it had joined before the restart and
+    /// was removed since.
+    fn joins(&mut self, id: String) {
+        self.joined_before.remove(&id);
+        self.elsewhere.insert(id);
     }
 
     /// The songs still to come that someone queued in a jam (`Entry::jam`), in their order.
@@ -847,7 +854,8 @@ impl Queue {
         let at = from + self.entries[from..].iter().take_while(|e| e.queued).count();
         let entries: Vec<Entry> = entries.collect();
         let have: HashSet<&str> = self.entries.iter().map(|e| e.track.id.as_str()).collect();
-        self.elsewhere.extend(entries.iter().map(|e| &e.track.id).filter(|id| !have.contains(id.as_str())).cloned());
+        let new: Vec<String> = entries.iter().map(|e| &e.track.id).filter(|id| !have.contains(id.as_str())).cloned().collect();
+        new.into_iter().for_each(|id| self.joins(id));
         self.picks_inserted(at, entries.len());
         self.entries.splice(at..at, entries);
         start
@@ -1069,13 +1077,14 @@ impl Queue {
         self.sel.clear();
         let mut have: std::collections::HashSet<String> = self.entries.iter().map(|e| e.track.id.clone()).collect();
         let mut at = i + 1;
-        for t in tracks.into_iter().filter(|t| !(self.hide_explicit && t.explicit) && have.insert(t.id.clone())) {
+        let hide = self.hide_explicit;
+        for t in tracks.into_iter().filter(|t| !(hide && t.explicit) && have.insert(t.id.clone())) {
             at += step;
             if at > self.entries.len() {
                 break;
             }
             self.mixed.insert(t.id.clone());
-            self.elsewhere.insert(t.id.clone());
+            self.joins(t.id.clone());
             self.entries.insert(at, t.into());
             at += 1;
         }
@@ -1125,7 +1134,7 @@ impl Queue {
         let have: std::collections::HashSet<String> = self.entries.iter().map(|e| e.track.id.clone()).collect();
         let was_at_end = self.at_end();
         let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !(self.hide_explicit && t.explicit)).collect();
-        self.elsewhere.extend(added.iter().map(|t| t.id.clone()));
+        added.iter().for_each(|t| self.joins(t.id.clone()));
         self.entries.extend(added.into_iter().map(|t| Entry { radio: true, ..t.into() }));
         was_at_end
     }
@@ -2423,6 +2432,34 @@ mod tests {
         // A new queue forgets them.
         back.replace(vec![track("radio")], 0, None);
         assert!(!back.plays_elsewhere() && back.saved_joined().is_empty());
+    }
+
+    #[test]
+    fn a_song_removed_after_a_restart_and_added_again_counts_as_added() {
+        type Add = fn(&mut Queue);
+        let ways: [(&str, Add); 4] = [
+            ("one", |q| {
+                q.enqueue(track("b"));
+            }),
+            ("many", |q| {
+                q.add_many_up_next(vec![track("b").into()]);
+            }),
+            ("radio", |q| {
+                q.add_radio("a", vec![track("b")]);
+            }),
+            ("smart shuffle", |q| q.mix_in_every(vec![track("b")], 1)),
+        ];
+        for (way, add) in ways {
+            let mut q = Queue::new(Repeat::Off);
+            let order = Some(["a", "c", "d", "b"].map(str::to_owned).into());
+            q.adopt(["a", "c", "d", "b"].map(track).into(), 0, order);
+            q.restore_joined(vec!["b".into()]);
+            q.remove(3);
+            assert!(!q.has_added(), "{way}: only removed");
+            add(&mut q);
+            assert!(q.entries.iter().any(|e| e.track.id == "b"), "{way}");
+            assert!(q.has_added(), "{way}");
+        }
     }
 
     fn hidden(ids: &[&str]) -> crate::ui::hidden::Hidden {

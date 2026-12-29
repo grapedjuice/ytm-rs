@@ -41,6 +41,15 @@ pub struct Extras {
     pub detected_lang: Option<String>,
 }
 
+impl Extras {
+    /// What's missing here comes from `had`, made from the same lines.
+    fn fill_from(&mut self, had: Extras) {
+        for (now, had) in self.roman.iter_mut().zip(had.roman).chain(self.trans.iter_mut().zip(had.trans)) {
+            *now = now.take().or(had);
+        }
+    }
+}
+
 /// The folder's size, past which the least recently used entries go.
 const CAP: u64 = 25 * 1024 * 1024;
 /// An entry unused this long goes (seconds).
@@ -224,7 +233,7 @@ impl Client {
             }
         }
 
-        let e = Extras {
+        let mut e = Extras {
             roman: lines.iter().map(|l| pick(&roman, l)).collect(),
             trans: lines.iter().map(|l| pick(&trans, l)).collect(),
             lines_hash: hash,
@@ -232,9 +241,9 @@ impl Client {
         };
         if complete {
             self.store(&file, &e, SystemTime::now());
-        } else if e.detected_lang.is_none() && cached.is_some() {
+        } else if let Some(had) = cached {
             // Offline, say: what was cached is better than nothing.
-            return cached;
+            e.fill_from(had);
         }
         Some(e)
     }
@@ -682,5 +691,14 @@ mod tests {
         let (used, got) = rt.block_on(c.extras("s", &lines, None, "en", None, false, true, true)).unwrap();
         assert_eq!((used.as_str(), got.trans[0].as_deref()), ("en", Some("I love you")));
         let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn a_partial_answer_keeps_the_cached_lines_it_lacks() {
+        let some = |s: &str| Some(s.to_owned());
+        let mut e = Extras { roman: vec![None, some("new")], trans: vec![some("new"), None], lines_hash: 1, detected_lang: some("de") };
+        e.fill_from(Extras { roman: vec![some("old"), some("old")], trans: vec![some("old"), some("old")], lines_hash: 1, detected_lang: None });
+        assert_eq!((e.roman, e.trans), (vec![some("old"), some("new")], vec![some("new"), some("old")]));
+        assert_eq!(e.detected_lang.as_deref(), Some("de"));
     }
 }

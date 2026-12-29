@@ -26,14 +26,22 @@ const DIRS: &[&str] = &[
 /// The folder of downloaded updates, left alone while one downloads or waits to install.
 const UPDATES: &str = "updates";
 
+/// Bytes the cache takes up, and how much of it is the songs kept on disk. Both are read
+/// from one snapshot of the folder setting, so they describe the same place. When the
+/// kept songs moved to another place, the ones left in the data folder's own
+/// `audio_cache` still take room, so they count too.
+fn measure(data_dir: &Path) -> (u64, u64) {
+    let (active, old) = crate::audio_cache::folders(data_dir);
+    let audio = crate::audio_cache::size_at(&active) + old.as_deref().map_or(0, crate::audio_cache::size_at);
+    let rest: u64 = DIRS.iter().map(|d| dir_size(&data_dir.join(d))).sum();
+    (rest + audio, audio)
+}
+
 /// Bytes the cache takes up. When the kept songs moved to another place, the ones left in
 /// the data folder's own `audio_cache` still take room, so they count too.
+#[cfg(test)]
 pub fn size(data_dir: &Path) -> u64 {
-    let mut audio = crate::audio_cache::size(data_dir);
-    if crate::audio_cache::custom(data_dir) {
-        audio += crate::audio_cache::size_at(&data_dir.join(crate::audio_cache::DIR));
-    }
-    DIRS.iter().map(|d| dir_size(&data_dir.join(d))).sum::<u64>() + audio
+    measure(data_dir).0
 }
 
 /// Delete the cache, keeping downloaded updates when `keep_updates`. Files in use (the
@@ -42,10 +50,7 @@ pub fn clear(data_dir: &Path, keep_updates: bool) -> u64 {
     // Songs finishing now aren't written back after it.
     crate::audio_cache::bump_epoch(data_dir);
     let mut freed: u64 = DIRS.iter().filter(|d| !(keep_updates && **d == UPDATES)).map(|d| clear_dir(&data_dir.join(d))).sum();
-    freed += crate::audio_cache::clear(data_dir);
-    if crate::audio_cache::custom(data_dir) {
-        freed += crate::audio_cache::clear_at(&data_dir.join(crate::audio_cache::DIR));
-    }
+    freed += crate::audio_cache::clear_all(data_dir);
     freed
 }
 
@@ -111,8 +116,10 @@ pub fn touch(path: &Path) {
 /// Keep a cache folder in bounds: leftovers of unfinished writes go (once older than
 /// `STALE_TMP_AGE`, so a write under way is left alone), then entries (files
 /// ending in `ext`) that `stale` says are no use, then the least recently used until the
-/// entries take at most `cap` bytes. Returns how many were evicted for room, and the bytes left.
-pub fn trim(dir: &Path, ext: &str, cap: u64, stale: impl Fn(&Path, &std::fs::Metadata) -> bool) -> (usize, u64) {
+/// entries take at most `cap` bytes. `owns` says whether a file belongs to this cache;
+/// anything else in the folder is left alone. Returns how many were evicted for room, and
+/// the bytes left.
+pub fn trim(dir: &Path, ext: &str, cap: u64, owns: impl Fn(&std::ffi::OsStr) -> bool, stale: impl Fn(&Path, &std::fs::Metadata) -> bool) -> (usize, u64) {
     let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0) };
     let mut kept = Vec::new();
     for e in rd.flatten() {
@@ -122,6 +129,9 @@ pub fn trim(dir: &Path, ext: &str, cap: u64, stale: impl Fn(&Path, &std::fs::Met
             continue;
         }
         let name = e.file_name();
+        if !owns(&name) {
+            continue;
+        }
         let name = name.to_string_lossy();
         if !name.ends_with(ext) {
             let old = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age > STALE_TMP_AGE);
@@ -169,6 +179,20 @@ struct Inner {
     clearing: bool,
     /// What the last clear freed, until it's said.
     freed: Option<u64>,
+    /// Bumped when the folder changes, so measurements of the previous place are dropped.
+    generation: u64,
+}
+
+impl Inner {
+    /// Publish a measurement, unless the folder changed since it began. Returns whether it
+    /// was taken.
+    fn publish(&mut self, generation: u64, measured: (u64, u64)) -> bool {
+        if self.generation != generation {
+            return false;
+        }
+        (self.size, self.audio) = (Some(measured.0), Some(measured.1));
+        true
+    }
 }
 
 /// Measured again this often while Settings shows it: covers keep coming in.
@@ -181,10 +205,11 @@ impl Storage {
         if stale && !self.clearing() {
             self.measured = Some(now);
             let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
+            let generation = self.inner.lock().unwrap().generation;
             std::thread::spawn(move || {
-                let (n, audio) = (size(&dir), crate::audio_cache::size(&dir));
+                let measured = measure(&dir);
                 let mut g = inner.lock().unwrap();
-                (g.size, g.audio) = (Some(n), Some(audio));
+                g.publish(generation, measured);
                 drop(g);
                 ctx.request_repaint();
             });
@@ -207,8 +232,11 @@ impl Storage {
     }
 
     /// Measure again now: the cache folder changed, so the last size is of another place.
+    /// A measurement still running for the previous folder is dropped when it finishes.
     pub fn remeasure(&mut self) {
         self.measured = None;
+        let mut g = self.inner.lock().unwrap();
+        g.generation = g.generation.wrapping_add(1);
     }
 
     pub fn clear(&mut self, ctx: &egui::Context, data_dir: &Path, keep_updates: bool) {
@@ -217,14 +245,19 @@ impl Storage {
             return;
         }
         g.clearing = true;
+        let generation = g.generation;
         drop(g);
         let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
         std::thread::spawn(move || {
             let freed = clear(&dir, keep_updates);
-            let (left, audio) = (size(&dir), crate::audio_cache::size(&dir));
+            let (left, audio) = measure(&dir);
             log::info!("storage: cleared the cache, {freed} bytes freed, {left} left");
             let mut g = inner.lock().unwrap();
-            (g.size, g.audio, g.freed, g.clearing) = (Some(left), Some(audio), Some(freed), false);
+            g.freed = Some(freed);
+            g.clearing = false;
+            if !g.publish(generation, (left, audio)) {
+                (g.size, g.audio) = (None, None);
+            }
             drop(g);
             ctx.request_repaint();
         });
@@ -296,7 +329,7 @@ mod tests {
         let f = std::fs::File::options().write(true).open(&old).unwrap();
         f.set_modified(SystemTime::now() - STALE_TMP_AGE - Duration::from_secs(60)).unwrap();
         drop(f);
-        trim(&dir, ".json", u64::MAX, |_, _| false);
+        trim(&dir, ".json", u64::MAX, |_| true, |_, _| false);
         assert!(fresh.exists(), "a write under way is kept");
         assert!(!old.exists(), "an old leftover goes");
         let _ = std::fs::remove_dir_all(&dir);
@@ -328,14 +361,30 @@ mod tests {
         std::fs::write(data.join(crate::audio_cache::DIR).join("old.cache"), vec![0u8; 30]).unwrap();
         crate::audio_cache::set_dir(&data, Some(&place)).unwrap();
         std::fs::write(chosen.join("song.cache"), vec![0u8; 40]).unwrap();
+        std::fs::write(chosen.join("backup export.cache"), vec![0u8; 9]).unwrap();
         std::fs::write(place.join("keep.txt"), vec![0u8; 7]).unwrap();
-        assert_eq!(size(&data), 170, "the old folder's cache still counts");
+        assert_eq!(measure(&data), (170, 70), "the old folder's cache still counts as songs");
+        assert_eq!(size(&data), 170);
         assert_eq!(clear(&data, false), 170);
         assert!(place.join("keep.txt").exists());
+        assert!(chosen.join("backup export.cache").exists(), "a file the cache couldn't have named stays");
         assert!(!chosen.join("song.cache").exists());
         assert!(!data.join(crate::audio_cache::DIR).join("old.cache").exists(), "Clear cache takes the old folder's songs too");
-        assert_eq!(size(&data), 0, "the file beside the cache folder isn't cache");
+        assert_eq!(measure(&data), (0, 0), "the file the cache couldn't have named isn't cache");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_measurement_of_the_previous_folder_is_dropped() {
+        let mut s = Storage::default();
+        let previous = s.inner.lock().unwrap().generation;
+        s.remeasure();
+        let mut g = s.inner.lock().unwrap();
+        assert!(!g.publish(previous, (100, 50)), "a measurement from before the folder changed is rejected");
+        assert_eq!((g.size, g.audio), (None, None));
+        let current = g.generation;
+        assert!(g.publish(current, (70, 20)));
+        assert_eq!((g.size, g.audio), (Some(70), Some(20)));
     }
 
     #[test]

@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::model::Track;
 use crate::quality::{Codec, Origin, StreamInfo};
@@ -89,12 +89,35 @@ fn base_dir(data_dir: &Path) -> PathBuf {
     custom_base(data_dir).unwrap_or_else(|| data_dir.to_path_buf())
 }
 
+/// The active cache folder and, when another place is chosen, the data folder's own
+/// `audio_cache`, where songs kept before the change may still be. One reading of the
+/// setting, so both describe the same choice.
+pub fn folders(data_dir: &Path) -> (PathBuf, Option<PathBuf>) {
+    match custom_base(data_dir) {
+        Some(base) => (base.join(DIR), Some(data_dir.join(DIR))),
+        None => (data_dir.join(DIR), None),
+    }
+}
+
+/// Whether `a` and `b` name the same folder: as spelled, or by where they lead when both
+/// can be reached (symlinks, case-insensitive names, Windows drive paths). A path on a
+/// drive that isn't there is kept as configured.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// The chosen place, when it isn't the data folder. Read from the data folder, like the
 /// rest of the settings that belong to this computer.
 fn custom_base(data_dir: &Path) -> Option<PathBuf> {
     let raw = std::fs::read_to_string(data_dir.join(SETTING)).ok()?;
     let picked = PathBuf::from(raw.trim_end_matches(['\r', '\n']));
-    (!picked.as_os_str().is_empty() && picked != data_dir).then_some(picked)
+    (!picked.as_os_str().is_empty() && !same_folder(&picked, data_dir)).then_some(picked)
 }
 
 /// Whether Settings chose another place for the kept songs.
@@ -102,12 +125,26 @@ pub fn custom(data_dir: &Path) -> bool {
     custom_base(data_dir).is_some()
 }
 
+/// Held while a folder is being read for a write or clear, and taken alone while Settings
+/// changes it: a write under way finishes in the folder it began in, and one not yet
+/// written lands in the folder that is active when it gets to write.
+static FOLDER: RwLock<()> = RwLock::new(());
+
+fn reading_folder() -> std::sync::RwLockReadGuard<'static, ()> {
+    FOLDER.read().unwrap_or_else(|e| e.into_inner())
+}
+
+fn changing_folder() -> std::sync::RwLockWriteGuard<'static, ()> {
+    FOLDER.write().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Keep songs under `chosen` (in its own `audio_cache` folder), or the data folder when
 /// it's `None` (or the data folder itself). The cache folder is created when missing.
-/// Blocking.
+/// Writes under way finish first. Blocking.
 pub fn set_dir(data_dir: &Path, chosen: Option<&Path>) -> std::io::Result<()> {
+    let _folder = changing_folder();
     let setting = data_dir.join(SETTING);
-    match chosen.filter(|base| *base != data_dir) {
+    match chosen.filter(|base| !same_folder(base, data_dir)) {
         Some(base) => {
             std::fs::create_dir_all(base.join(DIR))?;
             crate::cache::write_atomic(&setting, base.to_string_lossy().as_bytes())
@@ -140,11 +177,20 @@ pub fn open_folder(data_dir: &Path) {
     crate::downloads::open_dir(&dir);
 }
 
-/// Whether `name` is a file this cache writes: a kept song, the names, or a spare of an
-/// unfinished write. A chosen folder may hold other things, which aren't the cache's.
+/// Whether `name` is a file this cache writes: `tracks.json`, a kept song named for a
+/// video id that's one, or the spare of an unfinished write (`<id>.<pid>.<n>.tmp` or
+/// `tracks.<pid>.<n>.tmp`). A chosen folder may hold other things, which aren't the
+/// cache's and must stay.
 fn app_file(name: &std::ffi::OsStr) -> bool {
-    let name = name.to_string_lossy();
-    name == NAMES || name.ends_with(EXT) || name.ends_with(".tmp")
+    let Some(name) = name.to_str() else { return false };
+    if name == NAMES || name.strip_suffix(EXT).is_some_and(valid_id) {
+        return true;
+    }
+    let Some(stem) = name.strip_suffix(".tmp") else { return false };
+    let Some((stem, count)) = stem.rsplit_once('.') else { return false };
+    let Some((base, pid)) = stem.rsplit_once('.') else { return false };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    digits(count) && digits(pid) && (base == "tracks" || valid_id(base))
 }
 
 /// Bytes the cache's own files take in `dir`, which is the cache folder itself.
@@ -158,6 +204,7 @@ pub fn size_at(dir: &Path) -> u64 {
 }
 
 /// Bytes the cache's own files take in its folder.
+#[cfg(test)]
 pub fn size(data_dir: &Path) -> u64 {
     size_at(&dir(data_dir))
 }
@@ -180,21 +227,33 @@ pub fn clear_at(dir: &Path) -> u64 {
     freed
 }
 
-/// Delete the songs kept, their names and leftovers of unfinished writes. Returns the bytes freed.
-pub fn clear(data_dir: &Path) -> u64 {
-    clear_at(&dir(data_dir))
+/// Delete the kept songs in the active folder and, when another place is chosen, those in
+/// the data folder's own `audio_cache`. Returns the bytes freed.
+pub fn clear_all(data_dir: &Path) -> u64 {
+    let _folder = reading_folder();
+    let (active, old) = folders(data_dir);
+    clear_at(&active) + old.as_deref().map_or(0, clear_at)
 }
 
 /// `video_id`'s file, for an id that's one: letters, digits, `-` and `_` only, so no name
 /// reaches outside the folder.
 fn path(data_dir: &Path, video_id: &str) -> Option<PathBuf> {
-    let ok = !video_id.is_empty() && video_id.len() <= 64 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-    ok.then(|| dir(data_dir).join(format!("{video_id}{EXT}")))
+    file_in(&dir(data_dir), video_id)
+}
+
+/// Whether `video_id` can name a kept song.
+fn valid_id(video_id: &str) -> bool {
+    !video_id.is_empty() && video_id.len() <= 64 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// `video_id`'s file in `cache`, when the id is one.
+fn file_in(cache: &Path, video_id: &str) -> Option<PathBuf> {
+    valid_id(video_id).then(|| cache.join(format!("{video_id}{EXT}")))
 }
 
 /// Whether a copy of `video_id` is kept (readable or not: `open` says).
 pub fn kept(data_dir: &Path, video_id: &str) -> bool {
-    path(data_dir, video_id).is_some_and(|p| p.exists())
+    file_in(&dir(data_dir), video_id).is_some_and(|p| p.exists())
 }
 
 /// An audio file's first bytes: MP4 (`ftyp`), WebM (EBML) or Ogg.
@@ -227,27 +286,35 @@ pub fn decode(data: &[u8]) -> Option<(Header, usize)> {
 /// Held while `NAMES` is written, or two songs noted at once would lose one of them.
 static NAMING: Mutex<()> = Mutex::new(());
 
-fn names(data_dir: &Path) -> HashMap<String, Track> {
-    std::fs::read(dir(data_dir).join(NAMES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+fn names_in(cache: &Path) -> HashMap<String, Track> {
+    std::fs::read(cache.join(NAMES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn kept_in(cache: &Path, video_id: &str) -> bool {
+    file_in(cache, video_id).is_some_and(|p| p.exists())
 }
 
 /// Notes what `track`, which plays, is called, for `tracks` to list it by once it's kept.
-/// Names of songs that aren't any more go. Blocking.
+/// Names of songs that aren't any more go. The folder is read once, so a change of folder
+/// can't mix one folder's names with another's. Blocking.
 pub fn remember(data_dir: &Path, track: &Track) {
+    let _folder = reading_folder();
+    let cache = dir(data_dir);
     // One played from a bare link goes by its id until its name is in.
-    if path(data_dir, &track.id).is_none() || track.title.is_empty() || track.title == track.id {
+    let known = valid_id(&track.id) && !track.title.is_empty() && track.title != track.id;
+    if !known {
         return;
     }
     let _naming = NAMING.lock().unwrap_or_else(|e| e.into_inner());
-    let mut names = names(data_dir);
+    let mut names = names_in(&cache);
     // (Its play count and place on an album's page are of the list it was played from.)
     let track = Track { plays: None, track_nr: None, ..track.clone() };
     if names.get(&track.id) == Some(&track) {
         return;
     }
-    names.retain(|id, _| kept(data_dir, id));
+    names.retain(|id, _| kept_in(&cache, id));
     names.insert(track.id.clone(), track);
-    let written = serde_json::to_vec(&names).map_err(std::io::Error::other).and_then(|json| crate::cache::write_atomic(&dir(data_dir).join(NAMES), &json));
+    let written = serde_json::to_vec(&names).map_err(std::io::Error::other).and_then(|json| crate::cache::write_atomic(&cache.join(NAMES), &json));
     if let Err(e) = written {
         log::warn!("couldn't note what a kept song is called: {e}");
     }
@@ -257,18 +324,19 @@ pub fn remember(data_dir: &Path, track: &Track) {
 /// the audio. One kept before names were gets its from the listening history; without one
 /// there either, it's left out until it plays again. Blocking.
 pub fn tracks(data_dir: &Path) -> Vec<Track> {
-    let Ok(files) = std::fs::read_dir(dir(data_dir)) else { return Vec::new() };
+    let cache = dir(data_dir);
+    let Ok(files) = std::fs::read_dir(&cache) else { return Vec::new() };
     let mut songs: Vec<(std::time::SystemTime, String)> = files
         .flatten()
         .filter_map(|f| {
             let id = f.file_name().to_str()?.strip_suffix(EXT)?.to_owned();
-            path(data_dir, &id)?;
+            valid_id(&id).then_some(())?;
             // Playing one marks it (`open`), which is what the trim goes by too.
             Some((f.metadata().ok()?.modified().ok()?, id))
         })
         .collect();
     songs.sort_by(|a, b| b.cmp(a));
-    let mut names = names(data_dir);
+    let mut names = names_in(&cache);
     let nameless: Vec<&str> = songs.iter().map(|(_, id)| id.as_str()).filter(|id| !names.contains_key(*id)).collect();
     if !nameless.is_empty() {
         match crate::history::songs(data_dir, &nameless) {
@@ -423,7 +491,9 @@ pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downl
     if downloaded() {
         return Err(Skip::Downloaded);
     }
-    let path = path(data_dir, video_id).ok_or(Skip::NotAudio)?;
+    if !valid_id(video_id) {
+        return Err(Skip::NotAudio);
+    }
     let audio = whole(shared)?;
     let _writing = Writing::take(video_id).ok_or(Skip::Busy)?;
     let info = shared.info();
@@ -440,6 +510,10 @@ pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downl
         saved_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
     };
     let file = encode(&header, &audio);
+    // The folder is read under the lock: a change of folder waits for this write, and one
+    // picked while the song was encoding sends it to the new folder.
+    let _folder = reading_folder();
+    let path = file_in(&dir(data_dir), video_id).ok_or(Skip::NotAudio)?;
     let now = epochs();
     if now.as_ref().and_then(|m| m.get(data_dir).copied()).unwrap_or(0) != epoch {
         return Err(Skip::Cleared);
@@ -470,7 +544,8 @@ pub fn remove(data_dir: &Path, video_id: &str) {
 /// Down to `cap` bytes, the least recently played first; leftovers of writes cut short go
 /// too. Returns how many went for room, and the bytes left.
 pub fn trim(data_dir: &Path, cap: u64) -> (usize, u64) {
-    crate::cache::trim(&dir(data_dir), EXT, cap, |_, _| false)
+    let _folder = reading_folder();
+    crate::cache::trim(&dir(data_dir), EXT, cap, app_file, |_, _| false)
 }
 
 #[cfg(test)]
@@ -733,6 +808,92 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn only_files_the_cache_could_write_are_counted_cleared_or_trimmed() {
+        let d = data_dir("foreign-files");
+        let place = d.join("place");
+        set_dir(&d, Some(&place)).unwrap();
+        let cache = place.join(DIR);
+        for (name, len) in [
+            ("song.cache", 10),
+            ("tracks.json", 5),
+            ("song.123.4.tmp", 3),
+            ("tracks.123.4.tmp", 2),
+            ("backup export.cache", 20),
+            ("notes.tmp", 30),
+            ("playlist.cache.bak", 40),
+            ("other.json", 50),
+        ] {
+            std::fs::write(cache.join(name), vec![0u8; len]).unwrap();
+        }
+        // Only files named as this cache names them count, not things beside them.
+        assert_eq!(size(&d), 20);
+        assert_eq!(crate::cache::size(&d), 20);
+        // Trimming with no room evicts the kept song, leaving foreign files alone.
+        assert_eq!(trim(&d, 0), (1, 0));
+        assert!(!cache.join("song.cache").exists());
+        assert!(cache.join("backup export.cache").exists());
+        assert!(cache.join("notes.tmp").exists());
+        // Clearing takes the cache's own files, not the others in the chosen folder.
+        assert_eq!(crate::cache::clear(&d, false), 10);
+        for kept in ["backup export.cache", "notes.tmp", "playlist.cache.bak", "other.json"] {
+            assert!(cache.join(kept).exists(), "{kept} stays");
+        }
+        for gone in ["tracks.json", "song.123.4.tmp", "tracks.123.4.tmp"] {
+            assert!(!cache.join(gone).exists(), "{gone} goes");
+        }
+        assert_eq!(crate::cache::size(&d), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn names_stay_with_the_folder_the_song_was_kept_in() {
+        let d = data_dir("names-folders");
+        let (a, b) = (d.join("a"), d.join("b"));
+        let s = finished(mp4(1000), Origin::Stream);
+        set_dir(&d, Some(&a)).unwrap();
+        store(&d, "in-a", &s, epoch(&d), || false).unwrap();
+        remember(&d, &song("in-a", "In A"));
+        set_dir(&d, Some(&b)).unwrap();
+        store(&d, "in-b", &s, epoch(&d), || false).unwrap();
+        remember(&d, &song("in-b", "In B"));
+        assert_eq!(tracks(&d), [song("in-b", "In B")]);
+        assert!(!names_in(&b.join(DIR)).contains_key("in-a"));
+        assert!(names_in(&a.join(DIR)).contains_key("in-a"));
+        set_dir(&d, Some(&a)).unwrap();
+        assert_eq!(tracks(&d), [song("in-a", "In A")]);
+        // A song noted in the default folder doesn't touch the names in B.
+        set_dir(&d, None).unwrap();
+        store(&d, "in-default", &s, epoch(&d), || false).unwrap();
+        remember(&d, &song("in-default", "In Default"));
+        set_dir(&d, Some(&b)).unwrap();
+        assert_eq!(tracks(&d), [song("in-b", "In B")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_data_folder_counts_as_the_same_place() {
+        let d = data_dir("symlink-identity");
+        let link = d.parent().unwrap().join(format!("ytm-rs-audio-cache-link-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&d, &link).unwrap();
+        std::fs::create_dir_all(d.join(DIR)).unwrap();
+        std::fs::write(d.join(DIR).join("old.cache"), vec![0u8; 4]).unwrap();
+        // Picking the real folder while the app runs from a link is still the default.
+        set_dir(&link, Some(&d)).unwrap();
+        assert!(!custom(&link));
+        assert_eq!(dir(&link), link.join(DIR));
+        assert_eq!(crate::cache::size(&link), 4, "counted once, not twice");
+        // A genuinely different folder is still a chosen place, and its old count is once.
+        let other = d.join("other");
+        set_dir(&link, Some(&other)).unwrap();
+        assert!(custom(&link));
+        assert_eq!(crate::cache::size(&link), 4);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_file(&link);
+    }
+
     fn song(id: &str, title: &str) -> Track {
         Track { id: id.into(), title: title.into(), ..Track::default() }
     }
@@ -755,12 +916,12 @@ mod tests {
         remember(&d, &song("newer", "Newer"));
         assert_eq!(tracks(&d), [song("newer", "Newer"), song("older", "Older")]);
         // One that never was kept (skipped) isn't noted for good.
-        assert!(!names(&d).contains_key("coming"));
+        assert!(!names_in(&dir(&d)).contains_key("coming"));
         // Not ids: nothing outside the folder, and no song of a phone's, which has none.
         remember(&d, &song("", "Nothing"));
         remember(&d, &song("../x", "Outside"));
         remember(&d, &song("nameless", "nameless"));
-        assert_eq!(names(&d).len(), 2);
+        assert_eq!(names_in(&dir(&d)).len(), 2);
         // A trim leaves the names alone; once its file is gone, a song isn't listed.
         trim(&d, u64::MAX);
         std::fs::remove_file(path(&d, "newer").unwrap()).unwrap();

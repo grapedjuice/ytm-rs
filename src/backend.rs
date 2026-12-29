@@ -191,6 +191,8 @@ pub enum Req {
     SortPlaylist { id: String, actions: serde_json::Value },
     /// `done`: the Add to playlist dialog's Done sent it.
     AddToPlaylist { playlist_id: String, tracks: Vec<Track>, duplicates: ytm::Duplicates, done: bool },
+    /// A remote controller asked to add one song; answered directly on its socket.
+    RemoteAddToPlaylist { playlist_id: String, video_id: String, reply: crate::remote::Reply },
     /// Which of the account's playlists have the song, for the Add to playlist dialog's ticks.
     PlaylistsWith(String),
     /// `(videoId, setVideoId)` entries to take out of the playlist (a song without its
@@ -272,7 +274,7 @@ impl Req {
             Req::CreatePlaylist { .. } => crate::tr!("transfer-create-playlist"),
             Req::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
             Req::SortPlaylist { .. } => crate::tr!("ui-sort"),
-            Req::AddToPlaylist { .. } | Req::PlaylistsWith(_) => crate::tr!("ui-add-playlist"),
+            Req::AddToPlaylist { .. } | Req::RemoteAddToPlaylist { .. } | Req::PlaylistsWith(_) => crate::tr!("ui-add-playlist"),
             Req::RemoveFromPlaylist { .. } => crate::tr!("ui-remove-playlist"),
             Req::MoveInPlaylist { .. } => crate::tr!("backend-move-playlist"),
             Req::DeletePlaylist(_) => crate::tr!("dialog-delete-playlist"),
@@ -301,7 +303,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::HistoryMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::Waveform { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::HistoryMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::Waveform { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_) | Req::RemoteAddToPlaylist { .. })
     }
 }
 
@@ -777,8 +779,12 @@ pub enum Resp {
     /// A removal from the library answered: `Ok`, the list it changed; `Err`, why YouTube
     /// Music didn't take it, though it's gone from here already.
     RemovedFromLibrary { target: Target, result: Result<String, String> },
+    /// The songs kept on disk as they played, the last played first.
+    KeptSongs(Vec<Track>),
     /// `done`, here and below: an answer to an add the Add to playlist dialog's Done sent.
     AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String>, done: bool },
+    /// Answer to a remote controller's `add_to_playlist`.
+    RemoteAddResult { playlist_id: String, video_id: String, status: crate::remote::PlaylistStatus, error: Option<String>, reply: crate::remote::Reply },
     /// None of `tracks` went in: some are in the playlist already ([`ytm::Duplicates::Ask`]).
     AlreadyInPlaylist { id: String, tracks: Vec<Track>, done: bool },
     /// The playlists that have the song (`None`: YouTube Music didn't say).
@@ -850,6 +856,7 @@ impl Resp {
                 | Resp::LikeProgress { .. }
                 | Resp::LikedMany { .. }
                 | Resp::AddedToPlaylist { .. }
+                | Resp::RemoteAddResult { .. }
                 | Resp::AlreadyInPlaylist { .. }
                 | Resp::PlaylistsWith { .. }
                 | Resp::Artist(_)
@@ -2456,6 +2463,17 @@ impl Backend {
                         }
                     }
                 }
+                Req::RemoteAddToPlaylist { playlist_id, video_id, reply } => {
+                    let (status, error) = match ytm::add_videos(api, &playlist_id, std::slice::from_ref(&video_id), ytm::Duplicates::Ask).await {
+                        Ok(true) => (crate::remote::PlaylistStatus::Success, None),
+                        Ok(false) => (crate::remote::PlaylistStatus::AlreadyExists, None),
+                        Err(e) => {
+                            log::warn!("remote add to playlist failed: {e:#}");
+                            (crate::remote::PlaylistStatus::Error, Some(e.to_string()))
+                        }
+                    };
+                    Resp::RemoteAddResult { playlist_id, video_id, status, error, reply }
+                }
                 Req::PlaylistsWith(video_id) => {
                     let ids = ytm::playlists_with(api, &video_id).await.inspect_err(|e| log::warn!("playlists with {video_id}: {e:#}")).ok();
                     Resp::PlaylistsWith { video_id, ids }
@@ -3861,6 +3879,21 @@ impl Backend {
                 }
                 Err(why) => log::debug!("{video_id}: not kept on disk ({why:?})"),
             }
+        });
+    }
+
+    /// `track` plays: should it be kept on disk, this is what it's called.
+    pub fn name_kept_song(&self, track: Track) {
+        let dir = self.data_dir.clone();
+        self.rt.spawn_blocking(move || crate::audio_cache::remember(&dir, &track));
+    }
+
+    /// Asks for the songs kept on disk (`Resp::KeptSongs`).
+    pub fn list_kept_songs(&self) {
+        let (dir, tx, wake) = (self.data_dir.clone(), self.tx.clone(), self.wake.clone());
+        self.rt.spawn_blocking(move || {
+            let _ = tx.send(Resp::KeptSongs(crate::audio_cache::tracks(&dir)));
+            wake();
         });
     }
 

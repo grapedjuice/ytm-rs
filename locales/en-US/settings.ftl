@@ -422,6 +422,8 @@ settings-frosted-glass = Frosted glass
 settings-frosted-glass-desc = Menus and floating bars blur what's behind them, in themes that use it. Off, they're a little more solid.
 settings-up-next-beside-lyrics = Up next beside lyrics
 settings-up-next-beside-lyrics-desc = In Now playing, the Lyrics and Queue buttons (and L and Q) can be on together, with the queue in a column beside the lyrics. Needs a wide window, and a theme that shows the cover beside the lyrics.
+settings-lyrics-hide-bar = Hide the player bar in lyrics
+settings-lyrics-hide-bar-desc = In Now playing, the bar slides away while lyrics show. Point at the bottom of the window to bring it back.
 settings-classic-title-bar = Classic title bar
 settings-classic-title-bar-desc = Square window buttons along the top right, instead of in a notch. Now playing's buttons and the account button sit beside them.
 settings-pulse-with-the-music = Pulse with the music
@@ -502,6 +504,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Let a Stream Deck plugin on this computer control playback.
+settings-stream-deck-playlists = Manage playlists
+settings-stream-deck-playlists-desc = Let a Stream Deck plugin or other controller list your playlists and add songs to them.
 # The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
 settings-link-phone = Aeri on your phone
 # A name, like the app's own.

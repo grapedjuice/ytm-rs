@@ -765,6 +765,30 @@ fn merge(db: &mut Connection, plays: &[Play]) -> anyhow::Result<usize> {
     Ok(came)
 }
 
+/// The songs with these ids that the history knows. None of them if there's no history.
+pub fn songs(dir: &Path, ids: &[&str]) -> anyhow::Result<Vec<crate::model::Track>> {
+    use crate::model::{Link, Thumb, Track};
+    let Some(db) = open_read(dir)? else { return Ok(Vec::new()) };
+    let mut song = db.prepare("SELECT title, album_id, album, length_ms, art FROM songs WHERE id = ?1")?;
+    let mut artists = db.prepare("SELECT artist_id, name FROM song_artists WHERE song_id = ?1 ORDER BY pos")?;
+    let mut out = Vec::new();
+    for id in ids {
+        let mut rows = song.query([id])?;
+        let Some(r) = rows.next()? else { continue };
+        let (album_id, album): (Option<String>, Option<String>) = (r.get(1)?, r.get(2)?);
+        out.push(Track {
+            id: (*id).to_owned(),
+            title: r.get(0)?,
+            artists: artists.query_map([id], |a| Ok(Link { id: a.get(0)?, name: a.get(1)? }))?.collect::<Result<_, _>>()?,
+            album: album.map(|name| Link { id: album_id, name }),
+            duration: r.get::<_, Option<i64>>(3)?.filter(|l| *l > 0).map(|l| (l / 1000) as u32),
+            thumbs: r.get::<_, Option<String>>(4)?.map(|url| Thumb { url, width: 544, height: 544 }).into_iter().collect(),
+            ..Track::default()
+        });
+    }
+    Ok(out)
+}
+
 /// Every play in the history, oldest first, as it goes across Aeri Link: the one going on
 /// isn't one yet. `Ok(None)`: there's no history here.
 pub fn plays(dir: &Path) -> anyhow::Result<Option<Vec<Play>>> {

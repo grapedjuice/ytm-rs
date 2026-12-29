@@ -21,7 +21,7 @@ const SPARE: usize = 20;
 const PROMPT: usize = 8;
 /// A clip that hasn't started after this long isn't coming (offline, a refused stream): the
 /// preview doesn't say why.
-const NO_SOUND: f64 = 15.0;
+const NO_SOUND: f64 = 10.0;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Mode {
@@ -283,11 +283,18 @@ fn clip_row(app: &mut App, ui: &mut Ui, now: f64) -> bool {
     });
     ui.add_space(12.0);
     if silent {
-        // It doesn't count: the round goes.
-        if pill(ui, tr!("quiz-next"), Some(icon::SKIP_FORWARD), true).clicked() {
-            q.rounds.remove(q.at);
-            q.go(q.at);
-        }
+        ui.horizontal(|ui| {
+            // YouTube refuses a stream now and then, and gives it the next time.
+            if pill(ui, tr!("quiz-retry"), Some(icon::REPEAT), true).clicked() {
+                q.since = None;
+                app.hook_preview.again();
+            }
+            // It doesn't count: the round goes.
+            if pill(ui, tr!("quiz-next"), Some(icon::SKIP_FORWARD), false).clicked() {
+                q.rounds.remove(q.at);
+                q.go(q.at);
+            }
+        });
     }
     !silent
 }

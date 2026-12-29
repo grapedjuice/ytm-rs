@@ -226,6 +226,9 @@ pub fn background_clock(app: &mut App, now: f64) {
     app.last_frame = now;
     // A theme's turning or pulsing cover keeps the wall clock's pace (paused too), times Background speed.
     app.layer_time += elapsed * app.bg_speed as f64;
+    if app.anim_bg && app.playing() {
+        app.drift_time += dt * app.bg_speed as f64;
+    }
     let b = &app.look().background;
     let animated = matches!(b.mode, BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0;
     if app.anim_bg && animated && app.playing() {
@@ -375,11 +378,12 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
 
 /// A theme's soft light: an ellipse of colour fading out. Six triangles' worth of rings,
 /// so it costs next to nothing to draw.
-pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Overlay, accent: Color32) {
+/// `drift` is how far it has floated from its place, in fractions of `area`.
+pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Overlay, drift: [f32; 2], accent: Color32) {
     const STEPS: usize = 40;
     const RINGS: [(f32, f32); 4] = [(0.0, 1.0), (0.4, 0.55), (0.72, 0.18), (1.0, 0.0)];
     let color = theme::with_alpha(crate::preset::paint(&o.color, accent), o.alpha);
-    let c = area.min + vec2(area.width() * o.x, area.height() * o.y);
+    let c = area.min + vec2(area.width() * (o.x + drift[0]), area.height() * (o.y + drift[1]));
     let (rx, ry) = (area.width() * o.rx, area.height() * o.ry);
     let mut m = egui::Mesh::default();
     for &(t, a) in &RINGS {

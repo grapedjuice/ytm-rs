@@ -1130,6 +1130,11 @@ impl Mini {
         // The strip opens without its Up next list, at its usual height.
         self.up_next = false;
         if to_mini {
+            // Snapshot whether Hyprland had this window tiled before `limits()` sends a
+            // fixed Min/MaxInnerSize (which auto-floats the window at mini size) without
+            // floating the full-sized window prematurely.
+            #[cfg(all(target_os = "linux", not(test)))]
+            hypr_record_pre_mini();
             self.was_maximized = ctx.input(|i| i.viewport().maximized == Some(true));
             if self.was_maximized {
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
@@ -3194,6 +3199,18 @@ impl HyprState {
 static LAST_HYPR_TARGET: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 #[cfg(all(target_os = "linux", not(test)))]
+static PRE_MINI_TILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn hypr_record_pre_mini() {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let tiled = hypr_client_flags().is_some_and(|(floating, _)| !floating);
+    PRE_MINI_TILED.store(tiled, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
 fn hypr_sync_request(mini: bool, pin: bool) {
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
         return;
@@ -3268,13 +3285,16 @@ fn hypr_apply_latest() {
     let target = LAST_HYPR_TARGET.load(std::sync::atomic::Ordering::Relaxed);
     let (mini, want_pin) = (target != 0, target == 2);
     let Some((floating, pinned)) = hypr_client_flags() else { return };
-    let plan = state.plan(floating, pinned, mini, want_pin);
+    let was_tiled = mini && PRE_MINI_TILED.swap(false, std::sync::atomic::Ordering::Relaxed);
+    let plan = state.plan(if was_tiled { false } else { floating }, pinned, mini, want_pin);
     if mini {
-        if let Some(f) = plan.set_floating {
+        let mut now_floating = floating;
+        if let Some(f) = plan.set_floating && f != floating {
             hypr_set_floating(f);
+            now_floating = hypr_client_flags().is_some_and(|(fl, _)| fl);
         }
         if plan.toggle_pin {
-            if plan.set_floating != Some(true) || hypr_client_flags().is_some_and(|(f, _)| f) {
+            if now_floating {
                 hypr_toggle_pin();
             } else {
                 state.pinned_by_us = false;

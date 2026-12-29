@@ -21,6 +21,7 @@ pub struct AudioContext {
     changes: FilterChangeset<Filter>,
     audio_pid: Option<Pid>,
     audio: Vec<u8>,
+    first_pts: Option<f64>,
     damaged: bool,
 }
 
@@ -52,7 +53,15 @@ impl ElementaryStreamConsumer<AudioContext> for AudioConsumer {
 
     fn begin_packet(&mut self, ctx: &mut AudioContext, header: PesHeader<'_>) {
         match header.contents() {
-            PesContents::Parsed(Some(packet)) => ctx.audio.extend_from_slice(packet.payload()),
+            PesContents::Parsed(Some(packet)) => {
+                if ctx.first_pts.is_none() {
+                    ctx.first_pts = match packet.pts_dts() {
+                        Ok(PtsDts::PtsOnly(pts)) | Ok(PtsDts::Both { pts, .. }) => secs(pts),
+                        _ => None,
+                    };
+                }
+                ctx.audio.extend_from_slice(packet.payload());
+            }
             _ => ctx.damaged = true,
         }
     }
@@ -68,7 +77,7 @@ impl ElementaryStreamConsumer<AudioContext> for AudioConsumer {
     }
 }
 
-pub(crate) fn unpack_audio(segment: &[u8]) -> anyhow::Result<Bytes> {
+pub(crate) fn unpack_audio_with_pts(segment: &[u8]) -> anyhow::Result<(Bytes, Option<f64>)> {
     let (packets, remainder) = segment.as_chunks::<{ Packet::SIZE }>();
     anyhow::ensure!(!packets.is_empty() && remainder.is_empty()
         && packets.iter().all(|packet| packet[0] == 0x47), "invalid MPEG-TS segment");
@@ -82,7 +91,11 @@ pub(crate) fn unpack_audio(segment: &[u8]) -> anyhow::Result<Bytes> {
             .ok_or_else(|| anyhow::anyhow!("incomplete or invalid AAC frame in MPEG-TS segment"))?;
         offset = frame.next;
     }
-    Ok(ctx.audio.into())
+    Ok((ctx.audio.into(), ctx.first_pts))
+}
+
+pub(crate) fn unpack_audio(segment: &[u8]) -> anyhow::Result<Bytes> {
+    unpack_audio_with_pts(segment).map(|(audio, _)| audio)
 }
 
 mpeg2ts_reader::packet_filter_switch! {
@@ -294,5 +307,24 @@ mod tests {
         // The last AAC frame spans two TS packets. Dropping the last packet leaves
         // a valid TS sync and continuity count, but fewer bytes than ADTS declares.
         assert!(unpack_audio(&segment[..segment.len() - Packet::SIZE]).is_err());
+    }
+
+    #[test]
+    fn unpack_audio_with_pts_reads_first_pes_timestamp() {
+        let segment = include_bytes!("testdata/aac.ts");
+        let (audio, _) = unpack_audio_with_pts(segment).unwrap();
+        assert_eq!(audio.len(), 1379);
+
+        let pat = packet(0, true, 0, &section(0, 1, &[0, 1, 0xe0 | 0x10, 0x00]));
+        let pmt = packet(0x1000, true, 0, &section(2, 1, &[0xe1, 0x00, 0xf0, 0x00, 0x0f, 0xe1, 0x01, 0xf0, 0x00]));
+        // Minimal valid 7-byte ADTS header (44.1 kHz, stereo, frame length = 7, no CRC).
+        let adts = [0xff, 0xf1, 0x50, 0x80, 0x00, 0xff, 0xfc];
+        let mut pes = vec![0, 0, 1, 0xc0, 0, 0, 0x80, 0x80, 5];
+        pes.extend(timestamp(2, 90_000 * 12 + 45_000));
+        pes.extend_from_slice(&adts);
+        let ts = [pat, pmt, packet(0x101, true, 0, &pes)].concat();
+        let (bytes, pts) = unpack_audio_with_pts(&ts).unwrap();
+        assert_eq!(bytes.as_ref(), &adts);
+        assert_eq!(pts, Some(12.5));
     }
 }

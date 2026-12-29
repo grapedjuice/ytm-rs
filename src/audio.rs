@@ -183,6 +183,8 @@ pub struct AudioStatus {
     started_gen: AtomicU64,
     /// Generation of the active live stream (0 when none or not live).
     live_gen: AtomicU64,
+    /// Active live HLS buffer for exposing `LiveSync` to live video playback.
+    live_buffer: std::sync::Mutex<Option<Arc<crate::stream::LiveBuffer>>>,
     /// How long that one takes to fade in over the song before it (ms), 0 for none.
     fade_in_ms: AtomicU32,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
@@ -453,6 +455,16 @@ impl AudioStatus {
     /// (paused too).
     pub fn is_live(&self, generation: u64) -> bool {
         generation != 0 && self.live_gen.load(Ordering::Acquire) == generation
+    }
+
+    pub(crate) fn set_live(&self, generation: u64, live: Option<Arc<crate::stream::LiveBuffer>>) {
+        *self.live_buffer.lock().unwrap() = live;
+        self.live_gen.store(generation, Ordering::Release);
+    }
+
+    /// Current live audio sync anchor, when a live HLS stream is active.
+    pub fn live_sync(&self) -> Option<crate::stream::LiveSync> {
+        self.live_buffer.lock().unwrap().as_ref().and_then(|b| b.sync())
     }
 
     /// What the audio of the song asked for as `generation` is, once it has started
@@ -2704,7 +2716,7 @@ fn run(
                 status.publish_info(generation, &s, rate);
                 status.mark_listen(generation);
                 status.fade_in_ms.store(fade_in, Ordering::Relaxed);
-                status.live_gen.store(if s.is_live() { generation } else { 0 }, Ordering::Release);
+                status.set_live(if s.is_live() { generation } else { 0 }, s.live.clone());
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::Started { generation });
@@ -2784,7 +2796,7 @@ fn run(
                 status.stream_ms.store(q.shared.length_ms(), Ordering::Relaxed);
                 status.publish_info(q.generation, &q.shared, q.rate);
                 status.mark_listen(q.generation);
-                status.live_gen.store(if q.shared.is_live() { q.generation } else { 0 }, Ordering::Release);
+                status.set_live(if q.shared.is_live() { q.generation } else { 0 }, q.shared.live.clone());
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
@@ -3001,7 +3013,7 @@ fn run(
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
                 fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: Some((Instant::now(), left)), outro });
                 current = 0;
-                status.live_gen.store(0, Ordering::Release);
+                status.set_live(0, None);
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
@@ -3046,7 +3058,7 @@ fn run(
                     fading.clear();
                 }
                 current = 0;
-                status.live_gen.store(0, Ordering::Release);
+                status.set_live(0, None);
                 prepared_seek = Prepared::default();
                 // Also stops a seek still waiting on this download.
                 if let Some(old) = shared.take() {
@@ -3415,7 +3427,7 @@ fn run(
                     prepared_seek = Prepared::default();
                     status.duration_ms.store(new.length_ms(), Ordering::Relaxed);
                     status.stream_ms.store(new.length_ms(), Ordering::Relaxed);
-                    status.live_gen.store(0, Ordering::Release);
+                    status.set_live(0, None);
                     length = Some(Duration::from_millis(new.length_ms()));
                     (quiet_from, tail) = (None, None);
                     status.publish_info(current, &new, rate);
@@ -3525,7 +3537,7 @@ fn run(
                 };
                 let _ = events.send(event);
                 current = 0;
-                status.live_gen.store(0, Ordering::Release);
+                status.set_live(0, None);
                 shared = None;
                 status.playing.store(false, Ordering::Relaxed);
                 wake();

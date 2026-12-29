@@ -8,7 +8,7 @@
 
 mod transport;
 
-pub(crate) use transport::{AccessUnit, unpack_audio, unpack_video};
+pub(crate) use transport::{AccessUnit, unpack_audio, unpack_audio_with_pts, unpack_video};
 
 use std::num::NonZero;
 use std::ops::Range;
@@ -21,7 +21,7 @@ use symphonia::core::codecs::{CODEC_TYPE_AAC, CodecParameters, Decoder, DecoderO
 use symphonia::core::formats::Packet;
 use symphonia::default::codecs::AacDecoder;
 
-use crate::stream::{LiveBuffer, StreamReader};
+use crate::stream::{LiveBuffer, LiveSync, StreamReader};
 
 pub(crate) struct MediaPlaylist {
     pub segments: Vec<(f64, String)>,
@@ -147,6 +147,8 @@ pub struct HlsSource {
     pos: usize,
     /// Samples (interleaved) still to drop, up to a seek's target.
     skip: usize,
+    /// Interleaved samples emitted so far, used to anchor live audio sync.
+    emitted_samples: u64,
     duration: Option<Duration>,
 }
 
@@ -174,6 +176,7 @@ impl HlsSource {
             buf: Vec::new(),
             pos: 0,
             skip: 0,
+            emitted_samples: 0,
             duration: (duration_ms > 0).then(|| Duration::from_millis(duration_ms)),
         })
     }
@@ -186,8 +189,13 @@ impl HlsSource {
 
     /// Opens a live HLS stream from its first arriving segment.
     pub fn new_live(reader: StreamReader, live: Arc<LiveBuffer>) -> anyhow::Result<Self> {
-        let data = live.pop()?.ok_or_else(|| anyhow::anyhow!("live HLS stream ended before its first segment"))?;
-        Self::from_first_segment(reader, data, Arc::from([]), Some(live), 0)
+        let seg = live.pop_segment()?.ok_or_else(|| anyhow::anyhow!("live HLS stream ended before its first segment"))?;
+        let (_, ts) = id3(&seg.data);
+        let media_ts = ts.or(seg.pts);
+        let seq = seg.seq;
+        let source = Self::from_first_segment(reader, seg.data, Arc::from([]), Some(live.clone()), 0)?;
+        live.set_sync(LiveSync { seq, audio_pos: 0.0, media_ts });
+        Ok(source)
     }
 
     /// Makes segment `k` the one being read, from its first frame; returns its start
@@ -218,8 +226,11 @@ impl HlsSource {
                 Some(i) if self.off < self.data.len() => self.off = i,
                 _ => {
                     if let Some(live) = &self.live {
-                        self.data = live.pop().ok().flatten()?;
-                        let (off, _) = id3(&self.data);
+                        let seg = live.pop_segment().ok().flatten()?;
+                        let (off, ts) = id3(&seg.data);
+                        let audio_pos = self.emitted_samples as f64 / (self.rate as f64 * self.channels as f64);
+                        live.set_sync(LiveSync { seq: seg.seq, audio_pos, media_ts: ts.or(seg.pts) });
+                        self.data = seg.data;
                         self.off = off;
                     } else {
                         if self.seg + 1 >= self.starts.len() {
@@ -269,6 +280,7 @@ impl Iterator for HlsSource {
             return None;
         }
         self.pos += 1;
+        self.emitted_samples += 1;
         Some(self.buf[self.pos - 1])
     }
 }

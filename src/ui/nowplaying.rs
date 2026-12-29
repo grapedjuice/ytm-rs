@@ -638,11 +638,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // A song standing in for a liked video is that video's too, as a music video is, and an
     // episode is its own video.
     let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none() && !crate::ytm::is_episode(&track);
+    let has_video = app.current_has_video();
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()
         && !super::shell::on_phone(app)
-        && !track.has_video()
+        && !has_video
         && !songs_only
         && app.video_choice().is_none()
         && app.playing_as().is_none()
@@ -650,7 +651,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // Nor does a phone change sides.
     let switch = look.now_playing.show_video_switch
         && !super::shell::on_phone(app)
-        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+        && super::playback::shows_video_switch(songs_only, app.video_choice(), has_video, app.playing_as().is_some(), song_video_found, app.jam.active());
     // Full screen's header leaves until the pointer moves, and in some themes slides away as it
     // fades. It comes back at once, and for the keyboard too. It stays while the pointer or the
     // keyboard is on it (or on the Song/Video switch, which can be in a corner), or a menu's open.

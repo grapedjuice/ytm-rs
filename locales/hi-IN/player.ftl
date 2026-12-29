@@ -6,6 +6,7 @@ player-time-show-left = { $time }. बचा हुआ समय दिखाए
 player-time-show-length = { $time }. गाने की लंबाई दिखाएँ
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, स्पष्ट
+player-live = लाइव
 
 # From the interface-wide catalog (#228).
 player-full-screen = पूर्ण स्क्रीन
@@ -77,6 +78,9 @@ player-playing-artist = कलाकार से बजाना
 player-playing-podcast = पॉडकास्ट से खेल रहा हूं
 player-playing-library = लाइब्रेरी से बज रहा है
 player-playing-search = खोज से बज रहा है
+player-playing-radio = रेडियो से चल रहा है
+player-playing-from = यहाँ से चल रहा है
+player-reshuffle = फिर से शफल करें
 player-shuffle-on = शफ़ल करें
 player-shuffle-off = शफ़ल बंद करें
 player-repeat-off = दोहराएँ

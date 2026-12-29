@@ -6,6 +6,7 @@ player-time-show-left = { $time }. 남은 시간 표시
 player-time-show-length = { $time }. 곡 길이 표시
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, 성인용
+player-live = 실시간
 
 # From the interface-wide catalog (#228).
 player-full-screen = 전체 화면
@@ -74,6 +75,9 @@ player-playing-artist = 아티스트의 재생
 player-playing-podcast = 팟캐스트에서 재생 중
 player-playing-library = 보관함에서 재생 중
 player-playing-search = 검색에서 재생 중
+player-playing-radio = 라디오에서 재생 중
+player-playing-from = 재생 위치
+player-reshuffle = 다시 섞기
 player-shuffle-on = 셔플 켜기
 player-shuffle-off = 셔플 끄기
 player-repeat-off = 반복 안함

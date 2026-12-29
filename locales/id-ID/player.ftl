@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Tampilkan sisa waktu
 player-time-show-length = { $time }. Tampilkan durasi lagu
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Eksplisit
+player-live = LANGSUNG
 
 # From the interface-wide catalog (#228).
 player-full-screen = Layar penuh
@@ -78,6 +79,9 @@ player-playing-artist = Diputar dari artis
 player-playing-podcast = Diputar dari podcast
 player-playing-library = Diputar dari koleksi
 player-playing-search = Diputar dari pencarian
+player-playing-radio = Memutar dari radio
+player-playing-from = Memutar dari
+player-reshuffle = Acak ulang
 player-shuffle-on = Acak aktif
 player-shuffle-off = Acak nonaktif
 player-repeat-off = Pengulangan nonaktif

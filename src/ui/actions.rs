@@ -107,12 +107,6 @@ impl App {
         } else {
             a
         };
-        match &a {
-            Action::Play(tracks, _) | Action::PlayFound(tracks, _) | Action::PlayOffline(tracks, _) | Action::PlayAll(tracks) | Action::Shuffle(tracks) => {
-                for track in tracks { crate::audio_cache::remember(self.backend.data_dir(), track); }
-            }
-            _ => {}
-        }
         match a {
             // Clicking the song that's already playing pauses/resumes it, not restart it —
             // unless it's clicked in another list than the queue's, which plays it again from there.
@@ -699,6 +693,7 @@ impl App {
         match &self.page {
             Page::Library(LibTab::History) => Some(QueueList::History),
             Page::Library(LibTab::Uploads) => Some(QueueList::Uploads),
+            Page::Library(LibTab::Cached) => Some(QueueList::Cached),
             Page::Library(LibTab::Downloads) => Some(match &self.offline_playlist {
                 Some(id) => QueueList::Offline(id.clone()),
                 None => QueueList::Downloads,

@@ -269,11 +269,11 @@ fn entries(app: &App) -> Vec<Entry> {
     let mut add = |group, cmd, label: &str, detail, glyph| out.push(Entry { cmd, group, label: label.to_owned(), detail, glyph, cover: Vec::new() });
     for (_, page) in START_PAGES {
         // Not the account's Library signed out, nor Podcasts hidden.
-        if start_page(&page, app.logged_in, app.show_podcasts) == page {
+        if start_page(&page, app.logged_in, app.show_podcasts, app.audio_cache) == page {
             let glyph = match page {
                 Page::Home => icon::HOUSE,
                 Page::Explore => icon::COMPASS,
-                Page::Library(LibTab::Downloads) => icon::DOWNLOAD,
+                Page::Library(LibTab::Downloads | LibTab::Cached) => icon::DOWNLOAD,
                 _ => icon::LIBRARY,
             };
             let label = super::start_page_label(&page);

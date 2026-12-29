@@ -615,6 +615,7 @@ impl App {
                 });
             }
             Resp::Lyrics { video_id, lyrics, custom, edit } => {
+                super::quiz::lyrics_in(self, &video_id, &lyrics);
                 self.lyrics_ask.got(&video_id);
                 // A look already on its way when custom lyrics were saved or reset comes
                 // back from before: it must not replace what the user picked or reset.

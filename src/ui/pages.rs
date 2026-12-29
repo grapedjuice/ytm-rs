@@ -87,6 +87,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
             Page::Recap => super::recap::page(app, ui),
+            Page::Quiz => super::quiz::page(app, ui, now),
         }
         ui.add_space(40.0 + insets[1]);
     });
@@ -2067,6 +2068,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             }
                             if widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
                                 acts.push(Action::QueueCollection(target.clone(), false));
+                            }
+                            if !c.is_show() && widgets::menu_action(ui, Some(icon::MUSIC), tr!("quiz-start")) {
+                                acts.push(Action::Quiz(c.title.clone(), tracks.clone()));
                             }
                         }
                         if !is_album && !c.is_show() {

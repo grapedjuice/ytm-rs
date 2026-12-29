@@ -127,6 +127,7 @@ impl App {
                 self.played_radio = None;
                 self.play_offline_list(tracks, i);
             }
+            Action::Quiz(title, tracks) => super::quiz::start(self, title, tracks),
             Action::PlayAll(tracks) => {
                 self.queue_source = None;
                 self.queue_list = None;

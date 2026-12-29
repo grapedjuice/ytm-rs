@@ -56,7 +56,7 @@ pub fn shuffle_with_mode<T: Default>(v: &mut [T], before: &[T], mode: ShuffleMod
     }
 }
 
-fn fisher_yates<T>(v: &mut [T], rng: &mut Rng) {
+pub(super) fn fisher_yates<T>(v: &mut [T], rng: &mut Rng) {
     for j in (1..v.len()).rev() {
         v.swap(j, rng.below(j + 1));
     }
@@ -224,10 +224,10 @@ fn key(name: Option<&str>) -> Option<String> {
 }
 
 /// xorshift64: shuffling doesn't need a real RNG crate.
-struct Rng(u64);
+pub(super) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
     }
 

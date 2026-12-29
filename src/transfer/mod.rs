@@ -1089,7 +1089,7 @@ pub(crate) fn queries(t: &Track) -> Vec<String> {
 }
 
 /// The title without "(feat. ...)", "[Remastered]" or " - 2011 Remaster".
-fn plain_title(s: &str) -> &str {
+pub(crate) fn plain_title(s: &str) -> &str {
     let cut = s.find(['(', '[']).into_iter().chain(s.find(" - ")).min().unwrap_or(s.len());
     match s[..cut].trim() {
         "" => s.trim(),

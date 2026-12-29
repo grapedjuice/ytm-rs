@@ -43,6 +43,7 @@ mod palette;
 mod playback;
 mod pointer_hide;
 mod queue;
+mod quiz;
 mod ratings;
 mod recap;
 mod recap_cards;
@@ -118,6 +119,8 @@ pub enum Page {
     ListenAgain(Option<String>),
     /// Recap: listening stats from the history on this computer.
     Recap,
+    /// The quiz, with the songs of the album or playlist it was started from.
+    Quiz,
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -315,6 +318,8 @@ pub enum Action {
     PlayOffline(Vec<Track>, usize),
     /// A song shelf's Play all button: its visible songs in order, replacing the queue.
     PlayAll(Vec<Track>),
+    /// A quiz on the songs of the album or playlist by that title.
+    Quiz(String, Vec<Track>),
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
@@ -1291,6 +1296,7 @@ pub struct App {
     jam: jam::Session,
     /// The Recap page, its story and share cards.
     recap: recap::Recap,
+    quiz: quiz::Quiz,
     signing_in: Arc<AtomicBool>,
     cookie_import_open: bool,
     cookie_input: String,
@@ -2106,6 +2112,7 @@ impl App {
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
             hook_preview: Default::default(),
+            quiz: Default::default(),
             jam: Default::default(),
             recap,
             toast: None,

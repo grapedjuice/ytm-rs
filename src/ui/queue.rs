@@ -1129,9 +1129,14 @@ impl Queue {
     /// Autoplay from related songs takes one of `tracks` at a time: any that isn't queued
     /// yet, by another artist than the song playing if there is one.
     pub fn pick_related(&self, mut tracks: Vec<Track>) -> Option<Track> {
+        use super::shuffle::{ShuffleMode, artist, shuffle_with_mode};
         let have: HashSet<&str> = self.entries.iter().map(|e| e.track.id.as_str()).collect();
         tracks.retain(|t| !have.contains(t.id.as_str()) && !(self.hide_explicit && t.explicit));
-        super::shuffle::shuffle_with_mode(&mut tracks, self.current().map_or(&[][..], std::slice::from_ref), super::shuffle::ShuffleMode::Balanced, |t| t);
+        let playing = self.current().and_then(artist);
+        if tracks.iter().any(|t| artist(t) != playing) {
+            tracks.retain(|t| artist(t) != playing);
+        }
+        shuffle_with_mode(&mut tracks, &[], ShuffleMode::TrueRandom, |t| t);
         tracks.into_iter().next()
     }
 
@@ -1359,6 +1364,11 @@ mod tests {
         // At random, so asked many times over.
         for _ in 0..50 {
             assert_eq!(pick(&q, &[by("a", "X"), by("c", "Y"), by("d", "Z"), by("e", "Y")]).as_deref(), Some("d"));
+        }
+        // Even when nearly all of them are by the one playing.
+        let mostly: Vec<Track> = (0..17).map(|i| by(&format!("y{i}"), "Y")).chain([by("d", "Z")]).collect();
+        for _ in 0..50 {
+            assert_eq!(pick(&q, &mostly).as_deref(), Some("d"));
         }
         // Only the same artist's left: still one, rather than stopping.
         assert_eq!(pick(&q, &[by("b", "Y"), by("c", "Y")]).as_deref(), Some("c"));

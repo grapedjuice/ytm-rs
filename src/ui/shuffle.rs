@@ -215,7 +215,7 @@ fn groups(items: impl Iterator<Item = (usize, Option<String>)>) -> Vec<Vec<usize
 }
 
 /// The song's (first) artist, by name: some rows name one without a channel id.
-fn artist(t: &Track) -> Option<String> {
+pub(super) fn artist(t: &Track) -> Option<String> {
     key(t.artists.first().map(|a| a.name.as_str()))
 }
 

@@ -1545,6 +1545,7 @@ impl View {
 
     pub fn resume(&mut self) {
         self.user_until = 0.0;
+        self.coast = 0.0;
     }
 
     /// CSS `text-shadow: 0 0 <blur>` for a laid-out text at `at`: the same Gaussian the

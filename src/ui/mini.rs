@@ -2530,8 +2530,8 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     // enabled so the next synced song returns to lyrics automatically. Keep the last layout
     // while a new song's lyrics are still loading so consecutive unsynced songs don't flash
     // "Loading lyrics" and shift the Next button.
-    let current_id = app.current_id();
-    let lyrics_loaded = app.lyrics.as_ref().is_some_and(|(id, _)| Some(id.as_str()) == current_id);
+    let playing_id = app.playing_id();
+    let lyrics_loaded = app.lyrics.as_ref().is_some_and(|(id, _)| Some(id.as_str()) == playing_id);
     let lyrics_unavail = (enabled && lyrics_loaded).then(|| mini_lyrics_unavailable(app)).flatten();
     if !app.mini.lyrics || !enabled {
         app.mini.card_lyrics_shown = false;

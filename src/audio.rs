@@ -75,9 +75,10 @@ pub enum AudioCmd {
     /// a speaker's own volume alone.
     Refresh,
     /// Play a song's hook over the paused song, `decoder` placed at it (`at`), for
-    /// `hook::PREVIEW_SECS` at most, or to its end (`whole`); the song plays on afterwards.
+    /// `hook::PREVIEW_SECS` at most, or to its end (`whole`), or as `clip` says; the song plays
+    /// on afterwards.
     /// Dropped unless `seq` is `preview_seq`.
-    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration, whole: bool },
+    Preview { seq: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration, whole: bool, clip: Option<crate::hook::Clip> },
     /// Stop the hook preview, and play the song it paused again.
     EndPreview,
     /// The engine's own: a preview is over, so the song it paused plays on. Not `Resume`,
@@ -1084,6 +1085,8 @@ struct PreviewSource<S> {
     at: u64,
     fade: u64,
     end: u64,
+    /// The samples it's silent for, in the quiz.
+    gap: Option<(u64, u64)>,
     /// Where the fade out started, once it has.
     out_at: Option<u64>,
 }
@@ -1091,11 +1094,17 @@ struct PreviewSource<S> {
 const PREVIEW_FADE: Duration = Duration::from_millis(250);
 
 impl<S: rodio::Source> PreviewSource<S> {
-    fn new(inner: S, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>, whole: bool) -> Self {
+    fn new(inner: S, stop: Arc<AtomicBool>, gain: Arc<AtomicU32>, whole: bool, clip: Option<crate::hook::Clip>) -> Self {
         let per_sec = inner.sample_rate().get() as u64 * inner.channels().get() as u64;
         let fade = per_sec * PREVIEW_FADE.as_millis() as u64 / 1000;
-        let end = if whole { u64::MAX } else { per_sec * crate::hook::PREVIEW_SECS as u64 };
-        Self { inner, stop, gain, at: 0, fade, end, out_at: None }
+        let into = |ms: u32| per_sec * ms.saturating_sub(clip.map_or(0, |c| c.from)) as u64 / 1000;
+        let end = match clip {
+            Some(c) => into(c.to),
+            None if whole => u64::MAX,
+            None => per_sec * crate::hook::PREVIEW_SECS as u64,
+        };
+        let gap = clip.and_then(|c| c.gap).map(|(from, to)| (into(from), into(to)));
+        Self { inner, stop, gain, at: 0, fade, end, gap, out_at: None }
     }
 }
 
@@ -1111,9 +1120,14 @@ impl<S: rodio::Source> Iterator for PreviewSource<S> {
             return None;
         }
         let into = (self.at as f32 / self.fade.max(1) as f32).min(1.0);
+        // Silent from the first sample of the gap to its last, faded on either side.
+        let kept = self.gap.map_or(1.0, |(from, to)| {
+            let away = if self.at < from { from - self.at } else { self.at.saturating_sub(to) };
+            (away as f32 / (self.fade / 2).max(1) as f32).min(1.0)
+        });
         self.at += 1;
         let gain = f32::from_bits(self.gain.load(Ordering::Relaxed));
-        self.inner.next().map(|x| x * gain * into * out)
+        self.inner.next().map(|x| x * gain * into * out * kept)
     }
 }
 
@@ -2791,7 +2805,7 @@ fn run(
                 }
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
-            Ok(AudioCmd::Preview { seq, decoder, shared: s, at: from, whole }) => {
+            Ok(AudioCmd::Preview { seq, decoder, shared: s, at: from, whole, clip }) => {
                 if seq != status.preview_seq.load(Ordering::Relaxed) {
                     s.cancel();
                     continue;
@@ -2825,7 +2839,7 @@ fn run(
                 let (p, queue) = Player::new();
                 p.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))));
                 let song = status.tempo(decoder, Arc::default(), Duration::ZERO, Arc::default());
-                p.append(PreviewSource::new(song, stop.clone(), gain.clone(), whole));
+                p.append(PreviewSource::new(song, stop.clone(), gain.clone(), whole, clip));
                 output.mixer.add(queue);
                 p.play();
                 log::info!("audio: hook preview {seq}");

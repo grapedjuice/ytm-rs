@@ -12,6 +12,14 @@ const STORY_SECS: u32 = 60;
 /// Started this long before the line, so its first word isn't clipped.
 const LEAD_MS: i32 = 800;
 
+/// A part of a song to play instead of its hook, in ms, with a stretch of it silent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub from: u32,
+    pub to: u32,
+    pub gap: Option<(u32, u32)>,
+}
+
 /// What the start was found from, for the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {

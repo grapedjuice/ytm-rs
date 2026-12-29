@@ -1,6 +1,5 @@
-//! The quiz: name the song from a clip of it, or the line that comes next in its lyrics, with
-//! the songs of an album or playlist. `hook_preview` plays the clips, the same ones Alt over a
-//! song's row does.
+//! The quiz: name the song from a clip of it, or the line left out of it, with the songs of
+//! the listener's lists, most played ones or charts. `hook_preview` plays the clips.
 
 use egui::{Rect, RichText, Sense, Ui, vec2};
 
@@ -9,19 +8,36 @@ use super::widgets::{self, chip, pill};
 use super::{Action, App, Page};
 use crate::backend::Req;
 use crate::destination::Destination;
-use crate::lyrics::LyricsSet;
-use crate::model::{Card, Target, Track};
+use crate::hook::Clip;
+use crate::lyrics::{Line, LyricsSet, Sync};
+use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
 const ROUNDS: usize = 10;
 const CHOICES: usize = 4;
 /// Songs tried in place of ones without lyrics, at most: each is a lookup.
 const SPARE: usize = 20;
-/// A line shorter than this ("Oh") says too little to go on from.
+/// A line shorter than this ("Oh") says too little to be guessed.
 const PROMPT: usize = 8;
+/// How long Name the song waits for lyrics to pick its clip by, rather than play the hook.
+const LOOKUP: f64 = 3.0;
+/// A right answer's points: these, up to as many again the sooner it came (none after
+/// `FAST` seconds), and more for each right one in a row before it.
+const POINTS: u32 = 500;
+const FAST: f64 = 10.0;
+const STREAK: u32 = 100;
+const GREEN: egui::Color32 = egui::Color32::from_rgb(52, 199, 116);
+const RED: egui::Color32 = egui::Color32::from_rgb(255, 82, 82);
 /// A clip that hasn't started after this long isn't coming (offline, a refused stream): the
 /// preview doesn't say why.
 const NO_SOUND: f64 = 10.0;
+/// The playlists and albums a game is made from, at most: each is a request, and the app
+/// keeps no more of them open.
+const LISTS: usize = 8;
+/// The songs each gives, at most, so the charts don't drown a short playlist.
+const EACH: usize = 50;
+/// How long to wait for them all.
+const GATHER: f64 = 12.0;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Mode {
@@ -32,27 +48,74 @@ enum Mode {
 
 struct Round {
     song: Track,
-    /// The line of its lyrics to go on from.
-    line: String,
+    /// The part of it to play, or its hook, and what's heard once answered, if not the same.
+    clip: Option<Clip>,
+    reveal: Option<Clip>,
+    /// The lines of its lyrics around the missing one.
+    before: Vec<String>,
+    after: Vec<String>,
+    /// Its lyrics were looked at: the clip can play.
+    ready: bool,
     /// What to pick from, with a second line of text under each. None until the lyrics came.
     choices: Vec<(String, String)>,
     right: usize,
     picked: Option<usize>,
+    points: u32,
 }
 
 impl Round {
+    fn new(song: &Track) -> Self {
+        Self { song: song.clone(), clip: None, reveal: None, before: Vec::new(), after: Vec::new(), ready: false, choices: Vec::new(), right: 0, picked: None, points: 0 }
+    }
+
     fn won(&self) -> bool {
         self.picked == Some(self.right)
     }
 }
 
+/// What's ticked on the page, kept until the app closes.
+#[derive(Default)]
+struct Picks {
+    lists: std::collections::HashSet<String>,
+    /// The songs played most.
+    mine: bool,
+    /// The charts.
+    known: bool,
+}
+
+impl Picks {
+    fn any(&self) -> bool {
+        self.mine || self.known || !self.lists.is_empty()
+    }
+}
+
+/// A game's songs on their way: what's still awaited, and what came.
+struct Gather {
+    title: String,
+    lists: Vec<String>,
+    mine: bool,
+    known: bool,
+    songs: Vec<Track>,
+    until: f64,
+}
+
+impl Gather {
+    fn add(&mut self, mut songs: Vec<Track>, rng: &mut Rng) {
+        fisher_yates(&mut songs, rng);
+        songs.truncate(EACH);
+        self.songs.extend(songs);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Quiz {
+    picks: Picks,
+    gather: Option<Gather>,
+    /// Made from the picks, so another game takes other songs of them.
+    picked: bool,
     /// The album or playlist it's made from.
     title: String,
     songs: Vec<Track>,
-    /// The one picked on the page, by id and title, while its songs load.
-    waiting: Option<(String, String)>,
     failed: bool,
     mode: Mode,
     rounds: Vec<Round>,
@@ -61,32 +124,158 @@ pub(super) struct Quiz {
     spare: Vec<Track>,
     /// The song whose lyrics are on their way.
     asked: Option<String>,
+    asked_at: f64,
     /// When this round's clip was first waited for, and whether it has been heard since.
     since: Option<f64>,
     heard: bool,
+    /// When the clip got to where it can be answered, and when it was.
+    clock: Option<f64>,
+    picked_at: f64,
 }
 
 impl Quiz {
+    /// No game: back to the picks.
+    fn clear(&mut self) {
+        *self = Self { mode: self.mode, picks: std::mem::take(&mut self.picks), ..Default::default() };
+    }
+
     fn go(&mut self, at: usize) {
-        (self.at, self.since, self.heard) = (at, None, false);
+        (self.at, self.since, self.heard, self.clock) = (at, None, false, None);
     }
 
     /// Its lyrics are here: the round's question, or another song if there's none in them.
-    fn lyrics(&mut self, id: &str, lines: &[String], rng: &mut Rng) {
+    /// Name the song only needs them for a clip that doesn't sing the title.
+    fn lyrics(&mut self, id: &str, lines: &[Timed], rng: &mut Rng) {
         if self.asked.as_deref() != Some(id) {
             return;
         }
         self.asked = None;
-        let Some(r) = self.rounds.get_mut(self.at).filter(|r| r.song.id == id && r.choices.is_empty()) else { return };
-        if let Some((line, choices, right)) = next_line(lines, rng) {
-            (r.line, r.right) = (line, right);
-            r.choices = choices.into_iter().map(|c| (c, String::new())).collect();
+        let Some(r) = self.rounds.get_mut(self.at).filter(|r| r.song.id == id && !r.ready) else { return };
+        if self.mode == Mode::Song {
+            (r.clip, r.ready) = (untitled(lines, &r.song.title, rng), true);
+        } else if missing_line(r, lines, rng) {
+            r.ready = true;
         } else if let Some(song) = self.spare.pop() {
-            r.song = song;
+            *r = Round::new(&song);
         } else {
             self.rounds.remove(self.at);
         }
     }
+
+    /// The right answers in a row up to the last one given.
+    fn streak(&self) -> usize {
+        let given = self.rounds.iter().take_while(|r| r.picked.is_some()).count();
+        self.rounds[..given].iter().rev().take_while(|r| r.won()).count()
+    }
+
+    fn pick(&mut self, choice: usize, now: f64) {
+        let streak = self.streak() as u32;
+        // Nothing was heard yet: a guess that quick would be worth the most.
+        let Some(took) = self.clock.map(|c| (now - c).max(0.0)) else { return };
+        let Some(r) = self.rounds.get_mut(self.at).filter(|r| r.picked.is_none() && choice < r.choices.len()) else { return };
+        r.picked = Some(choice);
+        if r.won() {
+            r.points = points(took, streak);
+        }
+        self.picked_at = now;
+        // What's heard now starts over.
+        if r.reveal.is_some() {
+            (self.since, self.heard) = (None, false);
+        }
+    }
+
+    fn points(&self) -> u32 {
+        self.rounds.iter().map(|r| r.points).sum()
+    }
+}
+
+fn points(secs: f64, streak: u32) -> u32 {
+    POINTS + (POINTS as f64 * (1.0 - secs / FAST).clamp(0.0, 1.0)).round() as u32 + STREAK * streak.min(5)
+}
+
+/// A line that's sung, and when, in ms.
+struct Timed {
+    text: String,
+    key: String,
+    start: i32,
+    /// When the next one starts, or the music between.
+    end: i32,
+}
+
+/// The lines sung, `later` ms after what the lyrics say.
+fn timed(lines: &[Line], later: i32) -> Vec<Timed> {
+    let end = |i: usize| lines.get(i + 1).map_or(lines[i].end(), |n| n.start);
+    let sung = lines.iter().enumerate().filter(|(_, l)| !l.instrumental);
+    sung.map(|(i, l)| (crate::lyrics::line_words(l).trim().to_owned(), l.start + later, end(i) + later))
+        .filter(|(text, ..)| !text.is_empty())
+        .map(|(text, start, end)| Timed { key: key(&text), text, start, end })
+        .collect()
+}
+
+/// Whether a line has the song's title in it, which gives it away.
+fn names(l: &Timed, title: &str) -> bool {
+    let title = key(crate::transfer::plain_title(title));
+    // A short one ("Me") is in other words too.
+    if title.chars().count() < 4 { l.text.split_whitespace().any(|w| key(w) == title) } else { l.key.contains(&title) }
+}
+
+/// A part of the song where its title isn't sung. None if it never is, or everywhere: the
+/// hook will do.
+fn untitled(lines: &[Timed], title: &str, rng: &mut Rng) -> Option<Clip> {
+    const LONG: i32 = crate::hook::PREVIEW_SECS as i32 * 1000;
+    if !lines.iter().any(|l| names(l, title)) {
+        return None;
+    }
+    let mut starts: Vec<i32> = lines.iter().map(|l| (l.start - 300).max(0)).collect();
+    fisher_yates(&mut starts, rng);
+    let from = starts.into_iter().find(|&from| {
+        let heard: Vec<&Timed> = lines.iter().filter(|l| l.start < from + LONG && l.end > from + 300).collect();
+        heard.len() >= 3 && heard.iter().all(|l| !names(l, title)) && heard.last().is_some_and(|l| l.end >= from + LONG * 2 / 3)
+    })?;
+    Some(Clip { from: from as u32, to: (from + LONG) as u32, gap: None })
+}
+
+/// Leaves a line out of the song for the round: the ones around it are shown and heard, and
+/// the choices are sung elsewhere in it. Whether there was one to leave out.
+fn missing_line(r: &mut Round, lines: &[Timed], rng: &mut Rng) -> bool {
+    let mut at: Vec<usize> = (1..lines.len().saturating_sub(1))
+        .filter(|&i| {
+            let l = &lines[i];
+            l.text.chars().count() >= PROMPT && (1000..=9000).contains(&(l.end - l.start)) && l.start - lines[i - 1].start <= 12_000 && !names(l, &r.song.title)
+        })
+        .collect();
+    fisher_yates(&mut at, rng);
+    for i in at {
+        let gap = &lines[i];
+        let first = (0..i).rev().take_while(|&k| gap.start - lines[k].start <= 14_000 && (k + 1 == i || gap.start - lines[k + 1].start < 6000)).last().unwrap_or(i - 1);
+        let last = (i + 1..lines.len()).take_while(|&k| k == i + 1 || lines[k].start - gap.end < 4000).last().unwrap_or(i + 1);
+        // Neither the answer nor what's plain to see it isn't.
+        let around = || (first..=last).filter(|&k| k != i);
+        if around().any(|k| lines[k].key == gap.key) {
+            continue;
+        }
+        // What's sung after the same line elsewhere could be right too.
+        let mut seen: std::collections::HashSet<&str> = around().map(|k| lines[k].key.as_str()).collect();
+        seen.insert(&gap.key);
+        seen.extend(lines.windows(2).filter(|w| w[0].key == lines[i - 1].key).map(|w| w[1].key.as_str()));
+        let others: Vec<usize> = (0..lines.len()).filter(|&o| lines[o].text.chars().count() >= PROMPT && seen.insert(&lines[o].key)).collect();
+        if others.len() < CHOICES - 1 {
+            continue;
+        }
+        let (picks, right) = deal_choices(i, others, rng);
+        let ms = |t: i32| t.max(0) as u32;
+        let to = ms(lines[last].end.min(gap.end + 7000).max(gap.end + 1500));
+        // Lyrics are a little late more often than early.
+        let silent = (ms(gap.start - 150), ms(gap.end));
+        r.clip = Some(Clip { from: ms(lines[first].start - 300), to, gap: Some(silent) });
+        r.reveal = Some(Clip { from: ms(gap.start - 1500), to, gap: None });
+        // Two lines before and one after, so the choices fit under them.
+        r.before = (first.max(i.saturating_sub(2))..i).map(|k| lines[k].text.clone()).collect();
+        r.after = vec![lines[i + 1].text.clone()];
+        (r.choices, r.right) = (picks.into_iter().map(|p| (lines[p].text.clone(), String::new())).collect(), right);
+        return true;
+    }
+    false
 }
 
 fn rng() -> Rng {
@@ -120,28 +309,9 @@ fn song_rounds(songs: &[Track], rng: &mut Rng) -> Vec<Round> {
         .map(|i| {
             let (picks, right) = deal_choices(i, (0..songs.len()).filter(|&o| o != i).collect(), rng);
             let choices = picks.into_iter().map(|p| (songs[p].title.clone(), songs[p].artist_line())).collect();
-            Round { song: songs[i].clone(), line: String::new(), choices, right, picked: None }
+            Round { choices, right, ..Round::new(songs[i]) }
         })
         .collect()
-}
-
-/// A line of the lyrics, and four to pick the one after it from: the others are sung
-/// elsewhere in the song, and never right after that line.
-fn next_line(lines: &[String], rng: &mut Rng) -> Option<(String, Vec<String>, usize)> {
-    let lines: Vec<(&str, String)> = lines.iter().map(|l| (l.trim(), key(l))).filter(|(l, _)| !l.is_empty()).collect();
-    let mut starts: Vec<usize> = (1..lines.len()).map(|i| i - 1).filter(|&i| lines[i].1 != lines[i + 1].1 && lines[i].0.chars().count() >= PROMPT).collect();
-    fisher_yates(&mut starts, rng);
-    starts.into_iter().find_map(|i| {
-        let line = &lines[i].1;
-        let mut seen: std::collections::HashSet<&str> = lines.windows(2).filter(|w| w[0].1 == *line).map(|w| w[1].1.as_str()).collect();
-        seen.insert(line);
-        let others: Vec<usize> = (0..lines.len()).filter(|&o| seen.insert(&lines[o].1)).collect();
-        if others.len() < CHOICES - 1 {
-            return None;
-        }
-        let (picks, right) = deal_choices(i + 1, others, rng);
-        Some((lines[i].0.to_owned(), picks.into_iter().map(|p| lines[p].0.to_owned()).collect(), right))
-    })
 }
 
 /// What tells titles and lines apart, whatever their case, accents and punctuation.
@@ -161,7 +331,8 @@ fn can_play(app: &App) -> bool {
 
 pub(super) fn start(app: &mut App, title: String, mut songs: Vec<Track>) {
     songs.retain(|t| !app.hiding.hides(t) && !(app.hide_explicit && t.explicit));
-    app.quiz = Quiz { title, songs, mode: app.quiz.mode, ..Default::default() };
+    app.quiz.clear();
+    (app.quiz.title, app.quiz.songs) = (title, songs);
     deal(app);
     if app.page != Page::Quiz {
         app.go(Page::Quiz);
@@ -179,11 +350,11 @@ fn deal(app: &mut App) {
             let mut songs = distinct(&q.songs);
             fisher_yates(&mut songs, rng);
             q.spare = songs.iter().skip(ROUNDS).take(SPARE).map(|&t| t.clone()).collect();
-            q.rounds = songs.into_iter().take(ROUNDS).map(|t| Round { song: t.clone(), line: String::new(), choices: Vec::new(), right: 0, picked: None }).collect();
+            q.rounds = songs.into_iter().take(ROUNDS).map(Round::new).collect();
         }
     }
     // The song playing would come back after each clip.
-    if q.mode == Mode::Song && !q.rounds.is_empty() && can_play(app) && (app.playing() || app.buffering) {
+    if !q.rounds.is_empty() && can_play(app) && (app.playing() || app.buffering) {
         app.set_playing(false);
     }
 }
@@ -193,17 +364,19 @@ pub(super) fn lyrics_in(app: &mut App, id: &str, set: &LyricsSet) {
     if app.quiz.asked.as_deref() != Some(id) {
         return;
     }
-    let shown = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p));
-    let lines: Vec<String> = shown.map(|l| l.lines.iter().filter(|l| !l.instrumental).map(crate::lyrics::line_words).collect()).unwrap_or_default();
+    // The source shown for it, or the first with times.
+    let prefs = &app.lyric_prefs;
+    let shown = prefs.choose(id, set).into_iter().chain(prefs.available(set)).find_map(|p| set.get(p).filter(|l| l.sync != Sync::None));
+    let lines = shown.map(|l| timed(&l.lines, (prefs.song_offset(id, l.provider) * 1000.0) as i32)).unwrap_or_default();
     app.quiz.lyrics(id, &lines, &mut rng());
 }
 
-/// The song whose clip the page plays now.
-pub(super) fn clip(app: &App) -> Option<Track> {
-    if app.page != Page::Quiz || app.quiz.mode != Mode::Song || app.mini.busy() || !can_play(app) {
+/// The song whose clip the page plays now, and which part of it.
+pub(super) fn clip(app: &App) -> Option<(Track, Option<Clip>)> {
+    if app.page != Page::Quiz || app.mini.busy() || !can_play(app) {
         return None;
     }
-    app.quiz.rounds.get(app.quiz.at).map(|r| r.song.clone())
+    app.quiz.rounds.get(app.quiz.at).filter(|r| r.ready).map(|r| (r.song.clone(), if r.picked.is_some() { r.reveal.or(r.clip) } else { r.clip }))
 }
 
 pub(super) fn page(app: &mut App, ui: &mut Ui, now: f64) {
@@ -214,30 +387,34 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, now: f64) {
         ui.vertical(|ui| {
             ui.set_width(w);
             super::pages::page_title(ui, tr!("quiz-title"));
-            if app.quiz.title.is_empty() {
-                pick(app, ui);
-                return;
-            }
-            dim(ui, &app.quiz.title);
+            let game = !app.quiz.title.is_empty();
+            dim(ui, if game { &app.quiz.title } else { tr!("quiz-pick") });
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 for (mode, label) in [(Mode::Song, tr!("quiz-name-song")), (Mode::Lyrics, tr!("quiz-finish-lyrics"))] {
                     if chip(ui, label, app.quiz.mode == mode).clicked() && app.quiz.mode != mode {
                         app.quiz.mode = mode;
-                        deal(app);
+                        if game {
+                            deal(app);
+                        }
                     }
                 }
-                if chip(ui, tr!("quiz-other-list"), false).clicked() {
-                    app.quiz = Quiz { mode: app.quiz.mode, ..Default::default() };
+                if game && chip(ui, tr!("quiz-other-list"), false).clicked() {
+                    app.quiz.clear();
                 }
             });
+            if !game {
+                ui.add_space(18.0);
+                pick(app, ui, now);
+                return;
+            }
             ui.add_space(24.0);
             if app.quiz.rounds.is_empty() {
                 dim(ui, if app.quiz.mode == Mode::Song { tr!("quiz-too-few") } else { tr!("quiz-no-lyrics") });
             } else if app.quiz.at >= app.quiz.rounds.len() {
                 score(app, ui, now);
-            } else if app.quiz.mode == Mode::Lyrics || can_play(app) {
+            } else if can_play(app) {
                 round(app, ui, now);
             } else {
                 elsewhere(app, ui);
@@ -256,77 +433,190 @@ fn elsewhere(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// The library's playlists and albums, to pick the game's songs from.
-fn pick(app: &mut App, ui: &mut Ui) {
-    if let Some((id, title)) = app.quiz.waiting.clone() {
-        // A long playlist's first page is enough to play with.
-        // shortcut: the rest of it isn't in the game, wait for it all if that's missed.
-        if let Some(songs) = app.opened(&id).map(|o| o.c.tracks.clone()).filter(|s| !s.is_empty()) {
-            start(app, title, songs);
-            return;
-        }
-        if app.lists.loading(&id) {
-            widgets::loader(ui);
-            return;
-        }
-        (app.quiz.waiting, app.quiz.failed) = (None, true);
+/// The library's playlists and albums, the songs played most and the charts, to tick what the
+/// game is made from.
+fn pick(app: &mut App, ui: &mut Ui, now: f64) {
+    if app.quiz.gather.is_some() {
+        gathering(app, ui, now);
+        return;
     }
-    dim(ui, tr!("quiz-pick"));
-    ui.add_space(14.0);
     if !can_play(app) {
         elsewhere(app, ui);
         ui.add_space(20.0);
     }
     if app.quiz.failed {
-        dim(ui, tr!("nav-load-failed"));
+        dim(ui, tr!("quiz-nothing"));
         ui.add_space(10.0);
     }
+    let accent = app.accent_color();
+    let lists = lists(app);
+    let picks = &mut app.quiz.picks;
+    let mut play = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        play |= ui.add_enabled_ui(picks.any(), |ui| pill(ui, tr!("quiz-play"), Some(icon::PLAY), true).clicked()).inner;
+        let all = !lists.is_empty() && lists.iter().all(|l| picks.lists.contains(&l.0));
+        if !lists.is_empty() && chip(ui, tr!("quiz-all"), all).clicked() {
+            picks.lists = if all { Default::default() } else { lists.iter().map(|l| l.0.clone()).collect() };
+        }
+    });
+    ui.add_space(18.0);
+    heading(ui, tr!("quiz-more"));
+    for (on, glyph, title, under) in [
+        (&mut picks.mine, icon::CHART, tr!("quiz-mine"), tr!("quiz-mine-desc")),
+        (&mut picks.known, icon::SPARKLES, tr!("quiz-known"), tr!("quiz-known-desc")),
+    ] {
+        *on ^= tick_row(ui, title, under, *on, accent, |ui, art| widgets::icon_at(ui, art.center(), glyph, 18.0, theme::text()));
+    }
+    ui.add_space(14.0);
     if !app.logged_in {
         dim(ui, tr!("nav-sign-in-playlists"));
-        return;
-    }
-    let Some(lib) = &app.library else {
-        widgets::loader(ui);
-        return;
-    };
-    let mut picked = None;
-    for (heading, cards) in [(tr!("nav-playlists"), &lib.playlists), (tr!("nav-albums"), &lib.albums)] {
-        if cards.is_empty() {
-            continue;
-        }
-        ui.label(RichText::new(heading).font(theme::semibold(18.0)).color(theme::text()));
-        ui.add_space(6.0);
-        for c in cards {
-            if list_row(ui, c) {
-                picked = Some(c.clone());
+    } else if let Some(lib) = &app.library {
+        for (title, cards) in [(tr!("nav-playlists"), &lib.playlists), (tr!("nav-albums"), &lib.albums)] {
+            if cards.is_empty() {
+                continue;
             }
-            ui.add_space(6.0);
+            heading(ui, title);
+            for c in cards {
+                let (Target::Playlist(id) | Target::Album(id)) = &c.target else { continue };
+                let on = picks.lists.contains(id);
+                if tick_row(ui, &c.title, &c.subtitle, on, accent, |ui, art| widgets::paint_list_cover(ui, art, &c.thumbs, id, theme::thumb_radius().min(6.0), 1.0)) {
+                    if on {
+                        picks.lists.remove(id);
+                    } else {
+                        picks.lists.insert(id.clone());
+                    }
+                }
+            }
+            ui.add_space(14.0);
         }
-        ui.add_space(14.0);
+        // The one at the top is far away by now.
+        if lists.len() > 8 {
+            play |= ui.add_enabled_ui(picks.any(), |ui| pill(ui, tr!("quiz-play"), Some(icon::PLAY), true).clicked()).inner;
+        }
+    } else {
+        widgets::loader(ui);
     }
-    if let Some(Card { title, target: Target::Playlist(id) | Target::Album(id), .. }) = &picked {
-        app.quiz.waiting = Some((id.clone(), title.clone()));
-        app.quiz.failed = false;
-        app.visit_list(id, matches!(picked.as_ref().map(|c| &c.target), Some(Target::Album(_))));
+    if play {
+        gather(app, now);
     }
 }
 
-/// One of them. Whether it was picked.
-fn list_row(ui: &mut Ui, c: &Card) -> bool {
-    let (Target::Playlist(id) | Target::Album(id)) = &c.target else { return false };
+/// The library's playlists and albums: id, title and whether it's an album.
+fn lists(app: &App) -> Vec<(String, String, bool)> {
+    let cards = app.library.iter().flat_map(|l| l.playlists.iter().chain(&l.albums));
+    cards
+        .filter_map(|c| match &c.target {
+            Target::Playlist(id) => Some((id.clone(), c.title.clone(), false)),
+            Target::Album(id) => Some((id.clone(), c.title.clone(), true)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Ask for the songs of what's ticked.
+fn gather(app: &mut App, now: f64) {
+    let mut ticked: Vec<_> = lists(app).into_iter().filter(|l| app.quiz.picks.lists.contains(&l.0)).collect();
+    let Picks { mine, known, .. } = app.quiz.picks;
+    let mut names: Vec<String> = ticked.iter().map(|l| l.1.clone()).collect();
+    if names.len() > 3 {
+        names = vec![tr!("quiz-lists", count = ticked.len())];
+    }
+    names.extend(mine.then(|| tr!("quiz-mine").to_owned()));
+    names.extend(known.then(|| tr!("quiz-known").to_owned()));
+    // Others at the next game.
+    fisher_yates(&mut ticked, &mut rng());
+    ticked.truncate(LISTS);
+    app.quiz.clear();
+    app.quiz.gather = Some(Gather { title: names.join(", "), lists: ticked.iter().map(|l| l.0.clone()).collect(), mine, known, songs: Vec::new(), until: now + GATHER });
+    for (id, _, album) in &ticked {
+        app.visit_list(id, *album);
+    }
+    if mine && app.logged_in && app.history.is_none() {
+        app.backend.request(Req::History);
+    }
+    if known && !charts_here(app) {
+        app.backend.request(Req::Explore(app.preferred_artist_ids(), app.charts_country.clone()));
+    }
+}
+
+fn charts_here(app: &App) -> bool {
+    app.explore.as_ref().is_some_and(|e| e.asked == app.charts_country)
+}
+
+/// Take in the songs that came. All here, or some of them after a while: the game starts.
+fn gathering(app: &mut App, ui: &mut Ui, now: f64) {
+    let Some(mut g) = app.quiz.gather.take() else { return };
+    let rng = &mut rng();
+    if g.known && charts_here(app) {
+        g.known = false;
+        let charts = app.explore.as_ref().map(|e| (e.top.clone(), e.charts.clone()));
+        let (top, cards) = charts.unwrap_or_default();
+        g.add(top, rng);
+        for c in cards {
+            if let Target::Playlist(id) = c.target {
+                app.visit_list(&id, false);
+                g.lists.push(id);
+            }
+        }
+    }
+    if g.mine && let Some(mut songs) = super::recap::most_played(app, ui.ctx()) {
+        // Little played in Aeri so far: what the account played last says more.
+        let few = songs.len() < ROUNDS * 2 && app.logged_in;
+        if !few || app.history.is_some() {
+            g.mine = false;
+            if few && let Some(h) = &app.history {
+                songs.extend(h.tracks.iter().cloned());
+            }
+            g.add(songs, rng);
+        }
+    }
+    // shortcut: a long playlist's first page only, wait for it all if the rest is missed.
+    for id in std::mem::take(&mut g.lists) {
+        match app.opened(&id).map(|o| &o.c.tracks).filter(|t| !t.is_empty()) {
+            Some(tracks) => g.add(tracks.clone(), rng),
+            None if app.lists.loading(&id) => g.lists.push(id),
+            // It didn't load: the game does without it.
+            None => {}
+        }
+    }
+    if (g.mine || g.known || !g.lists.is_empty()) && now < g.until {
+        app.quiz.gather = Some(g);
+        widgets::loader(ui);
+    } else if g.songs.is_empty() {
+        app.quiz.failed = true;
+    } else {
+        start(app, g.title, g.songs);
+        app.quiz.picked = true;
+    }
+}
+
+fn heading(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).font(theme::semibold(18.0)).color(theme::text()));
+    ui.add_space(6.0);
+}
+
+/// Something to make the game from, ticked or not. Whether it was clicked.
+fn tick_row(ui: &mut Ui, title: &str, under: &str, on: bool, accent: egui::Color32, art: impl FnOnce(&Ui, Rect)) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
+    ui.add_space(6.0);
     if !ui.is_rect_visible(rect) {
         return false;
     }
-    let resp = widgets::named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
-    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(if resp.hovered() { 0.14 } else { 0.07 }));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, title));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(if resp.hovered() || on { 0.14 } else { 0.07 }));
+    if on {
+        ui.painter().rect_stroke(rect, theme::corner(10.0), egui::Stroke::new(2.0, accent), egui::StrokeKind::Inside);
+        widgets::icon_at(ui, rect.right_center() - vec2(26.0, 0.0), icon::CHECK, 18.0, accent);
+    }
     widgets::focus_ring(ui, &resp, rect, 10.0);
-    let art = Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), vec2(40.0, 40.0));
-    widgets::paint_list_cover(ui, art, &c.thumbs, id, theme::thumb_radius().min(6.0), 1.0);
-    let at = egui::pos2(art.right() + 12.0, rect.center().y);
-    let w = rect.right() - at.x - 12.0;
-    widgets::text_at(ui, at - vec2(0.0, 19.0), &c.title, theme::semibold(14.0), theme::text(), w);
-    widgets::text_at(ui, at + vec2(0.0, 2.0), &c.subtitle, theme::regular(13.0), theme::text_dim(), w);
+    let cover = Rect::from_center_size(rect.left_center() + vec2(28.0, 0.0), vec2(40.0, 40.0));
+    art(ui, cover);
+    let at = egui::pos2(cover.right() + 12.0, rect.center().y);
+    let w = rect.right() - at.x - 52.0;
+    widgets::text_at(ui, at - vec2(0.0, 19.0), title, theme::semibold(14.0), theme::text(), w);
+    widgets::text_at(ui, at + vec2(0.0, 2.0), under, theme::regular(13.0), theme::text_dim(), w);
     resp.clicked()
 }
 
@@ -334,21 +624,58 @@ fn dim(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
 }
 
+/// How far along an effect of `secs` that began at `from` is, 1 once over.
+fn along(ui: &Ui, now: f64, from: f64, secs: f64) -> f32 {
+    let t = if theme::anim_off() { 1.0 } else { ((now - from) / theme::secs(secs)).clamp(0.0, 1.0) as f32 };
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    t
+}
+
 fn round(app: &mut App, ui: &mut Ui, now: f64) {
     let accent = app.accent_color();
-    let q = &mut app.quiz;
-    let (at, of) = (q.at, q.rounds.len());
-    let won = q.rounds.iter().filter(|r| r.won()).count();
+    let q = &app.quiz;
+    let (at, of, streak) = (q.at, q.rounds.len(), q.streak());
+    let total = theme::anim(ui.ctx(), "quiz-total", q.points() as f32, 0.6).round() as u32;
     ui.horizontal(|ui| {
         ui.label(RichText::new(tr!("quiz-round", n = at + 1, total = of)).font(theme::semibold(16.0)).color(theme::text()));
+        if streak > 1 {
+            ui.label(RichText::new(tr!("quiz-streak", count = streak)).font(theme::bold(16.0)).color(accent));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(tr!("quiz-right", count = won)).font(theme::semibold(16.0)).color(theme::text_dim()));
+            ui.label(RichText::new(tr!("quiz-points", count = total)).font(theme::bold(20.0)).color(theme::text()));
         });
     });
+    ui.add_space(6.0);
+    let r = &q.rounds[at];
+    // What answering now is worth beyond the least it is.
+    let until = if r.picked.is_some() { q.picked_at } else { now };
+    let left = 1.0 - (q.clock.map_or(0.0, |c| (until - c).max(0.0)) / FAST).min(1.0) as f32;
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter().rect_filled(bar, 3.0, theme::glass(0.1));
+    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * left, 6.0)), 3.0, theme::lerp_color(RED, GREEN, left));
+    if r.picked.is_none() && q.clock.is_some() && left > 0.0 {
+        ui.ctx().request_repaint();
+    }
     ui.add_space(12.0);
-    let ready = if q.mode == Mode::Song { clip_row(app, ui, now) } else { line_row(app, ui) };
-    if ready {
-        choices(&mut app.quiz, ui, accent);
+    if !r.ready {
+        let id = r.song.id.clone();
+        if q.asked.as_ref() != Some(&id) {
+            let ask = Req::Lyrics { track: r.song.clone(), edit: app.lyric_edits.of(&id) };
+            app.backend.request(ask);
+            (app.quiz.asked, app.quiz.asked_at) = (Some(id), now);
+        } else if q.mode == Mode::Song && now - q.asked_at > LOOKUP {
+            app.quiz.rounds[at].ready = true;
+        }
+        widgets::loader(ui);
+        return;
+    }
+    if clip_row(app, ui, now) && app.quiz.at == at {
+        if app.quiz.mode == Mode::Lyrics {
+            words(&app.quiz.rounds[at], ui, now);
+        }
+        choices(&mut app.quiz, ui, now);
     }
 }
 
@@ -356,8 +683,22 @@ fn round(app: &mut App, ui: &mut Ui, now: f64) {
 fn clip_row(app: &mut App, ui: &mut Ui, now: f64) -> bool {
     let accent = app.accent_color();
     let q = &mut app.quiz;
-    let sounds = app.hook_preview.sounds(&app.audio.status, &q.rounds[q.at].song.id);
+    let r = &q.rounds[q.at];
+    let sounds = app.hook_preview.sounds(&app.audio.status, &r.song.id);
     q.heard |= sounds;
+    if sounds && q.clock.is_none() {
+        // The missing line can't be known before the clip gets to it.
+        let lead = r.clip.and_then(|c| c.gap.map(|g| g.0 - c.from)).unwrap_or(0);
+        q.clock = Some(now + f64::from(lead) / 1000.0);
+    }
+    if r.picked.is_some() {
+        let over = q.heard && !sounds;
+        if verdict(q, ui, now, over) {
+            app.hook_preview.again();
+        }
+        ui.add_space(12.0);
+        return true;
+    }
     let silent = !q.heard && now - *q.since.get_or_insert(now) > NO_SOUND;
     ui.horizontal(|ui| {
         ui.set_min_height(38.0);
@@ -366,7 +707,7 @@ fn clip_row(app: &mut App, ui: &mut Ui, now: f64) -> bool {
         } else if sounds {
             let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
             widgets::equalizer(ui, rect, now, true, accent);
-            dim(ui, tr!("quiz-listen"));
+            dim(ui, if q.mode == Mode::Song { tr!("quiz-listen") } else { tr!("quiz-what-next") });
         } else if !q.heard {
             widgets::loader(ui);
         } else if pill(ui, tr!("quiz-again"), Some(icon::REPEAT), false).clicked() {
@@ -391,63 +732,99 @@ fn clip_row(app: &mut App, ui: &mut Ui, now: f64) -> bool {
     !silent
 }
 
-/// The song and the line to go on from, once its lyrics are here. Whether they are.
-fn line_row(app: &mut App, ui: &mut Ui) -> bool {
-    let q = &mut app.quiz;
-    let r = &q.rounds[q.at];
-    if r.choices.is_empty() {
-        if q.asked.as_ref() != Some(&r.song.id) {
-            q.asked = Some(r.song.id.clone());
-            app.backend.request(Req::Lyrics { track: r.song.clone(), edit: app.lyric_edits.of(&r.song.id) });
-        }
-        widgets::loader(ui);
-        return false;
-    }
+/// The lyrics around the missing line, and the line itself once it's answered.
+fn words(r: &Round, ui: &mut Ui, now: f64) {
     dim(ui, &format!("{} · {}", r.song.title, r.song.artist_line()));
-    ui.add_space(6.0);
-    ui.add(egui::Label::new(RichText::new(&r.line).font(theme::bold(22.0)).color(theme::text())).wrap());
-    ui.add_space(4.0);
-    dim(ui, tr!("quiz-what-next"));
-    ui.add_space(12.0);
-    true
+    ui.add_space(8.0);
+    let line = |ui: &mut Ui, text: &str| {
+        ui.add(egui::Label::new(RichText::new(text).font(theme::semibold(17.0)).color(theme::text_dim())).wrap());
+    };
+    r.before.iter().for_each(|l| line(ui, l));
+    if r.picked.is_some() {
+        ui.add(egui::Label::new(RichText::new(&r.choices[r.right].0).font(theme::bold(22.0)).color(GREEN)).wrap());
+    } else {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width().min(320.0), 30.0), Sense::hover());
+        let pulse = if theme::anim_off() { 0.5 } else { (now * 4.0).sin() as f32 * 0.5 + 0.5 };
+        ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.08 + 0.08 * pulse));
+        widgets::text_at(ui, rect.min + vec2(12.0, 2.0), "?", theme::bold(20.0), theme::text(), 40.0);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    }
+    r.after.iter().for_each(|l| line(ui, l));
+    ui.add_space(14.0);
 }
 
-fn choices(q: &mut Quiz, ui: &mut Ui, accent: egui::Color32) {
-    let (at, of) = (q.at, q.rounds.len());
-    let r = &mut q.rounds[at];
-    let picked = r.picked;
+fn choices(q: &mut Quiz, ui: &mut Ui, now: f64) {
+    let keys = ui.ctx().memory(|m| m.focused().is_none());
+    let pressed = |k: egui::Key| keys && ui.input(|i| i.key_pressed(k) && i.modifiers.is_none());
+    let mut pick = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4].into_iter().position(pressed);
+    let r = &q.rounds[q.at];
+    let fx = r.picked.map_or(1.0, |_| along(ui, now, q.picked_at, 0.45));
     for (i, c) in r.choices.iter().enumerate() {
-        // Told apart by more than the color.
-        let mark = picked.and_then(|p| if i == r.right { Some(icon::CHECK) } else if i == p { Some(icon::X) } else { None });
-        if choice(ui, c, mark, picked.is_none(), accent) {
-            r.picked = Some(i);
+        let mark = r.picked.and_then(|p| if i == r.right { Some(true) } else if i == p { Some(false) } else { None });
+        if choice(ui, i + 1, c, mark, r.picked.is_none() && q.clock.is_some(), fx, r.won()) {
+            pick = Some(i);
         }
         ui.add_space(8.0);
     }
-    if picked.is_some() {
-        ui.add_space(8.0);
-        let next = if at + 1 == of { tr!("quiz-score") } else { tr!("quiz-next") };
-        if pill(ui, next, Some(icon::SKIP_FORWARD), true).clicked() {
-            q.go(at + 1);
-        }
+    if let Some(i) = pick {
+        q.pick(i, now);
+        ui.ctx().request_repaint();
     }
 }
 
-/// One of the round's songs or lines. Whether it was picked.
-fn choice(ui: &mut Ui, (text, under): &(String, String), mark: Option<char>, open: bool, accent: egui::Color32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), if open { Sense::click() } else { Sense::hover() });
+/// Whether the answer was right, what it brought, and the way on. Once the clip is `over`, it
+/// can be heard again: whether that was asked for.
+fn verdict(q: &mut Quiz, ui: &mut Ui, now: f64, over: bool) -> bool {
+    let r = &q.rounds[q.at];
+    let (won, gained) = (r.won(), r.points);
+    let mut again = false;
+    let mut next = ui.ctx().memory(|m| m.focused().is_none()) && ui.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none());
+    ui.horizontal(|ui| {
+        ui.set_min_height(38.0);
+        next |= pill(ui, if q.at + 1 == q.rounds.len() { tr!("quiz-score") } else { tr!("quiz-next") }, Some(icon::SKIP_FORWARD), true).clicked();
+        if over {
+            again = pill(ui, tr!("quiz-again"), Some(icon::REPEAT), false).clicked();
+        }
+        ui.add_space(8.0);
+        let (text, color) = if won { (tr!("quiz-found"), GREEN) } else { (tr!("quiz-missed"), RED) };
+        let said = ui.label(RichText::new(text).font(theme::bold(22.0)).color(color));
+        if won {
+            // The points come up beside it.
+            let t = along(ui, now, q.picked_at, 0.6);
+            let below = 24.0 * (1.0 - t).powi(3);
+            widgets::text_at(ui, said.rect.right_top() + vec2(14.0, below), &tr!("quiz-gain", count = gained), theme::bold(22.0), theme::with_alpha(theme::text(), t), 200.0);
+        }
+    });
+    if next {
+        q.go(q.at + 1);
+    }
+    again
+}
+
+/// One of the round's songs or lines, `mark`ed right or wrong once answered. `fx`: how far
+/// along the answer's effect is. Whether it was picked.
+fn choice(ui: &mut Ui, n: usize, (text, under): &(String, String), mark: Option<bool>, open: bool, fx: f32, won: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if under.is_empty() { 46.0 } else { 58.0 }), if open { Sense::click() } else { Sense::hover() });
     let resp = widgets::named(resp, &if under.is_empty() { text.clone() } else { format!("{text}, {under}") });
-    let right = mark == Some(icon::CHECK);
-    ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass(if open && resp.hovered() { 0.14 } else { 0.07 }));
-    if right || resp.has_focus() {
-        let color = if right { accent } else { theme::text() };
-        ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(2.0, color), egui::StrokeKind::Inside);
+    // The right one pops, the wrong one shakes.
+    let rect = match mark {
+        Some(true) if won => rect.expand(6.0 * (fx * std::f32::consts::PI).sin()),
+        Some(false) => rect.translate(vec2(10.0 * (1.0 - fx) * (fx * 30.0).sin(), 0.0)),
+        _ => rect,
+    };
+    let color = mark.map(|right| if right { GREEN } else { RED });
+    ui.painter().rect_filled(rect, theme::corner(12.0), color.map_or(theme::glass(if open && resp.hovered() { 0.14 } else { 0.07 }), |c| theme::with_alpha(c, 0.22)));
+    if color.is_some() || resp.has_focus() {
+        ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(2.0, color.unwrap_or(theme::text())), egui::StrokeKind::Inside);
     }
-    if let Some(glyph) = mark {
-        widgets::icon_at(ui, rect.right_center() - vec2(26.0, 0.0), glyph, 18.0, if right { accent } else { theme::text_dim() });
+    // Told apart by more than the color.
+    if let Some(right) = mark {
+        widgets::icon_at(ui, rect.right_center() - vec2(26.0, 0.0), if right { icon::CHECK } else { icon::X }, 20.0, if right { GREEN } else { RED });
     }
-    let area = Rect::from_min_max(rect.min + vec2(18.0, if under.is_empty() { 19.0 } else { 10.0 }), rect.max - vec2(52.0, 0.0));
-    widgets::text_at(ui, area.min, text, theme::semibold(15.0), theme::text(), area.width());
+    let faded = !open && mark.is_none();
+    widgets::text_at(ui, egui::pos2(rect.left() + 18.0, rect.center().y - 9.0), &n.to_string(), theme::semibold(14.0), theme::text_faint(), 20.0);
+    let area = Rect::from_min_max(rect.min + vec2(44.0, if under.is_empty() { 13.0 } else { 10.0 }), rect.max - vec2(52.0, 0.0));
+    widgets::text_at(ui, area.min, text, theme::semibold(15.0), if faded { theme::text_dim() } else { theme::text() }, area.width());
     if !under.is_empty() {
         widgets::text_at(ui, area.min + vec2(0.0, 21.0), under, theme::regular(13.0), theme::text_dim(), area.width());
     }
@@ -456,20 +833,35 @@ fn choice(ui: &mut Ui, (text, under): &(String, String), mark: Option<char>, ope
 
 fn score(app: &mut App, ui: &mut Ui, now: f64) {
     let won = app.quiz.rounds.iter().filter(|r| r.won()).count();
-    ui.label(RichText::new(tr!("quiz-result", count = won, total = app.quiz.rounds.len())).font(theme::bold(26.0)).color(theme::text()));
+    let total = theme::anim(ui.ctx(), "quiz-total", app.quiz.points() as f32, 0.8).round() as u32;
+    ui.label(RichText::new(tr!("quiz-points", count = total)).font(theme::bold(34.0)).color(app.accent_color()));
+    dim(ui, &tr!("quiz-result", count = won, total = app.quiz.rounds.len()));
     ui.add_space(16.0);
     if pill(ui, tr!("quiz-replay"), Some(icon::REPEAT), true).clicked() {
-        deal(app);
+        if app.quiz.picked {
+            gather(app, now);
+        } else {
+            deal(app);
+        }
         return;
     }
     ui.add_space(20.0);
     let rows = super::pages::Rows::new(app, now);
     let songs: Vec<Track> = app.quiz.rounds.iter().map(|r| r.song.clone()).collect();
+    let marks: Vec<bool> = app.quiz.rounds.iter().map(Round::won).collect();
     let dur_w = widgets::list_dur_w(&songs);
     for (i, t) in songs.iter().enumerate() {
         ui.push_id(i, |ui| {
             let o = widgets::RowOpts { dur_w, ..rows.opts(&app.liked, t, None, false) };
-            let resp = widgets::track_row(ui, t, &o, &mut app.actions);
+            let resp = ui
+                .horizontal(|ui| {
+                    let (rect, mark) = ui.allocate_exact_size(vec2(26.0, 56.0), Sense::hover());
+                    let (glyph, color, what) = if marks[i] { (icon::CHECK, GREEN, tr!("quiz-found")) } else { (icon::X, RED, tr!("quiz-missed")) };
+                    mark.on_hover_text(what);
+                    widgets::icon_at(ui, rect.center(), glyph, 20.0, color);
+                    widgets::track_row(ui, t, &o, &mut app.actions)
+                })
+                .inner;
             if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                 app.actions.push(rows.play(Action::Play(songs.clone(), i)));
             }
@@ -487,8 +879,20 @@ mod tests {
         titles.iter().map(|t| Track { id: (*t).to_owned(), title: (*t).to_owned(), ..Default::default() }).collect()
     }
 
-    fn lines(text: &str) -> Vec<String> {
-        text.lines().map(str::to_owned).collect()
+    /// Lines sung three seconds each.
+    fn lines(text: &str) -> Vec<Timed> {
+        let line = |(i, l): (usize, &str)| Timed { text: l.to_owned(), key: key(l), start: i as i32 * 3000, end: (i as i32 + 1) * 3000 };
+        text.lines().enumerate().filter(|(_, l)| !l.is_empty()).map(line).collect()
+    }
+
+    #[test]
+    fn a_long_list_gives_some_of_its_songs_and_a_short_one_all() {
+        let mut g = Gather { title: String::new(), lists: Vec::new(), mine: false, known: false, songs: Vec::new(), until: 0.0 };
+        let long: Vec<String> = (0..EACH * 2).map(|i| format!("Hit {i}")).collect();
+        g.add(songs(&long.iter().map(String::as_str).collect::<Vec<_>>()), &mut Rng::new(1));
+        g.add(songs(&["a", "b", "c"]), &mut Rng::new(1));
+        assert_eq!(g.songs.len(), EACH + 3);
+        assert_eq!(g.songs.iter().map(|t| &t.id).collect::<HashSet<_>>().len(), EACH + 3);
     }
 
     #[test]
@@ -521,28 +925,66 @@ mod tests {
         assert_eq!(song_rounds(&songs(&["!", "?", "…", "***"]), &mut Rng::new(1)).len(), 4);
     }
 
+    const SONG: &str = "Paper boats on the kitchen floor\nNobody's home on the second floor\nCount the lamps along the bay\nWave at the lighthouse\nThe lighthouse waves back\nOh\nCount the lamps, along the bay!\nTell the harbor I'm okay\nSalt on the window, sand in the hall\nNobody hears the lighthouse call";
+
     #[test]
-    fn only_one_choice_is_ever_sung_after_the_line() {
-        // The chorus goes on one way the first time and another the second.
-        let text = lines("Paper boats on the kitchen floor\nNobody's home on the second floor\nCount the lamps along the bay\n\nWave at the lighthouse\nThe lighthouse waves back\nOh\nCount the lamps, along the bay!\nTell the harbor I'm okay");
-        let sung: Vec<String> = text.iter().filter(|l| !l.is_empty()).map(|l| key(l)).collect();
+    fn the_missing_line_is_silent_and_nowhere_to_be_read() {
         for seed in 1..300 {
-            let (line, choices, right) = next_line(&text, &mut Rng::new(seed)).unwrap();
-            assert_ne!(line, "Oh");
-            let after: HashSet<&String> = sung.windows(2).filter(|w| w[0] == key(&line)).map(|w| &w[1]).collect();
-            assert_eq!(choices.len(), CHOICES);
-            for (i, c) in choices.iter().enumerate() {
-                assert_eq!(after.contains(&key(c)), i == right, "{line} / {c}");
-            }
-            assert_eq!(choices.iter().map(|c| key(c)).collect::<HashSet<_>>().len(), CHOICES);
+            let mut r = Round::new(&Track { title: "Lighthouse".to_owned(), ..Default::default() });
+            let all = lines(SONG);
+            assert!(missing_line(&mut r, &all, &mut Rng::new(seed)));
+            let answer = &r.choices[r.right].0;
+            // Not the title's, nor one too short, nor one shown.
+            assert!(!key(answer).contains("lighthouse") && answer != "Oh", "{answer}");
+            assert!(r.before.iter().chain(&r.after).all(|l| r.choices.iter().all(|c| key(l) != key(&c.0))));
+            assert!(!r.before.is_empty() && !r.after.is_empty());
+            assert_eq!(r.choices.iter().map(|c| key(&c.0)).collect::<HashSet<_>>().len(), CHOICES);
+            let (clip, reveal) = (r.clip.unwrap(), r.reveal.unwrap());
+            let (from, to) = clip.gap.unwrap();
+            let sung = all.iter().find(|l| l.text == *answer && l.end as u32 == to).unwrap();
+            assert!(from <= sung.start as u32 && clip.from < from && to < clip.to);
+            // Heard once it's answered.
+            assert!(reveal.gap.is_none() && reveal.from < from && to < reveal.to);
         }
     }
 
     #[test]
+    fn a_clip_to_name_does_not_sing_the_title() {
+        let song = lines("Lighthouse, lighthouse\nOne two three\nFour five six\nSeven eight nine\nTen eleven\nTwelve and on\nAnd on again\nLighthouse");
+        for seed in 1..100 {
+            let clip = untitled(&song, "Lighthouse (feat. Someone)", &mut Rng::new(seed)).unwrap();
+            assert!(clip.from >= 2700 && clip.to <= 21_000, "{clip:?}");
+        }
+        // Sung all along, or never: the hook.
+        assert_eq!(untitled(&lines("Go go go\nGo on now\nLet's go\nGo"), "Go", &mut Rng::new(1)), None);
+        assert_eq!(untitled(&song, "Elsewhere", &mut Rng::new(1)), None);
+        // A short title inside another word doesn't count.
+        assert!(!names(&lines("Some time")[0], "Me"));
+        assert!(names(&lines("Follow me!")[0], "Me"));
+    }
+
+    #[test]
+    fn sooner_and_in_a_row_is_worth_more() {
+        assert_eq!((points(0.0, 0), points(5.0, 0), points(60.0, 0)), (1000, 750, 500));
+        let mut q = Quiz { rounds: song_rounds(&songs(&["A", "B", "C", "D", "E"]), &mut Rng::new(1)), ..Default::default() };
+        for (at, wrong) in [(0, false), (1, false), (2, true), (3, false)] {
+            q.go(at);
+            q.pick(0, 99.0);
+            assert_eq!(q.rounds[at].picked, None, "answered before a sound");
+            q.clock = Some(100.0);
+            let right = q.rounds[at].right;
+            q.pick(if wrong { (right + 1) % CHOICES } else { right }, 105.0);
+            // A second answer doesn't count.
+            q.pick(right, 105.0);
+        }
+        assert_eq!(q.rounds.iter().map(|r| r.points).collect::<Vec<_>>(), [750, 850, 0, 750, 0]);
+        assert_eq!((q.points(), q.streak()), (2350, 1));
+    }
+
+    #[test]
     fn a_song_without_enough_lyrics_makes_way_for_another() {
-        let round = |t: &Track| Round { song: t.clone(), line: String::new(), choices: Vec::new(), right: 0, picked: None };
         let list = songs(&["A", "B", "C"]);
-        let mut q = Quiz { mode: Mode::Lyrics, rounds: vec![round(&list[0]), round(&list[1])], spare: vec![list[2].clone()], asked: Some("A".to_owned()), ..Default::default() };
+        let mut q = Quiz { mode: Mode::Lyrics, rounds: vec![Round::new(&list[0]), Round::new(&list[1])], spare: vec![list[2].clone()], asked: Some("A".to_owned()), ..Default::default() };
         // Another song's (the player's own) aren't the quiz's.
         q.lyrics("B", &[], &mut Rng::new(1));
         assert_eq!((q.rounds[0].song.id.as_str(), q.asked.as_deref()), ("A", Some("A")));

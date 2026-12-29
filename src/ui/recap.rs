@@ -140,6 +140,18 @@ fn wanted(app: &App) -> Request {
     Request { period: app.recap.period, scope, account, hidden: app.hiding.artists.keys().cloned().collect() }
 }
 
+/// The account's songs heard more than once here, most played first. None while they're read.
+pub(super) fn most_played(app: &mut App, ctx: &egui::Context) -> Option<Vec<Track>> {
+    let req = Request { period: Period::All, scope: Scope::Account, account: app.backend.history_account(), hidden: app.hiding.artists.keys().cloned().collect() };
+    let loader = &mut app.recap.loader;
+    loader.update(ctx, req.clone(), FRESH);
+    let read = loader.stats.as_ref().filter(|_| loader.shown.as_ref() == Some(&req));
+    match read {
+        Some(s) => Some(s.top_songs.iter().filter(|s| s.tally.counted > 1).map(|s| s.song.track()).collect()),
+        None => loader.error.is_some().then(Vec::new),
+    }
+}
+
 /// The song an open story plays, its sound on or off: the top one. None for a hidden song.
 pub(super) fn story_song(app: &App) -> Option<Track> {
     app.recap.story.as_ref().filter(|_| story_sounds(app.jam.active(), app.phone_plays(), app.hide_explicit))?;

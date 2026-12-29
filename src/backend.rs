@@ -121,7 +121,7 @@ pub enum Req {
     Waveform { video_id: String },
     /// Alt over a song row: play its hook over the song playing, paused meanwhile (see
     /// `AudioCmd::Preview`). Moot once `seq` isn't the audio's `preview_seq`.
-    HookPreview { track: Track, seq: u64, whole: bool },
+    HookPreview { track: Track, seq: u64, whole: bool, clip: Option<crate::hook::Clip> },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `roman` and
@@ -2142,8 +2142,8 @@ impl Backend {
                     let wave = self.waveform(&video_id).await.map_err(|e| format!("{e:#}"));
                     Resp::Waveform { video_id, wave }
                 }
-                Req::HookPreview { track, seq, whole } => {
-                    self.hook_preview(track, seq, whole).await;
+                Req::HookPreview { track, seq, whole, clip } => {
+                    self.hook_preview(track, seq, whole, clip).await;
                     return Ok(None);
                 }
                 Req::ArtistPicture { id, name } => {
@@ -2932,11 +2932,11 @@ impl Backend {
     /// Its lyrics and replay graph are waited for only so long: the preview should start
     /// about when the stream can, and they're for next time (kept) when they're late.
     /// `whole`: it plays on to the song's end.
-    async fn hook_preview(&self, track: Track, seq: u64, whole: bool) {
+    async fn hook_preview(&self, track: Track, seq: u64, whole: bool, clip: Option<crate::hook::Clip>) {
         const LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
         let status = self.audio.status.clone();
         let moot = move || status.preview_seq.load(Ordering::Relaxed) != seq;
-        let known = HOOKS.lock().unwrap().get(&track.id).copied();
+        let known = clip.map(|c| c.from).or_else(|| HOOKS.lock().unwrap().get(&track.id).copied());
         let lookups = async {
             if known.is_some() {
                 return (None, None, true);
@@ -2989,7 +2989,7 @@ impl Backend {
                 Ok(d)
             };
             match open() {
-                Ok(decoder) if !moot() => audio.send(AudioCmd::Preview { seq, decoder, shared, at: std::time::Duration::from_millis(at.into()), whole }),
+                Ok(decoder) if !moot() => audio.send(AudioCmd::Preview { seq, decoder, shared, at: std::time::Duration::from_millis(at.into()), whole, clip }),
                 Ok(_) => shared.cancel(),
                 Err(e) => {
                     log::info!("hook preview of {}: {e:#}", track.id);

@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 
 use crate::audio::AudioCmd;
 use crate::backend::Req;
+use crate::hook::Clip;
 use crate::model::Track;
 
 use super::App;
@@ -29,14 +30,15 @@ pub(super) struct HookPreview {
     /// The row the pointer is on with Alt down, and since when.
     resting: Option<(String, f64)>,
     /// The song previewed (or on its way), till the pointer or Alt leaves it: one that
-    /// ran its course doesn't start again meanwhile. And whether it's the story's.
-    on: Option<(String, bool)>,
+    /// ran its course doesn't start again meanwhile. Whether it's the story's, and which part
+    /// of the song it is, if not its hook.
+    on: Option<(String, bool, Option<Clip>)>,
 }
 
 impl HookPreview {
     /// Whether `id`'s preview is the one being heard.
     pub(super) fn sounds(&self, status: &crate::audio::AudioStatus, id: &str) -> bool {
-        self.on.as_ref().is_some_and(|(on, _)| on == id) && status.previewing.load(Ordering::Relaxed)
+        self.on.as_ref().is_some_and(|(on, ..)| on == id) && status.previewing.load(Ordering::Relaxed)
     }
 
     /// Plays the one that ran its course again, while it's still wanted.
@@ -65,7 +67,7 @@ pub(super) fn hand_over(app: &mut App, song: &Track) -> Option<std::time::Durati
     if !app.queue.entries.is_empty() {
         return None;
     }
-    let on = app.hook_preview.on.as_ref().is_some_and(|(on, whole)| *whole && *on == song.id);
+    let on = app.hook_preview.on.as_ref().is_some_and(|(on, whole, _)| *whole && *on == song.id);
     // What the listener asked for since takes over by itself.
     let asked = app.buffering || app.play_on_its_way();
     let at = app.audio.status.preview_alone_at().filter(|_| on && app.recap.story_sound && !asked)?;
@@ -93,22 +95,22 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
         None => st.resting = None,
     }
     let rested = st.resting.as_ref().map_or(0.0, |(_, since)| now - since);
-    let want = quiz.map(|t| (t, false)).or_else(|| story.map(|t| (t, true))).or_else(|| row.filter(|_| alt && rested >= REST).map(|t| (t, false)));
-    if want.as_ref().map(|(t, whole)| (&t.id, whole)) != st.on.as_ref().map(|(id, whole)| (id, whole)) {
+    let want = quiz.map(|(t, clip)| (t, false, clip)).or_else(|| story.map(|t| (t, true, None))).or_else(|| row.filter(|_| alt && rested >= REST).map(|t| (t, false, None)));
+    if want.as_ref().map(|(t, whole, clip)| (&t.id, whole, clip)) != st.on.as_ref().map(|(id, whole, clip)| (id, whole, clip)) {
         if st.on.take().is_some() {
             app.audio.status.preview_seq.fetch_add(1, Ordering::Relaxed);
             app.audio.send(AudioCmd::EndPreview);
         }
-        if let Some((t, whole)) = want {
+        if let Some((t, whole, clip)) = want {
             let seq = app.audio.status.preview_seq.fetch_add(1, Ordering::Relaxed) + 1;
             log::info!("hook preview of {} asked for", t.id);
             // One still fading out isn't this one being heard.
             app.audio.status.previewing.store(false, Ordering::Relaxed);
-            st.on = Some((t.id.clone(), whole));
-            app.backend.request(Req::HookPreview { track: t, seq, whole });
+            st.on = Some((t.id.clone(), whole, clip));
+            app.backend.request(Req::HookPreview { track: t, seq, whole, clip });
         }
     }
-    let playing = st.on.as_ref().map(|(id, _)| id.clone()).filter(|_| !secret && app.audio.status.previewing.load(Ordering::Relaxed));
+    let playing = st.on.as_ref().map(|(id, ..)| id.clone()).filter(|_| !secret && app.audio.status.previewing.load(Ordering::Relaxed));
     ctx.data_mut(|d| match playing {
         Some(id) => {
             d.insert_temp(playing_id(), id);

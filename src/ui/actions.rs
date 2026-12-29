@@ -946,7 +946,8 @@ impl App {
             }
         }
         let bare = ctx.input(|i| bare_keys(&i.events, typing, covered));
-        if let Some(tenth) = bare.tenth {
+        // The quiz's answers are on the digits.
+        if let Some(tenth) = bare.tenth.filter(|_| self.page != Page::Quiz) {
             self.seek_to_tenth(ctx, tenth);
         }
         if undo && self.undo.is_some() {

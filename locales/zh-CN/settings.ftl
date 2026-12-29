@@ -413,6 +413,8 @@ settings-frosted-glass = 磨砂玻璃
 settings-frosted-glass-desc = 在使用菜单和浮动栏的主题中，菜单和浮动栏会模糊其后面的内容。关闭，它们更坚固一些。
 settings-up-next-beside-lyrics = 在歌词旁显示接下来播放
 settings-up-next-beside-lyrics-desc = 在“正在播放”中，“歌词”和“队列”按钮（以及 L 和 Q 键）可同时开启，队列会显示在歌词旁的一列中。需要较宽的窗口以及支持在歌词旁显示封面的主题。
+settings-lyrics-hide-bar = 显示歌词时隐藏播放栏
+settings-lyrics-hide-bar-desc = 在“正在播放”中显示歌词时，播放栏会自动滑出隐藏。将指针移至窗口底部即可重新显示。
 settings-classic-title-bar = 经典标题栏
 settings-classic-title-bar-desc = 方形窗口按钮排在右上角，而不是嵌在凹槽里。正在播放的按钮和账号按钮在它们旁边。
 settings-pulse-with-the-music = 与音乐一起脉动
@@ -493,6 +495,8 @@ settings-app-icon-warp = 跃迁
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 让这台计算机上的 Stream Deck 插件控制播放。
+settings-stream-deck-playlists = 管理播放列表
+settings-stream-deck-playlists-desc = 允许 Stream Deck 插件或其他控制器列出你的播放列表并向其中添加歌曲。
 settings-link-phone = 手机上的 Aeri
 settings-link = Aeri Link
 settings-link-desc = 在家庭网络上通过这台电脑或已配对的手机播放，互相控制并保持两者同步。

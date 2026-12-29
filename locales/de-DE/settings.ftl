@@ -413,6 +413,8 @@ settings-frosted-glass = Milchglas
 settings-frosted-glass-desc = In Designs mit diesem Effekt wird der Hintergrund von Menüs und schwebenden Leisten weichgezeichnet. Ausgeschaltet sind sie etwas undurchsichtiger.
 settings-up-next-beside-lyrics = Warteschlange neben Liedtexten
 settings-up-next-beside-lyrics-desc = In „Aktuelle Wiedergabe“ können die Schaltflächen für Liedtexte und Warteschlange (sowie L und Q) gleichzeitig aktiv sein, mit der Warteschlange in einer Spalte neben dem Liedtext. Benötigt ein breites Fenster und ein Design, das das Cover neben dem Liedtext zeigt.
+settings-lyrics-hide-bar = Playerleiste bei Liedtexten ausblenden
+settings-lyrics-hide-bar-desc = In der Aktuellen Wiedergabe fährt die Leiste weg, während Liedtexte angezeigt werden. Zeige an den unteren Fensterrand, um sie zurückzuholen.
 settings-classic-title-bar = Klassische Titelleiste
 settings-classic-title-bar-desc = Eckige Fensterschaltflächen oben rechts, statt in einer Aussparung. Die Schaltflächen der aktuellen Wiedergabe und die Kontoschaltfläche liegen daneben.
 settings-pulse-with-the-music = Im Takt pulsieren
@@ -493,6 +495,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Erlaubt einem Stream-Deck-Plug-in auf diesem Computer, die Wiedergabe zu steuern.
+settings-stream-deck-playlists = Playlists verwalten
+settings-stream-deck-playlists-desc = Erlaubt einem Stream-Deck-Plugin oder einem anderen Controller, deine Playlists aufzulisten und Titel hinzuzufügen.
 settings-link-phone = Aeri auf deinem Handy
 settings-link = Aeri Link
 settings-link-desc = Spiele auf diesem Computer oder einem gekoppelten Handy ab, steuere beide gegenseitig und halte sie im Heimnetzwerk synchron.

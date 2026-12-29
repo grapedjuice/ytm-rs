@@ -417,6 +417,8 @@ settings-frosted-glass = Matowe szkło
 settings-frosted-glass-desc = W obsługiwanych motywach menu i pływające paski rozmywają tło. Po wyłączeniu efektu są nieco mniej przezroczyste.
 settings-up-next-beside-lyrics = Następne utwory obok tekstu
 settings-up-next-beside-lyrics-desc = W widoku Teraz odtwarzane przyciski Tekst i Kolejka (oraz klawisze L i Q) mogą być włączone jednocześnie, wyświetlając kolejkę w kolumnie obok tekstu. Wymaga szerokiego okna i motywu pokazującego okładkę obok tekstu.
+settings-lyrics-hide-bar = Ukryj pasek odtwarzacza w widoku tekstu
+settings-lyrics-hide-bar-desc = W widoku Teraz odtwarzane pasek chowa się, gdy widoczny jest tekst. Wskaż dół okna, aby go przywrócić.
 settings-classic-title-bar = Klasyczny pasek tytułu
 settings-classic-title-bar-desc = Kwadratowe przyciski okna w prawym górnym rogu, zamiast we wcięciu. Przyciski Teraz odtwarzane i przycisk konta są obok.
 settings-pulse-with-the-music = Pulsuj w rytm muzyki
@@ -497,6 +499,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Pozwala wtyczce Stream Deck na tym komputerze sterować odtwarzaniem.
+settings-stream-deck-playlists = Zarządzaj playlistami
+settings-stream-deck-playlists-desc = Pozwól wtyczce Stream Deck lub innemu kontrolerowi pobierać listę Twoich playlist i dodawać do nich utwory.
 settings-link-phone = Aeri na Twoim telefonie
 settings-link = Aeri Link
 settings-link-desc = Odtwarzaj muzykę na tym komputerze lub sparowanym telefonie, steruj jednym urządzeniem z drugiego i utrzymuj synchronizację w sieci domowej.

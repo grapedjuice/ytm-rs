@@ -415,6 +415,8 @@ settings-classic-title-bar = Barre de titre classique
 settings-classic-title-bar-desc = Des boutons de fenêtre carrés en haut à droite, au lieu d'un décrochement. Les boutons de Lecture en cours et le bouton du compte sont à côté.
 settings-up-next-beside-lyrics = À suivre à côté des paroles
 settings-up-next-beside-lyrics-desc = Dans Now playing, les boutons Paroles et File d’attente (et les touches L et Q) peuvent être activés ensemble, avec la file d’attente dans une colonne à côté des paroles. Demande une fenêtre large et un thème qui affiche la pochette à côté des paroles.
+settings-lyrics-hide-bar = Masquer la barre de lecture avec les paroles
+settings-lyrics-hide-bar-desc = Dans Lecture en cours, la barre s’escamote pendant l’affichage des paroles. Pointez le bas de la fenêtre pour la faire revenir.
 settings-pulse-with-the-music = Pulsation au rythme de la musique
 settings-pulse-with-the-music-desc = Dans les thèmes à fond animé, le décor s’agrandit au rythme de la musique.
 settings-visualizer = Visualiseur
@@ -493,6 +495,8 @@ settings-app-icon-warp = Distorsion
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Autorise un module Stream Deck de cet ordinateur à contrôler la lecture.
+settings-stream-deck-playlists = Gérer les playlists
+settings-stream-deck-playlists-desc = Autorise un plugin Stream Deck ou un autre contrôleur à lister vos playlists et à y ajouter des titres.
 settings-link-phone = Aeri sur votre téléphone
 settings-link = Aeri Link
 settings-link-desc = Écoutez sur cet ordinateur ou sur un téléphone associé, contrôlez l’un depuis l’autre et gardez-les synchronisés, sur votre réseau domestique.

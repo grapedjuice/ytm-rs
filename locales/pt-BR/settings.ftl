@@ -413,6 +413,8 @@ settings-frosted-glass = Vidro fosco
 settings-frosted-glass-desc = Menus e barras flutuantes desfocam o que está atrás, em temas que usam isso. Desligado, ficam um pouco mais sólidos.
 settings-up-next-beside-lyrics = A seguir ao lado da letra
 settings-up-next-beside-lyrics-desc = Em Tocando agora, os botões Letra e Fila (e L e Q) podem ficar ativos juntos, mostrando a fila em uma coluna ao lado da letra. Requer uma janela larga e um tema que exiba a capa ao lado da letra.
+settings-lyrics-hide-bar = Ocultar a barra do reprodutor na letra
+settings-lyrics-hide-bar-desc = Em Tocando agora, a barra desliza para fora enquanto a letra aparece. Aponte para a parte inferior da janela para trazê-la de volta.
 settings-classic-title-bar = Barra de título clássica
 settings-classic-title-bar-desc = Botões da janela quadrados no canto superior direito, em vez de um recorte. Os botões de Tocando agora e o botão da conta ficam ao lado deles.
 settings-pulse-with-the-music = Pulsar com a música
@@ -493,6 +495,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Deixa um plugin do Stream Deck neste computador controlar a reprodução.
+settings-stream-deck-playlists = Gerenciar playlists
+settings-stream-deck-playlists-desc = Permite que um plugin do Stream Deck ou outro controlador liste suas playlists e adicione músicas a elas.
 settings-link-phone = Aeri no seu celular
 settings-link = Aeri Link
 settings-link-desc = Toque neste computador ou em um celular pareado, controle um pelo outro e mantenha os dois sincronizados na sua rede doméstica.

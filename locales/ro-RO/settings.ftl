@@ -413,6 +413,8 @@ settings-frosted-glass = Sticlă mată
 settings-frosted-glass-desc = Meniurile și barele plutitoare estompează fundalul în temele compatibile. Dacă dezactivezi opțiunea, devin puțin mai opace.
 settings-up-next-beside-lyrics = Lista de redare lângă versuri
 settings-up-next-beside-lyrics-desc = Pe ecranul de redare, poți activa simultan versurile și lista de redare folosind butoanele lor sau tastele L și Q. Lista apare lângă versuri dacă fereastra este suficient de lată și tema afișează coperta lângă versuri.
+settings-lyrics-hide-bar = Ascunde bara de redare la versuri
+settings-lyrics-hide-bar-desc = În În redare, bara se retrage cât timp sunt afișate versurile. Du cursorul în partea de jos a ferestrei ca să o aduci înapoi.
 settings-classic-title-bar = Bară de titlu clasică
 settings-classic-title-bar-desc = Butoane de fereastră pătrate în dreapta sus, fără decupaj. Butoanele ecranului de redare și cel al contului stau lângă ele.
 settings-pulse-with-the-music = Pulsează în ritmul muzicii
@@ -493,6 +495,8 @@ settings-app-icon-warp = Distorsiune
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Permite unui modul Stream Deck de pe acest computer să controleze redarea.
+settings-stream-deck-playlists = Gestionează playlisturi
+settings-stream-deck-playlists-desc = Permite unui plugin Stream Deck sau altui controler să îți listeze playlisturile și să adauge piese în ele.
 settings-link-phone = Aeri pe telefon
 settings-link = Aeri Link
 settings-link-desc = Redă muzică pe computer sau pe un telefon asociat. Poți controla redarea de pe oricare dintre ele, iar cele două dispozitive rămân sincronizate în rețeaua de acasă.

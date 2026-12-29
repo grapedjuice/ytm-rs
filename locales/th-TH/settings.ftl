@@ -411,6 +411,8 @@ settings-frosted-glass = กระจกฝ้า
 settings-frosted-glass-desc = เมนูและแถบลอยทำให้สิ่งที่อยู่ด้านหลังเบลอในธีมที่ใช้ ปิดแล้ว พวกมันแข็งแกร่งขึ้นอีกหน่อย
 settings-up-next-beside-lyrics = แสดงคิวถัดไปข้างเนื้อเพลง
 settings-up-next-beside-lyrics-desc = ในหน้ากำลังเล่น ปุ่มเนื้อเพลงและคิว (รวมถึงปุ่ม L และ Q) สามารถเปิดพร้อมกันได้ โดยคิวจะแสดงเป็นคอลัมน์ข้างเนื้อเพลง ต้องใช้หน้าต่างที่กว้างและธีมที่แสดงปกข้างเนื้อเพลง
+settings-lyrics-hide-bar = ซ่อนแถบเครื่องเล่นขณะแสดงเนื้อเพลง
+settings-lyrics-hide-bar-desc = ในหน้ากำลังเล่นอยู่ แถบจะเลื่อนซ่อนขณะแสดงเนื้อเพลง เลื่อนเมาส์ไปที่ด้านล่างของหน้าต่างเพื่อเรียกกลับมา
 settings-classic-title-bar = แถบชื่อแบบคลาสสิก
 settings-classic-title-bar-desc = ปุ่มหน้าต่างสี่เหลี่ยมที่มุมขวาบน แทนที่จะอยู่ในร่อง ปุ่มของกำลังเล่นอยู่และปุ่มบัญชีจะอยู่ข้างกัน
 settings-pulse-with-the-music = ชีพจรไปกับเสียงเพลง
@@ -491,6 +493,8 @@ settings-app-icon-warp = วาร์ป
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = ให้ปลั๊กอิน Stream Deck บนคอมพิวเตอร์เครื่องนี้ควบคุมการเล่น
+settings-stream-deck-playlists = จัดการเพลย์ลิสต์
+settings-stream-deck-playlists-desc = อนุญาตให้ปลั๊กอิน Stream Deck หรือตัวควบคุมอื่นแสดงรายการเพลย์ลิสต์ของคุณและเพิ่มเพลงลงไปได้
 settings-link-phone = Aeri บนโทรศัพท์ของคุณ
 settings-link = Aeri Link
 settings-link-desc = เล่นเพลงบนคอมพิวเตอร์เครื่องนี้หรือโทรศัพท์ที่คุณจับคู่ ควบคุมอีกเครื่องได้จากทั้งสองฝั่ง และซิงค์ให้ตรงกันบนเครือข่ายในบ้านของคุณ

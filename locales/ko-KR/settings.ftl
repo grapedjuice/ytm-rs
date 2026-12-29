@@ -413,6 +413,8 @@ settings-frosted-glass = 젖빛 유리
 settings-frosted-glass-desc = 메뉴와 플로팅 바는 이를 사용하는 테마에서 뒤에 있는 내용을 흐리게 만듭니다. 꺼져, 좀 더 단단해졌어.
 settings-up-next-beside-lyrics = 가사 옆에 다음 곡 표시
 settings-up-next-beside-lyrics-desc = 지금 재생 중 화면에서 가사 및 대기줄 버튼(및 L, Q)을 함께 켤 수 있으며, 대기줄이 가사 옆 열에 표시됩니다. 넓은 창과 가사 옆에 커버를 표시하는 테마가 필요합니다.
+settings-lyrics-hide-bar = 가사 보기에서 플레이어 바 숨기기
+settings-lyrics-hide-bar-desc = 지금 재생 중 화면에서 가사가 표시되는 동안 바가 아래로 숨겨집니다. 창 하단에 마우스를 대면 다시 나타납니다.
 settings-classic-title-bar = 클래식 제목 표시줄
 settings-classic-title-bar-desc = 창 단추가 파인 자리 대신 오른쪽 위에 네모로 놓입니다. 지금 재생 중 단추와 계정 단추가 그 옆에 놓입니다.
 settings-pulse-with-the-music = 음악과 함께 펄스
@@ -493,6 +495,8 @@ settings-app-icon-warp = 워프
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 이 컴퓨터의 Stream Deck 플러그인으로 재생을 제어할 수 있습니다.
+settings-stream-deck-playlists = 재생목록 관리
+settings-stream-deck-playlists-desc = Stream Deck 플러그인이나 다른 컨트롤러가 재생목록을 조회하고 곡을 추가할 수 있도록 허용합니다.
 settings-link-phone = 휴대전화의 Aeri
 settings-link = Aeri Link
 settings-link-desc = 이 컴퓨터나 페어링한 휴대전화에서 재생하고, 홈 네트워크에서 서로 제어하며 동기화를 유지합니다.

@@ -413,6 +413,8 @@ settings-frosted-glass = Buzlu cam
 settings-frosted-glass-desc = Menüler ve kayan çubuklar, onları kullanan temalarda arkalarında olanı bulanıklaştırıyor. Kapalı, biraz daha sağlamlar.
 settings-up-next-beside-lyrics = Şarkı sözlerinin yanında sıradakiler
 settings-up-next-beside-lyrics-desc = Şimdi çalıyor ekranında Şarkı sözleri ve Sıra düğmeleri (ve L ile Q tuşları) birlikte açık olabilir; sıra şarkı sözlerinin yanında bir sütunda görünür. Geniş bir pencere ve kapağı şarkı sözlerinin yanında gösteren bir tema gerekir.
+settings-lyrics-hide-bar = Şarkı sözlerinde oynatıcı çubuğunu gizle
+settings-lyrics-hide-bar-desc = Şimdi oynatılıyor ekranında sözler görünürken çubuk kayarak gizlenir. Geri getirmek için pencerenin altına gelin.
 settings-classic-title-bar = Klasik başlık çubuğu
 settings-classic-title-bar-desc = Bir çentik içinde değil, sağ üstte kare pencere düğmeleri. Şimdi oynatılıyor düğmeleri ve hesap düğmesi yanlarında durur.
 settings-pulse-with-the-music = Müzikle nabız atın
@@ -493,6 +495,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Bu bilgisayardaki bir Stream Deck eklentisinin oynatmayı kontrol etmesine izin verin.
+settings-stream-deck-playlists = Çalma listelerini yönet
+settings-stream-deck-playlists-desc = Stream Deck eklentisinin veya başka bir denetleyicinin çalma listelerinizi listelemesine ve şarkı eklemesine izin verin.
 settings-link-phone = Telefonunuzdaki Aeri
 settings-link = Aeri Link
 settings-link-desc = Ev ağınızda bu bilgisayarda veya eşleştirdiğiniz bir telefonda çalın, birinden diğerini kontrol edin ve ikisini senkronize tutun.

@@ -411,6 +411,8 @@ settings-frosted-glass = Kaca buram
 settings-frosted-glass-desc = Menu dan bilah melayang mengaburkan apa yang ada di belakangnya, di tema yang memakainya. Jika mati, tampilannya sedikit lebih solid.
 settings-up-next-beside-lyrics = Berikutnya di samping lirik
 settings-up-next-beside-lyrics-desc = Di Sedang diputar, tombol Lirik dan Antrean (dan L dan Q) dapat menyala bersama, dengan antrean dalam kolom di samping lirik. Butuh jendela lebar, dan tema yang menampilkan sampul di samping lirik.
+settings-lyrics-hide-bar = Sembunyikan bilah pemutar saat lirik tampil
+settings-lyrics-hide-bar-desc = Di Sedang diputar, bilah akan bergeser menghilang saat lirik ditampilkan. Arahkan kursor ke bagian bawah jendela untuk menampilkannya lagi.
 settings-classic-title-bar = Bilah judul klasik
 settings-classic-title-bar-desc = Tombol jendela kotak di kanan atas, bukan di lekukan. Tombol Sedang diputar dan tombol akun ada di sampingnya.
 settings-pulse-with-the-music = Berdenyut ikut musik
@@ -491,6 +493,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Izinkan plugin Stream Deck di komputer ini untuk mengontrol pemutaran.
+settings-stream-deck-playlists = Kelola playlist
+settings-stream-deck-playlists-desc = Izinkan plugin Stream Deck atau pengontrol lain melihat daftar playlist Anda dan menambahkan lagu ke dalamnya.
 # The heading above Aeri Link, the direct connection with Aeri on a phone. The phone's own help calls it by this name.
 settings-link-phone = Aeri di ponsel Anda
 # A name, like the app's own.

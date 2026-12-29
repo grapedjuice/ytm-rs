@@ -421,6 +421,8 @@ settings-frosted-glass = الزجاج المصنفر
 settings-frosted-glass-desc = تقوم القوائم والأشرطة العائمة بتمويه ما خلفها في السمات التي تستخدم هذه الميزة. وعند إيقافها تصبح أكثر كثافةً.
 settings-up-next-beside-lyrics = التالي بجانب الكلمات
 settings-up-next-beside-lyrics-desc = في «قيد التشغيل الآن»، يمكن تفعيل زرّي الكلمات وقائمة الانتظار (والمفتاحين L وQ) معاً، بحيث تظهر قائمة الانتظار في عمود بجانب الكلمات. يتطلب نافذة عريضة وسمة تعرض الغلاف بجانب الكلمات.
+settings-lyrics-hide-bar = إخفاء شريط المشغّل مع الكلمات
+settings-lyrics-hide-bar-desc = في «قيد التشغيل الآن»، ينزلق الشريط بعيداً أثناء عرض الكلمات. أشِر إلى أسفل النافذة لإعادته.
 settings-classic-title-bar = شريط العنوان الكلاسيكي
 settings-classic-title-bar-desc = أزرار نافذة مربعة في أعلى اليمين، بدل التجويف. تكون أزرار قيد التشغيل الآن وزر الحساب إلى جانبها.
 settings-pulse-with-the-music = النبض مع الموسيقى
@@ -501,6 +503,8 @@ settings-app-icon-warp = انحناء
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = السماح لإضافة Stream Deck على هذا الجهاز بالتحكم في التشغيل.
+settings-stream-deck-playlists = إدارة قوائم التشغيل
+settings-stream-deck-playlists-desc = السماح لإضافة Stream Deck أو أي وحدة تحكم أخرى بعرض قوائم التشغيل الخاصة بك وإضافة أغانٍ إليها.
 settings-link-phone = Aeri على هاتفك
 settings-link = Aeri Link
 settings-link-desc = شغّل الموسيقى على هذا الكمبيوتر أو على هاتف تقترن به، وتحكّم في أي منهما من الآخر مع إبقائهما متزامنين على شبكتك المنزلية.

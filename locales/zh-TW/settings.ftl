@@ -413,6 +413,8 @@ settings-frosted-glass = 毛玻璃
 settings-frosted-glass-desc = 選單和浮動列把後面糊掉，有在用的主題才有效。關掉就實一點。
 settings-up-next-beside-lyrics = 即將播放放在歌詞旁邊
 settings-up-next-beside-lyrics-desc = 在正在播放裡，「歌詞」和「待播清單」按鈕（還有 L 和 Q 鍵）可以同時開啟，待播清單會在歌詞旁邊佔一欄。需要比較寬的視窗，而且主題要在歌詞旁邊顯示封面。
+settings-lyrics-hide-bar = 顯示歌詞時隱藏播放器列
+settings-lyrics-hide-bar-desc = 在「正在播放」顯示歌詞時，播放器列會自動滑開隱藏。把指標移到視窗底部就能叫回來。
 settings-classic-title-bar = 經典標題列
 settings-classic-title-bar-desc = 方形視窗按鈕排在右上角，而不是嵌在凹槽裡。正在播放的按鈕和帳戶按鈕在它們旁邊。
 settings-pulse-with-the-music = 跟著音樂跳
@@ -493,6 +495,8 @@ settings-app-icon-warp = 穿梭
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 讓這部電腦上的 Stream Deck 外掛控制播放。
+settings-stream-deck-playlists = 管理播放清單
+settings-stream-deck-playlists-desc = 讓 Stream Deck 外掛或其他控制器列出你的播放清單並加入歌曲。
 settings-link-phone = 手機上的 Aeri
 settings-link = Aeri Link
 settings-link-desc = 在家庭網路上透過這台電腦或已配對的手機播放音樂，彼此遙控並保持同步。

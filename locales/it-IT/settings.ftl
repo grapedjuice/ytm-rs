@@ -413,6 +413,8 @@ settings-frosted-glass = Vetro satinato
 settings-frosted-glass-desc = Nei temi compatibili, menu e barre mobili sfocano ciò che sta dietro. Senza l’effetto sono un po’ più opachi.
 settings-up-next-beside-lyrics = Coda accanto ai testi
 settings-up-next-beside-lyrics-desc = In In riproduzione, i pulsanti Testi e Coda (e L e Q) possono essere attivi insieme, mostrando la coda in una colonna accanto ai testi. Richiede una finestra ampia e un tema che mostri la copertina accanto ai testi.
+settings-lyrics-hide-bar = Nascondi la barra del lettore nei testi
+settings-lyrics-hide-bar-desc = In In riproduzione, la barra scorre via mentre sono mostrati i testi. Punta verso il fondo della finestra per riportarla su.
 settings-classic-title-bar = Barra del titolo classica
 settings-classic-title-bar-desc = Pulsanti della finestra quadrati in alto a destra, invece che in una tacca. I pulsanti di In riproduzione e il pulsante dell'account sono accanto.
 settings-pulse-with-the-music = Pulsa a ritmo di musica
@@ -493,6 +495,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Consente a un plugin Stream Deck su questo computer di controllare la riproduzione.
+settings-stream-deck-playlists = Gestisci playlist
+settings-stream-deck-playlists-desc = Consente a un plugin Stream Deck o a un altro controller di elencare le tue playlist e aggiungervi brani.
 settings-link-phone = Aeri sul tuo telefono
 settings-link = Aeri Link
 settings-link-desc = Riproduci su questo computer o su un telefono associato, controlla l’uno dall’altro e mantieni entrambi sincronizzati sulla rete domestica.

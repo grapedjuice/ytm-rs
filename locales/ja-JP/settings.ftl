@@ -414,6 +414,8 @@ settings-frosted-glass = すりガラス効果
 settings-frosted-glass-desc = 対応テーマではメニューやフローティングバーの背後をぼかします。オフにすると背景が少し不透明になります。
 settings-up-next-beside-lyrics = 歌詞の横に「次に再生」
 settings-up-next-beside-lyrics-desc = 再生中画面で、歌詞とキューのボタン（LとQ）を同時にオンにして、キューを歌詞の横の列に表示できます。広いウィンドウと、歌詞の横にカバーを表示するテーマが必要です。
+settings-lyrics-hide-bar = 歌詞表示中にプレーヤーバーを隠す
+settings-lyrics-hide-bar-desc = 再生中画面で歌詞を表示している間、バーを自動で隠します。ウィンドウの下端にポインターを合わせると戻ります。
 settings-classic-title-bar = クラシックタイトルバー
 settings-classic-title-bar-desc = 切り欠きの中ではなく、右上に四角いウィンドウボタンが並びます。再生中の画面のボタンとアカウントボタンもその隣に並びます。
 settings-pulse-with-the-music = 背景をビートに合わせて動かす
@@ -494,6 +496,8 @@ settings-app-icon-warp = ワープ
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = この PC の Stream Deck プラグインから再生を操作できるようにします。
+settings-stream-deck-playlists = プレイリストを管理
+settings-stream-deck-playlists-desc = Stream Deck プラグインや他のコントローラーからプレイリスト一覧の取得と曲の追加を許可します。
 settings-link-phone = スマホの Aeri
 settings-link = Aeri Link
 settings-link-desc = このコンピューターか、ペアリングしたスマホで再生し、互いに操作して同期を保ちます。自宅のネットワーク上で使います。

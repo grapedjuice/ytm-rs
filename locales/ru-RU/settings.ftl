@@ -417,6 +417,8 @@ settings-frosted-glass = Матовое стекло
 settings-frosted-glass-desc = В подходящих темах меню и плавающие панели размывают фон под собой. Без эффекта они чуть менее прозрачны.
 settings-up-next-beside-lyrics = Очередь рядом с текстом
 settings-up-next-beside-lyrics-desc = В «Сейчас играет» кнопки «Текст» и «Очередь» (и клавиши L и Q) могут быть включены одновременно, показывая очередь в столбце рядом с текстом. Требуется широкое окно и тема, показывающая обложку рядом с текстом.
+settings-lyrics-hide-bar = Скрывать панель плеера при показе текста
+settings-lyrics-hide-bar-desc = В «Сейчас играет» панель уходит, пока отображается текст. Наведите курсор на нижний край окна, чтобы вернуть её.
 settings-classic-title-bar = Классическая строка заголовка
 settings-classic-title-bar-desc = Квадратные кнопки окна в правом верхнем углу, а не в вырезе. Кнопки «Сейчас играет» и кнопка аккаунта рядом с ними.
 settings-pulse-with-the-music = Пульсация в такт музыке
@@ -497,6 +499,8 @@ settings-app-icon-warp = Искажение
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Разрешает плагину Stream Deck на этом компьютере управлять воспроизведением.
+settings-stream-deck-playlists = Управление плейлистами
+settings-stream-deck-playlists-desc = Разрешить плагину Stream Deck или другому контроллеру получать список ваших плейлистов и добавлять в них треки.
 settings-link-phone = Aeri на телефоне
 settings-link = Aeri Link
 settings-link-desc = Слушайте музыку на этом компьютере или подключённом телефоне, управляйте одним устройством с другого и держите их синхронизированными в домашней сети.

@@ -413,6 +413,8 @@ settings-frosted-glass = फ्रॉस्टेड ग्लास
 settings-frosted-glass-desc = मेनू और फ़्लोटिंग बार इसका उपयोग करने वाले विषयों में, उनके पीछे क्या है, इसे धुंधला कर देते हैं। बंद, वे थोड़े अधिक ठोस हैं।
 settings-up-next-beside-lyrics = गाने के बोल के बगल में अगला
 settings-up-next-beside-lyrics-desc = अभी चल रहा है में, गाने के बोल और कतार बटन (तथा L और Q) एक साथ चालू रह सकते हैं, और कतार बोल के बगल के कॉलम में दिखती है। इसके लिए चौड़ी विंडो और ऐसी थीम चाहिए जो बोल के बगल में कवर दिखाती हो।
+settings-lyrics-hide-bar = बोल दिखते समय प्लेयर बार छिपाएँ
+settings-lyrics-hide-bar-desc = अभी खेल रहा हूँ में बोल दिखते समय बार हट जाती है। उसे वापस लाने के लिए विंडो के नीचे पॉइंटर ले जाएँ।
 settings-classic-title-bar = क्लासिक शीर्षक पट्टी
 settings-classic-title-bar-desc = ऊपर दाएँ चौकोर विंडो बटन, खाँच में नहीं। अभी खेल रहा हूँ के बटन और खाता बटन उनके बगल में रहते हैं।
 settings-pulse-with-the-music = संगीत के साथ धड़कन
@@ -493,6 +495,8 @@ settings-app-icon-warp = वार्प
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = इस कंप्यूटर पर एक Stream Deck प्लगइन को प्लेबैक नियंत्रित करने दें।
+settings-stream-deck-playlists = प्लेलिस्ट प्रबंधित करें
+settings-stream-deck-playlists-desc = Stream Deck प्लगइन या अन्य कंट्रोलर को आपकी प्लेलिस्ट की सूची देखने और उनमें गाने जोड़ने की अनुमति दें।
 settings-link-phone = आपके फ़ोन पर Aeri
 settings-link = Aeri Link
 settings-link-desc = इस कंप्यूटर या पेयर किए गए फ़ोन पर बजाएँ, एक से दूसरे को नियंत्रित करें और अपने होम नेटवर्क पर दोनों को सिंक रखें।

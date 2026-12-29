@@ -415,6 +415,8 @@ settings-frosted-glass = זכוכית חלבית
 settings-frosted-glass-desc = תפריטים וסרגלים צפים מטשטשים את מה שמאחוריהם, בערכות נושא שמשתמשות בכך. כשהאפשרות כבויה, הם מעט אטומים יותר.
 settings-up-next-beside-lyrics = הבא בתור לצד המילים
 settings-up-next-beside-lyrics-desc = ב״מתנגן עכשיו״, כפתורי המילים והתור (וכן L ו-Q) יכולים לפעול יחד, כשהתור בעמודה לצד המילים. דורש חלון רחב וערכת נושא שמציגה את העטיפה לצד המילים.
+settings-lyrics-hide-bar = הסתרת סרגל הנגן במילים
+settings-lyrics-hide-bar-desc = במתנגן עכשיו, הסרגל מחליק הצידה בזמן שהמילים מוצגות. הצבע/י על תחתית החלון כדי להחזיר אותו.
 settings-classic-title-bar = שורת כותרת קלאסית
 settings-classic-title-bar-desc = כפתורי חלון מרובעים בפינה הימנית העליונה, במקום בחריץ. הכפתורים של מתנגן עכשיו וכפתור החשבון נמצאים לצדם.
 settings-pulse-with-the-music = פעימה עם המוזיקה
@@ -495,6 +497,8 @@ settings-app-icon-warp = עיוות
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = מאפשר לתוסף Stream Deck במחשב הזה לשלוט בהשמעה.
+settings-stream-deck-playlists = ניהול פלייליסטים
+settings-stream-deck-playlists-desc = מאפשר לתוסף Stream Deck או לבקר אחר להציג את הפלייליסטים שלך ולהוסיף אליהם שירים.
 settings-link-phone = Aeri בטלפון שלך
 settings-link = Aeri Link
 settings-link-desc = נגן במחשב זה או בטלפון שצימדת, שלוט בכל אחד מהשני ושמור על שניהם מסונכרנים ברשת הביתית שלך.

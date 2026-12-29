@@ -413,6 +413,8 @@ settings-frosted-glass = Matglas
 settings-frosted-glass-desc = Menu’s en zwevende balken vervagen hun achtergrond in thema’s die dat ondersteunen. Met het effect uit zijn ze wat minder doorzichtig.
 settings-up-next-beside-lyrics = Wachtrij naast songteksten
 settings-up-next-beside-lyrics-desc = In Speelt nu kunnen de knoppen Songteksten en Wachtrij (en L en Q) tegelijk aan staan, met de wachtrij in een kolom naast de songtekst. Vereist een breed venster en een thema dat de hoes naast de songtekst toont.
+settings-lyrics-hide-bar = Spelersbalk verbergen bij songteksten
+settings-lyrics-hide-bar-desc = In Speelt nu schuift de balk weg terwijl songteksten zichtbaar zijn. Wijs naar de onderkant van het venster om hem terug te halen.
 settings-classic-title-bar = Klassieke titelbalk
 settings-classic-title-bar-desc = Vierkante vensterknoppen rechtsboven, in plaats van in een inkeping. De knoppen van Speelt nu en de accountknop staan ernaast.
 settings-pulse-with-the-music = Meebewegen op de muziek
@@ -493,6 +495,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Laat een Stream Deck-plug-in op deze computer het afspelen bedienen.
+settings-stream-deck-playlists = Afspeellijsten beheren
+settings-stream-deck-playlists-desc = Laat een Stream Deck-plug-in of andere controller je afspeellijsten opvragen en er nummers aan toevoegen.
 settings-link-phone = Aeri op je telefoon
 settings-link = Aeri Link
 settings-link-desc = Speel af op deze computer of een gekoppelde telefoon, bedien beide vanaf het andere apparaat en houd ze gesynchroniseerd op je thuisnetwerk.

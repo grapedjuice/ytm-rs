@@ -411,6 +411,8 @@ settings-frosted-glass = Kính mờ
 settings-frosted-glass-desc = Các menu và thanh nổi làm mờ những gì đằng sau chúng, trong các chủ đề sử dụng chúng. Tắt đi, chúng chắc chắn hơn một chút.
 settings-up-next-beside-lyrics = Tiếp theo bên cạnh lời bài hát
 settings-up-next-beside-lyrics-desc = Ở màn hình Đang phát, nút Lời bài hát và Hàng đợi (cũng như phím L và Q) có thể bật cùng lúc, với hàng đợi nằm thành một cột bên cạnh lời bài hát. Cần cửa sổ đủ rộng và chủ đề hiển thị ảnh bìa bên cạnh lời bài hát.
+settings-lyrics-hide-bar = Ẩn thanh phát nhạc khi xem lời
+settings-lyrics-hide-bar-desc = Trong Đang phát, thanh phát nhạc sẽ trượt ẩn khi lời bài hát hiển thị. Di chuột xuống cạnh dưới cửa sổ để hiện lại.
 settings-classic-title-bar = Thanh tiêu đề cổ điển
 settings-classic-title-bar-desc = Các nút cửa sổ hình vuông ở góc trên bên phải, thay vì trong một khuyết. Nút của Đang phát và nút tài khoản nằm bên cạnh.
 settings-pulse-with-the-music = Rung động theo âm nhạc
@@ -491,6 +493,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Cho phép plugin Stream Deck trên máy tính này điều khiển quá trình phát lại.
+settings-stream-deck-playlists = Quản lý danh sách phát
+settings-stream-deck-playlists-desc = Cho phép tiện ích Stream Deck hoặc bộ điều khiển khác liệt kê danh sách phát của bạn và thêm bài hát vào đó.
 settings-link-phone = Aeri trên điện thoại của bạn
 settings-link = Aeri Link
 settings-link-desc = Phát nhạc trên máy tính này hoặc điện thoại bạn đã ghép nối, điều khiển qua lại giữa hai thiết bị và giữ cả hai đồng bộ trong mạng gia đình.

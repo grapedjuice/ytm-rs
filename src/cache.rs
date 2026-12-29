@@ -427,11 +427,13 @@ mod tests {
 
     #[test]
     fn a_cache_folder_that_cant_be_read_isnt_measured_as_zero() {
-        let path = std::env::temp_dir().join(format!("ytm-rs-cache-unreadable-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::write(&path, b"not a folder").unwrap();
-        assert!(measure(&path).is_err());
-        let _ = std::fs::remove_file(&path);
+        let data = std::env::temp_dir().join(format!("ytm-rs-cache-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).unwrap();
+        // A file where the audio cache folder belongs: trying to read it fails everywhere.
+        std::fs::write(data.join(crate::audio_cache::DIR), b"not a folder").unwrap();
+        assert!(measure(&data).is_err());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

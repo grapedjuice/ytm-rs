@@ -1378,6 +1378,10 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     let (vol_x, vol_top, vol_h) = if round { (c.x + r * 0.76, c.y - r * 0.4, r * 0.6) } else { (art.right() - 32.0 * s, c.y - side * 0.26, side * 0.38) };
     let mute_at = pos2(vol_x, (vol_top + vol_h + 22.0 * s).min(label_y - 32.0 * s));
     let bar = Rect::from_min_max(pos2(vol_x - 16.0 * s, vol_top), pos2(vol_x + 16.0 * s, mute_at.y - 22.0 * s));
+    // The like control follows the same inset as the other artwork controls. On a disc,
+    // keep it inside the circle rather than placing it in the transparent corner.
+    let like_at = if round { c + vec2(-r * 0.55, -r * 0.55) } else { art.min + vec2(32.0 * s, 32.0 * s) };
+    let like_hit = Rect::from_center_size(like_at, Vec2::splat(39.0 * s));
     // A glyph's disc, `px` across: what `cover_glyph` answers on.
     let disc = |px: f32| px + 22.0;
     // Spread no wider than a disc's chord at the row.
@@ -1389,7 +1393,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     // volume, a menu's open, or nothing's playing.
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let over = on_art && ui.rect_contains_pointer(hit);
-    let on_controls = pointer.is_some_and(|p| row.contains(p) || seek_hit.expand(8.0).contains(p) || bar.expand(8.0).contains(p) || p.distance(mute_at) < disc(17.0 * s) / 2.0 + 4.0);
+    let on_controls = pointer.is_some_and(|p| row.contains(p) || seek_hit.expand(8.0).contains(p) || bar.expand(8.0).contains(p) || p.distance(mute_at) < disc(17.0 * s) / 2.0 + 4.0 || like_hit.contains(p));
     let dragging = ctx.is_being_dragged(vol_id) || app.seek_drag.is_some();
     // A held button counts, and a wheel turned for the volume, as for the pointer.
     let moved = super::pointer_hide::stirred(&ctx) || ui.input(|i| !i.events.is_empty());
@@ -1522,6 +1526,26 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     let mute = cover_glyph(ui, mute_at, vglyph, 17.0 * s, "mute", if vol > 0.0 { crate::tr!("ui-mute") } else { crate::tr!("ui-unmute") }, true);
     if mute.clicked() {
         super::mini::toggle_mute(app, ui);
+    }
+    // Keep the player bar's exact like/unlike gesture and state animation here, so both
+    // hearts use the same confirmed rating state and the same action for the heard song.
+    let liked = app.heard_liked();
+    let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") };
+    let lresp = named(ui.interact(like_hit, ui.scope_id().with(("cover-like", &track.id, app.generation)), Sense::click()), like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+    let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
+    let pop = theme::anim_bool(ui.ctx(), ("liked", &track.id), liked, 0.3);
+    let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
+    let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), shown);
+    ui.painter().circle_filled(like_at, like_hit.width() / 2.0, theme::glass(0.1 * lh));
+    super::ratings::unlike_heart(ui, like_at, 20.0 * s, pop, outline, theme::with_alpha(theme::RED, shown), gesture.progress);
+    if gesture.hint {
+        super::ratings::unlike_hint(ui, &lresp);
+    }
+    if gesture.activate
+        && let Some(action) = app.heard_like_action(!liked)
+    {
+        app.actions.push(action);
     }
     if vresp.hovered() || mute.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);

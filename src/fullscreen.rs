@@ -49,15 +49,32 @@ pub fn refresh_rate() -> Option<f64> {
     None
 }
 
+#[cfg(target_os = "linux")]
+type LinuxShapeFn = Box<dyn Fn(Option<(i32, i32, i32, i32)>) -> bool + Send + Sync>;
+
+/// Register the Linux input-region hook, from `main`.
+#[cfg(target_os = "linux")]
+pub fn set_linux_shape(apply: impl Fn(Option<(i32, i32, i32, i32)>) -> bool + Send + Sync + 'static) {
+    let _ = LINUX_SHAPE.set(Box::new(apply));
+}
+
+#[cfg(target_os = "linux")]
+static LINUX_SHAPE: std::sync::OnceLock<LinuxShapeFn> = std::sync::OnceLock::new();
+
 /// Clip the window to a rounded rectangle (left, top, right and bottom edges and corner
 /// diameter, in pixels from the window's corner), or back to all of it. Outside the
-/// shape Windows neither draws its frame nor gives the window the mouse; the frame's own
-/// border, shadow and rounding are switched off for as long as there is a shape. Nothing
-/// where windows have no such frame. False when it couldn't be applied yet (no window handle).
+/// shape Windows neither draws its frame nor gives the window the mouse; on Wayland the
+/// input region is clipped so clicks outside pass through while keeping smooth alpha
+/// corners. False when it couldn't be applied yet (no window handle).
 pub fn set_window_shape(shape: Option<(i32, i32, i32, i32, i32)>) -> bool {
     #[cfg(windows)]
     return imp::set_window_shape(shape);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let Some(apply) = LINUX_SHAPE.get() else { return false };
+        apply(shape.map(|(l, t, r, b, _)| (l, t, r, b)))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = shape;
         true

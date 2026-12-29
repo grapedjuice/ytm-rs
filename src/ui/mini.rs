@@ -48,11 +48,16 @@ const RATING_ICON_SIZE: f32 = 17.0;
 /// Unison's credit shows at least this long before a song's end (or its crossfade), even
 /// when the last line is timed to the very end.
 const CREDIT_SECS: f64 = 6.0;
-/// The open pill's button that grows it into a card with more of the song: only where the
-/// window can be clipped to a shape (Windows). Elsewhere a window big enough for the card
-/// would take the clicks meant for what's around the pill.
-pub(super) const CARD: bool = cfg!(windows);
+/// The open pill's button that grows it into a card with more of the song: on Windows
+/// (via `SetWindowRgn`) and Wayland (via dynamic pill/card sizing + `wl_surface.set_input_region`).
+/// X11 is left out until work-area / compositorless behavior is handled.
+pub(super) fn card_available() -> bool {
+    cfg!(windows) || crate::wayland_window()
+}
+
+const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
+#[cfg(test)]
 const PILL_OPEN: f32 = 368.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
 /// Fixed width for the expanded card so widening the hover pill doesn't bloat it,
@@ -71,7 +76,12 @@ const PILL_PAD: f32 = if CARD { CARD_TRAVEL } else { 0.0 };
 /// The pill's window: always big enough for the open pill and its card, which are only
 /// painted (and the window clipped) as far as they have grown, so neither hovering nor the
 /// card ever has to resize a window.
+#[cfg(test)]
 const PILL_WINDOW: Vec2 = vec2(PILL_OPEN + 2.0, PILL_HEIGHT + 2.0 + 2.0 * PILL_PAD);
+
+fn pill_open() -> f32 {
+    368.0 + if card_available() { 26.0 } else { 0.0 }
+}
 /// Picture in picture: the mini player for a video, when first opened, and as small and
 /// as big as it goes. In between it takes the video's shape (#104).
 const VIDEO_SIZE: Vec2 = vec2(480.0, 270.0);
@@ -302,23 +312,43 @@ pub fn pill_active() -> bool {
     *PILL.get_or_init(|| false)
 }
 
+/// Vertical room above and below the pill inside its window (Windows only; Wayland
+/// resizes dynamically between pill and card, and X11/macOS have no card).
+fn pill_pad() -> f32 {
+    PILL_PAD
+}
+
+/// The pill window's inner size (points). On Wayland it matches the collapsed pill or the
+/// expanded card directly; elsewhere it uses the static pill window size.
+fn pill_window(card: bool) -> Vec2 {
+    if crate::wayland_window() && card {
+        vec2(CARD_SIZE.x + 2.0, CARD_SIZE.y + 2.0)
+    } else {
+        vec2(pill_open() + 2.0, PILL_HEIGHT + 2.0 + 2.0 * pill_pad())
+    }
+}
+
 /// At either screen edge, the pill opens toward the middle of the screen.
 fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
     let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - width, alignment);
-    Rect::from_min_size(pos2(left, r.top() + 1.0 + PILL_PAD), vec2(width, PILL_HEIGHT))
+    Rect::from_min_size(pos2(left, r.top() + 1.0 + pill_pad()), vec2(width, PILL_HEIGHT))
 }
 
 /// The card in the pill's window `r`: from the pill `up` to the window's top, or down to
 /// its bottom, anchored to the same screen edge as the pill.
 fn card_rect(r: Rect, up: bool, alignment: f32) -> Rect {
-    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - CARD_SIZE.x, alignment);
-    let top = r.top() + 1.0 + if up { 0.0 } else { PILL_PAD };
-    Rect::from_min_size(pos2(left, top), CARD_SIZE)
+    let mut cs = CARD_SIZE;
+    if crate::wayland_window() {
+        cs = cs.min((r.size() - Vec2::splat(2.0)).max(Vec2::splat(1.0)));
+    }
+    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - cs.x, alignment);
+    let top = r.top() + 1.0 + if up { 0.0 } else { pill_pad() };
+    Rect::from_min_size(pos2(left, top), cs)
 }
 
 /// The room above and below this mini player in its window, in points: the pill's.
 fn pad() -> f32 {
-    if pill_now() { PILL_PAD } else { 0.0 }
+    if pill_now() { pill_pad() } else { 0.0 }
 }
 
 /// The window's shape around `rect` (points from the window's corner) with corners of
@@ -348,7 +378,7 @@ fn mini_size() -> Vec2 {
     if video_active() {
         VIDEO_SIZE
     } else if pill_active() {
-        PILL_WINDOW
+        pill_window(false)
     } else {
         SIZE
     }
@@ -358,7 +388,8 @@ fn width_limits() -> (f32, f32) {
     if video_active() {
         (VIDEO_MIN.x, VIDEO_MAX.x)
     } else if pill_active() {
-        (PILL_WINDOW.x, PILL_WINDOW.x)
+        let w = pill_window(false).x;
+        (w, w)
     } else {
         (MIN_W, MAX_W)
     }
@@ -748,7 +779,7 @@ impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
         let mut saved_pill_w = None;
         let place = get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
-            if pill_active() && (p.w - PILL_WINDOW.x).abs() > 0.5 {
+            if pill_active() && (p.w - pill_window(false).x).abs() > 0.5 {
                 saved_pill_w = Some(p.w);
             }
             // Saved as the pill's own corner, whatever room its window has around it.
@@ -904,6 +935,12 @@ impl Mini {
         if on {
             self.card_at = ctx.input(|i| i.time);
             self.up = self.opens_up(ctx);
+        }
+        if crate::wayland_window() && pill_now() && self.on {
+            self.shape = None;
+            self.limits(ctx, true);
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(pill_window(on)));
+            ctx.request_repaint();
         }
     }
 
@@ -1549,7 +1586,7 @@ impl Mini {
                 // `work_area` belongs to the full window's monitor: ignore it if the pill was
                 // saved on another monitor so it isn't pulled onto the main one.
                 let area = (self.screens.work_area)().filter(|a| a.contains(pill_center));
-                p.x = adjust_pill_x(p.x, old_w_px, PILL_WINDOW.x * ppp, p.scale, area);
+                p.x = adjust_pill_x(p.x, old_w_px, pill_window(false).x * ppp, p.scale, area);
             }
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
@@ -1621,7 +1658,11 @@ impl Mini {
     fn go(&mut self, ctx: &egui::Context, target: Place, maximize: bool, mini: bool) -> Step {
         let zoom = ctx.zoom_factor();
         let pos = place_pos(target, zoom, ctx.pixels_per_point());
-        let size = go_size(target, zoom, mini);
+        let size = if mini && pill_now() && crate::wayland_window() {
+            pill_window(self.card)
+        } else {
+            go_size(target, zoom, mini)
+        };
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         #[cfg(target_os = "macos")]
         {
@@ -1656,6 +1697,10 @@ impl Mini {
         if mini && video_active() {
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
+        } else if mini && pill_active() {
+            let size = pill_window(self.card);
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(size));
+            ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(size));
         } else if mini {
             let ((min, max), h) = (width_limits(), self.strip_h());
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, h)));
@@ -1984,7 +2029,11 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     if app.mini.shape.is_none() {
         ctx.animate_bool_with_time(egui::Id::unique("pill-card"), card_on, 0.0);
     }
-    let grow = theme::anim_bool(&ctx, "pill-card", card_on, 0.3).clamp(0.0, 1.0);
+    let grow = if crate::wayland_window() {
+        if card_on && r.height() > PILL_HEIGHT + 20.0 { 1.0 } else { 0.0 }
+    } else {
+        theme::anim_bool(&ctx, "pill-card", card_on, 0.3).clamp(0.0, 1.0)
+    };
     let alignment = swipe::pill_alignment(&ctx, frame);
     let width_id = egui::Id::unique("pill-width");
     let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
@@ -2004,7 +2053,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let credit = app.mini.lyrics && pill_credit(app).is_some();
     let open = theme::anim_bool(&ctx, "pill-open", active || toast.is_some() || extended || credit, 0.18);
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
-    let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
+    let width = egui::lerp(PILL_REST..=pill_open(), open);
     ctx.data_mut(|d| d.insert_temp(width_id, width));
     let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up, alignment));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
@@ -2148,7 +2197,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     // Title and artists, making room for the buttons as they slide out. The collapsed
     // pill's mic takes one more button's room there; the card's bottom capsule only keeps
     // prev / play / next (collapse and close live in the card header) so titles have room.
-    let shift = if CARD { 26.0 } else { 0.0 };
+    let shift = if card_available() { 26.0 } else { 0.0 };
     let extra = if in_card { 0.0 } else { 26.0 };
     let controls_w = if in_card { 112.0 } else { 126.0 + shift + extra };
     let x0 = c.x + 30.0;
@@ -2166,7 +2215,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let lyrics_show = lyrics_on && !active && toast.is_none() && app.mini.pill_lyric_live && credit.is_none();
     let lyrics_k = theme::anim_bool(&ctx, "pill-lyrics", lyrics_show, 0.22).clamp(0.0, 1.0);
     // With the wide lyrics pill the line gets the extended text area even at rest.
-    let lyric_rest = if lyrics_on && app.mini.pill_extended { PILL_OPEN } else { PILL_REST };
+    let lyric_rest = if lyrics_on && app.mini.pill_extended { pill_open() } else { PILL_REST };
     let lyric_area = Rect::from_min_max(pos2(rect.right() - lyric_rest + 57.0, rect.top() + 1.0), pos2(rect.right() - 14.0, rect.bottom() - 1.0));
     // Fade lyrics out before the hover controls appear, and clip them clear of the
     // controls zone so lyrics text never overlaps the buttons during hover transitions.
@@ -2228,7 +2277,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     } else {
         vec![(113.0 + shift + extra, icon::SKIP_BACK, "prev", crate::tr!("ui-previous")), (47.0 + shift + extra, icon::SKIP_FORWARD, "next", crate::tr!("ui-next")), (21.0, icon::X, "close", crate::tr!("ui-close"))]
     };
-    if CARD && !in_card {
+    if card_available() && !in_card {
         let (glyph, name) = if up {
             (icon::CHEVRON_UP, crate::tr!("player-more"))
         } else {
@@ -3764,7 +3813,7 @@ mod tests {
         assert_eq!((up.top(), down.top()), (win.top() + 1.0, pill.top()));
         assert_eq!(up.right(), win.right() - 1.0);
         assert_eq!(card_rect(win, true, 0.0).left(), win.left() + 1.0);
-        if CARD {
+        if card_available() {
             assert_eq!((up.bottom(), down.top(), down.bottom()), (pill.bottom(), pill.top(), win.bottom() - 1.0));
         }
     }

@@ -1576,6 +1576,25 @@ impl Window {
         let _span = tracing::debug_span!("winit::Window::set_cursor_hittest", hittest).entered();
         self.window.maybe_wait_on_main(|w| w.set_cursor_hittest(hittest))
     }
+
+    // ytm-rs: expose `wl_surface.set_input_region` so the Wayland mini player pill can
+    // clip pointer input to the visible pill rectangle.
+    /// Restrict pointer input to a physical-pixel rectangle `(left, top, right, bottom)`,
+    /// or `None` to accept input over the whole window.
+    #[cfg(all(
+        unix,
+        not(any(
+            target_os = "redox",
+            target_family = "wasm",
+            target_os = "android",
+            target_os = "ios",
+            target_os = "macos"
+        ))
+    ))]
+    #[inline]
+    pub fn set_input_region(&self, rect: Option<(i32, i32, i32, i32)>) -> Result<(), ExternalError> {
+        self.window.maybe_wait_on_main(|w| w.set_input_region(rect))
+    }
 }
 
 /// Monitor info functions.

@@ -2012,12 +2012,13 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         use super::pages as p;
         use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
-        widgets::menu_body(ui, 248.0);
-        let pad = 10.0;
-        ui.add_space(6.0);
+        use crate::audio::reverb::RoomSize;
+        let back = crate::tr!("ui-back-normal");
+        widgets::menu_body(ui, card_width(ui, &[&Vibe::ALL.map(Vibe::label)[..2], &Vibe::ALL.map(Vibe::label)[2..], &RoomSize::ALL.map(RoomSize::label), &[back]]));
+        ui.add_space(CARD_PAD);
         if let Some(why) = unused {
             ui.horizontal(|ui| {
-                ui.add_space(pad);
+                ui.add_space(CARD_PAD);
                 ui.add(egui::Label::new(egui::RichText::new(why).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
             });
             ui.add_space(6.0);
@@ -2027,7 +2028,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             for pair in Vibe::ALL.chunks(2) {
                 card_chips(ui, pair, |v| (v.label(), v.tempo(now) == now), |v| app.set_tempo(v.tempo(now)));
                 // As far apart as the chips beside each other.
-                ui.add_space(4.0);
+                ui.add_space(CARD_GAP - ui.spacing().item_spacing.y);
             }
             ui.add_space(4.0);
             tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
@@ -2042,11 +2043,14 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             tempo_slider(ui, crate::tr!("settings-reverb"), &p::effect_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
             app.reverb = reverb.round() as u8;
             let now = app.reverb_room;
-            card_chips(ui, &crate::audio::reverb::RoomSize::ALL, |room| (room.label(), room == now), |room| app.reverb_room = room);
-            widgets::menu_divider(ui);
+            card_chips(ui, &RoomSize::ALL, |room| (room.label(), room == now), |room| app.reverb_room = room);
+            ui.add_space(8.0);
+            let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(line.shrink2(vec2(CARD_PAD, 0.0)), 0.0, theme::glass_panel(0.08));
+            ui.add_space(2.0);
             ui.add_enabled_ui(app.current().is_some(), |ui| {
                 let mut on = remembered;
-                if p::switch_row(ui, icon::MUSIC, &mut on, crate::tr!("player-remember-song"), None).changed() {
+                if card_switch(ui, &mut on, crate::tr!("player-remember-song")).changed() {
                     app.set_song_remembered(on);
                 }
             });
@@ -2056,35 +2060,93 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
                 if normal {
                     ui.multiply_opacity(0.4);
                 }
-                if widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-back-normal")) {
+                let mut reset = false;
+                card_chips(ui, &[()], |()| (back, false), |()| reset = true);
+                if reset {
                     app.set_tempo(app.sound().tempo.normal());
+                    ui.close();
                 }
             });
         });
-        ui.add_space(4.0);
+        ui.add_space(CARD_PAD);
     });
 }
 
-/// A row of the speed card's chips, sharing the sliders' width: `look` is one's label and
-/// whether it's the one set.
+/// The speed card's room on each side, inside the menu's own: everything in it starts and
+/// ends there.
+const CARD_PAD: f32 = 10.0;
+/// Between chips, beside each other and in rows.
+const CARD_GAP: f32 = 6.0;
+
+/// How wide the speed card is for these rows of chips: with each row's chips alike as long as
+/// that's not too wide, else wide enough for their labels.
+fn card_width(ui: &Ui, rows: &[&[&str]]) -> f32 {
+    let need = |row: &&[&str]| {
+        let widths: Vec<f32> = row.iter().map(|label| widgets::chip_width(ui, label)).collect();
+        let around = CARD_GAP * (row.len() - 1) as f32 + CARD_PAD * 2.0;
+        let alike = widths.iter().copied().fold(0.0, f32::max) * row.len() as f32 + around;
+        if alike <= 300.0 { alike } else { widths.iter().sum::<f32>() + around }
+    };
+    rows.iter().map(need).fold(248.0, f32::max).ceil()
+}
+
+/// A row's `room` shared out: alike, but for the ones whose label `needs` more than that.
+fn share_out(needs: &[f32], room: f32) -> Vec<f32> {
+    let mut wide = vec![false; needs.len()];
+    loop {
+        let taken: f32 = needs.iter().zip(&wide).filter(|(_, w)| **w).map(|(n, _)| n).sum();
+        let each = (room - taken) / wide.iter().filter(|w| !**w).count().max(1) as f32;
+        match (0..needs.len()).find(|&i| !wide[i] && needs[i] > each + 0.01) {
+            Some(i) => wide[i] = true,
+            None => return needs.iter().zip(wide).map(|(n, w)| if w { *n } else { each }).collect(),
+        }
+    }
+}
+
+/// A row of the speed card's chips, as wide together as the sliders: `look` is one's label
+/// and whether it's the one set.
 fn card_chips<T: Copy>(ui: &mut Ui, all: &[T], look: impl Fn(T) -> (&'static str, bool), mut pick: impl FnMut(T)) {
-    let (pad, gap) = (10.0, 6.0);
     ui.horizontal(|ui| {
-        ui.add_space(pad);
-        ui.spacing_mut().item_spacing.x = gap;
-        let each = (ui.available_width() - pad - gap * (all.len() - 1) as f32) / all.len() as f32;
-        for &one in all {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(CARD_PAD);
+        let needs: Vec<f32> = all.iter().map(|&one| widgets::chip_width(ui, look(one).0)).collect();
+        let room = ui.available_width() - CARD_PAD - CARD_GAP * (all.len() - 1) as f32;
+        for (i, (&one, width)) in all.iter().zip(share_out(&needs, room)).enumerate() {
+            if i > 0 {
+                ui.add_space(CARD_GAP);
+            }
             let (label, on) = look(one);
-            if widgets::chip_at_least(ui, label, on, each).clicked() {
+            if widgets::chip_at_least(ui, label, on, width).clicked() {
                 pick(one);
             }
         }
     });
 }
 
+/// A switch of the speed card's, laid out as its sliders are: the name where theirs start,
+/// the switch where they end.
+fn card_switch(ui: &mut Ui, on: &mut bool, label: &str) -> egui::Response {
+    const SWITCH: f32 = 32.0;
+    let text = ui.painter().layout(label.to_owned(), theme::semibold(13.5), theme::text(), ui.available_width() - CARD_PAD * 2.0 - SWITCH - 10.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), (text.size().y + 16.0).max(34.0)), Sense::click());
+    let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, label));
+    let row = rect.shrink2(vec2(CARD_PAD, 0.0));
+    let at = Rect::from_center_size(pos2(row.right() - SWITCH / 2.0, row.center().y), vec2(SWITCH, 18.0));
+    super::pages::paint_switch(ui, &resp, at, value);
+    widgets::focus_ring(ui, &resp, at.expand(2.0), 11.0);
+    ui.painter().galley(pos2(row.left(), row.center().y - text.size().y / 2.0), text, theme::text());
+    resp
+}
+
 /// One of the speed card's sliders: its name and value over it.
 fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, f32, f32), home: f32) {
-    let pad = 10.0;
+    let pad = CARD_PAD;
     ui.horizontal(|ui| {
         ui.add_space(pad);
         ui.label(egui::RichText::new(name).font(theme::semibold(13.5)).color(theme::text()));
@@ -3921,6 +3983,18 @@ mod tests {
     use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, corner_inset, cover_least_x, cover_play_rect, dislike_fits, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx, transport_half};
 
     /// The bars take a flat page colour, and are unchanged without one.
+    #[test]
+    fn a_long_label_takes_its_room_from_the_other_chips_not_from_beside_them() {
+        use super::share_out;
+        // They fit alike.
+        assert_eq!(share_out(&[60.0, 50.0, 70.0], 216.0), [72.0; 3]);
+        // "Big hall" needs more: the row still ends where the sliders do.
+        assert_eq!(share_out(&[64.0, 50.0, 76.0], 216.0), [70.0, 70.0, 76.0]);
+        // Two long ones, the second only once the first has its room.
+        assert_eq!(share_out(&[100.0, 40.0, 70.0], 216.0), [100.0, 46.0, 70.0]);
+        assert_eq!(share_out(&[80.0], 228.0), [228.0]);
+    }
+
     #[test]
     fn bars_follow_a_flat_background() {
         let look = &crate::preset::all()[0];

@@ -1200,6 +1200,8 @@ pub struct App {
     bg_time: f64,
     /// Clock of a theme's turning or pulsing cover, at Background speed.
     layer_time: f64,
+    /// Clock of a theme's floating lights, at Background speed. Frozen while paused, as `bg_time`.
+    drift_time: f64,
     last_frame: f64,
     search_rect: Option<egui::Rect>,
     search_focused: bool,
@@ -2047,6 +2049,7 @@ impl App {
             hotkeys,
             bg_time: 0.0,
             layer_time: 0.0,
+            drift_time: 0.0,
             last_frame: 0.0,
             search_rect: None,
             search_focused: false,

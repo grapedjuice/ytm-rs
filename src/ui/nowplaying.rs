@@ -285,8 +285,11 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         super::shell::vgradient(&painter, rect, theme::shade((0.18 * k).min(0.95)), theme::shade((0.42 * k).min(0.95)));
     }
     if themed {
-        for o in &b.overlays {
-            super::shell::overlay_light(&painter, rect, o, app.accent_color());
+        for (i, o) in b.overlays.iter().enumerate() {
+            super::shell::overlay_light(&painter, rect, o, o.drift_at(i, app.drift_time), app.accent_color());
+        }
+        if app.anim_bg && app.playing() && b.overlays.iter().any(|o| o.drifts()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
     if themed && app.ambient_light && app.shown_video().is_some() {

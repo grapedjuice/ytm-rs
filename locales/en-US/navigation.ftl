@@ -78,6 +78,10 @@ nav-no-uploads = No uploads yet
 nav-open-folder = Open folder
 nav-kept-playlists = Kept playlists
 nav-all-downloads = All downloads
+# A Library tab, with the songs Settings › Storage › Keep played songs on disk has kept.
+nav-cached = Cached
+nav-cached-desc = Songs you've played, kept on this computer so they play without internet. When the space for them is full, the ones you haven't played for longest make room.
+nav-no-cached = No songs kept yet. The ones you play from now on show up here.
 nav-offline-track-missing = File unavailable
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
 nav-no-downloads = No downloads yet. Download a song from its ⋮ menu, or a whole album or playlist from its page.

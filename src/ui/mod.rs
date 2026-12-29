@@ -4210,6 +4210,9 @@ struct Session {
     /// Songs the user explicitly queued (`Entry::queued`), kept across restarts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queued: Vec<String>,
+    /// Songs that joined after the queue started (autoplay's, or added).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joined: Vec<String>,
     /// Started from a hidden artist's own page or album (`Queue::hidden_asked`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden_asked: bool,

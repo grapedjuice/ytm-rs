@@ -1105,6 +1105,7 @@ pub struct App {
     classic_titlebar: bool,
     /// Now playing can show Up next in a column beside the lyrics.
     np_queue_beside: bool,
+    np_playlist: bool,
     /// The player bar leaves while now playing shows lyrics (`nowplaying::tuck_bar`), how far
     /// out of the window it is (0..1), and when something last held it there.
     lyrics_hide_bar: bool,
@@ -2003,6 +2004,7 @@ impl App {
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
+            np_playlist: get("np_playlist").is_some_and(|v| v == "1"),
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
             bar_away: 0.0,
             bar_held: 0.0,
@@ -3970,6 +3972,7 @@ impl App {
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
+        storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));

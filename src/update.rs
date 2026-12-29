@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/aeri/releases";
+const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/aeri/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/grapedjuice/aeri/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -1244,6 +1244,15 @@ name=io.github.grapedjuice.ytm-rs
             assert_eq!(asset_name("ytm-rs", kind, "0.4.1", os, arch), stable);
             assert_eq!(asset_name("ytm-rs", kind, "0.4.1-nightly.20261126", os, arch), nightly);
         }
+    }
+
+    #[test]
+    fn appimage_asset_name_uses_aarch64() {
+        assert_eq!(asset_name("aeri", Kind::AppImage, "0.5.1", "linux", "aarch64"), "aeri-0.5.1-linux-aarch64.AppImage");
+        assert_eq!(
+            asset_name("aeri", Kind::AppImage, "0.5.1-nightly.20261226", "linux", "aarch64"),
+            "aeri-0.5.1-nightly.20261226-linux-aarch64.AppImage"
+        );
     }
 
     /// The app's own name first, and the old one where a release has no other.

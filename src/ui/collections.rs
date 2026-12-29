@@ -24,11 +24,49 @@ fn playlist_label(id: &str, opened_show: bool) -> &'static str {
 
 impl App {
     /// What the queue was started from, while the song playing is one of it: what kind
-    /// of thing it is, its name, and where it opens.
-    pub(super) fn playing_from(&self) -> Option<(&'static str, String, Target)> {
-        let source = self.queue_source.as_ref().filter(|_| !self.queue.plays_elsewhere())?;
-        let (label, name) = self.source_label_and_name(source)?;
-        Some((label, name, source.clone()))
+    /// of thing it is, its name, and where it opens (if it has a page to open).
+    pub(super) fn playing_from(&self) -> Option<(&'static str, String, Option<super::PlayingOrigin>)> {
+        if self.queue.current_entry().is_some_and(|e| e.queued) {
+            return Some((crate::tr!("player-playing-from"), crate::tr!("ui-queue").to_owned(), None));
+        }
+        if !self.queue.plays_elsewhere() {
+            if let Some(source) = self.queue_source.as_ref()
+                && let Some((label, name)) = self.source_label_and_name(source)
+            {
+                return Some((label, name, Some(super::PlayingOrigin::Target(source.clone()))));
+            }
+            if let Some(list) = self.queue_list.as_ref() {
+                match list {
+                    QueueList::History => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-history").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::History)))));
+                    }
+                    QueueList::Uploads => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-uploads").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Uploads)))));
+                    }
+                    QueueList::Downloads => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("settings-downloads").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Downloads)))));
+                    }
+                    QueueList::Cached => {
+                        return Some((crate::tr!("player-playing-library"), crate::tr!("nav-cached").to_owned(), Some(super::PlayingOrigin::Page(super::Page::Library(super::LibTab::Cached)))));
+                    }
+                    QueueList::Offline(id) => {
+                        let name = self
+                            .source_label_and_name(&Target::Playlist(id.clone()))
+                            .map(|(_, n)| n)
+                            .unwrap_or_else(|| crate::tr!("settings-downloads").to_owned());
+                        return Some((playlist_label(id, false), name, Some(super::PlayingOrigin::OfflinePlaylist(id.clone()))));
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(query) = self.played_search.as_ref().filter(|q| !q.trim().is_empty()) {
+                return Some((crate::tr!("player-playing-search"), query.clone(), Some(super::PlayingOrigin::Page(super::Page::Search(query.clone())))));
+            }
+        }
+        if let Some(name) = self.played_radio.as_ref().filter(|n| !n.trim().is_empty()) {
+            return Some((crate::tr!("player-playing-radio"), name.clone(), None));
+        }
+        None
     }
 
     pub(super) fn source_label_and_name(&self, source: &Target) -> Option<(&'static str, String)> {
@@ -304,6 +342,7 @@ impl App {
         let target = if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) };
         self.queue_list = QueueList::of(&target);
         self.queue_source = Some(target);
+        self.played_radio = None;
         let tracks = self.listed(tracks);
         if shuffled {
             self.play_shuffled(tracks, fill);
@@ -553,7 +592,7 @@ impl App {
     }
 
     /// The backend checks its queue and the files before deciding what still needs to go.
-    fn download_kept(&mut self, id: &str, tracks: &[Track]) {
+    pub(super) fn download_kept(&mut self, id: &str, tracks: &[Track]) {
         if !self.wants_downloaded(id) {
             return;
         }
@@ -602,6 +641,11 @@ impl App {
     fn fill_queue(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
         let tracks: Vec<Entry> = tracks.into_iter().zip(set_ids.into_iter().chain(std::iter::repeat(None))).map(|(t, s)| Entry::listed(t, id, s)).collect();
         let playing_it = self.queue_source == Some(Target::Playlist(id.to_owned()));
+        self.fill_queue_with(id, load, tracks, more, playing_it);
+    }
+
+    /// As `Queue::fill_from`, going on to them if playback was waiting.
+    pub(super) fn fill_queue_with(&mut self, id: &str, load: u64, tracks: Vec<Entry>, more: bool, playing_it: bool) {
         let saved = match &mut self.undo {
             Some(super::undo::Undo::Queue(saved)) => Some(saved),
             _ => None,

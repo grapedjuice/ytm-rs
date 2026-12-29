@@ -66,12 +66,19 @@ player-pitch-semitones = { $count ->
    *[other] { $pitch } півтону
 }
 player-reverb-amount = Реверберація { $percent }%
+player-bass-amount = Бас +{ $percent }%
+player-vibe-slowed = Slowed
+player-vibe-daycore = Daycore
+player-vibe-nightcore = Nightcore
+player-vibe-sped-up = Прискорено
 player-sound-saved = Збережено для цього треку
 player-remember-song = Запам’ятати для цього треку
 player-playing-playlist = Зі списку відтворення
 player-playing-album = З альбому
 player-playing-artist = Зі сторінки виконавця
 player-playing-podcast = З подкасту
+player-playing-library = Відтворення з медіатеки
+player-playing-search = Відтворення з пошуку
 player-shuffle-on = Увімкнути перемішування
 player-shuffle-off = Вимкнути перемішування
 player-repeat-off = Вимкнути повтор

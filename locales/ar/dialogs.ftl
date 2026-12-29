@@ -134,3 +134,17 @@ dialog-move-downloads-to = المجلد الجديد
 dialog-move-downloads = نقل إلى Aeri
 dialog-move-downloads-keep = إبقاء المجلد القديم
 dialog-move-downloads-moving = جارٍ نقل الموسيقى…
+dialog-pair-phone-title = إقران هاتف
+dialog-pair-phone-body = على هاتفك، افتح الإعدادات › الكمبيوتر واكتب هذا الرمز. يظل صالحاً لمدة دقيقتين.
+dialog-pair-phone-left = متبقٍ { $time }
+dialog-pair-phone-out = انتهت صلاحية هذا الرمز.
+dialog-pair-phone-new = رمز جديد
+dialog-pair-phone-address =
+    { $count ->
+        [zero] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب هذا العنوان هناك: { $address }
+        [one] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب هذا العنوان هناك: { $address }
+        [two] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذين العنوانين هناك: { $address }
+        [few] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
+        [many] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
+       *[other] إذا لم يظهر هذا الكمبيوتر في قائمة هاتفك، فاكتب أحد هذه العناوين هناك: { $address }
+    }

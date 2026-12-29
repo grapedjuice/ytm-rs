@@ -68,6 +68,8 @@ pub enum Req {
     Playlist { id: String, load: u64, stream: bool },
     Library,
     History,
+    /// The next page of listening history, by its token.
+    HistoryMore(String),
     /// Listen again's own page (the More button on its Home shelf), by its browse params.
     ListenAgain(Option<String>, u64),
     /// The next page of Listen again's own page, by its token.
@@ -123,9 +125,11 @@ pub enum Req {
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `roman` and
-    /// `translate`: which of them is showing. `generation` comes back with the answer, so
-    /// one about lines the lyrics no longer are is never shown.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, roman: bool, translate: bool, generation: u64 },
+    /// `translate`: which of them is showing. `fallback_target`: used when the lyrics
+    /// are detected to already be in `target` despite missing or wrong provider metadata.
+    /// `generation` comes back with the answer, so one about lines the lyrics no longer
+    /// are is never shown.
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, fallback_target: Option<String>, roman: bool, translate: bool, generation: u64 },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -188,6 +192,8 @@ pub enum Req {
     SortPlaylist { id: String, actions: serde_json::Value },
     /// `done`: the Add to playlist dialog's Done sent it.
     AddToPlaylist { playlist_id: String, tracks: Vec<Track>, duplicates: ytm::Duplicates, done: bool },
+    /// A remote controller asked to add one song; answered directly on its socket.
+    RemoteAddToPlaylist { playlist_id: String, video_id: String, reply: crate::remote::Reply },
     /// Which of the account's playlists have the song, for the Add to playlist dialog's ticks.
     PlaylistsWith(String),
     /// `(videoId, setVideoId)` entries to take out of the playlist (a song without its
@@ -200,6 +206,9 @@ pub enum Req {
     DeleteUpload { entity: String, title: String },
     /// A song's credits (its menu's Song info); a music video's are its song's.
     Credits(Track),
+    /// The day a video was uploaded, for Song info: apart from the credits, so neither waits
+    /// for the other.
+    UploadDate(String),
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
@@ -207,6 +216,8 @@ pub enum Req {
     SaveToLibrary { target: Target, save: bool },
     /// Pin a Listen again item to the Speed dial (`pin`), or unpin it.
     SpeedDial { target: Target, pin: bool },
+    /// Stop recommending a Home item, by the token its menu carried.
+    NotInterested { target: Target, token: String },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
     Logout,
@@ -228,7 +239,7 @@ impl Req {
             Req::Artist(_) | Req::ArtistReleases { .. } => crate::tr!("ui-artist"),
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
-            Req::History => crate::tr!("nav-history"),
+            Req::History | Req::HistoryMore(_) => crate::tr!("nav-history"),
             Req::ListenAgain(..) | Req::ListenAgainMore(_) => crate::tr!("nav-listen-again"),
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
@@ -264,18 +275,19 @@ impl Req {
             Req::CreatePlaylist { .. } => crate::tr!("transfer-create-playlist"),
             Req::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
             Req::SortPlaylist { .. } => crate::tr!("ui-sort"),
-            Req::AddToPlaylist { .. } | Req::PlaylistsWith(_) => crate::tr!("ui-add-playlist"),
+            Req::AddToPlaylist { .. } | Req::RemoteAddToPlaylist { .. } | Req::PlaylistsWith(_) => crate::tr!("ui-add-playlist"),
             Req::RemoveFromPlaylist { .. } => crate::tr!("ui-remove-playlist"),
             Req::MoveInPlaylist { .. } => crate::tr!("backend-move-playlist"),
             Req::DeletePlaylist(_) => crate::tr!("dialog-delete-playlist"),
             Req::DeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
-            Req::Credits(_) => crate::tr!("ui-song-info"),
+            Req::Credits(_) | Req::UploadDate(_) => crate::tr!("ui-song-info"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
             Req::SaveToLibrary { save: true, .. } => crate::tr!("ui-save-library"),
             Req::SaveToLibrary { save: false, .. } => crate::tr!("ui-remove-library"),
             Req::SpeedDial { pin: true, .. } => crate::tr!("widget-pin-speed-dial"),
             Req::SpeedDial { pin: false, .. } => crate::tr!("widget-unpin-speed-dial"),
+            Req::NotInterested { .. } => crate::tr!("widget-not-interested"),
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
@@ -287,12 +299,12 @@ impl Req {
     /// listener asked for. Some are asked for without a visit: Home and the library at
     /// launch, the playlists kept downloaded.
     fn browses(&self) -> bool {
-        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore(..) | Req::Mood(_) | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::Playlist { .. } | Req::Library | Req::History | Req::ListenAgain(..) | Req::ListenAgainMore(_) | Req::Uploads)
+        matches!(self, Req::Home(..) | Req::MoreQuickPicks(_) | Req::Explore(..) | Req::Mood(_) | Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } | Req::Album { .. } | Req::Artist(_) | Req::Playlist { .. } | Req::Library | Req::History | Req::HistoryMore(_) | Req::ListenAgain(..) | Req::ListenAgainMore(_) | Req::Uploads)
     }
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::Waveform { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::HistoryMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::Waveform { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_) | Req::RemoteAddToPlaylist { .. })
     }
 }
 
@@ -670,7 +682,9 @@ pub enum Resp {
     Artist(ArtistPage),
     ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
     Library(Library),
-    History(Vec<Track>),
+    History(ytm::HistoryPage),
+    /// The next page of listening history; `token` is the page it was asked by.
+    HistoryMore { token: String, tracks: Vec<Track>, continuation: Option<String> },
     /// Listen again's own page; `params` are those it was asked with.
     ListenAgain { params: Option<String>, asked: u64, page: ytm::ListenAgainPage },
     /// The next page of Listen again's own page; `token` is the page it was asked by.
@@ -718,7 +732,9 @@ pub enum Resp {
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
-    LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras, generation: u64 },
+    /// `asked_target` is the requested target before any detected-language fallback; `target`
+    /// is the language actually used.
+    LyricsExtras { video_id: String, source: String, asked_target: String, target: String, extras: crate::translate::Extras, generation: u64 },
     /// `None`: there's no cover to take colours from (the song has none, or it couldn't
     /// be fetched).
     Art { key: String, art: Option<Art> },
@@ -765,8 +781,12 @@ pub enum Resp {
     /// A removal from the library answered: `Ok`, the list it changed; `Err`, why YouTube
     /// Music didn't take it, though it's gone from here already.
     RemovedFromLibrary { target: Target, result: Result<String, String> },
+    /// The songs kept on disk as they played, the last played first.
+    KeptSongs(Vec<Track>),
     /// `done`, here and below: an answer to an add the Add to playlist dialog's Done sent.
     AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String>, done: bool },
+    /// Answer to a remote controller's `add_to_playlist`.
+    RemoteAddResult { playlist_id: String, video_id: String, status: crate::remote::PlaylistStatus, error: Option<String>, reply: crate::remote::Reply },
     /// None of `tracks` went in: some are in the playlist already ([`ytm::Duplicates::Ask`]).
     AlreadyInPlaylist { id: String, tracks: Vec<Track>, done: bool },
     /// The playlists that have the song (`None`: YouTube Music didn't say).
@@ -776,6 +796,8 @@ pub enum Resp {
     /// `video_id`: the track they were asked for; `credits` is None if they couldn't be
     /// loaded, which Song info says, as it still has the rest to show.
     Credits { video_id: String, credits: Option<Vec<ytm::Credit>> },
+    /// `day`: since 1970-01-01, None if YouTube didn't say.
+    UploadDate { video_id: String, day: Option<i64> },
     Collaboration(ytm::Collaboration),
     /// Playback for `generation` failed before reaching the audio engine. `without_premium`:
     /// no stream was found, and the signed-in account is known not to have Premium, which
@@ -793,6 +815,9 @@ pub enum Resp {
     SearchForgotten,
     /// A Speed dial pin taken (true) or removed (false).
     SpeedDialChanged { pinned: bool },
+    /// YouTube Music won't recommend it any more (`ok`), so it goes from Home, or the
+    /// request failed and it can be asked again.
+    NotInterested { target: Target, ok: bool },
     Error(String),
     /// A request failed because YouTube Music can't be reached at all (no connection):
     /// one plain message for all of them, not each one's error (#353). `browsing`: it only
@@ -818,6 +843,7 @@ impl Resp {
                 | Resp::SearchMore { .. }
                 | Resp::Library(_)
                 | Resp::History(_)
+                | Resp::HistoryMore { .. }
                 | Resp::ListenAgain { .. }
                 | Resp::ListenAgainMore { .. }
                 | Resp::Uploads(_)
@@ -832,6 +858,7 @@ impl Resp {
                 | Resp::LikeProgress { .. }
                 | Resp::LikedMany { .. }
                 | Resp::AddedToPlaylist { .. }
+                | Resp::RemoteAddResult { .. }
                 | Resp::AlreadyInPlaylist { .. }
                 | Resp::PlaylistsWith { .. }
                 | Resp::Artist(_)
@@ -841,6 +868,7 @@ impl Resp {
                 | Resp::Related { .. }
                 | Resp::Suggestions { .. }
                 | Resp::SpeedDialChanged { .. }
+                | Resp::NotInterested { .. }
                 | Resp::RemovedFromLibrary { .. }
         )
     }
@@ -1701,6 +1729,10 @@ impl Backend {
             Req::SearchMore { query, scope, section, token } => Some((query.clone(), *scope, *section, token.clone())),
             _ => None,
         };
+        let history_more = match &req {
+            Req::HistoryMore(token) => Some(token.clone()),
+            _ => None,
+        };
         let listen_again_more = match &req {
             Req::ListenAgainMore(token) => Some(token.clone()),
             _ => None,
@@ -1716,6 +1748,10 @@ impl Backend {
         // A subscribe always answers as `Resp::Subscribed`, which lets the next one go.
         let subscribe = match &req {
             Req::Subscribe { channel_id, on } => Some((channel_id.clone(), *on)),
+            _ => None,
+        };
+        let not_interested = match &req {
+            Req::NotInterested { target, .. } => Some(target.clone()),
             _ => None,
         };
         let this = self.clone();
@@ -1769,6 +1805,12 @@ impl Backend {
                 let _ = this.tx.send(Resp::SearchMore { query, scope, section, token, tracks: Vec::new(), continuation: None });
             }
             // A failed continuation ends its list where it is, so it stops waiting for one.
+            if let Some(token) = history_more
+                && !matches!(resp, Some(Resp::HistoryMore { .. }))
+            {
+                let _ = this.tx.send(Resp::HistoryMore { token, tracks: Vec::new(), continuation: None });
+                this.wake();
+            }
             if let Some(token) = listen_again_more
                 && !matches!(resp, Some(Resp::ListenAgainMore { .. }))
             {
@@ -1780,6 +1822,13 @@ impl Backend {
             {
                 let _ = this.tx.send(Resp::ArtistReleases { id, asked, shelf, page: None });
                 this.wake();
+            }
+            // However it failed, the item can be marked again. (Another account's sign-in
+            // clears what waits, so nothing is said of the last one's.)
+            if let Some(target) = not_interested
+                && !matches!(resp, Some(Resp::NotInterested { .. }))
+            {
+                this.send_as_of(Resp::NotInterested { target, ok: false }, epoch);
             }
             let radio_failed = radio_ask.filter(|_| !matches!(resp, Some(Resp::Radio { .. })));
             if resp.is_some() || kept.is_some() || radio_failed.is_some() {
@@ -1919,6 +1968,10 @@ impl Backend {
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),
+                Req::HistoryMore(token) => {
+                    let page = ytm::history_more(api, &token).await?;
+                    Resp::HistoryMore { token, tracks: page.tracks, continuation: page.continuation }
+                }
                 Req::ListenAgain(params, asked) => {
                     let page = ytm::listen_again(api, params.as_deref(), me).await?;
                     Resp::ListenAgain { params, asked, page }
@@ -2099,10 +2152,11 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target, roman, translate, generation } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, fallback_target, roman, translate, generation } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target, roman, translate).await else { return Ok(None) };
-                    Resp::LyricsExtras { video_id, source, target, extras, generation }
+                    let asked_target = target;
+                    let Some((target, extras)) = self.translate.extras(&key, &lines, lang.as_deref(), &asked_target, fallback_target.as_deref(), roman, translate).await else { return Ok(None) };
+                    Resp::LyricsExtras { video_id, source, asked_target, target, extras, generation }
                 }
                 Req::Art { key, url } => {
                     let art = async {
@@ -2421,6 +2475,17 @@ impl Backend {
                         }
                     }
                 }
+                Req::RemoteAddToPlaylist { playlist_id, video_id, reply } => {
+                    let (status, error) = match ytm::add_videos(api, &playlist_id, std::slice::from_ref(&video_id), ytm::Duplicates::Ask).await {
+                        Ok(true) => (crate::remote::PlaylistStatus::Success, None),
+                        Ok(false) => (crate::remote::PlaylistStatus::AlreadyExists, None),
+                        Err(e) => {
+                            log::warn!("remote add to playlist failed: {e:#}");
+                            (crate::remote::PlaylistStatus::Error, Some(e.to_string()))
+                        }
+                    };
+                    Resp::RemoteAddResult { playlist_id, video_id, status, error, reply }
+                }
                 Req::PlaylistsWith(video_id) => {
                     let ids = ytm::playlists_with(api, &video_id).await.inspect_err(|e| log::warn!("playlists with {video_id}: {e:#}")).ok();
                     Resp::PlaylistsWith { video_id, ids }
@@ -2471,6 +2536,13 @@ impl Backend {
                         .ok();
                     Resp::Credits { video_id: t.id, credits }
                 }
+                Req::UploadDate(video_id) => {
+                    let day = innertube::upload_date(&self.http(), &video_id).await
+                        .inspect_err(|e| log::warn!("upload date of {video_id}: {e:#}"))
+                        .ok()
+                        .flatten();
+                    Resp::UploadDate { video_id, day }
+                }
                 Req::Collaboration(id) => Resp::Collaboration(ytm::collaboration(api, &id).await?),
                 Req::SetCollaboration { info, change } => {
                     ytm::set_collaboration(api, &info, change).await?;
@@ -2511,6 +2583,10 @@ impl Backend {
                 Req::SpeedDial { target, pin } => {
                     ytm::set_speed_dial(api, &target, pin).await?;
                     Resp::SpeedDialChanged { pinned: pin }
+                }
+                Req::NotInterested { target, token } => {
+                    ytm::send_not_interested(api, &token).await?;
+                    Resp::NotInterested { target, ok: true }
                 }
                 Req::Subscribe { channel_id, on } => {
                     let result = ytm::set_subscribed(api, &channel_id, on).await;
@@ -2788,8 +2864,17 @@ impl Backend {
                 give_up(found);
                 return Ok(());
             }
+            let found = found?;
+            // A live stream opened ahead falls behind the broadcast (`stream_usable` rejects it),
+            // so don't start polling its playlist in the background.
+            if matches!(&found, Found::Url(_, s) if matches!(s.media, stream::Media::LiveHls(_))) {
+                if let Some((_, old)) = prefetched.take() {
+                    old.cancel();
+                }
+                return Ok(());
+            }
             log::debug!("prefetch {video_id}{}", if restored.is_some() { " (last session's song)" } else { "" });
-            let shared = self.start_stream(&video_id, found?, true);
+            let shared = self.start_stream(&video_id, found, true);
             if let Some((_, old)) = prefetched.replace((video_id.clone(), shared.clone())) {
                 old.cancel();
             }
@@ -3250,9 +3335,10 @@ impl Backend {
         // Starting mid-song needs the seekable decoder (it waits for every fragment
         // header); from the top, the non-seekable one starts sooner. A live stream has no
         // place to go back to: it's picked up where the broadcast is now.
+        // One that goes on from another device is always partway in by now, unless it's live.
         let live = shared.is_live();
         let at = if live { std::time::Duration::ZERO } else { at };
-        let seek = !at.is_zero();
+        let seek = !at.is_zero() || (!live && self.audio.status.joins(generation));
         let shared2 = shared.clone();
         // Refused before it started: it opens again, from the next source in line.
         let reopen = (self.clone(), listed.to_owned(), report);
@@ -3261,7 +3347,9 @@ impl Backend {
         let open = move || -> anyhow::Result<(crate::audio::TrackDecoder, std::time::Duration)> {
             let mut d = stream::decoder(shared.clone(), seek)?;
             let mut place = |at| rodio::Source::try_seek(&mut d, at).map_err(|e| anyhow::anyhow!("seek: {e}"));
-            let mut at = at;
+            // It has played on there while this loaded (a live broadcast is just where it is).
+            let length = Some(shared.length_ms()).filter(|ms| *ms > 0).map(std::time::Duration::from_millis);
+            let mut at = if live { at } else { status.joined_at(generation, at, length) };
             if let Some(now) = status.carried_at(generation).filter(|_| !live) {
                 at = join_preview(now, shared.length_ms(), || status.carried_at(generation), place)?;
             } else if seek {
@@ -3342,7 +3430,7 @@ impl Backend {
             self.audio.status.wanted_gen.load(Ordering::Relaxed) == after
                 && self.audio.status.staged_gen.load(Ordering::Acquire) == generation
         };
-        if !still_staged() {
+        if !still_staged() || self.audio.status.is_live(after) {
             return Ok(());
         }
         let mut song = self.song_version(listed, song_of, PREFETCH_SONG_WAIT).await;
@@ -3375,6 +3463,12 @@ impl Backend {
             },
         };
         if !still_staged() {
+            self.cancel_if_not_current(&shared);
+            return Ok(());
+        }
+        // A live stream has no fixed start and falls behind the broadcast if opened ahead of
+        // time; normal end-of-track advance opens it fresh at the live edge.
+        if shared.is_live() {
             self.cancel_if_not_current(&shared);
             return Ok(());
         }
@@ -3415,7 +3509,7 @@ impl Backend {
                     let song_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
                     // Sing on: its vocals start now, ready when it plays.
                     let decoder = crate::sing::Sing::new(decoder, Some(shared2.clone()), std::time::Duration::ZERO, std::time::Duration::ZERO);
-                    let tempo = Box::new(crate::audio::tempo::Tempo::new(decoder, speed, std::time::Duration::ZERO, song_ms.clone()));
+                    let tempo = Box::new(this.audio.status.tempo(decoder, speed, std::time::Duration::ZERO, song_ms.clone()));
                     shared2.warm_head(std::time::Duration::from_secs(1));
                     if valid() {
                         this.audio.send(AudioCmd::QueueNext { after, generation, tempo, song_ms, shared: shared2, fallback_duration_ms });
@@ -3797,6 +3891,21 @@ impl Backend {
                 }
                 Err(why) => log::debug!("{video_id}: not kept on disk ({why:?})"),
             }
+        });
+    }
+
+    /// `track` plays: should it be kept on disk, this is what it's called.
+    pub fn name_kept_song(&self, track: Track) {
+        let dir = self.data_dir.clone();
+        self.rt.spawn_blocking(move || crate::audio_cache::remember(&dir, &track));
+    }
+
+    /// Asks for the songs kept on disk (`Resp::KeptSongs`).
+    pub fn list_kept_songs(&self) {
+        let (dir, tx, wake) = (self.data_dir.clone(), self.tx.clone(), self.wake.clone());
+        self.rt.spawn_blocking(move || {
+            let _ = tx.send(Resp::KeptSongs(crate::audio_cache::tracks(&dir)));
+            wake();
         });
     }
 
@@ -9607,7 +9716,7 @@ mod own_source_tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(to, link).unwrap();
         #[cfg(windows)]
-        assert!(std::process::Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(link).arg(to).output().unwrap().status.success());
+        crate::open::junction(link, to);
         assert!(link.join("old.part").exists(), "the link leads there");
     }
 

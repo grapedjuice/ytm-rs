@@ -93,19 +93,23 @@ fn theme_presets() {
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("theme_presets.rs"), out).unwrap();
 }
 
-// Embed every language's files (locales/<lang>/*.ftl) as a table of language and texts.
-// src/i18n.rs reads only the ones a run shows.
+// Embed every language's files (locales/<lang>/*.ftl) as a table of language, percent
+// translated and texts. src/i18n.rs reads only the ones a run shows, so the percent, which
+// takes them all, is worked out here. .github/scripts/translations.cjs counts the same way.
 fn locales() {
     let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut langs: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
     langs.sort();
+    let english = message_ids(&dir.join("en-US"));
     let mut out = String::from("&[\n");
     for lang in langs {
         println!("cargo:rerun-if-changed={}", lang.display());
         let mut files: Vec<_> = std::fs::read_dir(&lang).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ftl")).collect();
         files.sort();
-        out += &format!("    ({:?}, &[\n", lang.file_name().unwrap().to_string_lossy());
+        // Rounded down, so 100 is only ever a complete language.
+        let percent = message_ids(&lang).intersection(&english).count() * 100 / english.len();
+        out += &format!("    ({:?}, {percent}, &[\n", lang.file_name().unwrap().to_string_lossy());
         for p in files {
             println!("cargo:rerun-if-changed={}", p.display());
             out += &format!("        include_str!({:?}),\n", p.display().to_string());
@@ -114,4 +118,21 @@ fn locales() {
     }
     out += "]\n";
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("locales.rs"), out).unwrap();
+}
+
+// The ids a language's files define: a message starts a line with its id, and its other
+// lines are indented.
+fn message_ids(lang: &std::path::Path) -> std::collections::HashSet<String> {
+    let mut ids = std::collections::HashSet::new();
+    for p in std::fs::read_dir(lang).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ftl")) {
+        for line in std::fs::read_to_string(&p).unwrap().lines() {
+            if let Some((id, _)) = line.split_once('=') {
+                let id = id.trim_end_matches(' ');
+                if id.starts_with(|c: char| c.is_ascii_alphabetic()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                    ids.insert(id.to_owned());
+                }
+            }
+        }
+    }
+    ids
 }

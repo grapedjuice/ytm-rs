@@ -199,6 +199,66 @@ impl App {
         }
     }
 
+    /// The code a phone pairs by, and how long it's good for. False once it's closed, or a
+    /// phone has used it.
+    fn pair_phone_dialog(&mut self, ctx: &egui::Context) -> bool {
+        use crate::aerilink::CodeNow;
+        use egui::vec2;
+        let Some(code) = self.phones.code() else { return false };
+        let reached_at = self.phones.reached_at();
+        let accent = self.accent_color();
+        let id = egui::Id::unique("pair-phone");
+        widgets::modal_extras(ctx, id);
+        let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+            ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-title")).font(theme::bold(22.0)).color(theme::text()));
+                ui.add_space(18.0);
+                ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-pair-phone-body")).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                ui.add_space(18.0);
+                // As tall with a code as without, so the card stays as it is when its time is up.
+                let room = vec2(ui.available_width(), 88.0);
+                ui.allocate_ui_with_layout(room, egui::Layout::top_down(egui::Align::Center), |ui| {
+                    ui.set_min_height(room.y);
+                    match &code {
+                        CodeNow::Good { digits, left } => {
+                            let (a, b) = digits.split_at(digits.len() / 2);
+                            ui.label(egui::RichText::new(format!("{a} {b}")).font(theme::bold(44.0)).color(theme::text()));
+                            ui.add_space(8.0);
+                            let left = super::fmt_time(left.as_secs_f32().ceil() as u32);
+                            ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-left", time = left.as_str())).font(theme::regular(13.0)).color(theme::text_dim()));
+                        }
+                        CodeNow::Out => {
+                            ui.add_space(32.0);
+                            ui.label(egui::RichText::new(crate::tr!("dialog-pair-phone-out")).font(theme::regular(14.0)).color(theme::text()));
+                        }
+                    }
+                });
+                if !reached_at.is_empty() {
+                    ui.add_space(14.0);
+                    let line = crate::tr!("dialog-pair-phone-address", count = reached_at.len(), address = reached_at.join(", "));
+                    ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(line).font(theme::regular(12.0)).color(theme::text_faint())).wrap()));
+                }
+                ui.add_space(18.0);
+                if code == CodeNow::Out {
+                    let (again, _, cancel) = dialog_buttons(ui, crate::tr!("dialog-pair-phone-new"), None, true, accent);
+                    return (again, cancel);
+                }
+                let row = vec2(ui.available_width(), 38.0);
+                let cancel = ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked());
+                (false, cancel.inner)
+            }).inner
+        });
+        let (again, cancel) = modal.inner;
+        if again {
+            self.phones.new_code();
+        }
+        // The time left counts down.
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        !cancel && !dismissed(&modal)
+    }
+
     fn draw_active_dialog(&mut self, ctx: &egui::Context) {
         if let Some(Dialog::ConfirmClearCache) = &self.dialog {
             let body = match self.storage.known() {
@@ -223,6 +283,12 @@ impl App {
                 }
                 Some(false) => self.dialog = None,
                 None => {}
+            }
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::PairPhone)) {
+            if !self.pair_phone_dialog(ctx) {
+                self.dialog = None;
             }
             return;
         }
@@ -300,25 +366,17 @@ impl App {
             let (mut body_done, mut closed) = (false, false);
             // Not drawn once another song plays, so nothing is searched or saved for it.
             if !song_changed {
-                let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
                 let mut open = true;
                 let size = egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0));
-                let window = egui::Window::new(crate::tr!("dialog-lyrics-title"))
-                    .id(id)
-                    .fixed_size(size)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                    .open(&mut open)
-                    .show(ctx, |ui| {
-                        egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                            // The window sizes to what it holds: a set height, so the
-                            // results list below the buttons has the rest of it.
-                            ui.set_height(size.y - 24.0);
-                            body_done = self.manual_lyrics_dialog(ui, d, accent);
-                        });
+                let window = manual_lyrics_window(&d.video_id, size, &mut open).show(ctx, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        // The window sizes to what it holds: a set height, so the
+                        // results list below the buttons has the rest of it.
+                        ui.set_height(size.y - 24.0);
+                        body_done = self.manual_lyrics_dialog(ui, d, accent);
                     });
+                });
                 closed = window.is_none() || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape));
             }
             if lyrics_search_stays(song_changed, body_done, closed) {
@@ -336,6 +394,7 @@ impl App {
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
             Dialog::ConfirmClearHistory => crate::tr!("settings-clear-history"),
+            Dialog::PairPhone => crate::tr!("dialog-pair-phone-title"),
             Dialog::ConfirmSource(_) => crate::tr!("dialog-add-source"),
             Dialog::ConfirmTheme(_) => crate::tr!("dialog-theme-link-title"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
@@ -372,7 +431,7 @@ impl App {
                 Dialog::Description { .. } => 8,
                 Dialog::ManualLyrics(_) => 9,
                 Dialog::ThemeUpdates(_) => 10,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -507,13 +566,13 @@ impl App {
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
-                    Dialog::SongInfo { track, credits } => {
+                    Dialog::SongInfo { track, uploaded, credits } => {
                         let audio = self.stream_info_for(&track.id);
-                        done = song_info_dialog(ui, track, credits, audio.as_ref());
+                        done = song_info_dialog(ui, track, *uploaded, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ThemeUpdates(asked) => done = self.theme_updates_dialog(ui, asked, accent),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });
@@ -918,6 +977,19 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
     crate::tr!("dialog-add-duplicates-body", title = playlist, songs = songs.as_str(), count = duplicates.len(), more = duplicates.len() - shown)
 }
 
+/// The "Search lyrics" window, kept on `Order::Foreground` like `egui::Modal` so the
+/// seek bar's `Order::Middle` overlays (waveform, heatmap, knob) stay behind it.
+fn manual_lyrics_window<'open>(video_id: &str, size: egui::Vec2, open: &'open mut bool) -> egui::Window<'open> {
+    egui::Window::new(crate::tr!("dialog-lyrics-title"))
+        .id(egui::Id::unique(("lyrics-search-window", video_id)))
+        .order(egui::Order::Foreground)
+        .fixed_size(size)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .open(open)
+}
+
 /// Cancel, an optional middle pill and a primary button, right-aligned:
 /// (primary clicked, middle clicked, cancel clicked).
 /// Whether the lyrics search stays open: not once another song plays, its body is done
@@ -993,9 +1065,9 @@ fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) ->
     resp.clicked()
 }
 
-/// Song info: the song, its length, the audio playing (when it's this song), then each
-/// credited role with its names, one per line.
-fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
+/// Song info: the song, its length, its upload date (when known), the audio playing (when
+/// it's this song), then each credited role with its names, one per line.
+fn song_info_dialog(ui: &mut Ui, track: &Track, uploaded: Option<i64>, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
     // All of it is read-only, so it can be selected and copied: names are hard to type.
     ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
@@ -1008,6 +1080,11 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Op
     if let Some(d) = track.duration {
         field_label(ui, crate::tr!("ui-duration"));
         line(ui, &super::fmt_time(d), theme::regular(14.0), theme::text());
+        ui.add_space(14.0);
+    }
+    if let Some(day) = uploaded {
+        field_label(ui, crate::tr!("ui-upload-date"));
+        line(ui, &super::recap_cards::date_year(day), theme::regular(14.0), theme::text());
         ui.add_space(14.0);
     }
     if let Some(audio) = audio {
@@ -1529,6 +1606,38 @@ mod tests {
         assert!(!lyrics_search_stays(true, false, false));
         assert!(!lyrics_search_stays(false, true, false));
         assert!(!lyrics_search_stays(false, false, true));
+    }
+
+    /// The lyrics search window sits on `Order::Foreground` (like `egui::Modal`), so the
+    /// seek bar's `Order::Middle` waveform/knob overlays stay behind it even when moved to
+    /// the top of their order.
+    #[test]
+    fn lyrics_search_window_stays_above_middle_overlays() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+        let mut open = true;
+        let mut window_layer = None;
+        let mut window_rect = None;
+        for _ in 0..2 {
+            let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let window = super::manual_lyrics_window("song-1", egui::vec2(440.0, 480.0), &mut open)
+                    .show(ui.ctx(), |ui| ui.label("results"))
+                    .expect("lyrics search window is open");
+                window_layer = Some(window.response.layer_id);
+                window_rect = Some(window.response.rect);
+                let overlay = egui::Area::new(egui::Id::unique("seek-knob-hit"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(egui::Pos2::ZERO)
+                    .show(ui.ctx(), |ui| ui.allocate_exact_size(screen.size(), egui::Sense::hover()));
+                ui.ctx().move_to_top(overlay.response.layer_id);
+            });
+            out.textures_delta.clear();
+        }
+        let layer = window_layer.unwrap();
+        assert_eq!(layer.order, egui::Order::Foreground);
+        assert!(layer.order > egui::Order::Middle);
+        assert_eq!(ctx.layer_id_at(window_rect.unwrap().center()), Some(layer));
     }
 
     fn songs(ids: &[&str]) -> Vec<Track> {

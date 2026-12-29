@@ -31,6 +31,7 @@ status-library-saved = 已保存到库
 status-library-removed = 已从库中删除
 status-speed-dial-pinned = 已固定到再听一遍
 status-speed-dial-unpinned = 已从再听一遍取消固定
+status-not-interested = 已从首页移除
 status-artist-hidden = 已隐藏 { $name }。可在 设置 › 内容与分级 中恢复显示。
 status-hidden-from-sidebar = 已从侧边栏隐藏。可在音乐库 › 播放列表的菜单里重新显示。
 status-unsubscribed = 取消订阅

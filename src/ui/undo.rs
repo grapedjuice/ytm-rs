@@ -10,7 +10,7 @@ use crate::backend::{Library, Req, UnlikeVersions};
 use crate::model::{Card, Target, Track};
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC, Lists, Taken, Unliked};
-use super::{App, LibTab, Page, queue, saved};
+use super::{App, HISTORY_LIST, LibTab, Page, queue, saved};
 
 pub enum Undo {
     Queue(queue::Saved),
@@ -639,13 +639,19 @@ impl App {
         let Some(undo) = self.undo.take() else { return };
         match undo {
             Undo::Queue(_) if self.jam.guest() => self.toast(crate::tr!("jam-host-only-queue")),
+            // It was the queue here, not the phone's.
+            Undo::Queue(_) if self.queue_is_phones() => self.toast(crate::tr!("status-queue-changed")),
             Undo::Queue(saved) => {
                 let source = &self.queue_source;
-                let Some(go_on) = self.queue.restore(saved, |id| matches!(source, Some(Target::Playlist(p)) if p == id)) else {
+                let playing_it = |id: &str| id == HISTORY_LIST || matches!(source, Some(Target::Playlist(p)) if p == id);
+                let Some(go_on) = self.queue.restore(saved, playing_it) else {
                     return self.toast(crate::tr!("status-queue-changed"));
                 };
                 // Its load ended or gave way to another meanwhile: nothing more comes.
-                let live = self.queue.fill.as_ref().is_some_and(|f| self.receiving(&f.id) && self.opened(&f.id).is_some_and(|o| o.load == f.load));
+                let live = self.queue.fill.as_ref().is_some_and(|f| match f.id.as_str() {
+                    HISTORY_LIST => self.history_queue.as_ref().is_some_and(|(load, pages)| *load == f.load && pages.more()),
+                    id => self.receiving(id) && self.opened(id).is_some_and(|o| o.load == f.load),
+                });
                 if !live {
                     self.queue.fill = None;
                 }

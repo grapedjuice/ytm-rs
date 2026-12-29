@@ -62,7 +62,7 @@ pub(super) fn start(app: &mut App) {
     }
     // Canceled and started again before a frame went by: still ours, paused.
     let kept = app.recognizing.paused.take().filter(|p| app.current_id() == Some(p.id.as_str()));
-    let pause = kept.is_none() && app.playing() && !app.jam.active();
+    let pause = kept.is_none() && app.playing() && !app.jam.active() && !app.phone_plays();
     let settling = pause || kept.as_ref().is_some_and(|p| !p.settled);
     app.recognizing = Recognizing { paused: kept, ..Default::default() };
     let skip = if settling { PAUSE_SETTLES } else { Duration::ZERO };

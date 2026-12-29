@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } Min.
 ui-duration-minutes-seconds = { $minutes } Min., { $seconds } Sek.
 ui-duration-hours = { $hours } Std.
 ui-duration-hours-minutes = { $hours } Std., { $minutes } Min.
+ui-upload-date = Upload-Datum
 ui-now-playing = Aktuelle Wiedergabe
 ui-open-now-playing = Aktuelle Wiedergabe öffnen
 ui-close-now-playing = Aktuelle Wiedergabe schließen

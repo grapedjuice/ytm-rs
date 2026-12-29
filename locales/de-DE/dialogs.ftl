@@ -118,3 +118,13 @@ dialog-move-downloads-to = Neuer Ordner
 dialog-move-downloads = Nach Aeri verschieben
 dialog-move-downloads-keep = Alten Ordner behalten
 dialog-move-downloads-moving = Deine Musik wird verschoben…
+dialog-pair-phone-title = Handy koppeln
+dialog-pair-phone-body = Öffne auf deinem Handy Einstellungen › Computer und gib diesen Code ein. Er ist zwei Minuten gültig.
+dialog-pair-phone-left = Noch { $time }
+dialog-pair-phone-out = Dieser Code ist abgelaufen.
+dialog-pair-phone-new = Neuer Code
+dialog-pair-phone-address =
+    { $count ->
+        [one] Wenn dein Handy diesen Computer nicht auflistet, gib dort diese Adresse ein: { $address }
+       *[other] Wenn dein Handy diesen Computer nicht auflistet, gib dort eine dieser Adressen ein: { $address }
+    }

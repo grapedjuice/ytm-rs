@@ -9,7 +9,7 @@
 #define AppName "Aeri"
 ; A nightly build passes its own: iscc /DAppVersion=0.2.34-nightly.20261110
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.5.1"
 #endif
 #define AppExe "ytm-rs.exe"
 #ifdef Arm64
@@ -28,7 +28,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=grapedjuice
 AppPublisherURL=https://aerimusic.app
-AppSupportURL=https://github.com/grapedjuice/ytm-rs/issues
+AppSupportURL=https://github.com/grapedjuice/aeri/issues
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -69,7 +69,7 @@ Source: "..\assets\icon\variants\*.ico"; DestDir: "{app}\icons"; Flags: ignoreve
 ; With the app icon picked in Settings, so an update doesn't put the classic one back.
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{code:ShortcutIcon}"; Tasks: desktopicon; Check: ShouldCreateDesktopIcon
 
 [Registry]
 ; aeri:// links (jam invites, themes), and the ytm-rs:// ones from before the rename.
@@ -104,6 +104,60 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 const
   // Settings › App icon's icons but Classic, as named in appicon.rs (a test checks).
   IconVariants = ',official,smilering,gear,wave,vinyl,lyrics,duet,kawarp,fluent,';
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C4A-2D1F-4C8E-9B3A-7F5D1E2A9C40}_is1';
+
+var
+  WasInstalled: Boolean;
+  HadDesktopIcon: Boolean;
+  DesktopTaskAdjusted: Boolean;
+
+function IsAlreadyInstalled(): Boolean;
+begin
+  Result := RegKeyExists(HKA, UninstallKey) or FileExists(ExpandConstant('{app}\{#AppExe}'));
+end;
+
+function DesktopShortcutExists(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{autodesktop}\{#AppName}.lnk'))
+    or FileExists(ExpandConstant('{autodesktop}\ytm-rs.lnk'));
+end;
+
+function HasExplicitTasksParam(): Boolean;
+var
+  I: Integer;
+  Arg: String;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    Arg := Uppercase(ParamStr(I));
+    if (Pos('/TASKS=', Arg) = 1) or (Pos('/MERGETASKS=', Arg) = 1) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+end;
+
+// Silent updates keep the previous tasks from the registry, which would put the desktop
+// shortcut back after the user deleted it. Only recreate it when one was still there, or
+// when the caller asked for tasks explicitly.
+function ShouldCreateDesktopIcon(): Boolean;
+begin
+  Result := (not WizardSilent) or (not WasInstalled) or HadDesktopIcon or HasExplicitTasksParam();
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  // On an interactive upgrade, don't pre-check the desktop shortcut task if the user
+  // deleted the shortcut since the last install. Adjusted once so re-checking it sticks.
+  if (CurPageID = wpSelectTasks) and (not DesktopTaskAdjusted) then
+  begin
+    DesktopTaskAdjusted := True;
+    if IsAlreadyInstalled() and (not DesktopShortcutExists()) and (not HasExplicitTasksParam()) then
+      WizardSelectTasks('!desktopicon');
+  end;
+end;
 
 // The icon for the app's shortcuts: the one picked in Settings › App icon (the app saves its
 // name in its data folder) when it's one of IconVariants and in {app}\icons, else the exe's
@@ -138,6 +192,13 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  // Snapshot before [Files] copies the exe and [Icons] checks ShouldCreateDesktopIcon.
+  if CurStep = ssInstall then
+  begin
+    WasInstalled := IsAlreadyInstalled();
+    HadDesktopIcon := DesktopShortcutExists();
+    Exit;
+  end;
   // After [Icons], and once nothing can roll the install back.
   if CurStep <> ssPostInstall then
     Exit;

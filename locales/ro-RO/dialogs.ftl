@@ -115,3 +115,13 @@ dialog-move-downloads-to = Dosarul nou
 dialog-move-downloads = Mută în Aeri
 dialog-move-downloads-keep = Păstrează dosarul vechi
 dialog-move-downloads-moving = Se mută muzica…
+dialog-pair-phone-title = Asociază un telefon
+dialog-pair-phone-body = Pe telefon, deschide Setări › Computer și introdu acest cod. Codul este valabil două minute.
+dialog-pair-phone-left = Timp rămas: { $time }
+dialog-pair-phone-out = Codul a expirat.
+dialog-pair-phone-new = Cod nou
+dialog-pair-phone-address =
+    { $count ->
+        [one] Dacă acest computer nu apare în lista de pe telefon, introdu adresa { $address }
+       *[other] Dacă acest computer nu apare în lista de pe telefon, introdu una dintre aceste adrese: { $address }
+    }

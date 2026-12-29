@@ -31,6 +31,7 @@ status-library-saved = In der Mediathek gespeichert
 status-library-removed = Aus der Mediathek entfernt
 status-speed-dial-pinned = An „Erneut anhören“ angeheftet
 status-speed-dial-unpinned = Von „Erneut anhören“ gelöst
+status-not-interested = Von der Startseite entfernt
 status-artist-hidden = { $name } ist ausgeblendet. Unter Einstellungen › Inhalte & Bewertungen kannst du das rückgängig machen.
 status-hidden-from-sidebar = Aus der Seitenleiste ausgeblendet. Über das Menü unter Mediathek › Playlists wieder anzeigen.
 status-unsubscribed = Abo beendet

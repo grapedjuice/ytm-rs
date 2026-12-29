@@ -29,6 +29,7 @@ status-library-saved = บันทึกลงในห้องสมุดแ
 status-library-removed = ลบออกจากห้องสมุดแล้ว
 status-speed-dial-pinned = ปักหมุดไว้ที่โปรดฟังอีกครั้ง
 status-speed-dial-unpinned = เลิกปักหมุดจากโปรดฟังอีกครั้ง
+status-not-interested = นำออกจากหน้าหลักแล้ว
 status-artist-hidden = ซ่อน { $name } แล้ว นำกลับมาได้ที่ การตั้งค่า › เนื้อหาและการจัดอันดับ
 status-hidden-from-sidebar = ซ่อนจากแถบด้านข้างแล้ว แสดงอีกครั้งจากเมนูของรายการนั้นใน คลังเพลง › เพลย์ลิสต์
 status-unsubscribed = ยังไม่ได้ติดตาม

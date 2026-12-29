@@ -6,6 +6,8 @@ player-time-show-left = { $time }. Show time remaining
 player-time-show-length = { $time }. Show song length
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Explicit
+# Shown in place of the song length or progress bar while a live stream is playing.
+player-live = LIVE
 
 # From the interface-wide catalog (#228).
 player-full-screen = Full screen
@@ -15,7 +17,7 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Fit to screen
 player-fill-video = Fill the screen
 player-comments = Comments
-# The player bar heart's tooltip: how many people like the song on YouTube, "Likes · 69.7K". { $shown } is the count written short.
+# A song's heart button's tooltip: how many people like the song on YouTube, "Likes · 69.7K". { $shown } is the count written short.
 player-likes = Likes · { $shown }
 # YouTube's graph of the parts of a song people play again, shown over the progress line.
 player-most-replayed = Most replayed
@@ -80,6 +82,11 @@ player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist
 player-playing-podcast = Playing from podcast
+player-playing-library = Playing from library
+player-playing-search = Playing from search
+player-playing-radio = Playing from radio
+player-playing-from = Playing from
+player-reshuffle = Reshuffle
 player-shuffle-on = Shuffle on
 player-shuffle-off = Shuffle off
 player-repeat-off = Repeat off

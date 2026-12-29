@@ -976,6 +976,15 @@ impl Queue {
         was_at_end
     }
 
+    /// Autoplay from related songs takes one of `tracks` at a time: any that isn't queued
+    /// yet, by another artist than the song playing if there is one.
+    pub fn pick_related(&self, mut tracks: Vec<Track>) -> Option<Track> {
+        let have: HashSet<&str> = self.entries.iter().map(|e| e.track.id.as_str()).collect();
+        tracks.retain(|t| !have.contains(t.id.as_str()) && !(self.hide_explicit && t.explicit));
+        super::shuffle::shuffle(&mut tracks, self.current().map_or(&[][..], std::slice::from_ref), |t| t);
+        tracks.into_iter().next()
+    }
+
     /// A chip's mix is here, for `add_radio`: the radio songs still to come make way, and the
     /// ones added by hand stay. `mix`: the chip's; `None` when it couldn't be made, and it's
     /// the song's own radio, the first chip's. With no song of `tracks` (`seed`'s mix) to join,
@@ -1116,6 +1125,23 @@ mod tests {
         for list in [QueueList::History, QueueList::Uploads, QueueList::Downloads, QueueList::Offline("PL1".into())] {
             assert_eq!(list.target(), None);
         }
+    }
+
+    #[test]
+    fn a_related_song_is_a_new_one_by_another_artist_where_there_is_one() {
+        let by = |id: &str, artist: &str| Track { artists: vec![crate::model::Link { name: artist.into(), id: None }], ..track(id) };
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![by("a", "X"), by("b", "Y")], 1, None);
+        let pick = |q: &Queue, tracks: &[Track]| q.pick_related(tracks.to_vec()).map(|t| t.id);
+        // At random, so asked many times over.
+        for _ in 0..50 {
+            assert_eq!(pick(&q, &[by("a", "X"), by("c", "Y"), by("d", "Z"), by("e", "Y")]).as_deref(), Some("d"));
+        }
+        // Only the same artist's left: still one, rather than stopping.
+        assert_eq!(pick(&q, &[by("b", "Y"), by("c", "Y")]).as_deref(), Some("c"));
+        assert_eq!(pick(&q, &[by("a", "X"), by("b", "Y")]), None);
+        q.hide_explicit = true;
+        assert_eq!(pick(&q, &[Track { explicit: true, ..by("c", "Z") }]), None);
     }
 
     #[test]

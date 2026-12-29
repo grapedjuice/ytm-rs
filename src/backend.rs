@@ -132,8 +132,9 @@ pub enum Req {
     /// Radio seeded from a track (`seed`, its id); appended to the queue. `song_of`: the
     /// track, when it's a music video to play as its song: the song's radio is asked for.
     /// `mix`: a list's own mix to take the radio from instead of the seed's (see `ytm::radio`).
+    /// `related`: its related songs instead, or the radio when it has none.
     /// `ask`: which ask it is, given back with the answer (`Resp::Radio`, `RadioFailed`).
-    Radio { seed: String, song_of: Option<Track>, smart: bool, mix: Option<String>, ask: u64 },
+    Radio { seed: String, song_of: Option<Track>, smart: bool, mix: Option<String>, related: bool, ask: u64 },
     /// A song's first page of comments (now playing's Comments panel).
     Comments { video_id: String },
     /// Related songs, playlists, and artists for a song (now playing's Related panel).
@@ -723,7 +724,8 @@ pub enum Resp {
     Art { key: String, art: Option<Art> },
     /// `ask`: the request's (`Req::Radio`).
     /// `mix`: the mix it's from, `None` when that couldn't be made and it's the song's radio.
-    Radio { seed: String, tracks: Vec<Track>, chips: Vec<crate::model::RadioChip>, mix: Option<String>, smart: bool, ask: u64 },
+    /// `related`: they're its related songs, not a radio's.
+    Radio { seed: String, tracks: Vec<Track>, chips: Vec<crate::model::RadioChip>, mix: Option<String>, related: bool, smart: bool, ask: u64 },
     /// The radio asked for as `ask` (not a smart shuffle's) failed, or its answer was
     /// dropped: sent after the error, so autoplay may ask again.
     RadioFailed { ask: u64 },
@@ -2129,11 +2131,21 @@ impl Backend {
                     });
                     Resp::Art { key, art }
                 }
-                Req::Radio { seed, song_of, smart, mix, ask } => {
+                Req::Radio { seed, song_of, smart, mix, related, ask } => {
                     // A music video's radio is music videos; its song's is songs, as from the
                     // song itself. The lookup is shared with its play's (one per video).
                     let song = self.song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
                     let from = song.as_ref().map_or(&seed, |s| &s.id);
+                    if related {
+                        let tracks = ytm::related(api, from, me).await.map(ytm::related_songs).unwrap_or_else(|e| {
+                            log::warn!("related for {from}: {e:#}; playing its radio");
+                            Vec::new()
+                        });
+                        log::info!("related for {from}: {} songs", tracks.len());
+                        if !tracks.is_empty() {
+                            return Ok(Some(Resp::Radio { seed, tracks, chips: Vec::new(), mix: None, related, smart, ask }));
+                        }
+                    }
                     // A list's mix it won't make (a private playlist signed out): the song's radio.
                     let mut radio = match mix.as_deref() {
                         Some(mix) => self.radio(from, Some(mix), me).await.unwrap_or_else(|e| {
@@ -2147,7 +2159,7 @@ impl Backend {
                     if radio.tracks.is_empty() {
                         radio = self.radio(from, None, me).await?;
                     }
-                    Resp::Radio { seed, tracks: radio.tracks, chips: radio.chips, mix: made, smart, ask }
+                    Resp::Radio { seed, tracks: radio.tracks, chips: radio.chips, mix: made, related: false, smart, ask }
                 }
                 Req::Link { link, to } => {
                     let found = match self.follow(&link, to, me).await {

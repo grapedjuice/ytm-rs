@@ -172,8 +172,9 @@ impl App {
                 self.play_current();
             }
             // Autoplay off: a song clicked plays on its own, with no similar songs after it
-            // (#648). Its Radio button and Start radio still put a radio in the queue's place.
-            Action::Open(Target::Song(t)) if !self.autoplay => {
+            // (#648), or with related songs joining one by one (`top_up`). Its Radio button
+            // and Start radio still put a radio in the queue's place.
+            Action::Open(Target::Song(t)) if !self.autoplay || self.autoplay_related => {
                 if self.playing_song().is(&t.id) {
                     return;
                 }

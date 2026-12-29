@@ -655,7 +655,7 @@ impl App {
                     }
                 }
             }
-            Resp::Radio { seed, mut tracks, chips, mix, smart: false, ask } => {
+            Resp::Radio { seed, mut tracks, chips, mix, related, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
                 if self.radio_pending != Some(ask) {
                     return;
@@ -672,6 +672,18 @@ impl App {
                     return;
                 }
                 tracks.retain(|t| !self.hiding.hides(t));
+                // One at a time, a radio's too when it stands in for them: the next song
+                // has related songs of its own.
+                if self.autoplay_related && self.radio_top_up == Some(ask) {
+                    tracks = self.queue.pick_related(tracks).into_iter().collect();
+                    // All of them queued or hidden: its radio.
+                    if related && tracks.is_empty() {
+                        if let Some(t) = self.queue.entries.iter().find(|e| e.track.id == seed).map(|e| e.track.clone()) {
+                            self.ask_top_up(t, false);
+                        }
+                        return;
+                    }
+                }
                 if picked {
                     // Its answer's own chips have All selected, whichever it was.
                     self.queue.take_mix(mix.as_deref(), &seed, &tracks);

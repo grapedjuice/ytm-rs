@@ -70,6 +70,8 @@ settings-music-premium-desc = Turn on if songs are slow to start while signed in
 
 settings-autoplay = Autoplay
 settings-autoplay-desc = Keep playing similar songs when the queue ends.
+settings-autoplay-from = Autoplay from
+settings-autoplay-from-desc = Radio plays songs in the same style. Related adds one song at a time from "You might also like", so the music varies more.
 settings-pick-up-queue = Pick up the queue from other devices
 settings-pick-up-queue-desc = When nothing is playing here, bring in the queue you last played on your phone or elsewhere, paused. Needs Premium.
 settings-resume-on-open = Resume playback when the app opens

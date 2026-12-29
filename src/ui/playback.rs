@@ -493,21 +493,22 @@ impl App {
         };
         // Asked for even with a top-up still on its way, whose answer is then dropped: it
         // was for the queue this one replaces, and may be the song's radio, not the mix.
-        self.ask_radio(seed, mix);
+        self.ask_radio(seed, mix, false);
     }
 
-    /// Ask for `seed`'s radio (or `mix`'s) for the queue, as the one now awaited.
-    fn ask_radio(&mut self, seed: Track, mix: Option<String>) {
+    /// Ask for `seed`'s radio (or `mix`'s, or its `related` songs) for the queue, as the
+    /// one now awaited.
+    fn ask_radio(&mut self, seed: Track, mix: Option<String>, related: bool) {
         self.radio_asks += 1;
         self.radio_pending = Some(self.radio_asks);
-        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
+        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, related, ask: self.radio_asks });
     }
 
     /// A chip over Up next: its mix takes the place of the radio songs to come once it's
     /// here (`Queue::take_mix`), so they stay when it can't be fetched.
     pub(super) fn pick_radio_chip(&mut self, mix: String) {
         let Some(seed) = self.current().cloned() else { return };
-        self.ask_radio(seed, Some(mix.clone()));
+        self.ask_radio(seed, Some(mix.clone()), false);
         self.radio_chip = Some((self.radio_asks, mix));
     }
 
@@ -547,7 +548,7 @@ impl App {
         }
         let Some(t) = self.current().cloned() else { return };
         self.smart_seed = Some(t.id.clone());
-        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, ask: 0 });
+        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, related: false, ask: 0 });
     }
 
     /// The queue was replaced (`played`): its song starts.
@@ -1227,9 +1228,14 @@ impl App {
         if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
-            self.ask_radio(t, None);
-            self.radio_top_up = Some(self.radio_asks);
+            self.ask_top_up(t, self.autoplay_related);
         }
+    }
+
+    /// Autoplay's songs after `t`: its `related` ones or its radio.
+    pub(super) fn ask_top_up(&mut self, t: Track, related: bool) {
+        self.ask_radio(t, None, related);
+        self.radio_top_up = Some(self.radio_asks);
     }
 
     pub(crate) fn set_eq(&self) {

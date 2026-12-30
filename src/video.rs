@@ -813,6 +813,17 @@ enum LiveAnchorStep {
     Rewind { seq: u64, anchor: LiveAnchor },
 }
 
+/// Segment sequence number corresponding to `clock` relative to a live audio sync anchor.
+/// Allows negative offsets when heard playback trails emitted audio samples (e.g. Chromecast).
+fn audio_target_seq(sync: crate::stream::LiveSync, clock: f64, target_duration_s: f64) -> u64 {
+    let delta = ((clock - sync.audio_pos) / target_duration_s.max(1.0)).floor();
+    if delta >= 0.0 {
+        sync.seq.saturating_add(delta as u64)
+    } else {
+        sync.seq.saturating_sub((-delta) as u64)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_live_anchor(
     prev: Option<LiveAnchor>,
@@ -843,7 +854,7 @@ fn resolve_live_anchor(
         let max_ahead = (target_duration_s * 1.5).max(3.0);
         let max_behind = (target_duration_s * 2.0).max(2.0);
         if mapped > clock + max_ahead {
-            let audio_target = s.seq.saturating_add(((clock - audio_pos).max(0.0) / target_duration_s.max(1.0)).floor() as u64);
+            let audio_target = audio_target_seq(s, clock, target_duration_s);
             if audio_target >= first && audio_target < seq {
                 LiveAnchorStep::Rewind { seq: audio_target, anchor: candidate }
             } else {
@@ -894,9 +905,7 @@ fn pick_live_seq(
         return if ended { LiveStep::Ended } else { LiveStep::Wait };
     }
     let end = first + len;
-    let audio_target = sync.map(|s| {
-        s.seq.saturating_add(((clock - s.audio_pos).max(0.0) / target_duration_s.max(1.0)).floor() as u64)
-    });
+    let audio_target = sync.map(|s| audio_target_seq(s, clock, target_duration_s));
     match next_seq {
         None => {
             let seq = match audio_target {
@@ -3305,6 +3314,23 @@ mod tests {
             LiveAnchorStep::Rewind {
                 seq: 100,
                 anchor: LiveAnchor { media_ts: 500.0, audio_pos: 0.0, synced_to_audio: true },
+            }
+        );
+    }
+
+    #[test]
+    fn live_video_selects_and_rewinds_before_read_ahead_audio_anchor() {
+        let sync = crate::stream::LiveSync { seq: 102, audio_pos: 10.0, media_ts: Some(510.0) };
+        // Heard clock trails emitted audio by ~8.4 s (e.g. Chromecast latency).
+        assert_eq!(
+            pick_live_seq(None, 98, 6, false, 5.0, 1.598, Some(sync)),
+            LiveStep::Fetch { seq: 100, reset_decoder: false }
+        );
+        assert_eq!(
+            resolve_live_anchor(None, 102, 98, 510.0, 5.0, 1.598, Some(sync), false),
+            LiveAnchorStep::Rewind {
+                seq: 100,
+                anchor: LiveAnchor { media_ts: 510.0, audio_pos: 10.0, synced_to_audio: true },
             }
         );
     }

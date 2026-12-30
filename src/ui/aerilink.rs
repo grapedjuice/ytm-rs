@@ -20,7 +20,7 @@ use crate::sources::{AddError, UserSource, shown};
 
 use super::hidden::Hidden;
 use super::lyrics_ask::STALLED;
-use super::pages::{divider, setting_row, settings_section, toggle};
+use super::pages::{divider, setting_row, setting_row_buttons, settings_section, toggle};
 use super::queue::Entry;
 use super::responses::remote_move;
 use super::song_sound::Eq;
@@ -1661,7 +1661,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         }
         divider(ui);
         let mut pair = false;
-        setting_row(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), |ui| {
+        setting_row_buttons(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), &[tr!("settings-link-show-code")], |ui| {
             pair = pill(ui, tr!("settings-link-show-code"), None, false).clicked();
         });
         if pair {

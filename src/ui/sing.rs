@@ -274,7 +274,8 @@ pub(super) fn storage_row(app: &mut App, ui: &mut Ui) {
     };
     let desc = if size > 0 { crate::tr!("settings-sing-desc", size = crate::cache::size_text(size)) } else { crate::tr!("settings-sing-none").to_owned() };
     super::pages::divider(ui);
-    super::pages::setting_row(ui, crate::tr!("sing"), Some(&desc), |ui| {
+    let button = if size > 0 { crate::tr!("settings-sing-remove") } else { "" };
+    super::pages::setting_row_buttons(ui, crate::tr!("sing"), Some(&desc), &[button], |ui| {
         if size > 0 && !removing && widgets::pill(ui, crate::tr!("settings-sing-remove"), None, false).clicked() {
             *REMOVING.lock().unwrap() = Some(None);
             let ctx = ui.ctx().clone();

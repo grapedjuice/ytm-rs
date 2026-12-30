@@ -35,7 +35,15 @@ impl App {
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
-                AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
+                AudioEvent::Started { generation } => {
+                    self.queue.confirm_playback(generation);
+                    if generation == self.generation
+                        && !self.audio.status.is_live(generation)
+                        && let Some(id) = self.playing_id().map(str::to_owned)
+                    {
+                        self.queue.clear_live(&id);
+                    }
+                }
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => self.listening.end(crate::history::End::Done),
                 AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                     self.left_at_end();

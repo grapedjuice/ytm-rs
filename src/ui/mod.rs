@@ -3152,6 +3152,9 @@ impl eframe::App for App {
                 self.video_frame = None;
                 self.restore_art();
             }
+        } else if self.mini.busy() && self.shown_video().is_none() {
+            // Come to a song in there: nothing draws the light, so it wouldn't fade out.
+            self.glow = None;
         }
         self.sync_remote(ctx);
         self.sync_phones(ctx);

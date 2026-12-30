@@ -1656,6 +1656,10 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.queue_list = None;
+        self.played_title = None;
+        for entry in &mut self.queue.entries {
+            entry.playlist = None;
+        }
         self.played_search = None;
         self.played_radio = None;
         self.play_pending = None;

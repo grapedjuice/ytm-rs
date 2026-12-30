@@ -445,6 +445,58 @@ pub fn title_wrapped_at(ui: &Ui, pos: Pos2, g: &std::sync::Arc<egui::Galley>, ti
     if explicit { last.union(explicit_badge_after(ui, last, font_px, color)) } else { last }
 }
 
+/// Points between a scrolling title's end and its next start.
+const MARQUEE_GAP: f32 = 40.0;
+/// Seconds a title holds still once pointed at, so its start can be read first.
+const MARQUEE_PAUSE: f32 = 0.35;
+/// Points a second a title scrolls at when the theme doesn't time it.
+const MARQUEE_SPEED: f32 = 36.0;
+
+/// When the pointer came onto a title, kept from frame to frame: `was`, unless the title
+/// isn't pointed at now (`on` is `None`) or is another song's.
+pub fn marquee_since(was: Option<(egui::Id, f64)>, on: Option<egui::Id>, now: f64) -> Option<(egui::Id, f64)> {
+    let on = on?;
+    Some(was.filter(|w| w.0 == on).unwrap_or((on, now)))
+}
+
+/// How far a title `text_w` wide has scrolled `secs` after it was pointed at, in `room`:
+/// where in its round it is, and how far it has come in all. A round takes `round_secs`
+/// when the theme sets it. `None` when the title fits.
+pub fn marquee_shift(secs: f32, round_secs: Option<f32>, text_w: f32, room: f32) -> Option<(f32, f32)> {
+    if text_w <= room {
+        return None;
+    }
+    let cycle = text_w + MARQUEE_GAP;
+    let speed = round_secs.map_or(MARQUEE_SPEED, |s| cycle / s.max(1.0));
+    let gone = (secs - MARQUEE_PAUSE).max(0.0) * speed;
+    Some((gone % cycle, gone))
+}
+
+/// A title too long for `width`, scrolled `secs` after it was pointed at. It scrolls in
+/// the room [`title_at_elided`] gives the title cut short, with the explicit badge held
+/// still after it, so what comes after the title doesn't move. Returns those bounds, or
+/// `None`, with nothing painted, when the title fits or reads right to left.
+#[allow(clippy::too_many_arguments)]
+pub fn title_scrolled_at(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32, secs: f32, round_secs: Option<f32>) -> Option<Rect> {
+    if crate::bidi::has_rtl(title) {
+        return None;
+    }
+    let px = font.size;
+    let room = width - if explicit { explicit_badge_width(ui, px) } else { 0.0 };
+    let full = galley(ui, title, font.clone(), color, f32::INFINITY);
+    let (shift, gone) = marquee_shift(secs, round_secs, full.size().x, room)?;
+    let clip = Rect::from_min_size(pos, galley(ui, title, font, color, room).size());
+    let first = ui.painter().add(egui::Shape::Noop);
+    let p = ui.painter().with_clip_rect(clip);
+    p.galley(pos - vec2(shift, 0.0), full.clone(), color);
+    p.galley(pos + vec2(full.size().x + MARQUEE_GAP - shift, 0.0), full, color);
+    // The start fades in as it leaves, and stays faded after a round, when it comes back
+    // in at that edge; the glyphs are dimmed, so it works over a see-through bar as well.
+    let zone = (clip.width() / 4.0).min(24.0);
+    EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: [gone.min(zone), zone], band: 2.0 }.apply(ui.ctx(), ui.layer_id(), first);
+    Some(if explicit { clip.union(explicit_badge_after(ui, clip, px, color)) } else { clip })
+}
+
 /// A song's title, followed by the "E" YouTube Music marks explicit songs with: a square
 /// in the title's own `color` with the E cut out of it, so whatever's behind shows through.
 pub fn title_at(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32) -> Rect {
@@ -4552,6 +4604,61 @@ mod time_tests {
             assert!(last.right() <= 307.0 && last.bottom() <= g.size().y + 1.0);
             // Still cut, with an ellipsis, past the lines there are.
             assert!(super::is_elided(&wrap(&long.repeat(4), false, 2, egui::Align::Min).unwrap(), long));
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A long title holds still a moment, then scrolls and comes round again a gap after its
+    /// end; one that fits doesn't move.
+    #[test]
+    fn a_long_title_scrolls_after_a_pause_and_wraps_round() {
+        use super::{MARQUEE_GAP, MARQUEE_PAUSE, MARQUEE_SPEED, marquee_shift};
+        assert_eq!(marquee_shift(5.0, None, 200.0, 200.0), None);
+        assert_eq!(marquee_shift(0.0, None, 300.0, 200.0), Some((0.0, 0.0)));
+        assert_eq!(marquee_shift(MARQUEE_PAUSE, None, 300.0, 200.0), Some((0.0, 0.0)));
+        let (shift, gone) = marquee_shift(MARQUEE_PAUSE + 1.0, None, 300.0, 200.0).unwrap();
+        assert!((shift - MARQUEE_SPEED).abs() < 1e-3 && (gone - MARQUEE_SPEED).abs() < 1e-3);
+        // Past a round it starts over, and counts on in all (the start's edge stays faded).
+        let cycle = 300.0 + MARQUEE_GAP;
+        let (shift, gone) = marquee_shift(MARQUEE_PAUSE + (cycle + 10.0) / MARQUEE_SPEED, None, 300.0, 200.0).unwrap();
+        assert!((shift - 10.0).abs() < 1e-2 && gone > cycle);
+        // A theme's round takes as long as it says, however long the title is.
+        let (shift, _) = marquee_shift(MARQUEE_PAUSE + 2.5, Some(10.0), 300.0, 200.0).unwrap();
+        assert!((shift - cycle / 4.0).abs() < 1e-2);
+    }
+
+    /// The scroll starts over when the pointer leaves and comes back, or the song changes.
+    #[test]
+    fn a_title_scrolls_from_its_start_each_time_it_is_pointed_at() {
+        use super::marquee_since;
+        let (a, b) = (egui::Id::unique("a"), egui::Id::unique("b"));
+        let since = marquee_since(None, Some(a), 1.0);
+        assert_eq!(since, Some((a, 1.0)));
+        assert_eq!(marquee_since(since, Some(a), 4.0), Some((a, 1.0)));
+        assert_eq!(marquee_since(since, Some(b), 4.0), Some((b, 4.0)));
+        assert_eq!(marquee_since(since, None, 4.0), None);
+        assert_eq!(marquee_since(marquee_since(since, None, 4.0), Some(a), 6.0), Some((a, 6.0)));
+    }
+
+    /// A scrolling title takes the room the cut-short one does, badge and all, so the
+    /// buttons after it don't move when it starts or stops.
+    #[test]
+    fn a_scrolling_title_keeps_the_cut_titles_place() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(15.0);
+            let long = "Our Lawyer Made Us Change The Name Of This Song So We Wouldn't Get Sued";
+            let at = egui::pos2(10.0, 20.0);
+            for explicit in [false, true] {
+                let (cut, elided) = super::title_at_elided(ui, at, long, explicit, font.clone(), egui::Color32::WHITE, 180.0);
+                assert!(elided);
+                for secs in [0.0, 2.0, 30.0] {
+                    let r = super::title_scrolled_at(ui, at, long, explicit, font.clone(), egui::Color32::WHITE, 180.0, secs, None).unwrap();
+                    assert!((r.min - cut.min).length() < 0.01 && (r.max - cut.max).length() < 0.01, "{explicit} {secs}: {r:?} {cut:?}");
+                }
+            }
+            assert!(super::title_scrolled_at(ui, at, "Short", true, font.clone(), egui::Color32::WHITE, 180.0, 2.0, None).is_none());
         });
         out.textures_delta.clear();
     }

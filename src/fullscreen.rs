@@ -94,7 +94,7 @@ pub fn work_area_for(rect: egui::Rect, scale: f32) -> Option<egui::Rect> {
     #[cfg(windows)]
     {
         let _ = scale;
-        return imp::work_area_for(rect);
+        imp::work_area_for(rect)
     }
     #[cfg(not(windows))]
     {

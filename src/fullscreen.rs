@@ -41,6 +41,18 @@ pub fn work_area() -> Option<egui::Rect> {
     None
 }
 
+/// The work area of the monitor most of `rect` (physical pixels) is on. None where it's on
+/// none, or the app can't ask.
+pub fn work_area_at(rect: egui::Rect) -> Option<egui::Rect> {
+    #[cfg(windows)]
+    return imp::work_area_at(rect);
+    #[cfg(not(windows))]
+    {
+        let _ = rect;
+        None
+    }
+}
+
 /// The refresh rate (Hz) of the monitor the window is on. None where the app can't ask.
 pub fn refresh_rate() -> Option<f64> {
     #[cfg(windows)]
@@ -140,7 +152,7 @@ mod imp {
 
     use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MonitorFromRect,
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MonitorFromRect,
         MonitorFromWindow, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow,
     };
     use windows::core::PCWSTR;
@@ -181,9 +193,18 @@ mod imp {
 
     pub fn work_area() -> Option<egui::Rect> {
         let &h = WINDOW.get()?;
+        // SAFETY: the app's own window.
+        area_of(unsafe { MonitorFromWindow(HWND(h as *mut _), MONITOR_DEFAULTTONEAREST) })
+    }
+
+    pub fn work_area_at(rect: egui::Rect) -> Option<egui::Rect> {
+        area_of(monitor_at(rect))
+    }
+
+    fn area_of(monitor: HMONITOR) -> Option<egui::Rect> {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        // SAFETY: the app's own window; `info` is ours and sized.
-        unsafe { GetMonitorInfoW(MonitorFromWindow(HWND(h as *mut _), MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool().then(|| {
+        // SAFETY: `info` is ours and sized; a monitor that's gone (or none) is refused.
+        unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool().then(|| {
             let r = info.rcWork;
             egui::Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32), egui::pos2(r.right as f32, r.bottom as f32))
         })
@@ -276,9 +297,13 @@ mod imp {
     }
 
     pub fn on_a_monitor(rect: egui::Rect) -> bool {
+        !monitor_at(rect).is_invalid()
+    }
+
+    fn monitor_at(rect: egui::Rect) -> HMONITOR {
         let r = RECT { left: rect.left() as i32, top: rect.top() as i32, right: rect.right() as i32, bottom: rect.bottom() as i32 };
         // SAFETY: plain query.
-        !unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) }.is_invalid()
+        unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONULL) }
     }
 
     pub fn set(on: bool) -> bool {

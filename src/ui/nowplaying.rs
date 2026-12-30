@@ -75,9 +75,10 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     if t <= 0.001 {
         // Closed: nothing to decode for. It picks up from the music's place when opened.
         app.drop_cover_clip(now);
+        // Still fading out after a switch to Song, too: it isn't to be back when this opens.
+        app.glow = None;
         if app.video.take().is_some() {
             app.video_frame = None;
-            app.glow = None;
             app.restore_art();
         }
         return;

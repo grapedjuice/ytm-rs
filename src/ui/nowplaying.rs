@@ -126,6 +126,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             // A finger swiping down it closes it, as on the bar; not one dragging the
             // lyrics, the seek line or the window. After `body`, so those drags are known.
             if t >= 1.0 {
+                // A two-finger swipe down it does the same (`trackpad`), where nothing scrolls.
+                app.zones.sheet = Some(rect);
                 super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
             }
         });
@@ -1161,6 +1163,8 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         }
         rui.set_clip_rect(clip);
         rui.multiply_opacity(panel_vis * vis);
+        // The panel scrolls: a two-finger swipe over it is its own, not the sheet's (`trackpad`).
+        app.zones.panel = Some(r);
         match tab {
             NpTab::Lyrics if beside => {
                 // Lyrics on the left, Up next in a column on the right. (No more than half

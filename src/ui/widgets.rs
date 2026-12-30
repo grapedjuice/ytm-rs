@@ -3513,6 +3513,10 @@ fn scroll_strip<R>(
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
+    if cards.is_some_and(|r| ui.rect_contains_pointer(r)) {
+        // A two-finger swipe across the shelf scrolls it, rather than going back a page.
+        super::trackpad::sideways_here(ui.ctx());
+    }
     match drag {
         ShelfDrag::Move(dx) => {
             (target, coast) = (None, None);

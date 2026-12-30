@@ -499,9 +499,16 @@ struct Screens {
     on_a_monitor: fn(Rect) -> bool,
     /// The window's monitor less the taskbar, in physical pixels.
     work_area: fn() -> Option<Rect>,
+    /// Bounds (work area on Windows, monitor rect on macOS/X11) of the monitor containing
+    /// a rectangle, in physical pixels.
+    work_area_for: fn(Rect) -> Option<Rect>,
 }
 
-const SYSTEM: Screens = Screens { on_a_monitor: crate::fullscreen::on_a_monitor, work_area: crate::fullscreen::work_area };
+const SYSTEM: Screens = Screens {
+    on_a_monitor: crate::fullscreen::on_a_monitor,
+    work_area: crate::fullscreen::work_area,
+    work_area_for: crate::fullscreen::work_area_for,
+};
 
 /// A remembered strip size, within the limits (they may have changed since).
 fn clamp_size(p: Place) -> Place {
@@ -543,6 +550,12 @@ fn anchor_axis(pos: f32, old_len: f32, new_len: f32, bounds: Option<(f32, f32)>)
     } else {
         pos
     }
+}
+
+/// The visible outer rectangle (excluding transparent vertical `pad`) in physical pixels.
+fn visible_rect_px(p: Place, frame: Vec2, pad: f32) -> Rect {
+    let ppp = p.scale * p.zoom;
+    Rect::from_min_size(pos2(p.x, p.y + pad * ppp), vec2((p.w + frame.x) * ppp, (p.h + frame.y - 2.0 * pad) * ppp))
 }
 
 /// Re-anchor a mini player's `Place` when opening or resizing at `new_zoom`, keeping the
@@ -1169,6 +1182,26 @@ impl Mini {
         }
     }
 
+    /// Work area (physical pixels) of the monitor `vis_rect` is on. Uses `work_area_for`
+    /// (which resolves any monitor on Windows, macOS, and X11), falling back to the cached
+    /// logical `self.work_area` or the window's `work_area()` when it contains `vis_rect`.
+    fn monitor_area(&self, vis_rect: Rect, old_ppp: f32) -> Option<Rect> {
+        let cached = || {
+            self.work_area
+                .map(|a| Rect::from_min_max(a.min * old_ppp, a.max * old_ppp))
+                .filter(|a| a.contains(vis_rect.center()))
+        };
+        if cfg!(target_os = "macos") {
+            cached()
+                .or_else(|| (self.screens.work_area_for)(vis_rect))
+                .or_else(|| (self.screens.work_area)().filter(|a| a.contains(vis_rect.center())))
+        } else {
+            (self.screens.work_area_for)(vis_rect)
+                .or_else(cached)
+                .or_else(|| (self.screens.work_area)().filter(|a| a.contains(vis_rect.center())))
+        }
+    }
+
     /// The old layout stays until the window starts changing size.
     pub fn layout(&self, ctx: &egui::Context) -> Layout {
         match &self.switch {
@@ -1463,27 +1496,51 @@ impl Mini {
     /// `fullscreen`: the app's own full screen, which winit doesn't know of.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
+        // Skip limits/re-anchoring/place-saving while `egui` has overshot the mini scale
+        // limits (e.g. holding Ctrl+ at 200% or Ctrl- at 75%) until the clamped zoom takes
+        // effect on the next frame.
+        let zoom_mismatch = self.on && self.switch.is_none() && (ctx.zoom_factor() - self.scale).abs() >= 0.001;
+        let zoomed = !zoom_mismatch && self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none();
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
-        if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
+        if zoomed {
             let new_ppp = ctx.pixels_per_point();
+            let new_zoom = ctx.zoom_factor();
             self.limits(ctx, self.on);
             // Anchor to the nearest screen edge before resizing on a live zoom change.
             if self.on
-                && !video_active()
-                && let Some(p) = self.place
-                && (p.zoom - ctx.zoom_factor()).abs() >= 0.001
+                && let Some(p) = self.place()
+                && (p.zoom - new_zoom).abs() >= 0.001
             {
                 let f = if cfg!(target_os = "macos") || pill_now() { Vec2::ZERO } else { frame(ctx) };
-                let area = (self.screens.work_area)();
-                let anchored = reanchor_for_zoom(p, ctx.zoom_factor(), f, pad(), area);
-                self.place = Some(anchored);
-                if !crate::wayland_window() {
-                    ctx.send_viewport_cmd(ViewportCommand::OuterPosition(place_pos(anchored, ctx.zoom_factor(), new_ppp)));
+                let old_ppp = p.scale * p.zoom;
+                let up_next_open = self.up_next && !pill_active() && !video_active();
+                if up_next_open {
+                    let old_lift_px = self.up_next_lift.map_or(0.0, |(l, _)| l * old_ppp);
+                    let open_place = Place { y: p.y - old_lift_px, h: self.strip_h(), ..p };
+                    let area = self.monitor_area(visible_rect_px(open_place, f, 0.0), old_ppp);
+                    let anchored_open = reanchor_for_zoom(open_place, new_zoom, f, 0.0, area);
+                    let anchored_closed = reanchor_for_zoom(p, new_zoom, f, 0.0, area);
+                    self.set_place(anchored_closed);
+                    let to = place_pos(anchored_open, new_zoom, new_ppp);
+                    let new_lift = (anchored_closed.y - anchored_open.y).max(0.0) / new_ppp;
+                    self.up_next_lift = (new_lift > 0.5).then_some((new_lift, to));
+                    if !crate::wayland_window() {
+                        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+                    }
+                } else {
+                    let area = self.monitor_area(visible_rect_px(p, f, pad()), old_ppp);
+                    let anchored = reanchor_for_zoom(p, new_zoom, f, pad(), area);
+                    self.set_place(anchored);
+                    if !crate::wayland_window() {
+                        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(place_pos(anchored, new_zoom, new_ppp)));
+                    }
                 }
             }
             // Nor through a zoom: the mini player is asked for its own size again.
             if self.on && pill_now() {
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(pill_window(self.card)));
+            } else if self.on && video_active() && let Some(p) = self.video_place {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(clamp_size(p).size()));
             } else if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(clamp_size(p).w, self.strip_h())));
             }
@@ -1497,7 +1554,11 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         }
         // Minimized, the platform says no place (and the strip's isn't one maximized).
+        // Skip saving on a frame where zoom changed or is being clamped back, since
+        // `Place::current` still pairs the old position with the new zoom.
         if self.showing()
+            && !zoomed
+            && !zoom_mismatch
             && !minimized
             && !maximized
             && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
@@ -1717,15 +1778,13 @@ impl Mini {
                 p.x = adjust_pill_x(p.x, old_w_px, pill_window(false).x * ppp, p.scale, area);
             }
             // If mini scale changed since this place was saved, re-anchor to the nearest edge
-            // so enlarging a corner pill or strip never pushes it off-screen.
-            if !video_active()
-                && let Some(p) = self.place.as_mut()
+            // on the monitor the saved place is on (strip, pill, and picture in picture alike).
+            if let Some(p) = self.place()
                 && (p.zoom - ctx.zoom_factor()).abs() >= 0.001
             {
-                let old_ppp = p.scale * p.zoom;
-                let vis_center = pos2(p.x + (p.w + frame.x) * old_ppp * 0.5, p.y + (pad() + (p.h + frame.y - 2.0 * pad()) * 0.5) * old_ppp);
-                let area = (self.screens.work_area)().filter(|a| a.contains(vis_center));
-                *p = reanchor_for_zoom(*p, ctx.zoom_factor(), frame, pad(), area);
+                let area = self.monitor_area(visible_rect_px(p, frame, pad()), p.scale * p.zoom);
+                let anchored = reanchor_for_zoom(p, ctx.zoom_factor(), frame, pad(), area);
+                self.set_place(anchored);
             }
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
@@ -2988,9 +3047,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
 
     // The cover, title, artists, album and rating controls.
-    let seek_y = cr.bottom() - 106.0;
-    let art_s = (seek_y - (top + 60.0) - 18.0).clamp(56.0, 116.0);
-    let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(art_s));
+    let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(68.0));
     match &track {
         Some(t) => cover(ui, "mini", art, t, theme::thumb_radius() + 4.0),
         None => {
@@ -3052,7 +3109,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         }
     }
 
-    card_seek(app, ui, Rect::from_min_max(pos2(l, seek_y), pos2(rt, seek_y)), track.as_ref());
+    card_seek(app, ui, Rect::from_min_max(pos2(l, top + 146.0), pos2(rt, top + 146.0)), track.as_ref());
 
     // Shuffle (Off -> Shuffle -> Smart shuffle when enabled), previous, play, next, repeat.
     let cy = top + 192.0;
@@ -3126,7 +3183,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     }
 
     // Volume: the speaker mutes, the slider sets it.
-    let vy = cr.bottom() - 20.0;
+    let vy = top + 232.0;
     let vol = app.audio.volume();
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     if button(ui, pos2(l + 6.0, vy), vglyph, 16.0, if vol == 0.0 { crate::tr!("ui-unmute") } else { crate::tr!("ui-mute") }, false) {
@@ -3994,7 +4051,11 @@ mod tests {
     #[test]
     fn a_full_window_below_its_minimum_is_never_kept() {
         let mut m = Mini::load(|_| None);
-        m.screens = Screens { on_a_monitor: |_| true, work_area: || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0))) };
+        m.screens = Screens {
+            on_a_monitor: |_| true,
+            work_area: || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0))),
+            work_area_for: |_| Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0))),
+        };
         let ok = Place { x: 10.0, y: 20.0, w: 900.0, h: 600.0, scale: 1.0, zoom: 1.0 };
         assert_eq!(m.full_place(ok, Vec2::ZERO), ok);
         // The strip's size: the default size, centered on the monitor.
@@ -4425,5 +4486,103 @@ mod tests {
             assert!(matches!(mini.switch.as_ref().map(|s| s.step), Some(Step::Settle(_))));
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn zoom_at_limits_does_not_move_or_drift_saved_place() {
+        let ctx = egui::Context::default();
+        for (limit, overshoot) in [(2.0, 2.2), (0.75, 0.68)] {
+            let mut mini = Mini::load(|_: &str| None);
+            mini.set_scale(limit);
+            mini.on = true;
+            let orig = Place { x: 1200.0, y: 900.0, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: limit };
+            mini.place = Some(orig);
+            mini.limits_scale = Some(limit);
+            // Simulate egui overshooting the limit for one frame before `raw_input_hook`'s
+            // clamped `set_zoom_factor(limit)` takes effect.
+            ctx.set_zoom_factor(overshoot);
+            let outer = Rect::from_min_size(pos2(orig.x / overshoot, orig.y / overshoot), SIZE);
+            let mut out = ctx.run_ui(at(outer, SIZE), |ui| {
+                assert!((ui.ctx().zoom_factor() - overshoot).abs() < 0.001);
+                mini.tick(ui.ctx(), 0.0, false);
+            });
+            out.textures_delta.clear();
+            let cmds: Vec<_> = out
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .filter(|c| matches!(c, ViewportCommand::OuterPosition(_) | ViewportCommand::InnerSize(_)))
+                .collect();
+            assert!(cmds.is_empty(), "overshoot {overshoot} at limit {limit} should not move or resize");
+            assert_eq!(mini.place, Some(orig), "overshoot {overshoot} at limit {limit} must not drift place");
+        }
+    }
+
+    #[test]
+    fn up_next_near_bottom_stays_on_screen_when_zooming_in() {
+        const AREA: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        mini.screens = Screens { on_a_monitor: |_| true, work_area: || Some(AREA), work_area_for: |_| Some(AREA) };
+        mini.on = true;
+        mini.up_next = true;
+        let closed = corner_place(AREA, Vec2::ZERO, 1.0, 1.0);
+        let initial_lift = UP_NEXT_H - MARGIN;
+        mini.place = Some(closed);
+        mini.up_next_lift = Some((initial_lift, pos2(closed.x, closed.y - initial_lift)));
+        mini.limits_scale = Some(1.0);
+        mini.set_scale(1.5);
+        ctx.set_zoom_factor(1.5);
+        let open_h = mini.strip_h();
+        let outer = Rect::from_min_size(pos2(closed.x / 1.5, (closed.y - initial_lift) / 1.5), vec2(closed.w, open_h));
+        let mut out = ctx.run_ui(at(outer, outer.size()), |ui| mini.tick(ui.ctx(), 0.0, false));
+        out.textures_delta.clear();
+        let pos = moves(&out).into_iter().last().expect("zooming with Up next open should re-anchor");
+        // In physical pixels at 150%, the open window's bottom stays inside the work area.
+        assert!(pos.y * 1.5 + open_h * 1.5 <= AREA.bottom() + 1.0);
+        assert!(pos.x * 1.5 + closed.w * 1.5 <= AREA.right() + 1.0);
+        // `up_next_lift` matches the new lift so closing Up next returns cleanly to `mini.place`.
+        let (lift, at_pos) = mini.up_next_lift.expect("up_next_lift should remain set");
+        assert_eq!(at_pos, pos);
+        let saved = mini.place.unwrap();
+        assert_eq!(saved.zoom, 1.5);
+        assert_eq!(saved.h, SIZE.y);
+        assert!(((pos.y + lift) * 1.5 - saved.y).abs() <= 2.0);
+    }
+
+    #[test]
+    fn second_monitor_reanchors_strip_and_pip_to_that_monitor() {
+        const PRIMARY: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        const SECOND: Rect = Rect::from_min_max(pos2(1920.0, 0.0), pos2(3840.0, 1040.0));
+        let mut mini = Mini::load(|_: &str| None);
+        mini.screens = Screens {
+            on_a_monitor: |_| true,
+            // Full window is on primary, while the saved mini place lives on the second monitor.
+            work_area: || Some(PRIMARY),
+            work_area_for: |r| Some(if r.center().x >= 1920.0 { SECOND } else { PRIMARY }),
+        };
+        let strip_on_second = corner_place(SECOND, Vec2::ZERO, 1.0, 1.0);
+        let area = mini.monitor_area(visible_rect_px(strip_on_second, Vec2::ZERO, 0.0), 1.0);
+        assert_eq!(area, Some(SECOND));
+        let scaled_strip = reanchor_for_zoom(strip_on_second, 1.5, Vec2::ZERO, 0.0, area);
+        assert!(scaled_strip.x >= SECOND.left());
+        assert!(scaled_strip.x + scaled_strip.w * 1.5 <= SECOND.right());
+        assert!(scaled_strip.y + scaled_strip.h * 1.5 <= SECOND.bottom());
+
+        // Picture in picture on the right corner of the second monitor also re-anchors there.
+        let pip_on_second = Place {
+            x: SECOND.right() - VIDEO_SIZE.x - MARGIN,
+            y: SECOND.bottom() - VIDEO_SIZE.y - MARGIN,
+            w: VIDEO_SIZE.x,
+            h: VIDEO_SIZE.y,
+            scale: 1.0,
+            zoom: 1.0,
+        };
+        let pip_area = mini.monitor_area(visible_rect_px(pip_on_second, Vec2::ZERO, 0.0), 1.0);
+        assert_eq!(pip_area, Some(SECOND));
+        let scaled_pip = reanchor_for_zoom(pip_on_second, 1.5, Vec2::ZERO, 0.0, pip_area);
+        assert!(scaled_pip.x >= SECOND.left());
+        assert!(scaled_pip.x + scaled_pip.w * 1.5 <= SECOND.right());
+        assert!(scaled_pip.y + scaled_pip.h * 1.5 <= SECOND.bottom());
     }
 }

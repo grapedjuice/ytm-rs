@@ -41,6 +41,50 @@ pub fn work_area() -> Option<egui::Rect> {
     None
 }
 
+#[cfg(not(windows))]
+type MonitorsFn = Box<dyn Fn() -> Vec<egui::Rect> + Send + Sync>;
+
+/// Register the non-Windows monitor-list hook, from `main`.
+#[cfg(not(windows))]
+pub fn set_monitors(list: impl Fn() -> Vec<egui::Rect> + Send + Sync + 'static) {
+    let _ = MONITORS.set(Box::new(list));
+}
+
+#[cfg(not(windows))]
+static MONITORS: std::sync::OnceLock<MonitorsFn> = std::sync::OnceLock::new();
+
+/// Bounds (work area on Windows, monitor rect on macOS/X11) of the monitor containing
+/// `rect`, in physical pixels. None on Wayland or when no monitor info is available.
+pub fn work_area_for(rect: egui::Rect) -> Option<egui::Rect> {
+    #[cfg(windows)]
+    return imp::work_area_for(rect);
+    #[cfg(not(windows))]
+    {
+        if crate::wayland_window() {
+            return None;
+        }
+        let monitors = MONITORS.get()?();
+        if monitors.is_empty() {
+            return None;
+        }
+        let center = rect.center();
+        if let Some(m) = monitors.iter().copied().find(|m| m.contains(center)) {
+            return Some(m);
+        }
+        monitors
+            .iter()
+            .copied()
+            .max_by(|a, b| {
+                let oa = a.intersect(rect);
+                let ob = b.intersect(rect);
+                let area = |r: egui::Rect| if r.is_positive() { r.width() * r.height() } else { 0.0 };
+                area(oa)
+                    .total_cmp(&area(ob))
+                    .then_with(|| b.center().distance_sq(center).total_cmp(&a.center().distance_sq(center)))
+            })
+    }
+}
+
 /// The refresh rate (Hz) of the monitor the window is on. None where the app can't ask.
 pub fn refresh_rate() -> Option<f64> {
     #[cfg(windows)]
@@ -184,6 +228,16 @@ mod imp {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         // SAFETY: the app's own window; `info` is ours and sized.
         unsafe { GetMonitorInfoW(MonitorFromWindow(HWND(h as *mut _), MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool().then(|| {
+            let r = info.rcWork;
+            egui::Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32), egui::pos2(r.right as f32, r.bottom as f32))
+        })
+    }
+
+    pub fn work_area_for(rect: egui::Rect) -> Option<egui::Rect> {
+        let q = RECT { left: rect.left() as i32, top: rect.top() as i32, right: rect.right() as i32, bottom: rect.bottom() as i32 };
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        // SAFETY: plain query; `q` and `info` are ours and sized.
+        unsafe { GetMonitorInfoW(MonitorFromRect(&q, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool().then(|| {
             let r = info.rcWork;
             egui::Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32), egui::pos2(r.right as f32, r.bottom as f32))
         })

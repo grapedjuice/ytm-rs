@@ -88,9 +88,6 @@ impl App {
                 AudioEvent::Error(e) => self.toast(e),
             }
         }
-        // The generation whose wait for more songs a pause called off: a play right after it
-        // waits again, unless another song started in between.
-        let mut called_off = None;
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             let ev = match ev {
                 ForWindow::Event(ev) => ev,
@@ -98,15 +95,13 @@ impl App {
                     // The player holds back only what it had (`App::pause`).
                     if self.buffering {
                         self.pause();
-                    } else if self.stop_waiting() {
-                        called_off = Some(self.generation);
+                    } else {
+                        self.stop_waiting();
                     }
                     continue;
                 }
                 ForWindow::Resumed => {
-                    if called_off.take() == Some(self.generation) {
-                        self.next();
-                    } else if self.resume_at.is_some() && !self.waiting() {
+                    if !self.wait_again() && self.resume_at.is_some() && !self.waiting() {
                         self.toggle();
                     }
                     continue;

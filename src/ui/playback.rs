@@ -1975,12 +1975,23 @@ impl App {
     }
 
     /// Paused at the queue's end: more songs still join it, but don't start by themselves.
-    /// Whether playback was waiting for them.
-    pub(super) fn stop_waiting(&mut self) -> bool {
-        let waited = self.waiting();
+    pub(super) fn stop_waiting(&mut self) {
+        if self.waiting() {
+            self.called_off = Some(self.generation);
+        }
         self.queue.started();
         self.ended = false;
-        waited
+    }
+
+    /// Play after a pause that called off the wait for more songs: on to them, or waiting
+    /// again. False when there's nothing to go on to, so the song here plays.
+    pub(super) fn wait_again(&mut self) -> bool {
+        if self.called_off.take() != Some(self.generation) {
+            return false;
+        }
+        let before = self.generation;
+        self.next();
+        self.generation != before || (self.resume_at.is_some() && self.waiting())
     }
 
     pub(super) fn skip_disliked(&mut self) {
@@ -2022,6 +2033,8 @@ impl App {
             return;
         }
         if self.resume_at.is_some() {
+            // Play is for this song now.
+            self.called_off = None;
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
             self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
@@ -2041,6 +2054,10 @@ impl App {
         if self.toggle_phone() {
             return;
         }
+        let playing = self.playing();
+        if (!playing || self.resume_at.is_some()) && self.wait_again() {
+            return;
+        }
         if let Some(at) = self.resume_at {
             // Last session's song, already counted when it started then (unless it was
             // another device's).
@@ -2048,9 +2065,12 @@ impl App {
             self.play_current_at(at, report);
             return;
         }
-        let playing = self.playing();
         // The media controls catch up in `logic` once the player has switched.
-        self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
+        if playing {
+            self.pause();
+        } else {
+            self.audio.send(AudioCmd::Resume);
+        }
     }
 
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).

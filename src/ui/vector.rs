@@ -407,6 +407,15 @@ pub fn bookmark(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) 
 /// Lucide's ban (ISC): Not interested's circle with a slash.
 pub const BAN: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0M4.929 4.929l14.142 14.142";
 
+/// Lucide's eye (ISC): keep controls visible in mini card lyrics mode.
+pub const EYE: &str = "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0";
+
+/// Lucide's eye-off (ISC): auto-hide controls in mini card lyrics mode.
+pub const EYE_OFF: &str = "M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20";
+
+/// Lucide's mic-vocal with a slash (ISC): synced lyrics unavailable in the mini player.
+pub const MIC_VOCAL_OFF: &str = "m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2-2.072-.356-2.775-3.369-1.5-4.5M11 7a5 5 0 1 0 10 0a5 5 0 1 0 -10 0M2 2l20 20";
+
 /// Lucide's arrow-up-down (ISC): the compact Sort button in a list's header.
 pub const ARROW_UP_DOWN: &str = "M21 16l-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16";
 

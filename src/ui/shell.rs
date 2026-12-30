@@ -226,6 +226,9 @@ pub fn background_clock(app: &mut App, now: f64) {
     app.last_frame = now;
     // A theme's turning or pulsing cover keeps the wall clock's pace (paused too), times Background speed.
     app.layer_time += elapsed * app.bg_speed as f64;
+    if app.anim_bg && app.playing() {
+        app.drift_time += dt * app.bg_speed as f64;
+    }
     let b = &app.look().background;
     let animated = matches!(b.mode, BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0;
     if app.anim_bg && animated && app.playing() {
@@ -375,11 +378,12 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
 
 /// A theme's soft light: an ellipse of colour fading out. Six triangles' worth of rings,
 /// so it costs next to nothing to draw.
-pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Overlay, accent: Color32) {
+/// `drift` is how far it has floated from its place, in fractions of `area`.
+pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Overlay, drift: [f32; 2], accent: Color32) {
     const STEPS: usize = 40;
     const RINGS: [(f32, f32); 4] = [(0.0, 1.0), (0.4, 0.55), (0.72, 0.18), (1.0, 0.0)];
     let color = theme::with_alpha(crate::preset::paint(&o.color, accent), o.alpha);
-    let c = area.min + vec2(area.width() * o.x, area.height() * o.y);
+    let c = area.min + vec2(area.width() * (o.x + drift[0]), area.height() * (o.y + drift[1]));
     let (rx, ry) = (area.width() * o.rx, area.height() * o.ry);
     let mut m = egui::Mesh::default();
     for &(t, a) in &RINGS {
@@ -2918,7 +2922,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             _ => app.queue.current_entry().and_then(|e| e.row.clone()),
         };
         ui.data_mut(|d| d.insert_temp(row_id, row.clone()));
-        let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
+        let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::RemoveFrom::Queued);
         for r in &menu_on {
             widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| bar_song_menu(app, ui, t, liked, remove.as_ref()));
         }
@@ -3254,7 +3258,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 }
 
 /// The playing song's menu in the player bar, with Now playing's sleep timer row too.
-fn bar_song_menu(app: &mut App, ui: &mut Ui, t: &crate::model::Track, liked: bool, remove: Option<&widgets::PlaylistRemove>) {
+fn bar_song_menu(app: &mut App, ui: &mut Ui, t: &crate::model::Track, liked: bool, remove: Option<&widgets::RemoveFrom>) {
     widgets::song_menu(ui, t, None, liked, remove, None, &mut app.actions);
     // Not in a jam: pausing would pause everyone in it.
     if !app.jam.active() {
@@ -3699,7 +3703,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None if queue_state.is_mixed(&t.id) => (Some(crate::tr!("settings-smart-shuffle").to_owned()), true),
                 None => (None, false),
             };
-            let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
+            let remove = own_row(entry).map(widgets::RemoveFrom::Queued);
             let o = widgets::RowOpts { current, added, smart_shuffle, remove, queue_remove, dur_w, selected: picking.then(|| queue_state.sel.rows.contains(&i)), focused: Some(queue_state.sel.is_focused(i)), hidden: queue_state.skips(&app.hiding, t), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
             // Ctrl-click picks one, Shift-click a run of them, a plain one while picking

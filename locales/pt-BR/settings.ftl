@@ -80,13 +80,20 @@ settings-shuffle-mode-random = Aleatório puro
 settings-shuffle-unplayed-albums = Embaralhar só faixas ainda não tocadas do álbum
 settings-shuffle-unplayed-albums-desc = Quando você liga o aleatório durante um álbum, só as faixas que ainda não começaram a tocar nesta fila entram no embaralhamento a seguir.
 settings-smart-shuffle = Aleatório inteligente
-settings-smart-shuffle-desc = Permite alternar o aleatório para Aleatório inteligente, intercalando músicas parecidas com a que está tocando a cada três faixas. Desativar isso remove as recomendações intercaladas e mantém o controle de aleatório com 2 estados.
+settings-smart-shuffle-desc = Permite alternar o aleatório para Aleatório inteligente, misturando músicas parecidas com a atual em um intervalo definido. Desativar remove as recomendações misturadas e mantém o botão em 2 estados.
 settings-shuffle-off = Aleatório desativado
 settings-shuffle-tip-off = Aleatório desativado (clique para ativar)
 settings-shuffle-tip-off-menu = Clique para ativar o aleatório · Clique com o botão direito para opções
 settings-shuffle-tip-on = Aleatório ativado (clique para desativar)
 settings-shuffle-tip-on-smart = Aleatório ativado (clique para Aleatório inteligente)
 settings-shuffle-tip-smart = Aleatório inteligente ativado (clique para desativar)
+settings-smart-shuffle-interval = Intervalo do aleatório inteligente
+settings-smart-shuffle-interval-desc = Número de músicas da fila tocadas antes de misturar uma faixa recomendada (padrão: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } música
+       *[other] { $count } músicas
+    }
 settings-gapless-playback = Reprodução sem intervalos
 settings-gapless-playback-desc = Toca músicas seguidas sem pausa entre elas, para álbuns e gravações ao vivo que correm juntas.
 settings-crossfade-songs = Crossfade entre músicas
@@ -107,6 +114,8 @@ settings-double-click-play = Clique duplo para tocar músicas
 settings-double-click-play-desc = Um clique destaca a linha da música sem entrar no modo de seleção; clique duas vezes (ou clique no ícone de reproduzir na capa) para tocar. Ctrl+clique, Shift+clique ou Selecionar continuam escolhendo linhas.
 settings-queue-up-next = Adicionar à fila toca em seguida
 settings-queue-up-next-desc = Coloca as faixas adicionadas à fila antes do restante da playlist e da reprodução automática, na ordem em que você as adiciona.
+settings-keep-queued-on-play = Manter músicas da fila ao tocar outra coisa
+settings-keep-queued-on-play-desc = Mantém faixas adicionadas com Tocar a seguir ou Adicionar à fila antes da nova playlist, álbum ou música, em vez de limpá-las.
 settings-hide-disconnected-outputs = Ocultar saídas de áudio indisponíveis
 settings-hide-disconnected-outputs-desc = Oculta saídas de áudio HDMI e DisplayPort desconectadas que não têm nenhum monitor ligado.
 settings-hide-explicit-songs = Ocultar músicas explícitas
@@ -371,6 +380,8 @@ settings-centered-search-bar = Barra de pesquisa centralizada
 settings-centered-search-bar-desc = Coloca a caixa de pesquisa no meio da barra superior, em vez de ao lado dos botões de navegação.
 settings-artist-column = Coluna de artista nas listas de músicas
 settings-artist-column-desc = Mostra os artistas numa coluna própria nas listas largas, em vez de abaixo do título.
+settings-playlist-track-numbers = Números das faixas nas playlists
+settings-playlist-track-numbers-desc = Mostra o número da posição de cada música à esquerda da capa nas playlists.
 settings-hide-covers = Ocultar capas
 settings-hide-covers-desc = Deixa cada capa como um bloco neutro sem buscar imagens, para que o fundo e as cores de destaque venham do tema em vez da música.
 settings-animated-background = Fundo animado
@@ -392,7 +403,7 @@ settings-smooth-scrolling-desc = Os passos da roda do mouse deslizam suavemente.
 settings-always-show-scrollbars = Sempre mostrar barras de rolagem
 settings-always-show-scrollbars-desc = Mostra as barras de rolagem mesmo em temas que as ocultam.
 settings-compact-collection-actions = Ações compactas no cabeçalho da playlist
-settings-compact-collection-actions-desc = Usa botões de ícone para Selecionar, Biblioteca, Baixar e Ordenar e move Rádio para o menu extra para manter os controles do cabeçalho em uma linha.
+settings-compact-collection-actions-desc = Usa botões de ícone para Biblioteca e Baixar, move Selecionar e Rádio para o menu extra e coloca a busca e Ordenar em uma linha própria acima das músicas.
 settings-rubber-band-scrolling = Rolagem elástica
 settings-rubber-band-scrolling-desc = A página passa do topo ou do fim e volta. Desligado, ela para nas pontas.
 settings-flat-background = Fundo chapado
@@ -402,6 +413,8 @@ settings-frosted-glass = Vidro fosco
 settings-frosted-glass-desc = Menus e barras flutuantes desfocam o que está atrás, em temas que usam isso. Desligado, ficam um pouco mais sólidos.
 settings-up-next-beside-lyrics = A seguir ao lado da letra
 settings-up-next-beside-lyrics-desc = Em Tocando agora, os botões Letra e Fila (e L e Q) podem ficar ativos juntos, mostrando a fila em uma coluna ao lado da letra. Requer uma janela larga e um tema que exiba a capa ao lado da letra.
+settings-lyrics-hide-bar = Ocultar a barra do reprodutor na letra
+settings-lyrics-hide-bar-desc = Em Tocando agora, a barra desliza para fora enquanto a letra aparece. Aponte para a parte inferior da janela para trazê-la de volta.
 settings-classic-title-bar = Barra de título clássica
 settings-classic-title-bar-desc = Botões da janela quadrados no canto superior direito, em vez de um recorte. Os botões de Tocando agora e o botão da conta ficam ao lado deles.
 settings-pulse-with-the-music = Pulsar com a música
@@ -434,7 +447,6 @@ settings-auto-mini-player-desc = Quando você muda para outro app, a janela vira
 settings-pill-mini-player = Mini player em pílula
 settings-mini-autohide = Ocultar os controles automaticamente
 settings-mini-swipe = Deslizar para um canto
-settings-mini-swipe-desc = Um deslize de dois dedos no touchpad sobre o mini player o manda para um canto da tela, em vez de mudar o volume.
 settings-mini-autohide-desc = No modo de letras, a barra de cima e os controles do player somem, e ficam só as letras. Eles voltam quando você aponta para o mini player.
 settings-mini-next-line = Mostrar a próxima linha da letra
 settings-mini-next-line-desc = Mostra a próxima linha abaixo da atual em uma cor mais suave quando as duas cabem.
@@ -482,6 +494,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Deixa um plugin do Stream Deck neste computador controlar a reprodução.
+settings-stream-deck-playlists = Gerenciar playlists
+settings-stream-deck-playlists-desc = Permite que um plugin do Stream Deck ou outro controlador liste suas playlists e adicione músicas a elas.
 settings-link-phone = Aeri no seu celular
 settings-link = Aeri Link
 settings-link-desc = Toque neste computador ou em um celular pareado, controle um pelo outro e mantenha os dois sincronizados na sua rede doméstica.
@@ -528,6 +542,11 @@ settings-link-sources-added =
         [one] { $count } fonte adicionada de { $name }. Ela está ativa, mas não é usada para downloads.
        *[other] { $count } fontes adicionadas de { $name }. Elas estão ativas, mas não são usadas para downloads.
     }
+settings-link-share-plays = Compartilhar meu histórico de reprodução com { $name }
+settings-link-share-plays-desc = Envia as reproduções do seu histórico para { $name } e recebe as dele pela conexão criptografada. Fica desativado até você ativar aqui e em { $name }, pois é difícil separar novamente um histórico combinado.
+settings-link-sync = Sincronizar agora
+settings-link-sync-desc = Envia aos celulares o que mudou aqui e pede o que mudou lá agora mesmo, em vez de esperar acontecer.
+settings-link-sync-done = Tudo o que sincroniza foi verificado e enviado aos celulares.
 settings-lastfm-connected = Scrobblando o que você toca no perfil de { $name }.
 settings-lastfm-allow = Autorize o Aeri na página do Last.fm que abriu no navegador.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -751,6 +770,7 @@ settings-audio-cache-limit = Espaço para músicas tocadas
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } de { $limit } usados
 settings-history = Manter histórico de reprodução
+settings-history-desc = Registra o que você toca e quanto ouviu para suas estatísticas de escuta. Fica neste computador, a menos que você compartilhe com um celular pelo Aeri Link. Desativado, nada novo é registrado.
 settings-history-data = Histórico de reprodução
 settings-clear-history = Limpar histórico
 settings-export-history = Exportar histórico

@@ -286,6 +286,18 @@ impl App {
             }
             return;
         }
+        if let Some(Dialog::ConfirmClearRecognized) = &self.dialog {
+            match confirm(ctx, crate::tr!("dialog-clear-recognized-title"), crate::tr!("dialog-clear-recognized-body"), crate::tr!("settings-clear"), crate::tr!("dialog-clear-recognized")) {
+                Some(true) => {
+                    self.recognized.clear();
+                    self.selection.clear();
+                    self.dialog = None;
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::PairPhone)) {
             if !self.pair_phone_dialog(ctx) {
                 self.dialog = None;
@@ -394,6 +406,7 @@ impl App {
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
             Dialog::ConfirmClearHistory => crate::tr!("settings-clear-history"),
+            Dialog::ConfirmClearRecognized => crate::tr!("dialog-clear-recognized"),
             Dialog::PairPhone => crate::tr!("dialog-pair-phone-title"),
             Dialog::ConfirmSource(_) => crate::tr!("dialog-add-source"),
             Dialog::ConfirmTheme(_) => crate::tr!("dialog-theme-link-title"),
@@ -431,7 +444,7 @@ impl App {
                 Dialog::Description { .. } => 8,
                 Dialog::ManualLyrics(_) => 9,
                 Dialog::ThemeUpdates(_) => 10,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmClearRecognized | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -566,13 +579,13 @@ impl App {
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
-                    Dialog::SongInfo { track, uploaded, credits } => {
+                    Dialog::SongInfo { track, uploaded, plays, credits } => {
                         let audio = self.stream_info_for(&track.id);
-                        done = song_info_dialog(ui, track, *uploaded, credits, audio.as_ref());
+                        done = song_info_dialog(ui, track, *uploaded, *plays, credits, audio.as_ref());
                     }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ThemeUpdates(asked) => done = self.theme_updates_dialog(ui, asked, accent),
-                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::ConfirmClearHistory | Dialog::ConfirmClearRecognized | Dialog::PairPhone | Dialog::ConfirmSource(_) | Dialog::ConfirmTheme(_) | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });
@@ -883,13 +896,28 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
         None => widgets::paint_cover(ui, art, thumbs, 8.0, 1.0),
     }
     let buttons = egui::Rect::from_min_max(pos2(art.right() + 18.0, row.top()), row.max);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    child.spacing_mut().item_spacing.x = 8.0;
+    let remove = (!matches!(change, Some(NewCover::Removed))).then(|| crate::tr!("dialog-remove-picture"));
+    cover_buttons(ui, buttons, crate::tr!("dialog-change-picture"), remove)
+}
+
+/// The buttons in `area` beside the picture: next to each other, or one under the other in
+/// a language too long for that (#1550).
+fn cover_buttons(ui: &mut Ui, area: egui::Rect, change: &str, remove: Option<&str>) -> Option<CoverPick> {
+    const GAP: f32 = 8.0;
+    let change_w = widgets::pill_width(ui, change, Some(theme::icon::UPLOAD));
+    let stacked = remove.is_some_and(|r| change_w + GAP + widgets::pill_width(ui, r, None) > area.width());
+    let (area, layout) = if stacked {
+        (area.shrink2(egui::vec2(0.0, (area.height() - 2.0 * 38.0 - GAP) / 2.0)), egui::Layout::top_down(egui::Align::Min))
+    } else {
+        (area, egui::Layout::left_to_right(egui::Align::Center))
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
+    child.spacing_mut().item_spacing = egui::Vec2::splat(GAP);
     let mut pick = None;
-    if widgets::pill(&mut child, crate::tr!("dialog-change-picture"), Some(theme::icon::UPLOAD), false).clicked() {
+    if widgets::pill(&mut child, change, Some(theme::icon::UPLOAD), false).clicked() {
         pick = Some(CoverPick::Change);
     }
-    if !matches!(change, Some(NewCover::Removed)) && widgets::pill(&mut child, crate::tr!("dialog-remove-picture"), None, false).clicked() {
+    if remove.is_some_and(|r| widgets::pill(&mut child, r, None, false).clicked()) {
         pick = Some(CoverPick::Remove);
     }
     pick
@@ -1067,7 +1095,7 @@ fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) ->
 
 /// Song info: the song, its length, its upload date (when known), the audio playing (when
 /// it's this song), then each credited role with its names, one per line.
-fn song_info_dialog(ui: &mut Ui, track: &Track, uploaded: Option<i64>, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
+fn song_info_dialog(ui: &mut Ui, track: &Track, uploaded: Option<i64>, plays: Option<u64>, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
     // All of it is read-only, so it can be selected and copied: names are hard to type.
     ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
@@ -1080,6 +1108,11 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, uploaded: Option<i64>, credits: 
     if let Some(d) = track.duration {
         field_label(ui, crate::tr!("ui-duration"));
         line(ui, &super::fmt_time(d), theme::regular(14.0), theme::text());
+        ui.add_space(14.0);
+    }
+    if let Some(n) = plays {
+        field_label(ui, crate::tr!("ui-plays"));
+        line(ui, &crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)), theme::regular(14.0), theme::text());
         ui.add_space(14.0);
     }
     if let Some(day) = uploaded {
@@ -1653,6 +1686,37 @@ mod tests {
             Some(Dialog::ConfirmAddDuplicates { playlist_id, .. }) => Some(playlist_id),
             _ => None,
         }
+    }
+
+    /// Russian's two buttons beside the playlist's picture ran out of the dialog (#1550).
+    #[test]
+    fn the_picture_buttons_stay_in_the_dialog() {
+        let ctx = egui::Context::default();
+        let (change, remove) = ("Изменить изображение", "Удалить");
+        // Where each label is drawn, with the room a pill has at its ends, in an area `spare`
+        // points wider than both buttons in a row (whatever fonts this run has).
+        let labels = |spare: f32| {
+            let mut area = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let row = crate::ui::widgets::pill_width(ui, change, Some(crate::theme::icon::UPLOAD)) + 8.0 + crate::ui::widgets::pill_width(ui, remove, None);
+                area = egui::Rect::from_min_size(egui::pos2(132.0, 40.0), egui::vec2(row + spare, 88.0));
+                super::cover_buttons(ui, area, change, Some(remove));
+            });
+            out.textures_delta.clear();
+            let [c, r] = [change, remove].map(|label| {
+                let text = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some(t.galley.rect.translate(t.pos.to_vec2())),
+                    _ => None,
+                });
+                text.unwrap().expand2(egui::vec2(17.0, 0.0))
+            });
+            assert!(area.contains_rect(c) && area.contains_rect(r), "{spare}: {area:?} {c:?} {r:?}");
+            (c, r)
+        };
+        let (c, r) = labels(1.0);
+        assert!(r.left() > c.right() && r.center().y == c.center().y, "in a row: {c:?} {r:?}");
+        let (c, r) = labels(-1.0);
+        assert!(r.top() > c.bottom() && r.left() < c.right(), "one under the other: {c:?} {r:?}");
     }
 
     #[test]

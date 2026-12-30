@@ -80,13 +80,19 @@ settings-shuffle-mode-random = Ngẫu nhiên thực sự
 settings-shuffle-unplayed-albums = Chỉ xáo trộn các bài album chưa phát
 settings-shuffle-unplayed-albums-desc = Khi bạn bật xáo trộn trong lúc nghe album, chỉ những bài chưa bắt đầu phát trong hàng đợi này mới được xáo trộn tiếp theo.
 settings-smart-shuffle = Phát ngẫu nhiên thông minh
-settings-smart-shuffle-desc = Cho phép chuyển chế độ phát ngẫu nhiên sang Phát ngẫu nhiên thông minh, xen vào bài hát tương tự bài đang phát sau mỗi ba bài. Tắt tùy chọn này sẽ xóa các bài gợi ý được xen vào và giữ nút phát ngẫu nhiên ở 2 trạng thái.
+settings-smart-shuffle-desc = Cho phép chuyển sang Trộn thông minh, xen kẽ các bài tương tự bài đang phát theo khoảng cách đã đặt. Tắt đi sẽ gỡ các bài gợi ý xen kẽ và giữ nút trộn ở 2 trạng thái.
 settings-shuffle-off = Đã tắt phát ngẫu nhiên
 settings-shuffle-tip-off = Đã tắt phát ngẫu nhiên (nhấp để phát ngẫu nhiên)
 settings-shuffle-tip-off-menu = Nhấp để phát ngẫu nhiên · Nhấp chuột phải để xem tùy chọn
 settings-shuffle-tip-on = Đã bật phát ngẫu nhiên (nhấp để tắt)
 settings-shuffle-tip-on-smart = Đã bật phát ngẫu nhiên (nhấp để bật Phát ngẫu nhiên thông minh)
 settings-shuffle-tip-smart = Đã bật Phát ngẫu nhiên thông minh (nhấp để tắt)
+settings-smart-shuffle-interval = Khoảng cách trộn thông minh
+settings-smart-shuffle-interval-desc = Số bài trong hàng đợi phát trước khi xen một bài gợi ý (mặc định: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+       *[other] { $count } bài hát
+    }
 settings-gapless-playback = Phát liền mạch
 settings-gapless-playback-desc = Phát các bài liên tiếp không ngắt quãng, cho album và bản live chạy liền nhau.
 settings-crossfade-songs = Bài hát xen kẽ
@@ -107,6 +113,8 @@ settings-double-click-play = Nhấp đúp để phát bài hát
 settings-double-click-play-desc = Nhấp một lần sẽ làm nổi bật hàng bài hát mà không vào chế độ chọn; nhấp đúp (hoặc nhấp vào biểu tượng phát trên ảnh bìa) để phát. Ctrl+nhấp, Shift+nhấp hoặc Chọn vẫn chọn được các hàng.
 settings-queue-up-next = Thêm vào hàng đợi sẽ phát tiếp theo
 settings-queue-up-next-desc = Đặt các bài hát vừa thêm vào hàng đợi lên trước các bài còn lại trong danh sách phát và tự động phát, theo đúng thứ tự bạn thêm.
+settings-keep-queued-on-play = Giữ bài trong hàng đợi khi phát nội dung khác
+settings-keep-queued-on-play-desc = Giữ các bài đã thêm bằng Phát tiếp theo hoặc Thêm vào hàng đợi ở trước danh sách phát, album hoặc bài hát mới thay vì xóa chúng.
 settings-hide-disconnected-outputs = Ẩn đầu ra âm thanh không khả dụng
 settings-hide-disconnected-outputs-desc = Ẩn các đầu ra âm thanh HDMI và DisplayPort đã ngắt kết nối và không có màn hình nào được cắm.
 settings-hide-explicit-songs = Ẩn bài hát tục tĩu
@@ -370,6 +378,8 @@ settings-centered-search-bar = Thanh tìm kiếm căn giữa
 settings-centered-search-bar-desc = Đặt ô tìm kiếm ở giữa thanh trên cùng thay vì bên cạnh các nút điều hướng.
 settings-artist-column = Cột nghệ sĩ trong danh sách bài hát
 settings-artist-column-desc = Hiện nghệ sĩ ở cột riêng trên danh sách bài hát rộng thay vì dưới tiêu đề.
+settings-playlist-track-numbers = Số thứ tự bài trong danh sách phát
+settings-playlist-track-numbers-desc = Hiển thị số vị trí của mỗi bài hát ở bên trái ảnh bìa trong danh sách phát.
 settings-hide-covers = Ẩn ảnh bìa
 settings-hide-covers-desc = Giữ mỗi ảnh bìa là ô màu trung tính và không tải ảnh, để nền và màu nhấn lấy từ giao diện thay vì từ bài hát.
 settings-animated-background = Nền hoạt hình
@@ -391,7 +401,7 @@ settings-smooth-scrolling-desc = Các nấc con lăn chuột trượt mượt m�
 settings-always-show-scrollbars = Luôn hiển thị thanh cuộn
 settings-always-show-scrollbars-desc = Hiển thị thanh cuộn ngay cả trong các chủ đề ẩn chúng.
 settings-compact-collection-actions = Thao tác tiêu đề danh sách phát gọn gàng
-settings-compact-collection-actions-desc = Dùng nút biểu tượng cho Chọn, Thư viện, Tải xuống và Sắp xếp, đồng thời chuyển Đài phát thanh vào menu mở rộng để các nút tiêu đề nằm gọn trên một hàng.
+settings-compact-collection-actions-desc = Dùng nút biểu tượng cho Thư viện và Tải xuống, chuyển Chọn và Đài phát vào menu mở rộng, đồng thời đặt ô tìm kiếm và Sắp xếp thành một hàng riêng phía trên các bài hát.
 settings-rubber-band-scrolling = Cuộn đàn hồi
 settings-rubber-band-scrolling-desc = Trang kéo quá đầu hoặc cuối rồi bật lại. Khi tắt, trang dừng ở hai đầu.
 settings-flat-background = Nền phẳng
@@ -401,6 +411,8 @@ settings-frosted-glass = Kính mờ
 settings-frosted-glass-desc = Các menu và thanh nổi làm mờ những gì đằng sau chúng, trong các chủ đề sử dụng chúng. Tắt đi, chúng chắc chắn hơn một chút.
 settings-up-next-beside-lyrics = Tiếp theo bên cạnh lời bài hát
 settings-up-next-beside-lyrics-desc = Ở màn hình Đang phát, nút Lời bài hát và Hàng đợi (cũng như phím L và Q) có thể bật cùng lúc, với hàng đợi nằm thành một cột bên cạnh lời bài hát. Cần cửa sổ đủ rộng và chủ đề hiển thị ảnh bìa bên cạnh lời bài hát.
+settings-lyrics-hide-bar = Ẩn thanh phát nhạc khi xem lời
+settings-lyrics-hide-bar-desc = Trong Đang phát, thanh phát nhạc sẽ trượt ẩn khi lời bài hát hiển thị. Di chuột xuống cạnh dưới cửa sổ để hiện lại.
 settings-classic-title-bar = Thanh tiêu đề cổ điển
 settings-classic-title-bar-desc = Các nút cửa sổ hình vuông ở góc trên bên phải, thay vì trong một khuyết. Nút của Đang phát và nút tài khoản nằm bên cạnh.
 settings-pulse-with-the-music = Rung động theo âm nhạc
@@ -433,7 +445,6 @@ settings-auto-mini-player-desc = Khi bạn chuyển sang ứng dụng khác, c�
 settings-pill-mini-player = Máy nghe nhạc mini
 settings-mini-autohide = Tự ẩn điều khiển
 settings-mini-swipe = Vuốt vào góc
-settings-mini-swipe-desc = Vuốt hai ngón trên touchpad phía trên máy nghe nhạc mini sẽ đưa nó vào góc màn hình, thay vì đổi âm lượng.
 settings-mini-autohide-desc = Ở chế độ lời, thanh trên và điều khiển trình phát trượt đi, chỉ còn lời. Chúng trở lại khi bạn chỉ vào máy nghe mini.
 settings-mini-next-line = Hiện dòng lời bài hát tiếp theo
 settings-mini-next-line-desc = Hiện dòng tiếp theo bên dưới dòng hiện tại với màu dịu hơn khi cả hai dòng đều vừa khung.
@@ -481,6 +492,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Cho phép plugin Stream Deck trên máy tính này điều khiển quá trình phát lại.
+settings-stream-deck-playlists = Quản lý danh sách phát
+settings-stream-deck-playlists-desc = Cho phép tiện ích Stream Deck hoặc bộ điều khiển khác liệt kê danh sách phát của bạn và thêm bài hát vào đó.
 settings-link-phone = Aeri trên điện thoại của bạn
 settings-link = Aeri Link
 settings-link-desc = Phát nhạc trên máy tính này hoặc điện thoại bạn đã ghép nối, điều khiển qua lại giữa hai thiết bị và giữ cả hai đồng bộ trong mạng gia đình.
@@ -522,6 +535,11 @@ settings-link-sources-added =
     { $count ->
        *[other] Đã thêm { $count } nguồn từ { $name }. Các nguồn này đang bật nhưng không dùng để tải xuống.
     }
+settings-link-share-plays = Chia sẻ lịch sử nghe của tôi với { $name }
+settings-link-share-plays-desc = Gửi lượt phát từ lịch sử của bạn sang { $name } và nhận lịch sử của thiết bị đó qua kết nối mã hóa. Mặc định tắt cho đến khi bạn bật ở đây và trên { $name }, vì lịch sử đã gộp rất khó tách lại.
+settings-link-sync = Đồng bộ ngay
+settings-link-sync-desc = Gửi các thay đổi ở đây sang điện thoại và yêu cầu thay đổi từ đó ngay lập tức thay vì chờ tự động.
+settings-link-sync-done = Đã kiểm tra mọi mục đồng bộ và báo cho các điện thoại.
 settings-lastfm-connected = Ghi lại những gì bạn chơi vào hồ sơ của { $name }.
 settings-lastfm-allow = Cho phép Aeri trên trang Last.fm đã mở trong trình duyệt của bạn.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -737,6 +755,7 @@ settings-audio-cache-limit = Dung lượng cho bài đã phát
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Đã dùng { $used } / { $limit }
 settings-history = Giữ lịch sử nghe
+settings-history-desc = Ghi lại những gì bạn phát và thời lượng nghe cho thống kê của bạn. Dữ liệu ở lại trên máy tính này trừ khi bạn chia sẻ với điện thoại qua Aeri Link. Khi tắt, không có gì mới được ghi lại.
 settings-history-data = Lịch sử nghe
 settings-clear-history = Xóa lịch sử
 settings-export-history = Xuất lịch sử

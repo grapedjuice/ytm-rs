@@ -80,13 +80,20 @@ settings-shuffle-mode-random = Gerçek rastgele
 settings-shuffle-unplayed-albums = Yalnızca çalınmamış albüm parçalarını karıştır
 settings-shuffle-unplayed-albums-desc = Bir albüm sırasında karıştırmayı açtığınızda, bu sırada henüz çalmaya başlamamış parçalar sıradaki olarak karıştırılır.
 settings-smart-shuffle = Akıllı karıştırma
-settings-smart-shuffle-desc = Karıştırmayı Akıllı karıştırmaya geçirmeye izin verin; her üç şarkıdan sonra çalan şarkıya benzeyen şarkılar araya eklenir. Bunu kapatmak eklenen önerileri kaldırır ve karıştırma denetimini 2 durumlu tutar.
+settings-smart-shuffle-desc = Belirli aralıklarla çalınana benzer şarkılar ekleyen Akıllı karıştırmaya geçmeye izin verir. Kapatıldığında eklenen öneriler kaldırılır ve karıştırma düğmesi 2 durumlu kalır.
 settings-shuffle-off = Karıştırma kapalı
 settings-shuffle-tip-off = Karıştırma kapalı (karıştırmak için tıklayın)
 settings-shuffle-tip-off-menu = Karıştırmak için tıklayın · Seçenekler için sağ tıklayın
 settings-shuffle-tip-on = Karıştırma açık (kapatmak için tıklayın)
 settings-shuffle-tip-on-smart = Karıştırma açık (Akıllı karıştırma için tıklayın)
 settings-shuffle-tip-smart = Akıllı karıştırma açık (kapatmak için tıklayın)
+settings-smart-shuffle-interval = Akıllı karıştırma aralığı
+settings-smart-shuffle-interval-desc = Önerilen bir parça eklenmeden önce kuyruktan çalınacak şarkı sayısı (varsayılan: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } şarkı
+       *[other] { $count } şarkı
+    }
 settings-gapless-playback = Arasız oynatma
 settings-gapless-playback-desc = Albümler ve birbirine bağlanan canlı kayıtlarda şarkıları arada duraksamadan çalar.
 settings-crossfade-songs = Crossfade şarkıları
@@ -107,6 +114,8 @@ settings-double-click-play = Şarkıları çalmak için çift tıklayın
 settings-double-click-play-desc = Tek tıklama seçim moduna girmeden şarkı satırını vurgular; çalmak için çift tıklayın (veya kapaktaki oynat simgesine tıklayın). Ctrl+tıklama, Shift+tıklama veya Seç yine satırları seçer.
 settings-queue-up-next = Sıraya eklenenler sonraki çalsın
 settings-queue-up-next-desc = Sıraya eklenen parçaları, eklediğiniz sırayla kalan çalma listesi ve otomatik oynatma şarkılarının önüne yerleştirir.
+settings-keep-queued-on-play = Başka bir şey çalarken kuyruktaki şarkıları koru
+settings-keep-queued-on-play-desc = Sıradaki olarak çal veya Kuyruğa ekle ile eklenen parçaları silmek yerine yeni çalma listesi, albüm veya şarkının önünde tutar.
 settings-hide-disconnected-outputs = Kullanılamayan ses çıkışlarını gizle
 settings-hide-disconnected-outputs-desc = Monitör takılı olmayan bağlantısız HDMI ve DisplayPort ses çıkışlarını gizler.
 settings-hide-explicit-songs = Müstehcen şarkıları gizle
@@ -371,6 +380,8 @@ settings-centered-search-bar = Ortalanmış arama çubuğu
 settings-centered-search-bar-desc = Arama kutusunu gezinme düğmelerinin yanı yerine üst çubuğun ortasına yerleştirir.
 settings-artist-column = Şarkı listelerinde sanatçı sütunu
 settings-artist-column-desc = Geniş şarkı listelerinde sanatçıları başlığın altında değil, kendi sütununda gösterin.
+settings-playlist-track-numbers = Çalma listelerinde parça numaraları
+settings-playlist-track-numbers-desc = Çalma listelerinde her şarkının sıra numarasını kapağının solunda gösterir.
 settings-hide-covers = Kapak resimlerini gizle
 settings-hide-covers-desc = Her kapağı nötr bir kutu olarak bırakır ve indirmez; böylece arka plan ve vurgu renkleri şarkı yerine temadan gelir.
 settings-animated-background = Animasyonlu arka plan
@@ -392,7 +403,7 @@ settings-smooth-scrolling-desc = Fare tekerleği adımları yumuşakça kayar. K
 settings-always-show-scrollbars = Kaydırma çubuklarını her zaman göster
 settings-always-show-scrollbars-desc = Kaydırma çubuklarını gizleyen temalarda bile gösterir.
 settings-compact-collection-actions = Kompakt çalma listesi üst bilgi eylemleri
-settings-compact-collection-actions-desc = Üst bilgi denetimlerinin tek satırda kalması için Seç, Kitaplık, İndir ve Sırala için simge düğmeleri kullanır ve Radyo'yu taşma menüsüne taşır.
+settings-compact-collection-actions-desc = Kitaplık ve İndir için simge düğmeleri kullanır, Seç ve Radyo seçeneklerini taşma menüsüne taşır ve arama kutusu ile Sırala düğmesini şarkıların üstünde ayrı bir satıra koyar.
 settings-rubber-band-scrolling = Lastik bant kaydırma
 settings-rubber-band-scrolling-desc = Sayfa üstünün veya altının ötesine çekilir ve geri yaylanır. Kapalıyken uçlarında durur.
 settings-flat-background = Düz arka plan
@@ -402,6 +413,8 @@ settings-frosted-glass = Buzlu cam
 settings-frosted-glass-desc = Menüler ve kayan çubuklar, onları kullanan temalarda arkalarında olanı bulanıklaştırıyor. Kapalı, biraz daha sağlamlar.
 settings-up-next-beside-lyrics = Şarkı sözlerinin yanında sıradakiler
 settings-up-next-beside-lyrics-desc = Şimdi çalıyor ekranında Şarkı sözleri ve Sıra düğmeleri (ve L ile Q tuşları) birlikte açık olabilir; sıra şarkı sözlerinin yanında bir sütunda görünür. Geniş bir pencere ve kapağı şarkı sözlerinin yanında gösteren bir tema gerekir.
+settings-lyrics-hide-bar = Şarkı sözlerinde oynatıcı çubuğunu gizle
+settings-lyrics-hide-bar-desc = Şimdi oynatılıyor ekranında sözler görünürken çubuk kayarak gizlenir. Geri getirmek için pencerenin altına gelin.
 settings-classic-title-bar = Klasik başlık çubuğu
 settings-classic-title-bar-desc = Bir çentik içinde değil, sağ üstte kare pencere düğmeleri. Şimdi oynatılıyor düğmeleri ve hesap düğmesi yanlarında durur.
 settings-pulse-with-the-music = Müzikle nabız atın
@@ -434,7 +447,6 @@ settings-auto-mini-player-desc = Başka bir uygulamaya geçtiğinizde pencere mi
 settings-pill-mini-player = Hap mini oynatıcısı
 settings-mini-autohide = Denetimleri otomatik gizle
 settings-mini-swipe = Köşeye kaydır
-settings-mini-swipe-desc = Mini oynatıcı üzerinde iki parmakla dokunmatik yüzey kaydırması, sesi değiştirmek yerine onu ekran köşesine gönderir.
 settings-mini-autohide-desc = Şarkı sözü kipinde üst çubuk ve oynatıcı denetimleri kaybolur, yalnız sözler kalır. Mini oynatıcıyı gösterdiğinizde geri gelirler.
 settings-mini-next-line = Sonraki şarkı sözü satırını göster
 settings-mini-next-line-desc = İki satır da sığdığında sonraki satırı geçerli satırın altında daha soluk bir renkte gösterir.
@@ -482,6 +494,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Bu bilgisayardaki bir Stream Deck eklentisinin oynatmayı kontrol etmesine izin verin.
+settings-stream-deck-playlists = Çalma listelerini yönet
+settings-stream-deck-playlists-desc = Stream Deck eklentisinin veya başka bir denetleyicinin çalma listelerinizi listelemesine ve şarkı eklemesine izin verin.
 settings-link-phone = Telefonunuzdaki Aeri
 settings-link = Aeri Link
 settings-link-desc = Ev ağınızda bu bilgisayarda veya eşleştirdiğiniz bir telefonda çalın, birinden diğerini kontrol edin ve ikisini senkronize tutun.
@@ -528,6 +542,11 @@ settings-link-sources-added =
         [one] { $name } cihazından { $count } kaynak eklendi. Etkin, ancak indirmeler için kullanılmıyor.
        *[other] { $name } cihazından { $count } kaynak eklendi. Etkin, ancak indirmeler için kullanılmıyor.
     }
+settings-link-share-plays = Dinleme geçmişimi { $name } ile paylaş
+settings-link-share-plays-desc = Şifreli bağlantı üzerinden geçmişinizdeki dinlemeleri { $name } cihazına gönderir ve onunkileri alır. Birleştirilmiş bir geçmişi yeniden ayırmak zor olduğundan hem burada hem { $name } üzerinde açana kadar kapalı kalır.
+settings-link-sync = Şimdi eşitle
+settings-link-sync-desc = Kendiliğinden olmasını beklemeden buradaki değişiklikleri telefonlara gönderir ve oradakileri ister.
+settings-link-sync-done = Eşitlenen her şey kontrol edildi ve telefonlara bildirildi.
 settings-lastfm-connected = Oynadığınız içerik { $name }'nin profiline aktarılıyor.
 settings-lastfm-allow = Tarayıcınızda açılan Last.fm sayfasında Aeri'ye izin verin.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -743,6 +762,7 @@ settings-audio-cache-limit = Çalınan şarkılar için alan
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } içinden { $used } kullanıldı
 settings-history = Dinleme geçmişini tut
+settings-history-desc = Dinleme istatistikleriniz için ne çaldığınızı ve ne kadar dinlediğinizi not eder. Aeri Link ile bir telefonla paylaşmadığınız sürece bu bilgisayarda kalır. Kapatıldığında yeni kayıt tutulmaz.
 settings-history-data = Dinleme geçmişi
 settings-clear-history = Geçmişi sil
 settings-export-history = Geçmişi dışa aktar

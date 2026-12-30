@@ -80,13 +80,24 @@ settings-shuffle-mode-random = عشوائي حقيقي
 settings-shuffle-unplayed-albums = تشغيل عشوائي لأغاني الألبوم التي لم تُشغَّل فقط
 settings-shuffle-unplayed-albums-desc = عند تفعيل التشغيل العشوائي أثناء ألبوم، لا يُخلَط لاحقاً إلا الأغاني التي لم يبدأ تشغيلها في قائمة الانتظار هذه.
 settings-smart-shuffle = التشغيل العشوائي الذكي
-settings-smart-shuffle-desc = يسمح بالتبديل بين التشغيل العشوائي والتشغيل العشوائي الذكي، لإدراج أغانٍ شبيهة بالأغنية الحالية بعد كل ثلاث أغانٍ. إيقاف هذا الخيار يزيل التوصيات المدمجة ويبقي عناصر تحكم التشغيل العشوائي بحالتين فقط.
+settings-smart-shuffle-desc = السماح بالتبديل إلى الخلط الذكي، الذي يمزج أغاني مشابهة لما يعمل حالياً بفارق زمني محدد. إيقافه يزيل التوصيات الممزوجة ويبقي التحكم بالخلط بحالتين.
 settings-shuffle-off = التشغيل العشوائي متوقف
 settings-shuffle-tip-off = التشغيل العشوائي متوقف (انقر للتفعيل)
 settings-shuffle-tip-off-menu = انقر للتشغيل العشوائي · انقر بالزر الأيمن للخيارات
 settings-shuffle-tip-on = التشغيل العشوائي مفعّل (انقر للإيقاف)
 settings-shuffle-tip-on-smart = التشغيل العشوائي مفعّل (انقر للتشغيل العشوائي الذكي)
 settings-shuffle-tip-smart = التشغيل العشوائي الذكي مفعّل (انقر للإيقاف)
+settings-smart-shuffle-interval = الفاصل في الخلط الذكي
+settings-smart-shuffle-interval-desc = عدد أغاني قائمة الانتظار التي تُشغَّل قبل إدراج مقطوعة مقترحة (الافتراضي: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [zero] { $count } أغنية
+        [one] أغنية واحدة
+        [two] أغنيتان
+        [few] { $count } أغانٍ
+        [many] { $count } أغنية
+       *[other] { $count } أغنية
+    }
 settings-gapless-playback = تشغيل بلا فواصل
 settings-gapless-playback-desc = يشغّل الأغاني المتتالية بلا توقف بينها، للألبومات والتسجيلات الحيّة التي تتصل ببعضها.
 settings-crossfade-songs = التلاشي المتداخل بين الأغاني
@@ -107,6 +118,8 @@ settings-double-click-play = النقر المزدوج لتشغيل الأغان
 settings-double-click-play-desc = النقر مرة واحدة يبرز صف الأغنية دون الدخول في وضع التحديد؛ انقر مرتين (أو انقر على أيقونة التشغيل في الغلاف) للتشغيل. لا يزال Ctrl+نقر أو Shift+نقر أو «تحديد» يختار الصفوف.
 settings-queue-up-next = الإضافة إلى قائمة الانتظار تُشغَّل تالياً
 settings-queue-up-next-desc = تضع المقاطع المضافة إلى قائمة الانتظار قبل بقية أغاني قائمة التشغيل والتشغيل التلقائي، بالترتيب الذي تضيفها به.
+settings-keep-queued-on-play = الاحتفاظ بالأغاني في قائمة الانتظار عند تشغيل شيء آخر
+settings-keep-queued-on-play-desc = يُبقي المقاطع المضافة عبر «تشغيل التالي» أو «إضافة إلى قائمة الانتظار» قبل قائمة التشغيل أو الألبوم أو الأغنية الجديدة بدلاً من مسحها.
 settings-hide-disconnected-outputs = إخفاء مخارج الصوت غير المتاحة
 settings-hide-disconnected-outputs-desc = إخفاء مخارج صوت HDMI وDisplayPort غير المتصلة التي لا توجد شاشة موصولة بها.
 settings-hide-explicit-songs = إخفاء الأغاني الصريحة
@@ -375,6 +388,8 @@ settings-centered-search-bar = شريط بحث في المنتصف
 settings-centered-search-bar-desc = يضع مربع البحث في منتصف الشريط العلوي بدلاً من بجانب أزرار التنقل.
 settings-artist-column = عمود الفنان في قوائم الأغاني
 settings-artist-column-desc = إظهار الفنانين في عمود خاص بهم في قوائم الأغاني العريضة بدل وضعهم تحت العنوان.
+settings-playlist-track-numbers = أرقام المقاطع في قوائم التشغيل
+settings-playlist-track-numbers-desc = يعرض رقم ترتيب كل أغنية بجانب غلافها في قوائم التشغيل.
 settings-hide-covers = إخفاء أغلفة الألبومات
 settings-hide-covers-desc = اترك كل غلاف كبطاقة محايدة ولا تجلب أي أغلفة، لتأتي ألوان الخلفية والتمييز من السمة بدلاً من الأغنية.
 settings-animated-background = خلفية متحركة
@@ -396,7 +411,7 @@ settings-smooth-scrolling-desc = تتحرك درجات عجلة الفأرة ب�
 settings-always-show-scrollbars = إظهار أشرطة التمرير دائماً
 settings-always-show-scrollbars-desc = إظهار أشرطة التمرير حتى في السمات التي تخفيها.
 settings-compact-collection-actions = أزرار مدمجة في ترويسة قائمة التشغيل
-settings-compact-collection-actions-desc = استخدام أزرار أيقونات لكل من تحديد والمكتبة والتنزيل والفرز، ونقل راديو إلى القائمة الإضافية لتبقى عناصر الترويسة في صف واحد.
+settings-compact-collection-actions-desc = استخدام أزرار أيقونات للمكتبة والتنزيل، ونقل «تحديد» و«الراديو» إلى قائمة المزيد، ووضع مربع البحث و«فرز» في صف مستقل فوق الأغاني.
 settings-rubber-band-scrolling = تمرير مطاطي
 settings-rubber-band-scrolling-desc = تتجاوز الصفحة أعلاها أو أسفلها ثم ترتد. عند الإيقاف، تتوقف عند طرفيها.
 settings-flat-background = خلفية سادة
@@ -406,6 +421,8 @@ settings-frosted-glass = الزجاج المصنفر
 settings-frosted-glass-desc = تقوم القوائم والأشرطة العائمة بتمويه ما خلفها في السمات التي تستخدم هذه الميزة. وعند إيقافها تصبح أكثر كثافةً.
 settings-up-next-beside-lyrics = التالي بجانب الكلمات
 settings-up-next-beside-lyrics-desc = في «قيد التشغيل الآن»، يمكن تفعيل زرّي الكلمات وقائمة الانتظار (والمفتاحين L وQ) معاً، بحيث تظهر قائمة الانتظار في عمود بجانب الكلمات. يتطلب نافذة عريضة وسمة تعرض الغلاف بجانب الكلمات.
+settings-lyrics-hide-bar = إخفاء شريط المشغّل مع الكلمات
+settings-lyrics-hide-bar-desc = في «قيد التشغيل الآن»، ينزلق الشريط بعيداً أثناء عرض الكلمات. أشِر إلى أسفل النافذة لإعادته.
 settings-classic-title-bar = شريط العنوان الكلاسيكي
 settings-classic-title-bar-desc = أزرار نافذة مربعة في أعلى اليمين، بدل التجويف. تكون أزرار قيد التشغيل الآن وزر الحساب إلى جانبها.
 settings-pulse-with-the-music = النبض مع الموسيقى
@@ -438,7 +455,6 @@ settings-auto-mini-player-desc = عند الانتقال إلى تطبيق آخ�
 settings-pill-mini-player = المشغّل المصغّر الكبسولي
 settings-mini-autohide = إخفاء عناصر التحكم تلقائياً
 settings-mini-swipe = السحب إلى زاوية
-settings-mini-swipe-desc = سحب بإصبعين على لوحة اللمس فوق المشغّل المصغّر يرسله إلى زاوية الشاشة، بدل تغيير مستوى الصوت.
 settings-mini-autohide-desc = في وضع الكلمات يختفي الشريط العلوي وعناصر تحكم المشغّل، وتبقى الكلمات فقط. تعود عندما تشير إلى المشغّل المصغّر.
 settings-mini-next-line = إظهار سطر الكلمات التالي
 settings-mini-next-line-desc = اعرض السطر التالي أسفل السطر الحالي بلون أخفت عندما يتسع المكان للسطرين.
@@ -486,6 +502,8 @@ settings-app-icon-warp = انحناء
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = السماح لإضافة Stream Deck على هذا الجهاز بالتحكم في التشغيل.
+settings-stream-deck-playlists = إدارة قوائم التشغيل
+settings-stream-deck-playlists-desc = السماح لإضافة Stream Deck أو أي وحدة تحكم أخرى بعرض قوائم التشغيل الخاصة بك وإضافة أغانٍ إليها.
 settings-link-phone = Aeri على هاتفك
 settings-link = Aeri Link
 settings-link-desc = شغّل الموسيقى على هذا الكمبيوتر أو على هاتف تقترن به، وتحكّم في أي منهما من الآخر مع إبقائهما متزامنين على شبكتك المنزلية.
@@ -552,6 +570,11 @@ settings-link-sources-added =
         [many] تمت إضافة { $count } مصدراً من { $name }. وهي مفعّلة، لكنها لا تُستخدم للتنزيلات.
        *[other] تمت إضافة { $count } مصدر من { $name }. وهي مفعّلة، لكنها لا تُستخدم للتنزيلات.
     }
+settings-link-share-plays = مشاركة سجل الاستماع مع { $name }
+settings-link-share-plays-desc = يرسل مرات التشغيل في سجلك إلى { $name } ويستقبل سجله عبر الاتصال المشفّر. يكون متوقفاً حتى تشغّله هنا وعلى { $name }، لأن دمج سجلين يصعب فصله لاحقاً.
+settings-link-sync = مزامنة الآن
+settings-link-sync-desc = إرسال ما تغيّر هنا إلى الهواتف وطلب ما تغيّر هناك الآن، بدلاً من انتظار حدوثه تلقائياً.
+settings-link-sync-done = تم فحص كل ما يُزامن وإبلاغ الهواتف.
 settings-lastfm-connected = إرسال سجل ما تشغّله إلى ملف { $name } الشخصي.
 settings-lastfm-allow = اسمح لـ Aeri في صفحة Last.fm التي فُتحت في متصفحك.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -770,6 +793,7 @@ settings-audio-cache-limit = مساحة الأغاني المشغَّلة
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = المستخدم { $used } من { $limit }
 settings-history = الاحتفاظ بسجل الاستماع
+settings-history-desc = يسجّل ما تشغّله والمدة التي تسمعها منه لإحصاءات الاستماع. يبقى على هذا الكمبيوتر ما لم تشاركه مع هاتف عبر Aeri Link. عند إيقافه لا يُسجَّل أي جديد.
 settings-history-data = سجل الاستماع
 settings-clear-history = مسح السجل
 settings-export-history = تصدير السجل

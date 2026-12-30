@@ -63,6 +63,7 @@ pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as ti
 pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
 mod recognize;
+mod recognized;
 mod hook_preview;
 mod song_sound;
 mod undo;
@@ -138,12 +139,15 @@ pub enum LibTab {
     /// The songs kept on disk as they played (with Settings › Storage › Keep played songs on
     /// disk on), which play offline and signed out too.
     Cached,
+    /// What Recognize song found, kept on this computer.
+    Recognized,
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
         Self::Podcasts, Self::History, Self::Uploads, Self::Downloads, Self::Cached,
+        Self::Recognized,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -158,12 +162,13 @@ impl LibTab {
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
             Self::Cached => crate::tr!("nav-cached"),
+            Self::Recognized => crate::tr!("nav-recognized"),
         }
     }
 
-    /// It lists files here, and needs no account.
+    /// It lists what's kept here, and needs no account.
     pub(super) fn on_this_computer(self) -> bool {
-        matches!(self, Self::Downloads | Self::Cached)
+        matches!(self, Self::Downloads | Self::Cached | Self::Recognized)
     }
 
     /// Whether the Library shows it, with podcasts shown and played songs kept or not.
@@ -190,7 +195,7 @@ pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
-pub(super) const START_PAGES: [(&str, Page); 12] = [
+pub(super) const START_PAGES: [(&str, Page); 13] = [
     ("home", Page::Home),
     ("explore", Page::Explore),
     ("library", Page::Library(LibTab::Playlists)),
@@ -203,6 +208,7 @@ pub(super) const START_PAGES: [(&str, Page); 12] = [
     ("uploads", Page::Library(LibTab::Uploads)),
     ("downloads", Page::Library(LibTab::Downloads)),
     ("cached", Page::Library(LibTab::Cached)),
+    ("recognized", Page::Library(LibTab::Recognized)),
 ];
 
 fn start_page_label(page: &Page) -> String {
@@ -392,6 +398,8 @@ pub enum Action {
     RemoveFromPlaylist(Vec<usize>),
     /// The playlist row a queued song was played from, to take out of that playlist.
     RemoveQueuedFromPlaylist(std::sync::Arc<queue::Row>),
+    /// Songs, by id, to take out of Library › Recognized.
+    RemoveRecognized(Vec<String>),
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
     PlaylistMove { from: usize, gap: usize, id: String },
     Download(Track),
@@ -470,6 +478,8 @@ enum Dialog {
     ConfirmClearCache,
     /// Clearing the listening history (Settings › Storage), asked about first.
     ConfirmClearHistory,
+    /// Clearing Library › Recognized, asked about first.
+    ConfirmClearRecognized,
     /// The code to pair a phone by (Settings › Connections › Aeri on your phone).
     PairPhone,
     /// Adding one of the user's own audio sources (Settings › Playback › Sources), each
@@ -486,9 +496,9 @@ enum Dialog {
     /// `info` until it loads; `busy` while a change is on its way; `confirm_off` asks
     /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
-    /// A song's length, the day it was uploaded (since 1970-01-01, once known) and credits
-    /// (`track`).
-    SongInfo { track: Track, uploaded: Option<i64>, credits: SongCredits },
+    /// A song's length, how many times it played (once known), the day it was uploaded
+    /// (since 1970-01-01, once known) and credits (`track`).
+    SongInfo { track: Track, uploaded: Option<i64>, plays: Option<u64>, credits: SongCredits },
     /// An album's or playlist's description, in full under its `title`.
     Description { title: String, text: String },
     /// Manual lyrics search and local file import for a track.
@@ -1096,11 +1106,14 @@ pub struct App {
     classic_titlebar: bool,
     /// Now playing can show Up next in a column beside the lyrics.
     np_queue_beside: bool,
+    np_playlist: bool,
     /// The player bar leaves while now playing shows lyrics (`nowplaying::tuck_bar`), how far
     /// out of the window it is (0..1), and when something last held it there.
     lyrics_hide_bar: bool,
     bar_away: f32,
     bar_held: f64,
+    /// Now playing's cover goes without the song's title and artist while lyrics show.
+    lyrics_hide_title: bool,
     /// Now playing has the room for that, open or not, as of the last frame.
     np_beside_fits: bool,
     reactive_bg: bool,
@@ -1201,6 +1214,8 @@ pub struct App {
     bg_time: f64,
     /// Clock of a theme's turning or pulsing cover, at Background speed.
     layer_time: f64,
+    /// Clock of a theme's floating lights, at Background speed. Frozen while paused, as `bg_time`.
+    drift_time: f64,
     last_frame: f64,
     search_rect: Option<egui::Rect>,
     search_focused: bool,
@@ -1286,6 +1301,7 @@ pub struct App {
     recognize: Arc<crate::recognize::Recognizer>,
     /// It paused our playback to listen; play again once it has.
     recognizing: recognize::Recognizing,
+    recognized: recognized::Recognized,
     /// Alt over a song row: the preview of its hook it's playing.
     hook_preview: hook_preview::HookPreview,
     /// Listen together: the room we're in, if any.
@@ -1658,6 +1674,7 @@ impl App {
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let recap = recap::Recap::new(backend.data_dir());
+        let recognized = recognized::Recognized::load(backend.data_dir());
         let (pinned_a, pinned_b) = distinct_pins(pinned(get("pinned_a"), get("pinned_a_name")), pinned(get("pinned_b"), get("pinned_b_name")));
         let mut app = Self {
             song_sound: song_sound::SongSound::load(backend.data_dir(), get("podcast_speed").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(crate::audio::tempo::MIN_SPEED, crate::audio::tempo::MAX_SPEED)),
@@ -1777,7 +1794,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
-            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen"))),
+            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen")), get("new_themes_seen").and_then(|v| v.parse().ok())),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -1991,9 +2008,11 @@ impl App {
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
+            np_playlist: get("np_playlist").is_some_and(|v| v == "1"),
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
             bar_away: 0.0,
             bar_held: 0.0,
+            lyrics_hide_title: get("lyrics_hide_title").is_some_and(|v| v == "1"),
             np_beside_fits: true,
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
@@ -2049,6 +2068,7 @@ impl App {
             hotkeys,
             bg_time: 0.0,
             layer_time: 0.0,
+            drift_time: 0.0,
             last_frame: 0.0,
             search_rect: None,
             search_focused: false,
@@ -2107,6 +2127,7 @@ impl App {
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
+            recognized,
             hook_preview: Default::default(),
             jam: Default::default(),
             recap,
@@ -2177,6 +2198,7 @@ impl App {
             Ok("history") => app.go(Page::Library(LibTab::History)),
             Ok("listen-again") => app.go(Page::ListenAgain(None)),
             Ok("downloads") => app.go(Page::Library(LibTab::Downloads)),
+            Ok("recognized") => app.go(Page::Library(LibTab::Recognized)),
             Ok("settings") => app.go(Page::Settings),
             Ok("transfer") => app.go(Page::Transfer),
             Ok("jam") => app.go(Page::Jam),
@@ -2465,6 +2487,7 @@ impl App {
                 self.backend.list_kept_songs();
                 None
             }
+            Page::Library(LibTab::Recognized) => None,
             Page::Library(_) if self.logged_in => Some(Req::Library),
             _ => None,
         };
@@ -2482,7 +2505,7 @@ impl App {
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
-            Page::Library(LibTab::Downloads | LibTab::Cached) => true,
+            Page::Library(LibTab::Downloads | LibTab::Cached | LibTab::Recognized) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };
@@ -3923,6 +3946,9 @@ impl App {
             storage.set_string("update_seen", v.clone());
         }
         storage.set_string("theme_updates_seen", self.themes.updates.seen_text());
+        if let Some(at) = self.themes.new_seen {
+            storage.set_string("new_themes_seen", at.to_string());
+        }
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
@@ -3955,7 +3981,9 @@ impl App {
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
+        storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
+        storage.set_string("lyrics_hide_title", b(self.lyrics_hide_title));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
@@ -4213,6 +4241,12 @@ struct Session {
     /// Songs the user explicitly queued (`Entry::queued`), kept across restarts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queued: Vec<String>,
+    /// Places in `queue` of the songs a radio added (`Entry::radio`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    radio: Vec<usize>,
+    /// Songs that joined after the queue started (autoplay's, or added).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joined: Vec<String>,
     /// Started from a hidden artist's own page or album (`Queue::hidden_asked`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden_asked: bool,
@@ -4697,11 +4731,11 @@ mod session_tests {
     fn sessions_saved_before_song_versions_still_load() {
         let old = r#"{"queue":[{"id":"a","title":"A","artists":[],"album":null,"duration":null,"thumbs":[],"track_nr":null,"plays":null}],"index":0,"position_ms":5000,"duration_ms":0}"#;
         let s: Session = serde_json::from_str(old).unwrap();
-        assert!(!s.queue[0].music_video && !s.queue[0].explicit && s.playing_as.is_none());
+        assert!(!s.queue[0].music_video && !s.queue[0].explicit && s.playing_as.is_none() && s.radio.is_empty());
         // A song (or a session without a song version) saves as before, so an older
         // version, or a jam guest on one, reads it too.
         let saved = serde_json::to_string(&s).unwrap();
-        assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("playing_as") && !saved.contains("source_title"), "{saved}");
+        assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("playing_as") && !saved.contains("source_title") && !saved.contains("radio"), "{saved}");
         let video = Track { music_video: true, explicit: true, ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
         assert!(back.music_video && back.explicit);
@@ -4710,6 +4744,45 @@ mod session_tests {
         let stand_in = Track { stands_for: Some("u6Pr452s_2s".into()), ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&stand_in).unwrap()).unwrap();
         assert_eq!(back.stands_for.as_deref(), Some("u6Pr452s_2s"));
+    }
+
+    /// Autoplay's songs are still autoplay's after a restart: songs added go ahead of them, and
+    /// a mix takes them out, but not the same song added by hand.
+    #[test]
+    fn a_restart_keeps_which_songs_a_radio_added() {
+        let track = |id: &str| Track { id: id.into(), title: id.into(), explicit: id.starts_with("explicit"), ..Default::default() };
+        let ids = |q: &queue::Queue| q.entries.iter().map(|e| e.track.id.clone()).collect::<Vec<_>>();
+        // More songs before the current one than are saved, so places in the queue and in what's saved differ.
+        let mut songs: Vec<Track> = (0..80).map(|i| track(&format!("s{i}"))).collect();
+        songs.extend([track("explicit"), track("now")]);
+        let mut q = queue::Queue::new(Repeat::Off);
+        assert!(q.replace(songs, 81, None));
+        q.add_radio("now", vec![track("r1"), track("explicit2"), track("r2"), track("r3")]);
+        q.enqueue(track("r2"));
+
+        let (queue, index) = q.saved().unwrap();
+        let session = Session { queue, index, queued: q.saved_queued(), radio: q.saved_radio(), ..serde_json::from_str(r#"{"queue":[],"index":0,"position_ms":0,"duration_ms":0}"#).unwrap() };
+        let s: Session = serde_json::from_str(&serde_json::to_string(&session).unwrap()).unwrap();
+
+        // Explicit songs were hidden since: they go, and the marks stay on their songs.
+        let mut back = queue::Queue::new(Repeat::Off);
+        back.hide_explicit = true;
+        back.adopt(queue::with_radio(s.queue, &s.radio), s.index, None);
+        back.restore_queued(s.queued);
+        assert_eq!(back.current().unwrap().id, "now");
+        let to_come = |q: &queue::Queue| ids(q).split_off(q.index.unwrap() + 1);
+        assert_eq!(to_come(&back), ["r2", "r1", "r2", "r3"]);
+        // Only the one added by hand is kept when something else plays.
+        let copies: Vec<_> = back.entries.iter().filter(|e| e.track.id == "r2").map(|e| (e.queued, e.radio)).collect();
+        assert_eq!(copies, [(true, false), (false, true)]);
+        assert_eq!(back.queued_to_come().len(), 1);
+        back.enqueue(track("x"));
+        assert_eq!(to_come(&back), ["r2", "x", "r1", "r2", "r3"]);
+        back.take_mix(None, "now", &[track("m1")]);
+        back.add_radio("now", vec![track("m1")]);
+        assert_eq!(to_come(&back), ["r2", "x", "m1"]);
+        // A place past the end names nothing.
+        assert!(queue::with_radio(vec![track("a")], &[1, 9]).iter().all(|e| !e.radio));
     }
 }
 
@@ -4832,6 +4905,7 @@ mod start_page_tests {
         assert_eq!(start_page(&lib(LibTab::Playlists), true, false, false), lib(LibTab::Playlists));
         assert_eq!(start_page(&lib(LibTab::Playlists), false, false, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Downloads), false, false, false), lib(LibTab::Downloads));
+        assert_eq!(start_page(&lib(LibTab::Recognized), false, false, false), lib(LibTab::Recognized));
         assert_eq!(start_page(&Page::Explore, false, false, false), Page::Explore);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, false, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, true, false), lib(LibTab::Podcasts));

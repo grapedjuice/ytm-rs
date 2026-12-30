@@ -200,7 +200,10 @@ impl App {
         let romanize = self.romanize_lyrics(l);
         let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
         let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone(), fallback_target.clone());
-        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, || needs_extras(l, &target, romanize, translate)) else {
+        let detect = !self.lyric_prefs.skip_translation.is_empty();
+        // Lyrics that ship a translation can still be in a language to leave as it is.
+        let needs = || needs_extras(l, &target, romanize, translate) || (translate && detect && l.language.is_none());
+        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, romanize, translate, needs) else {
             return;
         };
         let generation = self.lyrics_extras_gen + 1;
@@ -213,6 +216,7 @@ impl App {
             fallback_target,
             roman: romanize,
             translate,
+            detect,
             generation,
         });
         self.extras_asked = Some(asked);
@@ -649,12 +653,13 @@ impl App {
         if self.hide_explicit && track.explicit {
             return;
         }
-        self.queue.adopt(s.queue, s.index, s.unshuffled);
+        self.queue.adopt(super::queue::with_radio(s.queue, &s.radio), s.index, s.unshuffled);
         self.queue_list = s.list;
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
         self.queue.restore_mixed(s.mixed);
         self.queue.restore_queued(s.queued);
+        self.queue.restore_joined(s.joined);
         self.queue.hidden_asked = s.hidden_asked;
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
@@ -902,6 +907,8 @@ impl App {
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
             queued: self.queue.saved_queued(),
+            radio: self.queue.saved_radio(),
+            joined: self.queue.saved_joined(),
             hidden_asked: self.queue.hidden_asked,
             position_ms: self.audio.status.position().as_millis() as u64,
             duration_ms: self.audio.status.duration().map_or(0, |d| d.as_millis() as u64),
@@ -1660,6 +1667,7 @@ impl App {
                 L::Uploads => ("uploads", None),
                 L::Downloads => ("downloads", None),
                 L::Cached => ("cached", None),
+                L::Recognized => ("recognized", None),
             }
         };
         Some(crate::history::Context { kind, id: id.cloned() })

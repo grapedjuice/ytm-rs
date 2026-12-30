@@ -109,9 +109,7 @@ impl App {
             };
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
-                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {
-                    self.set_playing(matches!(ev, MediaControlEvent::Play));
-                }
+                MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => self.phone_from_outside(&ev),
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => {
                     if !self.wait_again() {
@@ -1136,6 +1134,13 @@ impl App {
                     && track.id == video_id
                 {
                     *uploaded = day;
+                }
+            }
+            Resp::SongPlays { video_id, plays } => {
+                if let Some(Dialog::SongInfo { track, plays: slot, .. }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *slot = plays;
                 }
             }
             Resp::Collaboration(c) => {

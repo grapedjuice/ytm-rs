@@ -80,13 +80,21 @@ settings-shuffle-mode-random = אקראי אמיתי
 settings-shuffle-unplayed-albums = ערבוב של שירי אלבום שטרם הושמעו בלבד
 settings-shuffle-unplayed-albums-desc = כשמפעילים ערבוב בזמן אלבום, רק שירים שעוד לא התחילו להתנגן בתור הזה יעורבבו בהמשך.
 settings-smart-shuffle = ערבוב חכם
-settings-smart-shuffle-desc = מאפשר מעבר מערבוב אל ערבוב חכם, המשלב שירים דומים לשיר המתנגן אחרי כל שלושה שירים. כיבוי אפשרות זו מסיר המלצות משולבות ומשאיר את פקדי הערבוב בשני מצבים.
+settings-smart-shuffle-desc = מאפשר לעבור לערבוב חכם, שמשלב שירים דומים לשיר המתנגן במרווח קבוע. כיבוי האפשרות מסיר המלצות משולבות ומשאיר את כפתור הערבוב דו-מצבי.
 settings-shuffle-off = ערבוב כבוי
 settings-shuffle-tip-off = ערבוב כבוי (לחץ להפעלת ערבוב)
 settings-shuffle-tip-off-menu = לחץ לערבוב · לחיצה ימנית לאפשרויות
 settings-shuffle-tip-on = ערבוב פועל (לחץ לכיבוי)
 settings-shuffle-tip-on-smart = ערבוב פועל (לחץ לערבוב חכם)
 settings-shuffle-tip-smart = ערבוב חכם פועל (לחץ לכיבוי)
+settings-smart-shuffle-interval = מרווח ערבוב חכם
+settings-smart-shuffle-interval-desc = מספר שירי התור שמתנגנים לפני שילוב רצועה מומלצת (ברירת מחדל: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] שיר אחד
+        [two] שני שירים
+       *[other] { $count } שירים
+    }
 settings-gapless-playback = הפעלה ללא הפסקות
 settings-gapless-playback-desc = משמיע שירים רצופים בלי הפסקה ביניהם, לאלבומים והופעות חיות שזורמים יחד.
 settings-crossfade-songs = מעבר הדרגתי בין שירים
@@ -107,6 +115,8 @@ settings-double-click-play = לחיצה כפולה להפעלת שירים
 settings-double-click-play-desc = לחיצה אחת מדגישה שורת שיר בלי להיכנס למצב בחירה; לחיצה כפולה (או לחיצה על סמל ההפעלה בעטיפה) מפעילה. Ctrl+לחיצה, Shift+לחיצה או בחירה עדיין בוחרים שורות.
 settings-queue-up-next = הוספה לתור מנגנת הבא בתור
 settings-queue-up-next-desc = ממקם רצועות שנוספו לתור לפני שאר שירי הפלייליסט וההפעלה האוטומטית, לפי סדר ההוספה.
+settings-keep-queued-on-play = שמירת שירים בתור כשמנגנים משהו אחר
+settings-keep-queued-on-play-desc = שומר רצועות שנוספו עם הפעל הבא או הוסף לתור לפני הפלייליסט, האלבום או השיר החדש במקום לנקות אותן.
 settings-hide-disconnected-outputs = הסתר יציאות שמע לא זמינות
 settings-hide-disconnected-outputs-desc = מסתיר יציאות שמע מנותקות של HDMI ו-DisplayPort שאין אליהן מסך מחובר.
 settings-hide-explicit-songs = הסתרת שירים עם תוכן בוטה
@@ -372,6 +382,8 @@ settings-centered-search-bar = שורת חיפוש במרכז
 settings-centered-search-bar-desc = מציב את תיבת החיפוש באמצע הסרגל העליון, במקום לצד כפתורי הניווט.
 settings-artist-column = עמודת אומן ברשימות שירים
 settings-artist-column-desc = להציג אומנים בעמודה משלהם ברשימות שירים רחבות במקום מתחת לכותרת.
+settings-playlist-track-numbers = מספרי רצועות בפלייליסטים
+settings-playlist-track-numbers-desc = מציג את מספר המיקום של כל שיר לצד העטיפה שלו בפלייליסטים.
 settings-hide-covers = הסתרת עטיפות אלבומים
 settings-hide-covers-desc = משאיר כל עטיפה כאריח ניטרלי ולא טוען תמונות, כך שצבעי הרקע וההדגשה מגיעים מערכת העיצוב במקום מהשיר.
 settings-animated-background = רקע מונפש
@@ -393,7 +405,7 @@ settings-smooth-scrolling-desc = כל שלב בגלגל העכבר גולל בה
 settings-always-show-scrollbars = הצג פסי גלילה תמיד
 settings-always-show-scrollbars-desc = מציג פסי גלילה גם בערכות נושא שמסתירות אותם.
 settings-compact-collection-actions = פעולות כותרת קומפקטיות בפלייליסט
-settings-compact-collection-actions-desc = משתמש בכפתורי סמלים עבור בחירה, ספרייה, הורדה ומיון, ומעביר את רדיו לתפריט העודפים כדי שפקדי הכותרת יישארו בשורה אחת.
+settings-compact-collection-actions-desc = משתמש בכפתורי סמל לספרייה והורדה, מעביר את בחירה ורדיו לתפריט הנוסף, ושם את תיבת החיפוש ומיון בשורה נפרדת מעל השירים.
 settings-rubber-band-scrolling = גלילה עם קפיצה חזרה
 settings-rubber-band-scrolling-desc = דף נמשך מעבר לראש או לתחתית וקופץ חזרה. כשהאפשרות כבויה, הוא נעצר בקצוות.
 settings-flat-background = רקע אחיד
@@ -403,6 +415,8 @@ settings-frosted-glass = זכוכית חלבית
 settings-frosted-glass-desc = תפריטים וסרגלים צפים מטשטשים את מה שמאחוריהם, בערכות נושא שמשתמשות בכך. כשהאפשרות כבויה, הם מעט אטומים יותר.
 settings-up-next-beside-lyrics = הבא בתור לצד המילים
 settings-up-next-beside-lyrics-desc = ב״מתנגן עכשיו״, כפתורי המילים והתור (וכן L ו-Q) יכולים לפעול יחד, כשהתור בעמודה לצד המילים. דורש חלון רחב וערכת נושא שמציגה את העטיפה לצד המילים.
+settings-lyrics-hide-bar = הסתרת סרגל הנגן במילים
+settings-lyrics-hide-bar-desc = במתנגן עכשיו, הסרגל מחליק הצידה בזמן שהמילים מוצגות. הצבע/י על תחתית החלון כדי להחזיר אותו.
 settings-classic-title-bar = שורת כותרת קלאסית
 settings-classic-title-bar-desc = כפתורי חלון מרובעים בפינה הימנית העליונה, במקום בחריץ. הכפתורים של מתנגן עכשיו וכפתור החשבון נמצאים לצדם.
 settings-pulse-with-the-music = פעימה עם המוזיקה
@@ -435,7 +449,6 @@ settings-auto-mini-player-desc = כשעוברים לאפליקציה אחרת, �
 settings-pill-mini-player = נגן מוקטן בצורת כמוסה
 settings-mini-autohide = הסתרת בקרים אוטומטית
 settings-mini-swipe = החלקה לפינה
-settings-mini-swipe-desc = החלקה בשתי אצבעות על משטח המגע מעל הנגן המוקטן שולחת אותו לפינת המסך, במקום לשנות את עוצמת השמע.
 settings-mini-autohide-desc = במצב מילים, הסרגל העליון ובקרי הנגן מחליקים החוצה ונשארות רק המילים. הם חוזרים כשמצביעים על הנגן המוקטן.
 settings-mini-next-line = הצגת שורת המילים הבאה
 settings-mini-next-line-desc = מציג את השורה הבאה מתחת לנוכחית בצבע עמום יותר כששתי השורות נכנסות.
@@ -483,6 +496,8 @@ settings-app-icon-warp = עיוות
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = מאפשר לתוסף Stream Deck במחשב הזה לשלוט בהשמעה.
+settings-stream-deck-playlists = ניהול פלייליסטים
+settings-stream-deck-playlists-desc = מאפשר לתוסף Stream Deck או לבקר אחר להציג את הפלייליסטים שלך ולהוסיף אליהם שירים.
 settings-link-phone = Aeri בטלפון שלך
 settings-link = Aeri Link
 settings-link-desc = נגן במחשב זה או בטלפון שצימדת, שלוט בכל אחד מהשני ושמור על שניהם מסונכרנים ברשת הביתית שלך.
@@ -534,6 +549,11 @@ settings-link-sources-added =
         [two] נוספו שני מקורות מ-{ $name }. הם פעילים, אך אינם משמשים להורדות.
        *[other] נוספו { $count } מקורות מ-{ $name }. הם פעילים, אך אינם משמשים להורדות.
     }
+settings-link-share-plays = שיתוף היסטוריית ההאזנה שלי עם { $name }
+settings-link-share-plays-desc = שולח את ההשמעות מההיסטוריה שלך אל { $name } ומקבל את שלו בחיבור מוצפן. כבוי עד שמפעילים כאן וב-{ $name }, כי קשה להפריד מחדש היסטוריה שמוזגה.
+settings-link-sync = סנכרן עכשיו
+settings-link-sync-desc = שולח לטלפונים את מה שהשתנה כאן ומבקש את מה שהשתנה שם מיד, במקום להמתין לעדכון אוטומטי.
+settings-link-sync-done = כל הנתונים המסונכרנים נבדקו והטלפונים עודכנו.
 settings-lastfm-connected = שולח סקרובלים של מה שמתנגן לפרופיל של { $name }.
 settings-lastfm-allow = יש לאשר את Aeri בדף Last.fm שנפתח בדפדפן.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -752,6 +772,7 @@ settings-audio-cache-limit = מקום לשירים שהושמעו
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } מתוך { $limit } בשימוש
 settings-history = שמירת היסטוריית האזנה
+settings-history-desc = מתעד מה את/ה מנגן/ת וכמה שמעת לצורך סטטיסטיקות ההאזנה. נשאר במחשב זה אלא אם תשתף/י אותו עם טלפון דרך Aeri Link. כשכבוי, לא מתועד דבר חדש.
 settings-history-data = היסטוריית האזנה
 settings-clear-history = ניקוי ההיסטוריה
 settings-export-history = ייצוא ההיסטוריה

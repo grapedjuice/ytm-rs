@@ -80,13 +80,20 @@ settings-shuffle-mode-random = 纯随机
 settings-shuffle-unplayed-albums = 只随机播放专辑中尚未播放的曲目
 settings-shuffle-unplayed-albums-desc = 在播放专辑时打开随机播放，接下来只会打乱此队列里还没开始播放的曲目。
 settings-smart-shuffle = 智能随机播放
-settings-smart-shuffle-desc = 允许将随机播放切换到智能随机播放，每三首歌后混入一首与当前歌曲相近的歌。关闭此项会移除混入的推荐歌曲，并使随机播放控件保持两态切换。
+settings-smart-shuffle-desc = 允许将随机播放切换为智能随机，按设定间隔穿插与当前歌曲相似的曲目。关闭后会移除穿插的推荐曲目，并将随机按钮保持为两态。
 settings-shuffle-off = 随机播放已关闭
 settings-shuffle-tip-off = 随机播放已关闭（单击以开启）
 settings-shuffle-tip-off-menu = 单击以随机播放 · 右键查看选项
 settings-shuffle-tip-on = 随机播放已开启（单击以关闭）
 settings-shuffle-tip-on-smart = 随机播放已开启（单击切换为智能随机播放）
 settings-shuffle-tip-smart = 智能随机播放已开启（单击以关闭）
+settings-smart-shuffle-interval = 智能随机间隔
+settings-smart-shuffle-interval-desc = 穿插一首推荐曲目前播放的队列歌曲数（默认：3）。
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } 首歌曲
+       *[other] { $count } 首歌曲
+    }
 settings-gapless-playback = 无缝播放
 settings-gapless-playback-desc = 连续播放歌曲，中间不停顿，适合本就连在一起的专辑和现场录音。
 settings-crossfade-songs = 淡入淡出歌曲
@@ -107,6 +114,8 @@ settings-double-click-play = 双击播放歌曲
 settings-double-click-play-desc = 单击歌曲行只会高亮显示而不会进入选择模式；双击（或单击封面上的播放图标）即可播放。按住 Ctrl 单击、按住 Shift 单击或使用“选择”仍可选中多行。
 settings-queue-up-next = 添加到队列时插播在下一首
 settings-queue-up-next-desc = 将添加到队列的曲目按添加顺序排在剩余播放列表和自动播放歌曲之前。
+settings-keep-queued-on-play = 播放其他内容时保留队列歌曲
+settings-keep-queued-on-play-desc = 将通过“下一首播放”或“添加到队列”加入的曲目保留在新播放列表、专辑或歌曲之前，而不是清空它们。
 settings-hide-disconnected-outputs = 隐藏不可用的音频输出
 settings-hide-disconnected-outputs-desc = 隐藏未连接显示器的已断开 HDMI 和 DisplayPort 音频输出。
 settings-hide-explicit-songs = 隐藏露骨歌曲
@@ -371,6 +380,8 @@ settings-centered-search-bar = 居中搜索栏
 settings-centered-search-bar-desc = 将搜索框置于顶部栏中央，而不是导航按钮旁边。
 settings-artist-column = 歌曲列表中的艺术家列
 settings-artist-column-desc = 在较宽的歌曲列表里，把艺术家显示在单独一列，而不是标题下面。
+settings-playlist-track-numbers = 播放列表中的曲目编号
+settings-playlist-track-numbers-desc = 在播放列表中于每首歌曲封面左侧显示其序号。
 settings-hide-covers = 隐藏封面图
 settings-hide-covers-desc = 将所有封面保留为中性色块且不获取图片，使背景与强调色来自主题而非歌曲。
 settings-animated-background = 动画背景
@@ -392,7 +403,7 @@ settings-smooth-scrolling-desc = 鼠标滚轮每一格平滑滑动。关闭后�
 settings-always-show-scrollbars = 始终显示滚动条
 settings-always-show-scrollbars-desc = 即使在隐藏滚动条的主题中也显示滚动条。
 settings-compact-collection-actions = 紧凑的播放列表标题栏操作
-settings-compact-collection-actions-desc = 将“选择”、“媒体库”、“下载”和“排序”改为图标按钮，并将“收音机”移入溢出菜单，使标题栏控件保持在一行内。
+settings-compact-collection-actions-desc = 将“媒体库”和“下载”改为图标按钮，将“选择”和“电台”移入更多菜单，并将搜索框和“排序”单独放在歌曲列表上方一行。
 settings-rubber-band-scrolling = 橡皮筋滚动
 settings-rubber-band-scrolling-desc = 页面可以拉过顶部或底部再弹回来。关闭后会停在两端。
 settings-flat-background = 纯色背景
@@ -402,6 +413,8 @@ settings-frosted-glass = 磨砂玻璃
 settings-frosted-glass-desc = 在使用菜单和浮动栏的主题中，菜单和浮动栏会模糊其后面的内容。关闭，它们更坚固一些。
 settings-up-next-beside-lyrics = 在歌词旁显示接下来播放
 settings-up-next-beside-lyrics-desc = 在“正在播放”中，“歌词”和“队列”按钮（以及 L 和 Q 键）可同时开启，队列会显示在歌词旁的一列中。需要较宽的窗口以及支持在歌词旁显示封面的主题。
+settings-lyrics-hide-bar = 显示歌词时隐藏播放栏
+settings-lyrics-hide-bar-desc = 在“正在播放”中显示歌词时，播放栏会自动滑出隐藏。将指针移至窗口底部即可重新显示。
 settings-classic-title-bar = 经典标题栏
 settings-classic-title-bar-desc = 方形窗口按钮排在右上角，而不是嵌在凹槽里。正在播放的按钮和账号按钮在它们旁边。
 settings-pulse-with-the-music = 与音乐一起脉动
@@ -434,7 +447,6 @@ settings-auto-mini-player-desc = 切换到其他应用时，窗口会变成迷�
 settings-pill-mini-player = 药丸迷你播放器
 settings-mini-autohide = 自动隐藏控件
 settings-mini-swipe = 滑动到角落
-settings-mini-swipe-desc = 在迷你播放器上用触控板双指滑动，会把它送到屏幕角落，而不是调节音量。
 settings-mini-autohide-desc = 歌词模式下，顶栏和播放控件滑开，只留下歌词。指向迷你播放器时它们会回来。
 settings-mini-next-line = 显示下一行歌词
 settings-mini-next-line-desc = 空间足够容纳两行时，在当前行下方以较暗的颜色显示下一行。
@@ -482,6 +494,8 @@ settings-app-icon-warp = 跃迁
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 让这台计算机上的 Stream Deck 插件控制播放。
+settings-stream-deck-playlists = 管理播放列表
+settings-stream-deck-playlists-desc = 允许 Stream Deck 插件或其他控制器列出你的播放列表并向其中添加歌曲。
 settings-link-phone = 手机上的 Aeri
 settings-link = Aeri Link
 settings-link-desc = 在家庭网络上通过这台电脑或已配对的手机播放，互相控制并保持两者同步。
@@ -528,6 +542,11 @@ settings-link-sources-added =
         [one] 已从 { $name } 添加 { $count } 个来源。已启用，但不会用于下载。
        *[other] 已从 { $name } 添加 { $count } 个来源。已启用，但不会用于下载。
     }
+settings-link-share-plays = 与 { $name } 共享我的收听历史
+settings-link-share-plays-desc = 通过加密连接将你的播放历史发送给 { $name } 并接收对方的记录。合并后的历史很难再拆分，因此在此处和 { $name } 上都开启之前默认关闭。
+settings-link-sync = 立即同步
+settings-link-sync-desc = 立即向手机发送此处的更改并获取那边的更改，而无需等待自动同步。
+settings-link-sync-done = 已检查所有同步项并通知手机。
 settings-lastfm-connected = 将您所玩的内容记录到 { $name } 的个人资料中。
 settings-lastfm-allow = 允许在浏览器中打开的 Last.fm 页面上使用 Aeri。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -743,6 +762,7 @@ settings-audio-cache-limit = 播放过的歌可用空间
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = 已用 { $used } / { $limit }
 settings-history = 保留收听记录
+settings-history-desc = 记录你播放的内容和收听时长以生成收听统计。除非你通过 Aeri Link 与手机共享，否则仅保存在这台电脑上。关闭后不再记录新内容。
 settings-history-data = 收听记录
 settings-clear-history = 清除记录
 settings-export-history = 导出记录

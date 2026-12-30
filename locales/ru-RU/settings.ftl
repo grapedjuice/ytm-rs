@@ -80,13 +80,22 @@ settings-shuffle-mode-random = Чистая случайность
 settings-shuffle-unplayed-albums = Перемешивать только непроигранные треки альбома
 settings-shuffle-unplayed-albums-desc = Когда вы включаете перемешивание во время альбома, дальше перемешиваются только треки, которые ещё не начинали играть в этой очереди.
 settings-smart-shuffle = Умное перемешивание
-settings-smart-shuffle-desc = Позволяет переключать перемешивание в режим «Умное перемешивание», добавляя похожие на текущий треки после каждых трёх. Отключение убирает добавленные рекомендации и оставляет двухпозиционный переключатель перемешивания.
+settings-smart-shuffle-desc = Позволяет переключать перемешивание на Умное перемешивание, добавляющее похожие треки через заданный интервал. При выключении рекомендации убираются, а кнопка остаётся двухпозиционной.
 settings-shuffle-off = Перемешивание выключено
 settings-shuffle-tip-off = Перемешивание выключено (нажмите, чтобы включить)
 settings-shuffle-tip-off-menu = Нажмите, чтобы перемешать · Правый клик — параметры
 settings-shuffle-tip-on = Перемешивание включено (нажмите, чтобы выключить)
 settings-shuffle-tip-on-smart = Перемешивание включено (нажмите для Умного перемешивания)
 settings-shuffle-tip-smart = Умное перемешивание включено (нажмите, чтобы выключить)
+settings-smart-shuffle-interval = Интервал умного перемешивания
+settings-smart-shuffle-interval-desc = Сколько треков из очереди сыграет перед добавлением рекомендованного трека (по умолчанию: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } трек
+        [few] { $count } трека
+        [many] { $count } треков
+       *[other] { $count } треков
+    }
 settings-gapless-playback = Воспроизведение без пауз
 settings-gapless-playback-desc = Воспроизводит треки подряд без паузы — для альбомов и концертных записей, которые идут слитно.
 settings-crossfade-songs = Плавный переход между треками
@@ -107,6 +116,8 @@ settings-double-click-play = Двойной щелчок для воспроиз
 settings-double-click-play-desc = Одиночный щелчок подсвечивает строку трека без входа в режим выбора; двойной щелчок (или щелчок по значку воспроизведения на обложке) запускает воспроизведение. Ctrl+щелчок, Shift+щелчок или кнопка «Выбрать» по-прежнему выделяют строки.
 settings-queue-up-next = Добавленные в очередь играют следующими
 settings-queue-up-next-desc = Ставит добавленные в очередь треки перед оставшимися треками плейлиста и автовоспроизведения в порядке добавления.
+settings-keep-queued-on-play = Сохранять очередь при запуске другого
+settings-keep-queued-on-play-desc = Оставляет треки, добавленные через «Играть следующим» или «Добавить в очередь», перед новым плейлистом, альбомом или треком вместо их очистки.
 settings-hide-disconnected-outputs = Скрывать недоступные аудиовыходы
 settings-hide-disconnected-outputs-desc = Скрывает отключённые аудиовыходы HDMI и DisplayPort, к которым не подключён монитор.
 settings-hide-explicit-songs = Скрывать треки с пометкой E
@@ -373,6 +384,8 @@ settings-centered-search-bar = Строка поиска по центру
 settings-centered-search-bar-desc = Размещает поле поиска посередине верхней панели, а не рядом с кнопками навигации.
 settings-artist-column = Столбец исполнителя в списках треков
 settings-artist-column-desc = Показывать исполнителей в отдельном столбце на широких списках треков, а не под названием.
+settings-playlist-track-numbers = Номера треков в плейлистах
+settings-playlist-track-numbers-desc = Показывает порядковый номер каждого трека слева от его обложки в плейлистах.
 settings-hide-covers = Скрыть обложки
 settings-hide-covers-desc = Оставляет каждую обложку нейтральной плиткой и не загружает изображения, чтобы фон и акцентные цвета брались из темы, а не из трека.
 settings-animated-background = Анимированный фон
@@ -394,7 +407,7 @@ settings-smooth-scrolling-desc = Щелчки колёсика мыши прок
 settings-always-show-scrollbars = Всегда показывать полосы прокрутки
 settings-always-show-scrollbars-desc = Показывать полосы прокрутки даже в темах, которые их скрывают.
 settings-compact-collection-actions = Компактные кнопки в заголовке плейлиста
-settings-compact-collection-actions-desc = Использовать кнопки со значками для «Выбрать», «Медиатека», «Скачать» и «Сортировка» и перенести «Радио» в дополнительное меню, чтобы элементы заголовка помещались в одну строку.
+settings-compact-collection-actions-desc = Использует кнопки-значки для Библиотеки и Загрузки, переносит «Выбрать» и «Радио» в дополнительное меню и выносит поиск и «Сортировать» в отдельную строку над треками.
 settings-rubber-band-scrolling = Прокрутка с отскоком
 settings-rubber-band-scrolling-desc = Страница уходит за верх или низ и возвращается. Если выключить, она останавливается на краях.
 settings-flat-background = Плоский фон
@@ -404,6 +417,8 @@ settings-frosted-glass = Матовое стекло
 settings-frosted-glass-desc = В подходящих темах меню и плавающие панели размывают фон под собой. Без эффекта они чуть менее прозрачны.
 settings-up-next-beside-lyrics = Очередь рядом с текстом
 settings-up-next-beside-lyrics-desc = В «Сейчас играет» кнопки «Текст» и «Очередь» (и клавиши L и Q) могут быть включены одновременно, показывая очередь в столбце рядом с текстом. Требуется широкое окно и тема, показывающая обложку рядом с текстом.
+settings-lyrics-hide-bar = Скрывать панель плеера при показе текста
+settings-lyrics-hide-bar-desc = В «Сейчас играет» панель уходит, пока отображается текст. Наведите курсор на нижний край окна, чтобы вернуть её.
 settings-classic-title-bar = Классическая строка заголовка
 settings-classic-title-bar-desc = Квадратные кнопки окна в правом верхнем углу, а не в вырезе. Кнопки «Сейчас играет» и кнопка аккаунта рядом с ними.
 settings-pulse-with-the-music = Пульсация в такт музыке
@@ -436,7 +451,6 @@ settings-auto-mini-player-desc = Когда вы переходите в дру�
 settings-pill-mini-player = Мини-плеер в форме капсулы
 settings-mini-autohide = Скрывать управление само
 settings-mini-swipe = Смахнуть в угол
-settings-mini-swipe-desc = Смахивание двумя пальцами по тачпаду над мини-плеером отправляет его в угол экрана, а не меняет громкость.
 settings-mini-autohide-desc = В режиме текста верхняя панель и управление плеером уходят, остаются только слова. Они возвращаются, когда вы наводите на мини-плеер.
 settings-mini-next-line = Показывать следующую строку текста
 settings-mini-next-line-desc = Показывает следующую строку под текущей более тусклым цветом, когда обе помещаются.
@@ -484,6 +498,8 @@ settings-app-icon-warp = Искажение
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Разрешает плагину Stream Deck на этом компьютере управлять воспроизведением.
+settings-stream-deck-playlists = Управление плейлистами
+settings-stream-deck-playlists-desc = Разрешить плагину Stream Deck или другому контроллеру получать список ваших плейлистов и добавлять в них треки.
 settings-link-phone = Aeri на телефоне
 settings-link = Aeri Link
 settings-link-desc = Слушайте музыку на этом компьютере или подключённом телефоне, управляйте одним устройством с другого и держите их синхронизированными в домашней сети.
@@ -540,6 +556,11 @@ settings-link-sources-added =
         [many] Добавлено { $count } источников с { $name }. Они включены, но не используются для загрузок.
        *[other] Добавлено { $count } источников с { $name }. Они включены, но не используются для загрузок.
     }
+settings-link-share-plays = Делиться историей прослушивания с { $name }
+settings-link-share-plays-desc = Отправляет прослушивания из вашей истории на { $name } и принимает его историю по зашифрованному соединению. Выключено, пока вы не включите настройку здесь и на { $name }, так как объединённую историю сложно разделить обратно.
+settings-link-sync = Синхронизировать сейчас
+settings-link-sync-desc = Отправить на телефоны здешние изменения и запросить тамошние прямо сейчас, не дожидаясь автоматической синхронизации.
+settings-link-sync-done = Всё синхронизируемое проверено, телефоны уведомлены.
 settings-lastfm-connected = Прослушивания записываются в профиль { $name }.
 settings-lastfm-allow = Разрешите доступ для Aeri на странице Last.fm, открывшейся в браузере.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -767,6 +788,7 @@ settings-audio-cache-limit = Место для прослушанных трек
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Использовано { $used } из { $limit }
 settings-history = Сохранять историю прослушивания
+settings-history-desc = Записывает, что и сколько вы слушаете, для вашей статистики. Остаётся на этом компьютере, если вы не делитесь ею с телефоном через Aeri Link. При выключении новые записи не ведутся.
 settings-history-data = История прослушивания
 settings-clear-history = Очистить историю
 settings-export-history = Экспортировать историю

@@ -6,6 +6,7 @@ player-time-show-left = { $time }. Показать оставшееся вре�
 player-time-show-length = { $time }. Показать длительность трека
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Ненормативная лексика
+player-live = ЭФИР
 
 # From the interface-wide catalog (#228).
 player-full-screen = Полноэкранный режим
@@ -79,6 +80,9 @@ player-playing-artist = Со страницы исполнителя
 player-playing-podcast = Из подкаста
 player-playing-library = Из медиатеки
 player-playing-search = Из поиска
+player-playing-radio = Играет из радио
+player-playing-from = Играет из
+player-reshuffle = Перемешать снова
 player-shuffle-on = Включить перемешивание
 player-shuffle-off = Выключить перемешивание
 player-repeat-off = Выключить повтор

@@ -6,6 +6,7 @@ player-time-show-left = { $time }。显示剩余时间
 player-time-show-length = { $time }。显示歌曲长度
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }，儿童不宜
+player-live = 直播
 
 # From the interface-wide catalog (#228).
 player-full-screen = 全屏
@@ -74,6 +75,9 @@ player-playing-artist = 从艺术家处播放
 player-playing-podcast = 从播客播放
 player-playing-library = 正在从媒体库播放
 player-playing-search = 正在从搜索结果播放
+player-playing-radio = 正在从电台播放
+player-playing-from = 播放自
+player-reshuffle = 重新随机
 player-shuffle-on = 随机播放
 player-shuffle-off = 关闭随机播放
 player-repeat-off = 重复关闭

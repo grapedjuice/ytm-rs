@@ -4,6 +4,8 @@
 
 use std::time::{Duration, Instant};
 
+use souvlaki::MediaControlEvent;
+
 use crate::aerilink::{Cmd, There};
 use crate::jam::is_video_id;
 use crate::model::Track;
@@ -36,6 +38,10 @@ const QUEUE_ANSWERED_IN: Duration = Duration::from_secs(5);
 const QUIET: Duration = Duration::from_secs(7);
 /// How long before its queue is asked for again, when what came doesn't have the song in it.
 const ASK_AGAIN: Duration = Duration::from_secs(5);
+/// How long a phone has to have sounded before a pause or stop from outside the app goes on to
+/// it. A headset on both may pause this computer as the phone starts to sound, which would stop
+/// it there at once.
+const SOUNDS_FIRST: Duration = Duration::from_secs(3);
 
 /// The phone that was asked to take over what plays.
 #[derive(Clone, Debug, PartialEq)]
@@ -174,6 +180,34 @@ fn counted(there: &There, at: Instant, now: Instant) -> Duration {
     let on = if there.playing && !there.loading { now.saturating_duration_since(at).mul_f64(there.speed.max(0.0)) } else { Duration::ZERO };
     let pos = there.pos + on;
     if there.dur.is_zero() { pos } else { pos.min(there.dur) }
+}
+
+/// Since when a phone has been sounding without a break, by its own word. A new connection
+/// starts with none.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Sounding(Option<Instant>);
+
+impl Sounding {
+    /// It said what it plays, heard at `now`.
+    pub(super) fn hear(&mut self, said: &There, now: Instant) {
+        self.0 = (said.playing && !said.loading).then(|| self.0.unwrap_or(now));
+    }
+
+    /// It says nothing while it isn't the place, so a start heard before counts from `now`.
+    pub(super) fn restart(&mut self, now: Instant) {
+        self.0 = self.0.map(|_| now);
+    }
+
+    /// How long it has by `now`. `None`: it doesn't.
+    pub(super) fn lasted(&self, now: Instant) -> Option<Duration> {
+        self.0.map(|since| now.saturating_duration_since(since))
+    }
+
+    /// Whether `ev`, from outside the app, isn't to reach it. A pause is of no use to one that
+    /// seems paused either: it may have just started there, a headset being quicker than its word.
+    pub(super) fn drops(&self, ev: &MediaControlEvent, now: Instant) -> bool {
+        matches!(ev, MediaControlEvent::Pause | MediaControlEvent::Stop) && self.lasted(now).is_none_or(|t| t < SOUNDS_FIRST)
+    }
 }
 
 /// Whether there's a song at all. One that only exists on the phone comes without its name.
@@ -887,6 +921,96 @@ mod tests {
     fn shown(a: &Away) -> (Vec<usize>, usize) {
         let (items, i) = a.arranged(false, unnamed).unwrap();
         (items.iter().map(|(_, t)| t.id.parse().unwrap()).collect(), i)
+    }
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// Whether a pause from outside is dropped at `now`.
+    fn drops(s: &Sounding, now: Instant) -> bool {
+        s.drops(&MediaControlEvent::Pause, now)
+    }
+
+    fn heard(said: &There, now: Instant) -> Sounding {
+        let mut s = Sounding::default();
+        s.hear(said, now);
+        s
+    }
+
+    #[test]
+    fn an_outside_pause_waits_until_the_phone_has_sounded_a_while() {
+        let now = Instant::now();
+        // The first it says already has it playing.
+        let s = heard(&state(3, 0), now);
+        assert!(drops(&s, now));
+        assert!(drops(&s, now + SOUNDS_FIRST - MS));
+        assert!(!drops(&s, now + SOUNDS_FIRST));
+        assert_eq!(SOUNDS_FIRST, S * 3);
+    }
+
+    #[test]
+    fn an_outside_pause_is_dropped_while_the_phone_isnt_sounding() {
+        let now = Instant::now();
+        let paused = There { playing: false, ..state(3, 0) };
+        let loading = There { loading: true, ..state(3, 0) };
+        // Loading, paused with nothing asked of it, or nothing heard of it yet.
+        for s in [heard(&loading, now), heard(&paused, now), Sounding::default()] {
+            assert!(drops(&s, now + S * 60));
+            assert!(s.drops(&MediaControlEvent::Stop, now + S * 60));
+        }
+    }
+
+    #[test]
+    fn a_pause_quicker_than_the_phones_word_is_dropped() {
+        let now = Instant::now();
+        let mut s = heard(&There { playing: false, ..state(3, 0) }, now);
+        // Play was pressed on the phone, and the pause is here first.
+        assert!(drops(&s, now + S * 10));
+        s.hear(&state(3, 0), now + S * 10);
+        assert!(drops(&s, now + S * 13 - MS));
+        assert!(!drops(&s, now + S * 13));
+    }
+
+    #[test]
+    fn each_start_is_waited_for_but_not_the_next_song() {
+        let (now, plays) = (Instant::now(), state(3, 0));
+        let mut s = heard(&plays, now);
+        // The next song, without a gap.
+        s.hear(&state(4, 0), now + S * 10);
+        assert!(!drops(&s, now + S * 10));
+        for gap in [There { playing: false, ..plays.clone() }, There { loading: true, ..plays.clone() }] {
+            s.hear(&gap, now + S * 20);
+            s.hear(&plays, now + S * 30);
+            // Said once more, the start stays where it was.
+            s.hear(&plays, now + S * 32);
+            assert!(drops(&s, now + S * 33 - MS));
+            assert!(!drops(&s, now + S * 33));
+        }
+    }
+
+    #[test]
+    fn a_phone_thats_the_place_anew_is_waited_for_again() {
+        let (now, plays) = (Instant::now(), state(3, 0));
+        // It said it plays a minute ago, then the music was here, and now it's there again.
+        let mut s = heard(&plays, now);
+        s.restart(now + S * 60);
+        s.hear(&plays, now + S * 61);
+        assert!(drops(&s, now + S * 63 - MS));
+        assert!(!drops(&s, now + S * 63));
+        // One that wasn't sounding isn't taken to be.
+        let mut s = Sounding::default();
+        s.restart(now);
+        assert_eq!(s.lasted(now + S * 60), None);
+    }
+
+    #[test]
+    fn only_pause_and_stop_from_outside_are_dropped() {
+        let now = Instant::now();
+        let s = heard(&state(3, 0), now);
+        assert!(s.drops(&MediaControlEvent::Stop, now));
+        assert!(!s.drops(&MediaControlEvent::Stop, now + SOUNDS_FIRST));
+        for ev in [MediaControlEvent::Play, MediaControlEvent::Toggle, MediaControlEvent::Next, MediaControlEvent::Previous] {
+            assert!(!s.drops(&ev, now) && !Sounding::default().drops(&ev, now), "{ev:?}");
+        }
     }
 
     #[test]

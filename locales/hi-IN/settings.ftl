@@ -80,13 +80,20 @@ settings-shuffle-mode-random = पूर्णतः यादृच्छिक
 settings-shuffle-unplayed-albums = केवल न चले एल्बम ट्रैक शफ़ल करें
 settings-shuffle-unplayed-albums-desc = जब आप एल्बम के दौरान शफ़ल चालू करते हैं, तो आगे केवल वे ट्रैक शफ़ल होते हैं जो इस कतार में अभी चलना शुरू नहीं हुए।
 settings-smart-shuffle = स्मार्ट शफ़ल
-settings-smart-shuffle-desc = शफ़ल को स्मार्ट शफ़ल तक चक्रित करने की अनुमति दें, जिससे हर तीन के बाद चल रहे गाने जैसे गाने जुड़ते हैं। इसे बंद करने से जुड़े हुए सुझाव हट जाते हैं और शफ़ल नियंत्रण 2-अवस्था में रहता है।
+settings-smart-shuffle-desc = स्मार्ट शफल पर स्विच करने की अनुमति दें, जो एक तय अंतराल पर चल रहे गाने जैसे गाने मिलाता है। इसे बंद करने पर सुझाए गए गाने हट जाते हैं और शफल नियंत्रण 2-अवस्था में रहता है।
 settings-shuffle-off = शफ़ल बंद
 settings-shuffle-tip-off = शफ़ल बंद (शफ़ल करने के लिए क्लिक करें)
 settings-shuffle-tip-off-menu = शफ़ल करने के लिए क्लिक करें · विकल्पों के लिए राइट-क्लिक करें
 settings-shuffle-tip-on = शफ़ल चालू (बंद करने के लिए क्लिक करें)
 settings-shuffle-tip-on-smart = शफ़ल चालू (स्मार्ट शफ़ल के लिए क्लिक करें)
 settings-shuffle-tip-smart = स्मार्ट शफ़ल चालू (बंद करने के लिए क्लिक करें)
+settings-smart-shuffle-interval = स्मार्ट शफल अंतराल
+settings-smart-shuffle-interval-desc = सुझाया गया ट्रैक मिलाने से पहले कतार के कितने गाने चलेंगे (डिफ़ॉल्ट: 3)।
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } गाना
+       *[other] { $count } गाने
+    }
 settings-gapless-playback = बिना रुकावट प्लेबैक
 settings-gapless-playback-desc = एक के बाद एक गाने बिना रुके चलाता है, उन एल्बम और लाइव सेट के लिए जो एक-दूसरे से जुड़े हों।
 settings-crossfade-songs = क्रॉसफ़ेड गाने
@@ -107,6 +114,8 @@ settings-double-click-play = गाने चलाने के लिए ड�
 settings-double-click-play-desc = एक क्लिक चयन मोड में गए बिना गाने की पंक्ति को हाइलाइट करता है; चलाने के लिए डबल-क्लिक करें (या कवर के प्ले आइकन पर क्लिक करें)। Ctrl-क्लिक, Shift-क्लिक या चुनें अब भी पंक्तियाँ चुनते हैं।
 settings-queue-up-next = कतार में जोड़ें अगला बजाता है
 settings-queue-up-next-desc = कतार में जोड़े गए ट्रैक को शेष प्लेलिस्ट और ऑटोप्ले गानों से पहले, आपके जोड़ने के क्रम में रखता है।
+settings-keep-queued-on-play = कुछ और चलाते समय कतार के गाने बनाए रखें
+settings-keep-queued-on-play-desc = आगे चलाएँ या कतार में जोड़ें से जोड़े गए ट्रैक को साफ़ करने के बजाय नई प्लेलिस्ट, एल्बम या गाने से पहले बनाए रखें।
 settings-hide-disconnected-outputs = अनुपलब्ध ऑडियो आउटपुट छिपाएँ
 settings-hide-disconnected-outputs-desc = डिस्कनेक्ट किए गए HDMI और DisplayPort ऑडियो आउटपुट छिपाएँ जिनमें कोई मॉनिटर प्लग नहीं है।
 settings-hide-explicit-songs = स्पष्ट गाने छुपाएं
@@ -371,6 +380,8 @@ settings-centered-search-bar = केंद्रित खोज बार
 settings-centered-search-bar-desc = खोज बॉक्स को नेविगेशन बटनों के बगल के बजाय शीर्ष बार के बीच में रखें।
 settings-artist-column = गानों की सूची में कलाकार कॉलम
 settings-artist-column-desc = चौड़ी गाना सूचियों में कलाकार को शीर्षक के नीचे के बजाय अपने कॉलम में दिखाएँ।
+settings-playlist-track-numbers = प्लेलिस्ट में ट्रैक संख्याएँ
+settings-playlist-track-numbers-desc = प्लेलिस्ट में हर गाने के कवर के बाईं ओर उसकी क्रम संख्या दिखाएँ।
 settings-hide-covers = कवर आर्ट छिपाएँ
 settings-hide-covers-desc = हर कवर को तटस्थ टाइल के रूप में छोड़ें और कुछ भी लोड न करें, ताकि बैकड्रॉप और एक्सेंट रंग गाने के बजाय थीम से आएँ।
 settings-animated-background = एनिमेटेड पृष्ठभूमि
@@ -392,7 +403,7 @@ settings-smooth-scrolling-desc = माउस व्हील के स्ट�
 settings-always-show-scrollbars = हमेशा स्क्रॉलबार दिखाएँ
 settings-always-show-scrollbars-desc = उन थीम में भी स्क्रॉलबार दिखाएँ जो इन्हें छिपाती हैं।
 settings-compact-collection-actions = कॉम्पैक्ट प्लेलिस्ट हेडर क्रियाएँ
-settings-compact-collection-actions-desc = चुनें, लाइब्रेरी, डाउनलोड करें और क्रमबद्ध करें के लिए आइकन बटन उपयोग करें और रेडियो को ओवरफ़्लो मेनू में ले जाएँ ताकि हेडर नियंत्रण एक ही पंक्ति में रहें।
+settings-compact-collection-actions-desc = लाइब्रेरी और डाउनलोड के लिए आइकन बटन उपयोग करें, चुनें और रेडियो को ओवरफ़्लो मेनू में ले जाएँ, और खोज बॉक्स व क्रमबद्ध करें को गानों के ऊपर अलग पंक्ति में रखें।
 settings-rubber-band-scrolling = रबर बैंड स्क्रॉलिंग
 settings-rubber-band-scrolling-desc = पेज अपने ऊपर या नीचे से आगे खिंचता है और वापस उछलता है। बंद होने पर वह सिरों पर रुक जाता है।
 settings-flat-background = सपाट पृष्ठभूमि
@@ -402,6 +413,8 @@ settings-frosted-glass = फ्रॉस्टेड ग्लास
 settings-frosted-glass-desc = मेनू और फ़्लोटिंग बार इसका उपयोग करने वाले विषयों में, उनके पीछे क्या है, इसे धुंधला कर देते हैं। बंद, वे थोड़े अधिक ठोस हैं।
 settings-up-next-beside-lyrics = गाने के बोल के बगल में अगला
 settings-up-next-beside-lyrics-desc = अभी चल रहा है में, गाने के बोल और कतार बटन (तथा L और Q) एक साथ चालू रह सकते हैं, और कतार बोल के बगल के कॉलम में दिखती है। इसके लिए चौड़ी विंडो और ऐसी थीम चाहिए जो बोल के बगल में कवर दिखाती हो।
+settings-lyrics-hide-bar = बोल दिखते समय प्लेयर बार छिपाएँ
+settings-lyrics-hide-bar-desc = अभी खेल रहा हूँ में बोल दिखते समय बार हट जाती है। उसे वापस लाने के लिए विंडो के नीचे पॉइंटर ले जाएँ।
 settings-classic-title-bar = क्लासिक शीर्षक पट्टी
 settings-classic-title-bar-desc = ऊपर दाएँ चौकोर विंडो बटन, खाँच में नहीं। अभी खेल रहा हूँ के बटन और खाता बटन उनके बगल में रहते हैं।
 settings-pulse-with-the-music = संगीत के साथ धड़कन
@@ -434,7 +447,6 @@ settings-auto-mini-player-desc = जब आप किसी और ऐप पर
 settings-pill-mini-player = पिल मिनी प्लेयर
 settings-mini-autohide = नियंत्रण अपने आप छिपाएँ
 settings-mini-swipe = कोने तक स्वाइप करें
-settings-mini-swipe-desc = मिनी प्लेयर पर दो उँगलियों का टचपैड स्वाइप वॉल्यूम बदलने के बजाय उसे स्क्रीन के कोने पर भेजता है।
 settings-mini-autohide-desc = बोल वाले मोड में ऊपर की पट्टी और प्लेयर के नियंत्रण हट जाते हैं, सिर्फ़ बोल रहते हैं। मिनी प्लेयर पर इंगित करने से वे लौट आते हैं।
 settings-mini-next-line = अगली बोल पंक्ति दिखाएँ
 settings-mini-next-line-desc = जब दोनों पंक्तियाँ समा जाएँ तो वर्तमान पंक्ति के नीचे अगली पंक्ति हल्के रंग में दिखाएँ।
@@ -482,6 +494,8 @@ settings-app-icon-warp = वार्प
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = इस कंप्यूटर पर एक Stream Deck प्लगइन को प्लेबैक नियंत्रित करने दें।
+settings-stream-deck-playlists = प्लेलिस्ट प्रबंधित करें
+settings-stream-deck-playlists-desc = Stream Deck प्लगइन या अन्य कंट्रोलर को आपकी प्लेलिस्ट की सूची देखने और उनमें गाने जोड़ने की अनुमति दें।
 settings-link-phone = आपके फ़ोन पर Aeri
 settings-link = Aeri Link
 settings-link-desc = इस कंप्यूटर या पेयर किए गए फ़ोन पर बजाएँ, एक से दूसरे को नियंत्रित करें और अपने होम नेटवर्क पर दोनों को सिंक रखें।
@@ -528,6 +542,11 @@ settings-link-sources-added =
         [one] { $name } से { $count } स्रोत जोड़ा गया। यह चालू है, लेकिन डाउनलोड के लिए उपयोग नहीं किया जाता।
        *[other] { $name } से { $count } स्रोत जोड़े गए। वे चालू हैं, लेकिन डाउनलोड के लिए उपयोग नहीं किए जाते।
     }
+settings-link-share-plays = अपना सुनने का इतिहास { $name } के साथ साझा करें
+settings-link-share-plays-desc = एन्क्रिप्टेड कनेक्शन पर आपके इतिहास के प्ले { $name } को भेजता है और उसके प्ले लेता है। यह तब तक बंद रहता है जब तक आप इसे यहाँ और { $name } पर चालू न करें, क्योंकि जुड़े हुए इतिहास को अलग करना कठिन होता है।
+settings-link-sync = अभी सिंक करें
+settings-link-sync-desc = यहाँ हुए बदलाव फ़ोन पर भेजें और वहाँ हुए बदलाव अभी मँगाएँ, अपने आप होने का इंतज़ार किए बिना।
+settings-link-sync-done = सिंक होने वाली सभी चीज़ें जाँच ली गईं और फ़ोन को बता दिया गया।
 settings-lastfm-connected = आप जो भी खेलते हैं उसे { $name } की प्रोफ़ाइल पर स्क्रॉल करें।
 settings-lastfm-allow = अपने ब्राउज़र में खुले Last.fm पेज पर Aeri को अनुमति दें।
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -743,6 +762,7 @@ settings-audio-cache-limit = चलाए गए गानों के लि�
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } में से { $used } इस्तेमाल
 settings-history = सुनने का इतिहास रखें
+settings-history-desc = आपके सुनने के आँकड़ों के लिए यह नोट करता है कि आप क्या और कितना सुनते हैं। यह इसी कंप्यूटर पर रहता है जब तक आप इसे Aeri Link से फ़ोन के साथ साझा न करें। बंद करने पर कुछ नया नोट नहीं होता।
 settings-history-data = सुनने का इतिहास
 settings-clear-history = इतिहास साफ़ करें
 settings-export-history = इतिहास निर्यात करें

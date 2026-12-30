@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use crate::scrobble_store::{Credentials, QueueFile, Vault};
+use crate::scrobble_store::{Credentials, QueueFile, SEPARATOR, Vault, load_login};
 
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -95,9 +95,8 @@ pub fn init(data_dir: &Path) {
 }
 
 fn load_state(data_dir: &Path, credentials: Arc<dyn Credentials>) -> State {
-    let session = credentials.get(VAULT, data_dir).and_then(|b| {
-        let s = String::from_utf8(b).ok()?;
-        let (name, key) = s.split_once('\n')?;
+    let session = load_login(credentials.as_ref(), VAULT, data_dir).and_then(|s| {
+        let (name, key) = s.split_once(SEPARATOR)?;
         if name.trim().is_empty() || key.trim().is_empty() {
             return None;
         }
@@ -135,7 +134,7 @@ fn save_session(data_dir: &Path, credentials: &dyn Credentials, session: &Sessio
     anyhow::ensure!(!session.name.trim().is_empty() && !session.key.trim().is_empty(), "last.fm: incomplete session");
     // Drop any ownerless queue before startup could recover it with the new credentials.
     let queue = QueueFile(data_dir.join("lastfm_queue.json")).prepare(&session.name)?;
-    credentials.set(VAULT, data_dir, format!("{}\n{}", session.name, session.key).as_bytes())?;
+    credentials.set(VAULT, data_dir, format!("{}{SEPARATOR}{}", session.name, session.key).as_bytes())?;
     Ok(queue)
 }
 
@@ -448,6 +447,23 @@ mod tests {
             login(&mut st, again);
             assert_eq!(st.queue, if kept { vec![play.clone()] } else { vec![] });
         }
+    }
+
+    #[test]
+    fn a_login_is_saved_without_line_breaks_and_an_older_one_is_saved_again() {
+        use crate::scrobble_tests::{MemoryCredentials, Profile};
+        let profile = Profile::new();
+        let credentials = Arc::new(MemoryCredentials::default());
+        let loaded = || load_state(&profile.0, credentials.clone()).session.map(|s| (s.name.clone(), s.key.clone()));
+        let saved = || String::from_utf8(credentials.get(VAULT, &profile.0).unwrap()).unwrap();
+        let alice = Some(("alice".to_owned(), "k".to_owned()));
+        save_session(&profile.0, credentials.as_ref(), &Session { name: "alice".into(), key: "k".into() }).unwrap();
+        assert!(!saved().contains('\n'));
+        assert_eq!(loaded(), alice);
+        credentials.set(VAULT, &profile.0, b"alice\nk").unwrap();
+        assert_eq!(loaded(), alice);
+        assert!(!saved().contains('\n'));
+        assert_eq!(loaded(), alice);
     }
 
     #[test]

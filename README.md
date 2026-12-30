@@ -2,7 +2,7 @@
   <img src="assets/icon/icon.png" alt="Aeri app icon" width="96">
   <h1>Aeri</h1>
   <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
+  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 27 to 40 MB of memory while playing on Windows.</p>
   <p>Aeri used to be called ytm-rs. This repository, the command and some file names still use that name.</p>
 
   <p>
@@ -39,12 +39,12 @@ Most YouTube Music desktop apps are the website running in a hidden browser. Aer
 
 | | Aeri | YouTube Music in Chrome | Pear Desktop |
 | --- | --- | --- | --- |
-| Memory with a song playing | **~130 MB** | 496 MB | 638 MB |
+| Memory with a song playing | **27–40 MB** | 496 MB | 638 MB |
 | Windows download | **11 MB** | – | 107 MB |
 | Installed size | **36 MB** | – | 397 MB |
 | Runs a web browser inside | No | Yes | Yes |
 
-<sub>Memory with a song playing on the same Windows 11 PC: Aeri 0.3.0, Chrome 155 with one tab and Pear Desktop 3.12.0. Sizes: Aeri 0.3.0 and Pear Desktop 3.12.0.</sub>
+<sub>Memory with a song playing on Windows 11: Aeri's average in Task Manager with lyrics open, measured on the latest stable release (0.5.1). Chrome 155 with one tab and Pear Desktop 3.12.0 are from an earlier test. Sizes: Aeri 0.3.0 and Pear Desktop 3.12.0.</sub>
 
 ## Table of contents
 
@@ -74,7 +74,7 @@ Most YouTube Music desktop apps are the website running in a hidden browser. Aer
 - **Sound quality:** songs play in Opus at about 256 kbps with YouTube Premium, the best stream YouTube offers, and Opus at about 130 kbps without it. Add audio sources of your own in **Settings › Playback › Sources**, and songs play from them when they have them, lossless included. Aeri comes with none.
 - **Songs, not music videos:** an official music video plays as its album recording, without the intros and skits, or switch to the video itself in Now playing.
 - **Skip non-music parts:** jumps over talking, skits and sponsor breaks in music videos, as marked by SponsorBlock.
-- **Recognize song** (experimental): the headphones button in the search box finds the song playing in another app.
+- **Recognize song** (experimental): the headphones button in the search box finds the song playing in another app, and Library › Recognized keeps what it found.
 - **Explicit songs:** marked with an E. Turn on Hide explicit songs to leave them out of lists, search, the queue and autoplay, and optionally use YouTube's Restricted Mode as well.
 - **Downloads:** save any song as a tagged `.m4a` (AAC) or `.opus` file with cover art: YouTube's own audio, not re-encoded, at the best quality your account gets, with its lyrics inside (timed as LRC where the source has them). Or have it converted to MP3, which plays everywhere but sounds a little worse. Albums and playlists can each go in their own folder, and a playlist kept downloaded downloads the songs added to it later too. Saved songs are marked in lists, listed in Library › Downloads and play offline.
 - **Comments:** turn on Show comments for a Comments tab in Now playing, with replies and animated GIFs. Signed in, you can comment, reply and like too.

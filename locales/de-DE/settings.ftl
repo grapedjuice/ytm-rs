@@ -80,13 +80,20 @@ settings-shuffle-mode-random = Echter Zufall
 settings-shuffle-unplayed-albums = Nur noch nicht gespielte Albumtitel mischen
 settings-shuffle-unplayed-albums-desc = Wenn du während eines Albums den Zufallsmodus einschaltest, werden als Nächstes nur Titel gemischt, die in dieser Warteschlange noch nicht begonnen haben.
 settings-smart-shuffle = Smart Shuffle
-settings-smart-shuffle-desc = Ermöglicht das Weiterschalten der Zufallswiedergabe zu Smart Shuffle, wodurch nach jeweils drei Titeln ähnliche Titel eingemischt werden. Wenn deaktiviert, werden eingemischte Empfehlungen entfernt und die Zufallsschaltfläche bleibt zweistufig.
+settings-smart-shuffle-desc = Ermöglicht das Wechseln zu Smart Shuffle, das in einem festgelegten Abstand ähnliche Titel einmischt. Ausgeschaltet werden Empfehlungen entfernt und die Zufallswiedergabe bleibt zweistufig.
 settings-shuffle-off = Zufallswiedergabe aus
 settings-shuffle-tip-off = Zufallswiedergabe aus (klicken zum Einschalten)
 settings-shuffle-tip-off-menu = Klicken für Zufallswiedergabe · Rechtsklick für Optionen
 settings-shuffle-tip-on = Zufallswiedergabe an (klicken zum Ausschalten)
 settings-shuffle-tip-on-smart = Zufallswiedergabe an (klicken für Smart Shuffle)
 settings-shuffle-tip-smart = Smart Shuffle an (klicken zum Ausschalten)
+settings-smart-shuffle-interval = Smart-Shuffle-Abstand
+settings-smart-shuffle-interval-desc = Anzahl der Titel aus der Warteschlange, bevor ein empfohlener Titel eingemischt wird (Standard: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } Titel
+       *[other] { $count } Titel
+    }
 settings-gapless-playback = Lückenlose Wiedergabe
 settings-gapless-playback-desc = Spielt aufeinanderfolgende Titel ohne Pause, für Alben und Live-Aufnahmen, die ineinander übergehen.
 settings-crossfade-songs = Titel überblenden
@@ -107,6 +114,8 @@ settings-double-click-play = Titel per Doppelklick abspielen
 settings-double-click-play-desc = Ein einfacher Klick hebt eine Titelzeile hervor, ohne in den Auswahlmodus zu wechseln; Doppelklick (oder ein Klick auf das Wiedergabesymbol auf dem Cover) startet die Wiedergabe. Strg-Klick, Umschalt-Klick oder Auswählen markieren weiterhin Zeilen.
 settings-queue-up-next = „Zur Warteschlange“ als Nächstes abspielen
 settings-queue-up-next-desc = Reiht zur Warteschlange hinzugefügte Titel vor den verbleibenden Playlist- und Autoplay-Titeln ein, in der Reihenfolge, in der du sie hinzufügst.
+settings-keep-queued-on-play = Warteschlange beim Abspielen von etwas anderem behalten
+settings-keep-queued-on-play-desc = Behält mit „Als Nächstes abspielen“ oder „Zur Warteschlange hinzufügen“ ergänzte Titel vor der neuen Playlist, dem Album oder dem Titel, statt sie zu leeren.
 settings-hide-disconnected-outputs = Nicht verfügbare Audioausgänge ausblenden
 settings-hide-disconnected-outputs-desc = Blendet getrennte HDMI- und DisplayPort-Audioausgänge aus, an denen kein Monitor angeschlossen ist.
 settings-hide-explicit-songs = Explizite Titel ausblenden
@@ -371,6 +380,8 @@ settings-centered-search-bar = Zentrierte Suchleiste
 settings-centered-search-bar-desc = Platziert das Suchfeld in der Mitte der oberen Leiste statt neben den Navigationsschaltflächen.
 settings-artist-column = Interpretenspalte in Titellisten
 settings-artist-column-desc = Zeigt Interpreten in breiten Titellisten in einer eigenen Spalte statt unter dem Titel.
+settings-playlist-track-numbers = Titelnummern in Playlists
+settings-playlist-track-numbers-desc = Zeigt in Playlists die Positionsnummer jedes Titels links neben dem Cover an.
 settings-hide-covers = Cover ausblenden
 settings-hide-covers-desc = Lässt jedes Cover als neutrale Kachel und lädt keine Bilder, sodass Hintergrund- und Akzentfarben vom Design statt vom Titel kommen.
 settings-animated-background = Animierter Hintergrund
@@ -392,7 +403,7 @@ settings-smooth-scrolling-desc = Raststufen des Mausrads gleiten weich. Ausgesch
 settings-always-show-scrollbars = Bildlaufleisten immer anzeigen
 settings-always-show-scrollbars-desc = Zeigt Bildlaufleisten auch in Designs an, die sie ausblenden.
 settings-compact-collection-actions = Kompakte Playlist-Kopfzeilenaktionen
-settings-compact-collection-actions-desc = Verwendet Symbolschaltflächen für Auswählen, Mediathek, Herunterladen und Sortieren und verschiebt Radio ins Überlaufmenü, damit alle Aktionen in einer Zeile bleiben.
+settings-compact-collection-actions-desc = Nutzt Symbolschaltflächen für Bibliothek und Herunterladen, verschiebt Auswählen und Radio ins Überlaufmenü und setzt Suche und Sortieren in eine eigene Zeile über den Titeln.
 settings-rubber-band-scrolling = Gummiband-Scrollen
 settings-rubber-band-scrolling-desc = Eine Seite lässt sich über den oberen oder unteren Rand ziehen und springt zurück. Ausgeschaltet stoppt sie an ihren Enden.
 settings-flat-background = Flacher Hintergrund
@@ -402,6 +413,8 @@ settings-frosted-glass = Milchglas
 settings-frosted-glass-desc = In Designs mit diesem Effekt wird der Hintergrund von Menüs und schwebenden Leisten weichgezeichnet. Ausgeschaltet sind sie etwas undurchsichtiger.
 settings-up-next-beside-lyrics = Warteschlange neben Liedtexten
 settings-up-next-beside-lyrics-desc = In „Aktuelle Wiedergabe“ können die Schaltflächen für Liedtexte und Warteschlange (sowie L und Q) gleichzeitig aktiv sein, mit der Warteschlange in einer Spalte neben dem Liedtext. Benötigt ein breites Fenster und ein Design, das das Cover neben dem Liedtext zeigt.
+settings-lyrics-hide-bar = Playerleiste bei Liedtexten ausblenden
+settings-lyrics-hide-bar-desc = In der Aktuellen Wiedergabe fährt die Leiste weg, während Liedtexte angezeigt werden. Zeige an den unteren Fensterrand, um sie zurückzuholen.
 settings-classic-title-bar = Klassische Titelleiste
 settings-classic-title-bar-desc = Eckige Fensterschaltflächen oben rechts, statt in einer Aussparung. Die Schaltflächen der aktuellen Wiedergabe und die Kontoschaltfläche liegen daneben.
 settings-pulse-with-the-music = Im Takt pulsieren
@@ -434,7 +447,6 @@ settings-auto-mini-player-desc = Wenn du zu einer anderen App wechselst, wird da
 settings-pill-mini-player = Kapselförmiger Miniplayer
 settings-mini-autohide = Steuerung automatisch ausblenden
 settings-mini-swipe = In eine Ecke wischen
-settings-mini-swipe-desc = Ein Wischen mit zwei Fingern auf dem Touchpad über dem Miniplayer schickt ihn in eine Bildschirmecke, statt die Lautstärke zu ändern.
 settings-mini-autohide-desc = Im Liedtextmodus gleiten die obere Leiste und die Steuerung weg, und nur der Liedtext bleibt. Sie kommen zurück, wenn du auf den Miniplayer zeigst.
 settings-mini-next-line = Nächste Textzeile anzeigen
 settings-mini-next-line-desc = Zeigt die nächste Zeile gedimmt unter der aktuellen an, wenn beide Zeilen passen.
@@ -482,6 +494,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Erlaubt einem Stream-Deck-Plug-in auf diesem Computer, die Wiedergabe zu steuern.
+settings-stream-deck-playlists = Playlists verwalten
+settings-stream-deck-playlists-desc = Erlaubt einem Stream-Deck-Plugin oder einem anderen Controller, deine Playlists aufzulisten und Titel hinzuzufügen.
 settings-link-phone = Aeri auf deinem Handy
 settings-link = Aeri Link
 settings-link-desc = Spiele auf diesem Computer oder einem gekoppelten Handy ab, steuere beide gegenseitig und halte sie im Heimnetzwerk synchron.
@@ -528,6 +542,11 @@ settings-link-sources-added =
         [one] { $count } Quelle von { $name } hinzugefügt. Sie ist aktiv, wird aber nicht für Downloads verwendet.
        *[other] { $count } Quellen von { $name } hinzugefügt. Sie sind aktiv, werden aber nicht für Downloads verwendet.
     }
+settings-link-share-plays = Meinen Hörverlauf mit { $name } teilen
+settings-link-share-plays-desc = Sendet die Wiedergaben deines Verlaufs über die verschlüsselte Verbindung an { $name } und übernimmt dessen Verlauf. Standardmäßig aus, bis es hier und auf { $name } aktiviert wird, da zusammengeführte Verläufe schwer wieder zu trennen sind.
+settings-link-sync = Jetzt synchronisieren
+settings-link-sync-desc = Sendet Änderungen von hier sofort an verbundene Handys und fragt dortige Änderungen ab.
+settings-link-sync-done = Alles Synchronisierbare wurde geprüft und an die Handys gemeldet.
 settings-lastfm-connected = Deine Wiedergaben werden an das Profil von { $name } gescrobbelt.
 settings-lastfm-allow = Erlaube Aeri den Zugriff auf der Last.fm-Seite, die sich im Browser geöffnet hat.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -743,6 +762,7 @@ settings-audio-cache-limit = Speicherplatz für abgespielte Titel
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } von { $limit } belegt
 settings-history = Hörverlauf behalten
+settings-history-desc = Merkt sich, was du hörst und wie lange, für deine Hörstatistiken. Bleibt auf diesem Computer, solange du es nicht über Aeri Link mit einem Handy teilst. Ausgeschaltet wird nichts Neues erfasst.
 settings-history-data = Hörverlauf
 settings-clear-history = Verlauf löschen
 settings-export-history = Verlauf exportieren

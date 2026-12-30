@@ -71,6 +71,8 @@ struct Phone {
     control: bool,
     /// What it last said it plays, and when.
     last: Option<(There, Instant)>,
+    /// Since when it has been sounding, by that.
+    sounding: there::Sounding,
     /// The number of the last thing asked of it.
     asked: u64,
 }
@@ -675,7 +677,7 @@ impl App {
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
                 Event::Open { serial, id, name, kinds, since, speed, comes, control } => {
                     let place = self.phones.place.opened(&id, serial, Instant::now());
-                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0 });
+                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, sounding: Default::default(), asked: 0 });
                     self.phones.due = true;
                     match place {
                         true if control => self.phones.link.send(serial, &crate::aerilink::watch_message(true)),
@@ -728,6 +730,7 @@ impl App {
             Ask::There(there) => {
                 if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
                     p.last = Some(((*there).clone(), now));
+                    p.sounding.hear(&there, now);
                 }
                 // What was turned here a moment ago isn't in it yet.
                 self.phone_knobs();
@@ -1764,7 +1767,7 @@ mod tests {
     }
 
     fn phone(serial: u64) -> Phone {
-        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0 }
+        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, sounding: Default::default(), asked: 0 }
     }
 
     /// A phone that says the music plays there now hears that it stopped here, with that

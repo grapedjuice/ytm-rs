@@ -1545,6 +1545,7 @@ impl View {
 
     pub fn resume(&mut self) {
         self.user_until = 0.0;
+        self.coast = 0.0;
     }
 
     /// CSS `text-shadow: 0 0 <blur>` for a laid-out text at `at`: the same Gaussian the
@@ -1928,7 +1929,7 @@ impl View {
         // taken above, and the lines stay put (centred credits past the end too).
         if wheel != 0.0 && !super::autoscroll::probing(ui.ctx()) {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
-            self.user_until = f.now + USER_SCROLL_RESUME;
+            self.user_until = f.now + if f.soft { 5.0 } else { USER_SCROLL_RESUME };
             self.scrolls.clear();
         }
         let user = f.now < self.user_until;
@@ -1959,7 +1960,7 @@ impl View {
         let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
 
         for o in &f.style.column_overlays {
-            super::shell::overlay_light(&painter, rect, o, f.accent);
+            super::shell::overlay_light(&painter, rect, o, [0.0, 0.0], f.accent);
         }
         // From here on, what `fade_edges` dims: the lines, not the overlays under them.
         let first_shape = ctx.graphics(|g| g.get(painter.layer_id()).map_or(ShapeIdx(0), |l| l.next_idx()));

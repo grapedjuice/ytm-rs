@@ -80,13 +80,20 @@ settings-shuffle-mode-random = Echt willekeurig
 settings-shuffle-unplayed-albums = Alleen nog niet gespeelde albumnummers schudden
 settings-shuffle-unplayed-albums-desc = Als je tijdens een album willekeurig aanzet, worden daarna alleen nummers geschud die in deze wachtrij nog niet zijn begonnen.
 settings-smart-shuffle = Slim willekeurig
-settings-smart-shuffle-desc = Sta toe om willekeurig afspelen door te schakelen naar Slim willekeurig, waarbij na elke drie nummers vergelijkbare nummers worden tussengevoegd. Uitschakelen verwijdert tussengevoegde aanbevelingen en houdt de knop op 2 standen.
+settings-smart-shuffle-desc = Laat shuffle doorlopen naar Slim shuffelen, waarbij op een vast interval vergelijkbare nummers worden gemengd. Uitschakelen verwijdert gemengde aanbevelingen en houdt de shuffleknop op 2 standen.
 settings-shuffle-off = Willekeurig uit
 settings-shuffle-tip-off = Willekeurig uit (klik om in te schakelen)
 settings-shuffle-tip-off-menu = Klik voor willekeurig · Rechtsklik voor opties
 settings-shuffle-tip-on = Willekeurig aan (klik om uit te schakelen)
 settings-shuffle-tip-on-smart = Willekeurig aan (klik voor Slim willekeurig)
 settings-shuffle-tip-smart = Slim willekeurig aan (klik om uit te schakelen)
+settings-smart-shuffle-interval = Interval voor slim shuffelen
+settings-smart-shuffle-interval-desc = Aantal wachtrijnummers dat wordt afgespeeld voordat een aanbevolen nummer wordt gemengd (standaard: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } nummer
+       *[other] { $count } nummers
+    }
 settings-gapless-playback = Naadloos afspelen
 settings-gapless-playback-desc = Speelt opeenvolgende nummers zonder pauze ertussen, voor albums en live-opnames die in elkaar overlopen.
 settings-crossfade-songs = Nummers laten overvloeien
@@ -107,6 +114,8 @@ settings-double-click-play = Dubbelklikken om nummers af te spelen
 settings-double-click-play-desc = Eén klik markeert een nummerrij zonder de selectiemodus te openen; dubbelklik (of klik op het afspeelpictogram op de hoes) om af te spelen. Ctrl+klik, Shift+klik of Selecteren kiest nog steeds rijen.
 settings-queue-up-next = Toevoegen aan wachtrij speelt als volgende
 settings-queue-up-next-desc = Plaatst nummers die je aan de wachtrij toevoegt vóór de resterende afspeellijst- en automatisch afgespeelde nummers, in de volgorde waarin je ze toevoegt.
+settings-keep-queued-on-play = Wachtrijnummers behouden bij iets anders afspelen
+settings-keep-queued-on-play-desc = Houdt nummers die zijn toegevoegd met Hierna afspelen of Toevoegen aan wachtrij vóór de nieuwe afspeellijst, het album of het nummer in plaats van ze te wissen.
 settings-hide-disconnected-outputs = Niet-beschikbare audio-uitgangen verbergen
 settings-hide-disconnected-outputs-desc = Verberg losgekoppelde HDMI- en DisplayPort-audio-uitgangen zonder aangesloten monitor.
 settings-hide-explicit-songs = Expliciete nummers verbergen
@@ -371,6 +380,8 @@ settings-centered-search-bar = Gecentreerde zoekbalk
 settings-centered-search-bar-desc = Plaats het zoekvak in het midden van de bovenste balk in plaats van naast de navigatieknoppen.
 settings-artist-column = Artiestenkolom in nummerlijsten
 settings-artist-column-desc = Toont artiesten in een eigen kolom in brede nummerlijsten in plaats van onder de titel.
+settings-playlist-track-numbers = Tracknummers in afspeellijsten
+settings-playlist-track-numbers-desc = Toon het positienummer van elk nummer links van de hoes in afspeellijsten.
 settings-hide-covers = Albumhoezen verbergen
 settings-hide-covers-desc = Laat elke hoes als neutrale tegel en haal niets op, zodat achtergrond- en accentkleuren van het thema komen in plaats van het nummer.
 settings-animated-background = Geanimeerde achtergrond
@@ -392,7 +403,7 @@ settings-smooth-scrolling-desc = De klikjes van het muiswiel glijden vloeiend. U
 settings-always-show-scrollbars = Schuifbalken altijd tonen
 settings-always-show-scrollbars-desc = Toon schuifbalken ook in thema's die ze verbergen.
 settings-compact-collection-actions = Compacte knoppen in afspeellijstkop
-settings-compact-collection-actions-desc = Gebruik pictogramknoppen voor Selecteren, Bibliotheek, Downloaden en Sorteren en verplaats Radio naar het overloopmenu zodat alle kopknoppen op één rij blijven.
+settings-compact-collection-actions-desc = Gebruik pictogramknoppen voor Bibliotheek en Downloaden, verplaats Selecteren en Radio naar het overloopmenu en zet het zoekvak en Sorteren op een eigen rij boven de nummers.
 settings-rubber-band-scrolling = Elastisch scrollen
 settings-rubber-band-scrolling-desc = Een pagina trekt voorbij de boven- of onderkant en veert terug. Uit stopt hij aan de randen.
 settings-flat-background = Egale achtergrond
@@ -402,6 +413,8 @@ settings-frosted-glass = Matglas
 settings-frosted-glass-desc = Menu’s en zwevende balken vervagen hun achtergrond in thema’s die dat ondersteunen. Met het effect uit zijn ze wat minder doorzichtig.
 settings-up-next-beside-lyrics = Wachtrij naast songteksten
 settings-up-next-beside-lyrics-desc = In Speelt nu kunnen de knoppen Songteksten en Wachtrij (en L en Q) tegelijk aan staan, met de wachtrij in een kolom naast de songtekst. Vereist een breed venster en een thema dat de hoes naast de songtekst toont.
+settings-lyrics-hide-bar = Spelersbalk verbergen bij songteksten
+settings-lyrics-hide-bar-desc = In Speelt nu schuift de balk weg terwijl songteksten zichtbaar zijn. Wijs naar de onderkant van het venster om hem terug te halen.
 settings-classic-title-bar = Klassieke titelbalk
 settings-classic-title-bar-desc = Vierkante vensterknoppen rechtsboven, in plaats van in een inkeping. De knoppen van Speelt nu en de accountknop staan ernaast.
 settings-pulse-with-the-music = Meebewegen op de muziek
@@ -434,7 +447,6 @@ settings-auto-mini-player-desc = Als je naar een andere app gaat, wordt het vens
 settings-pill-mini-player = Pilvormige minispeler
 settings-mini-autohide = Bediening automatisch verbergen
 settings-mini-swipe = Naar een hoek vegen
-settings-mini-swipe-desc = Een veeg met twee vingers op de touchpad over de minispeler stuurt die naar een schermhoek, in plaats van het volume te wijzigen.
 settings-mini-autohide-desc = In de songtekstmodus schuiven de bovenbalk en de bediening weg, en blijven alleen de songteksten. Ze komen terug als je naar de minispeler wijst.
 settings-mini-next-line = Volgende tekstregel tonen
 settings-mini-next-line-desc = Toon de volgende regel in een zachtere kleur onder de huidige wanneer beide regels passen.
@@ -482,6 +494,8 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Laat een Stream Deck-plug-in op deze computer het afspelen bedienen.
+settings-stream-deck-playlists = Afspeellijsten beheren
+settings-stream-deck-playlists-desc = Laat een Stream Deck-plug-in of andere controller je afspeellijsten opvragen en er nummers aan toevoegen.
 settings-link-phone = Aeri op je telefoon
 settings-link = Aeri Link
 settings-link-desc = Speel af op deze computer of een gekoppelde telefoon, bedien beide vanaf het andere apparaat en houd ze gesynchroniseerd op je thuisnetwerk.
@@ -528,6 +542,11 @@ settings-link-sources-added =
         [one] { $count } bron van { $name } toegevoegd. Deze staat aan, maar wordt niet gebruikt voor downloads.
        *[other] { $count } bronnen van { $name } toegevoegd. Deze staan aan, maar worden niet gebruikt voor downloads.
     }
+settings-link-share-plays = Mijn luistergeschiedenis delen met { $name }
+settings-link-share-plays-desc = Stuurt de afgespeelde nummers uit je geschiedenis naar { $name } en neemt die van daar over via de versleutelde verbinding. Staat uit totdat je dit hier en op { $name } aanzet, omdat een samengevoegde geschiedenis lastig weer te scheiden is.
+settings-link-sync = Nu synchroniseren
+settings-link-sync-desc = Stuur telefoons nu wat hier is gewijzigd en vraag op wat daar is gewijzigd, in plaats van te wachten.
+settings-link-sync-done = Alles wat synchroniseert is nagelopen en doorgegeven aan de telefoons.
 settings-lastfm-connected = Je afgespeelde nummers worden naar het profiel van { $name } gescrobbeld.
 settings-lastfm-allow = Geef Aeri toestemming op de Last.fm-pagina in je browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -743,6 +762,7 @@ settings-audio-cache-limit = Ruimte voor afgespeelde nummers
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $used } van { $limit } gebruikt
 settings-history = Luistergeschiedenis bewaren
+settings-history-desc = Houdt voor je luisterstatistieken bij wat je afspeelt en hoeveel je ervan hoort. Blijft op deze computer, tenzij je dit deelt met een telefoon via Aeri Link. Uitgeschakeld wordt er niets nieuws bijgehouden.
 settings-history-data = Luistergeschiedenis
 settings-clear-history = Geschiedenis wissen
 settings-export-history = Geschiedenis exporteren

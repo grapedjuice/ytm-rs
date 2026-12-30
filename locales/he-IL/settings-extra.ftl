@@ -27,7 +27,6 @@ themes-installed = מותקנות
 themes-remove = הסרה
 themes-update-available = עדכון זמין
 themes-import = ייבוא קובץ ערכת נושא
-themes-top = ערכות נושא מובילות מהקהילה
 themes-browse = עיון בכל ערכות הנושא
 themes-downloads = { $count ->
     [one] הורדה אחת

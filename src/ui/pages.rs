@@ -15,6 +15,7 @@ use super::{Action, App, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
+use crate::themes_site::{self, Sort as ThemeSort};
 use crate::ytm::{Scope, Spelling};
 
 const CARD: f32 = 180.0;
@@ -459,7 +460,10 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 playlist_number: playlist_numbers.then_some((i + 1, tracks.len())),
                 selected: selecting.then(|| sel.rows.contains(&i)),
                 focused: Some(sel.is_focused(page, i)),
-                remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
+                remove: match page {
+                    Page::Library(LibTab::Recognized) => Some(widgets::RemoveFrom::Recognized),
+                    _ => own.then_some(widgets::RemoveFrom::PageRow(i)),
+                },
                 plays_col,
                 dur_w,
                 album_artists,
@@ -562,7 +566,7 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
         Page::Library(LibTab::Saved) => (crate::tr!("ui-recently-added"), true),
         Page::Library(LibTab::History) => (crate::tr!("ui-recently-played"), true),
         Page::Library(LibTab::Uploads) => (crate::tr!("ui-recently-added"), true),
-        Page::Library(LibTab::Downloads) => (crate::tr!("ui-newest-first"), true),
+        Page::Library(LibTab::Downloads | LibTab::Recognized) => (crate::tr!("ui-newest-first"), true),
         Page::Library(LibTab::Cached) => (crate::tr!("ui-recently-played"), true),
         Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
         _ => return Vec::new(),
@@ -655,6 +659,7 @@ fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
         Page::Library(LibTab::Uploads) => app.uploads.as_deref().map(|u| (u, false)),
         Page::Library(LibTab::Downloads) => app.downloads.as_deref().map(|d| (d, false)),
         Page::Library(LibTab::Cached) => app.cached.as_deref().map(|c| (c, false)),
+        Page::Library(LibTab::Recognized) => Some((app.recognized.songs(), false)),
         _ => None,
     }
 }
@@ -707,6 +712,9 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                             }
                             if own && button(ui, crate::tr!("ui-remove-playlist"), icon::LIST_MINUS, false).clicked() {
                                 acts.push(Action::RemoveFromPlaylist(app.selection.rows.iter().copied().collect()));
+                            }
+                            if matches!(page, Page::Library(LibTab::Recognized)) && button(ui, crate::tr!("ui-remove"), icon::LIST_MINUS, false).clicked() {
+                                acts.push(Action::RemoveRecognized(picked.iter().map(|t| t.id.clone()).collect()));
                             }
                             let rate = match unlike_target {
                                 Some(target) => widgets::unlike_pill(ui, crate::tr!("ui-unlike"), wide, target),
@@ -2641,6 +2649,29 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
         }
+        LibTab::Recognized => {
+            let songs = app.recognized.songs();
+            if songs.is_empty() {
+                ui.add_space(20.0);
+                ui.label(RichText::new(crate::tr!("nav-no-recognized")).color(theme::text_dim()));
+                return;
+            }
+            ui.horizontal(|ui| {
+                if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                    app.actions.push(play_all(&app.find, &app.page, songs));
+                }
+                if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                    app.actions.push(Action::Shuffle(songs.to_vec()));
+                }
+                select_pill(ui, &mut app.selection, &app.page);
+                if pill(ui, crate::tr!("settings-clear"), None, false).clicked() {
+                    app.dialog = Some(super::Dialog::ConfirmClearRecognized);
+                }
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
+            });
+            ui.add_space(10.0);
+            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
+        }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
             let id = if tab == LibTab::Songs { super::LIKED_MUSIC } else { super::LIBRARY_SONGS };
@@ -2685,7 +2716,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Cached => unreachable!(),
+                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Cached | LibTab::Recognized => unreachable!(),
             };
             let page = &app.page;
             ui.horizontal(|ui| {
@@ -4408,6 +4439,10 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(12.0);
         widgets::note(ui, tr!("settings-lyrics-sources-note"), theme::regular(12.5), theme::text_dim());
+        if crate::lyrics::proxy_unavailable() {
+            ui.add_space(4.0);
+            widgets::note(ui, tr!("settings-lyrics-sources-no-key"), theme::regular(12.5), theme::text_dim());
+        }
         ui.add_space(8.0);
         let n = app.lyric_prefs.order.len();
         let mut swap: Option<(usize, usize)> = None;
@@ -4644,6 +4679,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.quality_badge, tr!("settings-quality-badge"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-np-playlist"), Some(tr!("settings-np-playlist-desc")), |ui| {
+            toggle(ui, &mut app.np_playlist, tr!("settings-np-playlist"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
         });
@@ -4700,6 +4739,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-lyrics-hide-bar"), Some(tr!("settings-lyrics-hide-bar-desc")), |ui| {
             toggle(ui, &mut app.lyrics_hide_bar, tr!("settings-lyrics-hide-bar"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-lyrics-hide-title"), Some(tr!("settings-lyrics-hide-title-desc")), |ui| {
+            toggle(ui, &mut app.lyrics_hide_title, tr!("settings-lyrics-hide-title"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
@@ -5243,9 +5286,31 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
-        setting_row(ui, tr!("settings-mini-swipe"), Some(tr!("settings-mini-swipe-desc")), |ui| {
-            toggle(ui, &mut app.mini.swipe_to_corner, tr!("settings-mini-swipe"));
-        });
+        {
+            use super::mini::ScrollAction;
+            let label = |a: ScrollAction| match a {
+                ScrollAction::Volume => tr!("settings-mini-scroll-volume"),
+                ScrollAction::Seek => tr!("settings-mini-scroll-seek"),
+                ScrollAction::Swipe => tr!("settings-mini-swipe"),
+            };
+            let current = app.mini.scroll_action.effective();
+            setting_row(ui, tr!("settings-mini-scroll-action"), Some(tr!("settings-mini-scroll-action-desc")), |ui| {
+                let btn = dropdown_button(ui, label(current), 170.0, tr!("settings-mini-scroll-action"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 170.0);
+                    let mut opts = vec![ScrollAction::Volume, ScrollAction::Seek];
+                    if !crate::wayland_window() {
+                        opts.push(ScrollAction::Swipe);
+                    }
+                    for action in opts {
+                        if option_row(ui, label(action), action == current).clicked() {
+                            app.mini.scroll_action = action;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
         // winit can't keep a Wayland window above others; an X11 one (XWayland) can.
         if crate::wayland_session() {
             divider(ui);
@@ -5273,8 +5338,8 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             });
         });
         settings_section(ui, tr!("settings-background"), None, None, |ui| {
-            // The cover fills the card, which only Windows has.
-            if mini::CARD {
+            // The cover fills the card, where the window can be shaped.
+            if mini::card_available() {
                 setting_row(ui, tr!("settings-mini-cover-bg"), Some(tr!("settings-mini-cover-bg-desc")), |ui| {
                     toggle(ui, &mut app.mini.cover_bg, tr!("settings-mini-cover-bg"));
                 });
@@ -7141,12 +7206,12 @@ fn installed_themes(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Themes: the most downloaded themes where they're shared, but for those here
-/// already, installed and changed to with a click, then the way to the rest and to a theme
-/// in a file. Without the list, that's said. While the site has no address, it's only the
-/// theme in a file, under the themes.
+/// Settings › Themes: the themes where they're shared, the most downloaded or the newest,
+/// but for those here already, installed and changed to with a click, then the way to the
+/// rest and to a theme in a file. Without the list, that's said. While the site has no
+/// address, it's only the theme in a file, under the themes.
 fn community_themes(app: &mut App, ui: &mut Ui) {
-    let Some(gallery) = crate::themes_site::gallery_url() else {
+    let Some(gallery) = themes_site::gallery_url() else {
         let import = FILTER.with_borrow_mut(|f| {
             f.section = tr!("settings-themes").to_owned();
             let import = f.words.is_empty() || words_match(&f.words, &f.section, tr!("themes-import"));
@@ -7161,13 +7226,20 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
         }
         return;
     };
-    let title = tr!("themes-top");
-    // A search shows what's here already: it's the page itself that asks for the list.
-    let cards = if filtering() { app.top_themes_known() } else { app.top_themes(ui.ctx()) };
+    let title = tr!("themes-community");
+    // A search shows what's here already, of both lists: it's the page itself that asks for them.
+    let cards: Vec<(ThemeSort, themes_site::Card)> = if filtering() {
+        let popular = app.site_themes_known(ThemeSort::Popular);
+        let new: Vec<_> = app.site_themes_known(ThemeSort::New).into_iter().filter(|c| !popular.iter().any(|p| p.slug == c.slug)).map(|c| (ThemeSort::New, c)).collect();
+        popular.into_iter().map(|c| (ThemeSort::Popular, c)).chain(new).collect()
+    } else {
+        let tab = app.themes.tab;
+        app.site_themes(ui.ctx()).into_iter().map(|c| (tab, c)).collect()
+    };
     let none = cards.is_empty();
     let (cards, browse, import) = FILTER.with_borrow_mut(|f| {
         f.section = title.to_owned();
-        let cards: Vec<_> = cards.into_iter().filter(|c| !crate::preset::is_installed(&c.slug)).filter(|c| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
+        let cards: Vec<_> = cards.into_iter().filter(|(_, c)| !crate::preset::is_installed(&c.slug)).filter(|(_, c)| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
         let button = |label: &str| f.words.is_empty() || words_match(&f.words, &f.section, label);
         (cards, button(tr!("themes-browse")), button(tr!("themes-import")))
     });
@@ -7176,14 +7248,23 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
     }
     FILTER.with_borrow_mut(|f| f.total += cards.len() + usize::from(browse) + usize::from(import));
     section_label(ui, title, settings_value(None).as_deref());
+    if !filtering() {
+        theme_tabs(app, ui);
+    }
     ui.add_space(12.0);
     if !cards.is_empty() {
         let mut wanted = None;
+        let (now, offset) = (crate::unix_ms(), crate::ytmapi::utc_offset_minutes());
         theme_grid(ui, |ui, w| {
-            for c in &cards {
-                let image = c.image.as_deref().and_then(crate::themes_site::image_url);
-                let downloads = tr!("themes-downloads", count = c.downloads);
-                let by = if c.owner.is_empty() { downloads } else { tr!("themes-by-and-downloads", name = c.owner.as_str(), downloads = downloads) };
+            for (sort, c) in &cards {
+                let image = c.image.as_deref().and_then(themes_site::image_url);
+                // A new theme's age is always said in full: it's a long name that's cut.
+                let mut letters = c.owner.chars().count();
+                let mut by = theme_by(c, *sort, now, offset, letters);
+                while *sort == ThemeSort::New && letters > 1 && widgets::galley(ui, &by, theme::regular(12.0), Color32::PLACEHOLDER, f32::INFINITY).size().x > w - 4.0 {
+                    letters -= 1;
+                    by = theme_by(c, *sort, now, offset, letters);
+                }
                 let card = ThemeCard { name: &c.name, by: &by, tip: "", image: image.map(Into::into), badge: None };
                 if theme_card_of(ui, card, w, app.theme_id == c.slug, app.accent_color()).clicked() {
                     wanted = Some(c.slug.clone());
@@ -7195,17 +7276,26 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(16.0);
     } else if none && !filtering() {
-        if app.top_themes_coming() {
+        if app.site_themes_coming() {
             widgets::loader(ui);
         } else {
             ui.add(egui::Label::new(RichText::new(tr!("themes-failed-unreachable")).color(theme::text_dim())).wrap());
             ui.add_space(12.0);
             if pill(ui, tr!("ui-try-again"), None, false).clicked() {
-                app.retry_top_themes();
+                app.retry_site_themes();
                 ui.ctx().request_repaint();
             }
         }
         ui.add_space(16.0);
+    } else if !filtering() {
+        ui.add(egui::Label::new(RichText::new(tr!("themes-all-installed")).color(theme::text_dim())).wrap());
+        ui.add_space(16.0);
+    }
+    if !filtering() && let Some(loading) = app.more_site_themes() {
+        if ui.add_enabled_ui(!loading, |ui| widgets::pill_at_least(ui, tr!("themes-show-more"), None, false, ui.available_width())).inner.clicked() {
+            app.load_more_site_themes();
+        }
+        ui.add_space(12.0);
     }
     ui.horizontal(|ui| {
         if browse && pill(ui, tr!("themes-browse"), Some(icon::LINK), false).clicked() {
@@ -7215,6 +7305,51 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
             app.pick_theme_file(ui.ctx());
         }
     });
+}
+
+/// Popular and New over the community's themes, with how many new ones the listener hasn't
+/// seen on the corner of New.
+fn theme_tabs(app: &mut App, ui: &mut Ui) {
+    let unseen = app.new_themes_count();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (sort, label) in [(ThemeSort::Popular, tr!("themes-popular")), (ThemeSort::New, tr!("themes-new"))] {
+            let resp = chip(ui, label, app.themes.tab == sort);
+            if resp.clicked() {
+                app.themes.tab = sort;
+            }
+            if sort == ThemeSort::New && unseen > 0 {
+                let accent = app.accent_color();
+                let g = widgets::galley(ui, &unseen_label(unseen), theme::semibold(11.0), theme::on_fill(accent), 40.0);
+                let size = vec2((g.size().x + 10.0).max(18.0), 18.0);
+                let badge = Rect::from_center_size(resp.rect.right_top() + vec2(-3.0, 2.0), size);
+                ui.painter().rect_filled(badge, badge.height() / 2.0, accent);
+                ui.painter().galley(badge.center() - g.size() / 2.0, g, theme::on_fill(accent));
+            }
+        }
+    });
+}
+
+/// A number of themes not seen yet, short enough for the corner of a tab.
+fn unseen_label(count: usize) -> String {
+    if count > 9 { "9+".to_owned() } else { count.to_string() }
+}
+
+/// The line under a shared theme's name: whom it's by and, by the list it's in, how often
+/// it was downloaded or how long it's been out. The name is no longer than `letters`.
+fn theme_by(c: &themes_site::Card, sort: ThemeSort, now: u64, offset: i32, letters: usize) -> String {
+    let (name, named) = (themes_site::shown(&c.owner, letters), !c.owner.is_empty());
+    match (sort, c.published) {
+        (ThemeSort::Popular, _) => {
+            let downloads = tr!("themes-downloads", count = c.downloads);
+            if named { tr!("themes-by-and-downloads", name = name, downloads = downloads) } else { downloads }
+        }
+        (ThemeSort::New, Some(at)) => {
+            let age = super::theme_store::age(at, now, offset);
+            if named { tr!("themes-by-and-age", name = name, age = age) } else { age }
+        }
+        (ThemeSort::New, None) => if named { tr!("extra-theme-author", name = name) } else { String::new() },
+    }
 }
 
 /// What a theme's card says and shows.
@@ -7361,6 +7496,20 @@ mod settings_search_tests {
         assert!(zh.matches("中文"));
         assert_eq!(zh.name, "Chinese");
         assert!(!zh.matches("simplified"));
+    }
+
+    #[test]
+    fn a_new_theme_says_how_old_it_is_and_never_its_downloads() {
+        let now = 1_798_515_650_948;
+        let card = |owner: &str, published| themes_site::Card { slug: "soft".into(), name: "Soft".into(), owner: owner.into(), image: None, downloads: 3, published };
+        assert_eq!(theme_by(&card("someone", Some(now)), ThemeSort::New, now, 0, 40), "by someone · today");
+        assert_eq!(theme_by(&card("", Some(now)), ThemeSort::New, now, 0, 40), "today");
+        assert_eq!(theme_by(&card("someone", None), ThemeSort::New, now, 0, 40), "by someone");
+        assert_eq!(theme_by(&card("", None), ThemeSort::New, now, 0, 40), "");
+        assert_eq!(theme_by(&card("someone", Some(now)), ThemeSort::Popular, now, 0, 40), "by someone · 3 downloads");
+        // Cut to fit, it's the name that's shorter.
+        assert_eq!(theme_by(&card("huancaromeronillsbrayan12-art", Some(now)), ThemeSort::New, now, 0, 10), "by huancarom… · today");
+        assert_eq!([1, 9, 10, 300].map(unseen_label), ["1", "9", "9+", "9+"]);
     }
 
     use super::settings_words as words;

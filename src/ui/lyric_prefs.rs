@@ -243,8 +243,12 @@ impl Prefs {
 
 fn base_language(tag: &str) -> &str {
     let base = tag.trim().split(['-', '_']).next().unwrap_or_default();
-    // YouTube uses the older code for Hebrew.
-    if base.eq_ignore_ascii_case("iw") { "he" } else { base }
+    match base {
+        // YouTube uses the older code for Hebrew, and Google an older one for Filipino.
+        b if b.eq_ignore_ascii_case("iw") => "he",
+        b if b.eq_ignore_ascii_case("tl") => "fil",
+        b => b,
+    }
 }
 
 /// One choice per language, with a catalog code for its localized name.
@@ -348,12 +352,12 @@ mod tests {
     fn translation_exceptions_follow_the_source_language_and_survive_a_restart() {
         let mut p = Prefs::load(&|_| None);
         assert!(!p.skips_translation(Some("de")));
-        p.skip_translation.extend(["ro", "de", "he", "zh"]);
+        p.skip_translation.extend(["ro", "de", "he", "zh", "fil"]);
         let mut storage = Strings::default();
         p.save(&mut storage);
         let back = Prefs::load(&|k| storage.0.get(k).cloned());
         assert_eq!(back.skip_translation, p.skip_translation);
-        for lang in ["ro", "ro_MD", "DE-AT", "iw-IL", "zh-Hant-TW"] {
+        for lang in ["ro", "ro_MD", "DE-AT", "iw-IL", "zh-Hant-TW", "tl"] {
             assert!(back.skips_translation(Some(lang)), "{lang}");
         }
         for lang in [None, Some(""), Some("und"), Some("fr"), Some("rom")] {

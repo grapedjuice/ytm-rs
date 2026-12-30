@@ -27,7 +27,6 @@ themes-installed = Đã cài
 themes-remove = Gỡ
 themes-update-available = Có bản cập nhật
 themes-import = Nhập tệp chủ đề
-themes-top = Chủ đề hàng đầu từ cộng đồng
 themes-browse = Duyệt tất cả chủ đề
 themes-downloads =
     { $count ->

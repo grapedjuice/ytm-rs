@@ -80,13 +80,19 @@ settings-shuffle-mode-random = สุ่มแท้จริง
 settings-shuffle-unplayed-albums = สุ่มเฉพาะแทร็กอัลบั้มที่ยังไม่ได้เล่น
 settings-shuffle-unplayed-albums-desc = เมื่อคุณเปิดสุ่มระหว่างเล่นอัลบั้ม จะสุ่มเฉพาะแทร็กที่ยังไม่เริ่มเล่นในคิวนี้เป็นลำดับถัดไป
 settings-smart-shuffle = สุ่มอัจฉริยะ
-settings-smart-shuffle-desc = อนุญาตให้วนสลับการสุ่มไปยัง สุ่มอัจฉริยะ เพื่อแทรกเพลงที่คล้ายเพลงที่กำลังเล่นทุกสามเพลง การปิดตัวเลือกนี้จะนำเพลงแนะนำที่แทรกไว้ออกและให้ปุ่มสุ่มสลับได้เพียง 2 สถานะ
+settings-smart-shuffle-desc = อนุญาตให้สลับเป็นสุ่มอัจฉริยะ ซึ่งจะแทรกเพลงที่คล้ายกันตามช่วงที่กำหนด เมื่อปิดจะนำเพลงแนะนำที่แทรกไว้ออกและคงปุ่มสุ่มไว้ 2 สถานะ
 settings-shuffle-off = ปิดการสุ่ม
 settings-shuffle-tip-off = ปิดการสุ่มอยู่ (คลิกเพื่อสุ่ม)
 settings-shuffle-tip-off-menu = คลิกเพื่อสุ่ม · คลิกขวาเพื่อดูตัวเลือก
 settings-shuffle-tip-on = เปิดการสุ่มอยู่ (คลิกเพื่อปิด)
 settings-shuffle-tip-on-smart = เปิดการสุ่มอยู่ (คลิกเพื่อใช้สุ่มอัจฉริยะ)
 settings-shuffle-tip-smart = เปิดสุ่มอัจฉริยะอยู่ (คลิกเพื่อปิด)
+settings-smart-shuffle-interval = ช่วงห่างสุ่มอัจฉริยะ
+settings-smart-shuffle-interval-desc = จำนวนเพลงในคิวที่เล่นก่อนแทรกเพลงแนะนำ (ค่าเริ่มต้น: 3)
+settings-smart-shuffle-interval-songs =
+    { $count ->
+       *[other] { $count } เพลง
+    }
 settings-gapless-playback = เล่นต่อเนื่องไม่มีช่องว่าง
 settings-gapless-playback-desc = เล่นเพลงต่อเนื่องโดยไม่มีช่วงหยุด สำหรับอัลบั้มและงานสดที่เพลงต่อกัน
 settings-crossfade-songs = เพลงครอสเฟด
@@ -107,6 +113,8 @@ settings-double-click-play = ดับเบิลคลิกเพื่อเ
 settings-double-click-play-desc = คลิกครั้งเดียวจะไฮไลต์แถวเพลงโดยไม่เข้าสู่โหมดเลือก ดับเบิลคลิก (หรือคลิกไอคอนเล่นบนปก) เพื่อเล่น การกด Ctrl+คลิก, Shift+คลิก หรือปุ่ม เลือก ยังคงเลือกหลายแถวได้
 settings-queue-up-next = เพิ่มลงคิวให้เล่นถัดไป
 settings-queue-up-next-desc = วางเพลงที่เพิ่มลงคิวไว้ก่อนเพลงที่เหลือในเพลย์ลิสต์และการเล่นอัตโนมัติ ตามลำดับที่คุณเพิ่ม
+settings-keep-queued-on-play = เก็บเพลงในคิวไว้เมื่อเล่นอย่างอื่น
+settings-keep-queued-on-play-desc = เก็บเพลงที่เพิ่มด้วย เล่นถัดไป หรือ เพิ่มลงในคิว ไว้หน้าเพลย์ลิสต์ อัลบั้ม หรือเพลงใหม่ แทนที่จะล้างออก
 settings-hide-disconnected-outputs = ซ่อนเอาต์พุตเสียงที่ไม่พร้อมใช้งาน
 settings-hide-disconnected-outputs-desc = ซ่อนเอาต์พุตเสียง HDMI และ DisplayPort ที่ไม่ได้เชื่อมต่อจอภาพอยู่
 settings-hide-explicit-songs = ซ่อนเพลงที่ไม่เหมาะสม
@@ -370,6 +378,8 @@ settings-centered-search-bar = แถบค้นหาอยู่ตรงก�
 settings-centered-search-bar-desc = วางช่องค้นหาไว้ตรงกลางแถบด้านบน แทนที่จะอยู่ข้างปุ่มนำทาง
 settings-artist-column = คอลัมน์ศิลปินในรายการเพลง
 settings-artist-column-desc = แสดงศิลปินในคอลัมน์ของตนเองบนรายการเพลงที่กว้าง แทนใต้ชื่อเรื่อง
+settings-playlist-track-numbers = หมายเลขแทร็กในเพลย์ลิสต์
+settings-playlist-track-numbers-desc = แสดงหมายเลขลำดับของแต่ละเพลงไว้ด้านซ้ายของปกในเพลย์ลิสต์
 settings-hide-covers = ซ่อนภาพปก
 settings-hide-covers-desc = ปล่อยภาพปกทุกอันเป็นแผ่นสีกลางและไม่ดาวน์โหลดภาพ เพื่อให้สีพื้นหลังและสีเน้นมาจากธีมแทนที่จะมาจากเพลง
 settings-animated-background = พื้นหลังแบบเคลื่อนไหว
@@ -391,7 +401,7 @@ settings-smooth-scrolling-desc = ล้อเมาส์จะเลื่อ�
 settings-always-show-scrollbars = แสดงแถบเลื่อนเสมอ
 settings-always-show-scrollbars-desc = แสดงแถบเลื่อนแม้ในธีมที่ซ่อนไว้
 settings-compact-collection-actions = ปุ่มส่วนหัวเพลย์ลิสต์แบบกะทัดรัด
-settings-compact-collection-actions-desc = ใช้ปุ่มไอคอนสำหรับ เลือก, คลังเพลง, ดาวน์โหลด และ เรียงลำดับ และย้าย วิทยุ ไปไว้ในเมนูเพิ่มเติมเพื่อให้ปุ่มส่วนหัวอยู่ในแถวเดียว
+settings-compact-collection-actions-desc = ใช้ปุ่มไอคอนสำหรับคลังและดาวน์โหลด ย้าย เลือก และ วิทยุ ไปไว้ในเมนูเพิ่มเติม และวางช่องค้นหากับ เรียงลำดับ ไว้คนละแถวเหนือรายชื่อเพลง
 settings-rubber-band-scrolling = การเลื่อนแบบยางยืด
 settings-rubber-band-scrolling-desc = หน้าถูกดึงเลยด้านบนหรือด้านล่างแล้วดีดกลับ เมื่อปิด จะหยุดที่ปลาย
 settings-flat-background = พื้นหลังสีเรียบ
@@ -401,6 +411,8 @@ settings-frosted-glass = กระจกฝ้า
 settings-frosted-glass-desc = เมนูและแถบลอยทำให้สิ่งที่อยู่ด้านหลังเบลอในธีมที่ใช้ ปิดแล้ว พวกมันแข็งแกร่งขึ้นอีกหน่อย
 settings-up-next-beside-lyrics = แสดงคิวถัดไปข้างเนื้อเพลง
 settings-up-next-beside-lyrics-desc = ในหน้ากำลังเล่น ปุ่มเนื้อเพลงและคิว (รวมถึงปุ่ม L และ Q) สามารถเปิดพร้อมกันได้ โดยคิวจะแสดงเป็นคอลัมน์ข้างเนื้อเพลง ต้องใช้หน้าต่างที่กว้างและธีมที่แสดงปกข้างเนื้อเพลง
+settings-lyrics-hide-bar = ซ่อนแถบเครื่องเล่นขณะแสดงเนื้อเพลง
+settings-lyrics-hide-bar-desc = ในหน้ากำลังเล่นอยู่ แถบจะเลื่อนซ่อนขณะแสดงเนื้อเพลง เลื่อนเมาส์ไปที่ด้านล่างของหน้าต่างเพื่อเรียกกลับมา
 settings-classic-title-bar = แถบชื่อแบบคลาสสิก
 settings-classic-title-bar-desc = ปุ่มหน้าต่างสี่เหลี่ยมที่มุมขวาบน แทนที่จะอยู่ในร่อง ปุ่มของกำลังเล่นอยู่และปุ่มบัญชีจะอยู่ข้างกัน
 settings-pulse-with-the-music = ชีพจรไปกับเสียงเพลง
@@ -433,7 +445,6 @@ settings-auto-mini-player-desc = เมื่อคุณสลับไปแ�
 settings-pill-mini-player = เครื่องเล่นพิลมินิ
 settings-mini-autohide = ซ่อนตัวควบคุมอัตโนมัติ
 settings-mini-swipe = ปัดไปมุม
-settings-mini-swipe-desc = การปัดสองนิ้วบนทัชแพดเหนือเครื่องเล่นขนาดเล็กจะส่งไปมุมหน้าจอ แทนการเปลี่ยนระดับเสียง
 settings-mini-autohide-desc = ในโหมดเนื้อเพลง แถบบนและตัวควบคุมจะเลื่อนออก เหลือแต่เนื้อเพลง พวกมันกลับมาเมื่อคุณชี้ที่เครื่องเล่นขนาดเล็ก
 settings-mini-next-line = แสดงเนื้อเพลงบรรทัดถัดไป
 settings-mini-next-line-desc = แสดงบรรทัดถัดไปใต้บรรทัดปัจจุบันด้วยสีที่จางลงเมื่อมีพื้นที่พอสำหรับทั้งสองบรรทัด
@@ -481,6 +492,8 @@ settings-app-icon-warp = วาร์ป
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = ให้ปลั๊กอิน Stream Deck บนคอมพิวเตอร์เครื่องนี้ควบคุมการเล่น
+settings-stream-deck-playlists = จัดการเพลย์ลิสต์
+settings-stream-deck-playlists-desc = อนุญาตให้ปลั๊กอิน Stream Deck หรือตัวควบคุมอื่นแสดงรายการเพลย์ลิสต์ของคุณและเพิ่มเพลงลงไปได้
 settings-link-phone = Aeri บนโทรศัพท์ของคุณ
 settings-link = Aeri Link
 settings-link-desc = เล่นเพลงบนคอมพิวเตอร์เครื่องนี้หรือโทรศัพท์ที่คุณจับคู่ ควบคุมอีกเครื่องได้จากทั้งสองฝั่ง และซิงค์ให้ตรงกันบนเครือข่ายในบ้านของคุณ
@@ -522,6 +535,11 @@ settings-link-sources-added =
     { $count ->
        *[other] เพิ่มแหล่งที่มา { $count } รายการจาก { $name } แล้ว เปิดใช้งานอยู่แต่ไม่ใช้สำหรับการดาวน์โหลด
     }
+settings-link-share-plays = แชร์ประวัติการฟังของฉันกับ { $name }
+settings-link-share-plays-desc = ส่งประวัติการเล่นของคุณไปยัง { $name } และรับของอุปกรณ์นั้นผ่านการเชื่อมต่อที่เข้ารหัส จะปิดอยู่จนกว่าคุณจะเปิดทั้งที่นี่และบน { $name } เพราะประวัติที่รวมกันแล้วแยกกลับได้ยาก
+settings-link-sync = ซิงก์ตอนนี้
+settings-link-sync-desc = ส่งสิ่งที่เปลี่ยนที่นี่ไปยังโทรศัพท์และขอสิ่งที่เปลี่ยนที่นั่นทันที แทนที่จะรอให้ซิงก์เอง
+settings-link-sync-done = ตรวจสอบรายการที่ซิงก์ทั้งหมดและแจ้งโทรศัพท์แล้ว
 settings-lastfm-connected = กำลังเล่นสิ่งที่คุณเล่นในโปรไฟล์ของ { $name }
 settings-lastfm-allow = อนุญาต Aeri บนเพจ Last.fm ที่เปิดในเบราว์เซอร์ของคุณ
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -737,6 +755,7 @@ settings-audio-cache-limit = พื้นที่สำหรับเพลง
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = ใช้แล้ว { $used } จาก { $limit }
 settings-history = เก็บประวัติการฟัง
+settings-history-desc = บันทึกสิ่งที่คุณเล่นและระยะเวลาที่ฟังเพื่อสถิติการฟังของคุณ ข้อมูลจะอยู่บนคอมพิวเตอร์นี้เว้นแต่คุณจะแชร์กับโทรศัพท์ผ่าน Aeri Link หากปิดไว้จะไม่มีการบันทึกใหม่
 settings-history-data = ประวัติการฟัง
 settings-clear-history = ล้างประวัติ
 settings-export-history = ส่งออกประวัติ

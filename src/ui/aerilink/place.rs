@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use souvlaki::MediaControlEvent;
 
 use crate::aerilink::{Cmd, Give, cmd_message, probe_message, take_message, watch_message};
 use crate::audio::{AudioCmd, Elsewhere};
@@ -114,6 +115,31 @@ impl App {
         let s = &away.view.shown;
         let cmd = if s.playing || s.loading { Cmd::Pause { moved: false } } else { Cmd::Play };
         self.ask_phone(cmd)
+    }
+
+    /// Play, pause or stop from outside the app (the OS's controls, a headset) while the phone
+    /// plays. A pause goes on only once the phone has sounded a while (`Sounding::drops`).
+    pub(in crate::ui) fn phone_from_outside(&mut self, ev: &MediaControlEvent) {
+        let on = *ev == MediaControlEvent::Play;
+        if !on && let Some(away) = &self.phones.place.away {
+            let now = Instant::now();
+            let sounding = self.phones.connected.iter().find(|p| Some(p.serial) == away.serial()).map(|p| p.sounding).unwrap_or_default();
+            let dropped = sounding.drops(ev, now);
+            let what = if *ev == MediaControlEvent::Stop { "stop" } else { "pause" };
+            let done = if dropped { "dropped" } else { "passed on" };
+            match sounding.lasted(now) {
+                Some(t) => log::info!("link: a {what} from outside {done}, {} ms after the phone started to sound", t.as_millis()),
+                None => log::info!("link: a {what} from outside {done}, the phone isn't sounding"),
+            }
+            if dropped {
+                // The OS may take it that it paused.
+                if let Some(m) = &mut self.media {
+                    m.resend_playback();
+                }
+                return;
+            }
+        }
+        self.set_playing(on);
     }
 
     /// What `a` asks for is the phone's to do: `None`, and it's asked to. Anything else comes
@@ -361,7 +387,8 @@ impl App {
     /// (`!moved`): it's the place from now on.
     pub(super) fn go_to_phone(&mut self, serial: u64, moved: bool) {
         let now = Instant::now();
-        let Some(p) = self.phones.connected.iter().find(|p| p.serial == serial) else { return };
+        let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) else { return };
+        p.sounding.restart(now);
         let (id, name, last) = (p.id.clone(), p.name.clone(), p.last.clone());
         log::info!("link: the music is on a phone now");
         let added = self.added_by_hand();

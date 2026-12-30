@@ -80,13 +80,20 @@ settings-shuffle-mode-random = 완전 무작위
 settings-shuffle-unplayed-albums = 앨범에서 아직 재생하지 않은 곡만 셔플
 settings-shuffle-unplayed-albums-desc = 앨범을 재생하는 중에 셔플을 켜면, 이 대기열에서 아직 재생이 시작되지 않은 곡만 다음에 섞입니다.
 settings-smart-shuffle = 스마트 셔플
-settings-smart-shuffle-desc = 셔플을 스마트 셔플로 전환할 수 있도록 허용하여, 세 곡마다 재생 중인 곡과 비슷한 곡을 섞어 넣습니다. 이 옵션을 끄면 섞인 추천 곡이 제거되고 셔플 컨트롤이 2단계로 유지됩니다.
+settings-smart-shuffle-desc = 스마트 셔플로 전환하여 설정한 간격마다 재생 중인 곡과 비슷한 곡을 섞어 재생합니다. 끄면 섞인 추천 곡이 제거되고 셔플 버튼이 2단계로 유지됩니다.
 settings-shuffle-off = 셔플 끄기
 settings-shuffle-tip-off = 셔플 꺼짐 (클릭하여 켜기)
 settings-shuffle-tip-off-menu = 클릭하여 셔플 · 오른쪽 클릭으로 옵션
 settings-shuffle-tip-on = 셔플 켜짐 (클릭하여 끄기)
 settings-shuffle-tip-on-smart = 셔플 켜짐 (클릭하여 스마트 셔플)
 settings-shuffle-tip-smart = 스마트 셔플 켜짐 (클릭하여 끄기)
+settings-smart-shuffle-interval = 스마트 셔플 간격
+settings-smart-shuffle-interval-desc = 추천 곡을 섞기 전에 재생할 대기열 곡 수입니다(기본값: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count }곡
+       *[other] { $count }곡
+    }
 settings-gapless-playback = 끊김 없는 재생
 settings-gapless-playback-desc = 앨범이나 이어지는 라이브처럼 곡과 곡 사이를 멈추지 않고 재생합니다.
 settings-crossfade-songs = 크로스페이드 노래
@@ -107,6 +114,8 @@ settings-double-click-play = 두 번 클릭해서 곡 재생
 settings-double-click-play-desc = 한 번 클릭하면 선택 모드로 들어가지 않고 곡 행을 강조 표시합니다. 재생하려면 두 번 클릭하거나 커버의 재생 아이콘을 클릭하세요. Ctrl+클릭, Shift+클릭 또는 선택 버튼으로 여전히 행을 선택할 수 있습니다.
 settings-queue-up-next = 대기줄에 추가한 곡을 다음에 재생
 settings-queue-up-next-desc = 대기줄에 추가한 트랙을 남은 재생목록 및 자동 재생 곡보다 앞에, 추가한 순서대로 배치합니다.
+settings-keep-queued-on-play = 다른 항목 재생 시 대기열 곡 유지
+settings-keep-queued-on-play-desc = 다음 재생 또는 대기열에 추가한 곡을 지우지 않고 새 재생목록, 앨범 또는 곡 앞에 유지합니다.
 settings-hide-disconnected-outputs = 사용할 수 없는 오디오 출력 숨기기
 settings-hide-disconnected-outputs-desc = 모니터가 연결되지 않은 미연결 HDMI 및 DisplayPort 오디오 출력을 숨깁니다.
 settings-hide-explicit-songs = 노골적인 노래 숨기기
@@ -371,6 +380,8 @@ settings-centered-search-bar = 가운데 정렬된 검색창
 settings-centered-search-bar-desc = 검색 상자를 탐색 버튼 옆이 아닌 상단 표시줄 가운데에 배치합니다.
 settings-artist-column = 곡 목록의 아티스트 열
 settings-artist-column-desc = 넓은 곡 목록에서 아티스트를 제목 아래가 아니라 별도 열에 보여 줍니다.
+settings-playlist-track-numbers = 재생목록에 트랙 번호 표시
+settings-playlist-track-numbers-desc = 재생목록에서 각 곡의 커버 왼쪽에 순서 번호를 표시합니다.
 settings-hide-covers = 앨범 아트 숨기기
 settings-hide-covers-desc = 모든 커버를 중립 타일로 두고 이미지를 불러오지 않으므로 배경과 강조 색상이 곡 대신 테마에서 결정됩니다.
 settings-animated-background = 애니메이션 배경
@@ -392,7 +403,7 @@ settings-smooth-scrolling-desc = 마우스 휠 눈금이 부드럽게 미끄러�
 settings-always-show-scrollbars = 스크롤바 항상 표시
 settings-always-show-scrollbars-desc = 스크롤바를 숨기는 테마에서도 항상 표시합니다.
 settings-compact-collection-actions = 간결한 재생목록 헤더 작업
-settings-compact-collection-actions-desc = 선택, 보관함, 다운로드, 정렬에 아이콘 버튼을 사용하고 라디오를 더보기 메뉴로 옮겨 헤더 컨트롤을 한 줄에 유지합니다.
+settings-compact-collection-actions-desc = 보관함과 다운로드는 아이콘 버튼으로 표시하고 선택과 라디오는 더보기 메뉴로 옮기며, 검색창과 정렬은 곡 목록 위 별도 줄에 배치합니다.
 settings-rubber-band-scrolling = 고무줄 스크롤
 settings-rubber-band-scrolling-desc = 페이지가 위나 아래 끝을 넘어 당겨졌다가 다시 돌아옵니다. 끄면 끝에서 멈춥니다.
 settings-flat-background = 단색 배경
@@ -402,6 +413,8 @@ settings-frosted-glass = 젖빛 유리
 settings-frosted-glass-desc = 메뉴와 플로팅 바는 이를 사용하는 테마에서 뒤에 있는 내용을 흐리게 만듭니다. 꺼져, 좀 더 단단해졌어.
 settings-up-next-beside-lyrics = 가사 옆에 다음 곡 표시
 settings-up-next-beside-lyrics-desc = 지금 재생 중 화면에서 가사 및 대기줄 버튼(및 L, Q)을 함께 켤 수 있으며, 대기줄이 가사 옆 열에 표시됩니다. 넓은 창과 가사 옆에 커버를 표시하는 테마가 필요합니다.
+settings-lyrics-hide-bar = 가사 보기에서 플레이어 바 숨기기
+settings-lyrics-hide-bar-desc = 지금 재생 중 화면에서 가사가 표시되는 동안 바가 아래로 숨겨집니다. 창 하단에 마우스를 대면 다시 나타납니다.
 settings-classic-title-bar = 클래식 제목 표시줄
 settings-classic-title-bar-desc = 창 단추가 파인 자리 대신 오른쪽 위에 네모로 놓입니다. 지금 재생 중 단추와 계정 단추가 그 옆에 놓입니다.
 settings-pulse-with-the-music = 음악과 함께 펄스
@@ -434,7 +447,6 @@ settings-auto-mini-player-desc = 다른 앱으로 바꾸면 창이 미니 플레
 settings-pill-mini-player = 알약 미니 플레이어
 settings-mini-autohide = 컨트롤 자동 숨기기
 settings-mini-swipe = 쓸어서 모서리로 보내기
-settings-mini-swipe-desc = 미니 플레이어 위에서 터치패드를 두 손가락으로 쓸면 음량을 바꾸는 대신 화면 모서리로 보냅니다.
 settings-mini-autohide-desc = 가사 모드에서는 위 막대와 플레이어 컨트롤이 들어가고 가사만 남습니다. 미니 플레이어를 가리키면 돌아옵니다.
 settings-mini-next-line = 다음 가사 줄 표시
 settings-mini-next-line-desc = 두 줄이 모두 들어갈 때 현재 줄 아래에 다음 줄을 더 흐리게 표시합니다.
@@ -482,6 +494,8 @@ settings-app-icon-warp = 워프
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 이 컴퓨터의 Stream Deck 플러그인으로 재생을 제어할 수 있습니다.
+settings-stream-deck-playlists = 재생목록 관리
+settings-stream-deck-playlists-desc = Stream Deck 플러그인이나 다른 컨트롤러가 재생목록을 조회하고 곡을 추가할 수 있도록 허용합니다.
 settings-link-phone = 휴대전화의 Aeri
 settings-link = Aeri Link
 settings-link-desc = 이 컴퓨터나 페어링한 휴대전화에서 재생하고, 홈 네트워크에서 서로 제어하며 동기화를 유지합니다.
@@ -528,6 +542,11 @@ settings-link-sources-added =
         [one] { $name }에서 소스 { $count }개를 추가했습니다. 켜져 있지만 다운로드에는 사용되지 않습니다.
        *[other] { $name }에서 소스 { $count }개를 추가했습니다. 켜져 있지만 다운로드에는 사용되지 않습니다.
     }
+settings-link-share-plays = { $name }와(과) 감상 기록 공유
+settings-link-share-plays-desc = 암호화된 연결을 통해 내 기록의 재생 내역을 { $name }(으)로 보내고 상대 기록을 받아옵니다. 합쳐진 기록은 다시 분리하기 어렵기 때문에 여기와 { $name } 양쪽에서 켤 때까지 꺼져 있습니다.
+settings-link-sync = 지금 동기화
+settings-link-sync-desc = 자동 동기화를 기다리지 않고 여기서 바뀐 내용을 휴대폰으로 보내고 저쪽의 변경 사항을 지금 요청합니다.
+settings-link-sync-done = 동기화 항목을 모두 확인하고 휴대폰에 알렸습니다.
 settings-lastfm-connected = 플레이하는 내용을 { $name }의 프로필로 스크롤합니다.
 settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 Aeri를 허용합니다.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -743,6 +762,7 @@ settings-audio-cache-limit = 재생한 곡용 공간
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = { $limit } 중 { $used } 사용
 settings-history = 재생 기록 유지
+settings-history-desc = 감상 통계를 위해 재생한 곡과 들은 분량을 기록합니다. Aeri Link로 휴대폰과 공유하지 않는 한 이 컴퓨터에만 저장됩니다. 끄면 새 기록이 남지 않습니다.
 settings-history-data = 재생 기록
 settings-clear-history = 기록 지우기
 settings-export-history = 기록 내보내기

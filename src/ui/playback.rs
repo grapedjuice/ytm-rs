@@ -782,8 +782,8 @@ impl App {
                 if self.ask_phone(crate::aerilink::Cmd::Pause { moved: false }) {
                     return;
                 }
-                // Nor does a list still coming in play on when its next songs arrive.
-                self.queue.started();
+                // Nor does the queue play on when its next songs arrive.
+                self.stop_waiting();
                 // The audio thread's pause doesn't hold back a song still loading: it would
                 // start once it came. Call it off, to wait where it was for Play.
                 if self.buffering {
@@ -825,6 +825,7 @@ impl App {
         } else if self.buffering {
             self.call_off_loading(self.starting_at);
         } else {
+            self.stop_waiting();
             self.audio.send(AudioCmd::Pause);
         }
     }
@@ -1958,6 +1959,12 @@ impl App {
         self.resume_counts = true;
         self.ended = true;
         self.top_up();
+    }
+
+    /// Paused at the queue's end: more songs still join it, but don't start by themselves.
+    pub(super) fn stop_waiting(&mut self) {
+        self.queue.started();
+        self.ended = false;
     }
 
     pub(super) fn skip_disliked(&mut self) {

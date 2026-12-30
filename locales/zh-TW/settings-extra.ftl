@@ -27,6 +27,11 @@ themes-installed = 已安裝
 themes-remove = 移除
 themes-update-available = 有可用更新
 themes-import = 匯入主題檔
+themes-community = 社群主題
+themes-popular = 熱門
+themes-new = 最新
+themes-show-more = 查看更多
+themes-all-installed = 這些主題你都已經安裝了。
 themes-browse = 瀏覽全部主題
 themes-downloads =
     { $count ->
@@ -34,6 +39,29 @@ themes-downloads =
        *[other] { $count } 次下載
     }
 themes-by-and-downloads = 作者 { $name } · { $downloads }
+themes-by-and-age = 作者 { $name } · { $age }
+themes-age-today = 今天
+themes-age-yesterday = 昨天
+themes-age-days =
+    { $count ->
+        [one] { $count } 天前
+       *[other] { $count } 天前
+    }
+themes-age-weeks =
+    { $count ->
+        [one] { $count } 週前
+       *[other] { $count } 週前
+    }
+themes-age-months =
+    { $count ->
+        [one] { $count } 個月前
+       *[other] { $count } 個月前
+    }
+themes-age-years =
+    { $count ->
+        [one] { $count } 年前
+       *[other] { $count } 年前
+    }
 themes-link-install = 安裝這個主題
 themes-applied = 已套用主題 { $name }
 themes-installed-toast = 已安裝 { $name }

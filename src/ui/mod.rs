@@ -142,21 +142,21 @@ pub enum LibTab {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum UploadsTab {
+pub enum LibrarySource {
     #[default]
-    Songs,
-    Albums,
-    Artists,
+    All,
+    Library,
+    Uploads,
 }
 
-impl UploadsTab {
-    pub(super) const ALL: [Self; 3] = [Self::Songs, Self::Albums, Self::Artists];
+impl LibrarySource {
+    pub(super) const ALL: [Self; 3] = [Self::All, Self::Library, Self::Uploads];
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Songs => crate::tr!("nav-songs"),
-            Self::Albums => crate::tr!("nav-albums"),
-            Self::Artists => crate::tr!("nav-artists"),
+            Self::All => crate::tr!("ui-all"),
+            Self::Library => crate::tr!("nav-library"),
+            Self::Uploads => crate::tr!("nav-uploads"),
         }
     }
 }
@@ -843,7 +843,7 @@ pub struct App {
     /// The last request for it: an earlier one's late answer is dropped.
     listen_again_asked: u64,
     uploads: Option<Vec<Track>>,
-    uploads_tab: UploadsTab,
+    library_source: LibrarySource,
     upload_albums: Option<Vec<Card>>,
     upload_artists: Option<Vec<Card>>,
     /// Library › Downloads, read from the download index when the tab opens.
@@ -1783,7 +1783,7 @@ impl App {
             listen_again: None,
             listen_again_asked: 0,
             uploads: None,
-            uploads_tab: UploadsTab::default(),
+            library_source: LibrarySource::default(),
             upload_albums: None,
             upload_artists: None,
             downloads: None,
@@ -2336,6 +2336,14 @@ impl App {
         let prev = std::mem::replace(&mut self.page, page);
         self.back.push(prev);
         self.forward.clear();
+        if self.logged_in {
+            match self.page {
+                Page::Library(LibTab::Saved) if self.uploads.is_some() => self.backend.request(Req::Uploads),
+                Page::Library(LibTab::Albums) if self.upload_albums.is_some() => self.backend.request(Req::UploadAlbums),
+                Page::Library(LibTab::Artists) if self.upload_artists.is_some() => self.backend.request(Req::UploadArtists),
+                _ => {}
+            }
+        }
         self.reload_listen_again();
         self.page_loaded();
     }
@@ -2384,6 +2392,14 @@ impl App {
         }
         if self.page == Page::Home {
             self.home_stale = true;
+        }
+        if self.logged_in {
+            match self.page {
+                Page::Library(LibTab::Saved) if self.uploads.is_some() => self.backend.request(Req::Uploads),
+                Page::Library(LibTab::Albums) if self.upload_albums.is_some() => self.backend.request(Req::UploadAlbums),
+                Page::Library(LibTab::Artists) if self.upload_artists.is_some() => self.backend.request(Req::UploadArtists),
+                _ => {}
+            }
         }
         self.reload_listen_again();
         let changed = self.page_changed;
@@ -2466,11 +2482,7 @@ impl App {
             Page::Library(LibTab::History) if self.logged_in => Some(Req::History),
             // Going back to it keeps the pages loaded so far (see `reload_listen_again`).
             Page::ListenAgain(params) if self.logged_in && !self.listen_again_loaded(params) => Some(self.listen_again_req(params.clone())),
-            Page::Library(LibTab::Uploads) if self.logged_in => Some(match self.uploads_tab {
-                UploadsTab::Songs => Req::Uploads,
-                UploadsTab::Albums => Req::UploadAlbums,
-                UploadsTab::Artists => Req::UploadArtists,
-            }),
+            Page::Library(LibTab::Uploads) if self.logged_in => Some(Req::Uploads),
             Page::Library(LibTab::Songs) => {
                 if self.logged_in {
                     self.visit_list(LIKED_MUSIC, false);
@@ -2480,6 +2492,9 @@ impl App {
             Page::Library(LibTab::Saved) => {
                 if self.logged_in {
                     self.visit_list(LIBRARY_SONGS, false);
+                    if self.uploads.is_none() {
+                        self.backend.request(Req::Uploads);
+                    }
                 }
                 None
             }
@@ -2507,11 +2522,7 @@ impl App {
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
             Page::Library(LibTab::History) => self.history.is_some(),
             Page::ListenAgain(params) => self.listen_again_loaded(params),
-            Page::Library(LibTab::Uploads) => match self.uploads_tab {
-                UploadsTab::Songs => self.uploads.is_some(),
-                UploadsTab::Albums => self.upload_albums.is_some(),
-                UploadsTab::Artists => self.upload_artists.is_some(),
-            },
+            Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads | LibTab::Cached) => true,
@@ -2530,6 +2541,11 @@ impl App {
             Some(Req::Library) => {
                 self.library_requested = std::time::Instant::now();
                 self.backend.request_load(Req::Library, self.page_load);
+                if self.page == Page::Library(LibTab::Albums) && self.upload_albums.is_none() {
+                    self.backend.request(Req::UploadAlbums);
+                } else if self.page == Page::Library(LibTab::Artists) && self.upload_artists.is_none() {
+                    self.backend.request(Req::UploadArtists);
+                }
             }
             Some(r) => self.backend.request_load(r, self.page_load),
             None => {}

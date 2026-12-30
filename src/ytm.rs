@@ -2052,10 +2052,16 @@ async fn browse_grid_cards(api: &Api, browse_id: &str, label: &str) -> anyhow::R
     Ok(cards)
 }
 
+fn browse_sections(v: &Value) -> impl Iterator<Item = &Value> {
+    arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"])
+        .iter()
+        .flat_map(|t| arr(&t["tabRenderer"]["content"]["sectionListRenderer"]["contents"]))
+        .flat_map(|s| std::iter::once(s).chain(arr(&s["itemSectionRenderer"]["contents"])))
+}
+
 fn parse_grid_cards(v: &Value) -> (Vec<Card>, Option<String>) {
-    let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
-    let cards = grid_cards(sections);
-    let token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
+    let cards = browse_sections(v).flat_map(|s| two_rows(arr(&s["gridRenderer"]["items"]))).collect();
+    let token = browse_sections(v).find_map(|s| grid_next(&s["gridRenderer"]));
     (cards, token)
 }
 
@@ -2094,9 +2100,8 @@ async fn browse_shelf_cards(api: &Api, browse_id: &str, label: &str) -> anyhow::
 }
 
 fn parse_shelf_cards(v: &Value) -> (Vec<Card>, Option<String>) {
-    let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
     // None in the list: a message stands where the list would.
-    let Some(shelf) = sections.iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null()) else { return (Vec::new(), None) };
+    let Some(shelf) = browse_sections(v).map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null()) else { return (Vec::new(), None) };
     let items = arr(&shelf["contents"]);
     let cards = list_cards(items);
     let token = continuation(shelf).or_else(|| item_token(items));
@@ -4883,6 +4888,61 @@ mod tests {
         assert_eq!(artists[0].subtitle, "5 songs");
         assert_eq!(artists[0].target, Target::Artist("FEmusic_library_privately_owned_artist_detaila_po_1".into()));
         assert!(artists[0].round);
+    }
+
+    #[test]
+    fn parse_grid_and_shelf_cards_check_later_tabs_and_item_sections() {
+        let later_tab = |section: Value| {
+            json!({
+                "contents": {
+                    "singleColumnBrowseResultsRenderer": {
+                        "tabs": [
+                            {"tabRenderer": {"title": "Other"}},
+                            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+                                {"itemSectionRenderer": {"contents": [section]}}
+                            ]}}}}
+                        ]
+                    }
+                }
+            })
+        };
+        let albums_json = later_tab(json!({
+            "gridRenderer": {
+                "items": [{
+                    "musicTwoRowItemRenderer": {
+                        "title": {"runs": [{"text": "Ghost Stories"}]},
+                        "subtitle": {"runs": [{"text": "Coldplay"}]},
+                        "navigationEndpoint": {"browseEndpoint": {
+                            "browseId": "FEmusic_library_privately_owned_release_detailb_po_1",
+                            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+                        }}
+                    }
+                }]
+            }
+        }));
+        let (albums, _) = parse_grid_cards(&albums_json);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].title, "Ghost Stories");
+
+        let artists_json = later_tab(json!({
+            "musicShelfRenderer": {
+                "contents": [{
+                    "musicResponsiveListItemRenderer": {
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Coldplay"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "5 songs"}]}}}
+                        ],
+                        "navigationEndpoint": {"browseEndpoint": {
+                            "browseId": "FEmusic_library_privately_owned_artist_detaila_po_1",
+                            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_UNKNOWN"}}
+                        }}
+                    }
+                }]
+            }
+        }));
+        let (artists, _) = parse_shelf_cards(&artists_json);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].title, "Coldplay");
     }
 
     #[test]

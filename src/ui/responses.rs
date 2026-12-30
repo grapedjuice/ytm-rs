@@ -16,7 +16,7 @@ use crate::remote::{Cmd, RepeatMode};
 use super::dialogs::DownloadConfirmation;
 use super::history_pages::HistoryPages;
 use super::playback::strip_not_interested;
-use super::{Action, App, Dialog, HISTORY_LIST, HistoryState, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, UploadsTab, dev_var};
+use super::{Action, App, Dialog, HISTORY_LIST, HistoryState, HomeState, LibTab, ListenAgainState, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -557,20 +557,22 @@ impl App {
                 self.toast(crate::tr!("status-upload-deleted"));
             }
             Resp::Uploads(t) => {
-                self.set_uploads(t);
-                if self.page == Page::Library(LibTab::Uploads) && self.uploads_tab == UploadsTab::Songs {
+                if self.set_uploads(t) {
+                    self.invalidate_upload_grids();
+                }
+                if matches!(self.page, Page::Library(LibTab::Uploads | LibTab::Saved)) {
                     self.loading = false;
                 }
             }
             Resp::UploadAlbums(cards) => {
                 self.upload_albums = Some(cards);
-                if self.page == Page::Library(LibTab::Uploads) && self.uploads_tab == UploadsTab::Albums {
+                if self.page == Page::Library(LibTab::Albums) {
                     self.loading = false;
                 }
             }
             Resp::UploadArtists(cards) => {
                 self.upload_artists = Some(cards);
-                if self.page == Page::Library(LibTab::Uploads) && self.uploads_tab == UploadsTab::Artists {
+                if self.page == Page::Library(LibTab::Artists) {
                     self.loading = false;
                 }
             }
@@ -1219,24 +1221,26 @@ impl App {
     }
 
     /// A new Uploads list. Picks are row numbers, so they go when the rows change.
-    fn set_uploads(&mut self, t: Vec<Track>) {
+    /// Returns whether the track list changed.
+    fn set_uploads(&mut self, t: Vec<Track>) -> bool {
         let ids = |t: &[Track]| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
-        if self.selection.page == Some(Page::Library(LibTab::Uploads)) && self.uploads.as_deref().map(ids) != Some(ids(&t)) {
+        let changed = self.uploads.as_deref().map(ids) != Some(ids(&t));
+        if changed && self.selection.page == Some(Page::Library(LibTab::Uploads)) {
             self.selection.clear();
         }
         self.uploads = Some(t);
+        changed
     }
 
     /// Drop stale upload grids, or reload the one currently on screen so it stays filled
     /// until the replacement arrives.
     fn invalidate_upload_grids(&mut self) {
-        let on_uploads = self.page == Page::Library(LibTab::Uploads);
-        if on_uploads && self.uploads_tab == UploadsTab::Albums {
+        if self.page == Page::Library(LibTab::Albums) {
             self.backend.request(Req::UploadAlbums);
         } else {
             self.upload_albums = None;
         }
-        if on_uploads && self.uploads_tab == UploadsTab::Artists {
+        if self.page == Page::Library(LibTab::Artists) {
             self.backend.request(Req::UploadArtists);
         } else {
             self.upload_artists = None;

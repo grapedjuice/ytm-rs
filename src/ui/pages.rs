@@ -11,7 +11,7 @@ use super::arrive;
 use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
-use super::{Action, App, LibTab, Page, Selection, UploadsTab};
+use super::{Action, App, LibTab, LibrarySource, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
@@ -27,11 +27,7 @@ fn page_still_loading(app: &App) -> bool {
         Page::Search(q) => shown_results(&app.search, &app.scoped, q, app.scope_for(q)).is_none(),
         Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC).is_none() || app.lists.loading(super::LIKED_MUSIC),
         Page::Library(LibTab::History) => app.history.is_none(),
-        Page::Library(LibTab::Uploads) => match app.uploads_tab {
-            UploadsTab::Songs => app.uploads.is_none(),
-            UploadsTab::Albums => app.upload_albums.is_none(),
-            UploadsTab::Artists => app.upload_artists.is_none(),
-        },
+        Page::Library(LibTab::Uploads) => app.uploads.is_none(),
         Page::Library(LibTab::Downloads) => app.offline_playlist.is_none() && app.downloads.is_none(),
         Page::Library(LibTab::Cached) => app.cached.is_none(),
         _ => false,
@@ -595,13 +591,6 @@ fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, compact: bool) {
     }
 }
 
-fn sort_pill_for(ui: &mut Ui, find: &mut ListFind, id: &str, options: &[(Sort, &'static str)], compact: bool) {
-    let now = find.sort_by_id(id);
-    if let Some(s) = sort_pill_menu(ui, now, options, compact) {
-        find.set_sort_by_id(id, s);
-    }
-}
-
 fn sort_pill_menu(ui: &mut Ui, now: Sort, options: &[(Sort, &'static str)], compact: bool) -> Option<Sort> {
     let label = match options.iter().find(|(s, _)| *s == now && now != Sort::Default) {
         Some((_, name)) => tr!("ui-sort-by", name = *name),
@@ -667,17 +656,50 @@ fn select_pill(ui: &mut Ui, sel: &mut Selection, page: &Page) {
 }
 
 /// The songs a page lists, and whether they're your own playlist's.
-fn selectable<'a>(app: &'a App, page: &Page) -> Option<(&'a [Track], bool)> {
+fn saved_tracks(app: &App) -> Option<Cow<'_, [Track]>> {
+    let saved = app.opened(super::LIBRARY_SONGS).map(|o| o.c.tracks.as_slice());
+    let uploads = app.uploads.as_deref();
+    match app.library_source {
+        LibrarySource::All => match (saved, uploads) {
+            (None, None) => None,
+            (Some(s), None) => Some(Cow::Borrowed(s)),
+            (None, Some(u)) => Some(Cow::Borrowed(u)),
+            (Some(s), Some([])) => Some(Cow::Borrowed(s)),
+            (Some(s), Some(u)) => {
+                let mut all = s.to_vec();
+                all.extend_from_slice(u);
+                Some(Cow::Owned(all))
+            }
+        },
+        LibrarySource::Library => saved.map(Cow::Borrowed),
+        LibrarySource::Uploads => uploads.map(Cow::Borrowed),
+    }
+}
+
+fn source_chips(ui: &mut Ui, source: &mut LibrarySource, selection: &mut Selection) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for s in LibrarySource::ALL {
+            if chip(ui, s.label(), *source == s).clicked() && *source != s {
+                *source = s;
+                selection.clear();
+            }
+        }
+    });
+    ui.add_space(10.0);
+}
+
+fn selectable<'a>(app: &'a App, page: &Page) -> Option<(Cow<'a, [Track]>, bool)> {
     match page {
         Page::Album(id) | Page::Playlist(id) => {
-            app.opened(id).map(|o| &o.c).map(|c| (c.tracks.as_slice(), app.logged_in && c.owned && !c.is_album))
+            app.opened(id).map(|o| &o.c).map(|c| (Cow::Borrowed(c.tracks.as_slice()), app.logged_in && c.owned && !c.is_album))
         }
-        Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC).map(|o| (o.c.tracks.as_slice(), false)),
-        Page::Library(LibTab::Saved) => app.opened(super::LIBRARY_SONGS).map(|o| (o.c.tracks.as_slice(), false)),
-        Page::Library(LibTab::History) => app.history.as_ref().map(|h| (h.tracks.as_slice(), false)),
-        Page::Library(LibTab::Uploads) => (app.uploads_tab == UploadsTab::Songs).then_some(app.uploads.as_deref()).flatten().map(|u| (u, false)),
-        Page::Library(LibTab::Downloads) => app.downloads.as_deref().map(|d| (d, false)),
-        Page::Library(LibTab::Cached) => app.cached.as_deref().map(|c| (c, false)),
+        Page::Library(LibTab::Songs) => app.opened(super::LIKED_MUSIC).map(|o| (Cow::Borrowed(o.c.tracks.as_slice()), false)),
+        Page::Library(LibTab::Saved) => saved_tracks(app).map(|t| (t, false)),
+        Page::Library(LibTab::History) => app.history.as_ref().map(|h| (Cow::Borrowed(h.tracks.as_slice()), false)),
+        Page::Library(LibTab::Uploads) => app.uploads.as_deref().map(|u| (Cow::Borrowed(u), false)),
+        Page::Library(LibTab::Downloads) => app.downloads.as_deref().map(|d| (Cow::Borrowed(d), false)),
+        Page::Library(LibTab::Cached) => app.cached.as_deref().map(|c| (Cow::Borrowed(c), false)),
         _ => None,
     }
 }
@@ -689,7 +711,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
     }
     let Some((tracks, own)) = selectable(app, page) else { return };
     // With a list narrowed by find, "all" is what's on show.
-    let shown = app.find.rows(page, tracks);
+    let shown = app.find.rows(page, &tracks);
     let n = shown.as_ref().map_or(tracks.len(), |s| s.len());
     // In the order on screen.
     let picked: Vec<Track> = match &shown {
@@ -2554,84 +2576,32 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         LibTab::Uploads => {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                for t in UploadsTab::ALL {
-                    if chip(ui, t.label(), app.uploads_tab == t).clicked() {
-                        if app.uploads_tab == t {
-                            app.refresh();
-                        } else {
-                            app.uploads_tab = t;
-                            app.selection.clear();
-                            app.page_loaded();
-                        }
+                if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
+                    app.pick_uploads(ui.ctx());
+                }
+                if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                        app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
                     }
+                    // Picked songs download together from the selection bar.
+                    select_pill(ui, &mut app.selection, &app.page);
+                }
+                if let Some(up) = &app.uploads {
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
                 }
             });
-            ui.add_space(10.0);
-            match app.uploads_tab {
-                UploadsTab::Songs => {
-                    ui.horizontal(|ui| {
-                        if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
-                            app.pick_uploads(ui.ctx());
-                        }
-                        if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
-                            if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                                app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
-                            }
-                            // Picked songs download together from the selection bar.
-                            select_pill(ui, &mut app.selection, &app.page);
-                        }
-                        if let Some(up) = &app.uploads {
-                            find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
-                        }
-                    });
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(crate::tr!("nav-upload-drop")).font(theme::regular(13.0)).color(theme::text_dim()));
-                    ui.add_space(12.0);
-                    let Some(up) = &app.uploads else {
-                        placeholder(app, ui, now, 1, 48.0);
-                        return;
-                    };
-                    if up.is_empty() {
-                        ui.add_space(20.0);
-                        ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
-                    }
-                    list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
-                }
-                UploadsTab::Albums | UploadsTab::Artists => {
-                    let (has_cards, sort_id) = match app.uploads_tab {
-                        UploadsTab::Albums => (app.upload_albums.as_deref().is_some_and(|c| !c.is_empty()), "uploads-albums"),
-                        UploadsTab::Artists => (app.upload_artists.as_deref().is_some_and(|c| !c.is_empty()), "uploads-artists"),
-                        UploadsTab::Songs => unreachable!(),
-                    };
-                    ui.horizontal(|ui| {
-                        if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
-                            app.pick_uploads(ui.ctx());
-                        }
-                        if has_cards {
-                            let options = card_sort_options();
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill_for(ui, &mut app.find, sort_id, &options, false));
-                        }
-                    });
-                    ui.add_space(14.0);
-                    let cards = match app.uploads_tab {
-                        UploadsTab::Albums => app.upload_albums.as_deref(),
-                        UploadsTab::Artists => app.upload_artists.as_deref(),
-                        UploadsTab::Songs => unreachable!(),
-                    };
-                    let Some(cards) = cards else {
-                        placeholder(app, ui, now, 2, CARD);
-                        return;
-                    };
-                    if cards.is_empty() {
-                        ui.add_space(20.0);
-                        ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
-                        return;
-                    }
-                    let order = app.find.cards_by_id(sort_id, cards);
-                    grid(ui, cards, &order, None, &mut app.actions);
-                }
+            ui.add_space(6.0);
+            ui.label(RichText::new(crate::tr!("nav-upload-drop")).font(theme::regular(13.0)).color(theme::text_dim()));
+            ui.add_space(12.0);
+            let Some(up) = &app.uploads else {
+                placeholder(app, ui, now, 1, 48.0);
+                return;
+            };
+            if up.is_empty() {
+                ui.add_space(20.0);
+                ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
             }
+            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
         }
         LibTab::Cached => {
             let Some(songs) = &app.cached else {
@@ -2716,14 +2686,13 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
-        LibTab::Songs | LibTab::Saved => {
-            let id = if tab == LibTab::Songs { super::LIKED_MUSIC } else { super::LIBRARY_SONGS };
-            if app.opened(id).is_none() {
+        LibTab::Songs => {
+            if app.opened(super::LIKED_MUSIC).is_none() {
                 placeholder(app, ui, now, 1, 48.0);
                 return;
             }
-            let more = app.receiving(id);
-            let Some(o) = app.lists.get(id) else { return };
+            let more = app.receiving(super::LIKED_MUSIC);
+            let Some(o) = app.lists.get(super::LIKED_MUSIC) else { return };
             app.find.hold(&app.page, !o.complete);
             let liked = &o.c.tracks;
             if liked.is_empty() && o.complete {
@@ -2748,18 +2717,68 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 widgets::skeleton_rows(ui, now, 3);
             }
         }
+        LibTab::Saved => {
+            if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
+                source_chips(ui, &mut app.library_source, &mut app.selection);
+            }
+            let Some(tracks) = saved_tracks(app).map(Cow::into_owned) else {
+                placeholder(app, ui, now, 1, 48.0);
+                return;
+            };
+            let more = app.library_source != LibrarySource::Uploads && app.receiving(super::LIBRARY_SONGS);
+            let complete = app.library_source == LibrarySource::Uploads || app.lists.get(super::LIBRARY_SONGS).is_some_and(|o| o.complete);
+            app.find.hold(&app.page, !complete);
+            if tracks.is_empty() && complete {
+                ui.add_space(20.0);
+                ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
+            }
+            if !tracks.is_empty() {
+                ui.horizontal(|ui| {
+                    if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                        app.actions.push(play_all(&app.find, &app.page, &tracks));
+                    }
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                        app.actions.push(Action::Shuffle(tracks.clone()));
+                    }
+                    select_pill(ui, &mut app.selection, &app.page);
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &tracks);
+                });
+                ui.add_space(10.0);
+            }
+            list(ui, &rows, &app.liked, &tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: app.playlist_track_numbers }, &mut app.actions);
+            if more {
+                widgets::skeleton_rows(ui, now, 3);
+            }
+        }
         _ => {
             if app.library.is_none() {
                 placeholder(app, ui, now, 2, CARD);
                 return;
             }
             let Some(lib) = &app.library else { return };
-            let cards = match tab {
+            let lib_cards = match tab {
                 LibTab::Playlists => &lib.playlists,
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
                 LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Cached => unreachable!(),
+            };
+            let upload_cards = match tab {
+                LibTab::Albums => app.upload_albums.as_deref(),
+                LibTab::Artists => app.upload_artists.as_deref(),
+                _ => None,
+            };
+            if upload_cards.is_some_and(|u| !u.is_empty()) {
+                source_chips(ui, &mut app.library_source, &mut app.selection);
+            }
+            let cards: Cow<'_, [Card]> = match (upload_cards, app.library_source) {
+                (Some(up), LibrarySource::All) if !up.is_empty() => {
+                    let mut all = lib_cards.clone();
+                    all.extend_from_slice(up);
+                    Cow::Owned(all)
+                }
+                (Some(up), LibrarySource::Uploads) => Cow::Borrowed(up),
+                _ => Cow::Borrowed(lib_cards),
             };
             let page = &app.page;
             ui.horizontal(|ui| {
@@ -2782,8 +2801,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
             }
             let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
-            let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards).iter().copied());
-            grid(ui, cards, &order, side, &mut app.actions);
+            let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), &cards, app.find.cards(page, &cards).iter().copied());
+            grid(ui, &cards, &order, side, &mut app.actions);
         }
     }
 }

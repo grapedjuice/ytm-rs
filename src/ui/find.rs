@@ -224,11 +224,6 @@ impl ListFind {
         self.cards_sorted(self.sort(page), cards)
     }
 
-    /// A card grid with remembered sort `id`, in its sorted order.
-    pub fn cards_by_id(&self, id: &str, cards: &[Card]) -> Rc<[usize]> {
-        self.cards_sorted(self.sort_by_id(id), cards)
-    }
-
     fn cards_sorted(&self, sort: Sort, cards: &[Card]) -> Rc<[usize]> {
         if !matches!(sort, Sort::Title | Sort::TitleDesc) {
             return (0..cards.len()).collect::<Vec<_>>().into();

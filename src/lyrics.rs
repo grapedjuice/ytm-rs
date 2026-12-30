@@ -1901,9 +1901,13 @@ fn stamps(s: &str, open: char, close: char) -> Vec<(std::ops::Range<usize>, &str
         let inner = &s[o + 1..o + 1 + c];
         front &= s[out.last().map_or(0, |(r, _)| r.end)..o].trim().is_empty();
         let parts: Vec<&str> = inner.split(':').collect();
+        // Three parts need a fraction: "[00:12:34]" in some files is 12.34
+        // seconds, not 12 minutes and 34 seconds.
         let is_time = (2..=3).contains(&parts.len())
             && parts[..parts.len() - 1].iter().all(|p| digits(p))
-            && parts[parts.len() - 1].split_once('.').map_or(front && digits(parts[parts.len() - 1]), |(a, b)| digits(a) && digits(b));
+            && parts[parts.len() - 1]
+                .split_once('.')
+                .map_or(front && parts.len() == 2 && digits(parts[parts.len() - 1]), |(a, b)| digits(a) && digits(b));
         if is_time {
             out.push((o..o + c + 2, inner));
             i = o + c + 2;
@@ -1938,6 +1942,34 @@ fn remove_ranges(s: &str, ranges: &[(std::ops::Range<usize>, &str)]) -> String {
     out
 }
 
+
+/// Singer labels in enhanced LRC ("v1:", "v2:") name who sings. They are not
+/// words, so they stay out of the text and the karaoke parts.
+fn without_singer_label(s: &str) -> String {
+    fn label_end(t: &str) -> Option<usize> {
+        let rest = t.strip_prefix(['v', 'V'])?;
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits == 0 {
+            return None;
+        }
+        let after = &rest[digits..];
+        let colon = after.chars().next().filter(|c| *c == ':' || *c == '：')?;
+        Some(t.len() - after.len() + colon.len_utf8())
+    }
+    let t = s.trim_start();
+    if let Some(end) = label_end(t) {
+        return t[end..].trim_start().to_owned();
+    }
+    // The label can also sit just after the first word stamp.
+    if let Some((range, _)) = word_stamps(t).first().filter(|(range, _)| range.start == 0) {
+        let rest = t[range.end..].trim_start();
+        if let Some(end) = label_end(rest) {
+            return format!("{}{}", &t[..range.end], rest[end..].trim_start());
+        }
+    }
+    s.to_owned()
+}
+
 /// `parseLRC`: line LRC, enhanced (word-by-word) LRC and `[bg: …]` background vocals.
 pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
@@ -1968,6 +2000,8 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
             }
             _ => (g.clone(), None),
         };
+        let main = without_singer_label(&main);
+        let bg = bg.as_deref().map(without_singer_label);
         let o = split_stamps(&main);
         // Whitespace-only text between two stamps: the words are spaced by their own segments.
         let spaced = o.iter().enumerate().any(|(e, w)| e % 2 == 0 && e > 0 && e < o.len() - 1 && !w.is_empty() && w.trim().is_empty());
@@ -3369,6 +3403,29 @@ Two");
         assert_eq!(l.iter().map(|l| (l.start, l.text.as_str())).collect::<Vec<_>>(), [(3_723_040, "Hello"), (3_725_000, "World")]);
         // The word stamp makes a part, timed like a minute-form one.
         assert_eq!(l[0].parts.iter().map(|p| (p.start, p.dur, p.text.trim())).collect::<Vec<_>>(), [(3_723_040, 1960, "Hello")]);
+    }
+
+    #[test]
+    fn an_lrc_time_with_three_parts_needs_a_fraction() {
+        // Some files write 12.34 seconds as "[00:12:34]". Without a fraction
+        // it is not read as 12 minutes and 34 seconds.
+        let l = parse_lrc("[00:12:34]Words\n[00:20.00]Next", 60_000);
+        assert_eq!(l.iter().map(|l| (l.start, l.text.as_str())).collect::<Vec<_>>(), [(20_000, "Next")]);
+        let l = parse_lrc("[00:12:34.56]Words\n[13:00.00]Next", 900_000);
+        assert_eq!(l[0].start, 754_560);
+    }
+
+    #[test]
+    fn lrc_singer_labels_are_hidden() {
+        // "v1:" names the singer. It is not a sung word, before the first
+        // word stamp or just after it.
+        for line in ["[00:05.00]v1: Hello <00:06.00>world", "[00:05.00]<00:05.00>v1: Hello <00:06.00>world"] {
+            let l = parse_lrc(&format!("{line}\n[00:10.00]Next"), 20_000);
+            assert_eq!(l[0].text, "Hello world", "{line}");
+            assert!(l[0].parts.iter().all(|p| !p.text.contains("v1:")), "{line}");
+        }
+        let l = parse_lrc("[00:05.00]v2: Hello\n[00:10.00]Next", 20_000);
+        assert_eq!(l[0].text, "Hello");
     }
 
     #[test]

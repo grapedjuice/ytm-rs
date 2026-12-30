@@ -2343,7 +2343,7 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Op
     if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
         acts.push(match queued {
             Some(i) => Action::QueueNext(i),
-            None => Action::PlayNext(t.clone()),
+            None => Action::PlayNext(t.clone(), None),
         });
     }
     match queued {
@@ -2354,7 +2354,7 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Op
         }
         None => {
             if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
-                acts.push(Action::Enqueue(t.clone()));
+                acts.push(Action::Enqueue(t.clone(), None));
             }
         }
     }
@@ -2575,6 +2575,7 @@ pub struct RowOpts {
     pub liked: bool,
     /// In the queue: who or what added the song, as shown ("Added by Sam").
     pub added: Option<String>,
+    pub playlist: Option<std::sync::Arc<super::queue::PlaylistSource>>,
     /// Mark the `added` label with the Smart shuffle vector icon and accent color.
     pub smart_shuffle: bool,
     /// Choosing a match for the Spotify transfer: a click picks the song and its cover plays it.
@@ -3084,6 +3085,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         (_, Some(by)) => Some(by.clone()),
         (sub, _) => sub,
     };
+    let sub = sub.or_else(|| o.playlist.as_ref().map(|_| String::new()));
     let title_y = if sub.is_some() { cy - 18.0 } else { cy - 9.0 };
     // A downloaded song is marked at the start of its second line (of its only one, with none).
     let marked = crate::downloads::is_listed(t);
@@ -3096,7 +3098,29 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
-        if o.smart_shuffle
+        if let Some(source) = &o.playlist {
+            let start = x + mark_w;
+            icon_at(ui, pos2(start + 6.0, cy + 10.0), icon::LIST_MUSIC, 12.0, dim);
+            let pos = pos2(start + 16.0, cy + 2.0);
+            let room = (x + title_w - pos.x).max(0.0);
+            let width = if sub.is_empty() { room } else { room * 0.55 };
+            let (r, cut) = text_at_elided(ui, pos, &source.title, theme::regular(13.0), dim, width);
+            let hit = Rect::from_min_max(pos2(start, r.top()), r.max);
+            let link = named(ui.interact(hit, base.id.with("queue-playlist"), Sense::click()), &source.title)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if link.hovered() {
+                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, dim));
+            }
+            if link.clicked() {
+                acts.push(Action::Open(Target::Playlist(source.id.clone())));
+            }
+            if cut {
+                link.on_hover_text(&source.title);
+            }
+            if !sub.is_empty() && room - r.width() > 16.0 {
+                artist_text(ui, pos2(r.right(), pos.y), &format!(" • {sub}"), links, video_id, theme::regular(13.0), dim, room - r.width(), acts);
+            }
+        } else if o.smart_shuffle
             && let Some(label) = o.added.as_deref()
         {
             let icon_size = 12.5;
@@ -5633,6 +5657,7 @@ mod double_click_tests {
             time: 0.0,
             liked: false,
             added: None,
+            playlist: None,
             smart_shuffle: false,
             pick: false,
             selected,

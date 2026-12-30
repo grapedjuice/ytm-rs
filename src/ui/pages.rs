@@ -190,6 +190,7 @@ impl Rows {
             time: self.now,
             liked: liked.contains(&t.id),
             added: None,
+            playlist: None,
             smart_shuffle: false,
             pick: false,
             selected: None,
@@ -424,6 +425,14 @@ fn row_artists(song: &[Link], album: Option<&[Link]>, column: bool) -> (bool, bo
     (album.is_some_and(|a| by_album_artists(song, a)), column && album.is_none())
 }
 
+fn playlist_id(page: &Page) -> Option<&str> {
+    match page {
+        Page::Playlist(id) => Some(id),
+        Page::Library(LibTab::Songs) => Some(super::LIKED_MUSIC),
+        _ => None,
+    }
+}
+
 /// A long song list; only the rows on screen are built. Clicking one plays `tracks` from it,
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
@@ -448,6 +457,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     {
         widgets::try_scroll_to_list_index(ui, top, k);
     }
+    let first_action = acts.len();
     let g = arrive::group(ui, ("list", page));
     let own_artists = album.map(page_artists);
     widgets::visible_rows(ui, n, |ui, k| {
@@ -457,7 +467,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
         // changes under it, instead of turning into another song's.
         ui.push_id(&t.id, |ui| {
             // Any song can be dragged onto a playlist in the sidebar.
-            row_drag::grip(ui, drag, drag_list, k, t);
+            row_drag::grip_list(ui, drag, drag_list, k, t, playlist_id(page));
             let (album_artists, artist_col) = row_artists(&t.artists, own_artists.as_deref(), rows.artist_column);
             let o = RowOpts {
                 playlist_number: playlist_numbers.then_some((i + 1, tracks.len())),
@@ -491,6 +501,14 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     // An album's rows show numbers instead of covers.
     if n > 0 && number(0, &tracks[0]).is_none() {
         super::prefetch::rows(ui, top, n, |k| &tracks[shown.as_ref().map_or(k, |s| s[k])]);
+    }
+    // Only the list's own menus, never suggestions or the player bar on the same page.
+    if let Some(id) = playlist_id(page) {
+        for action in &mut acts[first_action..] {
+            if let Action::PlayNext(_, source) | Action::Enqueue(_, source) = action {
+                *source = Some(id.to_owned());
+            }
+        }
     }
     if !movable {
         row_drag::carry(ui, drag, drag_list);
@@ -791,7 +809,7 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
                                 acts.push(Action::LikeMany(picked.clone(), !all_liked));
                             }
                             if button(ui, crate::tr!("ui-add-queue"), icon::LIST_MUSIC, false).clicked() {
-                                acts.extend(picked.iter().cloned().map(Action::Enqueue));
+                                acts.extend(picked.iter().cloned().map(|t| Action::Enqueue(t, playlist_id(page).map(str::to_owned))));
                             }
                             if !matches!(page, Page::Library(LibTab::Downloads)) && button(ui, crate::tr!("settings-download"), icon::DOWNLOAD, false).clicked() {
                                 acts.push(Action::DownloadMany(None, String::new(), Some(picked.clone())));
@@ -4842,6 +4860,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-np-playlist"), Some(tr!("settings-np-playlist-desc")), |ui| {
             toggle(ui, &mut app.np_playlist, tr!("settings-np-playlist"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-queue-playlists"), Some(tr!("settings-queue-playlists-desc")), |ui| {
+            toggle(ui, &mut app.queue_playlists, tr!("settings-queue-playlists"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {

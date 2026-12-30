@@ -539,7 +539,9 @@ impl App {
     }
 
     pub(super) fn play_list(&mut self, tracks: Vec<Track>, start: usize) {
-        self.play_list_filling(tracks, start, None);
+        let source = self.playing_playlist();
+        let entries: Vec<_> = tracks.into_iter().map(|t| Entry::from(t).with_playlist(source.clone())).collect();
+        self.play_list_filling(entries, start, None);
     }
 
     /// `tracks`, whose first song the hook preview is playing, at `at`: it goes on without a break.
@@ -766,7 +768,7 @@ impl App {
         if self.hide_explicit && track.explicit {
             return;
         }
-        self.queue.adopt(super::queue::with_radio(s.queue, &s.radio), s.index, s.unshuffled);
+        self.queue.adopt(super::queue::restored(s.queue, &s.radio, s.playlists), s.index, s.unshuffled);
         self.queue_list = s.list;
         self.queue_source = self.queue_list.as_ref().and_then(super::queue::QueueList::target);
         self.played_title = self.queue_source.clone().zip(s.source_title);
@@ -1031,6 +1033,7 @@ impl App {
             mixed: self.queue.saved_mixed(),
             queued: self.queue.saved_queued(),
             radio: self.queue.saved_radio(),
+            playlists: self.queue.saved_playlists(),
             joined: self.queue.saved_joined(),
             hidden_asked: self.queue.hidden_asked,
             position_ms: self.audio.status.position().as_millis() as u64,

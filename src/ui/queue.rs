@@ -10,10 +10,19 @@ use super::hidden::Hidden;
 use crate::jam::QueueEntry as JamEntry;
 use crate::model::{Link, RadioChip, Track};
 
+/// Local to the queue. A track can appear twice from different playlists,
+/// and its playlist name must not travel with the track to a jam or Aeri Link.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct PlaylistSource {
+    pub id: String,
+    pub title: String,
+}
+
 /// A song at one place in the playback queue.
 #[derive(Clone, Default)]
 pub struct Entry {
     pub track: Track,
+    pub playlist: Option<Arc<PlaylistSource>>,
     pub jam: Option<Arc<JamEntry>>,
     /// The playlist row it was played from, when that's known: Remove from playlist takes
     /// out that row and no other copy of the song.
@@ -79,14 +88,19 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
+        Self { track, jam: jam.map(Arc::new), ..Self::default() }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row, radio: false, queued: false }
+        Self { track, row, ..Self::default() }
+    }
+
+    pub fn with_playlist(mut self, playlist: Option<Arc<PlaylistSource>>) -> Self {
+        self.playlist = playlist;
+        self
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -1304,6 +1318,18 @@ impl Queue {
         Some((entries.iter().map(|e| e.track.clone()).collect(), index))
     }
 
+    /// Store each name once, with positions relative to the portion saved.
+    pub fn saved_playlists(&self) -> Vec<(PlaylistSource, Vec<usize>)> {
+        let Some((entries, _)) = self.saved_entries() else { return Vec::new() };
+        let mut places = BTreeMap::new();
+        for (i, entry) in entries.iter().enumerate() {
+            if let Some(source) = entry.playlist.as_deref() {
+                places.entry(source).or_insert_with(Vec::new).push(i);
+            }
+        }
+        places.into_iter().map(|(source, rows)| (source.clone(), rows)).collect()
+    }
+
     fn saved_entries(&self) -> Option<(&[Entry], usize)> {
         let (from, kept) = self.around(SAVED_BEFORE, SAVED_AFTER)?;
         Some((kept, self.index? - from))
@@ -1372,7 +1398,7 @@ impl Queue {
     }
 
     /// Restore `Entry::queued` flags from a saved session (`saved_queued`). A radio's copy of
-    /// a song (`with_radio`) stays the radio's.
+    /// a song (`restored`) stays the radio's.
     pub fn restore_queued(&mut self, ids: Vec<String>) {
         let set: std::collections::HashSet<String> = ids.into_iter().collect();
         if set.is_empty() {
@@ -1386,10 +1412,18 @@ impl Queue {
     }
 }
 
-/// A saved session's songs, those at the places `radio` marked as a radio's (`saved_radio`).
+/// Apply the session's playlist and radio positions to the original saved rows.
 /// Done before `adopt`, which can leave songs out.
-pub fn with_radio(tracks: Vec<Track>, radio: &[usize]) -> Vec<Entry> {
+pub fn restored(tracks: Vec<Track>, radio: &[usize], playlists: Vec<(PlaylistSource, Vec<usize>)>) -> Vec<Entry> {
     let mut entries: Vec<Entry> = tracks.into_iter().map(Entry::from).collect();
+    for (source, rows) in playlists {
+        let source = Arc::new(source);
+        for i in rows {
+            if let Some(e) = entries.get_mut(i) {
+                e.playlist = Some(source.clone());
+            }
+        }
+    }
     for &i in radio {
         if let Some(e) = entries.get_mut(i) {
             e.radio = true;

@@ -265,7 +265,7 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
             }
             a if a.starts_with("add=") => {
                 let track = crate::model::Track { id: a[4..].to_owned(), title: a[4..].to_owned(), artists: vec![], ..Default::default() };
-                app.apply(Action::Enqueue(track));
+                app.apply(Action::Enqueue(track, None));
             }
             a if a.starts_with("seek=") => {
                 if let Ok(s) = a[5..].parse() {
@@ -1018,8 +1018,8 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
             let cmd = play_cmd(&app.jam, app.current_id(), t, true);
             request(app, cmd);
         }
-        Action::Radio(t) | Action::Mix(t, _) | Action::Enqueue(t) => request(app, Cmd::Add { track: t }),
-        Action::PlayNext(t) => request(app, Cmd::Next { track: t, now: false }),
+        Action::Radio(t) | Action::Mix(t, _) | Action::Enqueue(t, _) => request(app, Cmd::Add { track: t }),
+        Action::PlayNext(t, _) => request(app, Cmd::Next { track: t, now: false }),
         Action::PlayCollection(..) | Action::QueueCollection(..) | Action::Shuffle(_) | Action::ShuffleWithMode(..) | Action::PlayAll(_) => app.toast(crate::tr!("jam-add-one")),
         Action::QueueJump(i) => request(app, Cmd::Jump { index: i }),
         Action::QueueRemove(_) | Action::QueueNext(_) => app.toast(crate::tr!("jam-host-only-queue")),

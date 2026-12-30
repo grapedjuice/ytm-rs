@@ -1964,23 +1964,49 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
 /// Where the Song/Video switch goes: its own row, the header it's centered in.
 fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
     let look = app.look().now_playing.switch;
+    // Room for its chips, whose labels are wider in some languages.
+    let width = if look.plain { 170.0 } else { switch_back(switch_sides(ui, header.center())).width().max(170.0) };
     // In the bottom corner, in some themes, rather than in the middle of the header.
-    let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
-    let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
+    let corner_x = if look.at_right { ui.max_rect().right() - width } else { ui.max_rect().left() };
+    let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(width, header.height())) } else { header };
     let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
-    (Rect::from_center_size(header.center(), vec2(170.0, header.height())), header)
+    (Rect::from_center_size(header.center(), vec2(width, header.height())), header)
+}
+
+/// Where the switch's two chips go, side by side around `center`. Each keeps its width picked
+/// or not, so nothing moves when the other one is.
+fn switch_sides(ui: &Ui, center: egui::Pos2) -> [Rect; 2] {
+    let (song, video) = (widgets::chip_width(ui, crate::tr!("ui-song")), widgets::chip_width(ui, crate::tr!("ui-video")));
+    let height = crate::preset::active().app.chip_look.height;
+    let row = Rect::from_center_size(center, vec2(song + 6.0 + video, height));
+    [Rect::from_min_size(row.min, vec2(song, height)), Rect::from_min_max(pos2(row.right() - video, row.top()), row.max)]
+}
+
+/// What's behind the two chips: a little bigger than both.
+fn switch_back([song, video]: [Rect; 2]) -> Rect {
+    song.union(video).expand(4.0)
 }
 
 /// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
 fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
-    let (rect, header) = song_video_switch_at(app, ui, header);
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    row.spacing_mut().item_spacing.x = 6.0;
+    let (_, header) = song_video_switch_at(app, ui, header);
+    let picked = app.video_picked();
+    let (song, video) = draw_switch(ui, &look, app.look().app.glass.switch, header.center(), picked);
+    if (song && picked) || (video && !picked) {
+        // The switch is this play's choice: the "Show music videos" setting stays as it is.
+        app.actions.push(Action::SongVideo(!picked));
+    }
+}
+
+/// The switch around `center`, with Video or Song `picked`: whether each was clicked.
+fn draw_switch(ui: &mut Ui, look: &crate::preset::SwitchLook, glass: Option<[f32; 3]>, center: egui::Pos2, picked: bool) -> (bool, bool) {
+    // Plain words have places of their own.
+    let sides = if look.plain { [-36.0, 34.0].map(|x| Rect::from_center_size(center + vec2(x, 0.0), vec2(68.0, 34.0))) } else { switch_sides(ui, center) };
     if look.back.is_some() || look.stroke > 0.0 {
-        let back = Rect::from_center_size(header.center(), vec2(150.0, 42.0));
+        let back = if look.plain { Rect::from_center_size(center, vec2(150.0, 42.0)) } else { switch_back(sides) };
         let radius = look.radius.unwrap_or(21.0);
-        if let Some(g) = app.look().app.glass.switch {
+        if let Some(g) = glass {
             crate::shader::frost(ui.painter(), back, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
         }
         if let Some([y, blur, a]) = look.shadow {
@@ -1992,15 +2018,13 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
             ui.painter().rect_stroke(back, radius, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, look.stroke)), egui::StrokeKind::Inside);
         }
     }
-    let picked = app.video_picked();
     if let Some(a) = look.selected {
-        let cell = Rect::from_center_size(header.center() + vec2(if picked { 34.0 } else { -36.0 }, 0.0), vec2(68.0, 34.0));
-        ui.painter().rect_filled(cell, look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
+        let radius = look.radius.unwrap_or(if look.plain { 17.0 } else { widgets::chip_radius() });
+        ui.painter().rect_filled(sides[picked as usize], radius, theme::with_alpha(Color32::WHITE, a));
     }
-    let (song, video) = if look.plain {
+    if look.plain {
         // Plain words in the same places as the selected fill above.
-        let word = |ui: &mut Ui, label: &str, x: f32, on: bool| {
-            let r = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
+        let word = |ui: &mut Ui, label: &str, r: Rect, on: bool| {
             let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let c = if on || resp.hovered() { Color32::WHITE } else { theme::text_dim() };
             if !super::vector::paint(ui, &label.to_lowercase(), r.center(), 18.0, c) {
@@ -2009,13 +2033,13 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
             widgets::focus_ring(ui, &resp, r, look.radius.unwrap_or(17.0));
             resp.clicked()
         };
-        (word(ui, crate::tr!("ui-song"), -36.0, !picked), word(ui, crate::tr!("ui-video"), 34.0, picked))
+        (word(ui, crate::tr!("ui-song"), sides[0], !picked), word(ui, crate::tr!("ui-video"), sides[1], picked))
     } else {
-        (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
-    };
-    if (song && picked) || (video && !picked) {
-        // The switch is this play's choice: the "Show music videos" setting stays as it is.
-        app.actions.push(Action::SongVideo(!picked));
+        let chip = |ui: &mut Ui, label: &str, r: Rect, on: bool| {
+            let mut at = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            widgets::chip_at_least(&mut at, label, on, r.width()).clicked()
+        };
+        (chip(ui, crate::tr!("ui-song"), sides[0], !picked), chip(ui, crate::tr!("ui-video"), sides[1], picked))
     }
 }
 
@@ -3361,6 +3385,33 @@ mod tests {
         assert!(!hovered(500.0, 100.0, true));
         assert!(super::extras_hovered(Some(switch.center()), near, None, false));
         assert!(super::extras_hovered(Some(switch.center()), near, Some(switch.translate(vec2(0.0, 400.0))), false));
+    }
+
+    /// What a theme puts behind the switch goes around its chips, and the picked side's fill
+    /// under the picked one, however wide their labels are. Nothing moves when it's switched.
+    #[test]
+    fn the_switch_fits_around_its_chips() {
+        use egui::{Rect, Shape, pos2};
+        let look = crate::preset::SwitchLook { back: Some(0.1), selected: Some(0.1), ..Default::default() };
+        let center = pos2(400.0, 40.0);
+        let drawn = |picked: bool| -> Vec<Rect> {
+            let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                super::draw_switch(ui, &look, None, center, picked);
+            });
+            output.textures_delta.clear();
+            output.shapes.iter().filter_map(|s| if let Shape::Rect(r) = &s.shape { Some(r.rect) } else { None }).collect()
+        };
+        let near = |a: Rect, b: Rect| (a.min - b.min).length() < 1.0 && (a.max - b.max).length() < 1.0;
+        for picked in [false, true] {
+            let rects = drawn(picked);
+            let [back, fill, song, video] = rects[..] else { panic!("{rects:?}") };
+            assert!(near(back, song.union(video).expand(4.0)), "{rects:?}");
+            assert!((back.center() - center).length() < 1.0, "{rects:?}");
+            assert!(near(fill, if picked { video } else { song }), "{rects:?}");
+            assert!(song.right() < video.left(), "{rects:?}");
+        }
+        let (song, video) = (drawn(false), drawn(true));
+        assert!(near(song[2], video[2]) && near(song[3], video[3]));
     }
 
     #[test]

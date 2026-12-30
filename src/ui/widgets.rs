@@ -840,6 +840,16 @@ pub fn chip_width(ui: &Ui, label: &str) -> f32 {
 /// Beside a chip's label, both sides together.
 const CHIP_PAD: f32 = 28.0;
 
+/// How round a chip's corners are.
+pub fn chip_radius() -> f32 {
+    let look = crate::preset::active();
+    // In a segmented row the inner corners are small, the row's ends round by the gap's side.
+    match look.app.chip_look.segmented {
+        Some([_, inner, _]) => inner,
+        None => look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0)),
+    }
+}
+
 /// A chip at least `width` wide, its label in the middle: a row of them sharing a width.
 pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Response {
     let chips = &crate::preset::active().app.chip_look;
@@ -852,7 +862,6 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     use crate::preset::ChipStyle;
     let look = crate::preset::active();
     let style = look.app.chip;
-    let radius = look.app.chip_radius.unwrap_or((look.chrome.radius * 0.55).clamp(4.0, 17.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     let (on_fill, on_fg) = match style {
         ChipStyle::Accent => (accent, theme::on_fill(accent)),
@@ -879,8 +888,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let press = crate::preset::active().app.controls.press_chips;
     let rect = if press < 1.0 && resp.is_pointer_button_down_on() { Rect::from_center_size(rect.center(), rect.size() * press) } else { rect };
     let rect = rect.translate(vec2(0.0, -chips.hover_lift * h));
-    // In a segmented row the inner corners are small, the row's ends round by the gap's side.
-    let radius = chips.segmented.map_or(radius, |[_, inner, _]| inner);
+    let radius = chip_radius();
     ui.painter().rect_filled(rect, radius, fill);
     if chips.border > 0.0 {
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(chips.border)), egui::StrokeKind::Inside);

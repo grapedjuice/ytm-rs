@@ -3087,7 +3087,7 @@ impl eframe::App for App {
                 }
             }
         }
-        fit_window_to_monitor(ctx, frame.storage());
+        fit_window_to_monitor(ctx);
         // Dev hook: YTM_MINI=<secs>[,<secs>…] switches between the mini player and the
         // full window at those times (YTM_MINI=1: the mini player after a second).
         if let Some(v) = dev_var("YTM_MINI") {
@@ -4294,9 +4294,8 @@ struct StagedNext {
 }
 
 /// A restored window size can exceed the monitor (e.g. saved after maximizing),
-/// leaving the player bar partly off-screen. Once at startup, maximize instead. First the
-/// window goes back to the monitor of its saved place, if eframe opened it on another.
-fn fit_window_to_monitor(ctx: &egui::Context, storage: Option<&dyn eframe::Storage>) {
+/// leaving the player bar partly off-screen. Once at startup, maximize instead.
+fn fit_window_to_monitor(ctx: &egui::Context) {
     let done = egui::Id::unique("fit-window-checked");
     if ctx.data(|d| d.get_temp::<bool>(done).unwrap_or(false)) {
         return;
@@ -4314,25 +4313,6 @@ fn fit_window_to_monitor(ctx: &egui::Context, storage: Option<&dyn eframe::Stora
         });
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size.unwrap_or(egui::vec2(1920.0, 1057.0))));
         return;
-    }
-    let looked = egui::Id::unique("fit-window-monitor");
-    if !ctx.data(|d| d.get_temp::<bool>(looked).unwrap_or(false)) {
-        ctx.data_mut(|d| d.insert_temp(looked, true));
-        if let Some(w) = storage.and_then(|s| eframe::get_value::<SavedWindow>(s, "window"))
-            && let Some(place) = w.place(ctx.zoom_factor())
-            && let (Some(area), Some(here)) = (crate::fullscreen::work_area_at(place), crate::fullscreen::work_area())
-            && let Some(to) = back_to(place, area, here)
-        {
-            log::info!("window opened on {here:?}, but its place {place:?} is on {area:?}; moving it there");
-            // Moved first: the size is in points, and takes the new monitor's scale.
-            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(to / ctx.pixels_per_point()));
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(w.normal_geometry.inner_size_points));
-            if w.maximized {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-            }
-            // Whether it fits is for the next frame, which knows the monitor it's on then.
-            return;
-        }
     }
     let (outer, monitor, maximized) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size, i.viewport().maximized));
     let (Some(outer), Some(monitor)) = (outer, monitor) else { return };
@@ -4404,12 +4384,18 @@ impl SavedWindow {
     }
 }
 
-/// Where a window that opened on the monitor `here` goes if its saved `place` is on another
-/// one, `area` (work areas, all in physical pixels): that place, kept inside it from the top
-/// left. eframe counts the saved size at each monitor's own scale when it looks for the one
-/// the window was on, so a TV at 300% beside it can win (#1580).
-fn back_to(place: egui::Rect, area: egui::Rect, here: egui::Rect) -> Option<egui::Pos2> {
-    (area != here).then(|| place.min.min(area.max - place.size()).max(area.min))
+/// Before the first frame: a window eframe opened on another monitor than its saved place is
+/// on goes back there. eframe counts the saved size at each monitor's own scale when it looks
+/// for the one the window was on, so a TV at 300% beside it can win (#1580). Nothing where
+/// that monitor is gone, or where the app can't ask (not Windows).
+pub fn open_on_own_monitor(storage: Option<&dyn eframe::Storage>, zoom: f32) {
+    let Some(w) = storage.and_then(|s| eframe::get_value::<SavedWindow>(s, "window")) else { return };
+    let Some(place) = w.place(zoom) else { return };
+    let (Some(area), Some(here)) = (crate::fullscreen::work_area_at(place), crate::fullscreen::work_area()) else { return };
+    if area != here {
+        log::info!("window opened on {here:?}, but its place {place:?} is on {area:?}; moving it there");
+        crate::fullscreen::move_to_monitor(area, place, w.normal_geometry.inner_size_points * zoom, w.maximized);
+    }
 }
 
 /// eframe notes a window's normal place only when it saves, and keeps that one while the
@@ -4823,7 +4809,7 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::{SavedWindow, back_to, centered_in, keep_maximized_on, reset_size, too_big};
+    use super::{SavedWindow, centered_in, keep_maximized_on, reset_size, too_big};
     use eframe::Storage as _;
     use egui::{Rect, pos2, vec2};
 
@@ -4867,25 +4853,6 @@ mod window_tests {
             keep_maximized_on(&mut s, area);
             assert_eq!(s.get_string("window"), Some(window));
         }
-    }
-
-    #[test]
-    fn a_window_opened_on_another_monitor_goes_back_to_its_own() {
-        // #1580's monitors: the main one at 100% and a TV at 300% right of it.
-        let main = Rect::from_min_max(pos2(0.0, 0.0), pos2(3440.0, 1392.0));
-        let tv = Rect::from_min_max(pos2(4520.0, -388.0), pos2(8360.0, 1628.0));
-        let place = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, y), vec2(w, h));
-        // On its own already: it stays.
-        assert_eq!(back_to(place(100.0, 100.0, 1200.0, 780.0), main, main), None);
-        // eframe took it to the TV: back to where it was.
-        assert_eq!(back_to(place(1560.0, 306.0, 1200.0, 780.0), main, tv), Some(pos2(1560.0, 306.0)));
-        // Partly outside, inside again.
-        assert_eq!(back_to(place(-19.0, 36.0, 2280.0, 1300.0), main, tv), Some(pos2(0.0, 36.0)));
-        assert_eq!(back_to(place(2600.0, 900.0, 1200.0, 780.0), main, tv), Some(pos2(2240.0, 612.0)));
-        // Too big for it: from its top left corner, on a monitor left of the main one too.
-        assert_eq!(back_to(place(-19.0, 36.0, 2280.0, 1440.0), main, tv), Some(pos2(0.0, 0.0)));
-        let left = Rect::from_min_max(pos2(-1080.0, -272.0), pos2(0.0, 1600.0));
-        assert_eq!(back_to(place(-1000.0, 100.0, 1200.0, 780.0), left, tv), Some(pos2(-1080.0, 100.0)));
     }
 
     #[test]

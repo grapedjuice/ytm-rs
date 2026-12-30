@@ -53,6 +53,22 @@ pub fn work_area_at(rect: egui::Rect) -> Option<egui::Rect> {
     }
 }
 
+/// Put the window, not shown yet, at `place` (physical pixels) on another monitor, the one
+/// with the work `area`. It's `points` big at that monitor's scale, or as big as fits.
+pub fn move_to_monitor(area: egui::Rect, place: egui::Rect, points: egui::Vec2, maximized: bool) {
+    #[cfg(windows)]
+    imp::move_to_monitor(area, place, points, maximized);
+    #[cfg(not(windows))]
+    let _ = (area, place, points, maximized);
+}
+
+/// A window of `size` near `at`, all inside `area`: made smaller if it's too big.
+#[cfg(any(windows, test))]
+fn kept_in(area: egui::Rect, at: egui::Pos2, size: egui::Vec2) -> egui::Rect {
+    let size = size.min(area.size());
+    egui::Rect::from_min_size(at.min(area.max - size).max(area.min), size)
+}
+
 /// The refresh rate (Hz) of the monitor the window is on. None where the app can't ask.
 pub fn refresh_rate() -> Option<f64> {
     #[cfg(windows)]
@@ -157,7 +173,7 @@ mod imp {
     };
     use windows::core::PCWSTR;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, GetWindowPlacement, IsZoomed, SW_RESTORE, ShowWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        GWL_EXSTYLE, GWL_STYLE, GetWindowLongW, GetWindowPlacement, IsWindowVisible, IsZoomed, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, ShowWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
         SendMessageW, SetWindowLongW, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, WM_SETREDRAW, WS_CAPTION, WS_EX_CLIENTEDGE,
         WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_MAXIMIZE, WS_THICKFRAME,
     };
@@ -199,6 +215,40 @@ mod imp {
 
     pub fn work_area_at(rect: egui::Rect) -> Option<egui::Rect> {
         area_of(monitor_at(rect))
+    }
+
+    pub fn move_to_monitor(area: egui::Rect, place: egui::Rect, points: egui::Vec2, maximized: bool) {
+        use windows::Win32::UI::HiDpi::GetDpiForWindow;
+        let Some(&h) = WINDOW.get() else { return };
+        let hwnd = HWND(h as *mut _);
+        let put = |size: egui::Vec2| {
+            let r = super::kept_in(area, place.min, size);
+            // SAFETY: the app's own window, on its own thread.
+            if let Err(e) = unsafe { SetWindowPos(hwnd, None, r.min.x as i32, r.min.y as i32, r.width() as i32, r.height() as i32, SWP_NOZORDER | SWP_NOACTIVATE) } {
+                log::warn!("couldn't move the window to its monitor: {e}");
+            }
+        };
+        // Restoring and maximizing also show it: unseen, and hidden again after.
+        set_cloaked(true);
+        // SAFETY: the app's own window, on its own thread.
+        unsafe {
+            let hidden = !IsWindowVisible(hwnd).as_bool();
+            if IsZoomed(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            // All of it on that monitor: it's still as big as on the other one, and Windows
+            // gives it the scale of the monitor most of it is on.
+            put(place.size());
+            // That monitor's scale now, which the window was resized for.
+            put(points * GetDpiForWindow(hwnd) as f32 / 96.0);
+            if maximized {
+                let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+            }
+            if hidden {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+        set_cloaked(false);
     }
 
     fn area_of(monitor: HMONITOR) -> Option<egui::Rect> {
@@ -350,5 +400,31 @@ mod imp {
             let _ = RedrawWindow(Some(hwnd), None, None, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept_in;
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn a_window_moved_to_its_monitor_is_all_on_it() {
+        // A main monitor at 100% with a TV at 300% right beside it (#1580).
+        let main = Rect::from_min_max(pos2(0.0, 0.0), pos2(3440.0, 1392.0));
+        let left = Rect::from_min_max(pos2(-1080.0, -272.0), pos2(0.0, 1600.0));
+        let kept = |area: Rect, x: f32, y: f32, w: f32, h: f32| {
+            let r = kept_in(area, pos2(x, y), vec2(w, h));
+            assert!(area.contains_rect(r), "{r:?}");
+            (r.min.x, r.min.y, r.width(), r.height())
+        };
+        assert_eq!(kept(main, 1560.0, 306.0, 1200.0, 780.0), (1560.0, 306.0, 1200.0, 780.0));
+        // By the edge the TV is on, and hanging over it.
+        assert_eq!(kept(main, 2240.0, 306.0, 1200.0, 780.0), (2240.0, 306.0, 1200.0, 780.0));
+        assert_eq!(kept(main, 2600.0, 900.0, 1200.0, 780.0), (2240.0, 612.0, 1200.0, 780.0));
+        assert_eq!(kept(left, -1000.0, 100.0, 1000.0, 780.0), (-1000.0, 100.0, 1000.0, 780.0));
+        // The issue's, taller than the work area, and one too big both ways.
+        assert_eq!(kept(main, -19.0, 36.0, 2280.0, 1440.0), (0.0, 0.0, 2280.0, 1392.0));
+        assert_eq!(kept(left, -1000.0, 100.0, 2280.0, 2340.0), (-1080.0, -272.0, 1080.0, 1872.0));
     }
 }

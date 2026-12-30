@@ -3750,7 +3750,7 @@ fn live_badge(badges: &Value) -> Option<crate::model::LiveKind> {
         if r.is_null() {
             continue;
         }
-        let up = text(&r["label"]).unwrap_or_default().trim().to_ascii_uppercase();
+        let up = text(&r["label"]).unwrap_or_default().trim().to_uppercase();
         if up.contains("STATION") || up.contains("STASIUN") || up.contains("STAZIONE") || up.contains("ESTACIÓN") || up.contains("ESTACAO") || up.contains("ESTAÇÃO") {
             return Some(crate::model::LiveKind::Station);
         }
@@ -6910,6 +6910,10 @@ mod tests {
         r["badges"] = live_badge_json("STATION");
         assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
         r["badges"] = live_badge_json("STASIUN");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("Estación");
+        assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
+        r["badges"] = live_badge_json("Estação");
         assert_eq!(list_item(&r).unwrap().live, Some(crate::model::LiveKind::Station));
 
         let mut p = serde_json::from_str::<Value>(PANEL_ITEM).unwrap()["playlistPanelVideoRenderer"].clone();

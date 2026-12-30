@@ -3770,7 +3770,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
         let (queue_state, liked, acts, has_current, drag, picked_click, played_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click, &mut played_click);
         let queue = &queue_state.entries;
-        let dur_w = widgets::list_dur_w(queue.iter().map(|e| &e.track));
+        let dur_w = widgets::list_dur_w(ui, queue.iter().map(|e| &e.track));
         // Songs can be dragged into another order, those played and the one playing too, and
         // songs dragged in from other lists land where they're let go; in a jam, by the host.
         // Not while picking: the picks go by place, so nothing moves.

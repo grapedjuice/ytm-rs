@@ -1066,9 +1066,9 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         }
         Rect::from_min_max(pos2(split, content.top()), content.max)
     } else if corner {
-        // A small cover in the corner, the title beside it, the lyrics over them.
+        // A small cover in the corner, the title beside it, the lyrics in the middle.
         corner_block(app, ui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), content.max), track, k);
-        Rect::from_min_max(content.min, pos2(content.right(), content.bottom() - corner_h - 12.0))
+        corner_panel(content, corner_h, corner_text_h(np), k)
     } else if lyrics_only {
         // No cover column next to the panel: the artwork fades in from the left as the panel leaves.
         let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
@@ -1355,6 +1355,22 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
     side.min(art_max_px(cs, fullscreen, Some(window_w)))
 }
 
+/// The room the corner layout's title and artist take over the bottom of the view.
+fn corner_text_h(np: &crate::preset::NowPlayingStyle) -> f32 {
+    np.title_px + np.artist_px + 18.0
+}
+
+/// The corner layout's panel: a column beside its cover (`cover` wide), as far in on the other
+/// side so it stays in the middle. It ends over the title and artist (`text_h`), and has their
+/// room too once they're `gone` (0..1). With no room for a column, it's the strip over the cover.
+fn corner_panel(content: Rect, cover: f32, text_h: f32, gone: f32) -> Rect {
+    let column = content.shrink2(vec2(cover + 24.0, 0.0));
+    if column.width() < 480.0 {
+        return content.with_max_y(content.bottom() - cover - 12.0);
+    }
+    column.with_max_y(egui::lerp(content.bottom() - text_h - 12.0..=content.bottom(), gone))
+}
+
 /// The corner layout's cover and title, the title `gone` (0..1) while lyrics show.
 fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track, gone: f32) {
     let look = app.look();
@@ -1382,7 +1398,7 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     let x = art.right() + 20.0;
     let w = (r.right() - x).max(40.0);
     let np = &look.now_playing;
-    text_at(ui, pos2(x, r.bottom() - np.title_px - np.artist_px - 18.0), &track.title, theme::bold(np.title_px), Color32::WHITE, w);
+    text_at(ui, pos2(x, r.bottom() - corner_text_h(np)), &track.title, theme::bold(np.title_px), Color32::WHITE, w);
     let line = track.artist_line();
     widgets::linked_text(ui, pos2(x, r.bottom() - np.artist_px - 8.0), &line, &track.artists, theme::regular(np.artist_px), theme::text_dim(), w, &mut app.actions);
     ui.set_opacity(opacity);
@@ -3580,6 +3596,31 @@ mod tests {
         assert_eq!(super::cover_drop(800.0, 760.0, 370.0, 1.0), 0.0);
         for gone in [0.0, 0.5, 1.0] {
             assert_eq!(super::cover_drop(300.0, 500.0, 120.0, gone), 0.0);
+        }
+    }
+
+    #[test]
+    fn the_corner_layouts_lyrics_go_down_beside_the_cover() {
+        use egui::{Rect, pos2};
+        let content = Rect::from_min_size(pos2(32.0, 76.0), vec2(1856.0, 890.0));
+        let (cover, text_h) = (190.0, 58.0);
+        let panel = |gone| super::corner_panel(content, cover, text_h, gone);
+        // In the middle and clear of the cover, with the title or without it.
+        for gone in [0.0, 0.5, 1.0] {
+            let r = panel(gone);
+            assert_eq!((r.center().x, r.top()), (content.center().x, content.top()));
+            assert!(r.left() > content.left() + cover);
+        }
+        assert_eq!(panel(1.0).bottom(), content.bottom());
+        // With the title it ends over that, further down than the cover's top.
+        assert!(panel(0.0).bottom() < content.bottom() - text_h);
+        assert!(panel(0.0).bottom() > content.bottom() - cover);
+        assert!(panel(0.5).bottom() > panel(0.0).bottom() && panel(0.5).bottom() < content.bottom());
+        // No room for a column: over the cover, as wide as the view.
+        let narrow = Rect::from_min_size(content.min, vec2(860.0, 890.0));
+        let strip = Rect::from_min_max(narrow.min, pos2(narrow.right(), narrow.bottom() - cover - 12.0));
+        for gone in [0.0, 1.0] {
+            assert_eq!(super::corner_panel(narrow, cover, text_h, gone), strip);
         }
     }
 

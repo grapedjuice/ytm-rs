@@ -871,3 +871,5 @@ settings-sing-none = No descargado
 settings-sing-remove = Quitar
 settings-sing-removed = Descarga de Cantar quitada
 settings-sing-remove-failed = No se pudo quitar toda la descarga de Cantar: { $error }
+
+settings-wavy-seek-bar = Barra de progreso ondulada

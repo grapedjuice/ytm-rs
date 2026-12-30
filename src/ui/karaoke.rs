@@ -1880,7 +1880,15 @@ impl View {
             } else if f.soft || f.own.anchor.is_some() {
                 // The mini card and the pill: centre the line being sung even when it is
                 // the first or last one, where the normal view stops at the lyrics' edge.
-                centre - offset
+                // In the card when `shown` is `None` (e.g. overlapping lines didn't fit
+                // together), `active_h` is the active line's own height: centre on `anchor`
+                // so the clip band frames the active line cleanly instead of straddling
+                // two lines and slicing the earlier one in half.
+                if f.soft && sung.len() > 1 {
+                    pos(anchor) + h(anchor) / 2.0 - offset
+                } else {
+                    centre - offset
+                }
             } else {
                 top.clamp(0.0, max_scroll)
             };
@@ -4813,6 +4821,46 @@ mod tests {
         assert_eq!(at(song()[..2].to_vec(), 3.0, own, 3.5), (Some((0, 1)), None));
         // The pill follows the latest line.
         assert_eq!(at(song(), 3.0, Own { follow: true, ..own }, 3.5), (Some((1, 2)), Some(2)));
+    }
+
+    /// When overlapping lines in the mini card don't fit together (`shown` is `None`),
+    /// scroll centers on the active line alone so `active_h` frames it without slicing
+    /// the earlier line in half.
+    #[test]
+    fn overlapping_lines_that_do_not_fit_center_on_the_active_line() {
+        let ctx = shot_ctx();
+        let line = |start: i32, dur: i32, text: &str| Line { start, dur, text: text.into(), parts: vec![Part { start, dur, text: text.into(), bg: false }], ..Default::default() };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let own = Own { size: Some(13.0), padding: Some(4.0), next_line: true, ..Own::default() };
+        let lyrics = Lyrics {
+            lines: vec![
+                line(1000, 6000, "The old neighborhood was so alive and full of light"),
+                line(3000, 4000, "And every kid on the whole damn street was gonna make it big"),
+                line(8000, 4000, "Now the neighborhood is cracked and torn"),
+            ],
+            sync: Sync::Word,
+            provider: crate::lyrics::Provider::BLyricsRich,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        // Short card area where the two multi-row overlapping lines do not fit together.
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 90.0));
+        let mut view = View::default();
+        let mut out_h = 0.0;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let f = Frame { lyrics: &lyrics, key: 1, roman: vec![None; 3], trans: vec![None; 3], roman_only: false, t: 3.5, playing: true, now: 100.0, rect, style, accent: Color32::RED, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: true, copy_menu: false };
+            out_h = view.show(ui, f).active_h;
+        });
+        out.textures_delta.clear();
+        assert_eq!(view.shown, None);
+        let layout = view.layout.as_ref().unwrap();
+        let active_block = &layout.blocks[1];
+        assert!((out_h - active_block.height).abs() < 0.5);
+        // `scroll_top` puts the center of block 1 (not the midpoint of blocks 0 and 1)
+        // at the center of `rect`.
+        let expected = layout.pad_top + active_block.top + active_block.height / 2.0 - rect.height() * 0.5;
+        assert!((view.scroll_top - expected).abs() < 1.0, "scroll_top {} != expected {}", view.scroll_top, expected);
     }
 
     /// A finger on a touch screen scrolls the lyrics and a flick coasts on, while a tap on

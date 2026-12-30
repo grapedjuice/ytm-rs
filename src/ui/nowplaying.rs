@@ -490,8 +490,14 @@ fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_
     let (top, cut) = widgets::text_at_elided(ui, pos2(x, y - 17.0), label, theme::regular(12.0), theme::text_dim(), width);
     let (bottom, elided) = widgets::text_at_elided(ui, pos2(x, y - 2.0), &name, theme::semibold(14.0), theme::text(), width);
     let sense = if origin.is_some() { Sense::click() } else { Sense::hover() };
-    let link = named(ui.interact(top.union(bottom), ui.scope_id().with("np-playlist"), sense), &format!("{label} {name}"));
-    let link = if origin.is_some() { link.on_hover_cursor(egui::CursorIcon::PointingHand) } else { link };
+    let full = format!("{label} {name}");
+    let link = ui.interact(top.union(bottom), ui.scope_id().with("np-playlist"), sense);
+    let link = if origin.is_some() {
+        named(link, &full).on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &full));
+        link
+    };
     if let Some(origin) = origin {
         if link.hovered() {
             ui.painter().hline(bottom.x_range(), bottom.bottom(), egui::Stroke::new(1.0, theme::text()));
@@ -501,7 +507,7 @@ fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_
         }
     }
     if cut || elided {
-        link.on_hover_text(format!("{label} {name}"));
+        link.on_hover_text(full);
     }
 }
 

@@ -1648,7 +1648,11 @@ impl App {
         if !report && self.listening.carry_on(self.generation) {
             return;
         }
-        let Some(song) = self.heard_song().map(crate::history::Song::of) else { return };
+        let Some(mut song) = self.heard_song().map(crate::history::Song::of) else { return };
+        // A music video played as its song version: lists hold it under the video's ID.
+        if let Some(listed) = self.playing_as.as_ref().filter(|p| p.generation == self.generation && p.listed != song.id) {
+            song.listed = Some(listed.listed.clone());
+        }
         let context = self.play_context();
         let account = self.backend.history_account();
         self.listening.begin(self.generation, song, account, context);
@@ -1743,6 +1747,10 @@ impl App {
             self.find.plays = Arc::clone(ready);
         }
         if self.play_counts.rx.is_some() || self.play_counts_at == Some(changes) {
+            return;
+        }
+        // Only count when a list is sorted by Most played; the counts are read when one is picked.
+        if !self.find.uses_most_played() {
             return;
         }
         if let Some(at) = self.play_counts.retry_at {

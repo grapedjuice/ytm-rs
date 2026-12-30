@@ -29,7 +29,7 @@ const DAMAGED: &str = "history-damaged-";
 const TICK: Duration = Duration::from_secs(30);
 /// How often a fresh backup is made.
 const BACKUP_EVERY: Duration = Duration::from_secs(7 * 24 * 3600);
-const SCHEMA: i32 = 1;
+const SCHEMA: i32 = 2;
 
 /// How a play ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,9 @@ pub fn skipped(heard_ms: u64, end: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Song {
     pub id: String,
+    /// The ID a list listed the song by, when that's not its own: a music video played as its
+    /// song version, which lists hold under the video's ID. Counts go by both.
+    pub listed: Option<String>,
     pub title: String,
     /// `(browse id, name)` each, in order.
     pub artists: Vec<(Option<String>, String)>,
@@ -88,6 +91,7 @@ impl Song {
     pub fn of(t: &crate::model::Track) -> Self {
         Self {
             id: t.id.clone(),
+            listed: None,
             title: t.title.clone(),
             artists: t.artists.iter().map(|a| (a.id.clone(), a.name.clone())).collect(),
             album: t.album.as_ref().map(|a| (a.id.clone(), a.name.clone())),
@@ -161,6 +165,9 @@ impl Play {
         if let Some(len) = self.song.length_ms {
             o.insert("length_ms".into(), len.into());
         }
+        if let Some(listed) = &self.song.listed {
+            o.insert("listed_id".into(), listed.as_str().into());
+        }
         if let Some(at) = self.ended_ms {
             o.insert("ended_ms".into(), at.into());
         }
@@ -198,8 +205,10 @@ impl Play {
         let album = v.get("album").and_then(Value::as_str).map(|name| {
             (v.get("album_id").and_then(Value::as_str).map(|id| crate::sources::shown(id, MOST)), crate::sources::shown(name, MOST))
         });
+        let listed = v.get("listed_id").and_then(Value::as_str).filter(|l| *l != id && crate::jam::is_video_id(l)).map(str::to_owned);
         let song = Song {
             id: id.to_owned(),
+            listed,
             title: crate::sources::shown(v.get("title").and_then(Value::as_str).unwrap_or_default(), MOST),
             artists,
             album,
@@ -376,8 +385,14 @@ impl History {
         self.open.as_ref().zip(song).is_some_and(|(o, t)| o.song != t.id)
     }
 
-    pub fn retag(&mut self, song: Song) {
+    /// The play going on is heard as another song than it was noted as: its song version
+    /// for a music video, found once it started (see `retag`). The ID it was noted under is
+    /// kept as the listed ID, since lists hold the music video under that one.
+    pub fn retag(&mut self, mut song: Song) {
         if let Some(o) = &mut self.open {
+            if song.listed.is_none() && o.song != song.id {
+                song.listed = Some(o.song.clone());
+            }
             o.song = song.id.clone();
             let _ = self.tx.send(Msg::Retag(song));
         }
@@ -697,6 +712,14 @@ fn migrate(db: &Connection) -> anyhow::Result<()> {
             COMMIT;",
         )?;
     }
+    if schema(db)? < 2 {
+        db.execute_batch(
+            "BEGIN;
+            ALTER TABLE plays ADD COLUMN listed_id TEXT;
+            PRAGMA user_version = 2;
+            COMMIT;",
+        )?;
+    }
     Ok(())
 }
 
@@ -741,8 +764,8 @@ fn begin(db: &mut Connection, song: &Song, account: Option<&str>, context: Optio
     let tx = db.transaction()?;
     upsert_song(&tx, song)?;
     tx.execute(
-        "INSERT INTO plays (song_id, account, started_ms, utc_offset_min, length_ms, context, context_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![song.id, account, started_ms as i64, crate::ytmapi::utc_offset_minutes(), length(song), context.map(|c| c.kind), context.and_then(|c| c.id.as_deref())],
+        "INSERT INTO plays (song_id, listed_id, account, started_ms, utc_offset_min, length_ms, context, context_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![song.id, song.listed.as_deref(), account, started_ms as i64, crate::ytmapi::utc_offset_minutes(), length(song), context.map(|c| c.kind), context.and_then(|c| c.id.as_deref())],
     )?;
     let id = tx.last_insert_rowid();
     tx.commit()?;
@@ -752,7 +775,7 @@ fn begin(db: &mut Connection, song: &Song, account: Option<&str>, context: Optio
 fn retag(db: &mut Connection, id: i64, song: &Song) -> anyhow::Result<()> {
     let tx = db.transaction()?;
     upsert_song(&tx, song)?;
-    tx.execute("UPDATE plays SET song_id = ?1, length_ms = coalesce(?2, length_ms) WHERE id = ?3", params![song.id, length(song), id])?;
+    tx.execute("UPDATE plays SET song_id = ?1, listed_id = coalesce(listed_id, ?2), length_ms = coalesce(?3, length_ms) WHERE id = ?4", params![song.id, song.listed.as_deref(), length(song), id])?;
     tx.commit()?;
     Ok(())
 }
@@ -791,8 +814,8 @@ fn merge(db: &mut Connection, plays: &[Play]) -> anyhow::Result<usize> {
             upsert_song(&tx, &p.song)?;
         }
         tx.execute(
-            "INSERT INTO plays (song_id, account, started_ms, utc_offset_min, length_ms, heard_ms, ended, ended_ms, context, context_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![p.song.id, p.account, p.started_ms as i64, p.utc_offset_min, length(&p.song), p.heard_ms as i64, p.ended, p.ended_ms.map(|at| at as i64), p.context.as_ref().map(|(kind, _)| kind.as_str()), p.context.as_ref().and_then(|(_, id)| id.as_deref())],
+            "INSERT INTO plays (song_id, listed_id, account, started_ms, utc_offset_min, length_ms, heard_ms, ended, ended_ms, context, context_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![p.song.id, p.song.listed.as_deref(), p.account, p.started_ms as i64, p.utc_offset_min, length(&p.song), p.heard_ms as i64, p.ended, p.ended_ms.map(|at| at as i64), p.context.as_ref().map(|(kind, _)| kind.as_str()), p.context.as_ref().and_then(|(_, id)| id.as_deref())],
         )?;
         came += 1;
     }
@@ -830,7 +853,7 @@ pub fn plays(dir: &Path) -> anyhow::Result<Option<Vec<Play>>> {
     let Some(db) = open_read(dir)? else { return Ok(None) };
     let mut q = db.prepare(
         "SELECT p.song_id, s.title, s.album_id, s.album, coalesce(p.length_ms, s.length_ms), s.art, p.account,
-                p.started_ms, p.utc_offset_min, p.heard_ms, p.ended, p.ended_ms, p.context, p.context_id
+                p.started_ms, p.utc_offset_min, p.heard_ms, p.ended, p.ended_ms, p.context, p.context_id, p.listed_id
          FROM plays p JOIN songs s ON s.id = p.song_id
          WHERE p.ended != 'open'
          ORDER BY p.started_ms",
@@ -850,6 +873,7 @@ pub fn plays(dir: &Path) -> anyhow::Result<Option<Vec<Play>>> {
         out.push(Play {
             song: Song {
                 id,
+                listed: r.get::<_, Option<String>>(14)?,
                 title: r.get(1)?,
                 artists: song_artists,
                 album: album.map(|name| (album_id, name)),
@@ -874,17 +898,22 @@ pub fn play_counts(dir: &Path) -> anyhow::Result<HashMap<String, u32>> {
     let mut by_song = HashMap::new();
     let Some(db) = open_read(dir)? else { return Ok(by_song) };
     let mut q = db.prepare(
-        "SELECT p.song_id, p.heard_ms, coalesce(p.length_ms, s.length_ms)
+        "SELECT p.song_id, p.listed_id, p.heard_ms, coalesce(p.length_ms, s.length_ms)
          FROM plays p LEFT JOIN songs s ON s.id = p.song_id
          WHERE p.ended != 'open'",
     )?;
     let mut rows = q.query([])?;
     while let Some(r) = rows.next()? {
         let id: String = r.get(0)?;
-        let heard = r.get::<_, i64>(1)?.max(0) as u64;
-        let length: Option<i64> = r.get(2)?;
+        let listed: Option<String> = r.get(1)?;
+        let heard = r.get::<_, i64>(2)?.max(0) as u64;
+        let length: Option<i64> = r.get(3)?;
         if counts(heard, length.filter(|l| *l > 0).map(|l| l as u64)) {
             *by_song.entry(id).or_default() += 1;
+            // A music video played as its song version counts for the video's ID too.
+            if let Some(listed) = listed.filter(|l| !l.is_empty()) {
+                *by_song.entry(listed).or_default() += 1;
+            }
         }
     }
     Ok(by_song)
@@ -924,7 +953,7 @@ fn export(db: &Connection, path: &Path) -> anyhow::Result<usize> {
         let mut out = std::io::BufWriter::new(std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?);
         let mut artists = db.prepare("SELECT name FROM song_artists WHERE song_id = ?1 ORDER BY pos")?;
         let mut plays = db.prepare(
-            "SELECT p.started_ms, p.utc_offset_min, p.song_id, s.title, s.album, p.heard_ms, p.length_ms, p.ended, p.context, p.context_id, p.account
+            "SELECT p.started_ms, p.utc_offset_min, p.song_id, s.title, s.album, p.heard_ms, p.length_ms, p.ended, p.context, p.context_id, p.account, p.listed_id
              FROM plays p JOIN songs s ON s.id = p.song_id ORDER BY p.started_ms, p.id",
         )?;
         let mut rows = plays.query([])?;
@@ -950,6 +979,7 @@ fn export(db: &Connection, path: &Path) -> anyhow::Result<usize> {
                 "context": r.get::<_, Option<String>>(8)?,
                 "context_id": r.get::<_, Option<String>>(9)?,
                 "account": r.get::<_, Option<String>>(10)?,
+                "listed_id": r.get::<_, Option<String>>(11)?,
             });
             serde_json::to_writer(&mut out, &line)?;
             out.write_all(b"\n")?;
@@ -995,7 +1025,7 @@ mod tests {
     use super::*;
 
     fn song(id: &str) -> Song {
-        Song { id: id.into(), title: format!("Song {id}"), artists: vec![(Some("UC1".into()), "Artist".into())], album: None, length_ms: Some(200_000), art: None }
+        Song { id: id.into(), listed: None, title: format!("Song {id}"), artists: vec![(Some("UC1".into()), "Artist".into())], album: None, length_ms: Some(200_000), art: None }
     }
 
     fn temp_dir() -> PathBuf {
@@ -1047,7 +1077,7 @@ mod tests {
     #[test]
     fn a_play_goes_across_and_comes_back() {
         let whole = Play {
-            song: Song { id: "dQw4w9WgXcQ".into(), title: "Song".into(), artists: vec![(Some("UC1".into()), "Artist".into()), (None, "Other".into())], album: Some((Some("MPRE2".into()), "Album".into())), length_ms: Some(200_000), art: Some("https://i.ytimg.com/vi/a/w.jpg".into()) },
+            song: Song { id: "dQw4w9WgXcQ".into(), listed: None, title: "Song".into(), artists: vec![(Some("UC1".into()), "Artist".into()), (None, "Other".into())], album: Some((Some("MPRE2".into()), "Album".into())), length_ms: Some(200_000), art: Some("https://i.ytimg.com/vi/a/w.jpg".into()) },
             started_ms: 5,
             utc_offset_min: 60,
             heard_ms: 100_000,
@@ -1059,7 +1089,7 @@ mod tests {
         assert_eq!(Play::of(&whole.value()).unwrap(), whole);
         // What a line leaves out is read as it can be: no ids, no album, nothing heard.
         let short = Play::of(&serde_json::json!({ "started_ms": 7, "video_id": "dQw4w9WgXcQ", "title": "Song", "artists": ["Artist"], "heard_ms": 0, "ended": "changed" })).unwrap();
-        assert_eq!(short, Play { song: Song { id: "dQw4w9WgXcQ".into(), title: "Song".into(), artists: vec![(None, "Artist".into())], album: None, length_ms: None, art: None }, started_ms: 7, utc_offset_min: 0, heard_ms: 0, ended: "changed".into(), ended_ms: None, context: None, account: None });
+        assert_eq!(short, Play { song: Song { id: "dQw4w9WgXcQ".into(), listed: None, title: "Song".into(), artists: vec![(None, "Artist".into())], album: None, length_ms: None, art: None }, started_ms: 7, utc_offset_min: 0, heard_ms: 0, ended: "changed".into(), ended_ms: None, context: None, account: None });
         // What isn't a play, or can't be one here.
         for line in [
             serde_json::json!({}),
@@ -1095,6 +1125,27 @@ mod tests {
     }
 
     #[test]
+    fn a_music_video_played_as_its_song_counts_for_both_ids() {
+        let dir = temp_dir();
+        {
+            let mut db = open(&dir).unwrap();
+            // A list holds the music video: the play starts under its ID, then turns out to be the song version.
+            let row = begin(&mut db, &song("videoId0001"), None, None, 1).unwrap();
+            let mut song_version = song("songId00001");
+            song_version.listed = Some("videoId0001".into());
+            retag(&mut db, row, &song_version).unwrap();
+            finish(&db, row, 150_000, End::Done).unwrap();
+            // A play of the song itself (not from a video listing) counts for its own ID only.
+            let row = begin(&mut db, &song("songId00001"), None, None, 2).unwrap();
+            finish(&db, row, 150_000, End::Done).unwrap();
+        }
+        let counts = super::play_counts(&dir).unwrap();
+        assert_eq!(counts.get("videoId0001"), Some(&1));
+        assert_eq!(counts.get("songId00001"), Some(&2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn plays_from_elsewhere_go_in_once_each() {
         let dir = temp_dir();
         {
@@ -1125,7 +1176,7 @@ mod tests {
     #[test]
     fn a_play_from_elsewhere_leaves_a_song_thats_here_as_it_is() {
         let dir = temp_dir();
-        let here = Song { id: "a".into(), title: "Song".into(), artists: vec![(Some("UC1".into()), "Artist".into())], album: Some((Some("MPRE1".into()), "Album".into())), length_ms: Some(200_000), art: None };
+        let here = Song { id: "a".into(), listed: None, title: "Song".into(), artists: vec![(Some("UC1".into()), "Artist".into())], album: Some((Some("MPRE1".into()), "Album".into())), length_ms: Some(200_000), art: None };
         let less = Song { title: String::new(), artists: vec![(None, "Someone".into())], album: None, ..here.clone() };
         let new = Song { id: "b".into(), ..here.clone() };
         let mut db = open(&dir).unwrap();

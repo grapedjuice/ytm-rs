@@ -182,6 +182,11 @@ impl ListFind {
         self.sort(page) != Sort::Default
     }
 
+    /// Any list is sorted by Most played, so the play counts are wanted.
+    pub fn uses_most_played(&self) -> bool {
+        self.sorts.iter().any(|(_, s)| *s == Sort::MostPlayed)
+    }
+
     /// How `page`'s list is sorted.
     pub fn sort(&self, page: &Page) -> Sort {
         if self.held.as_ref() == Some(page) {

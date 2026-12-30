@@ -1926,7 +1926,7 @@ mod tests {
     #[test]
     fn the_plays_go_over_by_their_id_and_their_hash() {
         let play = |id: &str, at: u64| crate::history::Play {
-            song: crate::history::Song { id: id.into(), title: format!("Song {id}"), artists: Vec::new(), album: None, length_ms: Some(200_000), art: None },
+            song: crate::history::Song { id: id.into(), listed: None, title: format!("Song {id}"), artists: Vec::new(), album: None, length_ms: Some(200_000), art: None },
             started_ms: at,
             utc_offset_min: 0,
             heard_ms: 100_000,

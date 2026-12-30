@@ -633,10 +633,16 @@ fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, compact: bool, in_li
     } else {
         pill(ui, &label, None, false)
     };
+    let resp = if now == Sort::MostPlayed { resp.on_hover_text(crate::tr!("ui-most-played-hint")) } else { resp };
     widgets::menu_popup(&resp).show(|ui| {
         widgets::menu_body(ui, 190.0);
         for (s, name) in options {
-            if widgets::menu_choice(ui, name, s == now) {
+            let picked = if s == Sort::MostPlayed {
+                widgets::menu_choice_hint(ui, name, s == now, crate::tr!("ui-most-played-hint"))
+            } else {
+                widgets::menu_choice(ui, name, s == now)
+            };
+            if picked {
                 find.set_sort(page, s);
             }
         }
@@ -675,6 +681,7 @@ fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, save
             pill(ui, &label, None, false)
         }
     }).inner;
+    let resp = if now == Sort::MostPlayed { resp.on_hover_text(crate::tr!("ui-most-played-hint")) } else { resp };
     widgets::menu_popup(&resp).show(|ui| {
         widgets::menu_body(ui, 190.0);
         for s in saved {
@@ -686,7 +693,7 @@ fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, save
                 }
             }
         }
-        if in_library.offered() && widgets::menu_choice(ui, crate::tr!("ui-most-played"), now == Sort::MostPlayed) && now != Sort::MostPlayed {
+        if in_library.offered() && widgets::menu_choice_hint(ui, crate::tr!("ui-most-played"), now == Sort::MostPlayed, crate::tr!("ui-most-played-hint")) && now != Sort::MostPlayed {
             find.set_sort(page, Sort::MostPlayed);
         }
     });

@@ -972,6 +972,9 @@ pub struct App {
     /// The video on show or on its way, by id. Its lookup goes on while the `Arc` is here.
     video: Option<(String, Option<crate::video::Player>, std::sync::Arc<()>)>,
     video_frame: Option<egui::TextureHandle>,
+    /// The size of the latest video looked up, by id: its place has the video's shape before
+    /// the first picture is here, and when it's switched back to.
+    video_size: Option<(String, egui::Vec2)>,
     /// Full screen fills the screen with the video, past the black bars that came with it.
     video_fill: bool,
     /// The video's picture inside those bars, as a fraction of the frame, widened frame by
@@ -1859,6 +1862,7 @@ impl App {
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
+            video_size: None,
             video_fill: get("video_fill").is_some_and(|v| v == "1"),
             video_content: None,
             video_content_at: 0.0,

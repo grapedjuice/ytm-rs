@@ -1976,9 +1976,8 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
         // a plain line must stay part-free so its repeats are sung at each time.
         let timed = !word_stamps(&main).is_empty() || bg.as_deref().is_some_and(|b| !word_stamps(b).is_empty());
         let mut parts: Vec<Part> = Vec::new();
-        let mut prev: Option<i32> = None;
         let mut b = String::new();
-        let mut walk = |w: &str, is_bg: bool, parts: &mut Vec<Part>, b: &mut String| {
+        let walk = |w: &str, is_bg: bool, parts: &mut Vec<Part>, b: &mut String| {
             for (m, seg) in split_stamps(w).into_iter().enumerate() {
                 if m % 2 == 0 {
                     let mut d = seg.to_owned();
@@ -1987,19 +1986,27 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
                         d = if t.is_empty() && !d.is_empty() { " ".to_owned() } else { t.to_owned() };
                     }
                     b.push_str(&d);
-                    if let Some(last) = parts.last_mut() {
+                    // Leading words belong to their own vocal stream. Background
+                    // words must not join the main part that came before them.
+                    if let Some(last) = parts.last_mut().filter(|last| last.bg == is_bg) {
                         last.text.push_str(&d);
                     } else if timed && !d.trim().is_empty() {
                         parts.push(Part { start: c, dur: 0, text: d, bg: is_bg });
-                        prev = Some(c);
                     }
                 } else {
                     let d = lrc_time(seg);
-                    if let (Some(p), Some(last)) = (prev, parts.last_mut()) {
-                        last.dur = d - p;
+                    // Main and background parts run side by side. A stamp ends
+                    // the open part in each stream, not only the last part.
+                    let mut ended = [false; 2];
+                    for part in parts.iter_mut().rev() {
+                        if !ended[part.bg as usize] {
+                            ended[part.bg as usize] = true;
+                            if part.dur == 0 {
+                                part.dur = d.saturating_sub(part.start).max(0);
+                            }
+                        }
                     }
                     parts.push(Part { start: d, dur: 0, text: String::new(), bg: is_bg });
-                    prev = Some(d);
                 }
             }
         };
@@ -2017,7 +2024,9 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
         lines.extend(times.iter().map(|&start| {
             let mut line = Line { start, dur: 0, ..line.clone() };
             for p in &mut line.parts {
-                p.start += start - c;
+                // A huge word time saturates in `lrc_time`. Shifting it for a
+                // repeat must saturate too, not overflow.
+                p.start = p.start.saturating_add(start.saturating_sub(c));
             }
             line
         }));
@@ -3359,6 +3368,22 @@ Two");
             let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str())).collect();
             assert_eq!(got, [(5000, 1000, "Hello "), (6000, 4000, "world")], "{stamp}");
         }
+    }
+
+    #[test]
+    fn lrc_leading_background_words_stay_background() {
+        // The main part already exists when the background words are walked.
+        // They still need a background part of their own.
+        let l = parse_lrc("[00:05.00]Main [bg: before <00:06.00>after]\n[00:10.00]Next", 20_000);
+        let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str(), p.bg)).collect();
+        assert_eq!(got, [(5000, 1000, "Main ", false), (5000, 1000, " before ", true), (6000, 4000, "after", true)]);
+    }
+
+    #[test]
+    fn an_lrc_repeat_with_a_huge_word_time_does_not_overflow() {
+        // The word time saturates at i32::MAX. The repeat shift saturates too.
+        let l = parse_lrc("[00:01.00][00:02.00]<999999:00.00>word", 10_000);
+        assert_eq!(l.iter().map(|l| l.parts[0].start).collect::<Vec<_>>(), [i32::MAX, i32::MAX]);
     }
 
     #[test]

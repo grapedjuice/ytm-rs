@@ -15,6 +15,7 @@ use super::{Action, App, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
+use crate::themes_site::{self, Sort as ThemeSort};
 use crate::ytm::{Scope, Spelling};
 
 const CARD: f32 = 180.0;
@@ -7184,12 +7185,12 @@ fn installed_themes(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Themes: the most downloaded themes where they're shared, but for those here
-/// already, installed and changed to with a click, then the way to the rest and to a theme
-/// in a file. Without the list, that's said. While the site has no address, it's only the
-/// theme in a file, under the themes.
+/// Settings › Themes: the themes where they're shared, the most downloaded or the newest,
+/// but for those here already, installed and changed to with a click, then the way to the
+/// rest and to a theme in a file. Without the list, that's said. While the site has no
+/// address, it's only the theme in a file, under the themes.
 fn community_themes(app: &mut App, ui: &mut Ui) {
-    let Some(gallery) = crate::themes_site::gallery_url() else {
+    let Some(gallery) = themes_site::gallery_url() else {
         let import = FILTER.with_borrow_mut(|f| {
             f.section = tr!("settings-themes").to_owned();
             let import = f.words.is_empty() || words_match(&f.words, &f.section, tr!("themes-import"));
@@ -7204,13 +7205,20 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
         }
         return;
     };
-    let title = tr!("themes-top");
-    // A search shows what's here already: it's the page itself that asks for the list.
-    let cards = if filtering() { app.top_themes_known() } else { app.top_themes(ui.ctx()) };
+    let title = tr!("themes-community");
+    // A search shows what's here already, of both lists: it's the page itself that asks for them.
+    let cards: Vec<(ThemeSort, themes_site::Card)> = if filtering() {
+        let popular = app.site_themes_known(ThemeSort::Popular);
+        let new: Vec<_> = app.site_themes_known(ThemeSort::New).into_iter().filter(|c| !popular.iter().any(|p| p.slug == c.slug)).map(|c| (ThemeSort::New, c)).collect();
+        popular.into_iter().map(|c| (ThemeSort::Popular, c)).chain(new).collect()
+    } else {
+        let tab = app.themes.tab;
+        app.site_themes(ui.ctx()).into_iter().map(|c| (tab, c)).collect()
+    };
     let none = cards.is_empty();
     let (cards, browse, import) = FILTER.with_borrow_mut(|f| {
         f.section = title.to_owned();
-        let cards: Vec<_> = cards.into_iter().filter(|c| !crate::preset::is_installed(&c.slug)).filter(|c| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
+        let cards: Vec<_> = cards.into_iter().filter(|(_, c)| !crate::preset::is_installed(&c.slug)).filter(|(_, c)| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
         let button = |label: &str| f.words.is_empty() || words_match(&f.words, &f.section, label);
         (cards, button(tr!("themes-browse")), button(tr!("themes-import")))
     });
@@ -7219,14 +7227,23 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
     }
     FILTER.with_borrow_mut(|f| f.total += cards.len() + usize::from(browse) + usize::from(import));
     section_label(ui, title, settings_value(None).as_deref());
+    if !filtering() {
+        theme_tabs(app, ui);
+    }
     ui.add_space(12.0);
     if !cards.is_empty() {
         let mut wanted = None;
+        let (now, offset) = (crate::unix_ms(), crate::ytmapi::utc_offset_minutes());
         theme_grid(ui, |ui, w| {
-            for c in &cards {
-                let image = c.image.as_deref().and_then(crate::themes_site::image_url);
-                let downloads = tr!("themes-downloads", count = c.downloads);
-                let by = if c.owner.is_empty() { downloads } else { tr!("themes-by-and-downloads", name = c.owner.as_str(), downloads = downloads) };
+            for (sort, c) in &cards {
+                let image = c.image.as_deref().and_then(themes_site::image_url);
+                // A new theme's age is always said in full: it's a long name that's cut.
+                let mut letters = c.owner.chars().count();
+                let mut by = theme_by(c, *sort, now, offset, letters);
+                while *sort == ThemeSort::New && letters > 1 && widgets::galley(ui, &by, theme::regular(12.0), Color32::PLACEHOLDER, f32::INFINITY).size().x > w - 4.0 {
+                    letters -= 1;
+                    by = theme_by(c, *sort, now, offset, letters);
+                }
                 let card = ThemeCard { name: &c.name, by: &by, tip: "", image: image.map(Into::into), badge: None };
                 if theme_card_of(ui, card, w, app.theme_id == c.slug, app.accent_color()).clicked() {
                     wanted = Some(c.slug.clone());
@@ -7238,17 +7255,26 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(16.0);
     } else if none && !filtering() {
-        if app.top_themes_coming() {
+        if app.site_themes_coming() {
             widgets::loader(ui);
         } else {
             ui.add(egui::Label::new(RichText::new(tr!("themes-failed-unreachable")).color(theme::text_dim())).wrap());
             ui.add_space(12.0);
             if pill(ui, tr!("ui-try-again"), None, false).clicked() {
-                app.retry_top_themes();
+                app.retry_site_themes();
                 ui.ctx().request_repaint();
             }
         }
         ui.add_space(16.0);
+    } else if !filtering() {
+        ui.add(egui::Label::new(RichText::new(tr!("themes-all-installed")).color(theme::text_dim())).wrap());
+        ui.add_space(16.0);
+    }
+    if !filtering() && let Some(loading) = app.more_site_themes() {
+        if ui.add_enabled_ui(!loading, |ui| widgets::pill_at_least(ui, tr!("themes-show-more"), None, false, ui.available_width())).inner.clicked() {
+            app.load_more_site_themes();
+        }
+        ui.add_space(12.0);
     }
     ui.horizontal(|ui| {
         if browse && pill(ui, tr!("themes-browse"), Some(icon::LINK), false).clicked() {
@@ -7258,6 +7284,51 @@ fn community_themes(app: &mut App, ui: &mut Ui) {
             app.pick_theme_file(ui.ctx());
         }
     });
+}
+
+/// Popular and New over the community's themes, with how many new ones the listener hasn't
+/// seen on the corner of New.
+fn theme_tabs(app: &mut App, ui: &mut Ui) {
+    let unseen = app.new_themes_count();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        for (sort, label) in [(ThemeSort::Popular, tr!("themes-popular")), (ThemeSort::New, tr!("themes-new"))] {
+            let resp = chip(ui, label, app.themes.tab == sort);
+            if resp.clicked() {
+                app.themes.tab = sort;
+            }
+            if sort == ThemeSort::New && unseen > 0 {
+                let accent = app.accent_color();
+                let g = widgets::galley(ui, &unseen_label(unseen), theme::semibold(11.0), theme::on_fill(accent), 40.0);
+                let size = vec2((g.size().x + 10.0).max(18.0), 18.0);
+                let badge = Rect::from_center_size(resp.rect.right_top() + vec2(-3.0, 2.0), size);
+                ui.painter().rect_filled(badge, badge.height() / 2.0, accent);
+                ui.painter().galley(badge.center() - g.size() / 2.0, g, theme::on_fill(accent));
+            }
+        }
+    });
+}
+
+/// A number of themes not seen yet, short enough for the corner of a tab.
+fn unseen_label(count: usize) -> String {
+    if count > 9 { "9+".to_owned() } else { count.to_string() }
+}
+
+/// The line under a shared theme's name: whom it's by and, by the list it's in, how often
+/// it was downloaded or how long it's been out. The name is no longer than `letters`.
+fn theme_by(c: &themes_site::Card, sort: ThemeSort, now: u64, offset: i32, letters: usize) -> String {
+    let (name, named) = (themes_site::shown(&c.owner, letters), !c.owner.is_empty());
+    match (sort, c.published) {
+        (ThemeSort::Popular, _) => {
+            let downloads = tr!("themes-downloads", count = c.downloads);
+            if named { tr!("themes-by-and-downloads", name = name, downloads = downloads) } else { downloads }
+        }
+        (ThemeSort::New, Some(at)) => {
+            let age = super::theme_store::age(at, now, offset);
+            if named { tr!("themes-by-and-age", name = name, age = age) } else { age }
+        }
+        (ThemeSort::New, None) => if named { tr!("extra-theme-author", name = name) } else { String::new() },
+    }
 }
 
 /// What a theme's card says and shows.
@@ -7404,6 +7475,20 @@ mod settings_search_tests {
         assert!(zh.matches("中文"));
         assert_eq!(zh.name, "Chinese");
         assert!(!zh.matches("simplified"));
+    }
+
+    #[test]
+    fn a_new_theme_says_how_old_it_is_and_never_its_downloads() {
+        let now = 1_798_515_650_948;
+        let card = |owner: &str, published| themes_site::Card { slug: "soft".into(), name: "Soft".into(), owner: owner.into(), image: None, downloads: 3, published };
+        assert_eq!(theme_by(&card("someone", Some(now)), ThemeSort::New, now, 0, 40), "by someone · today");
+        assert_eq!(theme_by(&card("", Some(now)), ThemeSort::New, now, 0, 40), "today");
+        assert_eq!(theme_by(&card("someone", None), ThemeSort::New, now, 0, 40), "by someone");
+        assert_eq!(theme_by(&card("", None), ThemeSort::New, now, 0, 40), "");
+        assert_eq!(theme_by(&card("someone", Some(now)), ThemeSort::Popular, now, 0, 40), "by someone · 3 downloads");
+        // Cut to fit, it's the name that's shorter.
+        assert_eq!(theme_by(&card("huancaromeronillsbrayan12-art", Some(now)), ThemeSort::New, now, 0, 10), "by huancarom… · today");
+        assert_eq!([1, 9, 10, 300].map(unseen_label), ["1", "9", "9+", "9+"]);
     }
 
     use super::settings_words as words;

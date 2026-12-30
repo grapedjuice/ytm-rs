@@ -1791,7 +1791,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
-            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen"))),
+            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen")), get("new_themes_seen").and_then(|v| v.parse().ok())),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -3940,6 +3940,9 @@ impl App {
             storage.set_string("update_seen", v.clone());
         }
         storage.set_string("theme_updates_seen", self.themes.updates.seen_text());
+        if let Some(at) = self.themes.new_seen {
+            storage.set_string("new_themes_seen", at.to_string());
+        }
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));

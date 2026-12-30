@@ -2,7 +2,7 @@
   <img src="assets/icon/icon.png" alt="Aeri app icon" width="96">
   <h1>Aeri</h1>
   <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
+  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 27 to 40 MB of memory while playing on Windows.</p>
   <p>Aeri used to be called ytm-rs. This repository, the command and some file names still use that name.</p>
 
   <p>
@@ -39,12 +39,12 @@ Most YouTube Music desktop apps are the website running in a hidden browser. Aer
 
 | | Aeri | YouTube Music in Chrome | Pear Desktop |
 | --- | --- | --- | --- |
-| Memory with a song playing | **~130 MB** | 496 MB | 638 MB |
+| Memory with a song playing | **27–40 MB** | 496 MB | 638 MB |
 | Windows download | **11 MB** | – | 107 MB |
 | Installed size | **36 MB** | – | 397 MB |
 | Runs a web browser inside | No | Yes | Yes |
 
-<sub>Memory with a song playing on the same Windows 11 PC: Aeri 0.3.0, Chrome 155 with one tab and Pear Desktop 3.12.0. Sizes: Aeri 0.3.0 and Pear Desktop 3.12.0.</sub>
+<sub>Memory with a song playing on Windows 11: Aeri's average in Task Manager with lyrics open, measured on the latest stable release (0.5.1). Chrome 155 with one tab and Pear Desktop 3.12.0 are from an earlier test. Sizes: Aeri 0.3.0 and Pear Desktop 3.12.0.</sub>
 
 ## Table of contents
 

@@ -329,6 +329,12 @@ impl Media {
         }
     }
 
+    /// The OS asked for a pause that wasn't done: play or pause goes out again on the next
+    /// sync, changed or not, as `resend_shuffle` does.
+    pub fn resend_playback(&mut self) {
+        self.resend = true;
+    }
+
     /// The OS asked for shuffle: it goes out again on the next sync, changed or not, so a
     /// widget that showed it before the app said no (a jam guest) goes back to what the
     /// app has.

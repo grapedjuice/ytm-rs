@@ -634,6 +634,7 @@ impl App {
                     );
                     self.lyrics = Some((video_id, lyrics));
                     self.lyrics_custom = custom;
+                    self.remote_lyrics = Default::default();
                 }
             }
             Resp::ManualLyricsSearch { video_id, generation, results } => {
@@ -653,6 +654,8 @@ impl App {
                 if self.playing_id() == Some(video_id.as_str()) {
                     self.lyrics = Some((video_id, lyrics));
                     self.lyrics_custom = true;
+                    // The old ones may have gone out under this edit while it was being saved.
+                    self.remote_lyrics = Default::default();
                     self.lyrics_extras = None;
                     // The picked lyrics may share a source key with what was shown before,
                     // so the ask has to be forgotten for them to be asked for again, and an

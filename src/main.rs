@@ -351,7 +351,8 @@ fn main() -> eframe::Result {
                                 .map(|m| {
                                     let p = m.position();
                                     let s = m.size();
-                                    egui::Rect::from_min_size(egui::pos2(p.x as f32, p.y as f32), egui::vec2(s.width as f32, s.height as f32))
+                                    let rect = egui::Rect::from_min_size(egui::pos2(p.x as f32, p.y as f32), egui::vec2(s.width as f32, s.height as f32));
+                                    (rect, m.scale_factor() as f32)
                                 })
                                 .collect()
                         })

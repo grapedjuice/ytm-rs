@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
 
-use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, toggle};
+use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, slider_track, toggle};
 use super::queue::{Entry, Queue};
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
@@ -68,6 +68,8 @@ pub struct Session {
     code_input: String,
     /// The name others see (saved); empty: the account's name.
     pub name: String,
+    /// Guest: manual playback offset in ms (saved); positive plays ahead of the host.
+    pub latency_ms: i32,
     error: Option<String>,
 
     // host
@@ -390,6 +392,26 @@ fn on_event(app: &mut App, e: Event) {
 /// Live streams play at the broadcast's live edge, not a seekable offset.
 fn sends_position_ticks(buffering: bool, live: bool) -> bool {
     !buffering && !live
+}
+
+/// Manual playback offset bounds for Listen together guests, in ms (#1465).
+pub const LATENCY_MAX_MS: i32 = 500;
+pub const LATENCY_STEP_MS: i32 = 10;
+
+/// Clamp a manual Listen together latency offset to the supported range.
+pub fn clamp_latency_ms(ms: i32) -> i32 {
+    ms.clamp(-LATENCY_MAX_MS, LATENCY_MAX_MS)
+}
+
+/// Target playback position for a guest, shifted by the manual latency offset.
+/// Positive values play ahead of the host to compensate for slower outputs.
+fn guest_target(host_pos: Duration, latency_ms: i32) -> Duration {
+    let ms = clamp_latency_ms(latency_ms);
+    if ms >= 0 {
+        host_pos.saturating_add(Duration::from_millis(ms as u64))
+    } else {
+        host_pos.saturating_sub(Duration::from_millis(ms.unsigned_abs() as u64))
+    }
 }
 
 /// Whether a guest drifted far enough from the host to seek. Never for a live
@@ -751,6 +773,43 @@ fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>)
     out
 }
 
+/// Guest: manual playback offset to compensate for slower audio outputs (#1465).
+fn latency_row(app: &mut App, ui: &mut Ui) {
+    let mut v = app.jam.latency_ms as f32;
+    let mut changed = false;
+    setting_row_wide(ui, crate::tr!("jam-latency"), Some(crate::tr!("jam-latency-desc")), 340.0, |ui| {
+        if app.jam.latency_ms != 0 && pill(ui, crate::tr!("extra-reset"), None, false).clicked() {
+            v = 0.0;
+            changed = true;
+        }
+        let label = if app.jam.latency_ms == 0 {
+            "0 ms".to_owned()
+        } else {
+            format!("{:+} ms", app.jam.latency_ms)
+        };
+        ui.add_sized([58.0, 20.0], egui::Label::new(RichText::new(label).font(theme::semibold(13.0)).color(theme::text_dim())));
+        if slider_track(
+            ui,
+            &mut v,
+            (-LATENCY_MAX_MS as f32, LATENCY_MAX_MS as f32, LATENCY_STEP_MS as f32),
+            Some(0.0),
+            160.0,
+            crate::tr!("jam-latency"),
+        )
+        .changed()
+        {
+            changed = true;
+        }
+    });
+    if changed {
+        let next = clamp_latency_ms(v.round() as i32);
+        if next != app.jam.latency_ms {
+            app.jam.latency_ms = next;
+            sync(app);
+        }
+    }
+}
+
 /// Room for the cap's four chips; a longer "Unlimited" in some language widens the row itself.
 const CAP_CHIPS_W: f32 = 300.0;
 
@@ -864,7 +923,7 @@ fn sync(app: &mut App) {
             None => return,
         }
     }
-    let target = tick.position_at(at);
+    let target = guest_target(tick.position_at(at), app.jam.latency_ms);
     if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at.is_some() {
         // The room moved on while our song was still playing: crossfade into the next
         // one, as the host's app did. Joining or resuming cuts over.
@@ -955,7 +1014,8 @@ fn guest_follow(app: &mut App) {
         if !app.is_live()
             && let Some((tick, at)) = &app.jam.last
         {
-            let off = app.audio.status.position().as_millis() as i64 - tick.position_at(*at).as_millis() as i64;
+            let target = guest_target(tick.position_at(*at), app.jam.latency_ms);
+            let off = app.audio.status.position().as_millis() as i64 - target.as_millis() as i64;
             log::info!("jam: song started after {took} ms, {off:+} ms from the host");
         }
         sync(app);
@@ -1205,6 +1265,8 @@ fn room(app: &mut App, ui: &mut Ui) {
                 (false, false) => crate::tr!("jam-host-controls"),
             };
             setting_row(ui, crate::tr!("jam-follow-host"), Some(desc), |_| {});
+            divider(ui);
+            latency_row(app, ui);
         }
         divider(ui);
         let (title, desc, label) = if host {
@@ -1658,5 +1720,22 @@ mod play_now_tests {
         assert!(guest_needs_seek(false, 500, false));
         assert!(!guest_needs_seek(false, 500, true));
         assert!(guest_needs_seek(false, 4_000, true));
+    }
+
+    #[test]
+    fn latency_offset_shifts_guest_target_and_clamps() {
+        use std::time::Duration;
+        use super::{LATENCY_MAX_MS, clamp_latency_ms, guest_target};
+
+        let host = Duration::from_millis(10_000);
+        assert_eq!(guest_target(host, 0), host);
+        assert_eq!(guest_target(host, 150), Duration::from_millis(10_150));
+        assert_eq!(guest_target(host, -200), Duration::from_millis(9_800));
+        // Clamps to [-LATENCY_MAX_MS, LATENCY_MAX_MS].
+        assert_eq!(clamp_latency_ms(999), LATENCY_MAX_MS);
+        assert_eq!(clamp_latency_ms(-999), -LATENCY_MAX_MS);
+        assert_eq!(guest_target(host, 999), Duration::from_millis(10_000 + LATENCY_MAX_MS as u64));
+        // Never underflows at the start of a song.
+        assert_eq!(guest_target(Duration::from_millis(50), -200), Duration::ZERO);
     }
 }

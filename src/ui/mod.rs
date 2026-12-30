@@ -2236,6 +2236,7 @@ impl App {
             _ => {}
         }
         app.jam.name = get("jam_name").unwrap_or_default();
+        app.jam.latency_ms = get("jam_latency_ms").and_then(|v| v.parse().ok()).map_or(0, jam::clamp_latency_ms);
         // Last launch's name, picture and playlists, so they show at once; the account
         // menu and the library replace them when they arrive.
         if app.logged_in
@@ -3832,6 +3833,7 @@ impl App {
         storage.set_string("smart_shuffle_every", self.smart_shuffle_every.to_string());
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
+        storage.set_string("jam_latency_ms", self.jam.latency_ms.to_string());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
             avatar: self.account_avatar.clone(),

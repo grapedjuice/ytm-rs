@@ -27,7 +27,6 @@ themes-installed = مثبّتة
 themes-remove = إزالة
 themes-update-available = يتوفر تحديث
 themes-import = استيراد ملف سمة
-themes-top = أبرز سمات المجتمع
 themes-browse = تصفّح كل السمات
 themes-downloads = { $count ->
     [zero] { $count } تنزيل

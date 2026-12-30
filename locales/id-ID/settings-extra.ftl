@@ -27,7 +27,6 @@ themes-installed = Terpasang
 themes-remove = Hapus
 themes-update-available = Pembaruan tersedia
 themes-import = Impor file tema
-themes-top = Tema teratas dari komunitas
 themes-browse = Jelajahi semua tema
 themes-downloads =
     { $count ->

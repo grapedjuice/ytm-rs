@@ -15,8 +15,10 @@ pub const TEST_SITE: &str = "https://themes.example";
 /// The list's answer is a few dozen themes, each whole and nearly always a few KB, and the
 /// versions' is a line for each theme there: far under this.
 const MAX_LIST_BYTES: usize = 8 * 1024 * 1024;
-/// How many of the most downloaded themes Settings shows.
-pub const TOP: usize = 30;
+/// How many themes a page of a list has, and Settings shows at first. The same for every
+/// page, as the site finds one by how many come before it. The app's own two may be among
+/// them, and aren't shown.
+const PAGE: usize = 30;
 /// The longest a card's name and its maker's are shown, and what's new in a version.
 const MAX_NAME: usize = 60;
 const MAX_OWNER: usize = 40;
@@ -80,6 +82,24 @@ pub fn valid_image(path: &str) -> bool {
     name.len() == 32 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) && matches!(kind, "png" | "jpg" | "webp")
 }
 
+/// The site's lists: every theme there, in one order or another.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sort {
+    /// The most downloaded first.
+    #[default]
+    Popular,
+    /// The newest first.
+    New,
+}
+
+/// A page of one of the site's lists.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub cards: Vec<Card>,
+    /// Whether there's another after it.
+    pub more: bool,
+}
+
 /// A theme in the site's list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Card {
@@ -91,6 +111,8 @@ pub struct Card {
     /// it has one.
     pub image: Option<String>,
     pub downloads: u64,
+    /// When it was first out, in milliseconds since 1970, if the site says.
+    pub published: Option<u64>,
 }
 
 /// The path of the picture of a theme as the site describes it: its maker's, or else the
@@ -106,13 +128,13 @@ fn picture_in(json: &str, slug: &str) -> Option<String> {
     (theme["slug"] == slug).then(|| image_of(theme))?
 }
 
-/// The first `TOP` themes in the list's answer that can be shown: an id a theme may have
-/// that isn't a built-in theme's, once each. A card's other fields are cut to size, and a
-/// picture that isn't the site's own is left out.
-pub fn cards(json: &str) -> Vec<Card> {
-    let Ok(page) = serde_json::from_str::<serde_json::Value>(json) else { return Vec::new() };
+/// The themes in a list's answer that can be shown, a page of them at most: an id a theme may
+/// have that isn't a built-in theme's, once each. A card's other fields are cut to size, and
+/// a picture that isn't the site's own is left out. `None` if it isn't such an answer.
+fn page_in(json: &str) -> Option<Page> {
+    let page = serde_json::from_str::<serde_json::Value>(json).ok()?;
     let mut out: Vec<Card> = Vec::new();
-    for item in page["items"].as_array().map(Vec::as_slice).unwrap_or_default() {
+    for item in page["items"].as_array()? {
         let Some(slug) = item["slug"].as_str().filter(|s| preset::valid_id(s) && !preset::is_builtin(s)) else { continue };
         if out.iter().any(|c| c.slug == slug) {
             continue;
@@ -127,17 +149,23 @@ pub fn cards(json: &str) -> Vec<Card> {
             owner,
             image: image_of(item),
             downloads: item["downloads"].as_u64().unwrap_or(0),
+            published: item["publishedAt"].as_u64().filter(|at| *at > 0),
         });
-        if out.len() == TOP {
+        if out.len() == PAGE {
             break;
         }
     }
-    out
+    Some(Page { cards: out, more: page["more"] == true })
+}
+
+/// The themes in `cards_json`'s text, checked as the site's own answer is.
+pub fn cards(json: &str) -> Vec<Card> {
+    page_in(json).map(|p| p.cards).unwrap_or_default()
 }
 
 /// `cards` as text, for `cards` to read and check again: the list kept on disk.
 pub fn cards_json(cards: &[Card]) -> String {
-    let items: Vec<_> = cards.iter().map(|c| serde_json::json!({ "slug": c.slug, "name": c.name, "owner": { "name": c.owner }, "image": c.image, "downloads": c.downloads })).collect();
+    let items: Vec<_> = cards.iter().map(|c| serde_json::json!({ "slug": c.slug, "name": c.name, "owner": { "name": c.owner }, "image": c.image, "downloads": c.downloads, "publishedAt": c.published })).collect();
     serde_json::json!({ "items": items }).to_string()
 }
 
@@ -221,13 +249,15 @@ pub async fn picture(slug: &str) -> Option<String> {
     picture_in(&answer, slug)
 }
 
-/// The most downloaded themes: never an empty list, which is no answer.
-pub async fn top() -> Result<Vec<Card>, FetchError> {
+/// A page of a list, from 0. The first is never an empty one, which is no answer.
+pub async fn list(sort: Sort, page: usize) -> Result<Page, FetchError> {
     let base = base().ok_or(FetchError::NoSite)?;
-    // The app's own two are in it too.
-    let url = format!("{base}/api/themes?sort=popular&page=0&limit={}", TOP + preset::all().len());
-    let cards = cards(&get(&url, Duration::from_secs(10), MAX_LIST_BYTES).await?);
-    if cards.is_empty() { Err(FetchError::Unreachable) } else { Ok(cards) }
+    let order = match sort {
+        Sort::Popular => "popular",
+        Sort::New => "new",
+    };
+    let url = format!("{base}/api/themes?sort={order}&page={page}&limit={PAGE}");
+    page_in(&get(&url, Duration::from_secs(10), MAX_LIST_BYTES).await?).filter(|p| page > 0 || !p.cards.is_empty()).ok_or(FetchError::Unreachable)
 }
 
 /// The version of every theme there. All of them, so the site isn't told which are here.
@@ -457,9 +487,9 @@ mod tests {
         let json = r##"{ "items": [
             { "slug": "midnight-drive", "name": "  Midnight\n Drive ", "blurb": "x", "tags": ["dark"], "image": "/media/0123456789abcdef0123456789abcdef.webp",
               "body": { "accent": "#fff" }, "official": false, "owner": { "login": "someone", "name": "Some One", "avatar": "https://evil.example/a.png" },
-              "downloads": 1234, "rating": 4.5, "ratings": 2, "publishedAt": "2026-01-01" },
-            { "slug": "no-picture", "name": "", "image": null, "owner": { "login": "someone", "name": "" }, "downloads": -3 },
-            { "slug": "elsewhere", "name": 7, "image": "https://evil.example/x.png", "owner": "nobody", "downloads": "many" },
+              "downloads": 1234, "rating": 4.5, "ratings": 2, "publishedAt": 1798515650948 },
+            { "slug": "no-picture", "name": "", "image": null, "owner": { "login": "someone", "name": "" }, "downloads": -3, "publishedAt": 0 },
+            { "slug": "elsewhere", "name": 7, "image": "https://evil.example/x.png", "owner": "nobody", "downloads": "many", "publishedAt": "2026-01-01" },
             { "slug": "midnight-drive", "name": "Twice" },
             { "slug": "../../evil", "name": "Bad id" },
             { "slug": "Upper", "name": "Bad id" },
@@ -470,21 +500,23 @@ mod tests {
               "body": { "__creators": ["one", "two"] }, "owner": { "login": "Aeri", "name": "Aeri" } },
             { "slug": "not-official", "image": "/media/11111111111111111111111111111111.png", "card": "/media/00000000000000000000000000000000.webp",
               "body": { "__creators": ["someone else"] }, "owner": { "login": "who" } },
-            { "slug": "only-ours", "image": "https://evil.example/x.png", "card": "https://evil.example/y.png" },
+            { "slug": "only-ours", "image": "https://evil.example/x.png", "card": "https://evil.example/y.png", "publishedAt": -1 },
             "not a card",
             null
         ], "more": true, "page": 0, "extra": 1 }"##;
-        let got = cards(json);
+        let page = page_in(json).unwrap();
+        assert!(page.more);
+        let got = page.cards;
         assert_eq!(
             got,
             [
-                Card { slug: "midnight-drive".into(), name: "Midnight Drive".into(), owner: "Some One".into(), image: Some("/media/0123456789abcdef0123456789abcdef.webp".into()), downloads: 1234 },
-                Card { slug: "no-picture".into(), name: "no-picture".into(), owner: "someone".into(), image: None, downloads: 0 },
-                Card { slug: "elsewhere".into(), name: "elsewhere".into(), owner: String::new(), image: None, downloads: 0 },
+                Card { slug: "midnight-drive".into(), name: "Midnight Drive".into(), owner: "Some One".into(), image: Some("/media/0123456789abcdef0123456789abcdef.webp".into()), downloads: 1234, published: Some(1_798_515_650_948) },
+                Card { slug: "no-picture".into(), name: "no-picture".into(), owner: "someone".into(), image: None, downloads: 0, published: None },
+                Card { slug: "elsewhere".into(), name: "elsewhere".into(), owner: String::new(), image: None, downloads: 0, published: None },
                 // By whom its file says, and without a picture of its maker's, the site's.
-                Card { slug: "official".into(), name: "Official".into(), owner: "one, two".into(), image: Some("/media/00000000000000000000000000000000.webp".into()), downloads: 0 },
-                Card { slug: "not-official".into(), name: "not-official".into(), owner: "who".into(), image: Some("/media/11111111111111111111111111111111.png".into()), downloads: 0 },
-                Card { slug: "only-ours".into(), name: "only-ours".into(), owner: String::new(), image: None, downloads: 0 },
+                Card { slug: "official".into(), name: "Official".into(), owner: "one, two".into(), image: Some("/media/00000000000000000000000000000000.webp".into()), downloads: 0, published: None },
+                Card { slug: "not-official".into(), name: "not-official".into(), owner: "who".into(), image: Some("/media/11111111111111111111111111111111.png".into()), downloads: 0, published: None },
+                Card { slug: "only-ours".into(), name: "only-ours".into(), owner: String::new(), image: None, downloads: 0, published: None },
             ]
         );
         // Kept on disk and read again, it's the same list.
@@ -552,10 +584,10 @@ mod tests {
     }
 
     #[test]
-    fn a_list_is_cut_to_the_top_few_and_its_text_to_size() {
+    fn a_list_is_cut_to_a_page_and_its_text_to_size() {
         let items: Vec<String> = (0..50).map(|i| format!(r#"{{ "slug": "theme-{i}", "name": "{}", "owner": {{ "login": "{}" }} }}"#, "n".repeat(500), "o".repeat(500))).collect();
         let got = cards(&format!(r#"{{ "items": [{}] }}"#, items.join(",")));
-        assert_eq!(got.len(), TOP);
+        assert_eq!(got.len(), PAGE);
         assert_eq!(got[0].slug, "theme-0");
         assert!(got.iter().all(|c| c.name.chars().count() == MAX_NAME && c.owner.chars().count() == MAX_OWNER));
         assert!(got[0].name.ends_with('…'));
@@ -565,6 +597,21 @@ mod tests {
     fn no_list_is_no_cards() {
         for json in ["", "null", "[]", "{}", r#"{ "items": null }"#, r#"{ "items": {} }"#, r#"{ "items": [] }"#, "<html>502</html>"] {
             assert!(cards(json).is_empty(), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_page_says_whether_there_is_another() {
+        let more = |json: &str| page_in(json).map(|p| p.more);
+        assert_eq!(more(r#"{ "items": [], "more": true, "page": 3 }"#), Some(true));
+        assert_eq!(more(r#"{ "items": [], "more": false }"#), Some(false));
+        for none in [r#"{ "items": [] }"#, r#"{ "items": [], "more": "yes" }"#, r#"{ "items": [], "more": 1 }"#] {
+            assert_eq!(more(none), Some(false), "{none}");
+        }
+        // Only the app's own on it: a page all the same, and the list goes on.
+        assert_eq!(page_in(r#"{ "items": [{ "slug": "classic" }], "more": true }"#), Some(Page { cards: Vec::new(), more: true }));
+        for bad in ["", "<html>502</html>", "{}", r#"{ "items": null, "more": true }"#] {
+            assert_eq!(page_in(bad), None, "{bad}");
         }
     }
 }

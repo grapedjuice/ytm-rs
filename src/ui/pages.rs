@@ -4255,21 +4255,23 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         let folder = cache_dir.display().to_string();
-        let row = setting_row_response(ui, tr!("settings-audio-cache-folder"), Some(&folder), 290.0, |ui| {
-            if pill(ui, tr!("settings-change"), None, false).clicked() {
-                crate::audio_cache::pick_folder(ui.ctx(), &data_dir);
+        let cap = app.audio_cache.then(|| crate::audio_cache::cap_bytes(app.audio_cache_gb));
+        let change = tr!("settings-change");
+        let open = tr!("settings-open");
+        let reset = tr!("settings-audio-cache-folder-reset");
+        let buttons: Vec<&str> = [Some(change), Some(open), cache_dir_custom.then_some(reset)].into_iter().flatten().collect();
+        let row = setting_row_response(ui, tr!("settings-audio-cache-folder"), Some(&folder), &buttons, 290.0, |ui| {
+            if pill(ui, change, None, false).clicked() {
+                crate::audio_cache::pick_folder(ui.ctx(), &data_dir, cap);
             }
             ui.add_space(6.0);
-            if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
+            if pill(ui, open, Some(icon::FOLDER_OPEN), false).clicked() {
                 crate::audio_cache::open_folder(&data_dir);
             }
             if cache_dir_custom {
                 ui.add_space(6.0);
-                if pill(ui, tr!("settings-audio-cache-folder-reset"), None, false).clicked() {
-                    if let Err(e) = crate::audio_cache::set_dir(&data_dir, None) {
-                        log::warn!("audio cache: couldn't reset the folder: {e}");
-                    }
-                    ui.ctx().request_repaint();
+                if pill(ui, reset, None, false).clicked() {
+                    crate::audio_cache::reset_folder(ui.ctx(), &data_dir, cap);
                 }
             }
         });

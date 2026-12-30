@@ -22,6 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::model::Track;
@@ -78,31 +79,76 @@ fn codec_name(c: Codec) -> &'static str {
     }
 }
 
+/// Where the setting resolved, kept in memory: after the first read, drawing Settings or
+/// looking a song up never touches the chosen folder (a sleeping or missing drive).
+#[derive(Clone)]
+struct Choice {
+    /// The folder that holds `audio_cache`: the data folder unless another was chosen.
+    base: PathBuf,
+    /// Whether `base` is another place than the data folder.
+    custom: bool,
+    /// When custom, the data folder's own `audio_cache`, where songs kept before the
+    /// change may still be, unless the chosen `audio_cache` is that same folder (a link
+    /// to it, say), which is then counted once and no old folder is returned.
+    old: Option<PathBuf>,
+}
+
+static CHOICES: RwLock<Option<HashMap<PathBuf, Choice>>> = RwLock::new(None);
+
+fn default_choice(data_dir: &Path) -> Choice {
+    Choice { base: data_dir.to_path_buf(), custom: false, old: None }
+}
+
+fn custom_choice(data_dir: &Path, base: PathBuf) -> Choice {
+    let active = base.join(DIR);
+    let old = data_dir.join(DIR);
+    let old = (!same_folder(&active, &old)).then_some(old);
+    Choice { base, custom: true, old }
+}
+
+/// Read the setting from the data folder, like the rest of the settings that belong to
+/// this computer. Only called the first time a data folder is asked about, and when the
+/// choice changes.
+fn read_choice(data_dir: &Path) -> Choice {
+    if let Ok(raw) = std::fs::read_to_string(data_dir.join(SETTING)) {
+        let picked = PathBuf::from(raw);
+        if !picked.as_os_str().is_empty() && !same_folder(&picked, data_dir) {
+            return custom_choice(data_dir, picked);
+        }
+    }
+    default_choice(data_dir)
+}
+
+/// The choice for `data_dir`, from memory once known.
+fn choice(data_dir: &Path) -> Choice {
+    {
+        let choices = CHOICES.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(choice) = choices.as_ref().and_then(|m| m.get(data_dir)) {
+            return choice.clone();
+        }
+    }
+    let loaded = read_choice(data_dir);
+    let mut choices = CHOICES.write().unwrap_or_else(|e| e.into_inner());
+    // A folder change may have resolved it while this read the setting from disk.
+    choices.get_or_insert_with(HashMap::new).entry(data_dir.to_owned()).or_insert(loaded).clone()
+}
+
+fn remember_choice(data_dir: &Path, resolved: Choice) {
+    CHOICES.write().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(data_dir.to_owned(), resolved);
+}
+
 /// The folder songs are kept in: `audio_cache` in the data folder, or in the place
 /// Settings chose for it.
 pub fn dir(data_dir: &Path) -> PathBuf {
-    base_dir(data_dir).join(DIR)
-}
-
-/// The folder that holds `audio_cache`: the data folder, unless Settings chose another.
-fn base_dir(data_dir: &Path) -> PathBuf {
-    custom_base(data_dir).unwrap_or_else(|| data_dir.to_path_buf())
+    choice(data_dir).base.join(DIR)
 }
 
 /// The active cache folder and, when another place is chosen, the data folder's own
-/// `audio_cache`, where songs kept before the change may still be. One reading of the
-/// setting, so both describe the same choice. When the chosen `audio_cache` is the data
-/// folder's own (a link to it, say), it's counted once and no old folder is returned.
+/// `audio_cache`, where songs kept before the change may still be. Both come from one
+/// resolved choice.
 pub fn folders(data_dir: &Path) -> (PathBuf, Option<PathBuf>) {
-    match custom_base(data_dir) {
-        Some(base) => {
-            let active = base.join(DIR);
-            let old = data_dir.join(DIR);
-            let old = (!same_folder(&active, &old)).then_some(old);
-            (active, old)
-        }
-        None => (data_dir.join(DIR), None),
-    }
+    let choice = choice(data_dir);
+    (choice.base.join(DIR), if choice.custom { choice.old } else { None })
 }
 
 /// Whether `a` and `b` name the same folder: as spelled, or by where they lead when both
@@ -118,17 +164,9 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// The chosen place, when it isn't the data folder. Read from the data folder, like the
-/// rest of the settings that belong to this computer.
-fn custom_base(data_dir: &Path) -> Option<PathBuf> {
-    let raw = std::fs::read_to_string(data_dir.join(SETTING)).ok()?;
-    let picked = PathBuf::from(raw);
-    (!picked.as_os_str().is_empty() && !same_folder(&picked, data_dir)).then_some(picked)
-}
-
 /// Whether Settings chose another place for the kept songs.
 pub fn custom(data_dir: &Path) -> bool {
-    custom_base(data_dir).is_some()
+    choice(data_dir).custom
 }
 
 /// Held while a folder is being read for a write or clear, and taken alone while Settings
@@ -146,11 +184,20 @@ fn changing_folder() -> std::sync::RwLockWriteGuard<'static, ()> {
 
 /// Keep songs under `chosen` (in its own `audio_cache` folder), or the data folder when
 /// it's `None` (or the data folder itself). The cache folder is created when missing.
-/// Writes under way finish first. Blocking.
+/// Writes under way finish first. Songs kept in the folder left behind move to the new
+/// one. Blocking: run it off the UI thread (`pick_folder` and `reset_folder` do).
+#[cfg(test)]
 pub fn set_dir(data_dir: &Path, chosen: Option<&Path>) -> std::io::Result<()> {
+    set_dir_with_cap(data_dir, chosen, None)
+}
+
+/// `set_dir`, trimming the new active folder to `cap` bytes when one is given. Blocking:
+/// run it off the UI thread.
+pub fn set_dir_with_cap(data_dir: &Path, chosen: Option<&Path>, cap: Option<u64>) -> std::io::Result<()> {
     let _folder = changing_folder();
+    let old = choice(data_dir);
     let setting = data_dir.join(SETTING);
-    match chosen.filter(|base| !same_folder(base, data_dir)) {
+    let base = match chosen.filter(|base| !same_folder(base, data_dir)) {
         Some(base) => {
             let cache_folder = base.join(DIR);
             if crate::cache::is_cleared_folder(data_dir, base) || crate::cache::is_cleared_folder(data_dir, &cache_folder) {
@@ -163,27 +210,142 @@ pub fn set_dir(data_dir: &Path, chosen: Option<&Path>) -> std::io::Result<()> {
             let Some(text) = base.to_str() else {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the chosen folder's path isn't valid UTF-8"));
             };
-            std::fs::create_dir_all(base.join(DIR))?;
-            crate::cache::write_atomic(&setting, text.as_bytes())
+            std::fs::create_dir_all(&cache_folder)?;
+            crate::cache::write_atomic(&setting, text.as_bytes())?;
+            Some(base.to_path_buf())
         }
-        None => match std::fs::remove_file(&setting) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        },
+        None => {
+            match std::fs::remove_file(&setting) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            None
+        }
+    };
+    let new = match base {
+        Some(base) => custom_choice(data_dir, base),
+        None => default_choice(data_dir),
+    };
+    let (old_active, new_active) = (old.base.join(DIR), new.base.join(DIR));
+    if !same_folder(&old_active, &new_active) {
+        move_cache(&old_active, &new_active);
     }
+    remember_choice(data_dir, new);
+    if let Some(cap) = cap.filter(|&cap| cap > 0) {
+        let (evicted, left) = crate::cache::trim(&new_active, EXT, cap, app_file, |_, _| false);
+        log::info!("songs kept on disk: {evicted} trimmed to fit {cap} bytes after a folder change, {left} bytes kept");
+    }
+    Ok(())
+}
+
+/// Move the songs kept in `from` into `to`, merging their names into `to`'s. Leftovers
+/// of unfinished writes go; anything that isn't the cache's stays where it is. A song
+/// `to` already has stays there, and its old copy goes. Blocking.
+fn move_cache(from: &Path, to: &Path) {
+    let Ok(entries) = std::fs::read_dir(from) else { return };
+    if let Err(e) = std::fs::create_dir_all(to) {
+        log::warn!("audio cache: couldn't make {}: {e}", to.display());
+        return;
+    }
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else { continue };
+        if !file_type.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        if !app_file(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(text) = name.to_str() else { continue };
+        if text == NAMES {
+            continue;
+        }
+        if let Some(id) = text.strip_suffix(EXT) {
+            if !valid_id(id) {
+                continue;
+            }
+            let dest = to.join(&name);
+            if dest.exists() {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            if let Err(e) = move_file(&path, &dest) {
+                log::warn!("audio cache: couldn't move {} into {}: {e}; deleting it", path.display(), to.display());
+                let _ = std::fs::remove_file(&path);
+            }
+        } else {
+            // A spare of an unfinished write; the folder change waited for writes to end.
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    merge_names(from, to);
+    // Only when the old folder has nothing else in it.
+    let _ = std::fs::remove_dir(from);
+}
+
+/// Move `from` to `to`, which isn't there. Across drives the file is copied beside `to`
+/// first and then moved in, so an unfinished copy never takes the song's name. Blocking.
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    static MOVES: AtomicU64 = AtomicU64::new(0);
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    let tmp = to.with_extension(format!("{}.{}.tmp", std::process::id(), MOVES.fetch_add(1, Ordering::Relaxed)));
+    let copied = std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to));
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    let _ = std::fs::remove_file(from);
+    Ok(())
+}
+
+/// Carry the names kept in `from` over to `to`: the new folder's name for a song both
+/// know stays, and only songs in `to` are listed. Then `from`'s list goes. Blocking.
+fn merge_names(from: &Path, to: &Path) {
+    let old_path = from.join(NAMES);
+    if !old_path.exists() {
+        return;
+    }
+    let _naming = NAMING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut names = names_in(to);
+    for (id, track) in names_in(from) {
+        if kept_in(to, &id) {
+            names.entry(id).or_insert(track);
+        }
+    }
+    names.retain(|id, _| kept_in(to, id));
+    let written = serde_json::to_vec(&names).map_err(std::io::Error::other).and_then(|json| crate::cache::write_atomic(&to.join(NAMES), &json));
+    if let Err(e) = written {
+        log::warn!("audio cache: couldn't merge kept song names into {}: {e}", to.display());
+    }
+    let _ = std::fs::remove_file(&old_path);
 }
 
 /// Ask for a place for the cache folder (the system picker, on its own thread).
-pub fn pick_folder(ctx: &egui::Context, data_dir: &Path) {
+pub fn pick_folder(ctx: &egui::Context, data_dir: &Path, cap: Option<u64>) {
     let (ctx, data_dir) = (ctx.clone(), data_dir.to_owned());
     std::thread::spawn(move || {
-        let current = base_dir(&data_dir);
+        let current = choice(&data_dir).base;
         if let Some(picked) = crate::ui::picking(|| rfd::FileDialog::new().set_title(crate::tr!("settings-audio-cache-folder")).set_directory(&current).pick_folder()) {
-            if let Err(e) = set_dir(&data_dir, Some(&picked)) {
+            if let Err(e) = set_dir_with_cap(&data_dir, Some(&picked), cap) {
                 log::warn!("audio cache: couldn't use {}: {e}", picked.display());
             }
             ctx.request_repaint();
         }
+    });
+}
+
+/// Put the cache folder back in the data folder, on its own thread: waiting for writes
+/// under way and moving the songs kept in the chosen folder must not hold up a frame.
+pub fn reset_folder(ctx: &egui::Context, data_dir: &Path, cap: Option<u64>) {
+    let (ctx, data_dir) = (ctx.clone(), data_dir.to_owned());
+    std::thread::spawn(move || {
+        if let Err(e) = set_dir_with_cap(&data_dir, None, cap) {
+            log::warn!("audio cache: couldn't reset the folder: {e}");
+        }
+        ctx.request_repaint();
     });
 }
 
@@ -855,17 +1017,21 @@ mod tests {
     }
 
     #[test]
-    fn songs_in_the_old_folder_dont_show_up_in_the_new_one() {
+    fn songs_in_the_old_folder_move_to_the_new_one() {
         let d = data_dir("old-folder");
         let place = d.join("chosen");
         let s = finished(mp4(1000), Origin::Stream);
         store(&d, "old", &s, epoch(&d), || false).unwrap();
+        remember(&d, &song("old", "Old"));
         set_dir(&d, Some(&place)).unwrap();
-        assert!(open(&d, "old", false).is_none(), "the new folder starts empty");
+        assert!(open(&d, "old", false).is_some(), "the song moved to the new folder");
+        assert!(!d.join(DIR).join("old.cache").exists(), "nothing stayed in the old folder");
+        assert_eq!(tracks(&d), [song("old", "Old")], "its name moved with it");
         store(&d, "new", &s, epoch(&d), || false).unwrap();
         set_dir(&d, None).unwrap();
-        assert!(open(&d, "old", false).is_some());
-        assert!(open(&d, "new", false).is_none());
+        assert!(open(&d, "old", false).is_some(), "and back to the data folder");
+        assert!(open(&d, "new", false).is_some());
+        assert!(!place.join(DIR).join("new.cache").exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -908,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn names_stay_with_the_folder_the_song_was_kept_in() {
+    fn names_follow_their_songs_between_folders() {
         let d = data_dir("names-folders");
         let (a, b) = (d.join("a"), d.join("b"));
         let s = finished(mp4(1000), Origin::Stream);
@@ -916,19 +1082,118 @@ mod tests {
         store(&d, "in-a", &s, epoch(&d), || false).unwrap();
         remember(&d, &song("in-a", "In A"));
         set_dir(&d, Some(&b)).unwrap();
+        assert_eq!(tracks(&d), [song("in-a", "In A")], "the name went along to B");
+        assert!(!a.join(DIR).join("in-a.cache").exists());
+        assert!(!names_in(&a.join(DIR)).contains_key("in-a"));
+        assert!(names_in(&b.join(DIR)).contains_key("in-a"));
         store(&d, "in-b", &s, epoch(&d), || false).unwrap();
         remember(&d, &song("in-b", "In B"));
-        assert_eq!(tracks(&d), [song("in-b", "In B")]);
-        assert!(!names_in(&b.join(DIR)).contains_key("in-a"));
-        assert!(names_in(&a.join(DIR)).contains_key("in-a"));
-        set_dir(&d, Some(&a)).unwrap();
-        assert_eq!(tracks(&d), [song("in-a", "In A")]);
-        // A song noted in the default folder doesn't touch the names in B.
         set_dir(&d, None).unwrap();
+        let mut listed = tracks(&d);
+        listed.sort_by(|x, y| x.id.cmp(&y.id));
+        assert_eq!(listed, [song("in-a", "In A"), song("in-b", "In B")]);
+        // A song noted in the default folder moves along with the others and doesn't
+        // leave its name behind in the default folder's list.
         store(&d, "in-default", &s, epoch(&d), || false).unwrap();
         remember(&d, &song("in-default", "In Default"));
         set_dir(&d, Some(&b)).unwrap();
-        assert_eq!(tracks(&d), [song("in-b", "In B")]);
+        let mut listed = tracks(&d);
+        listed.sort_by(|x, y| x.id.cmp(&y.id));
+        assert_eq!(listed, [song("in-a", "In A"), song("in-b", "In B"), song("in-default", "In Default")]);
+        assert!(!names_in(&d.join(DIR)).contains_key("in-default"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_chosen_folder_is_kept_in_memory() {
+        let d = data_dir("memory-choice");
+        let place = d.join("place");
+        set_dir(&d, Some(&place)).unwrap();
+        // Changing the setting file behind the cache's back doesn't send lookups to disk.
+        std::fs::write(d.join(SETTING), d.join("elsewhere").to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(dir(&d), place.join(DIR));
+        assert!(custom(&d));
+        // Choosing again through the API does update it.
+        set_dir(&d, None).unwrap();
+        assert_eq!(dir(&d), d.join(DIR));
+        assert!(!custom(&d));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn moving_merges_names_and_keeps_the_new_folders_copy_of_a_song() {
+        let d = data_dir("merge-old");
+        let place = d.join("already");
+        let old_cache = d.join(DIR);
+        let new_cache = place.join(DIR);
+        // The folder that will be chosen already has a song, and a newer copy of another.
+        write_kept(&new_cache, "both", 2000);
+        write_kept(&new_cache, "there", 1000);
+        write_names(&new_cache, &[song("both", "Newer Both"), song("there", "There")]);
+        // The active folder has its own copy of `both`, a song only it has, a stale spare
+        // and a file that isn't the cache's.
+        write_kept(&old_cache, "both", 1000);
+        write_kept(&old_cache, "only-old", 1000);
+        write_names(&old_cache, &[song("both", "Older Both"), song("only-old", "Only Old"), song("gone", "Gone")]);
+        std::fs::write(old_cache.join("only-old.123.4.tmp"), b"half").unwrap();
+        std::fs::write(old_cache.join("notes.txt"), b"not ours").unwrap();
+        set_dir(&d, Some(&place)).unwrap();
+        assert_eq!(open(&d, "both", false).unwrap().bytes().unwrap().len(), 2000, "the destination's copy stayed");
+        assert_eq!(open(&d, "only-old", false).unwrap().bytes().unwrap().len(), 1000);
+        let names = names_in(&new_cache);
+        assert_eq!(names.keys().cloned().collect::<HashSet<_>>(), HashSet::from(["both".to_owned(), "there".to_owned(), "only-old".to_owned()]));
+        assert_eq!(names["both"].title, "Newer Both");
+        assert_eq!(names["only-old"].title, "Only Old");
+        assert!(!names.contains_key("gone"), "names of songs not kept in the new folder don't linger");
+        assert!(!old_cache.join("only-old.123.4.tmp").exists());
+        assert!(!old_cache.join(NAMES).exists());
+        assert!(old_cache.join("notes.txt").exists(), "a file that isn't the cache's stays");
+        assert!(old_cache.exists(), "the folder stays while it holds other files");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn songs_moved_to_the_new_folder_are_trimmed_to_the_cap() {
+        let d = data_dir("move-trim");
+        let place = d.join("place");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        let s = finished(mp4(1000), Origin::Stream);
+        for (i, id) in ["trim-a", "trim-b", "trim-c"].iter().enumerate() {
+            store(&d, id, &s, epoch(&d), || false).unwrap();
+            let f = std::fs::File::options().write(true).open(d.join(DIR).join(format!("{id}.cache"))).unwrap();
+            f.set_modified(old + std::time::Duration::from_secs(i as u64 * 60)).unwrap();
+        }
+        let one = std::fs::metadata(d.join(DIR).join("trim-a.cache")).unwrap().len();
+        set_dir_with_cap(&d, Some(&place), Some(one * 2)).unwrap();
+        let cache = place.join(DIR);
+        assert!(cache.join("trim-b.cache").exists() && cache.join("trim-c.cache").exists(), "the newest two fit");
+        assert!(!cache.join("trim-a.cache").exists(), "the least recently played one was trimmed in the new folder");
+        assert!(!d.join(DIR).join("trim-a.cache").exists() && !d.join(DIR).join("trim-c.cache").exists(), "nothing left behind in the old folder");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn reset_moves_the_choice_off_the_calling_thread() {
+        let d = data_dir("reset-thread");
+        let place = d.join("place");
+        let s = finished(mp4(1000), Origin::Stream);
+        set_dir(&d, Some(&place)).unwrap();
+        store(&d, "kept", &s, epoch(&d), || false).unwrap();
+        remember(&d, &song("kept", "Kept"));
+        let ctx = egui::Context::default();
+        reset_folder(&ctx, &d, None);
+        let mut reset = false;
+        for _ in 0..500 {
+            if !custom(&d) {
+                reset = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(reset, "the reset ran on its own thread");
+        assert_eq!(dir(&d), d.join(DIR));
+        assert!(open(&d, "kept", false).is_some(), "the song moved back to the data folder");
+        assert_eq!(tracks(&d), [song("kept", "Kept")]);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -1039,6 +1304,20 @@ mod tests {
 
     fn song(id: &str, title: &str) -> Track {
         Track { id: id.into(), title: title.into(), ..Track::default() }
+    }
+
+    /// A valid kept song put straight into a cache folder, `audio_len` bytes of audio.
+    fn write_kept(cache: &Path, id: &str, audio_len: usize) {
+        std::fs::create_dir_all(cache).unwrap();
+        let header = Header { video_id: id.into(), codec: "aac".into(), itag: Some(140), kbps: Some(128), sample_rate: None, duration_ms: 180_000, loudness_db: None, premium: false, saved_at: 1 };
+        std::fs::write(cache.join(format!("{id}{EXT}")), encode(&header, &mp4(audio_len))).unwrap();
+    }
+
+    /// A folder's `tracks.json`, written straight.
+    fn write_names(cache: &Path, tracks: &[Track]) {
+        std::fs::create_dir_all(cache).unwrap();
+        let names: HashMap<String, Track> = tracks.iter().cloned().map(|t| (t.id.clone(), t)).collect();
+        std::fs::write(cache.join(NAMES), serde_json::to_vec(&names).unwrap()).unwrap();
     }
 
     #[test]

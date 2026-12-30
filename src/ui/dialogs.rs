@@ -206,6 +206,7 @@ impl App {
         use egui::vec2;
         let Some(code) = self.phones.code() else { return false };
         let reached_at = self.phones.reached_at();
+        let firewall = firewall_note(self.phones.port());
         let accent = self.accent_color();
         let id = egui::Id::unique("pair-phone");
         widgets::modal_extras(ctx, id);
@@ -238,6 +239,10 @@ impl App {
                 if !reached_at.is_empty() {
                     ui.add_space(14.0);
                     let line = crate::tr!("dialog-pair-phone-address", count = reached_at.len(), address = reached_at.join(", "));
+                    ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(line).font(theme::regular(12.0)).color(theme::text_faint())).wrap()));
+                }
+                if let Some(line) = firewall {
+                    ui.add_space(8.0);
                     ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(line).font(theme::regular(12.0)).color(theme::text_faint())).wrap()));
                 }
                 ui.add_space(18.0);
@@ -1018,6 +1023,12 @@ fn manual_lyrics_window<'open>(video_id: &str, size: egui::Vec2, open: &'open mu
         .open(open)
 }
 
+/// What the pairing dialog says of a firewall that keeps phones out of `port`. Only on Linux:
+/// there it does so without a word, while Windows and macOS ask to let the app through.
+fn firewall_note(port: Option<u16>) -> Option<String> {
+    port.filter(|_| cfg!(target_os = "linux")).map(|port| crate::tr!("dialog-pair-phone-firewall", port = port))
+}
+
 /// Cancel, an optional middle pill and a primary button, right-aligned:
 /// (primary clicked, middle clicked, cancel clicked).
 /// Whether the lyrics search stays open: not once another song plays, its body is done
@@ -1629,7 +1640,14 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, forget_account, lyrics_search_stays, read_import_file};
+    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, firewall_note, forget_account, lyrics_search_stays, read_import_file};
+
+    /// The port as it's typed for a firewall, not as "26,541".
+    #[test]
+    fn the_pairing_window_tells_which_port_to_allow() {
+        assert_eq!(firewall_note(Some(26541)).is_some_and(|note| note.contains(" 26541 ")), cfg!(target_os = "linux"));
+        assert_eq!(firewall_note(None), None);
+    }
 
     /// Another song playing closes the lyrics search, even when its body (drawn or not)
     /// has nothing to say.

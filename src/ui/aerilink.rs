@@ -20,7 +20,7 @@ use crate::sources::{AddError, UserSource, shown};
 
 use super::hidden::Hidden;
 use super::lyrics_ask::STALLED;
-use super::pages::{divider, setting_row, settings_section, toggle};
+use super::pages::{divider, setting_row, setting_row_buttons, settings_section, toggle};
 use super::queue::Entry;
 use super::responses::remote_move;
 use super::song_sound::Eq;
@@ -71,6 +71,8 @@ struct Phone {
     control: bool,
     /// What it last said it plays, and when.
     last: Option<(There, Instant)>,
+    /// Since when it has been sounding, by that.
+    sounding: there::Sounding,
     /// The number of the last thing asked of it.
     asked: u64,
 }
@@ -299,6 +301,11 @@ impl Phones {
     /// Where this computer is reached, to type on a phone that doesn't list it.
     pub(super) fn reached_at(&self) -> Vec<String> {
         self.link.reached_at()
+    }
+
+    /// The port it's reached on, for a firewall to let through.
+    pub(super) fn port(&self) -> Option<u16> {
+        self.link.port()
     }
 
     pub(super) fn new_code(&self) {
@@ -675,7 +682,7 @@ impl App {
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
                 Event::Open { serial, id, name, kinds, since, speed, comes, control } => {
                     let place = self.phones.place.opened(&id, serial, Instant::now());
-                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0 });
+                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, sounding: Default::default(), asked: 0 });
                     self.phones.due = true;
                     match place {
                         true if control => self.phones.link.send(serial, &crate::aerilink::watch_message(true)),
@@ -728,6 +735,7 @@ impl App {
             Ask::There(there) => {
                 if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
                     p.last = Some(((*there).clone(), now));
+                    p.sounding.hear(&there, now);
                 }
                 // What was turned here a moment ago isn't in it yet.
                 self.phone_knobs();
@@ -1658,7 +1666,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         }
         divider(ui);
         let mut pair = false;
-        setting_row(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), |ui| {
+        setting_row_buttons(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), &[tr!("settings-link-show-code")], |ui| {
             pair = pill(ui, tr!("settings-link-show-code"), None, false).clicked();
         });
         if pair {
@@ -1764,7 +1772,7 @@ mod tests {
     }
 
     fn phone(serial: u64) -> Phone {
-        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0 }
+        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, sounding: Default::default(), asked: 0 }
     }
 
     /// A phone that says the music plays there now hears that it stopped here, with that

@@ -333,6 +333,9 @@ fn main() -> eframe::Result {
                 }
                 ui::set_titlebar_hwnd(h, gl_vendor.as_deref());
                 ui::set_mini_hwnd(h);
+                if !background {
+                    ui::open_on_own_monitor(cc.storage, ctx.zoom_factor());
+                }
                 backdrop::prepare(h);
                 // eframe sets only the small icon; the taskbar button wants the big one.
                 appicon::set_window_icon(appicon::get(appicon::load(backend.data_dir())));

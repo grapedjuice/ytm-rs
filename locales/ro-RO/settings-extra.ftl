@@ -27,7 +27,6 @@ themes-installed = Instalate
 themes-remove = Elimină
 themes-update-available = Actualizare disponibilă
 themes-import = Importă o temă din fișier
-themes-top = Cele mai populare teme ale comunității
 themes-browse = Vezi toate temele
 themes-downloads = { $count ->
         [one] O descărcare

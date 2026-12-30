@@ -1111,6 +1111,8 @@ pub struct App {
     lyrics_hide_bar: bool,
     bar_away: f32,
     bar_held: f64,
+    /// Now playing's cover goes without the song's title and artist while lyrics show.
+    lyrics_hide_title: bool,
     /// Now playing has the room for that, open or not, as of the last frame.
     np_beside_fits: bool,
     reactive_bg: bool,
@@ -1791,7 +1793,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
-            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen"))),
+            themes: theme_store::Themes::new(theme_updates::Updates::load(get("theme_updates_seen")), get("new_themes_seen").and_then(|v| v.parse().ok())),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -2008,6 +2010,7 @@ impl App {
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
             bar_away: 0.0,
             bar_held: 0.0,
+            lyrics_hide_title: get("lyrics_hide_title").is_some_and(|v| v == "1"),
             np_beside_fits: true,
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
@@ -3949,6 +3952,9 @@ impl App {
             storage.set_string("update_seen", v.clone());
         }
         storage.set_string("theme_updates_seen", self.themes.updates.seen_text());
+        if let Some(at) = self.themes.new_seen {
+            storage.set_string("new_themes_seen", at.to_string());
+        }
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
@@ -3983,6 +3989,7 @@ impl App {
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
         storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
+        storage.set_string("lyrics_hide_title", b(self.lyrics_hide_title));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));
@@ -4374,6 +4381,30 @@ struct SavedGeometry {
     outer_position_pixels: Option<egui::Pos2>,
     scale_factor: f32,
     inner_size_points: egui::Vec2,
+}
+
+impl SavedWindow {
+    /// Its normal place in physical pixels. None in full screen, which is on a monitor
+    /// of its own.
+    fn place(&self, zoom: f32) -> Option<egui::Rect> {
+        let g = &self.normal_geometry;
+        let pos = g.outer_position_pixels.filter(|_| !self.fullscreen)?;
+        Some(egui::Rect::from_min_size(pos, g.inner_size_points * g.scale_factor * zoom))
+    }
+}
+
+/// Before the first frame: a window eframe opened on another monitor than its saved place is
+/// on goes back there. eframe counts the saved size at each monitor's own scale when it looks
+/// for the one the window was on, so a TV at 300% beside it can win (#1580). Nothing where
+/// that monitor is gone, or where the app can't ask (not Windows).
+pub fn open_on_own_monitor(storage: Option<&dyn eframe::Storage>, zoom: f32) {
+    let Some(w) = storage.and_then(|s| eframe::get_value::<SavedWindow>(s, "window")) else { return };
+    let Some(place) = w.place(zoom) else { return };
+    let (Some(area), Some(here)) = (crate::fullscreen::work_area_at(place), crate::fullscreen::work_area()) else { return };
+    if area != here {
+        log::info!("window opened on {here:?}, but its place {place:?} is on {area:?}; moving it there");
+        crate::fullscreen::move_to_monitor(area, place, w.normal_geometry.inner_size_points * zoom, w.maximized);
+    }
 }
 
 /// eframe notes a window's normal place only when it saves, and keeps that one while the
@@ -4787,7 +4818,7 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::{centered_in, keep_maximized_on, reset_size, too_big};
+    use super::{SavedWindow, centered_in, keep_maximized_on, reset_size, too_big};
     use eframe::Storage as _;
     use egui::{Rect, pos2, vec2};
 
@@ -4831,6 +4862,20 @@ mod window_tests {
             keep_maximized_on(&mut s, area);
             assert_eq!(s.get_string("window"), Some(window));
         }
+    }
+
+    #[test]
+    fn a_saved_place_is_in_pixels_at_its_own_scale_and_zoom() {
+        let saved = |pos: &str, fullscreen: bool| {
+            let mut s = Strings::default();
+            s.set_string("window", format!("(normal_geometry:(outer_position_pixels:{pos},scale_factor:1.5,inner_size_points:(x:1200.0,y:780.0)),fullscreen:{fullscreen},maximized:false)"));
+            eframe::get_value::<SavedWindow>(&s, "window").unwrap()
+        };
+        let at = "Some((x:-19.0,y:36.0))";
+        assert_eq!(saved(at, false).place(1.0), Some(Rect::from_min_size(pos2(-19.0, 36.0), vec2(1800.0, 1170.0))));
+        assert_eq!(saved(at, false).place(2.0).map(|r| r.size()), Some(vec2(3600.0, 2340.0)));
+        assert_eq!(saved(at, true).place(1.0), None);
+        assert_eq!(saved("None", false).place(1.0), None);
     }
 
     #[test]

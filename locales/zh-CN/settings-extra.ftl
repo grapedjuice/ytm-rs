@@ -27,7 +27,6 @@ themes-installed = 已安装
 themes-remove = 移除
 themes-update-available = 有可用更新
 themes-import = 导入主题文件
-themes-top = 社区热门主题
 themes-browse = 浏览全部主题
 themes-downloads =
     { $count ->

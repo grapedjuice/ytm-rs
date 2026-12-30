@@ -11,6 +11,8 @@ nav-artists = Artiști
 nav-podcasts = Podcasturi
 nav-history = Istoric
 nav-uploads = Fișiere încărcate
+# The songs Recognize song found, a tab of the Library.
+nav-recognized = Identificate
 nav-listen-together = Ascultați împreună
 nav-expand-sidebar = Extinde bara laterală
 nav-resize-sidebar = Redimensionează bara laterală
@@ -75,6 +77,7 @@ nav-library-sign-in = Conectează-te pentru a vedea playlisturile, piesele aprec
 nav-upload-music = Încarcă muzică
 nav-upload-drop = Sau trage fișiere audio oriunde în fereastră. Formate acceptate: MP3, M4A, FLAC, OGG și WMA.
 nav-no-uploads = Încă nu ai încărcat nimic
+nav-no-recognized = Nu ai identificat încă nicio piesă. Apasă pe pictograma cu căști din bara de căutare în timp ce se redă o piesă în altă aplicație.
 nav-open-folder = Deschide dosarul
 nav-kept-playlists = Playlisturi păstrate offline
 nav-all-downloads = Toate descărcările

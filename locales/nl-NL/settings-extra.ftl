@@ -27,7 +27,6 @@ themes-installed = Geïnstalleerd
 themes-remove = Verwijderen
 themes-update-available = Update beschikbaar
 themes-import = Themabestand importeren
-themes-top = Topthema’s van de community
 themes-browse = Alle thema’s bekijken
 themes-downloads =
     { $count ->

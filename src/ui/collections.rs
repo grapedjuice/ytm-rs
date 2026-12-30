@@ -29,6 +29,9 @@ impl App {
         if self.queue.current_entry().is_some_and(|e| e.queued) {
             return Some((crate::tr!("player-playing-from"), crate::tr!("ui-queue").to_owned(), None));
         }
+        if self.queue.current().is_some_and(|t| self.queue.is_mixed(&t.id)) {
+            return Some((crate::tr!("player-playing-from"), crate::tr!("settings-smart-shuffle").to_owned(), None));
+        }
         if !self.queue.plays_elsewhere() {
             if let Some(source) = self.queue_source.as_ref()
                 && let Some((label, name)) = self.source_label_and_name(source)

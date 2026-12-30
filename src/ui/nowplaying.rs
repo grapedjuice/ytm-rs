@@ -385,10 +385,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
     let wide = content_wide(app, ui.ctx(), content);
-    // Whether the title under the cover (or video) can show the quality pill beside the name.
-    let title_badge = title_shows_badge(app, wide, video_mode);
     let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
+    // Whether the title under the cover (or video) can show the quality pill beside the name.
+    // Gone only with the panel up, which can stay shut while the next song's lyrics load.
+    let title_hidden = app.lyrics_hide_title && app.np_panel() == NpTab::Lyrics && !no_lyrics && (video_mode || panel_motion(app, ui.ctx(), &track.id, no_lyrics, now).p > 0.5);
+    let title_badge = !title_hidden && title_shows_badge(app, wide, video_mode);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
     // it, unless this play already chose a side. A music video keeps its own: it's the only
@@ -469,10 +471,15 @@ fn playlist_width(header: Rect, left: f32, extras: Rect, switch_at: Option<Rect>
 
 fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_at: Option<Rect>) {
     use super::PlayingOrigin;
-    let Some((label, name, Some(origin))) = app.playing_from() else { return };
-    let (PlayingOrigin::Target(crate::model::Target::Playlist(id)) | PlayingOrigin::OfflinePlaylist(id)) = &origin else { return };
-    if crate::ytm::is_show(id) || app.opened(id).is_some_and(|o| o.c.is_show()) {
-        return;
+    let Some((label, name, origin)) = app.playing_from() else { return };
+    match &origin {
+        Some(PlayingOrigin::Target(crate::model::Target::Playlist(id)) | PlayingOrigin::OfflinePlaylist(id)) => {
+            if crate::ytm::is_show(id) || app.opened(id).is_some_and(|o| o.c.is_show()) {
+                return;
+            }
+        }
+        None if app.queue.current().is_some_and(|t| app.queue.is_mixed(&t.id)) => {}
+        _ => return,
     }
     let x = header.left() + super::titlebar::left_gap(ui.ctx(), header, 0.0) + 52.0;
     let width = playlist_width(header, x, extras, switch_at);
@@ -482,16 +489,25 @@ fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_
     let y = header.center().y;
     let (top, cut) = widgets::text_at_elided(ui, pos2(x, y - 17.0), label, theme::regular(12.0), theme::text_dim(), width);
     let (bottom, elided) = widgets::text_at_elided(ui, pos2(x, y - 2.0), &name, theme::semibold(14.0), theme::text(), width);
-    let link = ui.interact(top.union(bottom), ui.scope_id().with("np-playlist"), Sense::click());
-    let link = named(link, &format!("{label} {name}")).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if link.hovered() {
-        ui.painter().hline(bottom.x_range(), bottom.bottom(), egui::Stroke::new(1.0, theme::text()));
-    }
-    if link.clicked() {
-        app.actions.push(Action::OpenPlayingFrom(origin));
+    let sense = if origin.is_some() { Sense::click() } else { Sense::hover() };
+    let full = format!("{label} {name}");
+    let link = ui.interact(top.union(bottom), ui.scope_id().with("np-playlist"), sense);
+    let link = if origin.is_some() {
+        named(link, &full).on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &full));
+        link
+    };
+    if let Some(origin) = origin {
+        if link.hovered() {
+            ui.painter().hline(bottom.x_range(), bottom.bottom(), egui::Stroke::new(1.0, theme::text()));
+        }
+        if link.clicked() {
+            app.actions.push(Action::OpenPlayingFrom(origin));
+        }
     }
     if cut || elided {
-        link.on_hover_text(format!("{label} {name}"));
+        link.on_hover_text(full);
     }
 }
 
@@ -929,8 +945,18 @@ fn beside_fits(app: &App, ctx: &egui::Context, content: Rect) -> bool {
 
 /// Now playing's content, `rect` being the window above the player bar.
 fn np_area(app: &App, rect: Rect) -> Rect {
-    let [pad_x, pad_y] = app.look().now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
+    let [pad_x, pad_y] = np_padding(app);
     rect.shrink2(vec2(pad_x, pad_y))
+}
+
+fn np_padding(app: &App) -> [f32; 2] {
+    app.look().now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0])
+}
+
+/// The middle of what's seen of now playing, from the window's top to the player bar, where
+/// its content ends at `bottom`: the content's own middle is lower, under the header.
+fn view_middle(app: &App, ctx: &egui::Context, bottom: f32) -> f32 {
+    bottom + np_padding(app)[1] - (ctx.content_rect().height() - app.np_bar_height()) / 2.0
 }
 
 /// While now playing's closed: whether it would have room for Up next beside the lyrics, so
@@ -955,16 +981,18 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     app.np_beside_fits = beside_fits(app, ui.ctx(), content);
     if let Some(video) = video {
         // Lyrics beside the video, with the video keeping the rest of the view.
-        if video_lyrics && app.np_tab == NpTab::Lyrics {
+        let beside_lyrics = video_lyrics && app.np_tab == NpTab::Lyrics;
+        let gone = theme::anim_bool(ui.ctx(), "np-title-gone", app.lyrics_hide_title && beside_lyrics, 0.3);
+        if beside_lyrics {
             let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
             let split = content.left() + content.width() * share;
-            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video);
+            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video, gone);
             let r = Rect::from_min_max(pos2(split, content.top()), content.max);
             let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
             rui.set_clip_rect(r.intersect(ui.clip_rect()));
             lyrics_panel(app, &mut rui, r, now, false);
         } else {
-            video_stage(app, ui, content, video);
+            video_stage(app, ui, content, video, 0.0);
         }
         return;
     }
@@ -978,6 +1006,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let window_w = ui.ctx().content_rect().width();
     // The cover gliding between its two places (wide layouts): a gentle S-curve.
     let glide = p * p * (3.0 - 2.0 * p);
+    // How far the song's title and artist are gone from beside the lyrics (Settings ›
+    // Appearance): `k` goes with the cover's glide.
+    let gone = theme::anim_bool(ui.ctx(), "np-title-gone", app.lyrics_hide_title && panel_tab == NpTab::Lyrics && !no_lyrics, 0.3);
+    let k = gone * glide;
     let portrait = portrait_layout(app, ui.ctx(), content);
     let wide = content_wide(app, ui.ctx(), content);
     let narrow = !portrait && !wide;
@@ -1024,25 +1056,26 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, 0.0);
         }
         if art_vis < 0.999 {
+            // `gone`, not `k`: it's only here with the panel, so its text would come and go again.
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(1.0 - art_vis);
-            corner_block(app, &mut cui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), pos2(split - 24.0, content.bottom())), track);
+            corner_block(app, &mut cui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), pos2(split - 24.0, content.bottom())), track, gone);
         }
         Rect::from_min_max(pos2(split, content.top()), content.max)
     } else if corner {
-        // A small cover in the corner, the title beside it, the lyrics over them.
-        corner_block(app, ui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), content.max), track);
-        Rect::from_min_max(content.min, pos2(content.right(), content.bottom() - corner_h - 12.0))
+        // A small cover in the corner, the title beside it, the lyrics in the middle.
+        corner_block(app, ui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), content.max), track, k);
+        corner_panel(content, corner_h, corner_text_h(np), k)
     } else if lyrics_only {
         // No cover column next to the panel: the artwork fades in from the left as the panel leaves.
         let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
         if art_vis > 0.001 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, 0.0);
         } else {
             // Hidden behind the lyrics: have it loaded for when they're turned off.
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
@@ -1054,20 +1087,24 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else if bare && wide && np.shows_info_card(app.fullscreen) {
             // In the middle they'd run into the theme's card: they keep below (or above) it.
             let card = info_card_room(np, content);
-            if np.info_card_top { content.with_min_y(card.bottom() + 16.0) } else { content.with_max_y(card.top() - 16.0) }
+            // With the card gone they have all of it.
+            if np.info_card_top { content.with_min_y(egui::lerp(card.bottom() + 16.0..=content.top(), k)) } else { content.with_max_y(egui::lerp(card.top() - 16.0..=content.bottom(), k)) }
         } else { content }
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
+        // The room kept for the song's text (or card) goes to the lyrics with it: over the cover, then under it.
+        let col_panel = col_panel.translate(vec2(0.0, (card_panel.top() - col_panel.top()) * k));
+        let text_h = (col_panel.height() - side_panel) * k;
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
         let col = Rect::from_min_max(col_alone.min.lerp(col_panel.min, glide), col_alone.max.lerp(col_panel.max, glide));
         let side_now = egui::lerp(side_alone..=side_panel, glide);
         let px = (side_alone.max(side_panel) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)));
+        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)), k);
         // The card goes with the cover: in the corner while it's on its own (which leaves the
         // card room), by it once stacked. It fades between the two rather than moving, or it
         // would cross the panel coming in.
         card_at = if glide < 0.5 { content } else { card_panel };
-        Rect::from_min_max(pos2(content.left(), (col_panel.bottom() + 12.0).min(content.bottom())), content.max)
+        Rect::from_min_max(pos2(content.left(), (col_panel.bottom() - text_h + 12.0).min(content.bottom())), content.max)
     } else {
         // Cover column, on the preset's side; it glides to the center as the panel leaves.
         // With Up next beside the lyrics it gives them some of its room.
@@ -1082,7 +1119,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let col = Rect::from_min_max(col_art.min.lerp(col_panel.min, glide), col_art.max.lerp(col_panel.max, glide));
         // One image size for the whole glide, the bigger of its two ends.
         let px = (art_side(cs, col_art, app.fullscreen, window_w).max(art_side(cs, col_panel, app.fullscreen, window_w)) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, None);
+        cover_column(app, ui, col, track, no_lyrics, now, px, None, k);
         card_at = col;
         if cover_side == Side::Right {
             Rect::from_min_max(content.min, pos2(col_panel.left() - 28.0, content.bottom()))
@@ -1093,10 +1130,13 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     // The theme's card for the song, in a corner of the cover's place (the cover then has no
     // title under it). It stays with the backdrop's cover too, so it's the one card through the transition.
     let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || (bare && wide) || !lyrics_only { 1.0 } else { art_vis };
-    if np.shows_info_card(app.fullscreen) && card_vis > 0.001 {
+    // Stacked, the one by the cover is only there with the panel: it doesn't show at all. It
+    // leaves twice as fast there, before the lyrics rise over its place.
+    let card_shown = if stacked_portrait { (1.0 - 2.0 * if glide >= 0.5 { gone } else { k }).max(0.0) } else { 1.0 - k };
+    if np.shows_info_card(app.fullscreen) && card_vis * card_shown > 0.001 {
         let mut card = ui.new_child(egui::UiBuilder::new().max_rect(card_at));
-        card.multiply_opacity(card_vis);
-        info_card(app, &mut card, card_at, track);
+        card.multiply_opacity(card_vis * card_shown);
+        info_card(app, &mut card, card_at, track, card_shown);
     }
     if panel_vis <= 0.001 {
         return;
@@ -1315,8 +1355,24 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
     side.min(art_max_px(cs, fullscreen, Some(window_w)))
 }
 
-/// The corner layout's cover and title.
-fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track) {
+/// The room the corner layout's title and artist take over the bottom of the view.
+fn corner_text_h(np: &crate::preset::NowPlayingStyle) -> f32 {
+    np.title_px + np.artist_px + 18.0
+}
+
+/// The corner layout's panel: a column beside its cover (`cover` wide), as far in on the other
+/// side so it stays in the middle. It ends over the title and artist (`text_h`), and has their
+/// room too once they're `gone` (0..1). With no room for a column, it's the strip over the cover.
+fn corner_panel(content: Rect, cover: f32, text_h: f32, gone: f32) -> Rect {
+    let column = content.shrink2(vec2(cover + 24.0, 0.0));
+    if column.width() < 480.0 {
+        return content.with_max_y(content.bottom() - cover - 12.0);
+    }
+    column.with_max_y(egui::lerp(content.bottom() - text_h - 12.0..=content.bottom(), gone))
+}
+
+/// The corner layout's cover and title, the title `gone` (0..1) while lyrics show.
+fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track, gone: f32) {
     let look = app.look();
     let side = r.height();
     let art = Rect::from_min_size(r.min, Vec2::splat(side));
@@ -1334,12 +1390,18 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     if cover.hovered() {
         app.volume_wheel.pointed(art, None);
     }
+    if gone > 0.999 {
+        return;
+    }
+    let opacity = ui.opacity();
+    ui.multiply_opacity(1.0 - gone);
     let x = art.right() + 20.0;
     let w = (r.right() - x).max(40.0);
     let np = &look.now_playing;
-    text_at(ui, pos2(x, r.bottom() - np.title_px - np.artist_px - 18.0), &track.title, theme::bold(np.title_px), Color32::WHITE, w);
+    text_at(ui, pos2(x, r.bottom() - corner_text_h(np)), &track.title, theme::bold(np.title_px), Color32::WHITE, w);
     let line = track.artist_line();
     widgets::linked_text(ui, pos2(x, r.bottom() - np.artist_px - 8.0), &line, &track.artists, theme::regular(np.artist_px), theme::text_dim(), w, &mut app.actions);
+    ui.set_opacity(opacity);
 }
 
 /// The most room the theme's card takes in `content`: its text-only card is no wider or taller.
@@ -1349,8 +1411,9 @@ fn info_card_room(np: &crate::preset::NowPlayingStyle, content: Rect) -> Rect {
     if np.info_card_top { Rect::from_min_size(content.min + vec2(m, m), size) } else { Rect::from_min_size(pos2(content.left() + m, content.bottom() - size.y - m), size) }
 }
 
-/// The corner card with the song, over a cover that fills the view.
-fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
+/// The corner card with the song, over a cover that fills the view. `shown`: its glass, which
+/// the ui's opacity doesn't reach.
+fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, shown: f32) {
     let np = &app.look().now_playing;
     let r = info_card_room(np, content);
     let [card_title, card_artist] = np.info_card_weights.unwrap_or([crate::preset::Weight::Semibold, crate::preset::Weight::Regular]);
@@ -1362,7 +1425,7 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
         let artist_w = widgets::galley(ui, &line, theme::weighted(card_artist, artist_px), Color32::WHITE, room).size().x;
         let r = Rect::from_min_size(r.min, vec2(title_w.max(artist_w).min(room) + 28.0, title_px * 1.3 + artist_px * 1.3 + 30.0));
         if let Some(g) = app.look().app.glass.title_card {
-            crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: 1.0, fade: 0.0 });
+            crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: shown, fade: 0.0 });
         }
         ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
         let at = r.min + vec2(14.0, 14.0);
@@ -1374,7 +1437,7 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
         return;
     }
     if let Some(g) = app.look().app.glass.title_card {
-        crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: 1.0, fade: 0.0 });
+        crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: shown, fade: 0.0 });
     }
     ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
@@ -1615,11 +1678,27 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
     resp
 }
 
+/// How far down a column `height` tall the cover's top is: a little above the middle, with
+/// room for its title, and once that's `gone` (0..1) with its center at `middle` (from the
+/// column's top), but never over the column's top, where the header is.
+fn cover_drop(height: f32, side: f32, middle: f32, gone: f32) -> f32 {
+    egui::lerp((height - side - 110.0).max(0.0) * 0.35..=(middle - side / 2.0).max(0.0), gone)
+}
+
+/// The most lines a long title takes under the cover.
+const TITLE_ROWS: usize = 4;
+
+/// How many lines, each `row_h` tall, a title has room for when `spare` is left under it
+/// and its artists.
+fn title_rows(spare: f32, row_h: f32) -> usize {
+    1 + ((spare / row_h.max(1.0)).max(0.0) as usize).min(TITLE_ROWS - 1)
+}
+
 /// Artwork with the title and artists under it, laid out in `col`. `px`: the size to
 /// fetch the image at (fixed while the column animates). `stacked`: `(side, glide)` for
-/// the stacked portrait layout.
+/// the stacked portrait layout. `gone`: how far the title and artists have left (0..1).
 #[allow(clippy::too_many_arguments)]
-fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>) {
+fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>, gone: f32) {
     use crate::preset::Shape;
     let look = app.look();
     let cs = &look.cover;
@@ -1651,7 +1730,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let window_h = ui.ctx().content_rect().height();
     let [pad_x, pad_y] = fs.padding.unwrap_or(cs.padding);
     let shift = (vec2(cs.offset_vh[0], cs.offset_vh[1]) * window_h + vec2(pad_x, pad_y)) * free;
-    let center_y = col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free;
+    // Stacked, it's at the column's top, with or without the title.
+    let middle = view_middle(app, ui.ctx(), col.bottom()) - col.top();
+    let center_y = col.top() + side / 2.0 + cover_drop(col.height(), side, middle, if stacked.is_some() { 0.0 } else { gone }) * free;
     let art = Rect::from_center_size(pos2(col.center().x, center_y), Vec2::splat(side)).translate(shift);
     let art = Rect::from_center_size(art.center(), art.size() * opening).translate(vec2(cs.open_slide * side * (1.0 - opened), settling * window_h));
     if cs.open_fade {
@@ -1663,7 +1744,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let round = cs.shape != Shape::Rounded && !fs.plain_shape;
     let radius = if round { side / 2.0 } else { fs.radius.or(fs.radius_pct.map(|p| p * side)).unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * side)).clamp(0.0, (side / 2.0).max(0.0)) };
     let top_only = cs.top_only || fs.top_only;
-    let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
+    // Square at the bottom only while there's a title to join.
+    let low = (radius.min(255.0) * gone) as u8;
+    let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: low, se: low } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
     let shadow_a = fs.shadow.unwrap_or(cs.shadow);
     // An empty tile is see-through: a shadow would show inside it.
     let shadowed = !crate::covers::hidden();
@@ -1710,7 +1793,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
         }
     } else {
-        super::cover_fade::show(ui, "np", track, |ui, t| if top_only { widgets::paint_cover_corners(ui, art, t, cr, px) } else { widgets::paint_song_cover_shown(ui, art, t, radius, px) });
+        super::cover_fade::show(ui, "np", track, |ui, t| if top_only && gone < 0.999 { widgets::paint_cover_corners(ui, art, t, cr, px) } else { widgets::paint_song_cover_shown(ui, art, t, radius, px) });
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.
         let drawn = (side * ui.ctx().pixels_per_point()) as u32;
@@ -1823,8 +1906,14 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
+    // What a title on more than one line moves down by whatever is under it.
+    let mut title_extra = 0.0;
+    // Stacked, it's gone before the lyrics rise over it.
+    let text = if stacked.is_some() { (1.0 - 2.0 * gone).max(0.0) } else { 1.0 - gone };
     // With the theme's card (`np_content` puts it in the corner), no title here.
-    if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) {
+    if !np.shows_info_card(app.fullscreen) && np.shows_title(app.fullscreen) && text > 0.001 {
+        let opacity = ui.opacity();
+        ui.multiply_opacity(text);
         let (title_font, artist_font) = if np.title_lyric_font {
             (theme::lyric_font(&look.lyrics.font, np.title_weight, title_px), theme::lyric_font(&look.lyrics.font, np.artist_weight, artist_px))
         } else {
@@ -1836,16 +1925,27 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let pw = quality_badge_width(app, ui, track).map_or(0.0, |pw| pw + 6.0);
         let pw = if w > pw + 80.0 { pw } else { 0.0 };
         let w = w - pw;
+        // A long title goes onto more lines where the column has room under it. A theme that
+        // fades its end keeps it on one.
+        let row_h = ui.fonts_mut(|f| f.row_height(&title_font));
+        let rows = if np.title_edge_fade > 0.0 { 1 } else { title_rows(col.bottom() - title_y - title_px * 1.4 - artist_px * 1.6 - pad, row_h) };
+        let (halign, wrapped_x) = match np.title_align {
+            crate::preset::Align::Left => (egui::Align::Min, art.left() + pad),
+            crate::preset::Align::Center => (egui::Align::Center, col.center().x),
+            crate::preset::Align::Right => (egui::Align::Max, art.right() - pad),
+        };
+        let wrapped = widgets::title_wrapped(ui, &track.title, track.explicit, title_font.clone(), w, rows, halign);
+        title_extra = wrapped.as_ref().map_or(0.0, |g| (g.size().y - row_h).max(0.0));
         // A card around the block, joined to the cover.
         if let Some(card) = title_card {
-            let box_h = title_px * 1.4 + artist_px * 1.5 + (pad * 2.0).max(22.0);
+            let box_h = title_px * 1.4 + title_extra + artist_px * 1.5 + (pad * 2.0).max(22.0);
             let r = Rect::from_min_size(pos2(art.left(), if card.attached { art.bottom() } else { title_y - 11.0 }), vec2(art.width(), box_h));
             let corners = if card.attached { egui::CornerRadius { nw: 0, ne: 0, sw: card.radius as u8, se: card.radius as u8 } } else { egui::CornerRadius::same(card.radius as u8) };
             if let Some([y, blur, a]) = card.shadow {
                 widgets::soft_shadow(ui, r.translate(vec2(0.0, y)), card.radius, blur, a);
             }
             if let Some(g) = look.app.glass.title_card {
-                crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: if card.attached { 0.0 } else { card.radius }, opacity: 1.0, fade: 0.0 });
+                crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: if card.attached { 0.0 } else { card.radius }, opacity: text, fade: 0.0 });
             }
             ui.painter().rect_filled(r, corners, theme::with_alpha(Color32::WHITE, card.fill));
             if card.stroke > 0.0 {
@@ -1871,9 +1971,16 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let title_x = at(&track.title, title_font.clone(), ui);
         let artist_x = at(&line, artist_font.clone(), ui);
         if let Some([down, a]) = np.title_shadow {
-            text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
+            match &wrapped {
+                Some(g) => ui.painter().galley(pos2(wrapped_x, title_y + down), g.clone(), theme::shade(a)),
+                None => {
+                    text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
+                }
+            }
         }
-        let title = if np.title_edge_fade > 0.0 {
+        let title = if let Some(g) = &wrapped {
+            widgets::title_wrapped_at(ui, pos2(wrapped_x, title_y), g, &track.title, track.explicit, title_px, theme::with_alpha(Color32::WHITE, np.title_alpha))
+        } else if np.title_edge_fade > 0.0 {
             widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w, np.title_edge_fade)
         } else {
             widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w)
@@ -1882,7 +1989,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
         }
         // Each artist opens their own page (features included).
-        widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
+        widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4 + title_extra), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
+        ui.set_opacity(opacity);
     }
     if no_lyrics && app.np_tab == NpTab::Lyrics {
         // A brief note, faded out after a few seconds.
@@ -1891,7 +1999,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let a = if nl.stays { 1.0 } else { (1.0 - ((now - since - 3.0) / theme::secs(1.0)) as f32).clamp(0.0, 1.0) };
         if a > 0.0 {
             let c = theme::with_alpha(theme::text_dim(), a * 0.8);
-            let y = title_y + title_px * 1.4 + artist_px * 1.6;
+            let y = title_y + title_px * 1.4 + title_extra + artist_px * 1.6;
             let message = if np.no_lyrics_text.is_empty() { crate::tr!("player-no-lyrics") } else { &np.no_lyrics_text };
             let y = if nl.icon {
                 widgets::icon_at(ui, pos2(art.center().x, y + nl.rem * 14.0), icon::MUSIC, nl.rem * 24.0, c);
@@ -1915,23 +2023,49 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
 /// Where the Song/Video switch goes: its own row, the header it's centered in.
 fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
     let look = app.look().now_playing.switch;
+    // Room for its chips, whose labels are wider in some languages.
+    let width = if look.plain { 170.0 } else { switch_back(switch_sides(ui, header.center())).width().max(170.0) };
     // In the bottom corner, in some themes, rather than in the middle of the header.
-    let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
-    let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
+    let corner_x = if look.at_right { ui.max_rect().right() - width } else { ui.max_rect().left() };
+    let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(width, header.height())) } else { header };
     let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
-    (Rect::from_center_size(header.center(), vec2(170.0, header.height())), header)
+    (Rect::from_center_size(header.center(), vec2(width, header.height())), header)
+}
+
+/// Where the switch's two chips go, side by side around `center`. Each keeps its width picked
+/// or not, so nothing moves when the other one is.
+fn switch_sides(ui: &Ui, center: egui::Pos2) -> [Rect; 2] {
+    let (song, video) = (widgets::chip_width(ui, crate::tr!("ui-song")), widgets::chip_width(ui, crate::tr!("ui-video")));
+    let height = crate::preset::active().app.chip_look.height;
+    let row = Rect::from_center_size(center, vec2(song + 6.0 + video, height));
+    [Rect::from_min_size(row.min, vec2(song, height)), Rect::from_min_max(pos2(row.right() - video, row.top()), row.max)]
+}
+
+/// What's behind the two chips: a little bigger than both.
+fn switch_back([song, video]: [Rect; 2]) -> Rect {
+    song.union(video).expand(4.0)
 }
 
 /// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
 fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
-    let (rect, header) = song_video_switch_at(app, ui, header);
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    row.spacing_mut().item_spacing.x = 6.0;
+    let (_, header) = song_video_switch_at(app, ui, header);
+    let picked = app.video_picked();
+    let (song, video) = draw_switch(ui, &look, app.look().app.glass.switch, header.center(), picked);
+    if (song && picked) || (video && !picked) {
+        // The switch is this play's choice: the "Show music videos" setting stays as it is.
+        app.actions.push(Action::SongVideo(!picked));
+    }
+}
+
+/// The switch around `center`, with Video or Song `picked`: whether each was clicked.
+fn draw_switch(ui: &mut Ui, look: &crate::preset::SwitchLook, glass: Option<[f32; 3]>, center: egui::Pos2, picked: bool) -> (bool, bool) {
+    // Plain words have places of their own.
+    let sides = if look.plain { [-36.0, 34.0].map(|x| Rect::from_center_size(center + vec2(x, 0.0), vec2(68.0, 34.0))) } else { switch_sides(ui, center) };
     if look.back.is_some() || look.stroke > 0.0 {
-        let back = Rect::from_center_size(header.center(), vec2(150.0, 42.0));
+        let back = if look.plain { Rect::from_center_size(center, vec2(150.0, 42.0)) } else { switch_back(sides) };
         let radius = look.radius.unwrap_or(21.0);
-        if let Some(g) = app.look().app.glass.switch {
+        if let Some(g) = glass {
             crate::shader::frost(ui.painter(), back, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
         }
         if let Some([y, blur, a]) = look.shadow {
@@ -1943,15 +2077,13 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
             ui.painter().rect_stroke(back, radius, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, look.stroke)), egui::StrokeKind::Inside);
         }
     }
-    let picked = app.video_picked();
     if let Some(a) = look.selected {
-        let cell = Rect::from_center_size(header.center() + vec2(if picked { 34.0 } else { -36.0 }, 0.0), vec2(68.0, 34.0));
-        ui.painter().rect_filled(cell, look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
+        let radius = look.radius.unwrap_or(if look.plain { 17.0 } else { widgets::chip_radius() });
+        ui.painter().rect_filled(sides[picked as usize], radius, theme::with_alpha(Color32::WHITE, a));
     }
-    let (song, video) = if look.plain {
+    if look.plain {
         // Plain words in the same places as the selected fill above.
-        let word = |ui: &mut Ui, label: &str, x: f32, on: bool| {
-            let r = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
+        let word = |ui: &mut Ui, label: &str, r: Rect, on: bool| {
             let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let c = if on || resp.hovered() { Color32::WHITE } else { theme::text_dim() };
             if !super::vector::paint(ui, &label.to_lowercase(), r.center(), 18.0, c) {
@@ -1960,18 +2092,19 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
             widgets::focus_ring(ui, &resp, r, look.radius.unwrap_or(17.0));
             resp.clicked()
         };
-        (word(ui, crate::tr!("ui-song"), -36.0, !picked), word(ui, crate::tr!("ui-video"), 34.0, picked))
+        (word(ui, crate::tr!("ui-song"), sides[0], !picked), word(ui, crate::tr!("ui-video"), sides[1], picked))
     } else {
-        (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
-    };
-    if (song && picked) || (video && !picked) {
-        // The switch is this play's choice: the "Show music videos" setting stays as it is.
-        app.actions.push(Action::SongVideo(!picked));
+        let chip = |ui: &mut Ui, label: &str, r: Rect, on: bool| {
+            let mut at = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            widgets::chip_at_least(&mut at, label, on, r.width()).clicked()
+        };
+        (chip(ui, crate::tr!("ui-song"), sides[0], !picked), chip(ui, crate::tr!("ui-video"), sides[1], picked))
     }
 }
 
-/// The video as the whole view, with Up next or Comments beside it when that's open.
-fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
+/// The video as the whole view, with Up next or Comments beside it when that's open. `gone`:
+/// how far the title and artists have left (0..1).
+fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, gone: f32) {
     let frame = video_frame(app, ui.ctx(), track);
     // Up next, Related or Comments: beside the video, or under it when there's no room.
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
@@ -1989,7 +2122,9 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let fit = vec2(w * scale, h * scale);
     // In the middle of what's left over, with the title under it (the 64 kept for it): a
     // window taller than the video is wide leaves room above and below, not all below.
-    let top = stage.top() + ((stage.height() - 64.0 - fit.y) / 2.0).max(0.0);
+    // Without the title, in the middle of the view, as a cover is.
+    let middle = view_middle(app, ui.ctx(), content.bottom()) - stage.top();
+    let top = stage.top() + egui::lerp(((stage.height() - 64.0 - fit.y) / 2.0).max(0.0)..=(middle - fit.y / 2.0).max(0.0), gone);
     let picture = Rect::from_center_size(pos2(stage.center().x, top + fit.y / 2.0), fit);
     let look = app.look();
     let radius = egui::CornerRadius::same(look.now_playing.video_radius.unwrap_or(look.cover.radius_pct.map_or(look.cover.radius, |p| p * fit.y)).clamp(0.0, 255.0) as u8);
@@ -2029,7 +2164,9 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let np = &look.now_playing;
     let (title_px, artist_px) = (np.title_px.min(22.0), np.artist_px.min(15.0));
     let line = track.artist_line();
-    if np.shows_title(app.fullscreen) {
+    if np.shows_title(app.fullscreen) && gone < 0.999 {
+        let opacity = ui.opacity();
+        ui.multiply_opacity(1.0 - gone);
         let x_of = |text: &str, font: egui::FontId, ui: &Ui| match np.title_align {
             crate::preset::Align::Left => picture.left(),
             crate::preset::Align::Center => picture.center().x - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x / 2.0,
@@ -2046,6 +2183,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
             quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
         }
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
+        ui.set_opacity(opacity);
     }
     if look.now_playing.video_pill {
         video_line_pill(app, ui, picture);
@@ -3308,6 +3446,33 @@ mod tests {
         assert!(super::extras_hovered(Some(switch.center()), near, Some(switch.translate(vec2(0.0, 400.0))), false));
     }
 
+    /// What a theme puts behind the switch goes around its chips, and the picked side's fill
+    /// under the picked one, however wide their labels are. Nothing moves when it's switched.
+    #[test]
+    fn the_switch_fits_around_its_chips() {
+        use egui::{Rect, Shape, pos2};
+        let look = crate::preset::SwitchLook { back: Some(0.1), selected: Some(0.1), ..Default::default() };
+        let center = pos2(400.0, 40.0);
+        let drawn = |picked: bool| -> Vec<Rect> {
+            let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                super::draw_switch(ui, &look, None, center, picked);
+            });
+            output.textures_delta.clear();
+            output.shapes.iter().filter_map(|s| if let Shape::Rect(r) = &s.shape { Some(r.rect) } else { None }).collect()
+        };
+        let near = |a: Rect, b: Rect| (a.min - b.min).length() < 1.0 && (a.max - b.max).length() < 1.0;
+        for picked in [false, true] {
+            let rects = drawn(picked);
+            let [back, fill, song, video] = rects[..] else { panic!("{rects:?}") };
+            assert!(near(back, song.union(video).expand(4.0)), "{rects:?}");
+            assert!((back.center() - center).length() < 1.0, "{rects:?}");
+            assert!(near(fill, if picked { video } else { song }), "{rects:?}");
+            assert!(song.right() < video.left(), "{rects:?}");
+        }
+        let (song, video) = (drawn(false), drawn(true));
+        assert!(near(song[2], video[2]) && near(song[3], video[3]));
+    }
+
     #[test]
     fn quality_pill_keeps_clear_of_the_song_video_switch() {
         use egui::{Rect, pos2, vec2};
@@ -3417,6 +3582,54 @@ mod tests {
         let c = vec2(1000.0, 1320.0);
         assert!(is_portrait(c, true));
         assert!(!is_portrait(c, false));
+    }
+
+    #[test]
+    fn the_cover_is_centered_once_its_title_is_gone() {
+        // With the title, as it's always been.
+        assert_eq!(super::cover_drop(800.0, 500.0, 370.0, 0.0), (800.0 - 500.0 - 110.0) * 0.35);
+        // Without it, its center is the view's.
+        assert_eq!(super::cover_drop(800.0, 500.0, 370.0, 1.0), 370.0 - 250.0);
+        let half = super::cover_drop(800.0, 500.0, 370.0, 0.5);
+        assert!(half > super::cover_drop(800.0, 500.0, 370.0, 0.0) && half < 120.0);
+        // One too tall for that stays at the column's top, clear of the header.
+        assert_eq!(super::cover_drop(800.0, 760.0, 370.0, 1.0), 0.0);
+        for gone in [0.0, 0.5, 1.0] {
+            assert_eq!(super::cover_drop(300.0, 500.0, 120.0, gone), 0.0);
+        }
+    }
+
+    #[test]
+    fn the_corner_layouts_lyrics_go_down_beside_the_cover() {
+        use egui::{Rect, pos2};
+        let content = Rect::from_min_size(pos2(32.0, 76.0), vec2(1856.0, 890.0));
+        let (cover, text_h) = (190.0, 58.0);
+        let panel = |gone| super::corner_panel(content, cover, text_h, gone);
+        // In the middle and clear of the cover, with the title or without it.
+        for gone in [0.0, 0.5, 1.0] {
+            let r = panel(gone);
+            assert_eq!((r.center().x, r.top()), (content.center().x, content.top()));
+            assert!(r.left() > content.left() + cover);
+        }
+        assert_eq!(panel(1.0).bottom(), content.bottom());
+        // With the title it ends over that, further down than the cover's top.
+        assert!(panel(0.0).bottom() < content.bottom() - text_h);
+        assert!(panel(0.0).bottom() > content.bottom() - cover);
+        assert!(panel(0.5).bottom() > panel(0.0).bottom() && panel(0.5).bottom() < content.bottom());
+        // No room for a column: over the cover, as wide as the view.
+        let narrow = Rect::from_min_size(content.min, vec2(860.0, 890.0));
+        let strip = Rect::from_min_max(narrow.min, pos2(narrow.right(), narrow.bottom() - cover - 12.0));
+        for gone in [0.0, 1.0] {
+            assert_eq!(super::corner_panel(narrow, cover, text_h, gone), strip);
+        }
+    }
+
+    #[test]
+    fn a_long_title_takes_only_the_lines_there_is_room_for() {
+        assert_eq!(super::title_rows(-20.0, 34.0), 1);
+        assert_eq!(super::title_rows(33.0, 34.0), 1);
+        assert_eq!(super::title_rows(34.0, 34.0), 2);
+        assert_eq!(super::title_rows(900.0, 34.0), super::TITLE_ROWS);
     }
 
     /// A frame the texture's size is written into it; another size makes it anew.

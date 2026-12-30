@@ -2795,8 +2795,27 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if ar.clicked() {
             app.actions.push(Action::OpenNowPlaying(!np_open));
         }
-        let (tr, title_elided) = widgets::title_at_elided(ui, pos2(x, cy - 19.0), &t.title, t.explicit, theme::weighted(chrome.bar_title_weight, chrome.bar_title_px), theme::text(), w);
-        let tresp = ui.interact(tr, ui.scope_id().with("np-title"), Sense::click());
+        // A title too long for its room scrolls while pointed at, from its start each time.
+        // Its bounds are the same either way, so the last frame's say where the pointer is.
+        let title_id = ui.scope_id().with("np-title");
+        let pointed = !theme::anim_off() && ui.ctx().read_response(title_id).is_some_and(|r| widgets::pointer_on(&r));
+        let since_id = title_id.with("since");
+        let since = ui.ctx().data_mut(|d| {
+            let since = widgets::marquee_since(d.get_temp(since_id).flatten(), pointed.then(|| title_id.with(&t.id)), now);
+            d.insert_temp(since_id, since);
+            since
+        });
+        let (title_pos, title_font) = (pos2(x, cy - 19.0), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px));
+        let scrolled = since.and_then(|(_, at)| widgets::title_scrolled_at(ui, title_pos, &t.title, t.explicit, title_font.clone(), theme::text(), w, (now - at) as f32, chrome.marquee_secs));
+        // No tooltip over a title that's scrolling: it's all there to read.
+        let (tr, title_elided) = match scrolled {
+            Some(r) => {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+                (r, false)
+            }
+            None => widgets::title_at_elided(ui, title_pos, &t.title, t.explicit, title_font, theme::text(), w),
+        };
+        let tresp = ui.interact(tr, title_id, Sense::click());
         menu_on.push(tresp.clone());
         let tresp = named(tresp, &widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
         let tresp = if title_elided { tresp.on_hover_text(&t.title) } else { tresp };

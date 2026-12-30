@@ -2,7 +2,7 @@
   <img src="assets/icon/icon.png" alt="Aeri app icon" width="96">
   <h1>Aeri</h1>
   <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
+  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 27 to 40 MB of memory while playing on Windows.</p>
   <p>Aeri used to be called ytm-rs. This repository, the command and some file names still use that name.</p>
 
   <p>
@@ -39,12 +39,12 @@ Most YouTube Music desktop apps are the website running in a hidden browser. Aer
 
 | | Aeri | YouTube Music in Chrome | Pear Desktop |
 | --- | --- | --- | --- |
-| Memory with a song playing | **~130 MB** | 496 MB | 638 MB |
+| Memory with a song playing | **27–40 MB** | 496 MB | 638 MB |
 | Windows download | **11 MB** | – | 107 MB |
 | Installed size | **36 MB** | – | 397 MB |
 | Runs a web browser inside | No | Yes | Yes |
 
-<sub>Memory with a song playing on the same Windows 11 PC: Aeri 0.3.0, Chrome 155 with one tab and Pear Desktop 3.12.0. Sizes: Aeri 0.3.0 and Pear Desktop 3.12.0.</sub>
+<sub>Memory with a song playing on Windows 11: Aeri's average in Task Manager with lyrics open, measured on the latest stable release (0.5.1). Chrome 155 with one tab and Pear Desktop 3.12.0 are from an earlier test. Sizes: Aeri 0.3.0 and Pear Desktop 3.12.0.</sub>
 
 ## Table of contents
 
@@ -175,6 +175,27 @@ On Arch Linux and its derivatives you can instead download `aeri-<version>-1-x86
 On Fedora, openSUSE and their derivatives you can instead download `aeri-<version>-1.x86_64.rpm` and run `sudo dnf install ./aeri-<version>-1.x86_64.rpm` (on openSUSE, `sudo zypper install --allow-unsigned-rpm ./aeri-<version>-1.x86_64.rpm`), which also installs the libraries it needs. It doesn't update itself either: when a new version is out, the app says so and links to the new `.rpm`, which installs over the old one the same way (on openSUSE, add `--oldpackage` to go back to an older version, such as the stable release after a nightly). To uninstall it, run `sudo rpm -e ytm-rs`. On Fedora Atomic (Silverblue, Kinoite, Bazzite...), use the installer above instead.
 
 On other x86-64 distributions with glibc 2.35 or newer (Ubuntu 22.04's) you can also download `aeri-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x`) and run it. It uses your system's libraries, so it needs GTK 3, WebKitGTK 4.1, GStreamer's good plugins (`gst-plugins-good` on Arch; without them sign-in freezes at Google's captcha) and the other libraries the installer would put in, and FUSE to start. It updates itself like the installed app: a new version downloads in the background and takes the AppImage file's place when the app closes, or at once with Restart to update. Where it can't replace the file (one that isn't yours, or in a folder you can't write to), it only says a new version is out and links to the new AppImage.
+
+To pair a phone with Aeri Link, a firewall on this computer has to let in the TCP port that the Pair a phone window shows. That's 26541, as in these commands, unless something else has it. Aeri doesn't change the firewall itself. With ufw:
+
+```sh
+sudo ufw allow 26541/tcp
+```
+
+With firewalld:
+
+```sh
+sudo firewall-cmd --permanent --add-port=26541/tcp && sudo firewall-cmd --reload
+```
+
+Aeri only takes these connections from private addresses (such as 192.168.x.x), but other networks connected to yours, such as a VPN, can have those too. To let in only your own network, use one of these instead, with its addresses in place of `192.168.1.0/24`:
+
+```sh
+# ufw
+sudo ufw allow from 192.168.1.0/24 to any port 26541 proto tcp
+# firewalld
+sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.1.0/24" port port="26541" protocol="tcp" accept' && sudo firewall-cmd --reload
+```
 
 Sign-ins are kept in your keyring (GNOME Keyring or KWallet). To uninstall, run `~/.local/lib/ytm-rs/install.sh --uninstall`.
 

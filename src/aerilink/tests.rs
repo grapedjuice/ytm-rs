@@ -167,6 +167,7 @@ fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
         code: Mutex::default(),
         sessions: Mutex::default(),
         reached_at: Mutex::default(),
+        port: OnceLock::new(),
         keeps_plays: AtomicBool::new(true),
         sums: Arc::new(Semaphore::new(1)),
         state: watch::Sender::default(),
@@ -868,6 +869,17 @@ fn a_phone_that_couldnt_be_forgotten_is_told_of() {
     assert!(!link.has_phones());
     super::saved(Duration::MAX);
     assert!(matches!(link.events.try_recv(), Ok(Event::NotForgotten { name }) if name == "Pocket"));
+}
+
+#[tokio::test]
+async fn the_port_told_is_the_one_it_listens_on() {
+    let desk = desk().await;
+    // Anyone's answered only once it listens.
+    drop(desk.plain().await);
+    let mut link = Link::default();
+    assert_eq!(link.port(), None);
+    link.running = Some((desk.shared.clone(), oneshot::channel().0, std::thread::spawn(|| {})));
+    assert_eq!(link.port(), Some(desk.port));
 }
 
 #[tokio::test]

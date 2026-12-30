@@ -26,7 +26,26 @@ pub enum Link {
 
 /// The first link in `text`.
 pub fn parse(text: &str) -> Option<Link> {
-    text.split_whitespace().find_map(parse_one)
+    let mut offset = 0;
+    let plain = text.split_whitespace().find_map(|word| {
+        let start = offset + text[offset..].find(word)?;
+        offset = start + word.len();
+        parse_one(word).map(|link| (start, link))
+    });
+    let markdown = text.match_indices("](").find_map(|(end, _)| {
+        let start = text[..end].rfind('[')?;
+        let url_start = end + 2;
+        let url_end = url_start + text[url_start..].find(')')?;
+        parse_one(&text[url_start..url_end]).map(|link| (start, link))
+    });
+    match (plain, markdown) {
+        (Some((plain_at, _)), Some((markdown_at, markdown))) if markdown_at < plain_at => {
+            Some(markdown)
+        }
+        (Some((_, plain)), _) => Some(plain),
+        (_, Some((_, markdown))) => Some(markdown),
+        (None, None) => None,
+    }
 }
 
 /// The first link pasted among `events`.
@@ -141,6 +160,22 @@ mod tests {
         ] {
             assert_eq!(parse(url), song_link("lYBUbBu4W08", None), "{url}");
         }
+    }
+
+    #[test]
+    fn markdown_links() {
+        assert_eq!(
+            parse("[song](https://youtu.be/lYBUbBu4W08)"),
+            song_link("lYBUbBu4W08", None)
+        );
+        assert_eq!(
+            parse("play [song title](https://youtu.be/lYBUbBu4W08) next"),
+            song_link("lYBUbBu4W08", None)
+        );
+        assert_eq!(
+            parse("https://youtu.be/lYBUbBu4W08 [other](https://youtu.be/dQw4w9WgXcQ)"),
+            song_link("lYBUbBu4W08", None)
+        );
     }
 
     #[test]

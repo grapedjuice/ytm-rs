@@ -27,7 +27,6 @@ themes-installed = Zainstalowano
 themes-remove = Usuń
 themes-update-available = Dostępna aktualizacja
 themes-import = Importuj plik motywu
-themes-top = Najpopularniejsze motywy społeczności
 themes-browse = Przeglądaj wszystkie motywy
 themes-downloads = { $count ->
     [one] 1 pobranie

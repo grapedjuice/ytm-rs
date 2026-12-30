@@ -125,4 +125,5 @@ ui-custom-order = 定制订单
 ui-newest-first = 最新的在前
 ui-oldest-first = 最旧的在前
 ui-recent = 最近
+ui-most-played = 最多播放
 ui-preview-album-cover = 预览专辑封面

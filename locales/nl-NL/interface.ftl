@@ -125,4 +125,5 @@ ui-custom-order = Eigen volgorde
 ui-newest-first = Nieuwste eerst
 ui-oldest-first = Oudste eerst
 ui-recent = Recent
+ui-most-played = Meest afgespeeld
 ui-preview-album-cover = Albumhoes bekijken

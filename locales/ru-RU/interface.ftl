@@ -125,4 +125,5 @@ ui-custom-order = Свой порядок
 ui-newest-first = Сначала новые
 ui-oldest-first = Сначала старые
 ui-recent = Недавние
+ui-most-played = Самые прослушиваемые
 ui-preview-album-cover = Предпросмотр обложки альбома

@@ -125,5 +125,6 @@ ui-custom-order = Ordine personalizată
 ui-newest-first = Cele mai noi întâi
 ui-oldest-first = Cele mai vechi întâi
 ui-recent = Recente
+ui-most-played = Cele mai redate
 
 ui-preview-album-cover = Previzualizează coperta albumului

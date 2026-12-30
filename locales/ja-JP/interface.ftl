@@ -125,5 +125,6 @@ ui-custom-order = カスタム順
 ui-newest-first = 新しい順
 ui-oldest-first = 古い順
 ui-recent = 最近
+ui-most-played = 再生回数が多い順
 
 ui-preview-album-cover = アルバムのカバー画像を表示

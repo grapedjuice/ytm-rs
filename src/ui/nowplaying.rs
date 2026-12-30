@@ -18,6 +18,17 @@ pub(super) struct Glow {
     current: Vec<[f32; 3]>,
     target: Vec<[f32; 3]>,
     tex: egui::TextureHandle,
+    /// How far it has faded in over the theme's background, 0 to 1.
+    shown: f32,
+}
+
+/// How long the glow takes to fade in or out (s, at the theme's own animation speed).
+const GLOW_FADE: f32 = 0.7;
+
+/// `shown` a frame of `dt` seconds later, on its way in or out over `secs`.
+fn glow_fade(shown: f32, on: bool, dt: f32, secs: f32) -> f32 {
+    let step = dt / secs.max(0.001);
+    (if on { shown + step } else { shown - step }).clamp(0.0, 1.0)
 }
 
 /// Now playing's layer. The player bar keeps its own layer just above it while it's up.
@@ -64,9 +75,10 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     if t <= 0.001 {
         // Closed: nothing to decode for. It picks up from the music's place when opened.
         app.drop_cover_clip(now);
+        // Still fading out after a switch to Song, too: it isn't to be back when this opens.
+        app.glow = None;
         if app.video.take().is_some() {
             app.video_frame = None;
-            app.glow = None;
             app.restore_art();
         }
         return;
@@ -292,9 +304,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
-    if themed && app.ambient_light && app.shown_video().is_some() {
-        paint_glow(app, ui, rect, clip);
-    }
+    paint_glow(app, ui, rect, clip, themed);
     // A phone's music isn't heard here: there'd be a row of flat bars.
     if app.visualizer && app.playing() && app.shown_video().is_none() && !super::shell::on_phone(app) {
         visualizer(app, &painter, rect);
@@ -996,9 +1006,9 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         }
         return;
     }
+    // Its glow fades out by itself (`paint_glow`).
     if app.video.take().is_some() {
         app.video_frame = None;
-        app.glow = None;
         app.restore_art();
     }
     let PanelMotion { tab: panel_tab, p, panel_vis, art_vis } = panel_motion(app, ui.ctx(), &track.id, no_lyrics, now);
@@ -2550,11 +2560,29 @@ fn overwrite(tex: &mut egui::TextureHandle, image: egui::ColorImage) {
     }
 }
 
-/// The video's colours, eased toward the latest frame's, across all of Now playing.
-fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect) {
+/// The video's colours, eased toward the latest frame's, across all of Now playing. They
+/// fade in over the theme's background with the first picture and out again after the video,
+/// so the background doesn't change from one frame to the next (#1591). `themed`: there's a
+/// theme's background to light, not one flat colour.
+fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, themed: bool) {
+    let on = app.ambient_light && app.video_frame.is_some() && app.shown_video().is_some();
     let dim_bright = app.dim_bright;
-    let Some(Glow { current, target, tex }) = &mut app.glow else { return };
-    let k = (ui.input(|i| i.stable_dt) * 2.5).clamp(0.0, 1.0);
+    let Some(glow) = &mut app.glow else { return };
+    let dt = ui.input(|i| i.stable_dt);
+    glow.shown = glow_fade(glow.shown, on, dt, GLOW_FADE * theme::motion());
+    if glow.shown <= 0.0 && !on {
+        app.glow = None;
+        return;
+    }
+    if !themed {
+        return;
+    }
+    if glow.shown < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let alpha = theme::ease_in_out(glow.shown);
+    let Glow { current, target, tex, .. } = glow;
+    let k = (dt * 2.5).clamp(0.0, 1.0);
     for (c, t) in current.iter_mut().zip(target.iter()) {
         for i in 0..3 {
             c[i] += (t[i] - c[i]) * k;
@@ -2575,8 +2603,8 @@ fn paint_glow(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect) {
     } else {
         1.0
     };
-    painter.image(tex.id(), full, uv, Color32::from_gray((150.0 * readable) as u8));
-    painter.rect_filled(rect, 0.0, theme::shade(0.25));
+    painter.image(tex.id(), full, uv, Color32::from_gray((150.0 * readable) as u8).gamma_multiply(alpha));
+    painter.rect_filled(rect, 0.0, theme::shade(0.25 * alpha));
 }
 
 /// A song's animated cover: asked for, then playing once found.
@@ -2692,7 +2720,6 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         let wanted = std::sync::Arc::default();
         app.video_frame = None;
         app.video_content = None;
-        app.glow = None;
         app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
         app.video = Some((track.id.clone(), None, wanted));
     }
@@ -2723,7 +2750,7 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
                     let [w, h] = crate::video::GLOW_SIZE;
                     let image = egui::ColorImage { size: [w, h], source_size: vec2(w as f32, h as f32), pixels: vec![Color32::BLACK; w * h] };
                     let tex = ctx.load_texture("video-glow", image, egui::TextureOptions::LINEAR);
-                    app.glow = Some(Glow { current: colors.clone(), target: colors, tex });
+                    app.glow = Some(Glow { current: colors.clone(), target: colors, tex, shown: 0.0 });
                 }
             }
         }
@@ -3444,6 +3471,29 @@ mod tests {
         assert!(!hovered(500.0, 100.0, true));
         assert!(super::extras_hovered(Some(switch.center()), near, None, false));
         assert!(super::extras_hovered(Some(switch.center()), near, Some(switch.translate(vec2(0.0, 400.0))), false));
+    }
+
+    #[test]
+    fn a_videos_glow_fades_in_and_out() {
+        let run = |mut shown: f32, on: bool, frames: usize| {
+            let mut seen = vec![shown];
+            for _ in 0..frames {
+                shown = super::glow_fade(shown, on, 0.1, 0.5);
+                seen.push(shown);
+            }
+            seen
+        };
+        for (from, on, to) in [(0.0, true, 1.0), (1.0, false, 0.0)] {
+            let seen = run(from, on, 7);
+            // No jump from one frame to the next, and it stays once it's there.
+            assert!(seen.windows(2).all(|w| (w[1] - w[0]).abs() < 0.21), "{seen:?}");
+            assert_eq!(seen.last(), Some(&to), "{seen:?}");
+        }
+        // Back to the video halfway out: on from there.
+        let half = *run(1.0, false, 2).last().unwrap();
+        assert!(super::glow_fade(half, true, 0.1, 0.5) > half);
+        // Animations off: all there from its first frame.
+        assert_eq!(super::glow_fade(0.0, true, 0.016, super::GLOW_FADE * 0.65 / crate::theme::ANIM_OFF), 1.0);
     }
 
     /// What a theme puts behind the switch goes around its chips, and the picked side's fill

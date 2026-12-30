@@ -3145,10 +3145,16 @@ impl eframe::App for App {
             self.drop_cover_clip(now);
         }
         // Picture in picture goes on with the video, on the way there and back included.
-        if (self.window_hidden || (self.mini.busy() && !mini::video_active())) && self.video.take().is_some() {
-            self.video_frame = None;
+        if self.window_hidden || (self.mini.busy() && !mini::video_active()) {
+            // On its own: it outlasts the video while it fades out.
             self.glow = None;
-            self.restore_art();
+            if self.video.take().is_some() {
+                self.video_frame = None;
+                self.restore_art();
+            }
+        } else if self.mini.busy() && self.shown_video().is_none() {
+            // Come to a song in there: nothing draws the light, so it wouldn't fade out.
+            self.glow = None;
         }
         self.sync_remote(ctx);
         self.sync_phones(ctx);
@@ -3652,12 +3658,12 @@ impl eframe::App for App {
             nowplaying::overlay(self, &ctx, now);
         } else {
             nowplaying::note_beside_room(self, &ctx);
+            self.glow = None;
             if self.cover_clip.is_some() || self.video.is_some() {
                 // Now playing's closed, and its own cleanup only runs while it's drawn.
                 self.drop_cover_clip(now);
                 self.video = None;
                 self.video_frame = None;
-                self.glow = None;
                 self.restore_art();
             }
         }

@@ -471,10 +471,15 @@ fn playlist_width(header: Rect, left: f32, extras: Rect, switch_at: Option<Rect>
 
 fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_at: Option<Rect>) {
     use super::PlayingOrigin;
-    let Some((label, name, Some(origin))) = app.playing_from() else { return };
-    let (PlayingOrigin::Target(crate::model::Target::Playlist(id)) | PlayingOrigin::OfflinePlaylist(id)) = &origin else { return };
-    if crate::ytm::is_show(id) || app.opened(id).is_some_and(|o| o.c.is_show()) {
-        return;
+    let Some((label, name, origin)) = app.playing_from() else { return };
+    match &origin {
+        Some(PlayingOrigin::Target(crate::model::Target::Playlist(id)) | PlayingOrigin::OfflinePlaylist(id)) => {
+            if crate::ytm::is_show(id) || app.opened(id).is_some_and(|o| o.c.is_show()) {
+                return;
+            }
+        }
+        None if app.queue.current().is_some_and(|t| app.queue.is_mixed(&t.id)) => {}
+        _ => return,
     }
     let x = header.left() + super::titlebar::left_gap(ui.ctx(), header, 0.0) + 52.0;
     let width = playlist_width(header, x, extras, switch_at);
@@ -484,16 +489,25 @@ fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_
     let y = header.center().y;
     let (top, cut) = widgets::text_at_elided(ui, pos2(x, y - 17.0), label, theme::regular(12.0), theme::text_dim(), width);
     let (bottom, elided) = widgets::text_at_elided(ui, pos2(x, y - 2.0), &name, theme::semibold(14.0), theme::text(), width);
-    let link = ui.interact(top.union(bottom), ui.scope_id().with("np-playlist"), Sense::click());
-    let link = named(link, &format!("{label} {name}")).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if link.hovered() {
-        ui.painter().hline(bottom.x_range(), bottom.bottom(), egui::Stroke::new(1.0, theme::text()));
-    }
-    if link.clicked() {
-        app.actions.push(Action::OpenPlayingFrom(origin));
+    let sense = if origin.is_some() { Sense::click() } else { Sense::hover() };
+    let full = format!("{label} {name}");
+    let link = ui.interact(top.union(bottom), ui.scope_id().with("np-playlist"), sense);
+    let link = if origin.is_some() {
+        named(link, &full).on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &full));
+        link
+    };
+    if let Some(origin) = origin {
+        if link.hovered() {
+            ui.painter().hline(bottom.x_range(), bottom.bottom(), egui::Stroke::new(1.0, theme::text()));
+        }
+        if link.clicked() {
+            app.actions.push(Action::OpenPlayingFrom(origin));
+        }
     }
     if cut || elided {
-        link.on_hover_text(format!("{label} {name}"));
+        link.on_hover_text(full);
     }
 }
 

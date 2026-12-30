@@ -552,30 +552,41 @@ fn anchor_axis(pos: f32, old_len: f32, new_len: f32, bounds: Option<(f32, f32)>)
     }
 }
 
-/// The visible outer rectangle (excluding transparent vertical `pad`) in physical pixels.
-fn visible_rect_px(p: Place, frame: Vec2, pad: f32) -> Rect {
+/// The visible outer rectangle (excluding transparent `pad_top` / `pad_bottom`) in physical pixels.
+fn visible_rect_px_pads(p: Place, frame: Vec2, pad_top: f32, pad_bottom: f32) -> Rect {
     let ppp = p.scale * p.zoom;
-    Rect::from_min_size(pos2(p.x, p.y + pad * ppp), vec2((p.w + frame.x) * ppp, (p.h + frame.y - 2.0 * pad) * ppp))
+    Rect::from_min_size(pos2(p.x, p.y + pad_top * ppp), vec2((p.w + frame.x) * ppp, (p.h + frame.y - pad_top - pad_bottom) * ppp))
+}
+
+/// The visible outer rectangle (excluding symmetric transparent vertical `pad`) in physical pixels.
+fn visible_rect_px(p: Place, frame: Vec2, pad: f32) -> Rect {
+    visible_rect_px_pads(p, frame, pad, pad)
 }
 
 /// Re-anchor a mini player's `Place` when opening or resizing at `new_zoom`, keeping the
-/// visible pill or strip pinned to whichever screen edge it is nearest to.
-fn reanchor_for_zoom(p: Place, new_zoom: f32, frame: Vec2, pad: f32, area: Option<Rect>) -> Place {
+/// visible region (excluding `pad_top` / `pad_bottom`) pinned to its nearest screen edge.
+fn reanchor_for_zoom_pads(p: Place, new_zoom: f32, frame: Vec2, pad_top: f32, pad_bottom: f32, area: Option<Rect>) -> Place {
     if (p.zoom - new_zoom).abs() < 0.001 {
         return p;
     }
     let old_ppp = p.scale * p.zoom;
     let new_ppp = p.scale * new_zoom;
-    let old_pad_px = pad * old_ppp;
-    let new_pad_px = pad * new_ppp;
+    let old_top_px = pad_top * old_ppp;
+    let new_top_px = pad_top * new_ppp;
     let old_w = (p.w + frame.x) * old_ppp;
     let new_w = (p.w + frame.x) * new_ppp;
-    let old_y = p.y + old_pad_px;
-    let old_h = (p.h + frame.y - 2.0 * pad) * old_ppp;
-    let new_h = (p.h + frame.y - 2.0 * pad) * new_ppp;
+    let old_y = p.y + old_top_px;
+    let old_h = (p.h + frame.y - pad_top - pad_bottom) * old_ppp;
+    let new_h = (p.h + frame.y - pad_top - pad_bottom) * new_ppp;
     let new_x = anchor_axis(p.x, old_w, new_w, area.map(|a| (a.left(), a.right())));
     let new_y = anchor_axis(old_y, old_h, new_h, area.map(|a| (a.top(), a.bottom())));
-    Place { x: new_x.round(), y: (new_y - new_pad_px).round(), zoom: new_zoom, ..p }
+    Place { x: new_x.round(), y: (new_y - new_top_px).round(), zoom: new_zoom, ..p }
+}
+
+/// Re-anchor a mini player's `Place` when opening or resizing at `new_zoom`, keeping the
+/// visible pill or strip pinned to whichever screen edge it is nearest to.
+fn reanchor_for_zoom(p: Place, new_zoom: f32, frame: Vec2, pad: f32, area: Option<Rect>) -> Place {
+    reanchor_for_zoom_pads(p, new_zoom, frame, pad, pad, area)
 }
 
 /// The inner size (points) for a window going to `target` at the app's zoom now. The full
@@ -1515,7 +1526,10 @@ impl Mini {
                 let old_ppp = p.scale * p.zoom;
                 let up_next_open = self.up_next && !pill_active() && !video_active();
                 if up_next_open {
-                    let old_lift_px = self.up_next_lift.map_or(0.0, |(l, _)| l * old_ppp);
+                    // Ignore a stale `up_next_lift` if the user dragged the window elsewhere.
+                    let outer_px = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min * new_ppp);
+                    let active_lift = self.up_next_lift.filter(|(_, at)| outer_px.is_none_or(|now_px| (now_px - *at * old_ppp).length() <= 2.0 * old_ppp));
+                    let old_lift_px = active_lift.map_or(0.0, |(l, _)| l * old_ppp);
                     let open_place = Place { y: p.y - old_lift_px, h: self.strip_h(), ..p };
                     let area = self.monitor_area(visible_rect_px(open_place, f, 0.0), old_ppp);
                     let anchored_open = reanchor_for_zoom(open_place, new_zoom, f, 0.0, area);
@@ -1523,13 +1537,18 @@ impl Mini {
                     self.set_place(anchored_closed);
                     let to = place_pos(anchored_open, new_zoom, new_ppp);
                     let new_lift = (anchored_closed.y - anchored_open.y).max(0.0) / new_ppp;
-                    self.up_next_lift = (new_lift > 0.5).then_some((new_lift, to));
+                    self.up_next_lift = (active_lift.is_some() && new_lift > 0.5).then_some((new_lift, to));
                     if !crate::wayland_window() {
                         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
                     }
                 } else {
-                    let area = self.monitor_area(visible_rect_px(p, f, pad()), old_ppp);
-                    let anchored = reanchor_for_zoom(p, new_zoom, f, pad(), area);
+                    let (pad_top, pad_bottom) = if self.card && pill_now() {
+                        if self.up { (0.0, pad()) } else { (pad(), 0.0) }
+                    } else {
+                        (pad(), pad())
+                    };
+                    let area = self.monitor_area(visible_rect_px_pads(p, f, pad_top, pad_bottom), old_ppp);
+                    let anchored = reanchor_for_zoom_pads(p, new_zoom, f, pad_top, pad_bottom, area);
                     self.set_place(anchored);
                     if !crate::wayland_window() {
                         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(place_pos(anchored, new_zoom, new_ppp)));

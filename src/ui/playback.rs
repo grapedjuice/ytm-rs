@@ -1962,9 +1962,12 @@ impl App {
     }
 
     /// Paused at the queue's end: more songs still join it, but don't start by themselves.
-    pub(super) fn stop_waiting(&mut self) {
+    /// Whether playback was waiting for them.
+    pub(super) fn stop_waiting(&mut self) -> bool {
+        let waited = self.ended || self.queue.fill.as_ref().is_some_and(|f| f.ran_out);
         self.queue.started();
         self.ended = false;
+        waited
     }
 
     pub(super) fn skip_disliked(&mut self) {

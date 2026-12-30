@@ -88,14 +88,23 @@ impl App {
                 AudioEvent::Error(e) => self.toast(e),
             }
         }
+        // A pause called off the wait for more songs: a play right after it waits again.
+        let mut called_off = false;
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             let ev = match ev {
                 ForWindow::Event(ev) => ev,
                 ForWindow::Paused => {
-                    self.stop_waiting();
+                    called_off |= self.stop_waiting();
+                    continue;
+                }
+                ForWindow::Resumed => {
+                    if std::mem::take(&mut called_off) {
+                        self.next();
+                    }
                     continue;
                 }
             };
+            called_off = false;
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
                 MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {

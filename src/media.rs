@@ -32,8 +32,10 @@ const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios
 #[derive(Debug, PartialEq)]
 pub enum ForWindow {
     Event(MediaControlEvent),
-    /// The player has paused already (`Direct`), maybe ahead of a Next still waiting here.
+    /// The player has paused or played on already (`Direct`), maybe ahead of a Next still
+    /// waiting here.
     Paused,
+    Resumed,
 }
 
 /// Play and pause from the OS's media controls go straight to the player, the way psst,
@@ -80,9 +82,9 @@ impl Direct {
             _ => return Some(ForWindow::Event(ev)),
         };
         log::debug!("media controls: {ev:?} straight to the player");
-        let paused = matches!(cmd, AudioCmd::Pause);
+        let left = if matches!(cmd, AudioCmd::Pause) { ForWindow::Paused } else { ForWindow::Resumed };
         self.audio.send(cmd);
-        paused.then_some(ForWindow::Paused)
+        Some(left)
     }
 }
 
@@ -592,21 +594,21 @@ mod tests {
     }
 
     #[test]
-    fn a_pause_straight_to_the_player_still_reaches_the_window_after_the_next_before_it() {
+    fn play_and_pause_straight_to_the_player_still_reach_the_window_after_the_next_before_them() {
         use crate::audio::AudioCmd;
         let (audio, cmds) = crate::audio::AudioHandle::unplayed();
         let direct = Direct::new(audio.clone());
         direct.set_open(true);
-        let left: Vec<_> = [MediaControlEvent::Next, MediaControlEvent::Pause].into_iter().filter_map(|ev| direct.handle(ev)).collect();
-        assert_eq!(left, [ForWindow::Event(MediaControlEvent::Next), ForWindow::Paused]);
+        let left: Vec<_> = [MediaControlEvent::Next, MediaControlEvent::Pause, MediaControlEvent::Play].into_iter().filter_map(|ev| direct.handle(ev)).collect();
+        assert_eq!(left, [ForWindow::Event(MediaControlEvent::Next), ForWindow::Paused, ForWindow::Resumed]);
         assert!(matches!(cmds.try_recv(), Ok(AudioCmd::Pause)));
+        assert!(matches!(cmds.try_recv(), Ok(AudioCmd::Resume)));
         assert_eq!(direct.handle(MediaControlEvent::Stop), Some(ForWindow::Paused));
         // The one key for both: a pause only while it plays.
         audio.status.playing.store(true, Ordering::Relaxed);
         assert_eq!(direct.handle(MediaControlEvent::Toggle), Some(ForWindow::Paused));
         audio.status.playing.store(false, Ordering::Relaxed);
-        assert_eq!(direct.handle(MediaControlEvent::Toggle), None);
-        assert_eq!(direct.handle(MediaControlEvent::Play), None);
+        assert_eq!(direct.handle(MediaControlEvent::Toggle), Some(ForWindow::Resumed));
     }
 
     #[test]

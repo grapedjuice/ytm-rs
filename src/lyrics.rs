@@ -1971,6 +1971,10 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
         let o = split_stamps(&main);
         // Whitespace-only text between two stamps: the words are spaced by their own segments.
         let spaced = o.iter().enumerate().any(|(e, w)| e % 2 == 0 && e > 0 && e < o.len() - 1 && !w.is_empty() && w.trim().is_empty());
+        // Words before the first word stamp still need a part, or the karaoke
+        // renderer, which shows the parts, drops them. Only on a timed line:
+        // a plain line must stay part-free so its repeats are sung at each time.
+        let timed = !word_stamps(&main).is_empty() || bg.as_deref().is_some_and(|b| !word_stamps(b).is_empty());
         let mut parts: Vec<Part> = Vec::new();
         let mut prev: Option<i32> = None;
         let mut b = String::new();
@@ -1985,6 +1989,9 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
                     b.push_str(&d);
                     if let Some(last) = parts.last_mut() {
                         last.text.push_str(&d);
+                    } else if timed && !d.trim().is_empty() {
+                        parts.push(Part { start: c, dur: 0, text: d, bg: is_bg });
+                        prev = Some(c);
                     }
                 } else {
                     let d = lrc_time(seg);
@@ -2005,12 +2012,15 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
             continue;
         }
         let line = Line { start: c, dur: u - c, text: b.trim().to_owned(), parts, ..Default::default() };
-        if line.parts.is_empty() {
-            // Sung at each of its times: a file can write a chorus once, with all of them.
-            lines.extend(times.iter().map(|&start| Line { start, dur: 0, ..line.clone() }));
-        } else {
-            lines.push(line);
-        }
+        // Sung at each of its times: a file can write a chorus once, with all of them.
+        // A word-timed repeat keeps the words, shifted to that repeat's start.
+        lines.extend(times.iter().map(|&start| {
+            let mut line = Line { start, dur: 0, ..line.clone() };
+            for p in &mut line.parts {
+                p.start += start - c;
+            }
+            line
+        }));
     }
     // Repeats belong further down, and files have the odd time out of order.
     lines.sort_by_key(|l| l.start);
@@ -3325,6 +3335,30 @@ Two");
         // for line stamps and word stamps alike.
         let l = parse_lrc("[1:02:03.04] <1:02:03.04> Hello\n[1:02:05.00]World", 3_800_000);
         assert_eq!(l.iter().map(|l| (l.start, l.text.as_str())).collect::<Vec<_>>(), [(3_723_040, "Hello"), (3_725_000, "World")]);
+        // The word stamp makes a part, timed like a minute-form one.
+        assert_eq!(l[0].parts.iter().map(|p| (p.start, p.dur, p.text.trim())).collect::<Vec<_>>(), [(3_723_040, 1960, "Hello")]);
+    }
+
+    #[test]
+    fn an_lrc_word_timed_line_with_several_times_is_sung_at_each() {
+        // The repeats keep their words, shifted to each repeat's start.
+        for stamp in ["<00:05.00>", "<0:00:05.00>"] {
+            let l = parse_lrc(&format!("[00:05.00][00:10.00]{stamp}One\n[00:15.00]Next"), 20_000);
+            let got: Vec<_> = l.iter().map(|l| (l.start, l.text.as_str(), l.parts.first().map(|p| p.start))).collect();
+            assert_eq!(got, [(5000, "One", Some(5000)), (10_000, "One", Some(10_000)), (15_000, "Next", None)], "{stamp}");
+        }
+    }
+
+    #[test]
+    fn lrc_words_before_the_first_word_stamp_are_a_part() {
+        // The karaoke renderer shows the parts, so the leading words need one,
+        // starting with the line and running to the first word stamp.
+        for stamp in ["<00:06.00>", "<0:00:06.00>"] {
+            let l = parse_lrc(&format!("[00:05.00]Hello {stamp}world\n[00:10.00]Next"), 20_000);
+            assert_eq!(l[0].text, "Hello world", "{stamp}");
+            let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str())).collect();
+            assert_eq!(got, [(5000, 1000, "Hello "), (6000, 4000, "world")], "{stamp}");
+        }
     }
 
     #[test]

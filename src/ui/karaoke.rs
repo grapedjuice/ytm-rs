@@ -1374,6 +1374,8 @@ pub struct View {
     preview: Option<usize>,
     /// First and last of the lines the mini player's next-line view shows whole.
     shown: Option<(usize, usize)>,
+    /// Active line centred in the mini card when `shown` falls back to `None`.
+    soft_anchor: Option<usize>,
     last_t: f64,
     last_wall: f64,
     /// Whether the song was playing last frame: its time and the clock only agree if so.
@@ -1817,6 +1819,12 @@ impl View {
         let lines = shown.map(|(a, b, ..)| (a, b));
         new_lyric |= self.shown != lines;
         self.shown = lines;
+        // When `shown` falls back to `None` in the mini card, recenter as soon as a
+        // later overlapping line actually starts singing (even if `early_scroll` had
+        // already added it to `last_scroll`).
+        let soft_anchor = (f.soft && shown.is_none()).then(|| active.iter().rev().copied().find(|&i| layout.blocks[i].start <= scroll_time)).flatten();
+        new_lyric |= self.soft_anchor != soft_anchor;
+        self.soft_anchor = soft_anchor;
         let pos = |i: usize| layout.pad_top + layout.blocks[i].top;
         let max_scroll = (layout.content_h - view_h).max(0.0);
         // The mini card gives the renderer just the line being sung: put it exactly in the
@@ -4848,16 +4856,21 @@ mod tests {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 90.0));
         let mut view = View::default();
         let mut out_h = 0.0;
-        let mut out = ctx.run_ui(Default::default(), |ui| {
-            let f = Frame { lyrics: &lyrics, key: 1, roman: vec![None; 3], trans: vec![None; 3], roman_only: false, t: 3.5, playing: true, now: 100.0, rect, style, accent: Color32::RED, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: true, copy_menu: false };
-            out_h = view.show(ui, f).active_h;
-        });
-        out.textures_delta.clear();
+        // First open at t = 2.5 (inside `early_scroll` before line 1 starts at 3.0),
+        // then advance to t = 3.5 once line 1 is actually sung: the card must recenter
+        // onto line 1 rather than staying stuck on line 0.
+        for (t, now) in [(2.5, 100.0), (3.5, 101.0)] {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                let f = Frame { lyrics: &lyrics, key: 1, roman: vec![None; 3], trans: vec![None; 3], roman_only: false, t, playing: true, now, rect, style, accent: Color32::RED, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: true, copy_menu: false };
+                out_h = view.show(ui, f).active_h;
+            });
+            out.textures_delta.clear();
+        }
         assert_eq!(view.shown, None);
         let layout = view.layout.as_ref().unwrap();
         let active_block = &layout.blocks[1];
         assert!((out_h - active_block.height).abs() < 0.5);
-        // `scroll_top` puts the center of block 1 (not the midpoint of blocks 0 and 1)
+        // `scroll_top` puts the center of block 1 (not block 0 or their midpoint)
         // at the center of `rect`.
         let expected = layout.pad_top + active_block.top + active_block.height / 2.0 - rect.height() * 0.5;
         assert!((view.scroll_top - expected).abs() < 1.0, "scroll_top {} != expected {}", view.scroll_top, expected);

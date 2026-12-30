@@ -1900,9 +1900,10 @@ fn stamps(s: &str, open: char, close: char) -> Vec<(std::ops::Range<usize>, &str
         let Some(c) = s[o + 1..].find(close) else { break };
         let inner = &s[o + 1..o + 1 + c];
         front &= s[out.last().map_or(0, |(r, _)| r.end)..o].trim().is_empty();
-        let is_time = inner.split_once(':').is_some_and(|(m, sec)| {
-            digits(m) && sec.split_once('.').map_or(front && digits(sec), |(a, b)| digits(a) && digits(b))
-        });
+        let parts: Vec<&str> = inner.split(':').collect();
+        let is_time = (2..=3).contains(&parts.len())
+            && parts[..parts.len() - 1].iter().all(|p| digits(p))
+            && parts[parts.len() - 1].split_once('.').map_or(front && digits(parts[parts.len() - 1]), |(a, b)| digits(a) && digits(b));
         if is_time {
             out.push((o..o + c + 2, inner));
             i = o + c + 2;
@@ -3316,6 +3317,14 @@ Two");
         // Only in front of a line: a time of day in the words is one of the words.
         let l = parse_lrc("[00:05.00]Meet me at [12:30] sharp", 10_000);
         assert_eq!((l.len(), l[0].start, l[0].text.as_str()), (1, 5000, "Meet me at [12:30] sharp"));
+    }
+
+    #[test]
+    fn an_lrc_time_with_hours_is_a_time() {
+        // `lrc_time` already reads `h:mm:ss.xx`; the stamp gate must let it through,
+        // for line stamps and word stamps alike.
+        let l = parse_lrc("[1:02:03.04] <1:02:03.04> Hello\n[1:02:05.00]World", 3_800_000);
+        assert_eq!(l.iter().map(|l| (l.start, l.text.as_str())).collect::<Vec<_>>(), [(3_723_040, "Hello"), (3_725_000, "World")]);
     }
 
     #[test]

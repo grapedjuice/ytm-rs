@@ -1050,8 +1050,6 @@ pub struct App {
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
     ended: bool,
-    /// The generation at which a pause called off the wait for more songs (`wait_again`).
-    called_off: Option<u64>,
     seek_drag: Option<f32>,
     /// The mouse wheel over a seek bar: where it's seeking to until it rests.
     seek_wheel: seek_wheel::SeekWheel,
@@ -1966,7 +1964,6 @@ impl App {
             shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,
-            called_off: None,
             seek_drag: None,
             seek_wheel: seek_wheel::SeekWheel::default(),
             volume_wheel: volume_wheel::VolumeWheel::default(),

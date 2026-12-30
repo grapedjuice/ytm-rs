@@ -111,6 +111,7 @@ impl App {
             // Clicking the song that's already playing pauses/resumes it, not restart it —
             // unless it's clicked in another list than the queue's, which plays it again from there.
             Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && (self.resume_at.is_none() || self.phone_plays()) && !self.click_replays() => {
+                self.queue.called_off = None;
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
@@ -854,6 +855,7 @@ impl App {
         self.drop_pending_play();
         self.apply(Action::Open(Target::Song(t)));
         if paused {
+            self.queue.called_off = None;
             self.toggle();
         }
     }

@@ -819,7 +819,7 @@ impl App {
         } else if on {
             if self.resume_at.is_some() {
                 self.toggle();
-            } else if !self.buffering {
+            } else if !self.buffering && !self.wait_again() {
                 self.audio.send(AudioCmd::Resume);
             }
         } else {
@@ -1927,7 +1927,8 @@ impl App {
             return;
         }
         self.top_up();
-        if self.radio_pending.is_some() {
+        // Autoplay's own is dropped when it comes, once Autoplay is off.
+        if self.radio_pending.is_some() && (self.autoplay || self.radio_pending != self.radio_top_up) {
             self.wait_for_autoplay();
         }
     }
@@ -1977,7 +1978,7 @@ impl App {
     /// Paused at the queue's end: more songs still join it, but don't start by themselves.
     pub(super) fn stop_waiting(&mut self) {
         if self.waiting() {
-            self.called_off = Some(self.generation);
+            self.queue.call_off(self.generation);
         }
         self.queue.started();
         self.ended = false;
@@ -1986,7 +1987,7 @@ impl App {
     /// Play after a pause that called off the wait for more songs: on to them, or waiting
     /// again. False when there's nothing to go on to, so the song here plays.
     pub(super) fn wait_again(&mut self) -> bool {
-        if self.called_off.take() != Some(self.generation) {
+        if !self.queue.take_called_off(self.generation) {
             return false;
         }
         let before = self.generation;
@@ -2032,9 +2033,9 @@ impl App {
         if self.ask_phone(crate::aerilink::Cmd::Seek(at)) {
             return;
         }
+        // Play is for this song now.
+        self.queue.called_off = None;
         if self.resume_at.is_some() {
-            // Play is for this song now.
-            self.called_off = None;
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
             self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);

@@ -139,3 +139,5 @@ dialog-pair-phone-address =
         [one] If your phone doesn't list this computer, type this address there: { $address }
        *[other] If your phone doesn't list this computer, type one of these addresses there: { $address }
     }
+# Below that, on Linux. { $port } is a number, such as 26541.
+dialog-pair-phone-firewall = If your phone can't connect, this computer's firewall may be blocking it. Allow TCP port { $port } from your network.

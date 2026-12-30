@@ -176,6 +176,20 @@ On Fedora, openSUSE and their derivatives you can instead download `aeri-<versio
 
 On other x86-64 distributions with glibc 2.35 or newer (Ubuntu 22.04's) you can also download `aeri-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x`) and run it. It uses your system's libraries, so it needs GTK 3, WebKitGTK 4.1, GStreamer's good plugins (`gst-plugins-good` on Arch; without them sign-in freezes at Google's captcha) and the other libraries the installer would put in, and FUSE to start. It updates itself like the installed app: a new version downloads in the background and takes the AppImage file's place when the app closes, or at once with Restart to update. Where it can't replace the file (one that isn't yours, or in a folder you can't write to), it only says a new version is out and links to the new AppImage.
 
+To pair a phone with Aeri Link, a firewall on this computer has to let TCP port 26541 in. Aeri doesn't change the firewall itself. With ufw:
+
+```sh
+sudo ufw allow 26541/tcp
+```
+
+With firewalld:
+
+```sh
+sudo firewall-cmd --permanent --add-port=26541/tcp && sudo firewall-cmd --reload
+```
+
+Aeri only takes these connections from your own network. If something else has that port, Aeri uses another one, and the Pair a phone window says which.
+
 Sign-ins are kept in your keyring (GNOME Keyring or KWallet). To uninstall, run `~/.local/lib/ytm-rs/install.sh --uninstall`.
 
 </details>

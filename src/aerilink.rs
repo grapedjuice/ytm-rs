@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -392,6 +392,8 @@ struct Shared {
     sessions: Mutex<Vec<Session>>,
     /// Where this computer is reached, as it's typed on a phone that doesn't list it.
     reached_at: Mutex<Vec<String>>,
+    /// The port it listens on, once it does.
+    port: OnceLock<u16>,
     /// Whether the app keeps the listening history: off, it's shared with no phone.
     keeps_plays: AtomicBool,
     /// One long sum at a time (`compute`).
@@ -642,6 +644,7 @@ impl Link {
             code: Mutex::default(),
             sessions: Mutex::default(),
             reached_at: Mutex::default(),
+            port: OnceLock::new(),
             keeps_plays: AtomicBool::new(self.keeps_plays),
             sums: Arc::new(Semaphore::new(1)),
             state: watch::Sender::default(),
@@ -736,6 +739,12 @@ impl Link {
     /// Where this computer is reached, to type on a phone that doesn't list it.
     pub fn reached_at(&self) -> Vec<String> {
         self.shared().map(|s| lock(&s.reached_at).clone()).unwrap_or_default()
+    }
+
+    /// The port phones connect to: [`PORT`], or another one if that was taken. `None` while it
+    /// doesn't listen.
+    pub fn port(&self) -> Option<u16> {
+        self.shared()?.port.get().copied()
     }
 
     /// Whether any phone is paired.
@@ -1050,6 +1059,9 @@ impl Lines {
 }
 
 async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+    if let Ok(at) = listener.local_addr() {
+        let _ = shared.port.set(at.port());
+    }
     let lines = Arc::new(Mutex::new(Lines { said: 0, since: Instant::now() }));
     let (all, unproven) = (Arc::new(Semaphore::new(CONNECTIONS)), Arc::new(Semaphore::new(UNPROVEN)));
     // Dropped with this, and every connection with it.

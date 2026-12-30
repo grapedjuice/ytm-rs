@@ -1574,9 +1574,9 @@ impl Output {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
     }
 
-    /// Whether a Chromecast speaker has the mixer.
+    /// Whether a speaker that fetches the music has the mixer: see `destination::Stream::fetches`.
     fn casting(&self) -> bool {
-        matches!(self.remote, Some(destination::Stream::Chromecast(_)))
+        self.remote.as_ref().is_some_and(destination::Stream::fetches)
     }
 
     /// Drops what the speaker has buffered, so a pause, seek or new song is heard now
@@ -1653,7 +1653,7 @@ impl Output {
             Ok(stream) => {
                 self.speaker_level = volume;
                 status.latency_ms.store(kind.latency().as_millis() as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
-                status.cast_clock.store(kind == Kind::Chromecast, Ordering::Relaxed);
+                status.cast_clock.store(stream.fetches(), Ordering::Relaxed);
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
                 self.remote = Some(stream);
@@ -1863,8 +1863,8 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
     }
 }
 
-/// Where the playing song is as heard on the Chromecast speaker that has the mixer, if one
-/// does: the decoder runs a burst ahead, which the output taking over shouldn't skip.
+/// Where the playing song is as heard on the speaker that fetches it, if one does: the
+/// decoder runs a burst ahead, which the output taking over shouldn't skip.
 fn left_cast(output: &Output, status: &AudioStatus, song_ms: &AtomicU64, from: Duration, current: u64) -> Option<Duration> {
     (output.casting() && current != 0).then(|| status.heard_position(Duration::from_millis(song_ms.load(Ordering::Relaxed)), from))
 }
@@ -2629,8 +2629,8 @@ fn run(
                 player.append(Meter::new(status.tempo(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 output.mixer.add(queue);
                 player.play();
-                if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
-                    cast.track_ready();
+                if let Some(speaker) = &output.remote {
+                    speaker.track_ready();
                 }
                 // Live streams have no finite length; clear any duration the UI put in.
                 // Otherwise 0 means the stream didn't say; keep the length the UI already knows.
@@ -2959,10 +2959,7 @@ fn run(
                     end_preview(&mut preview, &mut leaving, &status);
                 }
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                let cast = match &output.remote {
-                    Some(destination::Stream::Chromecast(cast)) => Some(cast),
-                    _ => None,
-                };
+                let cast = output.remote.as_ref().filter(|s| s.fetches());
                 // Cut short (a skip, or stop), not a song that ended: a speaker's buffer of
                 // it goes too. One that ended keeps it, the end of the song still to be heard.
                 if let Some(cast) = cast {
@@ -3027,7 +3024,8 @@ fn run(
                 ending_sent = false;
                 // A seek while paused is where to carry on from. A Chromecast speaker
                 // fetches the new spot's silence meanwhile: playing again loads it afresh.
-                rewind = (output.casting() && player.is_paused()).then_some(pos);
+                // (One that pauses itself takes nothing till then.)
+                rewind = (output.casting() && !output.pauses() && player.is_paused()).then_some(pos);
                 // A Chromecast speaker's flush is a new stream it has to come and fetch, and
                 // the mixer isn't pulled until it does: it gets one, with the new decoder
                 // (`Replace`), and no seek in place, which would wait on the mixer.
@@ -3101,6 +3099,7 @@ fn run(
                     let reason = match remote {
                         destination::Stream::AirPlay(_) => crate::tr!("airplay-lost"),
                         destination::Stream::Chromecast(_) => crate::tr!("cast-lost"),
+                        destination::Stream::Dlna(_) => crate::tr!("dlna-lost"),
                     };
                     output.remote_retry = false;
                     output.notice = Some(reason.to_owned());

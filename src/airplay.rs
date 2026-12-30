@@ -59,6 +59,17 @@ pub struct Speaker {
     auth_setup: bool,
 }
 
+impl Speaker {
+    pub fn ip(&self) -> IpAddr {
+        self.addr.ip()
+    }
+
+    #[cfg(test)]
+    pub fn fake(id: &str, name: &str, ip: [u8; 4]) -> Self {
+        Self { id: id.into(), name: name.into(), addr: (ip, 7000).into(), pair: false, buffered: false, auth_setup: false }
+    }
+}
+
 static SPEAKERS: LazyLock<Mutex<HashMap<String, Speaker>>> = LazyLock::new(Default::default);
 static BROWSING: AtomicBool = AtomicBool::new(false);
 /// Settings › Playback › Find speakers on your network. Off, nothing here listens on the network,

@@ -164,11 +164,12 @@ fn my_name(app: &App) -> String {
         .unwrap_or_else(|| crate::tr!("jam-guest").to_owned())
 }
 
-/// A new session, keeping what the page holds (the typed code, the name).
+/// A new session, keeping what the page holds (the typed code, the name, the latency offset).
 fn fresh(app: &mut App, created: bool) {
     let code_input = std::mem::take(&mut app.jam.code_input);
     let name = std::mem::take(&mut app.jam.name);
-    app.jam = Session { created, code_input, name, queue: true, load_ms: 800, ..Default::default() };
+    let latency_ms = app.jam.latency_ms;
+    app.jam = Session { created, code_input, name, latency_ms, queue: true, load_ms: 800, ..Default::default() };
 }
 
 pub fn start(app: &mut App) {
@@ -782,11 +783,12 @@ fn latency_row(app: &mut App, ui: &mut Ui) {
             v = 0.0;
             changed = true;
         }
-        let label = if app.jam.latency_ms == 0 {
-            "0 ms".to_owned()
+        let ms = if app.jam.latency_ms == 0 {
+            "0".to_owned()
         } else {
-            format!("{:+} ms", app.jam.latency_ms)
+            format!("{:+}", app.jam.latency_ms)
         };
+        let label = crate::tr!("jam-latency-ms", ms = ms);
         ui.add_sized([58.0, 20.0], egui::Label::new(RichText::new(label).font(theme::semibold(13.0)).color(theme::text_dim())));
         if slider_track(
             ui,
@@ -805,7 +807,7 @@ fn latency_row(app: &mut App, ui: &mut Ui) {
         let next = clamp_latency_ms(v.round() as i32);
         if next != app.jam.latency_ms {
             app.jam.latency_ms = next;
-            sync(app);
+            sync_with(app, true);
         }
     }
 }
@@ -912,6 +914,10 @@ fn fades_in(left: Option<Duration>, skips: bool) -> bool {
 
 /// Get playback to where the host is.
 fn sync(app: &mut App) {
+    sync_with(app, false);
+}
+
+fn sync_with(app: &mut App, force_seek: bool) {
     let Some((tick, at)) = app.jam.last.clone() else { return };
     if tick.vid.is_empty() {
         return;
@@ -986,7 +992,7 @@ fn sync(app: &mut App) {
     // A seek ends a crossfade: until ours is over, only a host that went elsewhere in
     // the song is followed. `guest_follow` lines up once it's done.
     let fading = app.jam.fading.is_some_and(|until| Instant::now() < until);
-    if guest_needs_seek(live, off, fading) {
+    if (force_seek && !live && !fading) || guest_needs_seek(live, off, fading) {
         log::info!("jam: {off:+} ms from the host, seeking");
         app.audio.send(if tick.playing { AudioCmd::SeekLive { pos: target, at: Instant::now() } } else { AudioCmd::Seek(target) });
     }

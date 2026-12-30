@@ -5538,6 +5538,9 @@ mod tests {
         assert_eq!(count("40.1M"), Some(40_100_000));
         assert_eq!(count("1,234 views"), Some(1_234));
         assert_eq!(parse_duration("1:02:03"), Some(3723));
+        // An absurd length is refused. It does not wrap to a short one.
+        assert_eq!(parse_duration("99999999:00"), None);
+        assert_eq!(parse_duration("71582788:16"), None);
         assert!(!looks_like_duration("Blinding Lights"));
     }
 
@@ -6802,6 +6805,8 @@ mod podcast_tests {
         assert_eq!(spoken_duration("45 sec"), Some(45));
         assert_eq!(spoken_duration(" • "), None);
         assert_eq!(spoken_duration("Aug 19"), None);
+        assert_eq!(spoken_duration("1193047 hr"), None);
+        assert_eq!(spoken_duration("1193046 hr 29 min"), None);
         assert_eq!(spoken_duration("1 hr 30"), None);
         assert_eq!(spoken_duration("1 hr junk"), None);
     }

@@ -3520,12 +3520,12 @@ fn spoken_duration(s: &str) -> Option<u32> {
     let (mut total, mut any) = (0u32, false);
     while let (Some(n), Some(unit)) = (words.next(), words.next()) {
         let n: u32 = n.parse().ok()?;
-        total += n * match unit.trim_end_matches('.') {
+        total = total.checked_add(n.checked_mul(match unit.trim_end_matches('.') {
             "hr" | "hrs" | "hour" | "hours" | "h" | "Std" | "時間" | "시간" | "ч" => 3600,
             "min" | "mins" | "Min" | "分" | "분" | "мин" => 60,
             "sec" | "secs" | "s" | "Sek" | "秒" | "초" | "сек" => 1,
             _ => return None,
-        };
+        })?)?;
         any = true;
     }
     any.then_some(total)
@@ -3733,7 +3733,7 @@ fn looks_like_duration(s: &str) -> bool {
 }
 
 fn parse_duration(s: &str) -> Option<u32> {
-    s.split(':').try_fold(0u32, |acc, p| Some(acc * 60 + p.trim().parse::<u32>().ok()?))
+    s.split(':').try_fold(0u32, |acc, p| acc.checked_mul(60)?.checked_add(p.trim().parse::<u32>().ok()?))
 }
 
 /// "3.6B plays", "40.1M", "12K subscribers", and as other languages write them ("再生回数

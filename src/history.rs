@@ -448,6 +448,11 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             return;
         }
     };
+    // Plays still going on when the app last stopped were closed as crashed by open: they
+    // count now, so readers of the history hear of it.
+    if db.total_changes() > 0 {
+        changes.fetch_add(1, Ordering::Release);
+    }
     backup_if_due(&db, dir);
     let mut row: Option<Row> = None;
     let heard = |r: &Row| status.listened_us().saturating_sub(r.since) / 1000;
@@ -835,12 +840,22 @@ pub fn plays(dir: &Path) -> anyhow::Result<Option<Vec<Play>>> {
 }
 
 /// How many plays of each song count, by song id, over the whole history. Songs never
-/// played aren't in it.
+/// played aren't in it. A count-only read: no song details or artists are loaded.
 pub fn play_counts(dir: &Path) -> anyhow::Result<HashMap<String, u32>> {
     let mut by_song = HashMap::new();
-    for p in plays(dir)?.unwrap_or_default() {
-        if counts(p.heard_ms, p.song.length_ms) {
-            *by_song.entry(p.song.id).or_default() += 1;
+    let Some(db) = open_read(dir)? else { return Ok(by_song) };
+    let mut q = db.prepare(
+        "SELECT p.song_id, p.heard_ms, coalesce(p.length_ms, s.length_ms)
+         FROM plays p LEFT JOIN songs s ON s.id = p.song_id
+         WHERE p.ended != 'open'",
+    )?;
+    let mut rows = q.query([])?;
+    while let Some(r) = rows.next()? {
+        let id: String = r.get(0)?;
+        let heard = r.get::<_, i64>(1)?.max(0) as u64;
+        let length: Option<i64> = r.get(2)?;
+        if counts(heard, length.filter(|l| *l > 0).map(|l| l as u64)) {
+            *by_song.entry(id).or_default() += 1;
         }
     }
     Ok(by_song)
@@ -1131,6 +1146,26 @@ mod tests {
         let db = open(&dir).unwrap();
         assert_eq!(plays(&db), vec![("a".into(), 42_000, "crash".into())]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovered_crashed_plays_are_a_change_to_the_history() {
+        let dir = temp_dir();
+        {
+            let mut db = open(&dir).unwrap();
+            begin(&mut db, &song("a"), None, None, 1).unwrap();
+        }
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status.clone(), true);
+        quit(&mut h);
+        assert_eq!(h.changes(), 1);
+        // A history that closed cleanly has nothing recovered to tell of.
+        let clean = temp_dir();
+        let mut h = History::start(&clean, status, true);
+        quit(&mut h);
+        assert_eq!(h.changes(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&clean);
     }
 
     #[test]

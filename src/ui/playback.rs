@@ -19,6 +19,23 @@ use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoChoice, jam
 /// How long a SponsorBlock skip takes to show in the position: no second one meanwhile.
 const SKIP_SETTLE: Duration = Duration::from_millis(1500);
 
+/// How long to wait before asking again for the plays the Most played sort goes by, after a
+/// read failed (the history file may still be locked by another writer).
+const PLAY_COUNTS_RETRY: Duration = Duration::from_secs(5);
+
+/// The plays the Most played sort goes by, read off the UI thread: a history with many
+/// plays takes a moment to count, and the frame loop must not wait for it.
+#[derive(Default)]
+pub(super) struct PlayCounts {
+    /// What came back, if anything yet.
+    ready: Option<Arc<HashMap<String, u32>>>,
+    /// Which change of the history the read going on (or the last one) was for.
+    asked: Option<u64>,
+    rx: Option<crossbeam_channel::Receiver<anyhow::Result<HashMap<String, u32>>>>,
+    /// When a failed read may be tried again.
+    retry_at: Option<std::time::Instant>,
+}
+
 enum Start {
     Usual,
     Swap,
@@ -1698,17 +1715,56 @@ impl App {
     }
 
     /// The plays the Most played sort goes by, read again whenever the history changes.
+    /// The read runs on its own thread; what comes back is taken on a later frame.
     fn sync_play_counts(&mut self) {
         let changes = self.listening.changes();
-        if self.play_counts_at == Some(changes) {
+        if let Some(rx) = &self.play_counts.rx {
+            match rx.try_recv() {
+                Ok(Ok(plays)) => {
+                    self.play_counts.ready = Some(Arc::new(plays));
+                    self.play_counts.rx = None;
+                    // The revision this read was asked for; a newer change is read again below.
+                    self.play_counts_at = self.play_counts.asked;
+                }
+                Ok(Err(e)) => {
+                    log::warn!("history: couldn't count plays: {e:#}");
+                    self.play_counts.rx = None;
+                    // The last counts stay; try again in a while, not on every frame.
+                    self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {}
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.play_counts.rx = None;
+                    self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                }
+            }
+        }
+        if let Some(ready) = &self.play_counts.ready {
+            self.find.plays = Arc::clone(ready);
+        }
+        if self.play_counts.rx.is_some() || self.play_counts_at == Some(changes) {
             return;
         }
-        self.play_counts_at = Some(changes);
-        let plays = crate::history::play_counts(self.backend.data_dir()).unwrap_or_else(|e| {
-            log::warn!("history: couldn't count plays: {e:#}");
-            Default::default()
+        if self.play_counts.retry_at.is_some_and(|at| std::time::Instant::now() < at) {
+            return;
+        }
+        self.play_counts.retry_at = None;
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (dir, backend) = (self.backend.data_dir().to_owned(), self.backend.clone());
+        let spawned = std::thread::Builder::new().name("play-counts".into()).spawn(move || {
+            let _ = tx.send(crate::history::play_counts(&dir));
+            backend.wake();
         });
-        self.find.plays = Arc::new(plays);
+        match spawned {
+            Ok(_) => {
+                self.play_counts.asked = Some(changes);
+                self.play_counts.rx = Some(rx);
+            }
+            Err(e) => {
+                log::warn!("history: couldn't start the play counts thread: {e}");
+                self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+            }
+        }
     }
 
     /// `t` is explicit while those are hidden: it won't play, and the toast says why.

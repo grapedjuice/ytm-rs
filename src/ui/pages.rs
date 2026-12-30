@@ -4724,6 +4724,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.lyrics_hide_bar, tr!("settings-lyrics-hide-bar"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-lyrics-hide-title"), Some(tr!("settings-lyrics-hide-title-desc")), |ui| {
+            toggle(ui, &mut app.lyrics_hide_title, tr!("settings-lyrics-hide-title"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-pulse-with-the-music"), Some(tr!("settings-pulse-with-the-music-desc")), |ui| {
             toggle(ui, &mut app.reactive_bg, tr!("settings-pulse-with-the-music"));
         });

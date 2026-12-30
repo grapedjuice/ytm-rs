@@ -1111,6 +1111,8 @@ pub struct App {
     lyrics_hide_bar: bool,
     bar_away: f32,
     bar_held: f64,
+    /// Now playing's cover goes without the song's title and artist while lyrics show.
+    lyrics_hide_title: bool,
     /// Now playing has the room for that, open or not, as of the last frame.
     np_beside_fits: bool,
     reactive_bg: bool,
@@ -2008,6 +2010,7 @@ impl App {
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
             bar_away: 0.0,
             bar_held: 0.0,
+            lyrics_hide_title: get("lyrics_hide_title").is_some_and(|v| v == "1"),
             np_beside_fits: true,
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
@@ -3977,6 +3980,7 @@ impl App {
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
         storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
+        storage.set_string("lyrics_hide_title", b(self.lyrics_hide_title));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
         storage.set_string("dim_bright", b(self.dim_bright));

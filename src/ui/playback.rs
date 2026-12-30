@@ -1693,7 +1693,7 @@ impl App {
 
     /// Every frame: the listening history notes a stop and the song version a music
     /// video turned out to play as, and what it has to say is shown.
-    pub(super) fn sync_history(&mut self) {
+    pub(super) fn sync_history(&mut self, ctx: &egui::Context) {
         self.name_kept_song();
         let note = self.listening.frame(self.generation);
         let song = self.playing_as.as_ref().filter(|p| p.generation == self.generation && !p.song.has_video()).map(|p| &p.song);
@@ -1711,12 +1711,12 @@ impl App {
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}
         }
-        self.sync_play_counts();
+        self.sync_play_counts(ctx);
     }
 
     /// The plays the Most played sort goes by, read again whenever the history changes.
     /// The read runs on its own thread; what comes back is taken on a later frame.
-    fn sync_play_counts(&mut self) {
+    fn sync_play_counts(&mut self, ctx: &egui::Context) {
         let changes = self.listening.changes();
         if let Some(rx) = &self.play_counts.rx {
             match rx.try_recv() {
@@ -1745,8 +1745,13 @@ impl App {
         if self.play_counts.rx.is_some() || self.play_counts_at == Some(changes) {
             return;
         }
-        if self.play_counts.retry_at.is_some_and(|at| std::time::Instant::now() < at) {
-            return;
+        if let Some(at) = self.play_counts.retry_at {
+            let now = std::time::Instant::now();
+            if now < at {
+                // Paused, nothing else may ask for a frame: one is asked for when the retry is due.
+                ctx.request_repaint_after(at - now);
+                return;
+            }
         }
         self.play_counts.retry_at = None;
         let (tx, rx) = crossbeam_channel::bounded(1);
@@ -1763,6 +1768,7 @@ impl App {
             Err(e) => {
                 log::warn!("history: couldn't start the play counts thread: {e}");
                 self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                ctx.request_repaint_after(PLAY_COUNTS_RETRY);
             }
         }
     }

@@ -271,7 +271,7 @@ pub struct History {
 }
 
 impl History {
-    pub fn start(data_dir: &Path, status: Arc<AudioStatus>, on: bool) -> Self {
+    pub fn start(data_dir: &Path, status: Arc<AudioStatus>, on: bool, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         let (note_tx, notes) = crossbeam_channel::unbounded();
         let dir = data_dir.to_owned();
@@ -280,7 +280,7 @@ impl History {
         let writer_changes = changes.clone();
         let thread = std::thread::Builder::new()
             .name("history".into())
-            .spawn(move || run(&dir, &writer_status, &rx, &note_tx, &writer_changes))
+            .spawn(move || run(&dir, &writer_status, &rx, &note_tx, &writer_changes, &wake))
             .inspect_err(|e| log::warn!("history: couldn't start its thread: {e}"))
             .ok();
         Self { tx, notes, status, open: None, on, changes, thread }
@@ -430,7 +430,7 @@ struct Row {
     saved_ms: u64,
 }
 
-fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note>, changes: &AtomicU64) {
+fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note>, changes: &AtomicU64, wake: &Arc<dyn Fn() + Send + Sync>) {
     let mut db = match open(dir) {
         Ok(db) => db,
         Err(e) => {
@@ -450,8 +450,12 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
     };
     // Plays still going on when the app last stopped were closed as crashed by open: they
     // count now, so readers of the history hear of it.
-    if db.total_changes() > 0 {
+    let changed = || {
         changes.fetch_add(1, Ordering::Release);
+        wake();
+    };
+    if db.total_changes() > 0 {
+        changed();
     }
     backup_if_due(&db, dir);
     let mut row: Option<Row> = None;
@@ -472,7 +476,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             Msg::Begin { song, account, context, started_ms, since } => {
                 if let Some(r) = row.take() {
                     log_err(finish(&db, r.id, heard(&r), End::Changed));
-                    changes.fetch_add(1, Ordering::Release);
+                    changed();
                 }
                 match begin(&mut db, &song, account.as_deref(), context.as_ref(), started_ms) {
                     Ok(id) => row = Some(Row { id, since, saved_ms: 0 }),
@@ -492,7 +496,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             Msg::End(end) => {
                 if let Some(r) = row.take() {
                     log_err(finish(&db, r.id, heard(&r), end));
-                    changes.fetch_add(1, Ordering::Release);
+                    changed();
                 }
             }
             Msg::Drop => {
@@ -508,7 +512,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
                 match merge(&mut db, &list) {
                     Ok(0) => {}
                     Ok(n) => {
-                        changes.fetch_add(1, Ordering::Release);
+                        changed();
                         log::info!("history: {n} plays came from another device");
                     }
                     Err(e) => log::warn!("history: couldn't take in plays from another device: {e:#}"),
@@ -520,7 +524,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
                     Ok(()) => Note::Cleared,
                     Err(e) => Note::Failed(format!("{e:#}")),
                 });
-                changes.fetch_add(1, Ordering::Release);
+                changed();
             }
             Msg::Export(path) => {
                 if let Some(r) = &mut row {
@@ -535,7 +539,7 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             Msg::Quit => {
                 if let Some(r) = row.take() {
                     log_err(finish(&db, r.id, heard(&r), End::Quit));
-                    changes.fetch_add(1, Ordering::Release);
+                    changed();
                 }
                 break;
             }
@@ -1113,7 +1117,7 @@ mod tests {
     fn plays_that_come_in_are_noted_as_a_change() {
         let dir = temp_dir();
         let status = Arc::new(AudioStatus::default());
-        let mut h = History::start(&dir, status, true);
+        let mut h = History::start(&dir, status, true, Arc::new(|| {}));
         let before = h.changes();
         h.merge(vec![play(&song("b"), 6, 100_000)]);
         quit(&mut h);
@@ -1125,7 +1129,7 @@ mod tests {
     fn turned_off_no_plays_come_in() {
         let dir = temp_dir();
         let status = Arc::new(AudioStatus::default());
-        let mut h = History::start(&dir, status, false);
+        let mut h = History::start(&dir, status, false, Arc::new(|| {}));
         let before = h.changes();
         h.merge(vec![play(&song("b"), 6, 100_000)]);
         quit(&mut h);
@@ -1156,12 +1160,12 @@ mod tests {
             begin(&mut db, &song("a"), None, None, 1).unwrap();
         }
         let status = Arc::new(AudioStatus::default());
-        let mut h = History::start(&dir, status.clone(), true);
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
         quit(&mut h);
         assert_eq!(h.changes(), 1);
         // A history that closed cleanly has nothing recovered to tell of.
         let clean = temp_dir();
-        let mut h = History::start(&clean, status, true);
+        let mut h = History::start(&clean, status, true, Arc::new(|| {}));
         quit(&mut h);
         assert_eq!(h.changes(), 0);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1172,7 +1176,7 @@ mod tests {
     fn writer_keeps_plays_and_heard_time() {
         let dir = temp_dir();
         let status = Arc::new(AudioStatus::default());
-        let mut h = History::start(&dir, status.clone(), true);
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
         h.begin(1, song("a"), Some("acct".into()), Some(Context { kind: "album", id: Some("MPRE1".into()) }));
         // An A-B jump back: still one play.
         assert!(h.carry_on(2));
@@ -1201,7 +1205,7 @@ mod tests {
     fn turning_off_keeps_nothing_and_clear_forgets_all() {
         let dir = temp_dir();
         let status = Arc::new(AudioStatus::default());
-        let mut h = History::start(&dir, status.clone(), true);
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
         h.begin(1, song("a"), None, None);
         h.set_on(false);
         h.begin(2, song("b"), None, None);
@@ -1214,7 +1218,7 @@ mod tests {
         assert_eq!(plays(&db).into_iter().map(|r| r.0).collect::<Vec<_>>(), vec!["c".to_owned()]);
         drop(db);
 
-        let mut h = History::start(&dir, status, true);
+        let mut h = History::start(&dir, status, true, Arc::new(|| {}));
         h.clear();
         while !matches!(h.notes.recv_timeout(Duration::from_secs(5)), Ok(Note::Cleared)) {}
         quit(&mut h);
@@ -1230,7 +1234,7 @@ mod tests {
     fn a_play_that_never_started_isnt_kept() {
         let dir = temp_dir();
         let status = Arc::new(AudioStatus::default());
-        let mut h = History::start(&dir, status.clone(), true);
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
         // Wouldn't play, and was skipped.
         h.begin(1, song("a"), None, None);
         h.frame(1);
@@ -1252,7 +1256,7 @@ mod tests {
     fn a_play_nothing_came_after_can_end_another_way() {
         let dir = temp_dir();
         let status = Arc::new(AudioStatus::default());
-        let mut h = History::start(&dir, status.clone(), true);
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
         h.begin(1, song("a"), None, None);
         status.mark_listen(1);
         h.played_out();

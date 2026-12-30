@@ -1873,11 +1873,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         InLibrary::No
     } else if c.owned || saved_to_library {
         InLibrary::Yes
-    } else if !app.logged_in || app.library.is_some() {
+    } else if app.library.as_ref().is_some_and(|l| !l.playlists_failed) || !app.logged_in {
+        // The library loaded and doesn't list it: it isn't in it.
         InLibrary::No
     } else if app.sidebar_cache.as_ref().is_some_and(|cards| in_cards(cards)) {
         InLibrary::Yes
     } else {
+        // Not loaded yet, or its playlists didn't load: not known either way.
         InLibrary::Unknown
     };
     let look = &crate::preset::active();

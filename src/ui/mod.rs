@@ -662,6 +662,7 @@ pub struct App {
     remote_enabled: bool,
     /// Separate opt-in allowing remote clients to list and add to editable playlists.
     remote_playlists_enabled: bool,
+    remote_lyrics: integrations::RemoteLyrics,
     /// Aeri Link, the paired phones' connection. Off until Connections enables it.
     phones: aerilink::Phones,
     link_enabled: bool,
@@ -1539,6 +1540,8 @@ struct LyricsExtras {
     asked_target: String,
     target: String,
     extras: crate::translate::Extras,
+    /// The request this answers (`App::lyrics_extras_gen`).
+    generation: u64,
 }
 
 impl App {
@@ -1688,6 +1691,7 @@ impl App {
             remote: crate::remote::Remote::new(),
             remote_enabled,
             remote_playlists_enabled,
+            remote_lyrics: Default::default(),
             phones: aerilink::Phones::new(link_stamp),
             link_enabled,
             lastfm_user: crate::lastfm::user(),

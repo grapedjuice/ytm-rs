@@ -125,7 +125,7 @@ fn shown_stream_info(info: Option<crate::quality::StreamInfo>, destination: &cra
     info.filter(|_| !destination.is_remote() && !elsewhere)
 }
 
-fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
+pub(super) fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
     lyrics.lines.iter().any(|x| {
         !x.instrumental
             && !x.text.trim().is_empty()
@@ -173,8 +173,14 @@ impl App {
         self.show_roman && !self.lyric_prefs.skips_romanization(lyrics.language.as_deref())
     }
 
+    /// The answer to the last request for `lyrics`' romanization, once it's in.
+    pub(super) fn romanization_in(&self, id: &str, lyrics: &Lyrics) -> Option<&super::LyricsExtras> {
+        let asked = self.extras_asked.as_ref().is_some_and(|a| a.roman && a.lyrics.0 == id && a.lyrics.1 == lyrics.provider.key());
+        self.lyrics_extras.as_ref().filter(|e| asked && e.generation == self.lyrics_extras_gen && e.video_id == id && e.source == lyrics.provider.key())
+    }
+
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
-    fn lyric_choice(&self) -> Option<&Lyrics> {
+    pub(super) fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
         self.lyric_prefs
             .choose(id, set)
@@ -1367,7 +1373,13 @@ impl App {
         if playing && !heard && self.lyrics_ask.waiting() {
             ctx.request_repaint_after(super::lyrics_ask::STALLED);
         }
-        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: heard };
+        // A remote control client shows them with this window covered or in the tray too.
+        let elsewhere = self.remote.wants_lyrics();
+        let seen = super::lyrics_ask::Seen {
+            on_screen: self.lyrics_on_screen() || (elsewhere && heard),
+            hidden: self.window_hidden && !elsewhere,
+            playing: heard,
+        };
         match self.lyrics_ask.poll(now, seen) {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);

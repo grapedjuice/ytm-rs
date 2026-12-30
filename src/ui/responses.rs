@@ -315,6 +315,8 @@ impl App {
                 }
                 self.backend.request(Req::RemoteAddToPlaylist { playlist_id, video_id, reply });
             }
+            // `sync_remote` sends them while a client wants them.
+            Cmd::Lyrics(_) => {}
         }
     }
 
@@ -716,7 +718,7 @@ impl App {
                 // The lyrics may have been picked anew (or reset) while this was on its
                 // way, so an answer about the ones shown before is dropped.
                 if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
-                    self.lyrics_extras = Some(super::LyricsExtras { video_id, source, asked_target, target, extras });
+                    self.lyrics_extras = Some(super::LyricsExtras { video_id, source, asked_target, target, extras, generation });
                 }
             }
             Resp::Art { key, art } => {

@@ -1238,7 +1238,7 @@ impl App {
         if self.repeats_one() {
             self.play_current();
         } else {
-            self.next();
+            self.go_on();
         }
         if self.generation == before {
             self.listening.plays_on();
@@ -1565,7 +1565,7 @@ impl App {
                     if self.repeats_one() {
                         self.play_current();
                     } else {
-                        self.next();
+                        self.go_on();
                     }
                 }
                 if self.generation == before {
@@ -1911,20 +1911,53 @@ impl App {
         self.queue.advance_past(&self.hiding)
     }
 
+    /// Next, as asked for. At the queue's end with autoplay's next song taken out or still on
+    /// its way, playback waits for one.
     pub(super) fn next(&mut self) {
+        if self.go_on() {
+            return;
+        }
+        self.top_up();
+        if self.radio_pending.is_some() {
+            self.wait_for_autoplay();
+        }
+    }
+
+    /// On to the next song, if there's one: false at the queue's end, where the song playing
+    /// plays on.
+    pub(super) fn go_on(&mut self) -> bool {
         if self.jam.guest() {
-            return jam::request(self, crate::jam::Cmd::Skip);
+            jam::request(self, crate::jam::Cmd::Skip);
+            return true;
         }
         if self.ask_phone(crate::aerilink::Cmd::Next) {
-            return;
+            return true;
         }
         if !self.advance_skipping_hidden() {
-            return;
+            return false;
         }
         let ending = self.handoff;
         self.handoff = ending || self.crossfade_skips;
         self.play_current();
         self.handoff = ending;
+        true
+    }
+
+    /// Nothing to advance to yet: the song stops (a buffered play too), and playback goes on
+    /// if more of the playlist or an autoplay queue arrives.
+    fn wait_for_autoplay(&mut self) {
+        self.note_where_left();
+        self.left_from = None;
+        self.clear_staged();
+        self.generation = self.alloc_generation();
+        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.send(AudioCmd::Stop);
+        self.buffering = false;
+        self.seek_drag = None;
+        self.resume_at = Some(Duration::ZERO);
+        self.resume_counts = true;
+        self.ended = true;
+        self.top_up();
     }
 
     pub(super) fn skip_disliked(&mut self) {
@@ -1934,23 +1967,10 @@ impl App {
         let generation = self.generation;
         // With just this track in the queue, Repeat all would play it again.
         if self.queue.repeat != Repeat::All || self.queue.entries.len() > 1 || self.queue.fill.is_some() {
-            self.next();
+            self.go_on();
         }
         if self.generation == generation {
-            // Nothing to advance to yet. Cancel a buffered play too, and carry on
-            // if more of the playlist or an autoplay queue arrives.
-            self.note_where_left();
-            self.left_from = None;
-            self.clear_staged();
-            self.generation = self.alloc_generation();
-            self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
-            self.audio.send(AudioCmd::Stop);
-            self.buffering = false;
-            self.seek_drag = None;
-            self.resume_at = Some(Duration::ZERO);
-            self.resume_counts = true;
-            self.ended = true;
-            self.top_up();
+            self.wait_for_autoplay();
         }
     }
 

@@ -54,7 +54,7 @@ impl App {
                         self.play_current();
                     } else {
                         let before = self.generation;
-                        self.next();
+                        self.go_on();
                         // Nothing started (the last song, or only hidden ones after it).
                         if self.generation == before {
                             self.park_at_start();
@@ -1503,17 +1503,17 @@ impl App {
             }
             let upload = self.current().is_some_and(crate::ytm::is_upload);
             let reason = failure_reason(&msg, upload, without_premium && self.logged_in);
-            if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
+            let (then, streak) = after_failure(has_next && !self.jam.guest(), self.radio_pending.is_some(), self.skip_streak);
+            self.skip_streak = streak;
+            if then == AfterFailure::Skip {
                 // Don't stall the queue on one unplayable song.
-                self.skip_streak += 1;
                 self.toast(crate::tr!("status-skipped-track", title = title.as_str(), reason = reason));
                 self.next();
             } else {
-                self.skip_streak = 0;
                 // The last song: radio's next songs, when they come, go on from it.
-                self.ended = !has_next;
+                self.ended = !has_next && then == AfterFailure::Wait;
                 // A guest's song is the room's to start again (`jam::sync`).
-                if self.ended && !self.jam.guest() {
+                if !has_next && !self.jam.guest() {
                     self.park_at_start();
                     // Or the next page's, of a list still coming in.
                     self.queue.wait_for_more();
@@ -1681,6 +1681,48 @@ mod ends_waits_tests {
 
 /// Unplayable songs skipped in a row before playback stops.
 const MAX_SKIPS: u32 = 3;
+
+#[derive(Debug, PartialEq)]
+enum AfterFailure {
+    Skip,
+    /// For more songs, to go on with them.
+    Wait,
+    Stop,
+}
+
+/// What follows a song that couldn't play, and the songs failed in a row by then. `coming`:
+/// autoplay's songs are on their way, and count on from here: each may fail as fast.
+fn after_failure(has_next: bool, coming: bool, streak: u32) -> (AfterFailure, u32) {
+    match (has_next, coming) {
+        (true, _) | (_, true) if streak >= MAX_SKIPS => (AfterFailure::Stop, 0),
+        (true, _) => (AfterFailure::Skip, streak + 1),
+        (false, true) => (AfterFailure::Wait, streak + 1),
+        (false, false) => (AfterFailure::Wait, 0),
+    }
+}
+
+#[cfg(test)]
+mod after_failure_tests {
+    use super::{AfterFailure, MAX_SKIPS, after_failure};
+
+    #[test]
+    fn songs_that_fail_stop_at_the_limit_even_when_each_is_the_last_until_the_next_comes() {
+        for (has_next, coming) in [(true, false), (false, true)] {
+            let mut streak = 0;
+            for _ in 0..MAX_SKIPS {
+                let after = after_failure(has_next, coming, streak);
+                assert_eq!(after, (if has_next { AfterFailure::Skip } else { AfterFailure::Wait }, streak + 1));
+                streak = after.1;
+            }
+            assert_eq!(after_failure(has_next, coming, streak), (AfterFailure::Stop, 0));
+        }
+        // A mix of both counts as one row.
+        assert_eq!(after_failure(false, true, MAX_SKIPS - 1), (AfterFailure::Wait, MAX_SKIPS));
+        assert_eq!(after_failure(true, false, MAX_SKIPS), (AfterFailure::Stop, 0));
+        // The last song with nothing on its way ends the row.
+        assert_eq!(after_failure(false, false, MAX_SKIPS), (AfterFailure::Wait, 0));
+    }
+}
 
 /// What a finished download of many songs did. A selection has an empty title.
 fn download_summary(r: &crate::backend::DownloadRun, title: &str) -> String {

@@ -1976,8 +1976,10 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
         // a plain line must stay part-free so its repeats are sung at each time.
         let timed = !word_stamps(&main).is_empty() || bg.as_deref().is_some_and(|b| !word_stamps(b).is_empty());
         let mut parts: Vec<Part> = Vec::new();
+        // Latest part in each vocal stream, so a stamp closes both in constant time.
+        let mut latest: [Option<usize>; 2] = [None; 2];
         let mut b = String::new();
-        let walk = |w: &str, is_bg: bool, parts: &mut Vec<Part>, b: &mut String| {
+        let walk = |w: &str, is_bg: bool, parts: &mut Vec<Part>, b: &mut String, latest: &mut [Option<usize>; 2]| {
             for (m, seg) in split_stamps(w).into_iter().enumerate() {
                 if m % 2 == 0 {
                     let mut d = seg.to_owned();
@@ -1990,29 +1992,29 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
                     // words must not join the main part that came before them.
                     if let Some(last) = parts.last_mut().filter(|last| last.bg == is_bg) {
                         last.text.push_str(&d);
+                        latest[is_bg as usize] = Some(parts.len() - 1);
                     } else if timed && !d.trim().is_empty() {
                         parts.push(Part { start: c, dur: 0, text: d, bg: is_bg });
+                        latest[is_bg as usize] = Some(parts.len() - 1);
                     }
                 } else {
                     let d = lrc_time(seg);
                     // Main and background parts run side by side. A stamp ends
                     // the open part in each stream, not only the last part.
-                    let mut ended = [false; 2];
-                    for part in parts.iter_mut().rev() {
-                        if !ended[part.bg as usize] {
-                            ended[part.bg as usize] = true;
-                            if part.dur == 0 {
-                                part.dur = d.saturating_sub(part.start).max(0);
-                            }
+                    for idx in latest.iter().flatten() {
+                        let part = &mut parts[*idx];
+                        if part.dur == 0 {
+                            part.dur = d.saturating_sub(part.start).max(0);
                         }
                     }
                     parts.push(Part { start: d, dur: 0, text: String::new(), bg: is_bg });
+                    latest[is_bg as usize] = Some(parts.len() - 1);
                 }
             }
         };
-        walk(&main, false, &mut parts, &mut b);
+        walk(&main, false, &mut parts, &mut b, &mut latest);
         if let Some(bg) = &bg {
-            walk(bg, true, &mut parts, &mut b);
+            walk(bg, true, &mut parts, &mut b, &mut latest);
         }
         let plain: String = remove_ranges(&main, &word_stamps(&main));
         if is_credit_line(&plain) {
@@ -2046,8 +2048,20 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
                 for f in &a.parts {
                     c = c.max(f.start);
                 }
-                let last = a.parts.last_mut().unwrap();
-                last.dur = (next_start - last.start).max(0);
+                // Each stream's open last part runs to the next line. A part
+                // already closed by a stamp keeps its duration.
+                let mut done = [false; 2];
+                for part in a.parts.iter_mut().rev() {
+                    if !done[part.bg as usize] {
+                        done[part.bg as usize] = true;
+                        if part.dur == 0 {
+                            part.dur = (next_start - part.start).max(0);
+                        }
+                    }
+                    if done[0] && done[1] {
+                        break;
+                    }
+                }
                 a.dur = (c - a.start).max(0);
             }
         } else {
@@ -2056,10 +2070,19 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
             if a.dur == 0 && i > 0 {
                 a.dur = i;
             }
-            if let Some(last) = a.parts.last_mut() {
-                let u = song_ms - last.start;
-                if u > 0 {
-                    last.dur = u;
+            let mut done = [false; 2];
+            for part in a.parts.iter_mut().rev() {
+                if !done[part.bg as usize] {
+                    done[part.bg as usize] = true;
+                    if part.dur == 0 {
+                        let u = song_ms - part.start;
+                        if u > 0 {
+                            part.dur = u;
+                        }
+                    }
+                }
+                if done[0] && done[1] {
+                    break;
                 }
             }
         }
@@ -3377,6 +3400,17 @@ Two");
         let l = parse_lrc("[00:05.00]Main [bg: before <00:06.00>after]\n[00:10.00]Next", 20_000);
         let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str(), p.bg)).collect();
         assert_eq!(got, [(5000, 1000, "Main ", false), (5000, 1000, " before ", true), (6000, 4000, "after", true)]);
+    }
+
+    #[test]
+    fn lrc_background_text_keeps_the_main_part_duration() {
+        // Background text after unclosed main words: both streams run to the
+        // next line, or to the end of the song on the last line.
+        for (text, dur) in [("[00:05.00]<00:05.00>Main words [bg: echo]\n[00:10.00]Next", 5000), ("[00:05.00]<00:05.00>Main words [bg: echo]", 15_000)] {
+            let l = parse_lrc(text, 20_000);
+            let got: Vec<_> = l[0].parts.iter().map(|p| (p.start, p.dur, p.text.as_str(), p.bg)).collect();
+            assert_eq!(got, [(5000, dur, "Main words ", false), (5000, dur, " echo", true)], "{text}");
+        }
     }
 
     #[test]

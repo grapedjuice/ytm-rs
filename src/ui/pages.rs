@@ -4671,6 +4671,9 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-wavy-seek-bar"), None, |ui| {
+            toggle(ui, &mut app.seek_wavy, tr!("settings-wavy-seek-bar"));
+        });
         setting_row(ui, tr!("settings-waveform-seek-bar"), Some(tr!("settings-waveform-seek-bar-desc")), |ui| {
             toggle(ui, &mut app.waveform_seek_bar, tr!("settings-waveform-seek-bar"));
         });

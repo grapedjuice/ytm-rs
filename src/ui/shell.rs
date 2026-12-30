@@ -2311,7 +2311,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // follows the corners, from where they leave room for it at its thickest. A theme that keeps
     // the line off the bar's sides has it straight, and clear of the corners too.
     let rounded = (look.chrome.player_bar == crate::preset::PlayerBar::Floating).then(|| look.chrome.bar_radius.min(full.height() / 2.0));
-    let corners = rounded.filter(|_| look.chrome.progress_inset <= 0.0 && look.chrome.progress_at != crate::preset::ProgressAt::AboveTransport);
+    let corners = rounded.filter(|_| look.chrome.progress_inset <= 0.0 && look.chrome.progress_at != crate::preset::ProgressAt::AboveTransport).filter(|_| !app.seek_wavy);
     let thickest = progress_px + if progress_thumb { 2.0 } else { 0.0 };
     let inset = match corners {
         Some(r) => corner_inset(r, thickest),
@@ -2376,9 +2376,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let above = look.chrome.progress_at == crate::preset::ProgressAt::AboveTransport;
     // Over the transport, as wide as a third of the bar.
     let track_rect = if above { Rect::from_center_size(pos2(full.center().x + look.chrome.transport_shift + look.chrome.transport_shift_frac * full.width(), track_rect.center().y), vec2(look.chrome.progress_width_frac.map_or((full.width() * 0.34).clamp(220.0, 520.0), |f| (full.width() * f).max(160.0)), track_rect.height())) } else { track_rect };
+    // A wave along an edge stops short of the bar's sides.
+    let track_rect = if !above && app.seek_wavy { track_rect.shrink2(vec2(16.0, 0.0)) } else { track_rect };
     // The time sits over the line, the line coming down to make room.
     let time_over = above && look.chrome.time_at == crate::preset::TimeAt::AboveProgress;
     let edge_y = if time_over { track_rect.top() + 24.0 } else if above { track_rect.top() + 7.0 } else if at_bottom { track_rect.bottom() - progress_px } else { track_rect.top() };
+    // The wave stays inside the bar's clip: along an edge, the line moves in by its height.
+    let edge_y = edge_y + if above || !app.seek_wavy { 0.0 } else if at_bottom { -3.0 } else { 3.0 };
     // The bar's clip would cut a target centred on a line along its edge: those grow inward.
     // One that follows the corners takes clicks to the bar's sides: the song's start and end.
     let hit_x = if corners.is_some() { full.x_range() } else { track_rect.x_range() };
@@ -2482,15 +2486,18 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
     let line = Rect::from_min_size(pos2(track_rect.left(), line_y), vec2(track_rect.width(), thick));
+    let wavy = app.seek_wavy;
     match corners {
         Some(r) => edge_line(ui.painter(), full, r, line, theme::glass(chrome.progress_track)),
         None => {
-            ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
+            let done = if total > 0.0 { line.width() * pos / total } else { 0.0 };
+            let track = if wavy { line.with_min_x(line.left() + done) } else { line };
+            ui.painter().rect_filled(track, progress_r, theme::glass(chrome.progress_track));
         }
     }
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(line.min, vec2(line.width() * frac, thick));
-    if chrome.progress_gradient.len() >= 2 {
+    if !wavy && chrome.progress_gradient.len() >= 2 {
         // Stops along the whole bar, cut off at the position: four vertices a stop.
         let stops = chrome.progress_gradient.len();
         let at = |i: usize| readable(crate::preset::paint(&chrome.progress_gradient[i], app.accent_color()));
@@ -2515,6 +2522,14 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         edge_line(ui.painter(), full, r, filled.with_max_x(cut), progress_color);
         if round > 0.0 {
             ui.painter().with_clip_rect(filled.with_min_x(cut)).rect_filled(filled.with_min_x(cut - round), round, progress_color);
+        }
+    } else if wavy {
+        let playing = app.playing();
+        let amp = 3.0 * theme::anim_bool(ui.ctx(), "progress-wavy", playing, 0.3);
+        widgets::paint_wavy(ui.painter(), filled, amp, ui.input(|i| i.time), progress_color);
+        // Only while there is a wave to see: not on live radio or a bar slid away.
+        if playing && filled.width() > 0.0 && app.bar_away < 1.0 && ui.is_rect_visible(filled) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
     } else {
         ui.painter().rect_filled(filled, progress_r, progress_color);

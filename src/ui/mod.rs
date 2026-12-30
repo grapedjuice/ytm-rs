@@ -1136,6 +1136,7 @@ pub struct App {
     seek_knob_always: bool,
     /// Seek bars show the song's shape (see `waveform`).
     waveform_seek_bar: bool,
+    seek_wavy: bool,
     /// The quality pill beside the playing song's name, rather than only in Now playing's
     /// header.
     quality_badge: bool,
@@ -2024,6 +2025,7 @@ impl App {
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
             waveform_seek_bar: get("waveform_seek_bar").is_some_and(|v| v == "1"),
+            seek_wavy: get("seek_wavy").is_some_and(|v| v == "1"),
             quality_badge: get("quality_badge").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             artist_column: artist_column(get("artist_column").as_deref()),
@@ -3991,6 +3993,7 @@ impl App {
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
         storage.set_string("waveform_seek_bar", b(self.waveform_seek_bar));
+        storage.set_string("seek_wavy", b(self.seek_wavy));
         storage.set_string("quality_badge", b(self.quality_badge));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("artist_column", b(self.artist_column));

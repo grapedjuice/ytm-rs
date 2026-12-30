@@ -912,3 +912,5 @@ settings-sing-none = Not downloaded
 settings-sing-remove = Remove
 settings-sing-removed = Removed Sing's download
 settings-sing-remove-failed = Couldn't remove all of Sing's download: { $error }
+
+settings-wavy-seek-bar = Wavy progress bar

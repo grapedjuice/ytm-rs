@@ -16,6 +16,23 @@ pub fn pointer_on(resp: &Response) -> bool {
     resp.contains_pointer() && resp.ctx.input(|i| i.pointer.latest_pos()).and_then(|p| resp.ctx.layer_id_at(p)).is_none_or(|l| l == resp.layer_id)
 }
 
+/// The played part of a seek bar as a moving sine wave.
+pub fn paint_wavy(p: &egui::Painter, r: Rect, amp: f32, time: f64, color: Color32) {
+    const LENGTH: f32 = 28.0;
+    const SPEED: f64 = 20.0;
+    if r.width() <= 0.0 {
+        return;
+    }
+    let shift = (time * SPEED).rem_euclid(LENGTH as f64) as f32;
+    let at = |x: f32| egui::pos2(x, r.center().y + amp * ((x - r.left() - shift) * std::f32::consts::TAU / LENGTH).sin());
+    let steps = (r.width() / 2.0).ceil() as usize;
+    let points: Vec<_> = (0..=steps).map(|i| at(r.left() + r.width() * i as f32 / steps as f32)).collect();
+    for end in [points[0], points[steps]] {
+        p.circle_filled(end, r.height() / 2.0, color);
+    }
+    p.add(egui::Shape::line(points, egui::Stroke::new(r.height(), color)));
+}
+
 /// A song's shape as bars along `area`, as tall as it at the loudest and standing on its
 /// bottom, or about its middle: `played` up to that x, `rest` past it, `shown` of the way in.
 pub fn paint_wave(p: &egui::Painter, wave: &crate::waveform::Waveform, area: Rect, align: egui::Align, x: f32, (played, rest): (Color32, Color32), shown: f32) {

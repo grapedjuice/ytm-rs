@@ -811,8 +811,9 @@ pub struct Mini {
     /// The strip shows its Up next list below, the window grown for it.
     up_next: bool,
     /// The monitor's work area as last seen while the strip showed, in points like the
-    /// window's outer rectangle.
+    /// window's outer rectangle, and the `pixels_per_point` it was measured at.
     work_area: Option<Rect>,
+    work_area_ppp: f32,
     /// How far opening Up next moved the window up (points) to keep the list above the
     /// work area's bottom, and where that left its outer corner. It moves back down as the
     /// list closes, unless it's been moved since.
@@ -914,6 +915,7 @@ impl Mini {
             up: true,
             up_next: false,
             work_area: None,
+            work_area_ppp: 0.0,
             up_next_lift: None,
             card_at: f64::NEG_INFINITY,
             video_shape: None,
@@ -1195,11 +1197,15 @@ impl Mini {
 
     /// Work area (physical pixels) of the monitor `vis_rect` is on. Uses `work_area_for`
     /// (which resolves any monitor on Windows, macOS, and X11), falling back to the cached
-    /// logical `self.work_area` or the window's `work_area()` when it contains `vis_rect`.
-    fn monitor_area(&self, vis_rect: Rect, old_ppp: f32) -> Option<Rect> {
+    /// logical `self.work_area` (scaled by the `work_area_ppp` it was measured at) or the
+    /// window's `work_area()` when it contains `vis_rect`.
+    fn monitor_area(&self, vis_rect: Rect) -> Option<Rect> {
         let cached = || {
-            self.work_area
-                .map(|a| Rect::from_min_max(a.min * old_ppp, a.max * old_ppp))
+            let ppp = self.work_area_ppp;
+            (ppp > 0.0)
+                .then_some(self.work_area)
+                .flatten()
+                .map(|a| Rect::from_min_max(a.min * ppp, a.max * ppp))
                 .filter(|a| a.contains(vis_rect.center()))
         };
         if cfg!(target_os = "macos") {
@@ -1528,7 +1534,7 @@ impl Mini {
                 if up_next_open {
                     let old_lift_px = self.up_next_lift.map_or(0.0, |(l, _)| l * old_ppp);
                     let open_place = Place { y: p.y - old_lift_px, h: self.strip_h(), ..p };
-                    let area = self.monitor_area(visible_rect_px(open_place, f, 0.0), old_ppp);
+                    let area = self.monitor_area(visible_rect_px(open_place, f, 0.0));
                     let anchored_open = reanchor_for_zoom(open_place, new_zoom, f, 0.0, area);
                     let anchored_closed = reanchor_for_zoom(p, new_zoom, f, 0.0, area);
                     self.set_place(anchored_closed);
@@ -1544,7 +1550,7 @@ impl Mini {
                     } else {
                         (pad(), pad())
                     };
-                    let area = self.monitor_area(visible_rect_px_pads(p, f, pad_top, pad_bottom), old_ppp);
+                    let area = self.monitor_area(visible_rect_px_pads(p, f, pad_top, pad_bottom));
                     let anchored = reanchor_for_zoom_pads(p, new_zoom, f, pad_top, pad_bottom, area);
                     self.set_place(anchored);
                     if !crate::wayland_window() {
@@ -1799,7 +1805,7 @@ impl Mini {
             if let Some(p) = self.place()
                 && (p.zoom - ctx.zoom_factor()).abs() >= 0.001
             {
-                let area = self.monitor_area(visible_rect_px(p, frame, pad()), p.scale * p.zoom);
+                let area = self.monitor_area(visible_rect_px(p, frame, pad()));
                 let anchored = reanchor_for_zoom(p, ctx.zoom_factor(), frame, pad(), area);
                 self.set_place(anchored);
             }
@@ -4579,7 +4585,7 @@ mod tests {
             work_area_for: |r| Some(if r.center().x >= 1920.0 { SECOND } else { PRIMARY }),
         };
         let strip_on_second = corner_place(SECOND, Vec2::ZERO, 1.0, 1.0);
-        let area = mini.monitor_area(visible_rect_px(strip_on_second, Vec2::ZERO, 0.0), 1.0);
+        let area = mini.monitor_area(visible_rect_px(strip_on_second, Vec2::ZERO, 0.0));
         assert_eq!(area, Some(SECOND));
         let scaled_strip = reanchor_for_zoom(strip_on_second, 1.5, Vec2::ZERO, 0.0, area);
         assert!(scaled_strip.x >= SECOND.left());
@@ -4595,7 +4601,7 @@ mod tests {
             scale: 1.0,
             zoom: 1.0,
         };
-        let pip_area = mini.monitor_area(visible_rect_px(pip_on_second, Vec2::ZERO, 0.0), 1.0);
+        let pip_area = mini.monitor_area(visible_rect_px(pip_on_second, Vec2::ZERO, 0.0));
         assert_eq!(pip_area, Some(SECOND));
         let scaled_pip = reanchor_for_zoom(pip_on_second, 1.5, Vec2::ZERO, 0.0, pip_area);
         assert!(scaled_pip.x >= SECOND.left());

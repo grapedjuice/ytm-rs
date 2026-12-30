@@ -195,6 +195,7 @@ impl super::Mini {
     pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
         // For the strip's Up next list, which keeps above the taskbar.
         self.work_area = (self.showing() && !super::pill_now() && !super::video_active()).then(|| work_area(ctx, frame)).flatten();
+        self.work_area_ppp = ctx.pixels_per_point();
         if !self.showing() || super::moving() {
             self.swipe.slide = None;
             self.swipe.flick = None;

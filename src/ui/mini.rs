@@ -1526,10 +1526,7 @@ impl Mini {
                 let old_ppp = p.scale * p.zoom;
                 let up_next_open = self.up_next && !pill_active() && !video_active();
                 if up_next_open {
-                    // Ignore a stale `up_next_lift` if the user dragged the window elsewhere.
-                    let outer_px = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min * new_ppp);
-                    let active_lift = self.up_next_lift.filter(|(_, at)| outer_px.is_none_or(|now_px| (now_px - *at * old_ppp).length() <= 2.0 * old_ppp));
-                    let old_lift_px = active_lift.map_or(0.0, |(l, _)| l * old_ppp);
+                    let old_lift_px = self.up_next_lift.map_or(0.0, |(l, _)| l * old_ppp);
                     let open_place = Place { y: p.y - old_lift_px, h: self.strip_h(), ..p };
                     let area = self.monitor_area(visible_rect_px(open_place, f, 0.0), old_ppp);
                     let anchored_open = reanchor_for_zoom(open_place, new_zoom, f, 0.0, area);
@@ -1537,7 +1534,7 @@ impl Mini {
                     self.set_place(anchored_closed);
                     let to = place_pos(anchored_open, new_zoom, new_ppp);
                     let new_lift = (anchored_closed.y - anchored_open.y).max(0.0) / new_ppp;
-                    self.up_next_lift = (active_lift.is_some() && new_lift > 0.5).then_some((new_lift, to));
+                    self.up_next_lift = (new_lift > 0.5).then_some((new_lift, to));
                     if !crate::wayland_window() {
                         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
                     }
@@ -1575,15 +1572,16 @@ impl Mini {
         // Minimized, the platform says no place (and the strip's isn't one maximized).
         // Skip saving on a frame where zoom changed or is being clamped back, since
         // `Place::current` still pairs the old position with the new zoom.
-        if self.showing()
-            && !zoomed
-            && !zoom_mismatch
-            && !minimized
-            && !maximized
-            && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
-        {
-            let p = self.unlifted(ctx, clamp_size(p));
-            self.set_place(p);
+        if self.showing() && !zoomed && !zoom_mismatch && !minimized && !maximized {
+            if let Some((_, at)) = self.up_next_lift
+                && ctx.input(|i| i.viewport().outer_rect).is_some_and(|o| moved_since(at, o.min))
+            {
+                self.up_next_lift = None;
+            }
+            if let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0) {
+                let p = self.unlifted(ctx, clamp_size(p));
+                self.set_place(p);
+            }
         }
         // Full screen fills the monitor whatever the zoom: no minimum then.
         let fullscreen = fullscreen || ctx.input(|i| i.viewport().fullscreen == Some(true));

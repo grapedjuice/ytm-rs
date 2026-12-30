@@ -617,6 +617,25 @@ impl Shared {
         true
     }
 
+    /// Sleeps for `dur`, waking early only when `stop` is set. Returns `true` if stopped.
+    fn wait_stop(&self, dur: Duration) -> bool {
+        let deadline = std::time::Instant::now() + dur;
+        let mut frames = self.frames.lock().unwrap();
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                return true;
+            }
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                return false;
+            };
+            let (guard, res) = self.taken.wait_timeout(frames, left).unwrap();
+            frames = guard;
+            if res.timed_out() {
+                return self.stop.load(Ordering::Relaxed);
+            }
+        }
+    }
+
     /// The earliest frame still to show, or `last_out` with none waiting.
     fn showing_from(&self, last_out: f64) -> f64 {
         self.frames.lock().unwrap().front().map_or(last_out, |f| f.pts)
@@ -663,7 +682,7 @@ impl Player {
             .name("video".into())
             .spawn(move || {
                 // Stopped while asking for a fresh URL isn't a failure.
-                if let Err(e) = run(kind, &stream, http(), &clock, &s, &refresh, &hls_first)
+                if let Err(e) = run(kind, &stream, http(), &clock, &s, refresh, &hls_first)
                     && !s.stop.load(Ordering::Relaxed)
                 {
                     log::warn!("video: {e:#}");
@@ -950,222 +969,356 @@ fn put_up_live(picture: Planes<'_>, pts: f64, clock: f64, colors: Colors, shared
     ControlFlow::Continue(())
 }
 
-fn run_live_hls(mut kind: Kind, stream: &VideoStream, mut http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh) -> anyhow::Result<()> {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let mut media_url = stream.url.clone();
-    let mut user_agent = stream.user_agent.clone();
-    let renewal = Renewal { stream, refresh, shared, count: Cell::new(0) };
+/// Live HLS segments prefetched ahead of the one currently decoding.
+const LIVE_AHEAD: usize = 2;
+/// Backoff between consecutive live HLS playlist/segment failures.
+const LIVE_RETRY_WAIT: Duration = Duration::from_secs(2);
+/// Consecutive failures before giving up on a live HLS stream (7 waits x 2 s >= 14 s).
+const LIVE_MAX_FAILURES: u32 = 8;
+
+enum LiveItem {
+    Segment { seq: u64, first: u64, target_duration_s: f64, reset_decoder: bool, data: bytes::Bytes },
+    Ended,
+    Failed(anyhow::Error),
+}
+
+struct LivePipeState {
+    queue: VecDeque<LiveItem>,
+    rewind_to: Option<u64>,
+    closed: bool,
+}
+
+struct LivePipe {
+    state: Mutex<LivePipeState>,
+    cv: Condvar,
+}
+
+impl LivePipe {
+    fn new() -> Self {
+        Self { state: Mutex::new(LivePipeState { queue: VecDeque::new(), rewind_to: None, closed: false }), cv: Condvar::new() }
+    }
+
+    fn wait_room(&self, shared: &Shared) -> bool {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if shared.stop.load(Ordering::Relaxed) || state.closed {
+                return false;
+            }
+            if state.queue.len() < LIVE_AHEAD || state.rewind_to.is_some() {
+                return true;
+            }
+            state = self.cv.wait_timeout(state, Duration::from_millis(50)).unwrap().0;
+        }
+    }
+
+    fn push(&self, item: LiveItem) {
+        let mut state = self.state.lock().unwrap();
+        if !state.closed {
+            state.queue.push_back(item);
+            self.cv.notify_all();
+        }
+    }
+
+    fn pop(&self, shared: &Shared) -> Option<LiveItem> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if shared.stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(item) = state.queue.pop_front() {
+                self.cv.notify_all();
+                return Some(item);
+            }
+            if state.closed {
+                return None;
+            }
+            state = self.cv.wait_timeout(state, Duration::from_millis(50)).unwrap().0;
+        }
+    }
+
+    fn rewind(&self, seq: u64) {
+        let mut state = self.state.lock().unwrap();
+        state.queue.clear();
+        state.rewind_to = Some(seq);
+        self.cv.notify_all();
+    }
+
+    fn take_rewind(&self) -> Option<u64> {
+        self.state.lock().unwrap().rewind_to.take()
+    }
+
+    fn close(&self) {
+        self.state.lock().unwrap().closed = true;
+        self.cv.notify_all();
+    }
+
+    fn is_closed(&self) -> bool {
+        self.state.lock().unwrap().closed
+    }
+}
+
+fn run_live_hls(mut kind: Kind, stream: &VideoStream, mut http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: Refresh) -> anyhow::Result<()> {
     let mut track = Track { params: Vec::new(), nal_len: 4, timescale: 90_000, default_duration: 0, start: 0, colors: Colors::default() };
     let mut colors_known = false;
     let mut decoder = new_decoder(&mut kind, &track)?;
     log::info!("video: live HLS {}x{}, decoded by {kind}", stream.width, stream.height);
 
-    let mut next_seq: Option<u64> = None;
-    let mut anchor: Option<LiveAnchor> = None;
-    let mut consecutive_playlist_failures = 0u32;
-    let mut consecutive_seg_failures = 0u32;
-    let start_clock = status.position_smooth().as_secs_f64();
-    let mut reached = Reached::start(start_clock, start_clock);
-
-    let wait_sync_until = std::time::Instant::now() + Duration::from_millis(1500);
-    while !shared.stop.load(Ordering::Relaxed)
-        && status.live_sync().is_none()
-        && std::time::Instant::now() < wait_sync_until
-    {
-        shared.nap(|_| true, LOOK_EVERY);
-    }
-
-    'poll: while !shared.stop.load(Ordering::Relaxed) {
-        if shared.frames.lock().unwrap().len() >= READY {
-            shared.nap(|f| f.len() >= READY, LOOK_EVERY);
-            continue;
-        }
-        let Some(got) = block_on_stop_aware(&rt, shared, crate::innertube::hls_live_playlist(&http, &media_url, &user_agent)) else {
-            return Ok(());
-        };
-        let playlist = match got {
-            Ok(p) => {
-                consecutive_playlist_failures = 0;
-                p
-            }
-            Err(e) => {
-                consecutive_playlist_failures += 1;
-                if (crate::stream::is_forbidden(&e) || (2..4).contains(&consecutive_playlist_failures))
-                    && let Some((fresh_http, fresh)) = renewal.renew(&rt, &media_url)
-                {
-                    media_url = fresh.url;
-                    http = fresh_http;
-                    user_agent = fresh.user_agent;
-                    continue;
+    let pipe = LivePipe::new();
+    let pipe = &pipe;
+    std::thread::scope(|scope| {
+        let fetcher = scope.spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    pipe.push(LiveItem::Failed(e.into()));
+                    return;
                 }
-                if consecutive_playlist_failures >= 4 {
-                    return Err(e.context("live HLS video playlist failed"));
-                }
-                log::warn!("video: live HLS playlist failed ({e:#}); retrying");
-                shared.nap(|_| true, Duration::from_secs(1));
-                continue;
-            }
-        };
-        let target_duration_s = playlist.target_duration_s;
+            };
+            let mut media_url = stream.url.clone();
+            let mut user_agent = stream.user_agent.clone();
+            let renewal = Renewal { stream, refresh: &refresh, shared, count: Cell::new(0) };
+            let mut next_seq: Option<u64> = None;
+            let mut consecutive_playlist_failures = 0u32;
+            let mut consecutive_seg_failures = 0u32;
 
-        loop {
-            if shared.stop.load(Ordering::Relaxed) {
-                return Ok(());
+            let wait_sync_until = std::time::Instant::now() + Duration::from_secs(5);
+            while status.live_sync().is_none() && std::time::Instant::now() < wait_sync_until {
+                if pipe.is_closed() || shared.wait_stop(Duration::from_millis(50)) {
+                    return;
+                }
             }
-            let clock = status.position_smooth().as_secs_f64();
-            match pick_live_seq(next_seq, playlist.media_sequence, playlist.segments.len() as u64, playlist.ended, target_duration_s, clock, status.live_sync()) {
-                LiveStep::Ended => {
-                    if !decoder.drained() {
-                        let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
-                        let _ = decoder.drain(put_up);
+
+            'poll: while !shared.stop.load(Ordering::Relaxed) && !pipe.is_closed() {
+                if !pipe.wait_room(shared) {
+                    return;
+                }
+                let Some(got) = block_on_stop_aware(&rt, shared, crate::innertube::hls_live_playlist(&http, &media_url, &user_agent)) else {
+                    return;
+                };
+                let playlist = match got {
+                    Ok(p) => {
+                        consecutive_playlist_failures = 0;
+                        p
                     }
-                    while !shared.stop.load(Ordering::Relaxed) {
-                        shared.nap(|_| true, LOOK_EVERY);
-                    }
-                    return Ok(());
-                }
-                LiveStep::Wait => {
-                    shared.nap(|_| true, Duration::from_secs_f64((target_duration_s * 0.5).clamp(1.0, 4.0)));
-                    break;
-                }
-                LiveStep::Fetch { seq, reset_decoder } => {
-                    if shared.frames.lock().unwrap().len() >= READY {
-                        shared.nap(|f| f.len() >= READY, LOOK_EVERY);
+                    Err(e) => {
+                        consecutive_playlist_failures += 1;
+                        if (crate::stream::is_forbidden(&e) || matches!(consecutive_playlist_failures, 2 | 3 | 5 | 6))
+                            && let Some((fresh_http, fresh)) = renewal.renew(&rt, &media_url)
+                        {
+                            media_url = fresh.url;
+                            http = fresh_http;
+                            user_agent = fresh.user_agent;
+                            continue;
+                        }
+                        if consecutive_playlist_failures >= LIVE_MAX_FAILURES {
+                            pipe.push(LiveItem::Failed(e.context("live HLS video playlist failed")));
+                            return;
+                        }
+                        log::warn!("video: live HLS playlist failed ({e:#}); retrying");
+                        if shared.wait_stop(LIVE_RETRY_WAIT) {
+                            return;
+                        }
                         continue;
                     }
-                    let mut seg_url = playlist.segments[(seq - playlist.media_sequence) as usize].1.clone();
-                    let mut tried_alt = false;
-                    let segment = loop {
-                        let fut = async {
-                            http.get(&seg_url)
-                                .header("User-Agent", &user_agent)
-                                .timeout(Duration::from_secs(15))
-                                .send()
-                                .await
-                                .and_then(reqwest::Response::error_for_status)
-                                .map_err(reqwest::Error::without_url)?
-                                .bytes()
-                                .await
-                                .map_err(reqwest::Error::without_url)
-                        };
-                        let Some(res) = block_on_stop_aware(&rt, shared, fut) else {
-                            return Ok(());
-                        };
-                        match res.map_err(anyhow::Error::from) {
-                            Ok(bytes) => break Some(bytes),
-                            Err(e) if !tried_alt && unresponsive(&e) && crate::stream::second_host(&seg_url).is_some() => {
-                                tried_alt = true;
-                                if let Some(alt) = crate::stream::second_host(&seg_url) {
-                                    log::warn!("video: live host unreachable, trying the other one YouTube named");
-                                    seg_url = alt;
-                                    continue;
-                                }
-                                break None;
-                            }
-                            Err(e) if crate::stream::is_forbidden(&e) => {
-                                if let Some((fresh_http, fresh)) = renewal.renew(&rt, &seg_url) {
-                                    media_url = fresh.url;
-                                    http = fresh_http;
-                                    user_agent = fresh.user_agent;
-                                } else {
-                                    consecutive_seg_failures += 1;
-                                    if consecutive_seg_failures >= 6 {
-                                        return Err(e.context("live HLS video segment forbidden"));
-                                    }
-                                    shared.nap(|_| true, Duration::from_secs(1));
-                                }
-                                break None;
-                            }
-                            Err(e) => {
-                                consecutive_seg_failures += 1;
-                                if consecutive_seg_failures >= 6 {
-                                    return Err(e.context("live HLS video segment failed"));
-                                }
-                                log::warn!("video: live HLS segment {seq} failed ({e:#}); retrying");
-                                shared.nap(|_| true, Duration::from_secs(1));
-                                break None;
-                            }
-                        }
-                    };
-                    let Some(segment) = segment else {
-                        continue 'poll;
-                    };
-                    consecutive_seg_failures = 0;
-                    renewal.count.set(0);
+                };
+                let target_duration_s = playlist.target_duration_s;
+                let playlist_at = std::time::Instant::now();
+                let mut fetched_from_playlist = false;
 
-                    let units = match crate::hls::unpack_video(&segment) {
-                        Ok(u) if !u.is_empty() => u,
-                        Ok(_) => {
-                            next_seq = Some(seq + 1);
-                            continue;
-                        }
-                        Err(e) => {
-                            log::warn!("video: skipping damaged live HLS segment {seq} ({e:#})");
-                            next_seq = Some(seq + 1);
-                            continue;
-                        }
-                    };
-                    if !colors_known && let Some(colors) = units.iter().flat_map(|u| split_annex_b(&u.data)).find_map(sps_colors) {
-                        (track.colors, colors_known) = (colors, true);
+                loop {
+                    if shared.stop.load(Ordering::Relaxed) || pipe.is_closed() {
+                        return;
                     }
-
+                    if let Some(target) = pipe.take_rewind() {
+                        next_seq = Some(target);
+                    }
+                    if !pipe.wait_room(shared) {
+                        return;
+                    }
+                    if let Some(target) = pipe.take_rewind() {
+                        next_seq = Some(target);
+                    }
                     let clock = status.position_smooth().as_secs_f64();
-                    let active_anchor = match resolve_live_anchor(anchor, seq, playlist.media_sequence, units[0].pts, target_duration_s, clock, status.live_sync(), reset_decoder) {
-                        LiveAnchorStep::Rewind { seq: target_seq, anchor: cand } => {
-                            anchor = Some(cand);
-                            next_seq = Some(target_seq);
-                            decoder = new_decoder(&mut kind, &track)?;
-                            shared.frames.lock().unwrap().clear();
-                            reached = Reached::start(clock, clock);
-                            continue;
+                    match pick_live_seq(next_seq, playlist.media_sequence, playlist.segments.len() as u64, playlist.ended, target_duration_s, clock, status.live_sync()) {
+                        LiveStep::Ended => {
+                            pipe.push(LiveItem::Ended);
+                            return;
                         }
-                        LiveAnchorStep::Decode { anchor: active_anchor, reset_decoder: need_reset } => {
-                            anchor = Some(active_anchor);
-                            if need_reset {
+                        LiveStep::Wait => {
+                            let poll_wait = Duration::from_secs_f64((target_duration_s * 0.5).clamp(1.0, 4.0));
+                            if !fetched_from_playlist {
+                                let left = poll_wait.saturating_sub(playlist_at.elapsed());
+                                if !left.is_zero() && shared.wait_stop(left) {
+                                    return;
+                                }
+                            }
+                            break;
+                        }
+                        LiveStep::Fetch { seq, reset_decoder } => {
+                            let mut seg_url = playlist.segments[(seq - playlist.media_sequence) as usize].1.clone();
+                            let mut tried_alt = false;
+                            let segment = loop {
+                                let fut = async {
+                                    http.get(&seg_url)
+                                        .header("User-Agent", &user_agent)
+                                        .timeout(Duration::from_secs(15))
+                                        .send()
+                                        .await
+                                        .and_then(reqwest::Response::error_for_status)
+                                        .map_err(reqwest::Error::without_url)?
+                                        .bytes()
+                                        .await
+                                        .map_err(reqwest::Error::without_url)
+                                };
+                                let Some(res) = block_on_stop_aware(&rt, shared, fut) else {
+                                    return;
+                                };
+                                match res.map_err(anyhow::Error::from) {
+                                    Ok(bytes) => break Some(bytes),
+                                    Err(e) if !tried_alt && unresponsive(&e) && crate::stream::second_host(&seg_url).is_some() => {
+                                        tried_alt = true;
+                                        if let Some(alt) = crate::stream::second_host(&seg_url) {
+                                            log::warn!("video: live host unreachable, trying the other one YouTube named");
+                                            seg_url = alt;
+                                            continue;
+                                        }
+                                        break None;
+                                    }
+                                    Err(e) if crate::stream::is_forbidden(&e) => {
+                                        if let Some((fresh_http, fresh)) = renewal.renew(&rt, &seg_url) {
+                                            media_url = fresh.url;
+                                            http = fresh_http;
+                                            user_agent = fresh.user_agent;
+                                        } else {
+                                            consecutive_seg_failures += 1;
+                                            if consecutive_seg_failures >= LIVE_MAX_FAILURES {
+                                                pipe.push(LiveItem::Failed(e.context("live HLS video segment forbidden")));
+                                                return;
+                                            }
+                                            if shared.wait_stop(LIVE_RETRY_WAIT) {
+                                                return;
+                                            }
+                                        }
+                                        break None;
+                                    }
+                                    Err(e) => {
+                                        consecutive_seg_failures += 1;
+                                        if consecutive_seg_failures >= LIVE_MAX_FAILURES {
+                                            pipe.push(LiveItem::Failed(e.context("live HLS video segment failed")));
+                                            return;
+                                        }
+                                        log::warn!("video: live HLS segment {seq} failed ({e:#}); retrying");
+                                        if shared.wait_stop(LIVE_RETRY_WAIT) {
+                                            return;
+                                        }
+                                        break None;
+                                    }
+                                }
+                            };
+                            let Some(segment) = segment else {
+                                continue 'poll;
+                            };
+                            consecutive_seg_failures = 0;
+                            renewal.count.set(0);
+                            fetched_from_playlist = true;
+                            next_seq = Some(seq + 1);
+                            pipe.push(LiveItem::Segment { seq, first: playlist.media_sequence, target_duration_s, reset_decoder, data: segment });
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut anchor: Option<LiveAnchor> = None;
+        let start_clock = status.position_smooth().as_secs_f64();
+        let mut reached = Reached::start(start_clock, start_clock);
+
+        let decoded = (|| -> anyhow::Result<()> {
+            while let Some(item) = pipe.pop(shared) {
+                match item {
+                    LiveItem::Failed(e) => return Err(e),
+                    LiveItem::Ended => {
+                        let clock = status.position_smooth().as_secs_f64();
+                        if !decoder.drained() {
+                            let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
+                            let _ = decoder.drain(put_up);
+                        }
+                        while !shared.wait_stop(LOOK_EVERY) {}
+                        return Ok(());
+                    }
+                    LiveItem::Segment { seq, first, target_duration_s, reset_decoder, data } => {
+                        let units = match crate::hls::unpack_video(&data) {
+                            Ok(u) if !u.is_empty() => u,
+                            Ok(_) => continue,
+                            Err(e) => {
+                                log::warn!("video: skipping damaged live HLS segment {seq} ({e:#})");
+                                continue;
+                            }
+                        };
+                        if !colors_known && let Some(colors) = units.iter().flat_map(|u| split_annex_b(&u.data)).find_map(sps_colors) {
+                            (track.colors, colors_known) = (colors, true);
+                        }
+
+                        let clock = status.position_smooth().as_secs_f64();
+                        let active_anchor = match resolve_live_anchor(anchor, seq, first, units[0].pts, target_duration_s, clock, status.live_sync(), reset_decoder) {
+                            LiveAnchorStep::Rewind { seq: target_seq, anchor: cand } => {
+                                anchor = Some(cand);
                                 decoder = new_decoder(&mut kind, &track)?;
                                 shared.frames.lock().unwrap().clear();
                                 reached = Reached::start(clock, clock);
+                                pipe.rewind(target_seq);
+                                continue;
                             }
-                            active_anchor
-                        }
-                    };
-
-                    let (bytes, mut samples) = hls_samples(&units, 0.0);
-                    for (sample, unit) in samples.iter_mut().zip(&units) {
-                        sample.pts = active_anchor.map(unit.pts);
-                    }
-                    for sample in &samples {
-                        let Some(data) = bytes.get(sample.at..sample.at + sample.size) else { break };
-                        let clock = status.position_smooth().as_secs_f64();
-                        if (sample.pts < clock - LATE || sample.pts <= reached.skip_to) && disposable(data, 4) {
-                            continue;
-                        }
-                        let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
-                        match halted(decoder.send(&annex_b(data, 4), sample.pts, put_up)) {
-                            None => {}
-                            Some(Halt::Stop) => return Ok(()),
-                            Some(Halt::Seek(_)) => {}
-                            Some(Halt::Failed(e)) => {
-                                if kind != Kind::OpenH264 {
-                                    log::warn!("video: {kind} failed on live segment {seq} ({e:#}); on with {}", Kind::OpenH264);
-                                    kind = Kind::OpenH264;
+                            LiveAnchorStep::Decode { anchor: active_anchor, reset_decoder: need_reset } => {
+                                anchor = Some(active_anchor);
+                                if need_reset {
                                     decoder = new_decoder(&mut kind, &track)?;
-                                    reached.go_over_again(clock);
-                                    break;
+                                    shared.frames.lock().unwrap().clear();
+                                    reached = Reached::start(clock, clock);
                                 }
-                                return Err(e);
+                                active_anchor
+                            }
+                        };
+
+                        let (bytes, mut samples) = hls_samples(&units, 0.0);
+                        for (sample, unit) in samples.iter_mut().zip(&units) {
+                            sample.pts = active_anchor.map(unit.pts);
+                        }
+                        for sample in &samples {
+                            let Some(data) = bytes.get(sample.at..sample.at + sample.size) else { break };
+                            let clock = status.position_smooth().as_secs_f64();
+                            if (sample.pts < clock - LATE || sample.pts <= reached.skip_to) && disposable(data, 4) {
+                                continue;
+                            }
+                            let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
+                            match halted(decoder.send(&annex_b(data, 4), sample.pts, put_up)) {
+                                None => {}
+                                Some(Halt::Stop) => return Ok(()),
+                                Some(Halt::Seek(_)) => {}
+                                Some(Halt::Failed(e)) => {
+                                    if kind != Kind::OpenH264 {
+                                        log::warn!("video: {kind} failed on live segment {seq} ({e:#}); on with {}", Kind::OpenH264);
+                                        kind = Kind::OpenH264;
+                                        decoder = new_decoder(&mut kind, &track)?;
+                                        reached.go_over_again(clock);
+                                        break;
+                                    }
+                                    return Err(e);
+                                }
                             }
                         }
                     }
-                    next_seq = Some(seq + 1);
                 }
             }
-        }
-    }
-    Ok(())
+            Ok(())
+        })();
+        pipe.close();
+        let _ = fetcher.join();
+        decoded
+    })
 }
 
-fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: &Refresh, hls_first: &AtomicBool) -> anyhow::Result<()> {
+fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &AudioStatus, shared: &Shared, refresh: Refresh, hls_first: &AtomicBool) -> anyhow::Result<()> {
     if stream.live {
         return run_live_hls(kind, stream, http, status, shared, refresh);
     }
@@ -1174,7 +1327,7 @@ fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &Aud
     let url = RefCell::new(stream.url.clone());
     let http = RefCell::new(http);
     let user_agent = RefCell::new(stream.user_agent.clone());
-    let renewal = Renewal { stream, refresh, shared, count: Cell::new(0) };
+    let renewal = Renewal { stream, refresh: &refresh, shared, count: Cell::new(0) };
     // The HLS master playlist of the latest URL the file came at: a refresh brings its own.
     let master = RefCell::new(stream.hls.clone());
     let download = |from: u64, to: u64| Download { rt: &rt, http: &http, url: &url, user_agent: &user_agent, master: &master, renewal: &renewal, from, to, resp: None, tries: 0 };
@@ -3178,5 +3331,299 @@ mod tests {
                 reset_decoder: true,
             }
         );
+    }
+
+    fn live_ts_segments(base_ts: f64) -> (Vec<Vec<u8>>, f64) {
+        fn ts_pkt(pid: u16, pusi: bool, cc: u8, payload: &[u8]) -> [u8; 188] {
+            let mut p = [0xffu8; 188];
+            p[0] = 0x47;
+            p[1] = if pusi { 0x40 } else { 0 } | ((pid >> 8) as u8 & 0x1f);
+            p[2] = pid as u8;
+            let room = 184;
+            if payload.len() >= room {
+                p[3] = 0x10 | (cc & 0x0f);
+                p[4..].copy_from_slice(&payload[..room]);
+            } else {
+                let af = room - payload.len();
+                p[3] = 0x30 | (cc & 0x0f);
+                p[4] = (af - 1) as u8;
+                if af >= 2 {
+                    p[5] = 0;
+                }
+                p[4 + af..].copy_from_slice(payload);
+            }
+            p
+        }
+        fn mpeg2_crc(data: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for &b in data {
+                crc ^= (b as u32) << 24;
+                for _ in 0..8 {
+                    crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04c1_1db7 } else { crc << 1 };
+                }
+            }
+            crc
+        }
+        fn psi_section(table_id: u8, id: u16, body: &[u8]) -> Vec<u8> {
+            let len = (5 + body.len() + 4) as u16;
+            let mut s = vec![table_id, 0xb0 | ((len >> 8) as u8 & 0x0f), len as u8, (id >> 8) as u8, id as u8, 0xc1, 0, 0];
+            s.extend_from_slice(body);
+            s.extend_from_slice(&mpeg2_crc(&s).to_be_bytes());
+            let mut payload = vec![0];
+            payload.extend(s);
+            payload
+        }
+        fn ts_stamp(prefix: u8, t: u64) -> [u8; 5] {
+            [prefix << 4 | ((t >> 29) & 0x0e) as u8 | 1, (t >> 22) as u8, ((t >> 14) & 0xfe) as u8 | 1, (t >> 7) as u8, ((t << 1) & 0xfe) as u8 | 1]
+        }
+
+        let (init_end, index) = file_ranges(NUMBERED).unwrap();
+        let (track, fragments) = file_track(NUMBERED, &VideoStream { init_end, index, ..file_at(String::new(), 0) }).unwrap();
+        assert!(fragments.len() >= 2);
+        let build_seg = |f: Fragment| -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend(ts_pkt(0, true, 0, &psi_section(0, 1, &[0, 1, 0xf0, 0x00])));
+            out.extend(ts_pkt(0x1000, true, 0, &psi_section(2, 1, &[0xe1, 0x00, 0xf0, 0x00, 0x1b, 0xe1, 0x00, 0xf0, 0x00])));
+            let mut cc = 0u8;
+            let bytes = &NUMBERED[f.offset as usize..][..f.size as usize];
+            for (n, s) in parse_fragment(bytes, &track).into_iter().enumerate() {
+                let mut au = vec![0, 0, 0, 1, 9, 0xf0];
+                if n == 0 {
+                    au.extend_from_slice(&track.params);
+                }
+                au.extend(annex_b(&bytes[s.at..s.at + s.size], track.nal_len));
+                let pts_90k = ((base_ts + s.pts) * 90_000.0).round() as u64;
+                let mut pes = vec![0, 0, 1, 0xe0, 0, 0, 0x80, 0xc0, 10];
+                pes.extend(ts_stamp(3, pts_90k));
+                pes.extend(ts_stamp(1, pts_90k));
+                pes.extend_from_slice(&au);
+                for (ci, chunk) in pes.chunks(184).enumerate() {
+                    out.extend(ts_pkt(0x100, ci == 0, cc, chunk));
+                    cc = cc.wrapping_add(1);
+                }
+            }
+            out
+        };
+        (vec![build_seg(fragments[0]), build_seg(fragments[1])], fragments[1].start - fragments[0].start)
+    }
+
+    #[test]
+    fn wait_stop_ignores_frame_wakeups_and_ends_on_stop() {
+        let shared = Arc::new(Shared::default());
+        let s = shared.clone();
+        let h = std::thread::spawn(move || {
+            let started = Instant::now();
+            (s.wait_stop(Duration::from_millis(300)), started.elapsed())
+        });
+        let spam_until = Instant::now() + Duration::from_millis(120);
+        while Instant::now() < spam_until {
+            shared.took();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!h.is_finished(), "wait_stop woke up early on frame notifications");
+        let (stopped, elapsed) = h.join().unwrap();
+        assert!(!stopped);
+        assert!(elapsed >= Duration::from_millis(250), "elapsed={elapsed:?}");
+
+        let s = shared.clone();
+        let h = std::thread::spawn(move || {
+            let started = Instant::now();
+            (s.wait_stop(Duration::from_secs(5)), started.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        shared.stop();
+        let (stopped, elapsed) = h.join().unwrap();
+        assert!(stopped);
+        assert!(elapsed < Duration::from_secs(1), "elapsed={elapsed:?}");
+    }
+
+    #[test]
+    fn live_hls_prefetches_next_segment_while_current_is_showing() {
+        use std::io::{Read, Write};
+        let base_ts = 1000.0;
+        let (segs, seg_dur) = live_ts_segments(base_ts);
+        let segs = Arc::new(segs);
+        let seg11_asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let segs_srv = segs.clone();
+        let seg11_srv = seg11_asked.clone();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let Ok(mut socket) = socket else { return };
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") {
+                    let mut buf = [0u8; 512];
+                    match socket.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&req).lines().next().unwrap_or_default().to_owned();
+                let path = line.split_whitespace().nth(1).unwrap_or_default();
+                let (ct, body): (&str, Vec<u8>) = if path == "/live.m3u8" {
+                    let m3u8 = format!(
+                        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:{seg_dur:.3},\nseg10.ts\n#EXTINF:{seg_dur:.3},\nseg11.ts\n",
+                        seg_dur.ceil().max(1.0) as u32
+                    );
+                    ("application/vnd.apple.mpegurl", m3u8.into_bytes())
+                } else if path == "/seg10.ts" {
+                    ("video/mp2t", segs_srv[0].clone())
+                } else if path == "/seg11.ts" {
+                    seg11_srv.fetch_add(1, Ordering::Relaxed);
+                    ("video/mp2t", segs_srv[1].clone())
+                } else {
+                    let _ = write!(socket, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    continue;
+                };
+                let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = socket.write_all(&body);
+            }
+        });
+
+        let live_shared = crate::stream::Shared::live(None);
+        let live_buf = live_shared.live.clone().unwrap();
+        live_buf.set_sync(crate::stream::LiveSync { seq: 10, audio_pos: 0.0, media_ts: Some(base_ts) });
+        let status = Arc::new(AudioStatus::default());
+        status.set_live(1, Some(live_buf));
+        status.position_ms.store(0, Ordering::Relaxed);
+        status.playing.store(false, Ordering::Relaxed);
+
+        let stream = VideoStream {
+            url: format!("http://{addr}/live.m3u8"),
+            itag: 0,
+            size: None,
+            width: 162,
+            height: 90,
+            init_end: 0,
+            index: (0, 0),
+            user_agent: "agent".into(),
+            hls: Some(format!("http://{addr}/master.m3u8")),
+            live: true,
+        };
+        let player = Player::start_with(
+            Kind::OpenH264,
+            reqwest::Client::new,
+            stream,
+            status,
+            Box::new(|_| panic!("unexpected refresh")),
+            Arc::default(),
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while seg11_asked.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+            assert!(!player.failed(), "live video player failed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seg11_asked.load(Ordering::Relaxed) >= 1, "seg11.ts was not prefetched while seg10.ts was showing");
+        drop(player);
+    }
+
+    #[test]
+    fn live_hls_survives_transient_playlist_errors_and_reloads_stale_playlist() {
+        use std::io::{Read, Write};
+        let base_ts = 1000.0;
+        let (segs, seg_dur) = live_ts_segments(base_ts);
+        let segs = Arc::new(segs);
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let segs_srv = segs.clone();
+        let polls_srv = polls.clone();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let Ok(mut socket) = socket else { return };
+                let mut req = Vec::new();
+                while !req.ends_with(b"\r\n\r\n") {
+                    let mut buf = [0u8; 512];
+                    match socket.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let line = String::from_utf8_lossy(&req).lines().next().unwrap_or_default().to_owned();
+                let path = line.split_whitespace().nth(1).unwrap_or_default();
+                if path == "/live.m3u8" {
+                    let n = polls_srv.fetch_add(1, Ordering::Relaxed);
+                    if n < 2 {
+                        let _ = write!(socket, "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        continue;
+                    }
+                    let mut m3u8 = format!(
+                        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:10\n#EXTINF:{seg_dur:.3},\nseg10.ts\n",
+                        seg_dur.ceil().max(1.0) as u32
+                    );
+                    if n >= 3 {
+                        m3u8.push_str(&format!("#EXTINF:{seg_dur:.3},\nseg11.ts\n#EXT-X-ENDLIST\n"));
+                    }
+                    let body = m3u8.into_bytes();
+                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = socket.write_all(&body);
+                } else if path == "/seg10.ts" {
+                    let body = &segs_srv[0];
+                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = socket.write_all(body);
+                } else if path == "/seg11.ts" {
+                    let body = &segs_srv[1];
+                    let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                    let _ = socket.write_all(body);
+                } else {
+                    let _ = write!(socket, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            }
+        });
+
+        let live_shared = crate::stream::Shared::live(None);
+        let live_buf = live_shared.live.clone().unwrap();
+        live_buf.set_sync(crate::stream::LiveSync { seq: 10, audio_pos: 0.0, media_ts: Some(base_ts) });
+        let status = Arc::new(AudioStatus::default());
+        status.set_live(1, Some(live_buf));
+        status.position_ms.store(0, Ordering::Relaxed);
+        status.playing.store(false, Ordering::Relaxed);
+
+        let stream = VideoStream {
+            url: format!("http://{addr}/live.m3u8"),
+            itag: 0,
+            size: None,
+            width: 162,
+            height: 90,
+            init_end: 0,
+            index: (0, 0),
+            user_agent: "agent".into(),
+            hls: Some(format!("http://{addr}/master.m3u8")),
+            live: true,
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let handle = rt.handle().clone();
+        let player = Player::start_with(
+            Kind::OpenH264,
+            reqwest::Client::new,
+            stream,
+            status.clone(),
+            Box::new(move |_| handle.spawn(async { Err(anyhow::anyhow!("no refresh in test")) })),
+            Arc::default(),
+        );
+
+        let wait_frame = |at_ms: u64, min_pts: f64| -> Frame {
+            status.position_ms.store(at_ms, Ordering::Relaxed);
+            let deadline = Instant::now() + Duration::from_secs(12);
+            while Instant::now() < deadline {
+                assert!(!player.failed(), "live video player failed");
+                if let Some(f) = player.take_due()
+                    && f.pts >= min_pts
+                {
+                    return f;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("timed out waiting for live frame at {at_ms} ms");
+        };
+
+        let first = wait_frame(0, 0.0);
+        let next_ms = ((seg_dur * 1000.0) as u64).max(400);
+        let second = wait_frame(next_ms, (seg_dur - 0.1).max(0.3));
+        assert!(second.pts > first.pts);
+        assert!(polls.load(Ordering::Relaxed) >= 4);
+        drop(player);
     }
 }

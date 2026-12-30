@@ -124,7 +124,7 @@ impl App {
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => {
                     if !self.wait_again() {
-                        self.audio.send(AudioCmd::Resume);
+                        self.resume_play();
                     }
                 }
                 MediaControlEvent::Pause | MediaControlEvent::Stop => self.pause(),

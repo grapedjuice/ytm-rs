@@ -464,6 +464,11 @@ impl AudioStatus {
 
     /// Current live audio sync anchor, when a live HLS stream is active.
     pub fn live_sync(&self) -> Option<crate::stream::LiveSync> {
+        let wanted = self.wanted_gen.load(Ordering::Relaxed);
+        let live_gen = self.live_gen.load(Ordering::Acquire);
+        if wanted != 0 && live_gen != wanted {
+            return None;
+        }
         self.live_buffer.lock().unwrap().as_ref().and_then(|b| b.sync())
     }
 
@@ -4786,6 +4791,23 @@ mod tests {
         let filtered: Vec<_> = raw.into_iter().filter(|d| !should_hide_alsa(&d.id, &disc)).collect();
         let names: Vec<_> = offered(filtered, None).into_iter().map(|d| d.name).collect();
         assert_eq!(names, vec!["HDA AMD, HDMI 0", "HDA Intel PCH, ALC287 Analog", "USB Audio"]);
+    }
+
+    #[test]
+    fn live_sync_ignores_stale_generation() {
+        let status = AudioStatus::default();
+        let shared = crate::stream::Shared::live(None);
+        let live = shared.live.clone().unwrap();
+        let sync = crate::stream::LiveSync { seq: 42, audio_pos: 1.5, media_ts: Some(123.0) };
+        live.set_sync(sync);
+        status.set_live(1, Some(live));
+        status.wanted_gen.store(2, Ordering::Relaxed);
+        assert_eq!(status.live_sync(), None);
+        let fresh = crate::stream::Shared::live(None);
+        let fresh_live = fresh.live.clone().unwrap();
+        fresh_live.set_sync(sync);
+        status.set_live(2, Some(fresh_live));
+        assert_eq!(status.live_sync(), Some(sync));
     }
 }
 

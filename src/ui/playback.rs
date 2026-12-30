@@ -85,6 +85,10 @@ fn track_has_video(track: &Track, live: bool) -> bool {
     track.has_video() || live
 }
 
+fn restarts_live_on_resume(live: bool, playing: bool, buffering: bool) -> bool {
+    live && !playing && !buffering
+}
+
 /// Whether a track has a song version to play in its place: "Songs not videos" allows one,
 /// it's a music video, and not in a jam, which plays the host's exact upload.
 fn has_song_version(play_songs: bool, music_video: bool, jam: bool) -> bool {
@@ -933,7 +937,7 @@ impl App {
             if self.resume_at.is_some() {
                 self.toggle();
             } else if !self.buffering && !self.wait_again() {
-                self.audio.send(AudioCmd::Resume);
+                self.resume_play();
             }
         } else {
             self.pause();
@@ -948,6 +952,17 @@ impl App {
         } else {
             self.stop_waiting();
             self.audio.send(AudioCmd::Pause);
+        }
+    }
+
+    /// Resume a paused play, or restart a paused live broadcast close to the live edge so
+    /// audio and video start together instead of audio continuing from stale buffered segments.
+    pub(super) fn resume_play(&mut self) {
+        if restarts_live_on_resume(self.is_live(), self.playing(), self.buffering) {
+            self.video = None;
+            self.play_current_at(Duration::ZERO, false);
+        } else if !self.is_live() {
+            self.audio.send(AudioCmd::Resume);
         }
     }
 
@@ -1272,7 +1287,7 @@ impl App {
         // known, from the song's place in it; an unknown one is looked up and swapped in.
         let mut video_offset = None;
         if !swap
-            && auto_song_video(self.video_pref, self.jam.active(), track.has_video(), carried.is_some())
+            && auto_song_video(self.video_pref, self.jam.active(), track_has_video(&track, self.is_live()), carried.is_some())
             && let Some(found) = self.song_video_of(&track)
         {
             carried = Some(found.video);
@@ -2312,7 +2327,7 @@ impl App {
         if playing {
             self.pause();
         } else {
-            self.audio.send(AudioCmd::Resume);
+            self.resume_play();
         }
     }
 
@@ -2989,5 +3004,13 @@ mod pending_link_tests {
         assert!(track_has_video(&recap_track, true));
         assert!(shows_video_switch(true, None, track_has_video(&recap_track, true), false, false, false));
         assert!(!shows_video_switch(true, None, track_has_video(&recap_track, false), false, false, false));
+    }
+
+    #[test]
+    fn live_resume_restarts_only_when_paused() {
+        assert!(restarts_live_on_resume(true, false, false));
+        assert!(!restarts_live_on_resume(true, true, false));
+        assert!(!restarts_live_on_resume(true, false, true));
+        assert!(!restarts_live_on_resume(false, false, false));
     }
 }

@@ -1694,6 +1694,21 @@ impl App {
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}
         }
+        self.sync_play_counts();
+    }
+
+    /// The plays the Most played sort goes by, read again whenever the history changes.
+    fn sync_play_counts(&mut self) {
+        let changes = self.listening.changes();
+        if self.play_counts_at == Some(changes) {
+            return;
+        }
+        self.play_counts_at = Some(changes);
+        let plays = crate::history::play_counts(self.backend.data_dir()).unwrap_or_else(|e| {
+            log::warn!("history: couldn't count plays: {e:#}");
+            Default::default()
+        });
+        self.find.plays = Arc::new(plays);
     }
 
     /// `t` is explicit while those are hidden: it won't play, and the toast says why.

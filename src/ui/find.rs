@@ -4,6 +4,7 @@
 //! out here too.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -36,6 +37,8 @@ pub enum Sort {
     Album,
     /// Shortest first.
     Duration,
+    /// Most counted plays first; songs never played keep the list's own order, after the rest.
+    MostPlayed,
     /// The list's own order turned around: oldest first, where it comes newest first.
     Reversed,
 }
@@ -51,6 +54,8 @@ pub struct ListFind {
     pub hiding: Arc<Hidden>,
     /// Each list's sort but the default, by [`list_id`]; the most recently sorted first.
     pub sorts: Vec<(String, Sort)>,
+    /// How many counted plays each song has in this computer's history, for [`Sort::MostPlayed`].
+    pub plays: Arc<HashMap<String, u32>>,
     /// A list whose sort waits until all of it is in.
     held: Option<Page>,
     /// A hidden artist's own list (their album, say), which still lists their songs.
@@ -70,6 +75,7 @@ struct Memo {
     hiding: Arc<Hidden>,
     own: bool,
     sort: Sort,
+    plays: Arc<HashMap<String, u32>>,
     list: ListKey,
     rows: Rc<[usize]>,
 }
@@ -132,7 +138,9 @@ impl ListFind {
         let own = self.own.as_ref() == Some(page);
         let list = list_key(tracks);
         let mut memo = self.memo.borrow_mut();
-        if let Some(m) = memo.as_ref().filter(|m| m.query == asked && m.hide_explicit == self.hide_explicit && Arc::ptr_eq(&m.hiding, &self.hiding) && m.own == own && m.sort == sort && m.list == list) {
+        if let Some(m) = memo.as_ref().filter(|m| {
+            m.query == asked && m.hide_explicit == self.hide_explicit && Arc::ptr_eq(&m.hiding, &self.hiding) && m.own == own && m.sort == sort && Arc::ptr_eq(&m.plays, &self.plays) && m.list == list
+        }) {
             return Some(Rc::clone(&m.rows));
         }
         let query = fold(asked);
@@ -147,9 +155,9 @@ impl ListFind {
             let texts = &texts.as_ref().expect("just filled").texts;
             tracks.iter().enumerate().filter(|(i, t)| !self.leaves_out(page, t) && matches_text(&texts[*i], &words)).map(|(i, _)| i).collect()
         };
-        sort_rows(&mut rows, tracks, sort);
+        sort_rows(&mut rows, tracks, sort, &self.plays);
         let rows: Rc<[usize]> = rows.into();
-        *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, hiding: Arc::clone(&self.hiding), own, sort, list, rows: Rc::clone(&rows) });
+        *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, hiding: Arc::clone(&self.hiding), own, sort, plays: Arc::clone(&self.plays), list, rows: Rc::clone(&rows) });
         Some(rows)
     }
 
@@ -159,7 +167,7 @@ impl ListFind {
         let sort = self.sort(page);
         (sort != Sort::Default).then(|| {
             let mut rows: Vec<usize> = (0..tracks.len()).collect();
-            sort_rows(&mut rows, tracks, sort);
+            sort_rows(&mut rows, tracks, sort, &self.plays);
             rows.into()
         })
     }
@@ -319,11 +327,12 @@ fn list_id(page: &Page) -> Option<String> {
 
 /// Put `rows` of `tracks` in `sort`'s order. Each song's key is made once, and songs
 /// alike keep the list's own order. Songs without an artist, album or length go last.
-fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort) {
+fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort, plays: &HashMap<String, u32>) {
     match sort {
         Sort::Default => {}
         Sort::Reversed => rows.reverse(),
         Sort::Duration => rows.sort_by_key(|&i| tracks[i].duration.unwrap_or(u32::MAX)),
+        Sort::MostPlayed => rows.sort_by_cached_key(|&i| std::cmp::Reverse(plays.get(&tracks[i].id).copied().unwrap_or(0))),
         Sort::TitleDesc => rows.sort_by_cached_key(|&i| std::cmp::Reverse(fold(&tracks[i].title))),
         Sort::Title | Sort::Artist | Sort::Album => rows.sort_by_cached_key(|&i| {
             let t = &tracks[i];
@@ -531,6 +540,26 @@ mod tests {
         assert_eq!(sorted(Sort::Reversed, "daft", &tracks), Some(vec![2, 0]));
         // Nor in what's looked for.
         assert_eq!(sorted(Sort::Default, "ete", &tracks), Some(vec![3]));
+    }
+
+    #[test]
+    fn sorts_by_most_played_with_unplayed_kept_in_order() {
+        use std::collections::HashMap;
+        let page = Page::Playlist(super::super::LIKED_MUSIC.into());
+        let tracks = songs();
+        let mut f = ListFind::default();
+        f.set_sort(&page, Sort::MostPlayed);
+        // Nothing played yet: the list's own order.
+        assert_eq!(f.rows(&page, &tracks).as_deref(), Some(&[0, 1, 2, 3][..]));
+        f.plays = Arc::new(HashMap::from([("One More Time".to_owned(), 5), ("ÉTÉ".to_owned(), 2)]));
+        // Most plays first; those never played keep the list's own order after the rest.
+        assert_eq!(f.rows(&page, &tracks).as_deref(), Some(&[2, 3, 0, 1][..]));
+        assert_eq!(f.sorted(&page, &tracks).as_deref(), Some(&[2, 3, 0, 1][..]));
+        // Found songs are sorted too.
+        assert_eq!(f.rows(&page, &songs()[..2]).as_deref(), Some(&[0, 1][..]));
+        // The plays changed: sorted again.
+        f.plays = Arc::new(HashMap::from([("Levitating".to_owned(), 9)]));
+        assert_eq!(f.rows(&page, &tracks).as_deref(), Some(&[1, 0, 2, 3][..]));
     }
 
     #[test]

@@ -497,14 +497,15 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
 /// The Sort button and the box that narrow a page's song list, against the right edge of
 /// its row of buttons.
 fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
-    find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), true);
+    find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), true, false);
 }
 
 /// The Sort button, then the find box; `right`: against the right edge of the row. Your own
 /// playlist (`saved` has its orders) gets YouTube Music's Sort, the rest the app's own;
 /// `busy`: it can't be sorted for now; `sorting`: because a sort of it is under way.
+/// `in_library`: the playlist is one of yours or saved to the library, so it offers Most played.
 #[allow(clippy::too_many_arguments)]
-fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, right: bool) {
+fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, right: bool, in_library: bool) {
     let layout = if right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
     // A row of its own height: on a line of its own (under the page's buttons) the rest of
     // the page's height would be taken, with the row centred in it.
@@ -513,8 +514,8 @@ fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
             find_field(ui, find, sel, page, tracks, super::find::BOX_W);
         }
         match page {
-            Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, false),
-            _ => sort_pill(ui, find, page, false),
+            Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, false, in_library),
+            _ => sort_pill(ui, find, page, false, in_library),
         }
         if !right {
             find_field(ui, find, sel, page, tracks, super::find::BOX_W);
@@ -525,8 +526,8 @@ fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
 /// The compact header's find box and Sort button, on a row of their own over the list: Sort
 /// at its right end, the box as wide as that leaves. No row at all with neither to show.
 #[allow(clippy::too_many_arguments)]
-fn find_row(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>) {
-    let (sorts, finds) = (!sort_options(page).is_empty() && !find.holding(page), find.shows(page, tracks));
+fn find_row(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, in_library: bool) {
+    let (sorts, finds) = (!sort_options(page, in_library).is_empty() && !find.holding(page), find.shows(page, tracks));
     if !sorts && !finds {
         return;
     }
@@ -534,8 +535,8 @@ fn find_row(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, 
     ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         match page {
-            Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, compact),
-            _ => sort_pill(ui, find, page, compact),
+            Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, compact, in_library),
+            _ => sort_pill(ui, find, page, compact, in_library),
         }
         find_field(ui, find, sel, page, tracks, f32::INFINITY);
     });
@@ -554,20 +555,26 @@ fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
 const SORT_W: f32 = 175.0;
 
 /// The orders `page`'s list can be shown in, its own order first. None for an album, which
-/// keeps its track order.
-fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
+/// keeps its track order. `in_library`: a playlist of yours or saved to the library, which
+/// gets Most played; the rest of a playlist's orders don't depend on it.
+fn sort_options(page: &Page, in_library: bool) -> Vec<(Sort, &'static str)> {
     // Lists that come newest first can turn around. Loading YouTube Music's own sorts just to
     // look can't be used: past the first 100 songs its pages come back unsorted. (Your own
     // playlists use its menu instead, which saves the order: see `saved_sort_pill`.)
-    let (own, newest_first) = match page {
-        Page::Playlist(id) if id == super::LIKED_MUSIC => (crate::tr!("ui-recently-liked"), true),
-        Page::Playlist(_) => (crate::tr!("ui-custom-order"), false),
-        Page::Library(LibTab::Songs) => (crate::tr!("ui-recently-liked"), true),
-        Page::Library(LibTab::Saved) => (crate::tr!("ui-recently-added"), true),
-        Page::Library(LibTab::History) => (crate::tr!("ui-recently-played"), true),
-        Page::Library(LibTab::Uploads) => (crate::tr!("ui-recently-added"), true),
-        Page::Library(LibTab::Downloads | LibTab::Recognized) => (crate::tr!("ui-newest-first"), true),
-        Page::Library(LibTab::Cached) => (crate::tr!("ui-recently-played"), true),
+    let (own, newest_first, most_played) = match page {
+        Page::Playlist(id) if id == super::LIKED_MUSIC => (crate::tr!("ui-recently-liked"), true, true),
+        // A podcast show lists episodes, not songs.
+        Page::Playlist(id) if crate::ytm::is_show(id) => (crate::tr!("ui-custom-order"), false, false),
+        // A playlist in the library: this computer's own plays of its songs.
+        Page::Playlist(_) => (crate::tr!("ui-custom-order"), false, in_library),
+        // Liked songs, as its own page: this computer's own plays of them.
+        Page::Library(LibTab::Songs) => (crate::tr!("ui-recently-liked"), true, true),
+        Page::Library(LibTab::Saved) => (crate::tr!("ui-recently-added"), true, true),
+        Page::Library(LibTab::History) => (crate::tr!("ui-recently-played"), true, false),
+        Page::Library(LibTab::Uploads) => (crate::tr!("ui-recently-added"), true, true),
+        Page::Library(LibTab::Downloads) => (crate::tr!("ui-newest-first"), true, true),
+        Page::Library(LibTab::Recognized) => (crate::tr!("ui-newest-first"), true, false),
+        Page::Library(LibTab::Cached) => (crate::tr!("ui-recently-played"), true, false),
         Page::Library(LibTab::Playlists | LibTab::Albums | LibTab::Artists | LibTab::Podcasts) => return vec![(Sort::Default, crate::tr!("ui-recent")), (Sort::Title, "A–Z"), (Sort::TitleDesc, "Z–A")],
         _ => return Vec::new(),
     };
@@ -576,16 +583,24 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
         options.push((Sort::Reversed, crate::tr!("ui-oldest-first")));
     }
     options.extend([(Sort::Title, crate::tr!("ui-title")), (Sort::Artist, crate::tr!("ui-artist")), (Sort::Album, crate::tr!("ui-album")), (Sort::Duration, crate::tr!("ui-duration"))]);
+    if most_played {
+        options.push((Sort::MostPlayed, crate::tr!("ui-most-played")));
+    }
     options
 }
 
 /// A list's Sort button, with its orders in a menu. Away while the list is still coming in.
-fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, compact: bool) {
-    let options = sort_options(page);
+fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, compact: bool, in_library: bool) {
+    let options = sort_options(page, in_library);
     if options.is_empty() || find.holding(page) {
         return;
     }
-    let now = find.sort(page);
+    let mut now = find.sort(page);
+    // An order this list no longer offers (a playlist taken out of the library): its own again.
+    if now != Sort::Default && !options.iter().any(|(s, _)| *s == now) {
+        find.set_sort(page, Sort::Default);
+        now = Sort::Default;
+    }
     let label = match options.iter().find(|(s, _)| *s == now && now != Sort::Default) {
         Some((_, name)) => tr!("ui-sort-by", name = *name),
         None => crate::tr!("ui-sort").to_owned(),
@@ -606,21 +621,28 @@ fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, compact: bool) {
 }
 
 /// Your own playlist's Sort button: YouTube Music's orders, saved to the playlist as there,
-/// which then loads again in the new order. Away while the list is still coming in.
+/// which then loads again in the new order, and this computer's own Most played. Away while
+/// the list is still coming in.
 #[allow(clippy::too_many_arguments)]
-fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, compact: bool) {
+fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, compact: bool, in_library: bool) {
     if find.holding(page) {
         return;
     }
-    // It comes in the order picked here: none of the app's own sorts on top.
-    if find.sort(page) != Sort::Default {
+    let mut now = find.sort(page);
+    // It comes in the order picked here: none of the app's own sorts on top, but for Most
+    // played, which stays on this computer while the playlist is in the library.
+    if now != Sort::Default && (now != Sort::MostPlayed || !in_library) {
         find.set_sort(page, Sort::Default);
+        now = Sort::Default;
     }
     // One sort at a time: what's ticked is stale until the playlist has loaded again.
-    let label = match saved.iter().find(|s| s.on && !s.manual) {
-        _ if sorting => crate::tr!("ui-sorting").to_owned(),
-        Some(s) => tr!("ui-sort-by", name = s.name.as_str()),
-        None => crate::tr!("ui-sort").to_owned(),
+    let label = match now {
+        Sort::MostPlayed => tr!("ui-sort-by", name = crate::tr!("ui-most-played")),
+        _ => match saved.iter().find(|s| s.on && !s.manual) {
+            _ if sorting => crate::tr!("ui-sorting").to_owned(),
+            Some(s) => tr!("ui-sort-by", name = s.name.as_str()),
+            None => crate::tr!("ui-sort").to_owned(),
+        },
     };
     let resp = ui.add_enabled_ui(!busy, |ui| {
         if compact {
@@ -632,9 +654,16 @@ fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, save
     widgets::menu_popup(&resp).show(|ui| {
         widgets::menu_body(ui, 190.0);
         for s in saved {
-            if widgets::menu_choice(ui, &s.name, s.on) && !s.on {
-                acts.push(Action::SortPlaylist(id.to_owned(), s.actions.clone()));
+            if widgets::menu_choice(ui, &s.name, s.on && now != Sort::MostPlayed) {
+                // Back to this order: the one it already loads in needs no request.
+                find.set_sort(page, Sort::Default);
+                if !s.on {
+                    acts.push(Action::SortPlaylist(id.to_owned(), s.actions.clone()));
+                }
             }
+        }
+        if in_library && widgets::menu_choice(ui, crate::tr!("ui-most-played"), now == Sort::MostPlayed) && now != Sort::MostPlayed {
+            find.set_sort(page, Sort::MostPlayed);
         }
     });
 }
@@ -1810,6 +1839,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let acts = &mut app.actions;
     let tracks = &c.tracks;
     let is_album = c.is_album;
+    // A playlist of yours or saved to the library: it offers Most played.
+    let saved_to_library = !is_album && app.library.as_ref().is_some_and(|l| l.playlists.iter().any(|card| card.target == Target::Playlist(id.to_owned())));
+    let in_library = !is_album && (c.owned || saved_to_library);
     let look = &crate::preset::active();
     // Under the art, fading out down the header: one more picture, already loaded for the cover.
     if let Some(a) = look.app.immersive_header
@@ -2054,8 +2086,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     // Only your own playlists can be edited or deleted (mixes and others' playlists can't).
                     let own = app.logged_in && !auto && !is_album && c.owned;
                     // In the sidebar (a playlist in the library), or left out of it.
-                    let in_sidebar = !is_album && app.library.as_ref().is_some_and(|l| l.playlists.iter().any(|card| card.target == target));
-                    let hidden = in_sidebar.then(|| app.hidden.iter().any(|h| h == id));
+                    let hidden = saved_to_library.then(|| app.hidden.iter().any(|h| h == id));
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
                         widgets::menu_body(ui, 190.0);
@@ -2114,18 +2145,18 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     });
                 });
                 if beside {
-                    find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, true);
+                    find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, true, in_library);
                 }
             });
             if !beside && !compact {
                 ui.add_space(10.0);
-                find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
+                find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false, in_library);
             }
         });
     });
     ui.add_space(26.0);
     if app.compact_collection_actions {
-        find_row(ui, &mut app.find, &mut app.selection, &app.page, tracks, &c.sorts, busy, sorting, acts);
+        find_row(ui, &mut app.find, &mut app.selection, &app.page, tracks, &c.sorts, busy, sorting, acts, in_library);
     }
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
@@ -2724,7 +2755,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
                 if !cards.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page, false));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page, false, false));
                 }
             });
             ui.add_space(14.0);
@@ -8128,5 +8159,36 @@ mod source_settings_tests {
             // Nothing that says where to get one.
             assert!(!text.contains("example") && !text.contains("www"), "{text:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod sort_option_tests {
+    use super::*;
+
+    #[test]
+    fn most_played_is_offered_where_it_makes_sense() {
+        let has = |p: &Page, in_library: bool| sort_options(p, in_library).iter().any(|(s, _)| *s == Sort::MostPlayed);
+        // Song lists this computer plays: yes.
+        assert!(has(&Page::Playlist(super::super::LIKED_MUSIC.into()), false));
+        // A playlist's songs have it only when it's in the library (yours or saved).
+        assert!(has(&Page::Playlist("PL_other".into()), true));
+        assert!(!has(&Page::Playlist("PL_other".into()), false));
+        assert!(!has(&Page::Playlist("RDCLAK5uy_mix".into()), false));
+        assert!(has(&Page::Library(LibTab::Songs), false));
+        assert!(has(&Page::Library(LibTab::Saved), false));
+        assert!(has(&Page::Library(LibTab::Uploads), false));
+        assert!(has(&Page::Library(LibTab::Downloads), false));
+        // Episodes, albums, grids and the rest: no.
+        assert!(!has(&Page::Playlist("MPSPPL1".into()), true));
+        assert!(!has(&Page::Album("MPREb_1".into()), true));
+        assert!(!has(&Page::Library(LibTab::History), false));
+        assert!(!has(&Page::Library(LibTab::Cached), false));
+        assert!(!has(&Page::Library(LibTab::Recognized), false));
+        assert!(!has(&Page::Library(LibTab::Playlists), false));
+        assert!(!has(&Page::Library(LibTab::Albums), false));
+        assert!(!has(&Page::Library(LibTab::Artists), false));
+        assert!(!has(&Page::Library(LibTab::Podcasts), false));
+        assert!(sort_options(&Page::Home, false).is_empty());
     }
 }

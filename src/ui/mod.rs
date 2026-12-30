@@ -886,6 +886,8 @@ pub struct App {
     rating_settings: ratings::Settings,
     selection: Selection,
     find: find::ListFind,
+    /// The history's change count the Most played sort's plays were read at.
+    play_counts_at: Option<u64>,
     account_name: Option<String>,
     account_avatar: Option<String>,
     /// The signed-in account's channels and which one is used, once Settings asked.
@@ -1806,6 +1808,7 @@ impl App {
             rating_settings: ratings::Settings::load(get),
             selection: Selection::default(),
             find: Default::default(),
+            play_counts_at: None,
             account_name: None,
             account_avatar: None,
             channels: None,

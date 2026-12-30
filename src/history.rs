@@ -9,6 +9,7 @@
 //!
 //! Whether a play counts is worked out when reading, not stored: see [`counts`].
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -833,6 +834,18 @@ pub fn plays(dir: &Path) -> anyhow::Result<Option<Vec<Play>>> {
     Ok(Some(out))
 }
 
+/// How many plays of each song count, by song id, over the whole history. Songs never
+/// played aren't in it.
+pub fn play_counts(dir: &Path) -> anyhow::Result<HashMap<String, u32>> {
+    let mut by_song = HashMap::new();
+    for p in plays(dir)?.unwrap_or_default() {
+        if counts(p.heard_ms, p.song.length_ms) {
+            *by_song.entry(p.song.id).or_default() += 1;
+        }
+    }
+    Ok(by_song)
+}
+
 fn clear(db: &Connection, dir: &Path) -> anyhow::Result<()> {
     db.execute_batch("BEGIN; DELETE FROM plays; DELETE FROM song_artists; DELETE FROM songs; COMMIT;")?;
     // Nothing of it stays behind in free pages, the journal, the backup, or damaged files
@@ -1015,6 +1028,26 @@ mod tests {
         // Held to what it may be: no end of the world, no cover from elsewhere.
         let held = Play::of(&serde_json::json!({ "started_ms": 1, "video_id": "dQw4w9WgXcQ", "title": "\u{202e}Song\u{7}", "artists": ["Artist"], "utc_offset_min": 99_999, "heard_ms": 9_000_000_000u64, "ended": "whatever", "art": "http://not.ours/x.jpg" })).unwrap();
         assert_eq!((held.song.title.as_str(), held.utc_offset_min, held.heard_ms, held.ended.as_str(), held.song.art.as_deref()), ("Song", 1080, 604_800_000, "stopped", None));
+    }
+
+    #[test]
+    fn play_counts_add_up_the_plays_that_count() {
+        let empty = temp_dir();
+        assert!(super::play_counts(&empty).unwrap().is_empty());
+        let dir = temp_dir();
+        {
+            let mut db = open(&dir).unwrap();
+            // a: two plays that count and a skip; b: one that counts; c: still playing.
+            for (id, heard, end) in [("a", 100_000, End::Done), ("a", 10_000, End::Changed), ("a", 150_000, End::Changed), ("b", 120_000, End::Done)] {
+                let row = begin(&mut db, &song(id), None, None, 1).unwrap();
+                finish(&db, row, heard, end).unwrap();
+            }
+            begin(&mut db, &song("c"), None, None, 1).unwrap();
+        }
+        let counts = super::play_counts(&dir).unwrap();
+        assert_eq!(counts.get("a"), Some(&2));
+        assert_eq!(counts.get("b"), Some(&1));
+        assert_eq!(counts.get("c"), None);
     }
 
     #[test]

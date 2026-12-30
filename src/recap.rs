@@ -723,7 +723,21 @@ pub struct Request {
 
 /// Read the plays a request wants and add them up. `today` is in days since 1970, here.
 pub fn load(dir: &Path, req: &Request, today: i64) -> anyhow::Result<Stats> {
-    let Some(db) = crate::history::open_read(dir)? else {
+    // The writer updates the history to the current schema right after launch: wait for it
+    // rather than fail, so Recap doesn't show an error it would keep for its fresh spell.
+    let db = {
+        let mut tries = 0;
+        loop {
+            match crate::history::open_read(dir) {
+                Err(e) if e.downcast_ref::<crate::history::Migrating>().is_some() && tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                out => break out?,
+            }
+        }
+    };
+    let Some(db) = db else {
         return Ok(compute(&[], &[], req.period, req.scope, today));
     };
     // Back over the stretch before too, to compare with it, and a play on or before its

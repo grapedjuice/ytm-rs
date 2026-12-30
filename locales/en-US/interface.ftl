@@ -128,6 +128,6 @@ ui-newest-first = Newest first
 ui-oldest-first = Oldest first
 ui-recent = Recent
 ui-most-played = Most played
-ui-most-played-hint = Counted from what has played on this computer
+ui-most-played-hint = Counted from this computer's listening history, including shared plays
 
 ui-preview-album-cover = Preview album cover

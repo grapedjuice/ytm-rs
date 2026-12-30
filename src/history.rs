@@ -591,6 +591,19 @@ impl std::fmt::Display for Damaged {
 
 impl std::error::Error for Damaged {}
 
+/// The history is still being made over to the current schema by the writer: a reader that
+/// finds it so should try again shortly, not take it for a history it can't read.
+#[derive(Debug)]
+pub struct Migrating;
+
+impl std::fmt::Display for Migrating {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "the history is being updated to the current schema")
+    }
+}
+
+impl std::error::Error for Migrating {}
+
 /// Whether `e` says the file itself is damaged, not that it can't be used for now (in use,
 /// a full disk) or here (made by a newer version).
 fn is_damage(e: &anyhow::Error) -> bool {
@@ -660,6 +673,8 @@ pub fn open_read(dir: &Path) -> anyhow::Result<Option<Connection>> {
         // The writer hasn't made its tables yet.
         0 => Ok(None),
         SCHEMA => Ok(Some(db)),
+        // The writer is still updating it to this version: try again shortly.
+        v if v > 0 && v < SCHEMA => Err(Migrating.into()),
         v => anyhow::bail!("made by another version of the app (schema {v})"),
     }
 }
@@ -727,18 +742,17 @@ fn length(song: &Song) -> Option<i64> {
     song.length_ms.map(|l| l as i64)
 }
 
-/// Whether `song` brings a length the history didn't know for a song it already has: earlier
-/// plays without a length of their own count by it once it's known.
+/// Whether `song` brings a length the history didn't have for a song it already knows
+/// (unknown before, or a different figure now): earlier plays without a length of their own
+/// count by it, so the counts may change.
 fn learned_length(db: &Connection, song: &Song) -> bool {
-    if song.length_ms.is_none() {
-        return false;
-    }
+    let Some(length) = song.length_ms.and_then(|l| i64::try_from(l).ok()) else { return false };
     let stored: Option<Option<i64>> = db
         .query_row("SELECT length_ms FROM songs WHERE id = ?1", [&song.id], |r| r.get(0))
         .optional()
         .ok()
         .flatten();
-    matches!(stored, Some(None))
+    matches!(stored, Some(old) if old != Some(length))
 }
 
 /// Keep the song's latest name, album and artists.
@@ -1268,8 +1282,19 @@ mod tests {
         assert!(before > 0);
         // The same song later, with a length: earlier plays count by it now.
         h.begin(2, song("a"), None, None);
+        // Wait for the writer to take in that play, then a corrected length for the song.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let mut after = h.changes();
+        while after == before && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+            after = h.changes();
+        }
+        assert!(after > before);
+        let mut corrected = song("a");
+        corrected.length_ms = Some(300_000);
+        h.begin(3, corrected, None, None);
         quit(&mut h);
-        assert!(h.changes() > before);
+        assert!(h.changes() > after);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1407,6 +1432,24 @@ mod tests {
         clear(&db, &dir).unwrap();
         assert!(dir.join(FILE).exists());
         drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reader_waits_for_the_migration_instead_of_giving_up() {
+        let dir = temp_dir();
+        {
+            // A schema-1 file, as the writer left it before this version: no listed_id yet.
+            let db = open(&dir).unwrap();
+            db.execute_batch("ALTER TABLE plays DROP COLUMN listed_id; PRAGMA user_version = 1;").unwrap();
+        }
+        // A reader that comes before the writer's migration says it's still updating, not that
+        // the history is unreadable.
+        let e = super::plays(&dir).unwrap_err();
+        assert!(e.downcast_ref::<Migrating>().is_some(), "{e:#}");
+        // The writer updates it, and then it reads as ever.
+        drop(open(&dir).unwrap());
+        assert!(super::plays(&dir).unwrap().is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

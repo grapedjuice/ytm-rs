@@ -822,7 +822,15 @@ impl App {
             } else if !self.buffering {
                 self.audio.send(AudioCmd::Resume);
             }
-        } else if self.buffering {
+        } else {
+            self.pause();
+        }
+    }
+
+    /// Pause, also what would only start later: a song still loading, or the ones awaited at
+    /// the queue's end. The audio thread's pause holds back neither.
+    pub(super) fn pause(&mut self) {
+        if self.buffering {
             self.call_off_loading(self.starting_at);
         } else {
             self.stop_waiting();
@@ -1961,10 +1969,15 @@ impl App {
         self.top_up();
     }
 
+    /// Whether playback goes on by itself once more songs join the queue.
+    pub(super) fn waiting(&self) -> bool {
+        self.ended || self.queue.fill.as_ref().is_some_and(|f| f.ran_out)
+    }
+
     /// Paused at the queue's end: more songs still join it, but don't start by themselves.
     /// Whether playback was waiting for them.
     pub(super) fn stop_waiting(&mut self) -> bool {
-        let waited = self.ended || self.queue.fill.as_ref().is_some_and(|f| f.ran_out);
+        let waited = self.waiting();
         self.queue.started();
         self.ended = false;
         waited

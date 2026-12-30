@@ -88,23 +88,30 @@ impl App {
                 AudioEvent::Error(e) => self.toast(e),
             }
         }
-        // A pause called off the wait for more songs: a play right after it waits again.
-        let mut called_off = false;
+        // The generation whose wait for more songs a pause called off: a play right after it
+        // waits again, unless another song started in between.
+        let mut called_off = None;
         while let Ok(ev) = self.ch.media_rx.try_recv() {
             let ev = match ev {
                 ForWindow::Event(ev) => ev,
                 ForWindow::Paused => {
-                    called_off |= self.stop_waiting();
+                    // The player holds back only what it had (`App::pause`).
+                    if self.buffering {
+                        self.pause();
+                    } else if self.stop_waiting() {
+                        called_off = Some(self.generation);
+                    }
                     continue;
                 }
                 ForWindow::Resumed => {
-                    if std::mem::take(&mut called_off) {
+                    if called_off.take() == Some(self.generation) {
                         self.next();
+                    } else if self.resume_at.is_some() && !self.waiting() {
+                        self.toggle();
                     }
                     continue;
                 }
             };
-            called_off = false;
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
                 MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => {
@@ -112,10 +119,7 @@ impl App {
                 }
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
                 MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
-                MediaControlEvent::Pause | MediaControlEvent::Stop => {
-                    self.stop_waiting();
-                    self.audio.send(AudioCmd::Pause);
-                }
+                MediaControlEvent::Pause | MediaControlEvent::Stop => self.pause(),
                 MediaControlEvent::Toggle => self.toggle(),
                 MediaControlEvent::Next => self.next(),
                 MediaControlEvent::Previous => self.prev(),

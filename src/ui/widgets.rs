@@ -370,10 +370,29 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
     if !explicit {
         return text_at_elided(ui, pos, title, font, color, width);
     }
+    let px = font.size;
+    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - explicit_badge_width(ui, px));
+    (r.union(explicit_badge_after(ui, r, px, color)), elided)
+}
+
+/// The explicit badge's side in physical pixels, and the gap before it in points, beside a
+/// title `font_px` tall.
+fn explicit_badge_size(ui: &Ui, font_px: f32) -> (f32, f32) {
     let ppp = ui.ctx().pixels_per_point();
-    let side = (font.size * 0.8 * ppp).round().max(9.0); // in physical pixels
-    let gap = (side * 0.4).round() / ppp;
-    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - side / ppp - gap);
+    let side = (font_px * 0.8 * ppp).round().max(9.0);
+    (side, (side * 0.4).round() / ppp)
+}
+
+/// What the explicit badge takes of a title's width, with its gap.
+fn explicit_badge_width(ui: &Ui, font_px: f32) -> f32 {
+    let (side, gap) = explicit_badge_size(ui, font_px);
+    side / ui.ctx().pixels_per_point() + gap
+}
+
+/// Paints the explicit badge after `r`, a title's last line, and returns where it went.
+fn explicit_badge_after(ui: &Ui, r: Rect, font_px: f32, color: Color32) -> Rect {
+    let ppp = ui.ctx().pixels_per_point();
+    let (side, gap) = explicit_badge_size(ui, font_px);
     let snap = |v: f32| (v * ppp).round() / ppp;
     let b = Rect::from_min_size(pos2(snap(r.right() + gap), snap(r.center().y - side / ppp / 2.0)), Vec2::splat(side / ppp));
     // Drawn from a mask made once per size: one texel a screen pixel, so it stays sharp.
@@ -395,7 +414,35 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
         t
     });
     ui.painter().image(tex.id(), b, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), color);
-    (r.union(b), elided)
+    b
+}
+
+/// A title too long for one line of `width`, wrapped onto at most `rows` with each line
+/// aligned to `align`. `None` when it fits on one, or there's no room for more:
+/// [`title_at`] has it then.
+pub fn title_wrapped(ui: &Ui, title: &str, explicit: bool, font: egui::FontId, width: f32, rows: usize, align: egui::Align) -> Option<std::sync::Arc<egui::Galley>> {
+    let width = width - if explicit { explicit_badge_width(ui, font.size) } else { 0.0 };
+    if rows < 2 || !is_elided(&galley(ui, title, font.clone(), Color32::PLACEHOLDER, width), title) {
+        return None;
+    }
+    let g = galley_wrapped(ui, title, font, Color32::PLACEHOLDER, width, rows);
+    if align == egui::Align::Min {
+        return Some(g);
+    }
+    let mut job = (*g.job).clone();
+    job.halign = align;
+    Some(ui.fonts_mut(|f| f.layout_job(job)))
+}
+
+/// Paints [`title_wrapped`]'s lines at `pos` (the edge or the middle they're aligned to),
+/// with the explicit badge after the last. Returns the last line's bounds, badge included.
+pub fn title_wrapped_at(ui: &Ui, pos: Pos2, g: &std::sync::Arc<egui::Galley>, title: &str, explicit: bool, font_px: f32, color: Color32) -> Rect {
+    ui.painter().galley(pos, g.clone(), color);
+    if color.a() >= 16 && is_elided(g, title) {
+        tip_full_text(ui, g.rect.translate(pos.to_vec2()), title);
+    }
+    let last = g.rows.last().map_or(Rect::from_min_size(pos, Vec2::ZERO), |r| r.rect().translate(pos.to_vec2()));
+    if explicit { last.union(explicit_badge_after(ui, last, font_px, color)) } else { last }
 }
 
 /// A song's title, followed by the "E" YouTube Music marks explicit songs with: a square
@@ -4476,6 +4523,35 @@ mod time_tests {
             assert!(super::is_elided(&wrap_cut, long));
             let wrap_fit = super::galley_wrapped(ui, "Short text", font, egui::Color32::WHITE, 200.0, 2);
             assert!(!super::is_elided(&wrap_fit, "Short text"));
+        });
+        out.textures_delta.clear();
+    }
+
+    /// A long title keeps all its words over a few lines, inside the width it was given
+    /// whichever way it's aligned; one that fits, or has one line only, is left to `title_at`.
+    #[test]
+    fn a_long_title_wraps_only_when_it_has_to_and_can() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(28.0);
+            let long = "Chopin: 12 Etudes, Op. 10: No. 1 in C Major";
+            let wrap = |title: &str, explicit, rows, align| super::title_wrapped(ui, title, explicit, font.clone(), 306.0, rows, align);
+            assert!(wrap("Short", false, 3, egui::Align::Min).is_none());
+            assert!(wrap(long, false, 1, egui::Align::Min).is_none());
+            for (align, from, to) in [(egui::Align::Min, 0.0, 306.0), (egui::Align::Center, -153.0, 153.0), (egui::Align::Max, -306.0, 0.0)] {
+                let g = wrap(long, false, 3, align).unwrap();
+                assert!(g.rows.len() > 1 && !super::is_elided(&g, long));
+                for r in &g.rows {
+                    assert!(r.rect().left() >= from - 1.0 && r.rect().right() <= to + 1.0, "{align:?}: {:?}", r.rect());
+                }
+            }
+            // The explicit badge has room after whichever line is last.
+            let g = wrap(long, true, 3, egui::Align::Min).unwrap();
+            let last = super::title_wrapped_at(ui, egui::Pos2::ZERO, &g, long, true, 28.0, egui::Color32::WHITE);
+            assert!(last.right() <= 307.0 && last.bottom() <= g.size().y + 1.0);
+            // Still cut, with an ellipsis, past the lines there are.
+            assert!(super::is_elided(&wrap(&long.repeat(4), false, 2, egui::Align::Min).unwrap(), long));
         });
         out.textures_delta.clear();
     }

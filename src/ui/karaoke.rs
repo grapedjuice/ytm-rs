@@ -1888,12 +1888,12 @@ impl View {
             } else if f.soft || f.own.anchor.is_some() {
                 // The mini card and the pill: centre the line being sung even when it is
                 // the first or last one, where the normal view stops at the lyrics' edge.
-                // In the card when `shown` is `None` (e.g. overlapping lines didn't fit
-                // together), `active_h` is the active line's own height: centre on `anchor`
-                // so the clip band frames the active line cleanly instead of straddling
-                // two lines and slicing the earlier one in half.
-                if f.soft && sung.len() > 1 {
-                    pos(anchor) + h(anchor) / 2.0 - offset
+                // In the card when `shown` is `None`, `active_h` is the last started active
+                // line's height (`soft_anchor`): centre on it so the clip band frames that
+                // line cleanly instead of straddling two lines or pairing a different line
+                // with its height.
+                if let Some(i) = soft_anchor {
+                    pos(i) + h(i) / 2.0 - offset
                 } else {
                     centre - offset
                 }
@@ -4852,20 +4852,24 @@ mod tests {
             songwriters: vec![],
             unison: None,
         };
-        // Short card area where the two multi-row overlapping lines do not fit together.
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 90.0));
+        // Short card area where even line 0 + a one-row preview of line 1 do not fit (`shown` stays `None`).
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 76.0));
         let mut view = View::default();
-        let mut out_h = 0.0;
-        // First open at t = 2.5 (inside `early_scroll` before line 1 starts at 3.0),
-        // then advance to t = 3.5 once line 1 is actually sung: the card must recenter
-        // onto line 1 rather than staying stuck on line 0.
-        for (t, now) in [(2.5, 100.0), (3.5, 101.0)] {
+        let run = |view: &mut View, t: f64, now: f64| {
+            let mut h = 0.0;
             let mut out = ctx.run_ui(Default::default(), |ui| {
                 let f = Frame { lyrics: &lyrics, key: 1, roman: vec![None; 3], trans: vec![None; 3], roman_only: false, t, playing: true, now, rect, style, accent: Color32::RED, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: true, copy_menu: false };
-                out_h = view.show(ui, f).active_h;
+                h = view.show(ui, f).active_h;
             });
             out.textures_delta.clear();
-        }
+            h
+        };
+        // First open at t = 2.5 (inside `early_scroll` before line 1 starts at 3.0):
+        // `shown` is already `None`, so advancing to t = 3.5 must recenter via `soft_anchor`
+        // rather than staying stuck on line 0.
+        run(&mut view, 2.5, 100.0);
+        assert_eq!(view.shown, None);
+        let out_h = run(&mut view, 3.5, 101.0);
         assert_eq!(view.shown, None);
         let layout = view.layout.as_ref().unwrap();
         let active_block = &layout.blocks[1];
@@ -4873,6 +4877,44 @@ mod tests {
         // `scroll_top` puts the center of block 1 (not block 0 or their midpoint)
         // at the center of `rect`.
         let expected = layout.pad_top + active_block.top + active_block.height / 2.0 - rect.height() * 0.5;
+        assert!((view.scroll_top - expected).abs() < 1.0, "scroll_top {} != expected {}", view.scroll_top, expected);
+    }
+
+    /// When a short second overlapping line ends while the first line is still going,
+    /// opening the card (or seeking) centers on `soft_anchor` (the line whose height
+    /// `active_h` measures) rather than `anchor` (the earlier line).
+    #[test]
+    fn short_overlapping_line_ending_before_first_centers_on_soft_anchor() {
+        let ctx = shot_ctx();
+        let line = |start: i32, dur: i32, text: &str| Line { start, dur, text: text.into(), parts: vec![Part { start, dur, text: text.into(), bg: false }], ..Default::default() };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let own = Own { size: Some(13.0), padding: Some(4.0), next_line: true, ..Own::default() };
+        let lyrics = Lyrics {
+            lines: vec![
+                line(1000, 8000, "The old neighborhood was so alive and full of light"),
+                line(3000, 1000, "Yeah"),
+            ],
+            sync: Sync::Word,
+            provider: crate::lyrics::Provider::BLyricsRich,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 76.0));
+        let mut view = View::default();
+        let mut out_h = 0.0;
+        // Open at t = 5.0: line 1 ended at 4.0 while line 0 runs until 9.0, so both are
+        // active and `active_h` measures line 1.
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let f = Frame { lyrics: &lyrics, key: 1, roman: vec![None; 2], trans: vec![None; 2], roman_only: false, t: 5.0, playing: true, now: 100.0, rect, style, accent: Color32::RED, centered: true, own, fullscreen: false, glass_chip: None, quick_scroll: false, soft: true, copy_menu: false };
+            out_h = view.show(ui, f).active_h;
+        });
+        out.textures_delta.clear();
+        assert_eq!(view.shown, None);
+        let layout = view.layout.as_ref().unwrap();
+        let b1 = &layout.blocks[1];
+        assert!((out_h - b1.height).abs() < 0.5);
+        let expected = layout.pad_top + b1.top + b1.height / 2.0 - rect.height() * 0.5;
         assert!((view.scroll_top - expected).abs() < 1.0, "scroll_top {} != expected {}", view.scroll_top, expected);
     }
 

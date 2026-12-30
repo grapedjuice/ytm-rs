@@ -474,12 +474,18 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
         };
         match msg {
             Msg::Begin { song, account, context, started_ms, since } => {
+                let learned = learned_length(&db, &song);
                 if let Some(r) = row.take() {
                     log_err(finish(&db, r.id, heard(&r), End::Changed));
                     changed();
                 }
                 match begin(&mut db, &song, account.as_deref(), context.as_ref(), started_ms) {
-                    Ok(id) => row = Some(Row { id, since, saved_ms: 0 }),
+                    Ok(id) => {
+                        row = Some(Row { id, since, saved_ms: 0 });
+                        if learned {
+                            changed();
+                        }
+                    }
                     Err(e) => log::warn!("history: couldn't note a play: {e:#}"),
                 }
             }
@@ -490,7 +496,12 @@ fn run(dir: &Path, status: &AudioStatus, rx: &Receiver<Msg>, notes: &Sender<Note
             }
             Msg::Retag(song) => {
                 if let Some(r) = &row {
-                    log_err(retag(&mut db, r.id, &song));
+                    let learned = learned_length(&db, &song);
+                    if let Err(e) = retag(&mut db, r.id, &song) {
+                        log::warn!("history: {e:#}");
+                    } else if learned {
+                        changed();
+                    }
                 }
             }
             Msg::End(end) => {
@@ -691,6 +702,20 @@ fn migrate(db: &Connection) -> anyhow::Result<()> {
 
 fn length(song: &Song) -> Option<i64> {
     song.length_ms.map(|l| l as i64)
+}
+
+/// Whether `song` brings a length the history didn't know for a song it already has: earlier
+/// plays without a length of their own count by it once it's known.
+fn learned_length(db: &Connection, song: &Song) -> bool {
+    if song.length_ms.is_none() {
+        return false;
+    }
+    let stored: Option<Option<i64>> = db
+        .query_row("SELECT length_ms FROM songs WHERE id = ?1", [&song.id], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten();
+    matches!(stored, Some(None))
 }
 
 /// Keep the song's latest name, album and artists.
@@ -1170,6 +1195,31 @@ mod tests {
         assert_eq!(h.changes(), 0);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&clean);
+    }
+
+    #[test]
+    fn learning_a_songs_length_is_a_change_to_the_history() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
+        // A play of a song whose length isn't known: its earlier plays can't count yet.
+        let mut unknown = song("a");
+        unknown.length_ms = None;
+        h.begin(1, unknown, None, None);
+        status.mark_listen(1);
+        h.end(End::Done);
+        // Let the writer take in the end of that play.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while h.changes() == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let before = h.changes();
+        assert!(before > 0);
+        // The same song later, with a length: earlier plays count by it now.
+        h.begin(2, song("a"), None, None);
+        quit(&mut h);
+        assert!(h.changes() > before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -176,6 +176,27 @@ On Fedora, openSUSE and their derivatives you can instead download `aeri-<versio
 
 On other x86-64 distributions with glibc 2.35 or newer (Ubuntu 22.04's) you can also download `aeri-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x`) and run it. It uses your system's libraries, so it needs GTK 3, WebKitGTK 4.1, GStreamer's good plugins (`gst-plugins-good` on Arch; without them sign-in freezes at Google's captcha) and the other libraries the installer would put in, and FUSE to start. It updates itself like the installed app: a new version downloads in the background and takes the AppImage file's place when the app closes, or at once with Restart to update. Where it can't replace the file (one that isn't yours, or in a folder you can't write to), it only says a new version is out and links to the new AppImage.
 
+To pair a phone with Aeri Link, a firewall on this computer has to let in the TCP port that the Pair a phone window shows. That's 26541, as in these commands, unless something else has it. Aeri doesn't change the firewall itself. With ufw:
+
+```sh
+sudo ufw allow 26541/tcp
+```
+
+With firewalld:
+
+```sh
+sudo firewall-cmd --permanent --add-port=26541/tcp && sudo firewall-cmd --reload
+```
+
+Aeri only takes these connections from private addresses (such as 192.168.x.x), but other networks connected to yours, such as a VPN, can have those too. To let in only your own network, use one of these instead, with its addresses in place of `192.168.1.0/24`:
+
+```sh
+# ufw
+sudo ufw allow from 192.168.1.0/24 to any port 26541 proto tcp
+# firewalld
+sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.1.0/24" port port="26541" protocol="tcp" accept' && sudo firewall-cmd --reload
+```
+
 Sign-ins are kept in your keyring (GNOME Keyring or KWallet). To uninstall, run `~/.local/lib/ytm-rs/install.sh --uninstall`.
 
 </details>

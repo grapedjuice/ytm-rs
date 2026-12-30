@@ -303,6 +303,11 @@ impl Phones {
         self.link.reached_at()
     }
 
+    /// The port it's reached on, for a firewall to let through.
+    pub(super) fn port(&self) -> Option<u16> {
+        self.link.port()
+    }
+
     pub(super) fn new_code(&self) {
         self.link.new_code();
     }

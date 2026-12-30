@@ -3516,9 +3516,12 @@ fn show_links(v: &Value) -> Vec<Link> {
 /// "3 hr 36 min", "49 min", "1 hr", "45 sec", and as some other languages write them
 /// ("7 分 49 秒", "1 Std. 5 Min.") → seconds.
 fn spoken_duration(s: &str) -> Option<u32> {
-    let mut words = s.split_whitespace();
+    let mut words = s.split_whitespace().peekable();
     let (mut total, mut any) = (0u32, false);
-    while let (Some(n), Some(unit)) = (words.next(), words.next()) {
+    // Every word has to belong to a pair: a trailing number or word on its own
+    // ("1 hr 30", "1 hr junk") is not a length this can read whole.
+    while words.peek().is_some() {
+        let (Some(n), Some(unit)) = (words.next(), words.next()) else { return None };
         let n: u32 = n.parse().ok()?;
         total = total.checked_add(n.checked_mul(match unit.trim_end_matches('.') {
             "hr" | "hrs" | "hour" | "hours" | "h" | "Std" | "時間" | "시간" | "ч" => 3600,
@@ -6799,6 +6802,8 @@ mod podcast_tests {
         assert_eq!(spoken_duration("45 sec"), Some(45));
         assert_eq!(spoken_duration(" • "), None);
         assert_eq!(spoken_duration("Aug 19"), None);
+        assert_eq!(spoken_duration("1 hr 30"), None);
+        assert_eq!(spoken_duration("1 hr junk"), None);
     }
 
     #[test]

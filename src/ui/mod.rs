@@ -4374,6 +4374,30 @@ struct SavedGeometry {
     inner_size_points: egui::Vec2,
 }
 
+impl SavedWindow {
+    /// Its normal place in physical pixels. None in full screen, which is on a monitor
+    /// of its own.
+    fn place(&self, zoom: f32) -> Option<egui::Rect> {
+        let g = &self.normal_geometry;
+        let pos = g.outer_position_pixels.filter(|_| !self.fullscreen)?;
+        Some(egui::Rect::from_min_size(pos, g.inner_size_points * g.scale_factor * zoom))
+    }
+}
+
+/// Before the first frame: a window eframe opened on another monitor than its saved place is
+/// on goes back there. eframe counts the saved size at each monitor's own scale when it looks
+/// for the one the window was on, so a TV at 300% beside it can win (#1580). Nothing where
+/// that monitor is gone, or where the app can't ask (not Windows).
+pub fn open_on_own_monitor(storage: Option<&dyn eframe::Storage>, zoom: f32) {
+    let Some(w) = storage.and_then(|s| eframe::get_value::<SavedWindow>(s, "window")) else { return };
+    let Some(place) = w.place(zoom) else { return };
+    let (Some(area), Some(here)) = (crate::fullscreen::work_area_at(place), crate::fullscreen::work_area()) else { return };
+    if area != here {
+        log::info!("window opened on {here:?}, but its place {place:?} is on {area:?}; moving it there");
+        crate::fullscreen::move_to_monitor(area, place, w.normal_geometry.inner_size_points * zoom, w.maximized);
+    }
+}
+
 /// eframe notes a window's normal place only when it saves, and keeps that one while the
 /// window is maximized. One maximized on another monitor before a save noted it there
 /// (dragged onto that monitor's top edge, or moved with Win+Shift+arrow) was saved with
@@ -4785,7 +4809,7 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::{centered_in, keep_maximized_on, reset_size, too_big};
+    use super::{SavedWindow, centered_in, keep_maximized_on, reset_size, too_big};
     use eframe::Storage as _;
     use egui::{Rect, pos2, vec2};
 
@@ -4829,6 +4853,20 @@ mod window_tests {
             keep_maximized_on(&mut s, area);
             assert_eq!(s.get_string("window"), Some(window));
         }
+    }
+
+    #[test]
+    fn a_saved_place_is_in_pixels_at_its_own_scale_and_zoom() {
+        let saved = |pos: &str, fullscreen: bool| {
+            let mut s = Strings::default();
+            s.set_string("window", format!("(normal_geometry:(outer_position_pixels:{pos},scale_factor:1.5,inner_size_points:(x:1200.0,y:780.0)),fullscreen:{fullscreen},maximized:false)"));
+            eframe::get_value::<SavedWindow>(&s, "window").unwrap()
+        };
+        let at = "Some((x:-19.0,y:36.0))";
+        assert_eq!(saved(at, false).place(1.0), Some(Rect::from_min_size(pos2(-19.0, 36.0), vec2(1800.0, 1170.0))));
+        assert_eq!(saved(at, false).place(2.0).map(|r| r.size()), Some(vec2(3600.0, 2340.0)));
+        assert_eq!(saved(at, true).place(1.0), None);
+        assert_eq!(saved("None", false).place(1.0), None);
     }
 
     #[test]

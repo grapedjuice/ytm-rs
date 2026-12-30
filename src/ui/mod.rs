@@ -77,13 +77,12 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
-use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
 use crate::link::Link;
 use crate::lyrics::LyricsSet;
-use crate::media::Media;
+use crate::media::{ForWindow, Media};
 use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
@@ -618,7 +617,7 @@ pub struct ListenAgainState {
 pub struct Channels {
     pub resp_rx: Receiver<Resp>,
     pub audio_rx: Receiver<AudioEvent>,
-    pub media_rx: Receiver<MediaControlEvent>,
+    pub media_rx: Receiver<ForWindow>,
 }
 
 /// Settings › Network's connection test: not run (`None`), running (`Some(None)`), or

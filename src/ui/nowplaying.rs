@@ -1669,6 +1669,15 @@ fn cover_drop(height: f32, side: f32, middle: f32, gone: f32) -> f32 {
     egui::lerp((height - side - 110.0).max(0.0) * 0.35..=(middle - side / 2.0).max(0.0), gone)
 }
 
+/// The most lines a long title takes under the cover.
+const TITLE_ROWS: usize = 4;
+
+/// How many lines, each `row_h` tall, a title has room for when `spare` is left under it
+/// and its artists.
+fn title_rows(spare: f32, row_h: f32) -> usize {
+    1 + ((spare / row_h.max(1.0)).max(0.0) as usize).min(TITLE_ROWS - 1)
+}
+
 /// Artwork with the title and artists under it, laid out in `col`. `px`: the size to
 /// fetch the image at (fixed while the column animates). `stacked`: `(side, glide)` for
 /// the stacked portrait layout. `gone`: how far the title and artists have left (0..1).
@@ -1881,6 +1890,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
+    // What a title on more than one line moves down by whatever is under it.
+    let mut title_extra = 0.0;
     // Stacked, it's gone before the lyrics rise over it.
     let text = if stacked.is_some() { (1.0 - 2.0 * gone).max(0.0) } else { 1.0 - gone };
     // With the theme's card (`np_content` puts it in the corner), no title here.
@@ -1898,9 +1909,20 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let pw = quality_badge_width(app, ui, track).map_or(0.0, |pw| pw + 6.0);
         let pw = if w > pw + 80.0 { pw } else { 0.0 };
         let w = w - pw;
+        // A long title goes onto more lines where the column has room under it. A theme that
+        // fades its end keeps it on one.
+        let row_h = ui.fonts_mut(|f| f.row_height(&title_font));
+        let rows = if np.title_edge_fade > 0.0 { 1 } else { title_rows(col.bottom() - title_y - title_px * 1.4 - artist_px * 1.6 - pad, row_h) };
+        let (halign, wrapped_x) = match np.title_align {
+            crate::preset::Align::Left => (egui::Align::Min, art.left() + pad),
+            crate::preset::Align::Center => (egui::Align::Center, col.center().x),
+            crate::preset::Align::Right => (egui::Align::Max, art.right() - pad),
+        };
+        let wrapped = widgets::title_wrapped(ui, &track.title, track.explicit, title_font.clone(), w, rows, halign);
+        title_extra = wrapped.as_ref().map_or(0.0, |g| (g.size().y - row_h).max(0.0));
         // A card around the block, joined to the cover.
         if let Some(card) = title_card {
-            let box_h = title_px * 1.4 + artist_px * 1.5 + (pad * 2.0).max(22.0);
+            let box_h = title_px * 1.4 + title_extra + artist_px * 1.5 + (pad * 2.0).max(22.0);
             let r = Rect::from_min_size(pos2(art.left(), if card.attached { art.bottom() } else { title_y - 11.0 }), vec2(art.width(), box_h));
             let corners = if card.attached { egui::CornerRadius { nw: 0, ne: 0, sw: card.radius as u8, se: card.radius as u8 } } else { egui::CornerRadius::same(card.radius as u8) };
             if let Some([y, blur, a]) = card.shadow {
@@ -1933,9 +1955,16 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let title_x = at(&track.title, title_font.clone(), ui);
         let artist_x = at(&line, artist_font.clone(), ui);
         if let Some([down, a]) = np.title_shadow {
-            text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
+            match &wrapped {
+                Some(g) => ui.painter().galley(pos2(wrapped_x, title_y + down), g.clone(), theme::shade(a)),
+                None => {
+                    text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
+                }
+            }
         }
-        let title = if np.title_edge_fade > 0.0 {
+        let title = if let Some(g) = &wrapped {
+            widgets::title_wrapped_at(ui, pos2(wrapped_x, title_y), g, &track.title, track.explicit, title_px, theme::with_alpha(Color32::WHITE, np.title_alpha))
+        } else if np.title_edge_fade > 0.0 {
             widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w, np.title_edge_fade)
         } else {
             widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w)
@@ -1944,7 +1973,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
         }
         // Each artist opens their own page (features included).
-        widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
+        widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4 + title_extra), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
         ui.set_opacity(opacity);
     }
     if no_lyrics && app.np_tab == NpTab::Lyrics {
@@ -1954,7 +1983,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         let a = if nl.stays { 1.0 } else { (1.0 - ((now - since - 3.0) / theme::secs(1.0)) as f32).clamp(0.0, 1.0) };
         if a > 0.0 {
             let c = theme::with_alpha(theme::text_dim(), a * 0.8);
-            let y = title_y + title_px * 1.4 + artist_px * 1.6;
+            let y = title_y + title_px * 1.4 + title_extra + artist_px * 1.6;
             let message = if np.no_lyrics_text.is_empty() { crate::tr!("player-no-lyrics") } else { &np.no_lyrics_text };
             let y = if nl.icon {
                 widgets::icon_at(ui, pos2(art.center().x, y + nl.rem * 14.0), icon::MUSIC, nl.rem * 24.0, c);
@@ -3552,6 +3581,14 @@ mod tests {
         for gone in [0.0, 0.5, 1.0] {
             assert_eq!(super::cover_drop(300.0, 500.0, 120.0, gone), 0.0);
         }
+    }
+
+    #[test]
+    fn a_long_title_takes_only_the_lines_there_is_room_for() {
+        assert_eq!(super::title_rows(-20.0, 34.0), 1);
+        assert_eq!(super::title_rows(33.0, 34.0), 1);
+        assert_eq!(super::title_rows(34.0, 34.0), 2);
+        assert_eq!(super::title_rows(900.0, 34.0), super::TITLE_ROWS);
     }
 
     /// A frame the texture's size is written into it; another size makes it anew.

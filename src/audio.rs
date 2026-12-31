@@ -171,7 +171,8 @@ pub struct AudioStatus {
     pub preview_seq: AtomicU64,
     /// A hook preview is playing.
     pub previewing: AtomicBool,
-    /// It paused the song, which plays on after it.
+    /// It paused the song, which plays on after it. Still set once it's over, until a pause or
+    /// a stop (`hushed` says whether the song has played on).
     preview_paused_song: AtomicBool,
     /// When its song would have been at 0:00 (ms since EPOCH), for where it has got to.
     preview_zero: AtomicI64,
@@ -347,8 +348,7 @@ impl AudioStatus {
 
     /// Paused, and to stay so: not a song a hook preview paused, which plays on after it.
     pub fn left_paused(&self) -> bool {
-        let for_preview = self.previewing.load(Ordering::Acquire) && self.preview_paused_song.load(Ordering::Relaxed);
-        self.hushed.load(Ordering::Relaxed) && !for_preview
+        self.hushed.load(Ordering::Acquire) && !self.preview_paused_song.load(Ordering::Relaxed)
     }
 
     /// Where the preview that play `generation` takes over is by now, while it still plays.
@@ -2542,6 +2542,10 @@ fn run(
         let timeout = improve_in.map_or(timeout, |t| timeout.min(t));
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
         let cmd = if std::mem::take(&mut play_on) { Ok(AudioCmd::PlayOn) } else { rx.recv_timeout(timeout) };
+        // The song a preview paused is the listener's to play again from here.
+        if matches!(cmd, Ok(AudioCmd::Pause | AudioCmd::Stop | AudioCmd::StopAt(_))) {
+            status.preview_paused_song.store(false, Ordering::Relaxed);
+        }
         match cmd {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
                 // Taken before looking whether the song's still wanted: the app moves on to
@@ -2825,11 +2829,13 @@ fn run(
                     Some(p) => p.end(&mut leaving),
                     None => current != 0 && !player.is_paused() && pause_at.is_none(),
                 };
+                // Before `hushed`, for `left_paused`.
+                status.preview_paused_song.store(paused_song, Ordering::Relaxed);
                 if paused_song && pause_at.is_none() && !player.is_paused() {
                     // As `Pause` does, here and now: one sent after `EndPreview` in the queue
                     // would leave the song paused.
                     clear_queued(&mut queued, &mut prepare_sent, false);
-                    status.hushed.store(true, Ordering::Relaxed);
+                    status.hushed.store(true, Ordering::Release);
                     let after = if status.instant_pause.load(Ordering::Relaxed) { INSTANT_PAUSE_AFTER } else { PAUSE_AFTER };
                     pause_at = Some(Instant::now() + after);
                     status.playing.store(false, Ordering::Relaxed);
@@ -2845,7 +2851,6 @@ fn run(
                 log::info!("audio: hook preview {seq}");
                 preview = Some(Preview { player: p, stop, gain, shared: s, from, paused_song });
                 status.carry_gen.store(0, Ordering::Release);
-                status.preview_paused_song.store(paused_song, Ordering::Relaxed);
                 status.set_preview_at(from);
                 status.previewing.store(true, Ordering::Release);
                 wake();
@@ -3121,6 +3126,7 @@ fn run(
                 }
                 // A song paused for a preview stays so when its device went, as below.
                 play_on = paused_song && output.device == was;
+                status.preview_paused_song.store(play_on, Ordering::Relaxed);
                 // The device itself went away, not a hiccup on the same one: pause, as
                 // unplugging headphones does, rather than carry on out of the speakers.
                 if output.device != was && !player.is_paused() && (current != 0 || !fading.is_empty()) {
@@ -3793,9 +3799,27 @@ mod tests {
         status.preview_paused_song.store(true, Ordering::Relaxed);
         status.previewing.store(true, Ordering::Relaxed);
         assert!(!status.left_paused());
-        // Paused again once the preview is over.
+        // Nor in the moment between the preview's end and the song playing on.
         status.previewing.store(false, Ordering::Relaxed);
-        assert!(status.left_paused());
+        assert!(!status.left_paused());
+    }
+
+    /// Paused or stopped by the listener, a song a preview had paused doesn't play on after it.
+    #[test]
+    fn a_pause_during_a_preview_leaves_the_song_paused() {
+        for cmd in [AudioCmd::Pause, AudioCmd::StopAt(Duration::from_secs(5))] {
+            let (events, _rx) = unbounded();
+            let audio = spawn(1.0, false, Destination::default(), events, || {});
+            audio.status.preview_paused_song.store(true, Ordering::Relaxed);
+            audio.status.hushed.store(true, Ordering::Relaxed);
+            assert!(!audio.status.left_paused());
+            audio.send(cmd);
+            let sent = Instant::now();
+            while !audio.status.left_paused() {
+                assert!(sent.elapsed() < Duration::from_secs(30), "still to play on");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ use egui::{Color32, Context, Id, Rangef, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, named};
 use super::{App, NpTab, nowplaying, pointer_hide, sing, titlebar};
-use crate::preset::{BgMode, Layout, Preset, Shape};
+use crate::preset::{BgMode, Layout, Preset, Shape, Side};
 use crate::theme;
 
 // ------------------------------------------------------------------ looks
@@ -106,6 +106,9 @@ impl Look {
             }
             Look::Poster => {
                 cover.layout = Layout::LyricsOnly;
+                // The picture is on the left, and the lyrics start where it ends.
+                cover.side = Side::Left;
+                np.fullscreen_panel_frac = None;
                 bg.fullscreen_fullbleed = Some(1.0);
                 // The picture keeps its own light; the panel's side is darkened to read on.
                 bg.scrim_gradient = Some([0.0, 0.32]);
@@ -121,7 +124,10 @@ impl Look {
                 np.info_card_look = [0.0, 12.0];
                 np.title_shadow = Some([1.0, 0.7]);
             }
-            Look::Words => cover.layout = Layout::LyricsOnly,
+            Look::Words => {
+                cover.layout = Layout::LyricsOnly;
+                np.fullscreen_panel_frac = None;
+            }
         }
         p
     }
@@ -132,11 +138,14 @@ const LEAVE: f32 = 0.16;
 const ARRIVE: f32 = 0.34;
 
 /// Once a frame, before Now playing: goes over to the look picked, fading through nothing.
-pub(super) fn settle_look(app: &mut App, ctx: &Context) {
+pub(super) fn settle_look(app: &mut App, ctx: &Context, now: f64) {
     let same = app.np_look == app.np_look_shown;
     app.np_look_fade = theme::anim_bool_linear(ctx, "np-look-fade", same, if same { ARRIVE } else { LEAVE });
     if !same && app.np_look_fade <= 0.0 {
         app.np_look_shown = app.np_look;
+        // An animated cover starts again in a look that has one. In the others nothing would
+        // stop it, and its colors would stay.
+        app.drop_cover_clip(now);
         ctx.request_repaint();
     }
 }
@@ -342,9 +351,9 @@ fn stirred(ctx: &Context) -> bool {
         (a, b) => a.is_some() != b.is_some(),
     };
     let moves = |e: &egui::Event| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_));
-    let (more, only_moves) = ctx.input(|i| (i.pointer.any_down() || i.events.iter().any(|e| !moves(e)), i.events.iter().any(moves)));
+    let more = ctx.input(|i| i.pointer.any_down() || i.events.iter().any(|e| !moves(e)));
     // The wheel over a cover is taken before it gets here, but noted.
-    let done = far || more || (!only_moves && pointer_hide::stirred(ctx));
+    let done = far || more || pointer_hide::wheeled(ctx);
     if done {
         ctx.data_mut(|d| match at {
             Some(p) => {
@@ -372,7 +381,7 @@ pub(super) fn rest(app: &mut App, ctx: &Context, now: f64) {
     if !app.playing() && plays {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(BETWEEN_SONGS));
     }
-    let on = app.np_rest && app.np_open && !app.fullscreen && !app.settings_open && !app.queue.sel.on && app.current().is_some() && plays;
+    let on = app.np_rest && app.np_open && !app.fullscreen && !app.settings_open && !(app.queue_shown() && app.queue.sel.on) && app.current().is_some() && plays;
     let moved = !on || stirred(ctx);
     let since = ctx.data(|d| d.get_temp::<f64>(since_id)).filter(|_| !moved).unwrap_or_else(|| {
         ctx.data_mut(|d| d.insert_temp(since_id, now));
@@ -381,7 +390,7 @@ pub(super) fn rest(app: &mut App, ctx: &Context, now: f64) {
     let mut shown = true;
     if on {
         let screen = ctx.content_rect();
-        let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|f| f.layer_id == nowplaying::layer() || f.layer_id == nowplaying::bar_layer());
+        let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|f| f.layer_id == nowplaying::layer() || f.layer_id == nowplaying::bar_layer() || titlebar::has_layer(f.layer_id));
         let held = focused || app.seek_drag.is_some() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
         let on_them = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y < screen.top() + 60.0 || p.y > screen.bottom() - app.bar_height());
         if let Some(left) = stays(now - since, held, on_them) {
@@ -399,6 +408,9 @@ pub(super) fn rest(app: &mut App, ctx: &Context, now: f64) {
 // ------------------------------------------------------------------ tabs
 
 const TAB_H: f32 = 34.0;
+/// The header's ⋯ and full-screen buttons, and the window buttons' notch with both in it.
+const HEADER_BUTTONS_W: f32 = 84.0;
+const NOTCH_W: f32 = 196.0;
 const TAB_PAD: f32 = 15.0;
 /// Sing's part at the end of Lyrics: a line as far from the word as from the microphone after
 /// it, which sits in the middle of the tab's round end. With Sing on, the level comes out of it.
@@ -413,7 +425,13 @@ pub(super) fn tabs_at(app: &App, ui: &Ui, header: Rect, panel: Rangef, centered:
     let w = widths(app, ui).iter().map(|t| t.1).sum::<f32>() + 8.0;
     let left = header.left() + titlebar::left_gap(ui.ctx(), header, 0.0) + 44.0;
     let left = switch_at.filter(|s| s.intersects(header)).map_or(left, |s| left.max(s.right() + 14.0));
-    let right = header.right() - titlebar::right_gap(ui.ctx(), header, 0.0) - 8.0;
+    // Clear of what's at the other end, the full-screen button that comes out beside ⋯
+    // included: measured while it's out, the tabs would move as the pointer gets near.
+    let right = if titlebar::notch_shown(ui.ctx()) {
+        ui.ctx().content_rect().right() - NOTCH_W
+    } else {
+        header.right() - titlebar::right_gap(ui.ctx(), header, 0.0) - HEADER_BUTTONS_W
+    } - 8.0;
     if right - left < w {
         return None;
     }
@@ -541,6 +559,19 @@ mod tests {
             assert!(std::ptr::eq(record, Look::Record.over(theme)), "made once");
             assert!(record.id == theme.id && record.chrome.bar_height == theme.chrome.bar_height);
         }
+    }
+
+    /// What a theme sets for its own layout doesn't come along into another.
+    #[test]
+    fn a_look_leaves_the_themes_layout_behind() {
+        let mut theme = crate::preset::all()[0].clone();
+        theme.cover.side = Side::Right;
+        theme.now_playing.fullscreen_panel_frac = Some(0.4);
+        for look in [Look::Poster, Look::Words] {
+            assert_eq!(look.make(&theme).now_playing.fullscreen_panel_frac, None);
+        }
+        assert!(Look::Poster.make(&theme).cover.side == Side::Left);
+        assert!(Look::Record.make(&theme).cover.side == Side::Right, "a record goes where the cover does");
     }
 
     #[test]

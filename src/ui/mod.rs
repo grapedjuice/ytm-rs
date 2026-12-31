@@ -1126,8 +1126,9 @@ pub struct App {
     np_controls: f32,
     /// The room they leave above and below the panel, as they go.
     np_room: [f32; 2],
-    /// Its tabs have room over the panel, rather than among the header's buttons.
-    np_tabs: bool,
+    /// Where its tabs are, over the panel. `None`: there's no room for them there, and they're
+    /// among the header's buttons.
+    np_tabs: Option<egui::Rect>,
     /// Now playing's cover goes without the song's title and artist while lyrics show.
     lyrics_hide_title: bool,
     /// Now playing has the room for that, open or not, as of the last frame.
@@ -2032,7 +2033,7 @@ impl App {
             np_rest: get("np_rest").is_none_or(|v| v == "1"),
             np_controls: 1.0,
             np_room: [0.0; 2],
-            np_tabs: false,
+            np_tabs: None,
             bar_away: 0.0,
             bar_held: 0.0,
             lyrics_hide_title: get("lyrics_hide_title").is_some_and(|v| v == "1"),
@@ -3446,7 +3447,7 @@ impl eframe::App for App {
             bar
         });
         np_controls::rest(self, &ctx, now);
-        np_controls::settle_look(self, &ctx);
+        np_controls::settle_look(self, &ctx, now);
         nowplaying::tuck_bar(self, &ctx, now);
         // Sinking a little as it fades, and out of the window once it's gone: a tap where a
         // button was only brings it back.

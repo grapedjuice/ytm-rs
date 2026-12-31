@@ -3684,7 +3684,10 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.add_space(6.0);
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
     // The space under the current song, and the pick bar's.
-    let extra = if app.queue.index.is_some() { q.current_gap } else { 0.0 } + if picking { PICK_BAR_ROOM } else { 0.0 };
+    // In Now playing, as much as the list has gained below as the player bar left: with that at
+    // its end too, a list scrolled all the way down stays where it is.
+    let gained = if salt.starts_with("np") { app.np_room[1] } else { 0.0 };
+    let extra = if app.queue.index.is_some() { q.current_gap } else { 0.0 } + if picking { PICK_BAR_ROOM } else { 0.0 } + gained;
     let area = queue_area(ui, salt, at, app.queue.entries.len(), extra);
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
@@ -3755,6 +3758,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         } else if show_reshuffle {
             ui.add_space(52.0);
         }
+        ui.add_space(gained);
     });
     if let Some((i, pick)) = picked_click {
         app.queue.sel.click(i, pick);

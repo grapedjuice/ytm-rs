@@ -3224,8 +3224,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if fold < 4 {
         use crate::audio::Normalize;
         let out = right_btn(ui, icon::WAVEFORM, crate::tr!("settings-volume-normalization"), app.normalize != Normalize::Off);
-        let opened = out.clicked();
-        let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+        let popup = widgets::menu_popup(&out).align(...);
         popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             widgets::menu_body(ui, 160.0);
             for level in Normalize::ALL {

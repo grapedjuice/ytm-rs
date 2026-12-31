@@ -393,6 +393,11 @@ impl History {
             if song.listed.is_none() && o.song != song.id {
                 song.listed = Some(o.song.clone());
             }
+            // Back to the ID the play started under (a song version that wouldn't play): no
+            // separate listed ID.
+            if song.listed.as_deref() == Some(song.id.as_str()) {
+                song.listed = None;
+            }
             o.song = song.id.clone();
             let _ = self.tx.send(Msg::Retag(song));
         }
@@ -789,7 +794,12 @@ fn begin(db: &mut Connection, song: &Song, account: Option<&str>, context: Optio
 fn retag(db: &mut Connection, id: i64, song: &Song) -> anyhow::Result<()> {
     let tx = db.transaction()?;
     upsert_song(&tx, song)?;
-    tx.execute("UPDATE plays SET song_id = ?1, listed_id = coalesce(listed_id, ?2), length_ms = coalesce(?3, length_ms) WHERE id = ?4", params![song.id, song.listed.as_deref(), length(song), id])?;
+    // The play takes the new song's length when the song has one (the video's was longer, say),
+    // else its own as it was.
+    tx.execute(
+        "UPDATE plays SET song_id = ?1, listed_id = coalesce(listed_id, ?2), length_ms = coalesce(?3, (SELECT length_ms FROM songs WHERE id = ?1), length_ms) WHERE id = ?4",
+        params![song.id, song.listed.as_deref(), length(song), id],
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -923,9 +933,10 @@ pub fn play_counts(dir: &Path) -> anyhow::Result<HashMap<String, u32>> {
         let heard = r.get::<_, i64>(2)?.max(0) as u64;
         let length: Option<i64> = r.get(3)?;
         if counts(heard, length.filter(|l| *l > 0).map(|l| l as u64)) {
-            *by_song.entry(id).or_default() += 1;
-            // A music video played as its song version counts for the video's ID too.
-            if let Some(listed) = listed.filter(|l| !l.is_empty()) {
+            *by_song.entry(id.clone()).or_default() += 1;
+            // A music video played as its song version counts for the video's ID too (once:
+            // a play retagged back to the video's own ID mustn't count it twice).
+            if let Some(listed) = listed.filter(|l| !l.is_empty() && *l != id) {
                 *by_song.entry(listed).or_default() += 1;
             }
         }
@@ -1156,6 +1167,26 @@ mod tests {
         let counts = super::play_counts(&dir).unwrap();
         assert_eq!(counts.get("videoId0001"), Some(&1));
         assert_eq!(counts.get("songId00001"), Some(&2));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_play_turned_back_to_its_own_id_counts_once() {
+        let dir = temp_dir();
+        {
+            let mut db = open(&dir).unwrap();
+            // Started as a video's song version, then fell back to the video's own ID: the row
+            // keeps listed_id = the video, now the same as its song_id.
+            let mut song_version = song("songId00001");
+            song_version.listed = Some("videoId0001".into());
+            let row = begin(&mut db, &song_version, None, None, 1).unwrap();
+            let mut back = song("videoId0001");
+            back.listed = Some("videoId0001".into());
+            retag(&mut db, row, &back).unwrap();
+            finish(&db, row, 150_000, End::Done).unwrap();
+        }
+        let counts = super::play_counts(&dir).unwrap();
+        assert_eq!(counts.get("videoId0001"), Some(&1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

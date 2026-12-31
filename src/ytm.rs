@@ -1966,29 +1966,39 @@ fn grid_cards(sections: &[Value]) -> Vec<Card> {
 
 /// Saved playlists or albums: a library page, opened with its fixed continuation token
 /// (that's how music.youtube.com sorts it by recent activity), then every following page.
-async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
+/// `true` second: every page loaded, so a list it lacks really isn't in the library.
+async fn saved(api: &Api, token: &str) -> anyhow::Result<(Vec<Card>, bool)> {
     let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
-    let sections = arr(&v["continuationContents"]["sectionListContinuation"]["contents"]);
+    // A response with no contents list is not an empty library: it leaves the rest unknown.
+    let Some(sections) = v["continuationContents"]["sectionListContinuation"]["contents"].as_array() else {
+        return Ok((Vec::new(), false));
+    };
     let mut cards = grid_cards(sections);
     let mut token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
-    for _ in 0..100 {
+    let mut complete = true;
+    for page in 0..100 {
         let Some(t) = token.take() else { break };
         // A later page failing keeps the pages already loaded.
         let v = match api.call_signed_in("browse", json!({ "continuation": t })).await {
             Ok(v) => v,
             Err(e) => {
                 log::warn!("library page: {e}");
+                complete = false;
                 break;
             }
         };
-        let (more, next) = grid_continuation(&v);
-        if more.is_empty() {
+        // A page that isn't a grid (or only a bare token) leaves the rest unread: not complete.
+        let Some((items, next)) = grid_continuation_items(&v) else {
+            complete = false;
             break;
-        }
-        cards.extend(more);
+        };
+        cards.extend(two_rows(items));
         token = next;
+        if page == 99 {
+            complete = false;
+        }
     }
-    Ok(cards)
+    Ok((cards, complete))
 }
 
 /// The cards of a grid's next page, and the token for the page after it.
@@ -2024,7 +2034,7 @@ fn item_token(items: &[Value]) -> Option<String> {
     })
 }
 
-pub async fn saved_playlists(api: &Api) -> anyhow::Result<Vec<Card>> {
+pub async fn saved_playlists(api: &Api) -> anyhow::Result<(Vec<Card>, bool)> {
     saved(api, "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
 }
 
@@ -2048,7 +2058,7 @@ pub async fn saved_podcasts(api: &Api) -> anyhow::Result<Vec<Card>> {
     Ok(cards)
 }
 
-pub async fn saved_albums(api: &Api) -> anyhow::Result<Vec<Card>> {
+pub async fn saved_albums(api: &Api) -> anyhow::Result<(Vec<Card>, bool)> {
     saved(api, "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
 }
 

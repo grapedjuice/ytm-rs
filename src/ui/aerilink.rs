@@ -1106,7 +1106,10 @@ impl App {
         };
         match read {
             Some(Ok(here)) => self.phones.plays = PlaysRead::Ready(here),
-            Some(Err(ReadFailed::Migrating)) => self.phones.plays = PlaysRead::Pending(Instant::now() + PLAYS_RETRY),
+            Some(Err(ReadFailed::Migrating)) => {
+                self.phones.plays = PlaysRead::Pending(Instant::now() + PLAYS_RETRY);
+                return None;
+            }
             Some(Err(ReadFailed::Unreadable)) => self.phones.plays = PlaysRead::Lost,
             None => {}
         }

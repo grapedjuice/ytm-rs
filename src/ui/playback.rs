@@ -1700,7 +1700,9 @@ impl App {
     pub(super) fn sync_history(&mut self, ctx: &egui::Context) {
         self.name_kept_song();
         let note = self.listening.frame(self.generation);
-        let song = self.playing_as.as_ref().filter(|p| p.generation == self.generation && !p.song.has_video()).map(|p| &p.song);
+        // What actually plays: the song version standing in for a music video, or the video
+        // itself again after the switch back (its own length goes with it).
+        let song = self.heard_song();
         if self.listening.wants_song(song)
             && let Some(song) = song.map(crate::history::Song::of)
         {

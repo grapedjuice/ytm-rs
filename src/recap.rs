@@ -865,7 +865,13 @@ impl Loader {
         let spawned = std::thread::Builder::new().name("recap".into()).spawn(move || {
             let now = crate::unix_ms() as i64;
             let today = today(now, crate::ytmapi::utc_offset_minutes());
-            let out = load(&dir, &req, today).map_err(|e| format!("{e:#}"));
+            let out = load(&dir, &req, today).map_err(|e| {
+                if e.downcast_ref::<crate::history::Migrating>().is_some() {
+                    crate::tr!("recap-history-updating").to_owned()
+                } else {
+                    format!("{e:#}")
+                }
+            });
             if let Err(e) = &out {
                 log::warn!("recap: couldn't read the history: {e}");
             }

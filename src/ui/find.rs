@@ -4,6 +4,7 @@
 //! out here too.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,6 +22,49 @@ pub const BOX_W: f32 = 260.0;
 const BOX_H: f32 = 38.0;
 /// How many lists' sorts are remembered; the ones sorted longest ago are forgotten first.
 const KEEP_SORTS: usize = 100;
+
+/// How many play counts are asked for at once: few, so that they don't hold up whatever else
+/// needs YouTube (playback among it).
+const PLAYS_AT_ONCE: usize = 3;
+
+/// The play counts looked up for "Most played", which most lists leave out. Kept here rather
+/// than on each list's songs, so every list sorts by them, however it keeps its songs.
+#[derive(Default)]
+struct Plays {
+    /// The answers so far; `None`: none found.
+    known: HashMap<String, Option<u64>>,
+    /// The shown list's songs still to ask about.
+    waiting: VecDeque<Track>,
+    /// Asked and not answered.
+    asking: HashSet<String>,
+}
+
+impl Plays {
+    fn of(&self, t: &Track) -> u64 {
+        t.plays.or_else(|| self.known.get(&t.id).copied().flatten()).unwrap_or(0)
+    }
+
+    /// The songs of `tracks` to ask about, in place of any still waiting. Uploads and songs
+    /// that aren't YouTube's have no count.
+    fn want(&mut self, tracks: &[Track]) {
+        let mut seen = HashSet::new();
+        self.waiting = tracks
+            .iter()
+            .filter(|t| t.plays.is_none() && !self.known.contains_key(&t.id) && !self.asking.contains(&t.id))
+            .filter(|t| crate::jam::is_video_id(&t.id) && crate::ytm::upload_entity(&t.id).is_none() && seen.insert(t.id.as_str()))
+            .cloned()
+            .collect();
+    }
+
+    fn take_next(&mut self) -> Option<Track> {
+        if self.asking.len() >= PLAYS_AT_ONCE {
+            return None;
+        }
+        let t = self.waiting.pop_front()?;
+        self.asking.insert(t.id.clone());
+        Some(t)
+    }
+}
 
 /// The order a list is shown in. `Default` is the list's own: a playlist's, or most
 /// recent first in History, Liked songs, Downloads and the Library grids.
@@ -55,6 +99,8 @@ pub struct ListFind {
     pub sorts: Vec<(String, Sort)>,
     /// A list whose sort waits until all of it is in.
     held: Option<Page>,
+    /// The play counts "Most played" sorts by.
+    plays: RefCell<Plays>,
     /// A hidden artist's own list (their album, say), which still lists their songs.
     own: Option<Page>,
     /// The last answer: looking through thousands of songs every frame shows.
@@ -149,7 +195,10 @@ impl ListFind {
             let texts = &texts.as_ref().expect("just filled").texts;
             tracks.iter().enumerate().filter(|(i, t)| !self.leaves_out(page, t) && matches_text(&texts[*i], &words)).map(|(i, _)| i).collect()
         };
-        sort_rows(&mut rows, tracks, sort);
+        if sort == Sort::Plays {
+            self.plays.borrow_mut().want(tracks);
+        }
+        sort_rows(&mut rows, tracks, sort, &self.plays.borrow());
         let rows: Rc<[usize]> = rows.into();
         *memo = Some(Memo { query: asked.to_owned(), hide_explicit: self.hide_explicit, hiding: Arc::clone(&self.hiding), own, sort, list, rows: Rc::clone(&rows) });
         Some(rows)
@@ -161,7 +210,7 @@ impl ListFind {
         let sort = self.sort(page);
         (sort != Sort::Default).then(|| {
             let mut rows: Vec<usize> = (0..tracks.len()).collect();
-            sort_rows(&mut rows, tracks, sort);
+            sort_rows(&mut rows, tracks, sort, &self.plays.borrow());
             rows.into()
         })
     }
@@ -192,13 +241,34 @@ impl ListFind {
             self.sorts.insert(0, (id, sort));
             self.sorts.truncate(KEEP_SORTS);
         }
+        // Choosing it (again) asks once more about the songs that had no answer.
+        if sort == Sort::Plays {
+            self.plays.get_mut().known.retain(|_, plays| plays.is_some());
+            self.memo.get_mut().take();
+        }
     }
 
-    /// Drop the cached order of every list, so each is sorted again next time it's asked.
-    /// Called when a song's play count comes in for a "Most played" sort, which changes
-    /// the order but not the list's keys (so the memo wouldn't notice on its own).
-    pub fn invalidate(&mut self) {
-        self.memo.borrow_mut().take();
+    /// The next song of `page`'s list to ask the play count of, a few at a time. Leaving the
+    /// list, or sorting it another way, drops the ones still waiting.
+    pub fn next_play_lookup(&mut self, page: &Page) -> Option<Track> {
+        if self.sort(page) != Sort::Plays {
+            let plays = self.plays.get_mut();
+            if !plays.waiting.is_empty() {
+                plays.waiting.clear();
+                self.memo.get_mut().take();
+            }
+            return None;
+        }
+        self.plays.get_mut().take_next()
+    }
+
+    /// A play count came in: the list is sorted again with it.
+    pub fn play_count_in(&mut self, video_id: &str, count: Option<u64>) {
+        let plays = self.plays.get_mut();
+        if plays.asking.remove(video_id) || count.is_some() {
+            plays.known.insert(video_id.to_owned(), count);
+            self.memo.get_mut().take();
+        }
     }
 
     /// `held`: `page`'s list is still coming in, so it keeps its own order for now (and
@@ -328,12 +398,12 @@ fn list_id(page: &Page) -> Option<String> {
 
 /// Put `rows` of `tracks` in `sort`'s order. Each song's key is made once, and songs
 /// alike keep the list's own order. Songs without an artist, album or length go last.
-fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort) {
+fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort, plays: &Plays) {
     match sort {
         Sort::Default => {}
         Sort::Reversed => rows.reverse(),
         Sort::Duration => rows.sort_by_key(|&i| tracks[i].duration.unwrap_or(u32::MAX)),
-        Sort::Plays => rows.sort_by_key(|&i| std::cmp::Reverse(tracks[i].plays.unwrap_or(0))),
+        Sort::Plays => rows.sort_by_key(|&i| std::cmp::Reverse(plays.of(&tracks[i]))),
         Sort::TitleDesc => rows.sort_by_cached_key(|&i| std::cmp::Reverse(fold(&tracks[i].title))),
         Sort::Title | Sort::Artist | Sort::Album => rows.sort_by_cached_key(|&i| {
             let t = &tracks[i];
@@ -422,6 +492,33 @@ mod tests {
     fn find(query: &str) -> Option<Vec<usize>> {
         let f = ListFind { page: Some(Page::Playlist("a".into())), query: query.into(), ..Default::default() };
         f.rows(&Page::Playlist("a".into()), &songs()).map(|r| r.to_vec())
+    }
+
+    #[test]
+    fn most_played_asks_a_few_at_a_time_and_sorts_by_the_answers() {
+        let page = Page::Library(LibTab::Downloads);
+        let mut tracks = songs();
+        for (i, t) in tracks.iter_mut().enumerate() {
+            t.id = format!("video-id-0{i}");
+        }
+        let mut f = ListFind::default();
+        f.set_sort(&page, Sort::Plays);
+        f.rows(&page, &tracks);
+        let asked: Vec<String> = std::iter::from_fn(|| f.next_play_lookup(&page)).map(|t| t.id).collect();
+        assert_eq!(asked, ["video-id-00", "video-id-01", "video-id-02"]);
+
+        f.play_count_in("video-id-02", Some(50));
+        f.play_count_in("video-id-01", None);
+        assert_eq!(f.rows(&page, &tracks).as_deref(), Some(&[2, 0, 1, 3][..]));
+        // Only the one not asked yet: not the one still out, nor those answered.
+        let next: Vec<String> = std::iter::from_fn(|| f.next_play_lookup(&page)).map(|t| t.id).collect();
+        assert_eq!(next, ["video-id-03"]);
+
+        // Chosen again: the song with no answer is asked about once more.
+        f.play_count_in("video-id-00", Some(10));
+        f.set_sort(&page, Sort::Plays);
+        f.rows(&page, &tracks);
+        assert_eq!(f.next_play_lookup(&page).map(|t| t.id).as_deref(), Some("video-id-01"));
     }
 
     #[test]

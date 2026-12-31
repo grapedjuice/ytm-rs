@@ -496,8 +496,8 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
 
 /// The Sort button and the box that narrow a page's song list, against the right edge of
 /// its row of buttons.
-fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], acts: &mut Vec<Action>) {
-    find_tools(ui, find, sel, page, tracks, &[], false, false, acts, true);
+fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track]) {
+    find_tools(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new(), true);
 }
 
 /// The Sort button, then the find box; `right`: against the right edge of the row. Your own
@@ -514,7 +514,7 @@ fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
         }
         match page {
             Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, false),
-            _ => sort_pill(ui, find, page, tracks, acts, false),
+            _ => sort_pill(ui, find, page, false),
         }
         if !right {
             find_field(ui, find, sel, page, tracks, super::find::BOX_W);
@@ -535,7 +535,7 @@ fn find_row(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, 
         ui.spacing_mut().item_spacing.x = 10.0;
         match page {
             Page::Playlist(id) if !saved.is_empty() => saved_sort_pill(ui, find, page, id, saved, busy, sorting, acts, compact),
-            _ => sort_pill(ui, find, page, tracks, acts, compact),
+            _ => sort_pill(ui, find, page, compact),
         }
         find_field(ui, find, sel, page, tracks, f32::INFINITY);
     });
@@ -575,12 +575,16 @@ fn sort_options(page: &Page) -> Vec<(Sort, &'static str)> {
     if newest_first {
         options.push((Sort::Reversed, crate::tr!("ui-oldest-first")));
     }
-    options.extend([(Sort::Title, crate::tr!("ui-title")), (Sort::Artist, crate::tr!("ui-artist")), (Sort::Album, crate::tr!("ui-album")), (Sort::Duration, crate::tr!("ui-duration")), (Sort::Plays, crate::tr!("ui-most-played"))]);
+    options.extend([(Sort::Title, crate::tr!("ui-title")), (Sort::Artist, crate::tr!("ui-artist")), (Sort::Album, crate::tr!("ui-album")), (Sort::Duration, crate::tr!("ui-duration"))]);
+    // Uploads have no play count to sort by.
+    if !matches!(page, Page::Library(LibTab::Uploads)) {
+        options.push((Sort::Plays, crate::tr!("ui-most-played")));
+    }
     options
 }
 
 /// A list's Sort button, with its orders in a menu. Away while the list is still coming in.
-fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, tracks: &[Track], acts: &mut Vec<Action>, compact: bool) {
+fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, compact: bool) {
     let options = sort_options(page);
     if options.is_empty() || find.holding(page) {
         return;
@@ -600,11 +604,6 @@ fn sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, tracks: &[Track], ac
         for (s, name) in options {
             if widgets::menu_choice(ui, name, s == now) {
                 find.set_sort(page, s);
-                // "Most played" needs each song's play count, which most lists leave out:
-                // ask for the songs that don't have one yet. The answers re-sort the list.
-                if s == Sort::Plays {
-                    acts.push(Action::FillPlays(tracks.to_vec()));
-                }
             }
         }
     });
@@ -2527,7 +2526,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if !h.tracks.is_empty() && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
                     app.actions.push(Action::Shuffle(h.tracks.clone()));
                 }
-                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &h.tracks, &mut app.actions);
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &h.tracks);
             });
             ui.add_space(8.0);
             list(ui, &rows, &app.liked, &h.tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
@@ -2555,7 +2554,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     select_pill(ui, &mut app.selection, &app.page);
                 }
                 if let Some(up) = &app.uploads {
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up, &mut app.actions);
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
                 }
             });
             ui.add_space(6.0);
@@ -2586,7 +2585,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(songs.clone()));
                     }
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs, &mut app.actions);
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                 });
                 ui.add_space(6.0);
             }
@@ -2618,7 +2617,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 }
                 if !songs.is_empty() {
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs, &mut app.actions);
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                 }
             });
             // Side by side, as many to a line as fit at 280 wide or more.
@@ -2672,7 +2671,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if pill(ui, crate::tr!("settings-clear"), None, false).clicked() {
                     app.dialog = Some(super::Dialog::ConfirmClearRecognized);
                 }
-                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs, &mut app.actions);
+                find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
             });
             ui.add_space(10.0);
             list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
@@ -2701,7 +2700,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(liked.clone()));
                     }
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked, &mut app.actions);
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, liked);
                 });
                 ui.add_space(10.0);
             }
@@ -2729,7 +2728,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
                 if !cards.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page, &[], &mut Vec::new(), false));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page, false));
                 }
             });
             ui.add_space(14.0);

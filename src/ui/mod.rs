@@ -437,9 +437,6 @@ pub enum Action {
     TogglePlay,
     /// A song chosen on the search page as the Spotify transfer's match.
     TransferPick(Track),
-    /// Ask for the plays of a "Most played" list's songs that don't have them yet, so the
-    /// list can be ordered by play count (see [`Req::SongPlays`]).
-    FillPlays(Vec<Track>),
 }
 
 /// Giving memory back while the window stays hidden (`trim_hidden`).
@@ -3760,6 +3757,10 @@ impl eframe::App for App {
         // The pointer goes with Now playing's controls.
         if self.np_controls <= 0.02 && ctx.input(|i| i.pointer.hover_pos().is_some()) {
             ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
+        // Once the lists are drawn: the play counts the one shown is sorted by.
+        while let Some(t) = self.find.next_play_lookup(&self.page) {
+            self.backend.request(Req::SongPlays(t));
         }
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);

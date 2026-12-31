@@ -1110,19 +1110,7 @@ impl App {
                 {
                     *slot = plays;
                 }
-                // A "Most played" list needs the count on the song itself, so it can be
-                // ordered by it: set it wherever the song is listed, then re-sort.
-                let mut changed = self.lists.set_play(&video_id, plays);
-                if let Some(h) = self.history.as_mut()
-                    && let Some(t) = h.tracks.iter_mut().find(|t| t.id == video_id)
-                    && t.plays.is_none()
-                {
-                    t.plays = plays;
-                    changed = true;
-                }
-                if changed {
-                    self.find.invalidate();
-                }
+                self.find.play_count_in(&video_id, plays);
             }
             Resp::Collaboration(c) => {
                 if let Some(Dialog::Collaborate { id, info, busy, .. }) = &mut self.dialog

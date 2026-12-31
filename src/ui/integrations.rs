@@ -661,7 +661,7 @@ impl App {
                 toggle_window(self);
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(not(windows))]
         crate::tray::VOLUME_STEP.store(self.volume_step, std::sync::atomic::Ordering::Relaxed);
         let shown = shown(self);
         // "Pause" while a song is starting too, as the media controls have it.

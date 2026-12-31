@@ -657,6 +657,7 @@ settings-open-on = Open on
 settings-open-on-desc = The page the app starts on. The Library's own tabs need you signed in, except Downloads; signed out, the app opens on Home.
 settings-home = Home
 settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or use its menu to show, hide or quit. On some desktops, such as GNOME, a click opens the menu. The mouse wheel over the icon changes the volume, where the desktop passes it on. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
+settings-close-to-tray-desc-macos = Keeps an icon in the menu bar. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or right-click it to hide, show or quit. Scrolling over the icon changes the volume.
 settings-close-to-tray-desc = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to show or hide it, or right-click it to hide, show or quit.
 settings-close-to-tray = Close to tray
 settings-autostart = Open when you sign in

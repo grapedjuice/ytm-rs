@@ -9,7 +9,7 @@
 //! have no tray, or get one later: `visible` says whether the icon has one to be in.
 //!
 //! The menu shows the song and has play/pause, next and previous, which do what the
-//! media keys do, and Recognize song. On Linux the mouse wheel over the icon sets the volume.
+//! media keys do, and Recognize song. On Linux and macOS scrolling over the icon sets the volume.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -32,7 +32,7 @@ static PENDING: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());
 static INTERACTING: AtomicBool = AtomicBool::new(false);
 
 /// How far a notch of the wheel over the icon moves the volume, in percent (Settings › Sound).
-#[cfg(target_os = "linux")]
+#[cfg(not(windows))]
 pub static VOLUME_STEP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// How soon a second click makes a double-click: the system's on Windows, macOS's default there.
@@ -86,6 +86,9 @@ struct Now {
 }
 
 pub struct Tray {
+    /// Hears scrolls over the icon until dropped.
+    #[cfg(target_os = "macos")]
+    _scroll: Option<scroll::Monitor>,
     #[cfg(not(target_os = "linux"))]
     icon: Icon,
     /// Changes for the icon's thread to make. Dropped, the thread takes the icon away.
@@ -102,8 +105,8 @@ pub struct Tray {
 
 impl Tray {
     /// `wake` is called (from the UI thread's message loop / tray thread) after each click.
-    /// `turn` (Linux) moves the volume by that much, on the tray's own thread: a hidden window's
-    /// next frame can be a second away.
+    /// `turn` (Linux and macOS) moves the volume by that much as the scroll comes, on Linux on
+    /// the tray's own thread: a hidden window's next frame can be a second away.
     /// `wait` (Linux): with no tray yet, keep the icon ready for when there is one, as at
     /// sign-in, where the app can start before the desktop's tray does. Without it that's
     /// `Unsupported`.
@@ -113,7 +116,16 @@ impl Tray {
         let png = icon.rgba(size).ok_or_else(|| anyhow::anyhow!("icon doesn't decode"))?;
         log::debug!("tray icon: {} at {size} px", icon.id);
         #[cfg(not(target_os = "linux"))]
-        return Ok(Self { icon: build(png, wake)?, shown: false, now: Now::default() });
+        {
+            let icon = build(png, wake)?;
+            Ok(Self {
+                #[cfg(target_os = "macos")]
+                _scroll: icon.status_item().and_then(|item| scroll::Monitor::new(item, turn)),
+                icon,
+                shown: false,
+                now: Now::default(),
+            })
+        }
         #[cfg(target_os = "linux")]
         {
             use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -367,6 +379,11 @@ mod desktop {
     }
 
     impl Icon {
+        #[cfg(target_os = "macos")]
+        pub fn status_item(&self) -> Option<objc2::rc::Retained<objc2_app_kit::NSStatusItem>> {
+            self.icon.ns_status_item()
+        }
+
         pub fn set_shown(&self, shown: bool) {
             self.toggle.set_text(if shown { crate::tr!("window-tray-hide") } else { crate::tr!("window-tray-show") });
         }
@@ -444,6 +461,66 @@ mod desktop {
 
 #[cfg(not(target_os = "linux"))]
 use desktop::{Icon, build};
+
+/// Scrolls over the menu bar icon, which `tray_icon` doesn't pass on.
+#[cfg(target_os = "macos")]
+mod scroll {
+    use std::ptr::NonNull;
+    use std::sync::atomic::Ordering;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventPhase, NSStatusItem};
+
+    /// How far two fingers move for a notch, in points.
+    const SWIPE_NOTCH: f64 = 20.0;
+
+    pub struct Monitor(Retained<AnyObject>);
+
+    impl Monitor {
+        /// `turn` moves the volume by that much, on the UI thread as the scroll comes.
+        pub fn new(item: Retained<NSStatusItem>, turn: impl Fn(f32) + 'static) -> Option<Self> {
+            let mtm = MainThreadMarker::new()?;
+            let heard = block2::RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+                // SAFETY: AppKit lends the event for the call.
+                let e = unsafe { event.as_ref() };
+                let icon = item.button(mtm).and_then(|b| b.window()).map(|w| w.windowNumber());
+                // What's left of a swipe once the fingers are off doesn't count, so it can't run on.
+                if icon == Some(e.windowNumber()) && e.momentumPhase() == NSEventPhase::None {
+                    let up = notches(e.scrollingDeltaY(), e.hasPreciseScrollingDeltas(), e.isDirectionInvertedFromDevice());
+                    if up != 0.0 {
+                        turn(up * super::VOLUME_STEP.load(Ordering::Relaxed) as f32 / 100.0);
+                    }
+                }
+                event.as_ptr()
+            });
+            // SAFETY: the block returns the event it was given.
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::ScrollWheel, &heard) }.map(Self)
+        }
+    }
+
+    impl Drop for Monitor {
+        fn drop(&mut self) {
+            // SAFETY: what adding the monitor gave back.
+            unsafe { NSEvent::removeMonitor(&self.0) };
+        }
+    }
+
+    /// How many notches up a scroll is. Up is louder whichever way the system scrolls
+    /// (`inverted` is natural scrolling). A wheel's delta grows with its speed, so an event of
+    /// it is one notch; a touchpad's (`precise`) is a distance.
+    pub fn notches(delta: f64, precise: bool, inverted: bool) -> f32 {
+        let up = if inverted { -delta } else { delta };
+        if precise {
+            (up / SWIPE_NOTCH) as f32
+        } else if up == 0.0 {
+            0.0
+        } else {
+            up.signum() as f32
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 struct LinuxTray {
@@ -765,6 +842,18 @@ mod tests {
         tray.scroll(120, Orientation::Horizontal);
         tray.scroll(120, Orientation::Vertical);
         assert_eq!(*turned.lock().unwrap(), [0.05]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn up_over_the_icon_is_louder_for_a_wheel_and_a_swipe() {
+        use super::scroll::notches;
+        // A fast wheel sends a larger delta, and is still a notch an event.
+        assert_eq!([0.1, 7.0, -3.0, 0.0].map(|d| notches(d, false, false)), [1.0, 1.0, -1.0, 0.0]);
+        assert_eq!([10.0, -40.0].map(|d| notches(d, true, false)), [0.5, -2.0]);
+        // Natural scrolling turns the deltas around, not what the hand does.
+        assert_eq!(notches(-1.0, false, true), 1.0);
+        assert_eq!(notches(-20.0, true, true), 1.0);
     }
 
     #[test]

@@ -761,18 +761,14 @@ impl App {
                 }
                 ctx.forget_all_images();
                 super::comments::forget_gifs();
-                // Covered, the frame painted for it is what would show when uncovered, until
-                // that's noticed: the textures go with the next frame drawn instead.
-                if self.occluded {
-                    self.trim = super::Trim::Page;
-                    ctx.request_repaint();
-                    return;
+                let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+                self.trim = super::Trim::start(minimized, self.occluded);
+                if self.trim == super::Trim::Paint {
+                    // eframe paints nothing for a hidden window, and the textures would only
+                    // go with the next painted frame: when it's back.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 }
-                // eframe paints nothing for a minimized window, and the textures would only
-                // go with the next painted frame: when it's back.
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint();
-                self.trim = super::Trim::Paint;
             }
             super::Trim::Page => {
                 crate::trim::working_set();

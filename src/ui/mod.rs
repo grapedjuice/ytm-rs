@@ -451,6 +451,16 @@ enum Trim {
     Done,
 }
 
+impl Trim {
+    /// Where it starts, once the pictures are forgotten. The frame painted for it is blank,
+    /// and minimized or covered, the last one painted can show first when the window is back.
+    /// Minimized, it also leaves the driver's buffers at that tiny size, and the next frame
+    /// can come out cut to it and stretched. The textures go with the next frame drawn instead.
+    fn start(minimized: bool, occluded: bool) -> Self {
+        if minimized || occluded { Self::Page } else { Self::Paint }
+    }
+}
+
 enum Unlike {
     Track(Track),
     Versions(Track, Track),
@@ -5053,6 +5063,20 @@ mod start_page_tests {
         // On this computer, so signed out too, but only while songs are kept.
         assert_eq!(start_page(&lib(LibTab::Cached), false, false, true), lib(LibTab::Cached));
         assert_eq!(start_page(&lib(LibTab::Cached), true, true, false), Page::Home);
+    }
+}
+
+#[cfg(test)]
+mod trim_tests {
+    use super::Trim;
+
+    #[test]
+    fn no_blank_frame_is_painted_for_a_window_that_shows_its_last_one() {
+        // Minimized, in the tray too or not, and covered.
+        assert_eq!(Trim::start(true, false), Trim::Page);
+        assert_eq!(Trim::start(false, true), Trim::Page);
+        // In the tray alone, it's painted again before it shows.
+        assert_eq!(Trim::start(false, false), Trim::Paint);
     }
 }
 

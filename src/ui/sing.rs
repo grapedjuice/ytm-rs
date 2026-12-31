@@ -48,6 +48,98 @@ pub(super) fn chip(app: &mut App, ui: &mut Ui, compact: bool) -> bool {
     resp.has_focus() || open
 }
 
+/// A plain microphone: the karaoke one means lyrics everywhere else.
+const MIC: &str = "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3M19 10v2a7 7 0 0 1-14 0v-2M12 19v3";
+
+/// Sing as a part of Now playing's Lyrics tab: a microphone at `mic` that turns it on and off,
+/// and the singer's level coming out of it, `open` of its `width`. The microphone opens the
+/// card while there's something to download first, the level's number after that.
+pub(super) fn in_tab(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f32) {
+    let (on, ok, installed) = (sing::on(), sing::track_ok(), sing::install::installed());
+    let resp = ui.interact(mic, egui::Id::unique("np-sing"), if ok { Sense::click() } else { Sense::hover() });
+    let resp = widgets::named(resp, crate::tr!("sing"));
+    let resp = if ok { resp.on_hover_text(crate::tr!("sing-tip")).on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp.on_hover_text(crate::tr!("sing-unavailable")) };
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && ok, 0.12);
+    let lit = theme::anim_bool(ui.ctx(), resp.id.with("on"), on && ok, 0.2);
+    ui.painter().circle_filled(mic.center(), 12.0, theme::with_alpha(Color32::WHITE, 0.16 * h * (1.0 - lit)));
+    ui.painter().circle_filled(mic.center(), 12.0, theme::with_alpha(Color32::WHITE, lit));
+    // Its own part of the tab.
+    ui.painter().vline(mic.left(), mic.center().y - 7.0..=mic.center().y + 7.0, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, 0.2 * (1.0 - lit))));
+    let ink = if ok { theme::with_alpha(Color32::WHITE, 0.86 + 0.14 * h) } else { theme::with_alpha(Color32::WHITE, 0.28) };
+    super::vector::lucide(ui, MIC, mic.center(), 16.0, theme::lerp_color(ink, Color32::from_gray(15), lit));
+    widgets::focus_ring(ui, &resp, mic.shrink(4.0), 13.0);
+    // Still getting the vocal ready: a ring round it, breathing.
+    if on && ok && sing::preparing() {
+        let t = ui.input(|i| i.time) as f32;
+        let a = 0.25 + 0.5 * (0.5 + 0.5 * (t * std::f32::consts::TAU / 1.4).sin());
+        ui.painter().circle_stroke(mic.center(), 14.5, egui::Stroke::new(1.5, theme::with_alpha(Color32::WHITE, a)));
+        ui.ctx().request_repaint_after(Duration::from_millis(50));
+    }
+    if !installed {
+        card_under(app, ui, &resp);
+        return;
+    }
+    // Downloaded since: it goes on, as Download was asked for. The card that would see to it is
+    // gone, as the microphone now turns Sing on and off.
+    if ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on_id())).unwrap_or(false) {
+        sing::set_level(app.sing_level as f32 / 100.0);
+        sing::set_on(true);
+    }
+    if resp.clicked() {
+        if on {
+            sing::set_on(false);
+        } else {
+            sing::set_level(app.sing_level as f32 / 100.0);
+            sing::set_on(true);
+        }
+    }
+    if open <= 0.01 {
+        return;
+    }
+    let slot = Rect::from_min_size(mic.right_top() + vec2(2.0, 0.0), vec2(width * open, mic.height()));
+    let mut ui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-sing-level")).max_rect(slot));
+    ui.set_clip_rect(slot.intersect(ui.clip_rect()));
+    ui.multiply_opacity(open);
+    let track = Rect::from_min_size(pos2(slot.left() + 6.0, slot.center().y - 2.0), vec2(width - 62.0, 4.0));
+    let bar = ui.interact(track.expand2(vec2(6.0, 13.0)), egui::Id::unique("np-sing-slider"), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if bar.double_clicked() {
+        app.sing_level = DEFAULT_LEVEL;
+    } else if let Some(p) = bar.interact_pointer_pos()
+        && (bar.dragged() || bar.clicked())
+    {
+        let t = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        app.sing_level = ((t * 20.0).round() * 5.0) as u8;
+    }
+    sing::set_level(app.sing_level as f32 / 100.0);
+    let level = app.sing_level;
+    bar.widget_info(|| egui::WidgetInfo::slider(true, f64::from(level), crate::tr!("sing-vocals")));
+    let bar = bar.on_hover_text(crate::tr!("sing-vocals"));
+    let grab = theme::anim_bool(ui.ctx(), bar.id.with("h"), bar.hovered() || bar.dragged(), 0.12);
+    let x = egui::lerp(track.x_range(), f32::from(level) / 100.0);
+    ui.painter().rect_filled(track, 2.0, theme::with_alpha(Color32::WHITE, 0.24));
+    ui.painter().rect_filled(track.with_max_x(x), 2.0, Color32::WHITE);
+    ui.painter().circle_filled(pos2(x, track.center().y), 5.5 + grab, Color32::WHITE);
+    // The number opens the rest: which vocals, and what's going on.
+    let r = Rect::from_min_max(pos2(track.right() + 10.0, slot.top() + 4.0), pos2(slot.left() + width - 10.0, slot.bottom() - 4.0));
+    let more = widgets::named(ui.interact(r, egui::Id::unique("np-sing-more"), Sense::click()), crate::tr!("sing-model")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), more.id.with("h"), more.hovered(), 0.12);
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{level}%"), theme::semibold(12.0), theme::with_alpha(Color32::WHITE, 0.72 + 0.28 * h));
+    card_under(app, &ui, &more);
+}
+
+/// Download was asked for: Sing goes on once it's there.
+fn want_on_id() -> egui::Id {
+    egui::Id::unique("sing-on-when-installed")
+}
+
+/// Sing's card, opened by a click on `resp`.
+fn card_under(app: &mut App, ui: &Ui, resp: &egui::Response) {
+    let popup = widgets::menu_popup(resp).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END]);
+    if popup.close_behavior(card_close(ui.ctx())).show(|ui| card(app, ui)).is_none() {
+        ui.ctx().data_mut(|d| d.remove::<bool>(dropdown_id()));
+    }
+}
+
 fn accent(ui: &Ui) -> Color32 {
     ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED)
 }
@@ -70,7 +162,7 @@ fn card(app: &mut App, ui: &mut Ui) {
 fn card_inner(app: &mut App, ui: &mut Ui) {
     // Back from downloading with the card open: Sing goes on, as Download was asked for.
     let installed = sing::install::installed();
-    let want_on = egui::Id::unique("sing-on-when-installed");
+    let want_on = want_on_id();
     if installed && ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on)).unwrap_or(false) {
         sing::set_on(true);
     }

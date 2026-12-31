@@ -110,6 +110,14 @@ player-sleep-song-end = End of song
 player-search-lyrics = Search lyrics…
 player-reset-lyrics = Reset to automatic lyrics
 
+# How Now playing shows the song
+np-look-theme = Cover
+np-look-record = Record
+np-look-poster = Poster
+np-look-words = Just lyrics
+np-look-previous = Previous look
+np-look-next = Next look
+
 # Sing: turns the singer down so you can sing along
 sing = Sing
 sing-tip = Sing along: turn the singer down

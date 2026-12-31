@@ -53,8 +53,11 @@ impl<T: Clone> Layers<T> {
             Some(_) if !instant => self.layers.push(Layer { item: item.clone(), added: now, since: None }),
             _ => self.layers = vec![Layer { item: item.clone(), added: f64::NEG_INFINITY, since: Some(f64::NEG_INFINITY) }],
         }
-        if self.layers.len() > MAX_LAYERS {
-            self.layers.drain(..self.layers.len() - MAX_LAYERS);
+        while self.layers.len() > MAX_LAYERS {
+            // One skipped before it had loaded goes first: it never showed. The oldest is what
+            // the rest are seen over, and without it one that isn't there would be.
+            let unseen = self.layers[..self.layers.len() - 1].iter().position(|l| l.since.is_none());
+            self.layers.remove(unseen.unwrap_or(0));
         }
     }
 
@@ -98,6 +101,63 @@ impl<T: Clone> Layers<T> {
     }
 }
 
+/// One cover's part in the mix on screen, for covers that aren't solid all over.
+#[derive(Clone, Copy, Debug)]
+pub struct Part {
+    /// How much of the mix it is, all of them making 1.
+    share: f32,
+    /// How much the ones drawn over it are.
+    over: f32,
+}
+
+impl Part {
+    /// The only cover there is.
+    pub const WHOLE: Part = Part { share: 1.0, over: 0.0 };
+
+    /// How opaque to draw it where the covers together are `solid` (0 to 1). Drawn there as
+    /// opaque as on its own, an old cover would show through the new one's own see-through
+    /// part, up to a quarter of it, until the fade is over and it's gone in one frame.
+    pub fn alpha(self, solid: f32) -> f32 {
+        let left = 1.0 - solid * self.over;
+        if left <= 1e-4 { 0.0 } else { (solid * self.share / left).clamp(0.0, 1.0) }
+    }
+}
+
+/// The covers' parts, from how opaque each is over the ones before it, oldest first.
+fn parts(alphas: &[f32]) -> Vec<Part> {
+    let (mut over, mut left) = (0.0, 1.0);
+    let mut out: Vec<Part> = alphas
+        .iter()
+        .rev()
+        .map(|&a| {
+            let part = Part { share: a * left, over };
+            over += part.share;
+            left *= 1.0 - a;
+            part
+        })
+        .collect();
+    out.reverse();
+    out
+}
+
+/// [`show`] for a cover that's see-through in places: each is drawn with its [`Part`], and
+/// whether it's the newest. The fade waits `delay` once the cover is there, and takes `secs`.
+pub fn mix(ctx: &egui::Context, key: &str, song: &Track, (delay, secs): (f64, f64), mut paint: impl FnMut(&Track, Part, bool) -> bool) {
+    if crate::covers::hidden() {
+        paint(song, Part::WHOLE, true);
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    step(ctx, key, song, (delay, secs), |layers| {
+        let parts = parts(&layers.alphas(now, secs));
+        let mut top_shown = false;
+        for (i, (layer, part)) in layers.layers.iter().zip(parts).enumerate() {
+            top_shown = paint(&layer.item, part, i + 1 == layers.layers.len());
+        }
+        top_shown
+    });
+}
+
 /// Draws `song`'s cover with `paint` (true once its picture shows), fading in over the
 /// covers of the songs before it. `key` tells one place's covers from another's; places
 /// that take over from each other (Now Playing's layouts, as lyrics come and go) share
@@ -108,10 +168,28 @@ pub fn show(ui: &mut Ui, key: &str, song: &Track, mut paint: impl FnMut(&mut Ui,
         paint(ui, song);
         return;
     }
-    let id = egui::Id::unique(("cover-fade", key));
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
     let secs = FADE_SECS / f64::from(theme::anim_speed());
+    step(&ctx, key, song, (0.0, secs), |layers| {
+        let base = ui.opacity();
+        let alphas = layers.alphas(now, secs);
+        let mut top_shown = false;
+        for (layer, a) in layers.layers.iter().zip(alphas) {
+            // Drawn even while it's loading (unseen), so it loads.
+            ui.set_opacity(base * a);
+            top_shown = paint(ui, &layer.item);
+        }
+        ui.set_opacity(base);
+        top_shown
+    });
+}
+
+/// A frame of the covers at `key`, `song`'s the newest: `draw` draws them, and says whether
+/// the newest's picture shows. From then on it fades in, after `delay`, over `secs`.
+fn step(ctx: &egui::Context, key: &str, song: &Track, (delay, secs): (f64, f64), draw: impl FnOnce(&Layers<Arc<Track>>) -> bool) {
+    let id = egui::Id::unique(("cover-fade", key));
+    let now = ctx.input(|i| i.time);
     let pass = ctx.cumulative_pass_nr();
     // Not drawn last pass (Now Playing just opened, the mini player just came up): what it
     // showed then is stale, and fading from it would bring back an old song's cover.
@@ -124,17 +202,8 @@ pub fn show(ui: &mut Ui, key: &str, song: &Track, mut paint: impl FnMut(&mut Ui,
         layers.show(&Arc::new(song.clone()), same, now, theme::anim_off());
     }
     layers.wait_over(now);
-    let base = ui.opacity();
-    let alphas = layers.alphas(now, secs);
-    let mut top_shown = false;
-    for (layer, a) in layers.layers.iter().zip(alphas) {
-        // Drawn even while it's loading (unseen), so it loads.
-        ui.set_opacity(base * a);
-        top_shown = paint(ui, &layer.item);
-    }
-    ui.set_opacity(base);
-    if top_shown {
-        layers.loaded(now);
+    if draw(&layers) {
+        layers.loaded(now + delay);
     }
     layers.settle(now, secs);
     if layers.fading() {
@@ -149,6 +218,39 @@ mod tests {
 
     fn same(a: &&str, b: &&str) -> bool {
         a == b
+    }
+
+    /// Skipping on and on before any cover has loaded keeps the one on screen under them.
+    #[test]
+    fn quick_skips_keep_the_cover_on_screen() {
+        let mut l = Layers::default();
+        for (i, song) in ["seen", "b", "c", "d", "e", "f"].iter().enumerate() {
+            l.show(song, same, i as f64 * 0.1, false);
+        }
+        assert_eq!(l.layers.len(), MAX_LAYERS);
+        assert_eq!(l.layers[0].item, "seen");
+        assert_eq!(l.layers.last().unwrap().item, "f");
+    }
+
+    /// Where covers are see-through (`solid`), the old one gives way to the new one all the
+    /// way: at the fade's end nothing of it is left to go in one frame. Together they stay
+    /// as solid as one is alone, all through it.
+    #[test]
+    fn a_see_through_cover_fades_without_a_jump() {
+        for solid in [0.1f32, 0.5, 0.8, 1.0] {
+            for i in 0..=20 {
+                let k = i as f32 / 20.0;
+                let p = parts(&[1.0, k]);
+                let (old, new) = (p[0].alpha(solid), p[1].alpha(solid));
+                // What's drawn first shows through what's drawn over it.
+                let old_seen = old * (1.0 - new);
+                assert!((new - solid * k).abs() < 1e-4 && (old_seen - solid * (1.0 - k)).abs() < 1e-4, "solid {solid}, {k} of the way: {old_seen} and {new}");
+            }
+        }
+        // Three at once, skipped mid-fade.
+        let p = parts(&[1.0, 0.6, 0.25]);
+        let shares: Vec<f32> = p.iter().map(|p| p.share).collect();
+        assert!((shares.iter().sum::<f32>() - 1.0).abs() < 1e-5 && (shares[2] - 0.25).abs() < 1e-5, "{shares:?}");
     }
 
     /// The first cover shows at once; the next starts hidden until it has loaded, then

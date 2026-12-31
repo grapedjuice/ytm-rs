@@ -245,9 +245,23 @@ pub fn buttons_rect(ctx: &egui::Context) -> Option<Rect> {
     notch_body(ctx, Side::End, t.end.max(t.last_end), 0.0).map(|b| b.with_min_x(b.left() - NOTCH_FLARE))
 }
 
+/// How much of the window's buttons shows: they leave with Now playing's controls.
+pub fn set_shown(ctx: &egui::Context, shown: f32) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("window-buttons-shown"), shown));
+}
+
+fn how_shown(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(Id::unique("window-buttons-shown"))).unwrap_or(1.0)
+}
+
 /// The layer the notches are painted on, and the one just above it for what's in them.
 fn notch_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, Id::unique("window-buttons"))
+}
+
+/// Whether `layer` is the window buttons' or that of what's beside them.
+pub fn has_layer(layer: egui::LayerId) -> bool {
+    layer == notch_layer() || layer == notch_items_layer()
 }
 
 fn notch_items_layer() -> egui::LayerId {
@@ -283,7 +297,7 @@ pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
     let mut child = ui.new_child(egui::UiBuilder::new().layer_id(notch_items_layer()).max_rect(rect).layout(layout));
     child.set_clip_rect(s);
     // The notch doesn't fade or slide with what put them there (now playing coming up).
-    child.set_opacity(1.0);
+    child.set_opacity(how_shown(child.ctx()));
     // Exactly `w` wide: the caller spaces its buttons itself.
     child.spacing_mut().item_spacing.x = 0.0;
     Some(child)
@@ -608,6 +622,10 @@ fn window_button_hit(r: Rect, screen: Rect, notch_bottom: f32, close: bool) -> R
 /// The notches, and in the right one minimize, maximize or restore, and close. Last in
 /// the pass, once pages have put what they will in them.
 pub fn window_buttons(ctx: &egui::Context) {
+    // Gone, nor is there anything to click: a tap there first brings them back.
+    if how_shown(ctx) <= 0.02 {
+        return;
+    }
     if classic(ctx) {
         return classic_buttons(ctx);
     }
@@ -619,6 +637,7 @@ pub fn window_buttons(ctx: &egui::Context) {
     // The layer is this area's, so what pages put in the notch (just above it) moves with it.
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
+        ui.set_opacity(how_shown(ctx));
         let fill = notch_fill();
         // The notches move the window too, between their buttons.
         for (b, side) in [(Some(body), Side::End), (start, Side::Start)] {
@@ -656,6 +675,7 @@ fn classic_buttons(ctx: &egui::Context) {
     let Some(rect) = classic_rect(ctx) else { return };
     let max = maximized(ctx);
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        ui.set_opacity(how_shown(ctx));
         for (i, (kind, name)) in kinds(max).into_iter().enumerate() {
             let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, HEIGHT));
             // Close reaches the window's right edge, so the pointer thrown into the corner

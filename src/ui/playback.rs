@@ -933,12 +933,19 @@ impl App {
 
     /// The song's download failed partway: pick it up where it stopped from a fresh
     /// stream, rather than letting it end early and skip to the next one. If that keeps
-    /// failing, stay on the song, ready to resume from there.
+    /// failing, or the song is paused, stay on it, ready to resume from there.
     pub(super) fn recover(&mut self, at: Duration, failure: crate::stream::DownloadFailure) {
         const MAX_RECOVERIES: u32 = 3;
         let reason = failure.reason;
         if failure.offer_backup && self.offer_backup_stream(at) {
             log::warn!("playback interrupted at {at:?} ({reason}); offering the backup stream");
+            return;
+        }
+        // A seek while paused ran into it: the song waits there, and Play opens a fresh stream.
+        if self.audio.status.left_paused() {
+            log::warn!("playback interrupted at {at:?} ({reason}) while paused; waiting for Play");
+            self.audio.send(AudioCmd::StopAt(at));
+            self.hold_interrupted_track(at);
             return;
         }
         if self.recoveries < MAX_RECOVERIES {
@@ -968,7 +975,7 @@ impl App {
 
     fn hold_interrupted_track(&mut self, at: Duration) {
         // Stop would also reset the position to 0:00.
-        self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+        self.audio.status.show_waiting_at(at);
         self.resume_at = Some(at);
         self.buffering = false;
     }
@@ -1190,6 +1197,7 @@ impl App {
             *g = self.generation;
         }
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.status.play_asked();
         let shown = carried.clone().unwrap_or_else(|| track.clone());
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
@@ -2004,7 +2012,7 @@ impl App {
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
-            self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+            self.audio.status.show_waiting_at(at);
         } else {
             self.audio.send(AudioCmd::Seek(at));
         }

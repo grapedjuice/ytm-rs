@@ -114,7 +114,8 @@ pub enum AudioEvent {
     GaplessAdvanced { generation: u64 },
     /// The song's download failed, so playback stopped at `at` (or a seek to `at`
     /// couldn't be served). Reopening the song there resolves a fresh stream.
-    Interrupted { generation: u64, at: Duration, failure: stream::DownloadFailure },
+    /// `seek`: how many of the seeks asked for that takes in (`AudioStatus::sought_since`).
+    Interrupted { generation: u64, at: Duration, seek: u64, failure: stream::DownloadFailure },
     Error(String),
 }
 
@@ -236,6 +237,17 @@ pub struct AudioStatus {
     /// Paused, or on the way there: songs fade to silence, and back up when it's cleared
     /// (see `Meter`).
     hushed: AtomicBool,
+    /// The listener paused last, rather than played: as asked, before the player gets to it.
+    /// A hook preview's pause isn't one.
+    paused: AtomicBool,
+    /// The output device went away, and the song stays paused on another one. Also while
+    /// that's still to be seen.
+    device_gone: AtomicBool,
+    /// How many seeks have been asked for, and where the last one goes.
+    sought: std::sync::Mutex<(u64, Duration)>,
+    /// Where the song waits, as last asked for: a `StopAt` the player gets to only later leaves
+    /// the position there.
+    waits_at: std::sync::Mutex<Duration>,
     /// How far that fade has turned the playing song down, 0..1 (f32 bits), for a decoder
     /// put in meanwhile (a seek's) to carry on from.
     faded: AtomicU32,
@@ -288,6 +300,8 @@ impl AudioStatus {
     /// The song waits at `pos`, or loads to start there: shown at once, as the player may be
     /// busy opening another output. Only while nothing plays here, which would count on.
     pub fn show_waiting_at(&self, pos: Duration) {
+        let mut waits_at = self.waits_at.lock().unwrap();
+        *waits_at = pos;
         self.set_position(pos.as_millis() as u64);
     }
 
@@ -343,6 +357,36 @@ impl AudioStatus {
     /// waits for it to end.
     pub fn preview_alone_at(&self) -> Option<Duration> {
         self.preview_at().filter(|_| !self.preview_paused_song.load(Ordering::Relaxed))
+    }
+
+    /// The song stays paused till the listener plays it.
+    pub fn left_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed) || self.device_gone.load(Ordering::Relaxed)
+    }
+
+    /// The song is asked to play, from here on.
+    pub fn play_asked(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+    }
+
+    /// Where the last seek goes, if it was asked for after the first `seek` ones.
+    pub fn sought_since(&self, seek: u64) -> Option<Duration> {
+        let (last, at) = *self.sought.lock().unwrap();
+        (last > seek).then_some(at)
+    }
+
+    /// Takes down what `cmd` asks for, as it's sent.
+    fn note(&self, cmd: &AudioCmd) {
+        match *cmd {
+            AudioCmd::Pause => self.paused.store(true, Ordering::Relaxed),
+            AudioCmd::Resume => self.play_asked(),
+            AudioCmd::Seek(pos) | AudioCmd::SeekLive { pos, .. } => {
+                let mut sought = self.sought.lock().unwrap();
+                *sought = (sought.0 + 1, pos);
+            }
+            AudioCmd::StopAt(at) => *self.waits_at.lock().unwrap() = at,
+            _ => {}
+        }
     }
 
     /// Where the preview that play `generation` takes over is by now, while it still plays.
@@ -883,6 +927,7 @@ impl AudioHandle {
     }
 
     pub fn send(&self, cmd: AudioCmd) {
+        self.status.note(&cmd);
         let _ = self.tx.send(cmd);
     }
 
@@ -1063,7 +1108,7 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
         }
         Err(e) => match shared.failure() {
             Some(failure) => {
-                let _ = events.send(AudioEvent::Interrupted { generation, at: pos, failure });
+                let _ = events.send(AudioEvent::Interrupted { generation, at: pos, seek, failure });
             }
             // Stopped, or skipped, while it waited: nothing to seek in any more.
             None if shared.cancelled() => {}
@@ -2413,6 +2458,7 @@ fn run(
     events: Sender<AudioEvent>,
     wake: impl Fn(),
 ) {
+    let myself = AudioHandle { tx: tx.clone(), status: status.clone() };
     // An open device costs CPU even while silent, and keeps Windows awake: it waits for
     // the first song, as after `IDLE_CLOSE`.
     let (mut output, found) = Output::new(device, &status);
@@ -2574,6 +2620,7 @@ fn run(
                 if status.hushed.swap(false, Ordering::Relaxed) {
                     fading.clear();
                 }
+                status.device_gone.store(false, Ordering::Relaxed);
                 let gain = norm_gain(&status, Some(&s));
                 show_norm(&status, Some(&s));
                 // The timer's fade carries on across songs; one started after it went off
@@ -2908,7 +2955,7 @@ fn run(
                     }
                     // The speaker never played what it dropped at the pause: back to there.
                     if let Some(pos) = rewind.take() {
-                        let _ = tx.send(AudioCmd::Seek(pos));
+                        myself.send(AudioCmd::Seek(pos));
                     }
                     // The sleep pause can still be fading out.
                     if sleep_hush && sleep.is_none() {
@@ -2919,6 +2966,7 @@ fn run(
                     }
                     // Fades back in from where the pause got to (in a few ms with the fade off).
                     status.hushed.store(false, Ordering::Relaxed);
+                    status.device_gone.store(false, Ordering::Relaxed);
                     sleep_hush = false;
                     pause_at = None;
                     player.play();
@@ -3003,7 +3051,12 @@ fn run(
                     old.cancel();
                 }
                 status.playing.store(false, Ordering::Relaxed);
-                status.set_position(if let AudioCmd::StopAt(at) = cmd { at.as_millis() as u64 } else { 0 });
+                if let AudioCmd::StopAt(_) = cmd {
+                    let waits_at = status.waits_at.lock().unwrap();
+                    status.set_position(waits_at.as_millis() as u64);
+                } else {
+                    status.set_position(0);
+                }
             }
             Ok(cmd @ (AudioCmd::Seek(_) | AudioCmd::SeekLive { .. })) => {
                 let (pos, live) = match cmd {
@@ -3092,6 +3145,7 @@ fn run(
                 }
             }
             Ok(AudioCmd::DeviceLost) => {
+                status.device_gone.store(true, Ordering::Relaxed);
                 let paused_song = drop_previews(&mut preview, &mut leaving, &status);
                 wake();
                 let was = output.device.clone();
@@ -3109,10 +3163,11 @@ fn run(
                 let heard = left_cast(&output, &status, &song_ms, position_start, current);
                 output.open(tx.clone(), &status);
                 if let Some(at) = heard {
-                    let _ = tx.send(AudioCmd::Seek(at));
+                    myself.send(AudioCmd::Seek(at));
                 }
                 // A song paused for a preview stays so when its device went, as below.
                 play_on = paused_song && output.device == was;
+                status.device_gone.store(output.device != was, Ordering::Relaxed);
                 // The device itself went away, not a hiccup on the same one: pause, as
                 // unplugging headphones does, rather than carry on out of the speakers.
                 if output.device != was && !player.is_paused() && (current != 0 || !fading.is_empty()) {
@@ -3151,7 +3206,7 @@ fn run(
                     play_on = drop_previews(&mut preview, &mut leaving, &status);
                     output.open(tx.clone(), &status);
                     if let Some(at) = heard.filter(|_| !output.casting()) {
-                        let _ = tx.send(AudioCmd::Seek(at));
+                        myself.send(AudioCmd::Seek(at));
                     }
                 }
             }
@@ -3216,7 +3271,7 @@ fn run(
             sleep = None;
             sleep_hush = true;
             log::info!("audio: sleep timer, pausing");
-            let _ = tx.send(AudioCmd::Pause);
+            myself.send(AudioCmd::Pause);
         }
         if current != 0 && dev_lost.is_some_and(|lost| song_pos(&song_ms) >= lost) {
             dev_lost = None;
@@ -3457,8 +3512,10 @@ fn run(
             if player.empty() && !status.hushed.load(Ordering::Relaxed) && rx.is_empty() {
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 // A failed download ends the decoder early: that's not the song ending.
+                // Nor is the place it got to the one to go on from, with a seek still waiting on that.
+                let seek = if seek_busy.load(Ordering::Acquire) { seek_done } else { seek_seq };
                 let event = match shared.as_ref().and_then(|s| s.failure()) {
-                    Some(failure) => AudioEvent::Interrupted { generation: current, at: song_pos(&song_ms), failure },
+                    Some(failure) => AudioEvent::Interrupted { generation: current, at: song_pos(&song_ms), seek, failure },
                     None => AudioEvent::Finished { generation: current },
                 };
                 let _ = events.send(event);
@@ -3776,6 +3833,60 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_counts_from_when_its_asked_for() {
+        // Nothing takes the commands: the player hasn't got to them yet.
+        let (audio, _rx) = AudioHandle::unplayed();
+        assert!(!audio.status.left_paused());
+        audio.send(AudioCmd::Pause);
+        assert!(audio.status.left_paused());
+        audio.send(AudioCmd::Resume);
+        assert!(!audio.status.left_paused());
+        audio.send(AudioCmd::Pause);
+        audio.status.play_asked();
+        assert!(!audio.status.left_paused());
+        // Silent for a hook preview, it plays on after that. Its end isn't the listener's Play either.
+        audio.status.hushed.store(true, Ordering::Relaxed);
+        assert!(!audio.status.left_paused());
+        audio.send(AudioCmd::Pause);
+        audio.send(AudioCmd::EndPreview);
+        assert!(audio.status.left_paused());
+        audio.status.play_asked();
+        audio.status.device_gone.store(true, Ordering::Relaxed);
+        assert!(audio.status.left_paused());
+    }
+
+    #[test]
+    fn a_broken_stream_goes_to_the_last_seek_asked_for() {
+        let (audio, _rx) = AudioHandle::unplayed();
+        let s = Duration::from_secs;
+        assert_eq!(audio.status.sought_since(0), None);
+        audio.send(AudioCmd::Seek(s(30)));
+        audio.send(AudioCmd::Seek(s(0)));
+        assert_eq!(audio.status.sought_since(1), Some(s(0)));
+        assert_eq!(audio.status.sought_since(2), None);
+        audio.send(AudioCmd::SeekLive { pos: s(90), at: Instant::now() });
+        assert_eq!(audio.status.sought_since(2), Some(s(90)));
+        assert_eq!(audio.status.sought_since(3), None);
+    }
+
+    #[test]
+    fn a_seek_while_a_song_waits_outlasts_the_stop_before_it() {
+        let (events, _rx) = unbounded();
+        let audio = spawn(1.0, false, Destination::default(), events, || {});
+        let s = Duration::from_secs;
+        // The engine finds the output device first, so the stop is still to come as the seek is made.
+        audio.send(AudioCmd::StopAt(s(30)));
+        audio.status.show_waiting_at(s(60));
+        audio.send(AudioCmd::SleepAt(None));
+        let up = Instant::now();
+        while !audio.tx.is_empty() {
+            assert!(up.elapsed() < s(30), "the engine never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(audio.status.position(), s(60));
+    }
+
+    #[test]
     fn the_sleep_timer_pauses_when_it_runs_out_and_not_once_called_off() {
         let (events, _rx) = unbounded();
         let audio = spawn(1.0, false, Destination::default(), events, || {});
@@ -3796,6 +3907,7 @@ mod tests {
         audio.send(AudioCmd::SleepAt(Some(Instant::now() + Duration::from_millis(30))));
         std::thread::sleep(Duration::from_millis(300));
         assert!(audio.status.hushed.load(Ordering::Relaxed));
+        assert!(audio.status.left_paused());
     }
 
     #[test]

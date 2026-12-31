@@ -1068,6 +1068,8 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
             let _ = tx.send(AudioCmd::Replace { generation, seek, decoder, at: pos, seekable });
         }
         Err(e) => match shared.failure() {
+            // Another spot was picked while it waited: that seek's outcome counts, not this one's.
+            Some(_) if pending.lock().unwrap().is_some() => {}
             Some(failure) => {
                 let _ = events.send(AudioEvent::Interrupted { generation, at: pos, failure });
             }
@@ -4006,6 +4008,21 @@ mod tests {
         assert!(seeks_without_waiting(&opus));
         // YouTube's AAC file: its decoder has read all of it already.
         assert!(seeks_without_waiting(&Shared::new(1, 0, None, false, false)));
+    }
+
+    #[test]
+    fn a_failed_seek_is_told_of_only_when_its_the_last_asked_for() {
+        let shared = Shared::new(1, 0, None, true, false);
+        shared.fail_for_test("offline", false, false);
+        let job = |secs| SeekJob { shared: shared.clone(), prepared: Prepared::default(), pos: Duration::from_secs(secs), live: None, generation: 1, seek: secs };
+        let failed = |pending: Option<SeekJob>| {
+            let ((tx, _rx), (events, told)) = (unbounded(), unbounded());
+            build_seek(job(30), &std::sync::Mutex::new(pending), &tx, &events);
+            told.try_iter().filter(|e| matches!(e, AudioEvent::Interrupted { .. })).count()
+        };
+        assert_eq!(failed(None), 1);
+        // Back to the start since: that seek has its own answer, and the app isn't to go to this one's spot.
+        assert_eq!(failed(Some(job(0))), 0);
     }
 
     #[test]

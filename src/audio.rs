@@ -441,9 +441,8 @@ impl AudioStatus {
     }
 
     fn heard_position(&self, decoded: Duration, from: Duration) -> Duration {
-        let heard = decoded.saturating_sub(self.output_latency());
-        // A new Cast stream starts at the seek point even while its burst is filling.
-        if self.cast_clock.load(Ordering::Relaxed) { heard.max(from) } else { heard }
+        // What a speaker is sent after a seek starts there, even while its buffer is filling.
+        decoded.saturating_sub(self.output_latency()).max(from)
     }
 
     /// The app's own volume while a speaker's is on the slider.
@@ -2386,7 +2385,7 @@ const DEVICE_CHECK: Duration = Duration::from_secs(1);
 
 /// How long nothing plays before the output device is let go. An open stream counts as
 /// audio playing to the OS (on Windows it keeps the computer from sleeping), even paused.
-const IDLE_CLOSE: Duration = Duration::from_secs(30);
+const IDLE_CLOSE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 pub fn spawn(volume: f32, log_volume: bool, device: Destination, events: Sender<AudioEvent>, wake: impl Fn() + Send + 'static) -> AudioHandle {
     let (tx, rx) = unbounded();
@@ -2507,9 +2506,9 @@ fn run(
     let mut sleep_rise = None;
     // Where the playing song went silent, for `silent_tail`.
     let mut quiet_from: Option<Duration> = None;
-    // Where to carry on from after a pause dropped an AirPlay speaker's buffer.
+    // Where to carry on from after a pause lost what a speaker had buffered.
     let mut rewind: Option<Duration> = None;
-    // Paused by an AirPlay 2 speaker pausing itself, which holds what it was sent.
+    // Paused by a speaker pausing itself (AirPlay 2, DLNA), which holds what it was sent.
     let mut held = false;
     // Whether the volume was the speaker's, last time round: it changes hands with the output.
     let mut on_speaker = false;
@@ -2905,6 +2904,12 @@ fn run(
                     }
                     if std::mem::take(&mut held) {
                         output.remote.as_ref().inspect(|a| a.resume());
+                        // It wouldn't pause, and dropped what it had to be silent: as below.
+                        // (Asked once it's told to play on: refusing after that, it drops
+                        // nothing.)
+                        if !output.pauses() && seek_done == seek_seq {
+                            rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
+                        }
                     }
                     // The speaker never played what it dropped at the pause: back to there.
                     if let Some(pos) = rewind.take() {
@@ -3275,14 +3280,6 @@ fn run(
         {
             output.open(tx.clone(), &status);
         }
-        // A speaker that held a pause gone (let go after a while, or another device picked):
-        // what it held is lost, so playing again goes back to what it last played.
-        if held && !output.pauses() {
-            held = false;
-            if current != 0 {
-                rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
-            }
-        }
         // The volume's the speaker's while one plays, and the players' otherwise. The slider
         // shows the speaker's own level meanwhile, the app's kept aside, and back after.
         if output.remote.is_some() != on_speaker {
@@ -3313,6 +3310,15 @@ fn run(
             output.close();
             output.device = None;
             status.remote_gone();
+        }
+        // A speaker that held a pause gone (let go of just now, or another device picked), or
+        // one that wouldn't pause after all: what it held is lost, so playing again goes back
+        // to what it last played. Not with a seek still on its way: it goes on from there.
+        if held && !output.pauses() {
+            held = false;
+            if current != 0 && seek_done == seek_seq {
+                rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
+            }
         }
         if !fading.is_empty() {
             // The next song is taking too long: don't hold this one up any longer.
@@ -3528,6 +3534,9 @@ mod tests {
         status.cast_clock.store(false, Ordering::Relaxed);
         assert_eq!(status.playback_position(after, from), after);
         assert_eq!(status.lyric_latency(), Duration::from_millis(8_400));
+        // On AirPlay, nothing from before a seek is heard after it either.
+        assert_eq!(status.set_heard(from + burst, from), from);
+        assert_eq!(status.set_heard(after, from), from + Duration::from_secs(2));
     }
 
     /// ALSA as it lists a PC's outputs under PipeWire (this one's, cut down): the plugins

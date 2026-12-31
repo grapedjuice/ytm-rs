@@ -676,7 +676,13 @@ impl Session {
                         // As a speaker that can't: it's played silence, and the engine goes
                         // back to what was last heard once it plays on.
                         pauses.store(false, Ordering::Relaxed);
-                        want = Want { mode: Mode::Playing, stale: true };
+                        if let Some(v) = want.update(ctls.try_iter()) {
+                            let _ = volumes.send(v);
+                        }
+                        // Played on before it said no, it never stopped, and has it all still.
+                        if want.mode == Mode::Paused {
+                            want = Want { mode: Mode::Playing, stale: true };
+                        }
                         continue;
                     }
                     if !held {
@@ -996,6 +1002,9 @@ impl Drop for Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::{self, AudioCmd, AudioHandle};
+    use crate::destination::{Destination, Kind};
+    use crate::stream::{self, Shared};
     use std::io::{Read, Write};
     use std::net::{Shutdown, TcpListener};
 
@@ -1008,8 +1017,8 @@ mod tests {
         looks_first: bool,
         /// Doesn't know how to pause.
         only_stops: bool,
-        /// Says it can pause, and then won't.
-        wont_pause: bool,
+        /// Says it can pause, and then won't, which it says after so long.
+        wont_pause: Option<Duration>,
         /// Takes the stream a little at a time.
         sips: bool,
     }
@@ -1149,7 +1158,8 @@ mod tests {
                                         });
                                     }
                                 }
-                                "Pause" if manners.wont_pause => {
+                                "Pause" if let Some(after) = manners.wont_pause => {
+                                    std::thread::sleep(after);
                                     reply("500 Internal Server Error", &refuse(701));
                                     continue;
                                 }
@@ -1307,13 +1317,133 @@ mod tests {
 
     #[test]
     fn one_that_wont_pause_plays_silence_instead() {
-        let (fake, stream) = playing(Manners { wont_pause: true, ..Default::default() });
+        let (fake, stream) = playing(Manners { wont_pause: Some(Duration::ZERO), ..Default::default() });
         assert!(stream.pauses());
         stream.pause();
         // What it held is dropped for a new stream, and the engine told it doesn't pause: it
         // goes back to what was last heard, as on any speaker that can't.
         fake.expect(&["Set", "Play"]);
         assert!(!stream.pauses());
+    }
+
+    #[test]
+    fn one_that_wont_pause_goes_on_if_its_played_on_by_then() {
+        let (fake, stream) = playing(Manners { wont_pause: Some(Duration::from_millis(400)), ..Default::default() });
+        stream.pause();
+        std::thread::sleep(Duration::from_millis(100));
+        stream.resume();
+        // It never stopped: a new stream would skip what it has.
+        fake.told_nothing_for(1_000);
+        assert!(!stream.pauses());
+        let all = fake.hears(0, AHEAD + 40_000);
+        assert!(frames(&all).windows(2).all(|w| (1..=2).contains(&(w[1] - w[0])) || w[1] < 3), "nothing is missing");
+    }
+
+    /// A song of a minute (16-bit mono WAV) that says how far in it is: it's louder by a
+    /// hundredth of the most there is with every second.
+    fn rising() -> Vec<u8> {
+        let frames = 60 * RATE;
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + 2 * frames).to_le_bytes());
+        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        wav.extend(RATE.to_le_bytes());
+        wav.extend((2 * RATE).to_le_bytes());
+        wav.extend(b"\x02\0\x10\0data");
+        wav.extend((2 * frames).to_le_bytes());
+        wav.extend((0..frames).flat_map(|n| ((n as f32 / RATE as f32 * 327.67) as i16).to_le_bytes()));
+        wav
+    }
+
+    impl Fake {
+        /// Where in `rising` the last stream it came for starts, once there's a second of it
+        /// (its first moments fade in).
+        fn plays_from(&self) -> Option<f32> {
+            let heard = self.heard.lock().unwrap().last()?.clone();
+            let frame = *frames(heard.get(..44 + 4 * RATE as usize)?).last()?;
+            Some(frame as f32 / 327.67 - 1.0)
+        }
+    }
+
+    /// The engine playing `song` on `fake`, found on the network as `id`.
+    fn engine_on(fake: &Fake, id: &str, song: Arc<Shared>) -> AudioHandle {
+        let speaker = Speaker { id: id.into(), ..fake.found() };
+        lock(&FOUND).insert(fake.at.clone(), Found { speaker: Some(speaker), heard: Instant::now() });
+        let engine = audio::spawn(1.0, false, Destination::Remote { kind: Kind::Dlna, members: vec![id.into()] }, unbounded().0, || {});
+        let decoder = stream::decoder(song.clone(), false).unwrap();
+        engine.status.wanted_gen.store(1, Ordering::Relaxed);
+        engine.send(AudioCmd::Start { generation: 1, decoder, shared: song, at: Duration::ZERO });
+        fake.expect(&["Set", "Play"]);
+        engine
+    }
+
+    /// Waits till the engine says it's `at` in the song, or past it.
+    fn reaches(engine: &AudioHandle, at: Duration) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while engine.status.position() < at {
+            assert!(Instant::now() < until, "it's at {:?}, not {at:?}", engine.status.position());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Played on, the speaker gets the song from `from` on.
+    fn plays_on_from(engine: &AudioHandle, fake: &Fake, from: Duration) {
+        engine.send(AudioCmd::Resume);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !fake.plays_from().is_some_and(|at| (at - from.as_secs_f32()).abs() < 0.2) {
+            assert!(Instant::now() < until, "it plays on from {:?} s, not {from:?}", fake.plays_from());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The engine sends the music ahead. Paused, and played on once the speaker did what's in
+    /// `meanwhile`, the song goes on from where it was heard, not from what was sent by then.
+    fn plays_on_from_what_was_heard(manners: Manners, id: &str, meanwhile: &[&str]) {
+        let fake = Fake::new(manners);
+        let engine = engine_on(&fake, id, Shared::from_bytes(rising(), 60_000, None));
+        reaches(&engine, Duration::from_secs(2));
+        assert!(fake.plays_from().is_some_and(|at| at.abs() < 0.1), "{:?}", fake.plays_from());
+        engine.send(AudioCmd::Pause);
+        fake.expect(meanwhile);
+        plays_on_from(&engine, &fake, engine.status.position());
+    }
+
+    #[test]
+    fn a_song_paused_on_a_speaker_let_go_of_since_misses_nothing() {
+        plays_on_from_what_was_heard(Manners::default(), "letgo", &["Pause", "Stop"]);
+    }
+
+    #[test]
+    fn a_song_paused_on_a_speaker_that_wont_pause_misses_nothing() {
+        plays_on_from_what_was_heard(Manners { wont_pause: Some(Duration::ZERO), ..Default::default() }, "wontpause", &["Set", "Play"]);
+    }
+
+    /// Sought in while paused, to where the download isn't yet: it goes on from there, also if
+    /// the speaker loses what it held (before that, or while it's still to come).
+    fn plays_on_from_where_its_sought_to(manners: Manners, id: &str, before: &[&str], meanwhile: &[&str]) {
+        let (fake, wav, to) = (Fake::new(manners), rising(), Duration::from_secs(50));
+        let song = Shared::new(wav.len() as u64, 60_000, None, false, false);
+        let mut blocks: Vec<_> = song.split_for_test(&wav).into_iter().enumerate().collect();
+        let to_come = blocks.split_off(blocks.len() / 2);
+        blocks.into_iter().for_each(|(i, b)| song.put_for_test(i, b));
+        let engine = engine_on(&fake, id, song.clone());
+        reaches(&engine, Duration::from_secs(1));
+        engine.send(AudioCmd::Pause);
+        fake.expect(before);
+        engine.send(AudioCmd::Seek(to));
+        fake.expect(meanwhile);
+        to_come.into_iter().for_each(|(i, b)| song.put_for_test(i, b));
+        reaches(&engine, to);
+        plays_on_from(&engine, &fake, to);
+    }
+
+    #[test]
+    fn a_seek_while_paused_counts_on_a_speaker_let_go_of_since() {
+        plays_on_from_where_its_sought_to(Manners::default(), "soughtletgo", &["Pause"], &["Stop"]);
+    }
+
+    #[test]
+    fn a_seek_while_paused_counts_on_a_speaker_that_wont_pause() {
+        plays_on_from_where_its_sought_to(Manners { wont_pause: Some(Duration::ZERO), ..Default::default() }, "soughtwontpause", &["Set", "Play"], &[]);
     }
 
     #[test]

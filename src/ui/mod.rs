@@ -995,6 +995,8 @@ pub struct App {
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
+    /// Search results in the order YouTube Music picks for the account. Off by default.
+    personal_search: bool,
     /// Show music videos and video shelves in the Home feed.
     home_videos: bool,
     /// Render Home music video cards in 16:9 widescreen instead of 1:1 square.
@@ -1896,6 +1898,7 @@ impl App {
             album_asked: None,
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
+            personal_search: get("personal_search").is_some_and(|v| v == "1"),
             home_videos,
             home_video_widescreen: get("home_video_widescreen").is_some_and(|v| v == "1"),
             hide_explicit,
@@ -2636,7 +2639,7 @@ impl App {
 
     /// The request for a search of everything: the Spotify import's own query goes signed out.
     fn search_req(&self, q: &str) -> Req {
-        if self.xfer.signed_out_query.as_deref() == Some(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned()) }
+        if self.xfer.signed_out_query.as_deref() == Some(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned(), self.personal_search) }
     }
 
     /// The search tab shown for the search `q`: the one picked on it, while signed in.
@@ -3938,6 +3941,7 @@ impl App {
         storage.set_string("ambient_light", b(self.ambient_light));
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
+        storage.set_string("personal_search", b(self.personal_search));
         storage.set_string("home_videos", b(self.home_videos));
         storage.set_string("home_video_widescreen", b(self.home_video_widescreen));
         storage.set_string("hide_explicit", b(self.hide_explicit));

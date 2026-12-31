@@ -384,6 +384,9 @@ impl App {
                     self.cover_clip.take_if(|c| c.id == video_id && c.url.is_none());
                 }
             }
+            // Asked for before Personalized search results was switched: the one asked for
+            // since then is the one to show (`set_personal_search`).
+            Resp::Search(r) if other_order(r.personal, self.logged_in.then_some(self.personal_search)) => {}
             Resp::Search(r) => {
                 if self.smoke.as_ref() == Some(&r.query) {
                     self.smoke = None;
@@ -393,7 +396,12 @@ impl App {
                     }
                 }
                 self.search = Some(r);
-                self.loading = false;
+                // The Library or Uploads tab shown may still wait for its own answer.
+                let tab_waits = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere
+                    && super::pages::shown_results(&self.search, &self.scoped, q, self.scope_for(q)).is_none());
+                if !tab_waits {
+                    self.loading = false;
+                }
             }
             // Kept while its search is the page shown.
             Resp::SearchIn(r) if self.page == Page::Search(r.query.clone()) => {
@@ -1589,6 +1597,11 @@ impl App {
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.
         let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
+        // Signed out on that tab, its answer is dropped and the search itself shows: if it's
+        // here, nothing is waited for.
+        if !scoped && matches!(&self.page, Page::Search(q) if self.search.as_ref().is_some_and(|s| &s.query == q)) {
+            self.loading = false;
+        }
         if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads) | Page::ListenAgain(_)) {
             self.refresh();
         }
@@ -1648,6 +1661,12 @@ impl App {
     }
 }
 
+/// Whether a search was `asked` for in another order than the one picked `now` (`true`: the
+/// account's own). `None`, signed out: there's none to pick, so it's never another.
+fn other_order(asked: Option<bool>, now: Option<bool>) -> bool {
+    asked.zip(now).is_some_and(|(asked, now)| asked != now)
+}
+
 /// Which waits a failed request ends: the page shown's, and Home's. `load` is the page
 /// load it was asked for, `page` the page shown's load, `home` the last Home request's;
 /// that one is the page's too while Home is shown. One asked for without a load (a page
@@ -1656,6 +1675,23 @@ fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, 
     let Some(load) = load else { return (true, true) };
     let home = load == home;
     (load == page || (home && on_home), home)
+}
+
+#[cfg(test)]
+mod other_order_tests {
+    use super::other_order;
+
+    #[test]
+    fn only_a_search_in_the_order_switched_from_is_dropped() {
+        for on in [true, false] {
+            assert!(other_order(Some(!on), Some(on)));
+            assert!(!other_order(Some(on), Some(on)));
+            // Sent signed out (the Spotify import's), or signed out since.
+            assert!(!other_order(None, Some(on)));
+            assert!(!other_order(Some(on), None));
+        }
+        assert!(!other_order(None, None));
+    }
 }
 
 #[cfg(test)]

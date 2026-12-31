@@ -999,11 +999,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.painter().circle_filled(at, 8.0, theme::shade(0.8));
                     widgets::icon_turned(ui, at, icon::PIN, 10.0, Color32::WHITE, PIN_TILT);
                 }
-                // Still, even while it plays: the sidebar is nearly always on screen, and moving
-                // bars would hold the whole window at their higher frame rate.
+                // Moving only while something else has the window at the higher frame rate: the
+                // sidebar is nearly always on screen, and would hold it there.
                 if active.is_some() && play_on < 1.0 {
                     let eq_col = theme::with_alpha(Color32::WHITE, 1.0 - play_on);
-                    widgets::equalizer(ui, img.shrink(10.0), ui.input(|i| i.time), false, eq_col);
+                    widgets::equalizer_along(ui, img.shrink(10.0), ui.input(|i| i.time), active == Some(true) && app.quick_frames, eq_col);
                 }
                 if play_on > 0.0 {
                     widgets::play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, play_on));

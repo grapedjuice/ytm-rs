@@ -2673,9 +2673,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_shell_finds_a_file_however_its_path_is_written() {
-        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
         use windows::Win32::UI::Shell::SHGetPathFromIDListW;
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).unwrap() };
         let dir = std::env::temp_dir().join(format!("ytm-shell-item-{}", std::process::id()));
         let file = dir.join("AC, DC & 'Mưa' ♥.m4a");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2694,6 +2694,7 @@ mod tests {
         let (as_is, slashes, gone) = (found(&file), found(&forward), found(&dir.join("gone.m4a")));
         // As a relative YTM_DATA_DIR gives: from the working directory, not the Desktop.
         let relative = found(Path::new("./src/downloads"));
+        unsafe { CoUninitialize() };
         std::fs::remove_dir_all(&dir).unwrap();
         let as_is = as_is.unwrap();
         assert_eq!(as_is.file_name(), file.file_name());

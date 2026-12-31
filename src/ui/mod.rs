@@ -1124,6 +1124,11 @@ pub struct App {
     np_rest: bool,
     /// How much of them shows (`np_controls::rest`).
     np_controls: f32,
+    /// The same with full screen's own way counted in: what its header, and the buttons over
+    /// its lists, fade by (`nowplaying::body`).
+    np_shown: f32,
+    /// The room they leave above and below the panel, as they go.
+    np_room: [f32; 2],
     /// Where its tabs are, over the panel. `None`: there's no room for them there, and they're
     /// among the header's buttons.
     np_tabs: Option<egui::Rect>,
@@ -1301,6 +1306,9 @@ pub struct App {
     lyrics_full_rate: bool,
     /// The last frame's lyrics asked for the next at the screen's rate: `frame_pace` doesn't hold it.
     full_rate_frame: bool,
+    /// A song plays and something on screen has the window past a still page's frame rate:
+    /// the sidebar's bars move along, without asking for that rate themselves.
+    quick_frames: bool,
     lyric_prefs: lyric_prefs::Prefs,
     lyric_view: karaoke::View,
     lyric_clock: lyric_prefs::Clock,
@@ -2030,6 +2038,8 @@ impl App {
             np_look_fade: 1.0,
             np_rest: get("np_rest").is_none_or(|v| v == "1"),
             np_controls: 1.0,
+            np_shown: 1.0,
+            np_room: [0.0; 2],
             np_tabs: None,
             bar_away: 0.0,
             bar_held: 0.0,
@@ -2131,6 +2141,7 @@ impl App {
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
             lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
             full_rate_frame: false,
+            quick_frames: false,
             lyric_prefs: {
                 // Downloaded files' lyrics follow the same source order and picks.
                 let p = lyric_prefs::Prefs::load(&get);
@@ -3263,6 +3274,7 @@ impl eframe::App for App {
         )
         .min(1.0);
         let np_transition = (np_shown && np_progress < 1.0) || (!np_shown && np_progress > 0.0);
+        self.quick_frames = false;
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks
@@ -3272,7 +3284,9 @@ impl eframe::App for App {
             }
         } else if np_transition || playing {
             let still = !np_transition && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self);
-            pace::repaint_after(ctx, pace::playback_gap(self.high_refresh, still));
+            let gap = pace::playback_gap(self.high_refresh, still);
+            self.quick_frames = playing && gap < pace::STILL_GAP;
+            pace::repaint_after(ctx, gap);
         } else if self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }

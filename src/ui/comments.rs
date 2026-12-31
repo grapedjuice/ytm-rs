@@ -772,6 +772,8 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
         }
     });
     ui.add_space(10.0);
+    // What the list gained below as the player bar left: scrolled to its end, it stays put.
+    let gained = app.np_room[1];
     egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false).show(ui, |ui| {
         composer(ui, st, signed_in, app.account_avatar.as_deref(), &row, acts);
         if st.sorting.is_some() {
@@ -808,7 +810,7 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
                 Node::More { token, label, depth } => more_row(ui, &state, token, label, *depth, &row, acts),
             }
         }
-        ui.add_space(24.0);
+        ui.add_space(24.0 + gained);
     });
 }
 

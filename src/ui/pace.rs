@@ -75,6 +75,9 @@ pub(super) fn repaint_after(ctx: &egui::Context, gap: Duration) {
     ctx.request_repaint_after(gap.saturating_sub(began.elapsed()));
 }
 
+/// [`playback_gap`] with nothing moving but the progress line and the time, its longest.
+pub(super) const STILL_GAP: Duration = Duration::from_millis(100);
+
 /// How long after one frame the next is due while a song plays, or Now playing opens or closes.
 pub(super) fn playback_gap(high_refresh: bool, still: bool) -> Duration {
     if high_refresh {
@@ -82,7 +85,7 @@ pub(super) fn playback_gap(high_refresh: bool, still: bool) -> Duration {
     } else if still {
         // Browsing with nothing moving but the progress line and the time: the line
         // moves a few pixels a second, about one a frame at 10 fps.
-        Duration::from_millis(100)
+        STILL_GAP
     } else {
         // The progress line and the time glide with the extrapolated position
         // (`position_smooth`), which needs a frame to show each step: at 4 fps it stepped.

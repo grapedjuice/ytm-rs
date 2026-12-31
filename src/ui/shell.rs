@@ -999,11 +999,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.painter().circle_filled(at, 8.0, theme::shade(0.8));
                     widgets::icon_turned(ui, at, icon::PIN, 10.0, Color32::WHITE, PIN_TILT);
                 }
-                // Still, even while it plays: the sidebar is nearly always on screen, and moving
-                // bars would hold the whole window at their higher frame rate.
+                // Moving only while something else has the window at the higher frame rate: the
+                // sidebar is nearly always on screen, and would hold it there.
                 if active.is_some() && play_on < 1.0 {
                     let eq_col = theme::with_alpha(Color32::WHITE, 1.0 - play_on);
-                    widgets::equalizer(ui, img.shrink(10.0), ui.input(|i| i.time), false, eq_col);
+                    widgets::equalizer_along(ui, img.shrink(10.0), ui.input(|i| i.time), active == Some(true) && app.quick_frames, eq_col);
                 }
                 if play_on > 0.0 {
                     widgets::play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, play_on));
@@ -3697,7 +3697,10 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.add_space(6.0);
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
     // The space under the current song, and the pick bar's.
-    let extra = if app.queue.index.is_some() { q.current_gap } else { 0.0 } + if picking { PICK_BAR_ROOM } else { 0.0 };
+    // In Now playing, as much as the list has gained below as the player bar left: with that at
+    // its end too, a list scrolled all the way down stays where it is.
+    let gained = if salt.starts_with("np") { app.np_room[1] } else { 0.0 };
+    let extra = if app.queue.index.is_some() { q.current_gap } else { 0.0 } + if picking { PICK_BAR_ROOM } else { 0.0 } + gained;
     let area = queue_area(ui, salt, at, app.queue.entries.len(), extra);
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
@@ -3768,6 +3771,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         } else if show_reshuffle {
             ui.add_space(52.0);
         }
+        ui.add_space(gained);
     });
     if let Some((i, pick)) = picked_click {
         app.queue.sel.click(i, pick);
@@ -3788,11 +3792,19 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
 fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
     let smart = app.smart_shuffle;
     let mut clicked = false;
+    // In Now playing it leaves with the other controls, from where it is.
+    let np = salt.starts_with("np");
+    let shown = if np { app.np_shown } else { 1.0 };
+    if shown <= 0.02 {
+        return;
+    }
+    let area = if np { area.with_max_y(area.bottom() - app.np_room[1]) } else { area };
     egui::Area::new(egui::Id::unique(("queue-reshuffle-pill", salt)))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(pos2(area.center().x, area.bottom() - 14.0))
         .show(ctx, |ui| {
+            ui.set_opacity(shown);
             let label = crate::tr!("player-reshuffle");
             let font = theme::semibold(13.0);
             let galley = ui.painter().layout_no_wrap(label.to_owned(), font, theme::text());

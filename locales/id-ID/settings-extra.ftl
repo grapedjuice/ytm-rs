@@ -27,12 +27,38 @@ themes-installed = Terpasang
 themes-remove = Hapus
 themes-update-available = Pembaruan tersedia
 themes-import = Impor file tema
+themes-community = Tema dari komunitas
+# The two lists of them: the most downloaded and the newest.
+themes-popular = Populer
+themes-new = Terbaru
+themes-show-more = Tampilkan lebih banyak
+themes-all-installed = Anda sudah memiliki semua tema ini.
 themes-browse = Jelajahi semua tema
 themes-downloads =
     { $count ->
        *[other] { $count } unduhan
     }
 themes-by-and-downloads = oleh { $name } · { $downloads }
+# { $age }: how long a theme has been out, one of the themes-age- messages.
+themes-by-and-age = oleh { $name } · { $age }
+themes-age-today = hari ini
+themes-age-yesterday = kemarin
+themes-age-days =
+    { $count ->
+       *[other] { $count } hari lalu
+    }
+themes-age-weeks =
+    { $count ->
+       *[other] { $count } minggu lalu
+    }
+themes-age-months =
+    { $count ->
+       *[other] { $count } bulan lalu
+    }
+themes-age-years =
+    { $count ->
+       *[other] { $count } tahun lalu
+    }
 themes-link-install = Pasang tema ini
 themes-applied = Tema { $name } diterapkan
 themes-installed-toast = { $name } terpasang

@@ -456,7 +456,8 @@ fn resolve_sync_seek(mode: SyncMode, pending: bool, live: bool, off_ms: i64, fad
     }
     let effective = if mode == SyncMode::Force || pending { SyncMode::Force } else { mode };
     if effective == SyncMode::Force && fading {
-        return (false, true);
+        let seek = guest_needs_seek(live, off_ms, true);
+        return (seek, !seek);
     }
     let seek = match effective {
         SyncMode::Normal => guest_needs_seek(live, off_ms, fading),
@@ -821,12 +822,6 @@ fn latency_row(app: &mut App, ui: &mut Ui) {
     let mut v = displayed as f32;
     let mut commit = false;
     setting_row_wide(ui, crate::tr!("jam-latency"), Some(crate::tr!("jam-latency-desc")), 340.0, |ui| {
-        if displayed != 0 && pill(ui, crate::tr!("extra-reset"), None, false).clicked() {
-            v = 0.0;
-            app.jam.latency_preview = None;
-            app.jam.latency_ms = 0;
-            commit = true;
-        }
         let ms = if displayed == 0 {
             "0".to_owned()
         } else {
@@ -834,27 +829,25 @@ fn latency_row(app: &mut App, ui: &mut Ui) {
         };
         let label = crate::tr!("jam-latency-ms", ms = ms);
         ui.add_sized([58.0, 20.0], egui::Label::new(RichText::new(label).font(theme::semibold(13.0)).color(theme::text_dim())));
-        let resp = ui
-            .push_id("jam_latency_slider", |ui| {
-                slider_track(
-                    ui,
-                    &mut v,
-                    (-LATENCY_MAX_MS as f32, LATENCY_MAX_MS as f32, LATENCY_STEP_MS as f32),
-                    Some(0.0),
-                    160.0,
-                    crate::tr!("jam-latency"),
-                )
-            })
-            .inner;
+        let resp = slider_track(
+            ui,
+            &mut v,
+            (-LATENCY_MAX_MS as f32, LATENCY_MAX_MS as f32, LATENCY_STEP_MS as f32),
+            Some(0.0),
+            160.0,
+            crate::tr!("jam-latency"),
+        );
         if resp.dragged() && !resp.drag_stopped() {
             app.jam.latency_preview = Some(clamp_latency_ms(v.round() as i32));
-        } else if resp.drag_stopped() {
+        } else if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
             app.jam.latency_preview = None;
             app.jam.latency_ms = clamp_latency_ms(v.round() as i32);
             commit = true;
-        } else if resp.changed() && !resp.dragged() {
+        }
+        // Keep Reset after the slider so showing or hiding it never shifts the slider's ID.
+        if displayed != 0 && pill(ui, crate::tr!("extra-reset"), None, false).clicked() {
             app.jam.latency_preview = None;
-            app.jam.latency_ms = clamp_latency_ms(v.round() as i32);
+            app.jam.latency_ms = 0;
             commit = true;
         }
     });
@@ -1848,8 +1841,10 @@ mod play_now_tests {
     fn pending_force_sync_waits_out_crossfade_and_live_clears_it() {
         use super::{SyncMode, resolve_sync_seek};
 
-        // Reset during a crossfade stays pending and does not seek until it ends.
+        // Reset during a crossfade stays pending and does not seek until it ends,
+        // unless the host jumped far enough to override the crossfade.
         assert_eq!(resolve_sync_seek(SyncMode::Force, false, false, 500, true, false), (false, true));
+        assert_eq!(resolve_sync_seek(SyncMode::Normal, true, false, 4_000, true, true), (true, false));
         // Force on a live stream does not seek and clears pending.
         assert_eq!(resolve_sync_seek(SyncMode::Force, true, true, 60_000, false, true), (false, false));
         // Normal/Settle with pending promoted to a forced seek once not fading.

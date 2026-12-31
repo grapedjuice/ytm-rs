@@ -961,7 +961,7 @@ impl App {
         if restarts_live_on_resume(self.is_live(), self.playing(), self.buffering) {
             self.video = None;
             self.play_current_at(Duration::ZERO, false);
-        } else if !self.is_live() {
+        } else if !self.is_live() || self.playing() {
             self.audio.send(AudioCmd::Resume);
         }
     }

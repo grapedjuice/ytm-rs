@@ -1047,7 +1047,8 @@ impl LivePipe {
 
     fn rewind(&self, seq: u64) {
         let mut state = self.state.lock().unwrap();
-        state.queue.clear();
+        // Keep terminal Ended/Failed items so a rewind after the fetcher exits cannot deadlock pop().
+        state.queue.retain(|item| !matches!(item, LiveItem::Segment { .. }));
         state.rewind_to = Some(seq);
         self.cv.notify_all();
     }
@@ -1293,28 +1294,31 @@ fn run_live_hls(mut kind: Kind, stream: &VideoStream, mut http: reqwest::Client,
                         for (sample, unit) in samples.iter_mut().zip(&units) {
                             sample.pts = active_anchor.map(unit.pts);
                         }
-                        for sample in &samples {
-                            let Some(data) = bytes.get(sample.at..sample.at + sample.size) else { break };
-                            let clock = status.position_smooth().as_secs_f64();
-                            if (sample.pts < clock - LATE || sample.pts <= reached.skip_to) && disposable(data, 4) {
-                                continue;
-                            }
-                            let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
-                            match halted(decoder.send(&annex_b(data, 4), sample.pts, put_up)) {
-                                None => {}
-                                Some(Halt::Stop) => return Ok(()),
-                                Some(Halt::Seek(_)) => {}
-                                Some(Halt::Failed(e)) => {
-                                    if kind != Kind::OpenH264 {
-                                        log::warn!("video: {kind} failed on live segment {seq} ({e:#}); on with {}", Kind::OpenH264);
-                                        kind = Kind::OpenH264;
-                                        decoder = new_decoder(&mut kind, &track)?;
-                                        reached.go_over_again(clock);
-                                        break;
+                        'segment: loop {
+                            for sample in &samples {
+                                let Some(data) = bytes.get(sample.at..sample.at + sample.size) else { break };
+                                let clock = status.position_smooth().as_secs_f64();
+                                if (sample.pts < clock - LATE || sample.pts <= reached.skip_to) && disposable(data, 4) {
+                                    continue;
+                                }
+                                let put_up = |picture: Planes<'_>, pts| put_up_live(picture, pts, clock, track.colors, shared, &mut reached);
+                                match halted(decoder.send(&annex_b(data, 4), sample.pts, put_up)) {
+                                    None => {}
+                                    Some(Halt::Stop) => return Ok(()),
+                                    Some(Halt::Seek(_)) => {}
+                                    Some(Halt::Failed(e)) => {
+                                        if kind != Kind::OpenH264 {
+                                            log::warn!("video: {kind} failed on live segment {seq} ({e:#}); on with {}", Kind::OpenH264);
+                                            kind = Kind::OpenH264;
+                                            decoder = new_decoder(&mut kind, &track)?;
+                                            reached.go_over_again(clock);
+                                            continue 'segment;
+                                        }
+                                        return Err(e);
                                     }
-                                    return Err(e);
                                 }
                             }
+                            break;
                         }
                     }
                 }
@@ -3651,5 +3655,20 @@ mod tests {
         assert!(second.pts > first.pts);
         assert!(polls.load(Ordering::Relaxed) >= 4);
         drop(player);
+    }
+
+    #[test]
+    fn live_pipe_rewind_keeps_terminal_ended_item() {
+        let shared = Shared::default();
+        let pipe = LivePipe::new();
+        pipe.push(LiveItem::Segment { seq: 10, first: 10, target_duration_s: 5.0, reset_decoder: false, data: bytes::Bytes::new() });
+        pipe.push(LiveItem::Ended);
+
+        pipe.rewind(9);
+
+        assert_eq!(pipe.take_rewind(), Some(9));
+        assert!(matches!(pipe.pop(&shared), Some(LiveItem::Ended)));
+        pipe.close();
+        assert!(pipe.pop(&shared).is_none());
     }
 }

@@ -731,12 +731,15 @@ pub fn show_file(path: &Path) {
 /// (#1619). On its own thread: the shell needs COM there, and can keep it waiting.
 #[cfg(windows)]
 fn with_shell(open: impl FnOnce() -> windows::core::Result<()> + Send + 'static) {
-    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     std::thread::spawn(move || {
-        // SAFETY: COM on this thread only, for the shell calls in `open`.
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        // SAFETY: COM on this thread only, for the shell calls in `open`; undone after them.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
         if let Err(e) = open() {
             log::warn!("couldn't open a folder: {e}");
+        }
+        if com {
+            unsafe { CoUninitialize() };
         }
     });
 }

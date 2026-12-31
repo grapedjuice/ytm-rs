@@ -27,6 +27,11 @@ themes-installed = Instalados
 themes-remove = Quitar
 themes-update-available = Actualización disponible
 themes-import = Importar archivo de tema
+themes-community = Temas de la comunidad
+themes-popular = Populares
+themes-new = Nuevos
+themes-show-more = Mostrar más
+themes-all-installed = Ya tienes todos estos temas.
 themes-browse = Explorar todos los temas
 themes-downloads =
     { $count ->
@@ -34,6 +39,29 @@ themes-downloads =
        *[other] { $count } descargas
     }
 themes-by-and-downloads = de { $name } · { $downloads }
+themes-by-and-age = de { $name } · { $age }
+themes-age-today = hoy
+themes-age-yesterday = ayer
+themes-age-days =
+    { $count ->
+        [one] hace { $count } día
+       *[other] hace { $count } días
+    }
+themes-age-weeks =
+    { $count ->
+        [one] hace { $count } semana
+       *[other] hace { $count } semanas
+    }
+themes-age-months =
+    { $count ->
+        [one] hace { $count } mes
+       *[other] hace { $count } meses
+    }
+themes-age-years =
+    { $count ->
+        [one] hace { $count } año
+       *[other] hace { $count } años
+    }
 themes-link-install = Instalar este tema
 themes-applied = Tema { $name } aplicado
 themes-installed-toast = Se instaló { $name }

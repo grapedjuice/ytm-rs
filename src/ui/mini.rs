@@ -1866,10 +1866,13 @@ impl Mini {
                 }
                 (Some(p), _) if self.visible(p, frame, pad()) => p,
                 (_, here) => {
-                    let scale = here.map_or(1.0, |h| h.scale);
+                    let fallback = self.full.map(|(p, _)| p).or(here);
+                    let scale = fallback.map_or(1.0, |h| h.scale);
                     // Not Windows: the bottom right of the full window, where the player bar was.
+                    // Use `self.full` (recorded before the zoom changed) rather than `now_place`,
+                    // which still pairs the full window's old points with the new zoom.
                     let area = (self.screens.work_area)()
-                        .or_else(|| here.map(|h| h.rect_px(frame)))
+                        .or_else(|| fallback.map(|h| h.rect_px(frame)))
                         .unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
                     corner_place(area, frame, scale, ctx.zoom_factor())
                 }
@@ -4767,6 +4770,44 @@ mod tests {
         assert!(pip_175.x * 1.75 >= SECOND.left() - 1.0);
         assert!(pip_175.x * 1.75 + VIDEO_SIZE.x * 1.75 <= SECOND.right() + 1.0);
         assert!(pip_175.y * 1.75 + VIDEO_SIZE.y * 1.75 <= SECOND.bottom() + 1.0);
+        set_video_active(false);
+    }
+
+    #[test]
+    fn first_open_without_work_area_uses_full_window_pre_zoom_bounds() {
+        let screens = Screens { on_a_monitor: |_| true, work_area: || None, work_area_for: |_, _| None };
+        let full_outer = Rect::from_min_size(pos2(700.0, 100.0), vec2(1200.0, 800.0));
+
+        for (video, size) in [(false, SIZE), (true, VIDEO_SIZE)] {
+            let ctx = egui::Context::default();
+            let mut mini = Mini::load(|_: &str| None);
+            mini.screens = screens;
+            mini.set_scale(1.5);
+            assert!(mini.place.is_none() && mini.video_place.is_none());
+
+            // Frame 1: `toggle` records `self.full` at zoom 1.0 and queues zoom 1.5.
+            let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+                mini.toggle(ui.ctx(), 0.0, video);
+                mini.tick(ui.ctx(), 0.0, false);
+            });
+            out.textures_delta.clear();
+
+            // Frame 2: `zoom_factor` is now 1.5 while `outer_rect` is still in the old 1.0
+            // points. Without a saved place or `work_area`, `resize` must place the mini
+            // player inside the full window's true pre-zoom bounds (700..1900, 100..900).
+            let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+                assert!((ui.ctx().zoom_factor() - 1.5).abs() < 0.001);
+                mini.tick(ui.ctx(), 0.02, false);
+            });
+            out.textures_delta.clear();
+            let pos = moves(&out).into_iter().last().expect("first open should send OuterPosition");
+            let right_px = (pos.x + size.x) * 1.5;
+            let bottom_px = (pos.y + size.y) * 1.5;
+            assert!(pos.x * 1.5 >= full_outer.left() - 1.0);
+            assert!((right_px - (full_outer.right() - MARGIN)).abs() <= 2.0, "right_px={right_px}, expected {}", full_outer.right() - MARGIN);
+            assert!(pos.y * 1.5 >= full_outer.top() - 1.0);
+            assert!((bottom_px - (full_outer.bottom() - MARGIN)).abs() <= 2.0, "bottom_px={bottom_px}, expected {}", full_outer.bottom() - MARGIN);
+        }
         set_video_active(false);
     }
 }

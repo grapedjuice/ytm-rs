@@ -385,7 +385,10 @@ impl App {
                     if let Some(s) = stream.as_ref().filter(|s| s.width > 0 && s.height > 0) {
                         self.video_size = Some((video_id.clone(), egui::vec2(s.width as f32, s.height as f32)));
                     }
-                    *player = stream.map(|s| crate::video::Player::start(s, self.audio.status.clone(), self.backend.video_refresher(video_id, max_height), self.backend.visionos_hls_flag()));
+                    *player = stream.map(|s| {
+                        let refresh = self.backend.video_refresher(video_id, max_height, s.made_for.clone());
+                        crate::video::Player::start(s, self.audio.status.clone(), refresh, self.backend.visionos_hls_flag())
+                    });
                     if none {
                         // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;

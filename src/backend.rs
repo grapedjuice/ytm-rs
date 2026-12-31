@@ -1560,8 +1560,8 @@ pub struct Backend {
     music_premium: Arc<std::sync::atomic::AtomicBool>,
     /// Explicit songs are hidden: a music video's song version has to be clean.
     clean: Arc<std::sync::atomic::AtomicBool>,
-    /// The visionOS player's file URLs were refused past 1 MiB this session (YouTube
-    /// wants a PO token for them on this network): songs play from its HLS segments.
+    /// The visionOS player's file URLs were refused past 1 MiB this session, fresh ones too
+    /// (with new visitor IDs, where there were any): songs play from its HLS segments.
     visionos_hls: Arc<std::sync::atomic::AtomicBool>,
     /// Sources whose stream of a song was refused lately: it reopens from the next one.
     refusals: Arc<Refusals>,
@@ -3963,12 +3963,6 @@ impl Backend {
         self.rt.spawn(async move {
             stream::download(this.http(), s.media, s.user_agent, buffer.clone(), refresh).await;
             this.keep_on_disk(id.clone(), buffer.clone(), epoch);
-            // Fresh visionOS file URLs refused too: YouTube wants a PO token for them
-            // here, past the first MiB. Its HLS segments play without one; the song
-            // goes on from those, as does the rest of the session.
-            if source == Source::VisionOs && buffer.refused() && !this.visionos_hls.swap(true, Ordering::Relaxed) {
-                log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
-            }
             if buffer.refusal_told() {
                 this.go_on_elsewhere(&id, buffer).await;
             }
@@ -4048,7 +4042,9 @@ impl Backend {
             log::warn!("{id}: {source:?} {} its stream; trying the next source from now on", if for_good { "refused" } else { "broke off" });
             // Nor is a yt-dlp answer for it reused.
             runs.forget(&id);
-            // visionOS's HLS, next in line, goes before its file once the song reopens.
+            // Its file was refused at each fresh URL too. visionOS's HLS, which plays with any
+            // visitor ID, goes before its file once the song reopens, and for the rest of the
+            // session.
             if source == Source::VisionOs && !hls.swap(true, Ordering::Relaxed) {
                 log::warn!("visionOS file streams are refused here past 1 MiB; playing HLS from now on");
             }
@@ -4077,22 +4073,14 @@ impl Backend {
     /// Resolves a fresh URL from the same source and format, for a download that got a 403.
     fn refresher(&self, source: Source, video_id: &str, stream: &ResolvedStream) -> stream::Refresh {
         let (this, id) = (self.clone(), video_id.to_owned());
-        let (opus, size) = (stream.opus, stream.size);
-        let starts = stream.starts.as_deref().map(Arc::<[f64]>::from);
-        Arc::new(move || {
-            let (this, id, starts) = (this.clone(), id.clone(), starts.clone());
-            Box::pin(async move {
-                let want = if opus { Want::Opus } else { Want::Aac };
+        let want = if stream.opus { Want::Opus } else { Want::Aac };
+        refresh_with(self.api.clone(), source, video_id, stream, move || {
+            let (this, id) = (this.clone(), id.clone());
+            async move {
                 // A fresh one: not the yt-dlp answer that was refused.
                 this.ytdlp_runs.forget(&id);
-                let s = this.resolve_from(source, &id, want, &|| false).await?;
-                // The buffer is laid out for the format it started with.
-                anyhow::ensure!(s.opus == opus, "the stream changed format");
-                // A podcast host may put other ads in, which makes another file.
-                anyhow::ensure!(s.size == size, "the stream changed size");
-                anyhow::ensure!(same_segments(source, starts.as_deref(), s.starts.as_deref()), "the stream changed segment boundaries");
-                Ok(s.media)
-            })
+                this.resolve_from(source, &id, want, &|| false).await
+            }
         })
     }
 
@@ -4106,15 +4094,21 @@ impl Backend {
     /// client to fetch it with. On this runtime:
     /// the video's own only runs while its thread waits on it, and a connection of the
     /// app's made there would stall for everything else sharing it.
-    pub fn video_refresher(&self, video_id: String, max_height: u32) -> crate::video::Refresh {
+    /// `made_for`: what the video's first URL was made for.
+    pub fn video_refresher(&self, video_id: String, max_height: u32, made_for: Option<Arc<innertube::MadeFor>>) -> crate::video::Refresh {
         let this = self.clone();
+        let latest = Arc::new(std::sync::Mutex::new(made_for));
         Box::new(move |refused| {
             // Or the same URL would come back.
             this.listed.forget_refused(&video_id, refused);
-            let (backend, id) = (this.clone(), video_id.clone());
+            // An HLS segment, whose `expire` is in its path, isn't refused for the visitor ID.
+            let made_for = latest.lock().unwrap().clone().filter(|_| ytdlp::expires(refused).is_some());
+            let (backend, id, latest) = (this.clone(), video_id.clone(), latest.clone());
             this.rt.spawn(async move {
+                replace_refused_visitor(&backend.api, &id, made_for).await;
                 // Never canceled from here: the player ends this whole task when it stops.
                 let stream = backend.video_stream(&id, max_height, &|| false).await?;
+                latest.lock().unwrap().clone_from(&stream.made_for);
                 // After it: it may switch the proxy's exit, and the client with it.
                 Ok((crate::proxy::http_alone(), stream))
             })
@@ -4163,6 +4157,9 @@ impl Backend {
             // Saved as a tagged .m4a, .opus or .mp3, which a feed's MP3 isn't.
             anyhow::ensure!(!matches!(s.media, stream::Media::Feed(_)), "episodes of podcasts added by RSS can't be downloaded");
             let shared = s.buffer(false);
+            if source == Source::VisionOs {
+                shared.mark_visionos_file();
+            }
             self.note_refusal(&shared, source, &t.id);
             let refresh = Some(self.refresher(source, &t.id, &s));
             stream::download_behind(self.http(), s.media, s.user_agent, shared.clone(), refresh, ahead.clone()).await;
@@ -4551,7 +4548,11 @@ impl Backend {
         let vd = vd.as_str();
         let e = match ask_visionos(crate::proxy::ways(), false, |http, _| async move { innertube::video_stream(&http, video_id, vd, max_height.into()).await }).await {
             Err(e) if self.api.account().is_some() && video_elsewhere(&e) => e,
-            found => return found,
+            Err(e) => return Err(e),
+            Ok(mut s) => {
+                s.made_for = Some(Arc::new(innertube::MadeFor::new(vd.to_owned(), &s.url)));
+                return Ok(s);
+            }
         };
         match self.ytdlp_video(video_id, max_height, cancel).await {
             Ok(s) => {
@@ -4595,7 +4596,7 @@ impl Backend {
                 }
             })?;
             log::info!("yt-dlp: {video_id} video itag {}", v.itag);
-            anyhow::Ok(innertube::VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent, hls: None })
+            anyhow::Ok(innertube::VideoStream { url, itag: v.itag, size: v.size, width: v.width, height: v.height, init_end, index, user_agent: v.user_agent, hls: None, made_for: None })
         };
         listed_or_run(listed().map(pick).transpose()?, run, open, cancel).await
     }
@@ -4693,9 +4694,13 @@ impl Backend {
             user_agent: ua.to_owned(),
             loudness_db: s.loudness_db,
             opus: s.opus,
+            made_for: None,
         };
         Ok(match source {
-            Source::VisionOs => plain(self.visionos_stream(video_id, want).await?, innertube::UA, Origin::Stream),
+            Source::VisionOs => {
+                let (s, made_for) = self.visionos_stream(video_id, want).await?;
+                ResolvedStream { made_for: Some(Arc::new(made_for)), ..plain(s, innertube::UA, Origin::Stream) }
+            }
             Source::IosProducer => {
                 let vd = self.api.visitor_data(false).await?;
                 plain(innertube::ios_producer_audio_stream(&self.http(), video_id, &vd).await?, innertube::IOS_PRODUCER_UA, Origin::Stream)
@@ -4721,9 +4726,10 @@ impl Backend {
                         loudness_db: s.loudness_db,
                         opus: false,
                         info,
+                        made_for: None,
                     }
                 } else {
-                    ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false, info }
+                    ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false, info, made_for: None }
                 }
             }
             Source::WebMusic => {
@@ -4782,13 +4788,13 @@ impl Backend {
                 let (segments, duration_ms) = crate::hls::safari_playlist(&self.http(), &s.url, &s.user_agent).await?;
                 let (starts, urls) = segments.into_iter().unzip();
                 let info = StreamInfo::new(Codec::Aac, s.itag, None, Origin::Stream);
-                ResolvedStream { media: stream::Media::TransportStream(urls), starts: Some(starts), size: 0, duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false, info }
+                ResolvedStream { media: stream::Media::TransportStream(urls), starts: Some(starts), size: 0, duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false, info, made_for: None }
             } else {
                 self.listed.add(video_id, asking_as, std::mem::take(&mut s.videos), std::time::SystemTime::now());
                 // yt-dlp's JSON doesn't carry YouTube's loudness figure.
                 let codec = if s.opus { Codec::Opus } else { Codec::Aac };
                 let info = StreamInfo::new(codec, s.itag, crate::quality::kbps(s.size, s.duration_ms, s.bitrate), Origin::Stream);
-                ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: s.opus, info }
+                ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: s.opus, info, made_for: None }
             },
             expires,
         ))
@@ -4830,7 +4836,7 @@ impl Backend {
         let tv::Found { stream: s, user_agent, .. } = found?;
         let expires = ytdlp::expires(&s.url);
         let info = StreamInfo::new(if s.opus { Codec::Opus } else { Codec::Aac }, Some(s.itag), crate::quality::kbps(s.size, s.duration_ms, s.bitrate), Origin::Stream);
-        Ok((ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: user_agent.to_owned(), loudness_db: s.loudness_db, opus: s.opus, info }, expires))
+        Ok((ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: user_agent.to_owned(), loudness_db: s.loudness_db, opus: s.opus, info, made_for: None }, expires))
     }
 
     async fn tv_stream(&self, player: &jsc::Player, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<tv::Found> {
@@ -4869,6 +4875,7 @@ impl Backend {
             user_agent: webmusic::UA.to_owned(),
             loudness_db: None,
             opus: false,
+            made_for: None,
         })
     }
 
@@ -4947,12 +4954,16 @@ impl Backend {
         .await
     }
 
-    async fn visionos_stream(&self, video_id: &str, want: Want) -> anyhow::Result<innertube::Stream> {
-        ask_visionos(crate::proxy::ways(), true, |http, fresh| async move {
+    /// The file, and what its URL was made for: the visitor ID of the ask that was answered.
+    async fn visionos_stream(&self, video_id: &str, want: Want) -> anyhow::Result<(innertube::Stream, innertube::MadeFor)> {
+        let (stream, visitor) = ask_visionos(crate::proxy::ways(), true, |http, fresh| async move {
             let vd = self.api.visitor_data(fresh).await?;
-            innertube::audio_stream(&http, video_id, &vd, want).await
+            Ok((innertube::audio_stream(&http, video_id, &vd, want).await?, vd))
         })
-        .await
+        .await?;
+        // After it: it may switch the way out.
+        let made_for = innertube::MadeFor::new(visitor, &stream.url);
+        Ok((stream, made_for))
     }
 
     /// Webview profile used by the sign-in window.
@@ -6025,6 +6036,45 @@ fn signed_in_retry_sources(premium: Option<bool>, refused: impl Fn(Source) -> bo
     [for_account(premium), Some(Source::YtDlp)].into_iter().flatten().filter(|&s| !refused(s)).take(most).collect()
 }
 
+/// `Backend::refresher`, with `resolve` asking `source` for `video_id`'s stream afresh.
+fn refresh_with<F>(api: Arc<ytmapi::Api>, source: Source, video_id: &str, stream: &ResolvedStream, resolve: impl Fn() -> F + Send + Sync + 'static) -> stream::Refresh
+where
+    F: Future<Output = anyhow::Result<ResolvedStream>> + Send + 'static,
+{
+    let id = video_id.to_owned();
+    let (opus, size) = (stream.opus, stream.size);
+    let starts = stream.starts.as_deref().map(Arc::<[f64]>::from);
+    // What the URL handed out last was made for: that's the one refused each time.
+    let latest = Arc::new(std::sync::Mutex::new(stream.made_for.clone()));
+    let resolve = Arc::new(resolve);
+    Arc::new(move || {
+        let (api, id, starts, latest, resolve) = (api.clone(), id.clone(), starts.clone(), latest.clone(), resolve.clone());
+        Box::pin(async move {
+            let made_for = latest.lock().unwrap().clone();
+            replace_refused_visitor(&api, &id, made_for).await;
+            let s = resolve().await?;
+            // The buffer is laid out for the format it started with.
+            anyhow::ensure!(s.opus == opus, "the stream changed format");
+            // A podcast host may put other ads in, which makes another file.
+            anyhow::ensure!(s.size == size, "the stream changed size");
+            anyhow::ensure!(same_segments(source, starts.as_deref(), s.starts.as_deref()), "the stream changed segment boundaries");
+            *latest.lock().unwrap() = s.made_for;
+            Ok(s.media)
+        })
+    })
+}
+
+/// A URL of `video_id` got a 403, and visionOS is about to be asked for another: with a new
+/// visitor ID, if `made_for` says it was refused for the one it had (`None`: it isn't a
+/// visionOS file's). One that ran out, or was another address's, says nothing of the ID, and
+/// a new one may well be worse.
+async fn replace_refused_visitor(api: &ytmapi::Api, video_id: &str, made_for: Option<Arc<innertube::MadeFor>>) {
+    let Some(old) = made_for.filter(|m| m.visitor_refused(crate::unix_secs(), crate::proxy::exit())) else { return };
+    if api.other_visitor(&old.visitor).await != old.visitor {
+        log::info!("{video_id}: visionOS's file was refused partway; going on with a new visitor ID");
+    }
+}
+
 /// What the visionOS player gives `ask`, which gets the client to use and whether to take a
 /// new visitor ID. `again`: should it fail, ask once more with a new one. Where YouTube turns
 /// this connection down over IPv4, it's asked over IPv6 first; where it only didn't answer in
@@ -6649,6 +6699,8 @@ struct ResolvedStream {
     opus: bool,
     /// What it is, for Song info.
     info: crate::quality::StreamInfo,
+    /// A visionOS file: what its URL was made for.
+    made_for: Option<Arc<innertube::MadeFor>>,
 }
 
 impl ResolvedStream {
@@ -7747,6 +7799,124 @@ mod resolve_tests {
         // So do the clients of what's playing.
         assert_eq!(yt.play().await.unwrap_or(Over::Unknown), Over::V4);
         assert_eq!(player(playing).await.unwrap(), Over::V4);
+    }
+
+    /// googlevideo on this machine: a song's file, refused past its first block to the visitor
+    /// IDs (`v` in the URL) not in `good`.
+    async fn media_server(good: &'static [&'static str]) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/file?v=", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut request = vec![0; 4096];
+                    let n = s.read(&mut request).await.unwrap_or(0);
+                    let request = String::from_utf8_lossy(&request[..n]).into_owned();
+                    let part = |after: &str| request.split_once(after).map(|(_, rest)| rest.split(['&', ' ']).next().unwrap_or_default().to_owned()).unwrap_or_default();
+                    let (id, range) = (part("?v="), part("range="));
+                    let Some((from, to)) = range.split_once('-').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))) else { return };
+                    if from == 0 || good.contains(&id.as_str()) {
+                        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", to - from + 1).as_bytes()).await;
+                        let _ = s.write_all(&vec![0; to - from + 1]).await;
+                    } else {
+                        let _ = s.write_all(FORBIDDEN.as_bytes()).await;
+                    }
+                });
+            }
+        });
+        base
+    }
+
+    /// A visionOS file at `base`, its URL made with `visitor`.
+    fn visionos_file(base: &str, visitor: String) -> ResolvedStream {
+        let url = format!("{base}{visitor}");
+        ResolvedStream {
+            made_for: Some(Arc::new(innertube::MadeFor::new(visitor, &url))),
+            media: stream::Media::File(url),
+            starts: None,
+            size: 1 << 20,
+            duration_ms: 60_000,
+            user_agent: "agent".into(),
+            loudness_db: None,
+            opus: true,
+            info: crate::quality::StreamInfo::new(crate::quality::Codec::Opus, Some(251), None, crate::quality::Origin::Stream),
+        }
+    }
+
+    /// Plays that file through as the app does, where only `good` visitor IDs get all of it:
+    /// how it ended, and the visitor ID each URL was made with.
+    async fn play_visionos_file(good: &'static [&'static str]) -> (Arc<Shared>, Vec<String>) {
+        let (api, _page) = ytmapi::TestPage::api().await;
+        let (api, base) = (Arc::new(api), media_server(good).await);
+        let first = api.visitor_data(false).await.unwrap();
+        let used = Arc::new(std::sync::Mutex::new(vec![first.clone()]));
+        let s = visionos_file(&base, first);
+        let refresh = refresh_with(api.clone(), Source::VisionOs, "id", &s, {
+            let used = used.clone();
+            move || {
+                let (api, used, base) = (api.clone(), used.clone(), base.clone());
+                async move {
+                    let visitor = api.visitor_data(false).await?;
+                    used.lock().unwrap().push(visitor.clone());
+                    Ok(visionos_file(&base, visitor))
+                }
+            }
+        });
+        let shared = s.buffer(false);
+        shared.mark_visionos_file();
+        shared.on_refused(|for_good| assert!(for_good));
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(20), stream::download(http, s.media, s.user_agent, shared.clone(), Some(refresh))).await.expect("the download goes on");
+        let used = used.lock().unwrap().clone();
+        (shared, used)
+    }
+
+    #[tokio::test]
+    async fn a_file_refused_for_its_visitor_id_plays_with_another() {
+        // The second is refused too: it's that one that's replaced then, not the first again.
+        let (shared, used) = play_visionos_file(&["id-3"]).await;
+        assert_eq!(used, ["id-1", "id-2", "id-3"]);
+        assert!(shared.is_complete() && shared.error().is_none() && !shared.refusal_told());
+        // None is any good: on record, which is what has it play from HLS.
+        let (shared, used) = play_visionos_file(&[]).await;
+        assert_eq!(used, ["id-1", "id-2", "id-3", "id-4", "id-5"]);
+        assert!(shared.refusal_told());
+    }
+
+    #[tokio::test]
+    async fn a_403_with_another_reason_keeps_the_visitor_id() {
+        let (api, page) = ytmapi::TestPage::api().await;
+        api.visitor_data(false).await.unwrap();
+        let url = |expires: u64| format!("https://rr1---sn-a.googlevideo.com/videoplayback?expire={expires}&itag=251");
+        let (now, exit) = (crate::unix_secs(), crate::proxy::exit());
+        let made_for = Arc::new(innertube::MadeFor::new("id-1".into(), &url(now + 3600)));
+        assert!(made_for.visitor_refused(now, exit));
+        // Made for another address than the one in use now.
+        assert!(!made_for.visitor_refused(now, exit + 1));
+        // It ran out, or it isn't visionOS's.
+        for made_for in [Some(Arc::new(innertube::MadeFor::new("id-1".into(), &url(now - 1)))), None] {
+            replace_refused_visitor(&api, "id", made_for).await;
+            assert_eq!((api.visitor_data(false).await.unwrap().as_str(), page.reads()), ("id-1", 1));
+        }
+        replace_refused_visitor(&api, "id", Some(made_for)).await;
+        assert_eq!((api.visitor_data(false).await.unwrap().as_str(), page.reads()), ("id-2", 2));
+    }
+
+    /// One 403 and a refresh that failed (the network, say) leave the next songs in Opus;
+    /// fresh URLs refused as well have them play from HLS.
+    #[test]
+    fn only_a_file_refused_for_good_puts_the_session_on_hls() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-refusal-{}", uuid::Uuid::new_v4()));
+        let backend = Backend::new(dir.clone(), crossbeam_channel::unbounded().0, AudioHandle::unplayed().0, Arc::new(|| {})).unwrap();
+        for for_good in [false, true] {
+            let shared = Shared::new(1, 0, None, true, false);
+            backend.note_refusal(&shared, Source::VisionOs, "id");
+            shared.fail_for_test("range 0-0: 403 Forbidden", true, for_good);
+            assert_eq!((backend.visionos_hls.load(Ordering::Relaxed), backend.refused("id", Source::VisionOs)), (for_good, for_good));
+        }
+        drop(backend);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The signed-in player's turn, with what it comes to: `None` signed out.

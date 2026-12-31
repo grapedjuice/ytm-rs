@@ -1,9 +1,9 @@
 //! HLS audio comes as Apple's packed audio (an ID3 timestamp followed by ADTS
 //! frames) or as AAC multiplexed into Safari's MPEG-TS video segments.
 //!
-//! The visionOS player's progressive URLs are refused past 1 MiB where YouTube asks
-//! that client for a PO token (an experiment some networks get, Oct 2026); its HLS
-//! segments aren't. The segments are the buffer's blocks (`stream::Shared::segmented`),
+//! The visionOS player's progressive URLs are refused past 1 MiB with some of the visitor
+//! IDs YouTube gives out (Dec 2026); its HLS segments aren't, so they play where a few new
+//! IDs in a row didn't help. The segments are the buffer's blocks (`stream::Shared::segmented`),
 //! and this reads their frames in order and decodes them with Symphonia's AAC decoder.
 
 mod transport;

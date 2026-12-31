@@ -4,8 +4,9 @@
 //! signature deobfuscation nor a PO token, and googlevideo serves every byte range for
 //! them; the web clients' streams need a PO token or get cut off after 1 MiB, so this
 //! is the path for everyone except signed-in Premium accounts (see `webmusic.rs`).
-//! Some networks get a YouTube experiment that cuts this client's file URLs off at
-//! 1 MiB too (Nov 2026); its HLS segments still play there (`hls_audio`, `hls.rs`).
+//! About one in three of the visitor IDs YouTube gives out gets this client's file URLs cut
+//! off at 1 MiB too (Dec 2026): another ID plays them (`MadeFor`), and its HLS segments play
+//! with any (`hls_audio`, `hls.rs`).
 //! Mirrors yt-dlp's `visionos` client definition; update together if YouTube changes it.
 
 use serde_json::{Value, json};
@@ -38,6 +39,31 @@ pub struct Stream {
     pub itag: u32,
     /// What the format's metadata gives as its bitrate (bps), average first.
     pub bitrate: Option<u64>,
+}
+
+/// What the URL of a visionOS file was made for. YouTube refuses the file past its first
+/// minute or so to some of the visitor IDs it gives out: the same ones each time, for nearly
+/// every song.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MadeFor {
+    pub visitor: String,
+    /// The way out (`proxy::exit`): from another address the URL is refused.
+    exit: u32,
+    /// When it stops working (Unix time, s).
+    expires: Option<u64>,
+}
+
+impl MadeFor {
+    /// For a `url` YouTube just gave `visitor`, over the way out in use now.
+    pub fn new(visitor: String, url: &str) -> Self {
+        Self { visitor, exit: crate::proxy::exit(), expires: crate::ytdlp::expires(url) }
+    }
+
+    /// Whether a 403 at `now` (Unix time, s), with `exit` the way out, is for the visitor ID:
+    /// the URL hasn't run out, and is still this address's.
+    pub fn visitor_refused(&self, now: u64, exit: u32) -> bool {
+        self.exit == exit && self.expires.is_none_or(|at| now < at)
+    }
 }
 
 /// A format's bitrate (bps) by its metadata: the average one where it gives that.
@@ -251,7 +277,7 @@ pub struct HlsLive {
 }
 
 /// The AAC stream as HLS segments: what plays where YouTube cuts the visionOS player's
-/// progressive URLs off at 1 MiB without a PO token (see `hls.rs`), or for live broadcasts.
+/// progressive URLs off at 1 MiB with each visitor ID tried (see `hls.rs`), or for live broadcasts.
 pub struct HlsStream {
     /// Each segment's start (s) and URL.
     pub segments: Vec<(f64, String)>,
@@ -403,6 +429,8 @@ pub struct VideoStream {
     /// The player's HLS master playlist, where the file's URL is refused partway (see
     /// [`hls_video`]); `None` for a stream from elsewhere.
     pub hls: Option<String>,
+    /// What its URL was made for; `None` for a stream from elsewhere.
+    pub made_for: Option<std::sync::Arc<MadeFor>>,
 }
 
 /// The player plays the video, but has no H.264 of it.
@@ -428,7 +456,7 @@ fn pick_video(formats: &[Value], max_height: u64) -> Option<VideoStream> {
         .max_by_key(|f| (f["height"].as_u64(), std::cmp::Reverse(f["fps"].as_u64())))
         .and_then(|f| {
             let (_, init_end) = range(&f["initRange"])?;
-            Some(VideoStream { url: f["url"].as_str()?.to_owned(), itag: f["itag"].as_u64()? as u32, size: f["contentLength"].as_str().and_then(|n| n.parse().ok()), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])?, user_agent: UA.to_owned(), hls: None })
+            Some(VideoStream { url: f["url"].as_str()?.to_owned(), itag: f["itag"].as_u64()? as u32, size: f["contentLength"].as_str().and_then(|n| n.parse().ok()), width: f["width"].as_u64()? as u32, height: f["height"].as_u64()? as u32, init_end, index: range(&f["indexRange"])?, user_agent: UA.to_owned(), hls: None, made_for: None })
         })
 }
 

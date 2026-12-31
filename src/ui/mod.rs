@@ -3777,7 +3777,16 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        self.zoom = ctx.zoom_factor();
+        if self.mini.showing() {
+            let z = ctx.zoom_factor();
+            if (z - self.mini.scale).abs() > 0.001 {
+                self.mini.set_scale(z);
+                ctx.set_zoom_factor(self.mini.scale);
+            }
+        } else if !self.mini.switching() {
+            self.zoom = ctx.zoom_factor();
+            self.mini.seed_scale_from_main(self.zoom);
+        }
         dev::dev_script(ctx, raw);
         if self.focus_mini_active
             && self.mini.clicks_activate()

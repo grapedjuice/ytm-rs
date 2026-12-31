@@ -344,6 +344,24 @@ fn main() -> eframe::Result {
             if let Some(window) = cc.winit_window().map(Arc::downgrade) {
                 fullscreen::set_linux_shape(move |rect| window.upgrade().is_some_and(|w| w.set_input_region(rect).is_ok()));
             }
+            #[cfg(not(windows))]
+            if let Some(window) = cc.winit_window().map(Arc::downgrade) {
+                fullscreen::set_monitors(move || {
+                    window
+                        .upgrade()
+                        .map(|w| {
+                            w.available_monitors()
+                                .map(|m| {
+                                    let p = m.position();
+                                    let s = m.size();
+                                    let rect = egui::Rect::from_min_size(egui::pos2(p.x as f32, p.y as f32), egui::vec2(s.width as f32, s.height as f32));
+                                    (rect, m.scale_factor() as f32)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                });
+            }
             #[cfg(target_os = "macos")]
             if let Ok(h) = raw_window_handle::HasWindowHandle::window_handle(cc)
                 && let raw_window_handle::RawWindowHandle::AppKit(h) = h.as_raw()

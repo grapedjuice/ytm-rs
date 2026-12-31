@@ -44,7 +44,7 @@ pub const KEYS: &[&str] = &[
     // Window, mini player, tray
     "close_to_tray", "tray_click_plays", "window_on_top", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
     "mini_all_spaces", "mini_lyrics", "mini_translation", "mini_next_line", "mini_lyrics_autohide", "mini_scroll_action", "mini_cover_bg", "mini_pill_extended", "mini_pill_snap", "mini_cover_blur",
-    "mini_cover_opacity", "mini_pill_opacity",
+    "mini_cover_opacity", "mini_pill_opacity", "mini_scale",
     // Updates and Discord
     "auto_update", "update_channel", "discord_enabled", "discord",
 ];
@@ -53,7 +53,7 @@ pub const KEYS: &[&str] = &[
 /// `TEXT` and the few that `fits` names.
 const NUMBERS: &[&str] = &[
     "smart_shuffle_every", "volume_step", "video_quality", "crossfade_secs", "balance", "bg_speed", "bg_brightness", "lyric_offset", "lyric_trim_word",
-    "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity",
+    "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity", "mini_scale",
     "ratings_unlike_hold_ms", "audio_cache_gb", "sing_level",
 ];
 /// The preferences saved as a word or a short line of text.

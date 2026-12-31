@@ -274,11 +274,31 @@ mod shape {
 }
 
 /// The mini player is the video (picture in picture): a video was on show when it opened.
+#[cfg(not(test))]
 static VIDEO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static VIDEO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn set_video_active(on: bool) {
+    #[cfg(not(test))]
+    VIDEO.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    VIDEO.with(|v| v.set(on));
+}
 
 /// The mini player up, or last up, is the video.
 pub fn video_active() -> bool {
-    VIDEO.load(std::sync::atomic::Ordering::Relaxed)
+    #[cfg(not(test))]
+    {
+        VIDEO.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    {
+        VIDEO.with(|v| v.get())
+    }
 }
 
 /// The pill is this mini player: not when it's the video.
@@ -512,9 +532,16 @@ struct Screens {
     on_a_monitor: fn(Rect) -> bool,
     /// The window's monitor less the taskbar, in physical pixels.
     work_area: fn() -> Option<Rect>,
+    /// Bounds (work area on Windows, monitor rect on macOS/X11) of the monitor containing
+    /// a rectangle (physical pixels at `scale`), in physical pixels.
+    work_area_for: fn(Rect, f32) -> Option<Rect>,
 }
 
-const SYSTEM: Screens = Screens { on_a_monitor: crate::fullscreen::on_a_monitor, work_area: crate::fullscreen::work_area };
+const SYSTEM: Screens = Screens {
+    on_a_monitor: crate::fullscreen::on_a_monitor,
+    work_area: crate::fullscreen::work_area,
+    work_area_for: crate::fullscreen::work_area_for,
+};
 
 /// A remembered strip size, within the limits (they may have changed since).
 fn clamp_size(p: Place) -> Place {
@@ -541,6 +568,58 @@ fn adjust_pill_x(x: f32, old_w_px: f32, new_w_px: f32, scale: f32, area: Option<
     } else {
         x + delta
     }
+}
+
+/// Reposition a single axis when a mini player's physical extent changes (e.g. zoom change),
+/// anchoring to the nearest screen edge and clamping inside `bounds`.
+fn anchor_axis(pos: f32, old_len: f32, new_len: f32, bounds: Option<(f32, f32)>) -> f32 {
+    let delta = old_len - new_len;
+    if let Some((min, max)) = bounds {
+        let space = (max - min - old_len).max(1.0);
+        let align = ((pos - min) / space).clamp(0.0, 1.0);
+        let shifted = pos + align * delta;
+        let hi = (max - new_len).max(min);
+        shifted.clamp(min, hi)
+    } else {
+        pos
+    }
+}
+
+/// The visible outer rectangle (excluding transparent `pad_top` / `pad_bottom`) in physical pixels.
+fn visible_rect_px_pads(p: Place, frame: Vec2, pad_top: f32, pad_bottom: f32) -> Rect {
+    let ppp = p.scale * p.zoom;
+    Rect::from_min_size(pos2(p.x, p.y + pad_top * ppp), vec2((p.w + frame.x) * ppp, (p.h + frame.y - pad_top - pad_bottom) * ppp))
+}
+
+/// The visible outer rectangle (excluding symmetric transparent vertical `pad`) in physical pixels.
+fn visible_rect_px(p: Place, frame: Vec2, pad: f32) -> Rect {
+    visible_rect_px_pads(p, frame, pad, pad)
+}
+
+/// Re-anchor a mini player's `Place` when opening or resizing at `new_zoom`, keeping the
+/// visible region (excluding `pad_top` / `pad_bottom`) pinned to its nearest screen edge.
+fn reanchor_for_zoom_pads(p: Place, new_zoom: f32, frame: Vec2, pad_top: f32, pad_bottom: f32, area: Option<Rect>) -> Place {
+    if (p.zoom - new_zoom).abs() < 0.001 {
+        return p;
+    }
+    let old_ppp = p.scale * p.zoom;
+    let new_ppp = p.scale * new_zoom;
+    let old_top_px = pad_top * old_ppp;
+    let new_top_px = pad_top * new_ppp;
+    let old_w = (p.w + frame.x) * old_ppp;
+    let new_w = (p.w + frame.x) * new_ppp;
+    let old_y = p.y + old_top_px;
+    let old_h = (p.h + frame.y - pad_top - pad_bottom) * old_ppp;
+    let new_h = (p.h + frame.y - pad_top - pad_bottom) * new_ppp;
+    let new_x = anchor_axis(p.x, old_w, new_w, area.map(|a| (a.left(), a.right())));
+    let new_y = anchor_axis(old_y, old_h, new_h, area.map(|a| (a.top(), a.bottom())));
+    Place { x: new_x.round(), y: (new_y - new_top_px).round(), zoom: new_zoom, ..p }
+}
+
+/// Re-anchor a mini player's `Place` when opening or resizing at `new_zoom`, keeping the
+/// visible pill or strip pinned to whichever screen edge it is nearest to.
+fn reanchor_for_zoom(p: Place, new_zoom: f32, frame: Vec2, pad: f32, area: Option<Rect>) -> Place {
+    reanchor_for_zoom_pads(p, new_zoom, frame, pad, pad, area)
 }
 
 /// The inner size (points) for a window going to `target` at the app's zoom now. The full
@@ -586,9 +665,22 @@ fn up_next_key(index: Option<usize>, len: usize, id: impl Fn(usize) -> Option<u6
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct UpNextLift {
+    /// How far up (points) opening Up next moved the window.
+    lift: f32,
+    /// Where that left its outer corner (points).
+    at: Pos2,
+    /// Whether the window has been seen at `at` yet: X11 moves go through the WM, so
+    /// frames before it arrives still report the old position and aren't a user drag.
+    seen: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     /// Waiting for a maximized full window to come down, so its normal place is known.
     Unmaximize,
+    /// Waiting a frame for a new zoom factor to take effect before resizing the window.
+    Zoom(f32),
     /// Move and resize now.
     Resize,
     /// Moved onto a monitor with another scale: size it once the window has that scale.
@@ -699,6 +791,12 @@ pub struct Mini {
     /// How solid the pill's and the card's background is, in percent: lower, what's
     /// behind the window shows through it.
     pub pill_opacity: f32,
+    /// Independent zoom factor while in mini mode (0.75..=2.0).
+    pub scale: f32,
+    /// Whether the user has saved an explicit mini player scale (otherwise follows main zoom).
+    scale_saved: bool,
+    /// Main window zoom saved while in mini mode, restored on exit.
+    full_zoom: f32,
     /// Reused when more than one artist needs to be joined for display.
     artist_buf: String,
     /// The blurred cover texture currently made for the card's background.
@@ -745,6 +843,12 @@ pub struct Mini {
     cloaked: bool,
     /// The scale the size limits were last sent at: winit keeps them in pixels.
     limits_scale: Option<f32>,
+    /// Zoom factor seen on the previous frame; when it changes (including a clamp-back
+    /// frame after hitting the 75%/200% limits), `outer_rect` is still in the previous
+    /// frame's points.
+    last_zoom: Option<f32>,
+    /// Whether `ctx.zoom_factor()` differed from `last_zoom` on this frame.
+    zoom_changed: bool,
     screens: Screens,
     /// The full window's normal place after coming back maximized, until it's restored down.
     restored_max: Option<Place>,
@@ -757,12 +861,14 @@ pub struct Mini {
     /// The strip shows its Up next list below, the window grown for it.
     up_next: bool,
     /// The monitor's work area as last seen while the strip showed, in points like the
-    /// window's outer rectangle.
+    /// window's outer rectangle, and the `pixels_per_point` it was measured at.
     work_area: Option<Rect>,
+    work_area_ppp: f32,
     /// How far opening Up next moved the window up (points) to keep the list above the
-    /// work area's bottom, and where that left its outer corner. It moves back down as the
-    /// list closes, unless it's been moved since.
-    up_next_lift: Option<(f32, Pos2)>,
+    /// work area's bottom, where that left its outer corner, and whether the window has
+    /// been seen there yet. It moves back down as the list closes, unless dragged after
+    /// arriving.
+    up_next_lift: Option<UpNextLift>,
     /// When the card was last asked for, so the second click of a double-click on More
     /// can't land on what has grown under the pointer.
     card_at: f64,
@@ -828,6 +934,9 @@ impl Mini {
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
+            scale: get("mini_scale").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.75, 2.0),
+            scale_saved: get("mini_scale").and_then(|v| v.parse::<f32>().ok()).is_some_and(f32::is_finite),
+            full_zoom: 1.0,
             artist_buf: String::new(),
             cover_tex: None,
             pill_lyric_view: Default::default(),
@@ -850,6 +959,8 @@ impl Mini {
             shown_at: f64::NEG_INFINITY,
             cloaked: false,
             limits_scale: None,
+            last_zoom: None,
+            zoom_changed: false,
             screens: SYSTEM,
             restored_max: None,
             shape: None,
@@ -857,6 +968,7 @@ impl Mini {
             up: true,
             up_next: false,
             work_area: None,
+            work_area_ppp: 0.0,
             up_next_lift: None,
             card_at: f64::NEG_INFINITY,
             video_shape: None,
@@ -990,18 +1102,18 @@ impl Mini {
                 if lift > 0.0 {
                     let to = outer.min - vec2(0.0, lift);
                     ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
-                    self.up_next_lift = Some((lift, to));
+                    self.up_next_lift = Some(UpNextLift { lift, at: to, seen: false });
                 }
             }
         }
         self.limits(ctx, true);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(ctx.content_rect().width(), self.strip_h())));
         if !on
-            && let Some((lift, at)) = self.up_next_lift.take()
+            && let Some(lift) = self.up_next_lift.take()
             && let Some(outer) = outer
-            && !moved_since(at, outer.min)
+            && !moved_since(lift.at, outer.min)
         {
-            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(outer.min + vec2(0.0, lift)));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(outer.min + vec2(0.0, lift.lift)));
         }
     }
 
@@ -1009,7 +1121,7 @@ impl Mini {
     /// still where that left it: the place to reopen at, and to save.
     fn unlifted(&self, ctx: &egui::Context, p: Place) -> Place {
         match (self.up_next_lift, ctx.input(|i| i.viewport().outer_rect)) {
-            (Some((lift, at)), Some(outer)) if !moved_since(at, outer.min) => Place { y: p.y + (lift * ctx.pixels_per_point()).round(), ..p },
+            (Some(lift), Some(outer)) if !moved_since(lift.at, outer.min) => Place { y: p.y + (lift.lift * ctx.pixels_per_point()).round(), ..p },
             _ => p,
         }
     }
@@ -1029,6 +1141,9 @@ impl Mini {
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
+        if self.scale_saved {
+            storage.set_string("mini_scale", self.scale.to_string());
+        }
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         // The pill's own corner: the room around it in its window isn't part of its place.
         let strip = self.place.map(|p| {
@@ -1096,6 +1211,24 @@ impl Mini {
         self.scroll_action.effective() == ScrollAction::Swipe
     }
 
+    /// Set an explicit mini player scale (marks it saved so it stays independent of main zoom).
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale.clamp(0.75, 2.0);
+        self.scale_saved = true;
+    }
+
+    /// Before the user saves a mini player scale of their own, follow the main window's zoom.
+    pub fn seed_scale_from_main(&mut self, main_zoom: f32) {
+        if !self.scale_saved && main_zoom.is_finite() {
+            self.scale = main_zoom.clamp(0.75, 2.0);
+        }
+    }
+
+    /// Currently transitioning between the full window and mini player.
+    pub fn switching(&self) -> bool {
+        self.switch.is_some()
+    }
+
     /// The pill is up, on the way back included (it's drawn until the window starts
     /// changing size): the window around it is see-through.
     pub fn pill_showing(&self) -> bool {
@@ -1115,9 +1248,40 @@ impl Mini {
         }
     }
 
+    /// Work area (physical pixels) of the monitor `vis_rect` (at `scale`) is on. Uses
+    /// `work_area_for` (which resolves any monitor on Windows, macOS, and X11), falling
+    /// back to the cached logical `self.work_area` (scaled by the `work_area_ppp` it was
+    /// measured at) or the window's `work_area()` when it contains `vis_rect`.
+    fn monitor_area(&self, vis_rect: Rect, scale: f32) -> Option<Rect> {
+        let cached = || {
+            let ppp = self.work_area_ppp;
+            (ppp > 0.0)
+                .then_some(self.work_area)
+                .flatten()
+                .map(|a| Rect::from_min_max(a.min * ppp, a.max * ppp))
+                .filter(|a| a.contains(vis_rect.center()))
+        };
+        if cfg!(target_os = "macos") {
+            cached()
+                .or_else(|| (self.screens.work_area_for)(vis_rect, scale))
+                .or_else(|| (self.screens.work_area)().filter(|a| a.contains(vis_rect.center())))
+        } else {
+            (self.screens.work_area_for)(vis_rect, scale)
+                .or_else(cached)
+                .or_else(|| (self.screens.work_area)().filter(|a| a.contains(vis_rect.center())))
+        }
+    }
+
     /// The old layout stays until the window starts changing size.
     pub fn layout(&self, ctx: &egui::Context) -> Layout {
         match &self.switch {
+            Some(sw) if matches!(sw.step, Step::Zoom(_)) => {
+                if self.on {
+                    Layout::Mini
+                } else {
+                    Layout::Full
+                }
+            }
             Some(sw) if (ctx.content_rect().size() - sw.from).length() > 1.0 => Layout::Blank,
             _ if self.on => Layout::Mini,
             _ => Layout::Full,
@@ -1215,7 +1379,7 @@ impl Mini {
         }
         let to_mini = !self.on;
         if to_mini {
-            VIDEO.store(video, std::sync::atomic::Ordering::Relaxed);
+            set_video_active(video);
         }
         // The switch keeps the full window's place from here.
         self.repaired = None;
@@ -1230,10 +1394,29 @@ impl Mini {
             // floating the full-sized window prematurely.
             #[cfg(all(target_os = "linux", not(test)))]
             hypr_record_pre_mini();
+            self.full_zoom = ctx.zoom_factor();
             self.was_maximized = ctx.input(|i| i.viewport().maximized == Some(true));
             if self.was_maximized {
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
                 step = Step::Unmaximize;
+            } else {
+                // Note the full window's place at its own zoom before switching zoom.
+                self.full = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), false));
+                if (self.scale - self.full_zoom).abs() > 0.001 {
+                    ctx.set_zoom_factor(self.scale);
+                    step = Step::Zoom(self.scale);
+                }
+            }
+        } else {
+            // Note the mini player's place at its own zoom before restoring main zoom.
+            if let Some(p) = Place::current(ctx) {
+                let p = self.unlifted(ctx, clamp_size(p));
+                self.set_place(p);
+            }
+            self.up_next_lift = None;
+            if (self.full_zoom - ctx.zoom_factor()).abs() > 0.001 {
+                ctx.set_zoom_factor(self.full_zoom);
+                step = Step::Zoom(self.full_zoom);
             }
         }
         self.switch = Some(Switch { to_mini, step, since: now, from: ctx.content_rect().size() });
@@ -1383,11 +1566,61 @@ impl Mini {
     /// `fullscreen`: the app's own full screen, which winit doesn't know of.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
+        let zoom_now = ctx.zoom_factor();
+        let zoom_changed = self.last_zoom.is_some_and(|prev| (prev - zoom_now).abs() >= 0.001);
+        self.last_zoom = Some(zoom_now);
+        self.zoom_changed = zoom_changed;
+        // Skip limits/re-anchoring/place-saving while `egui` has overshot the mini scale
+        // limits (e.g. holding Ctrl+ at 200% or Ctrl- at 75%) until the clamped zoom takes
+        // effect on the next frame.
+        let zoom_mismatch = self.on && self.switch.is_none() && (zoom_now - self.scale).abs() >= 0.001;
+        let zoomed = !zoom_mismatch && self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none();
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
-        if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
+        if zoomed {
+            let new_ppp = ctx.pixels_per_point();
+            let new_zoom = zoom_now;
             self.limits(ctx, self.on);
-            // Nor through a zoom: the strip is asked for its own size again.
-            if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
+            // Anchor to the nearest screen edge before resizing on a live zoom change.
+            if self.on
+                && let Some(p) = self.place()
+                && (p.zoom - new_zoom).abs() >= 0.001
+            {
+                let f = if cfg!(target_os = "macos") || pill_now() { Vec2::ZERO } else { frame(ctx) };
+                let old_ppp = p.scale * p.zoom;
+                let up_next_open = self.up_next && !pill_active() && !video_active();
+                if up_next_open {
+                    let old_lift_px = self.up_next_lift.map_or(0.0, |l| l.lift * old_ppp);
+                    let open_place = Place { y: p.y - old_lift_px, h: self.strip_h(), ..p };
+                    let area = self.monitor_area(visible_rect_px(open_place, f, 0.0), open_place.scale);
+                    let anchored_open = reanchor_for_zoom(open_place, new_zoom, f, 0.0, area);
+                    let anchored_closed = reanchor_for_zoom(p, new_zoom, f, 0.0, area);
+                    self.set_place(anchored_closed);
+                    let to = place_pos(anchored_open, new_zoom, new_ppp);
+                    let new_lift = (anchored_closed.y - anchored_open.y).max(0.0) / new_ppp;
+                    self.up_next_lift = (new_lift > 0.5).then_some(UpNextLift { lift: new_lift, at: to, seen: false });
+                    if !crate::wayland_window() {
+                        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+                    }
+                } else {
+                    let (pad_top, pad_bottom) = if self.card && pill_now() {
+                        if self.up { (0.0, pad()) } else { (pad(), 0.0) }
+                    } else {
+                        (pad(), pad())
+                    };
+                    let area = self.monitor_area(visible_rect_px_pads(p, f, pad_top, pad_bottom), p.scale);
+                    let anchored = reanchor_for_zoom_pads(p, new_zoom, f, pad_top, pad_bottom, area);
+                    self.set_place(anchored);
+                    if !crate::wayland_window() {
+                        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(place_pos(anchored, new_zoom, new_ppp)));
+                    }
+                }
+            }
+            // Nor through a zoom: the mini player is asked for its own size again.
+            if self.on && pill_now() {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(pill_window(self.card)));
+            } else if self.on && video_active() && let Some(p) = self.video_place {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(clamp_size(p).size()));
+            } else if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(clamp_size(p).w, self.strip_h())));
             }
         }
@@ -1400,14 +1633,24 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
         }
         // Minimized, the platform says no place (and the strip's isn't one maximized).
-        if self.showing()
-            && !minimized
-            && !maximized
-            && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
-        {
-            let has_outer_rect = ctx.input(|i| i.viewport().outer_rect.is_some());
-            let p = keep_reported_pos(self.unlifted(ctx, clamp_size(p)), has_outer_rect, self.place);
-            self.set_place(p);
+        // Skip saving and lift checks on any frame where zoom differs from the previous
+        // frame's (including clamp-back frames after hitting the limits), since
+        // `outer_rect` is still in the previous zoom's points.
+        if self.showing() && !zoomed && !zoom_mismatch && !zoom_changed && !minimized && !maximized {
+            if let Some(lift) = &mut self.up_next_lift
+                && let Some(o) = ctx.input(|i| i.viewport().outer_rect)
+            {
+                if !moved_since(lift.at, o.min) {
+                    lift.seen = true;
+                } else if lift.seen {
+                    self.up_next_lift = None;
+                }
+            }
+            if let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0) {
+                let has_outer_rect = ctx.input(|i| i.viewport().outer_rect.is_some());
+                let p = keep_reported_pos(self.unlifted(ctx, clamp_size(p)), has_outer_rect, self.place());
+                self.set_place(p);
+            }
         }
         // Full screen fills the monitor whatever the zoom: no minimum then.
         let fullscreen = fullscreen || ctx.input(|i| i.viewport().fullscreen == Some(true));
@@ -1430,11 +1673,27 @@ impl Mini {
         let next = match sw.step {
             Step::Unmaximize => {
                 let down = ctx.input(|i| i.viewport().maximized != Some(true));
-                // Its normal place, at once: closing before the next step still saves it.
+                // Its normal place, at once (still at the full window's zoom): closing before
+                // the next step still saves it.
                 if down {
                     self.full = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), true));
                 }
-                (down || waited > 0.5).then_some(Step::Resize)
+                (down || waited > 0.5).then(|| {
+                    if (self.scale - self.full_zoom).abs() > 0.001 {
+                        ctx.set_zoom_factor(self.scale);
+                        Step::Zoom(self.scale)
+                    } else {
+                        Step::Resize
+                    }
+                })
+            }
+            Step::Zoom(target) => {
+                if (ctx.zoom_factor() - target).abs() < 0.001 || waited > 0.2 {
+                    sw.from = ctx.content_rect().size();
+                    Some(self.resize(ctx, to_mini))
+                } else {
+                    None
+                }
             }
             Step::Resize => Some(self.resize(ctx, to_mini)),
             #[cfg(target_os = "macos")]
@@ -1589,7 +1848,9 @@ impl Mini {
         }
         if to_mini {
             self.up_next_lift = None;
-            self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
+            if self.full.is_none() {
+                self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
+            }
             if pill_now()
                 && let Some(old_w) = self.saved_pill_w.take()
                 && let Some(p) = self.place.as_mut()
@@ -1602,6 +1863,15 @@ impl Mini {
                 let area = (self.screens.work_area)().filter(|a| a.contains(pill_center));
                 p.x = adjust_pill_x(p.x, old_w_px, pill_window(false).x * ppp, p.scale, area);
             }
+            // If mini scale changed since this place was saved, re-anchor to the nearest edge
+            // on the monitor the saved place is on (strip, pill, and picture in picture alike).
+            if let Some(p) = self.place()
+                && (p.zoom - ctx.zoom_factor()).abs() >= 0.001
+            {
+                let area = self.monitor_area(visible_rect_px(p, frame, pad()), p.scale);
+                let anchored = reanchor_for_zoom(p, ctx.zoom_factor(), frame, pad(), area);
+                self.set_place(anchored);
+            }
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
                 (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
@@ -1610,10 +1880,13 @@ impl Mini {
                 }
                 (Some(p), _) if self.visible(p, frame, pad()) => p,
                 (_, here) => {
-                    let scale = here.map_or(1.0, |h| h.scale);
+                    let fallback = self.full.map(|(p, _)| p).or(here);
+                    let scale = fallback.map_or(1.0, |h| h.scale);
                     // Not Windows: the bottom right of the full window, where the player bar was.
+                    // Use `self.full` (recorded before the zoom changed) rather than `now_place`,
+                    // which still pairs the full window's old points with the new zoom.
                     let area = (self.screens.work_area)()
-                        .or_else(|| here.map(|h| h.rect_px(frame)))
+                        .or_else(|| fallback.map(|h| h.rect_px(frame)))
                         .unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
                     corner_place(area, frame, scale, ctx.zoom_factor())
                 }
@@ -1621,10 +1894,7 @@ impl Mini {
             set_level(ctx, self.pinned);
             self.go(ctx, target, false, true)
         } else {
-            if let Some(p) = now_place {
-                let p = self.unlifted(ctx, clamp_size(p));
-                self.set_place(p);
-            }
+            // `self.place` was already recorded in `toggle` before restoring `full_zoom`.
             self.up_next_lift = None;
             set_level(ctx, false);
             #[cfg(target_os = "macos")]
@@ -3880,7 +4150,11 @@ mod tests {
     #[test]
     fn a_full_window_below_its_minimum_is_never_kept() {
         let mut m = Mini::load(|_| None);
-        m.screens = Screens { on_a_monitor: |_| true, work_area: || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0))) };
+        m.screens = Screens {
+            on_a_monitor: |_| true,
+            work_area: || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0))),
+            work_area_for: |_, _| Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0))),
+        };
         let ok = Place { x: 10.0, y: 20.0, w: 900.0, h: 600.0, scale: 1.0, zoom: 1.0 };
         assert_eq!(m.full_place(ok, Vec2::ZERO), ok);
         // The strip's size: the default size, centered on the monitor.
@@ -3991,25 +4265,40 @@ mod tests {
             moves(&out)
         };
         let mut mini = Mini::load(|_: &str| None);
+        mini.on = true;
         mini.work_area = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0)));
         assert_eq!(open(&mut mini, corner, true), [lifted.min]);
-        assert_eq!(mini.up_next_lift, Some((lift, lifted.min)));
-        // Saved meanwhile, it's the place from before the list opened.
+        assert_eq!(mini.up_next_lift, Some(UpNextLift { lift, at: lifted.min, seen: false }));
+        // On X11, the next frame can still report the old pre-lift position before the WM
+        // moves the window: `tick` must not mistake that for a user drag.
+        let mut out = ctx.run_ui(at(corner, corner.size()), |ui| mini.tick(ui.ctx(), 0.0, false));
+        out.textures_delta.clear();
+        assert_eq!(mini.up_next_lift, Some(UpNextLift { lift, at: lifted.min, seen: false }));
+        // Once seen at the lifted position, `seen` flips true and saved place stays unlifted.
         let grown = Rect::from_min_size(lifted.min, SIZE + vec2(0.0, UP_NEXT_H));
-        let _ = ctx.run_ui(at(grown, grown.size()), |ui| {
+        let mut out = ctx.run_ui(at(grown, grown.size()), |ui| {
+            mini.tick(ui.ctx(), 0.016, false);
             let p = Place { x: lifted.min.x, y: lifted.min.y, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 };
             assert_eq!(mini.unlifted(ui.ctx(), p).y, corner.min.y);
         });
+        out.textures_delta.clear();
+        assert_eq!(mini.up_next_lift, Some(UpNextLift { lift, at: lifted.min, seen: true }));
         assert_eq!(open(&mut mini, grown, false), [corner.min]);
         assert_eq!(mini.up_next_lift, None);
 
-        // Dragged while open: it stays where it was put, and that's its place.
+        // Dragged while open (after reaching the lifted position): stays where put.
         assert_eq!(open(&mut mini, corner, true), [lifted.min]);
+        let mut out = ctx.run_ui(at(grown, grown.size()), |ui| mini.tick(ui.ctx(), 0.032, false));
+        out.textures_delta.clear();
+        assert_eq!(mini.up_next_lift, Some(UpNextLift { lift, at: lifted.min, seen: true }));
         let dragged = Rect::from_min_size(pos2(800.0, 400.0), grown.size());
-        let _ = ctx.run_ui(at(dragged, dragged.size()), |ui| {
+        let mut out = ctx.run_ui(at(dragged, dragged.size()), |ui| {
+            mini.tick(ui.ctx(), 0.048, false);
             let p = Place { x: 800.0, y: 400.0, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 };
             assert_eq!(mini.unlifted(ui.ctx(), p), p);
         });
+        out.textures_delta.clear();
+        assert_eq!(mini.up_next_lift, None);
         assert_eq!(open(&mut mini, dragged, false), []);
         assert_eq!(mini.up_next_lift, None);
 
@@ -4240,6 +4529,310 @@ mod tests {
         save_pill(&dir, false).unwrap();
         assert!(!pill_saved(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mini_scale_anchors_to_nearest_edge_and_seeds_from_main_zoom() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1040.0));
+
+        // Strip in the bottom-right corner at 100%, scaled up to 150%: stays inside the
+        // work area anchored near the bottom-right edge instead of running past the right edge.
+        let strip_br = corner_place(area, Vec2::ZERO, 1.0, 1.0);
+        let scaled = reanchor_for_zoom(strip_br, 1.5, Vec2::ZERO, 0.0, Some(area));
+        assert_eq!(scaled.zoom, 1.5);
+        assert!(scaled.x + scaled.w * 1.5 <= area.right());
+        assert!(scaled.y + scaled.h * 1.5 <= area.bottom());
+        assert!(scaled.x < strip_br.x);
+        assert!(scaled.y < strip_br.y);
+
+        // Pill with vertical padding in the bottom-right corner at 100%, scaled to 150%:
+        // visible pill stays inside the bottom-right corner with room for the scaled padding.
+        let pad = CARD_TRAVEL;
+        let pill_h = PILL_HEIGHT + 2.0 + 2.0 * pad;
+        let pill_w = PILL_OPEN + 2.0;
+        let pill_br = Place {
+            x: area.right() - pill_w - MARGIN,
+            y: area.bottom() - (PILL_HEIGHT + 2.0) - MARGIN - pad,
+            w: pill_w,
+            h: pill_h,
+            scale: 1.0,
+            zoom: 1.0,
+        };
+        let pill_150 = reanchor_for_zoom(pill_br, 1.5, Vec2::ZERO, pad, Some(area));
+        let vis_top = pill_150.y + pad * 1.5;
+        let vis_bottom = vis_top + (PILL_HEIGHT + 2.0) * 1.5;
+        assert!(pill_150.x + pill_w * 1.5 <= area.right());
+        assert!(vis_bottom <= area.bottom());
+        assert!(vis_bottom >= area.bottom() - MARGIN - 2.0);
+
+        // Top-left corner stays pinned to top-left when scaling up to 150%.
+        let strip_tl = Place { x: MARGIN, y: MARGIN, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 };
+        let scaled_tl = reanchor_for_zoom(strip_tl, 1.5, Vec2::ZERO, 0.0, Some(area));
+        assert!(scaled_tl.x >= area.left() && scaled_tl.x <= MARGIN + 1.0);
+        assert!(scaled_tl.y >= area.top() && scaled_tl.y <= MARGIN + 1.0);
+
+        // Unsaved `mini_scale` starts from the main window's zoom; explicit scale stays independent.
+        let mut mini = Mini::load(|_: &str| None);
+        mini.seed_scale_from_main(1.25);
+        assert_eq!(mini.scale, 1.25);
+        mini.set_scale(1.5);
+        mini.seed_scale_from_main(1.0);
+        assert_eq!(mini.scale, 1.5);
+
+        // Switching to mini at 150% from a 100% full window saves `self.full` at 100% first,
+        // waits a frame in `Step::Zoom(1.5)` without flashing `Layout::Blank`, then resizes.
+        let ctx = egui::Context::default();
+        let full_outer = Rect::from_min_size(pos2(100.0, 80.0), vec2(1200.0, 800.0));
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            mini.toggle(ui.ctx(), 0.0, false);
+            assert_eq!(mini.full.map(|(p, _)| p.zoom), Some(1.0));
+            assert!(mini.layout(ui.ctx()) == Layout::Full);
+            mini.tick(ui.ctx(), 0.0, false);
+            // Zoom hasn't taken effect yet on this frame, so it stays in `Step::Zoom`.
+            assert!(matches!(mini.switch.as_ref().map(|s| s.step), Some(Step::Zoom(z)) if (z - 1.5).abs() < 0.001));
+            assert!(mini.layout(ui.ctx()) == Layout::Full);
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            assert!((ui.ctx().zoom_factor() - 1.5).abs() < 0.001);
+            mini.tick(ui.ctx(), 0.02, false);
+            // Now at 150%, `Step::Zoom` has transitioned into `Step::Settle`.
+            assert!(matches!(mini.switch.as_ref().map(|s| s.step), Some(Step::Settle(_))));
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn zoom_at_limits_does_not_move_or_drift_saved_place() {
+        for (limit, overshoot) in [(2.0_f32, 2.2_f32), (0.75_f32, 0.68_f32)] {
+            let ctx = egui::Context::default();
+            let mut mini = Mini::load(|_: &str| None);
+            mini.set_scale(limit);
+            mini.on = true;
+            mini.up_next = true;
+            let orig = Place { x: 1200.0, y: 900.0, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: limit };
+            let lift = UP_NEXT_H - MARGIN;
+            let lifted_pos = pos2(orig.x / limit, orig.y / limit - lift);
+            let open_size = vec2(orig.w, mini.strip_h());
+            mini.place = Some(orig);
+            mini.up_next_lift = Some(UpNextLift { lift, at: lifted_pos, seen: true });
+            mini.limits_scale = Some(limit);
+            mini.last_zoom = Some(limit);
+
+            // Frame 1: egui overshoots the limit before `raw_input_hook` clamps it back.
+            ctx.set_zoom_factor(overshoot);
+            let outer_overshoot = Rect::from_min_size(pos2(lifted_pos.x * limit / overshoot, lifted_pos.y * limit / overshoot), open_size);
+            let mut out = ctx.run_ui(at(outer_overshoot, open_size), |ui| {
+                assert!((ui.ctx().zoom_factor() - overshoot).abs() < 0.001);
+                mini.tick(ui.ctx(), 0.0, false);
+            });
+            out.textures_delta.clear();
+            let cmds: Vec<_> = out
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .filter(|c| matches!(c, ViewportCommand::OuterPosition(_) | ViewportCommand::InnerSize(_)))
+                .collect();
+            assert!(cmds.is_empty(), "overshoot {overshoot} at limit {limit} should not move or resize");
+            assert_eq!(mini.place, Some(orig), "overshoot {overshoot} at limit {limit} must not drift place");
+            assert_eq!(mini.up_next_lift, Some(UpNextLift { lift, at: lifted_pos, seen: true }));
+
+            // Frame 2 (clamp-back frame): `raw_input_hook` clamped zoom back to `limit` in
+            // the same frame, so `zoom_factor()` matches `mini.scale` while `outer_rect` is
+            // still in the overshoot frame's points. `tick` must skip saving and lift checks.
+            ctx.set_zoom_factor(limit);
+            let mut out = ctx.run_ui(at(outer_overshoot, open_size), |ui| {
+                assert!((ui.ctx().zoom_factor() - limit).abs() < 0.001);
+                mini.tick(ui.ctx(), 0.016, false);
+            });
+            out.textures_delta.clear();
+            let cmds: Vec<_> = out
+                .viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .filter(|c| matches!(c, ViewportCommand::OuterPosition(_) | ViewportCommand::InnerSize(_)))
+                .collect();
+            assert!(cmds.is_empty(), "clamp-back at limit {limit} should not move or resize");
+            assert_eq!(mini.place, Some(orig), "clamp-back at limit {limit} must not drift place");
+            assert_eq!(mini.up_next_lift, Some(UpNextLift { lift, at: lifted_pos, seen: true }));
+
+            // Frame 3: steady at `limit`; closing Up next returns the strip to its closed corner.
+            let outer_lifted = Rect::from_min_size(lifted_pos, open_size);
+            let mut out = ctx.run_ui(at(outer_lifted, open_size), |ui| {
+                mini.tick(ui.ctx(), 0.032, false);
+                mini.set_up_next(ui.ctx(), false);
+            });
+            out.textures_delta.clear();
+            let closed_pos = pos2(orig.x / limit, orig.y / limit);
+            let moved = moves(&out).into_iter().last().expect("closing Up next should move strip back down");
+            assert!((moved - closed_pos).length() < 0.5, "moved to {moved:?}, expected {closed_pos:?}");
+            assert_eq!(mini.up_next_lift, None);
+            assert_eq!(mini.place, Some(orig));
+        }
+    }
+
+    #[test]
+    fn up_next_near_bottom_stays_on_screen_when_zooming_in() {
+        const AREA: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        mini.screens = Screens { on_a_monitor: |_| true, work_area: || Some(AREA), work_area_for: |_, _| Some(AREA) };
+        mini.on = true;
+        mini.up_next = true;
+        let closed = corner_place(AREA, Vec2::ZERO, 1.0, 1.0);
+        let initial_lift = UP_NEXT_H - MARGIN;
+        mini.place = Some(closed);
+        mini.up_next_lift = Some(UpNextLift { lift: initial_lift, at: pos2(closed.x, closed.y - initial_lift), seen: true });
+        mini.limits_scale = Some(1.0);
+        mini.set_scale(1.5);
+        ctx.set_zoom_factor(1.5);
+        let open_h = mini.strip_h();
+        let outer = Rect::from_min_size(pos2(closed.x / 1.5, (closed.y - initial_lift) / 1.5), vec2(closed.w, open_h));
+        let mut out = ctx.run_ui(at(outer, outer.size()), |ui| mini.tick(ui.ctx(), 0.0, false));
+        out.textures_delta.clear();
+        let pos = moves(&out).into_iter().last().expect("zooming with Up next open should re-anchor");
+        // In physical pixels at 150%, the open window's bottom stays inside the work area.
+        assert!(pos.y * 1.5 + open_h * 1.5 <= AREA.bottom() + 1.0);
+        assert!(pos.x * 1.5 + closed.w * 1.5 <= AREA.right() + 1.0);
+        // `up_next_lift` matches the new lift so closing Up next returns cleanly to `mini.place`.
+        let lift = mini.up_next_lift.expect("up_next_lift should remain set");
+        assert_eq!(lift.at, pos);
+        let saved = mini.place.unwrap();
+        assert_eq!(saved.zoom, 1.5);
+        assert_eq!(saved.h, SIZE.y);
+        assert!(((pos.y + lift.lift) * 1.5 - saved.y).abs() <= 2.0);
+    }
+
+    #[test]
+    fn second_monitor_reanchors_strip_and_pip_to_that_monitor() {
+        const PRIMARY: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        const SECOND: Rect = Rect::from_min_max(pos2(1920.0, 0.0), pos2(3840.0, 1040.0));
+        let screens = Screens {
+            on_a_monitor: |_| true,
+            // Full window is on primary, while the saved mini place lives on the second monitor.
+            work_area: || Some(PRIMARY),
+            work_area_for: |r, _| Some(if r.center().x >= 1920.0 { SECOND } else { PRIMARY }),
+        };
+        let full_outer = Rect::from_min_size(pos2(100.0, 80.0), vec2(1200.0, 800.0));
+
+        // 1. Strip saved on the right corner of the second monitor at 100%, opened at 150%
+        // through `toggle` + `tick`, then live-zoomed to 175% through `tick`.
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        mini.screens = screens;
+        mini.place = Some(corner_place(SECOND, Vec2::ZERO, 1.0, 1.0));
+        mini.set_scale(1.5);
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            mini.toggle(ui.ctx(), 0.0, false);
+            mini.tick(ui.ctx(), 0.0, false);
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            assert!((ui.ctx().zoom_factor() - 1.5).abs() < 0.001);
+            mini.tick(ui.ctx(), 0.02, false);
+        });
+        out.textures_delta.clear();
+        let pos = moves(&out).into_iter().last().expect("opening strip on second monitor should send OuterPosition");
+        assert!(pos.x * 1.5 >= SECOND.left() - 1.0);
+        assert!(pos.x * 1.5 + SIZE.x * 1.5 <= SECOND.right() + 1.0);
+        assert!(pos.y * 1.5 >= SECOND.top() - 1.0);
+        assert!(pos.y * 1.5 + SIZE.y * 1.5 <= SECOND.bottom() + 1.0);
+        // Settle the switch, then live-zoom to 175% via `tick`.
+        let settled_outer = Rect::from_min_size(pos, SIZE);
+        let mut out = ctx.run_ui(at(settled_outer, SIZE), |ui| mini.tick(ui.ctx(), 0.04, false));
+        out.textures_delta.clear();
+        assert!(mini.showing());
+        mini.set_scale(1.75);
+        ctx.set_zoom_factor(1.75);
+        let mut out = ctx.run_ui(at(settled_outer, SIZE), |ui| mini.tick(ui.ctx(), 0.06, false));
+        out.textures_delta.clear();
+        let pos_175 = moves(&out).into_iter().last().expect("live zoom on second monitor should re-anchor");
+        assert!(pos_175.x * 1.75 >= SECOND.left() - 1.0);
+        assert!(pos_175.x * 1.75 + SIZE.x * 1.75 <= SECOND.right() + 1.0);
+        assert!(pos_175.y * 1.75 + SIZE.y * 1.75 <= SECOND.bottom() + 1.0);
+
+        // 2. Picture in picture saved on the right corner of the second monitor at 100%,
+        // opened with `video = true` at 150% through `toggle` + `tick`, then live-zoomed.
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        mini.screens = screens;
+        mini.video_place = Some(Place {
+            x: SECOND.right() - VIDEO_SIZE.x - MARGIN,
+            y: SECOND.bottom() - VIDEO_SIZE.y - MARGIN,
+            w: VIDEO_SIZE.x,
+            h: VIDEO_SIZE.y,
+            scale: 1.0,
+            zoom: 1.0,
+        });
+        mini.set_scale(1.5);
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            mini.toggle(ui.ctx(), 0.0, true);
+            assert!(video_active());
+            mini.tick(ui.ctx(), 0.0, false);
+        });
+        out.textures_delta.clear();
+        let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+            assert!((ui.ctx().zoom_factor() - 1.5).abs() < 0.001);
+            mini.tick(ui.ctx(), 0.02, false);
+        });
+        out.textures_delta.clear();
+        let pip_pos = moves(&out).into_iter().last().expect("opening PiP on second monitor should send OuterPosition");
+        assert!(pip_pos.x * 1.5 >= SECOND.left() - 1.0);
+        assert!(pip_pos.x * 1.5 + VIDEO_SIZE.x * 1.5 <= SECOND.right() + 1.0);
+        assert!(pip_pos.y * 1.5 >= SECOND.top() - 1.0);
+        assert!(pip_pos.y * 1.5 + VIDEO_SIZE.y * 1.5 <= SECOND.bottom() + 1.0);
+        // Settle PiP switch, then live-zoom to 175% via `tick`.
+        let pip_outer = Rect::from_min_size(pip_pos, VIDEO_SIZE);
+        let mut out = ctx.run_ui(at(pip_outer, VIDEO_SIZE), |ui| mini.tick(ui.ctx(), 0.04, false));
+        out.textures_delta.clear();
+        assert!(mini.showing());
+        mini.set_scale(1.75);
+        ctx.set_zoom_factor(1.75);
+        let mut out = ctx.run_ui(at(pip_outer, VIDEO_SIZE), |ui| mini.tick(ui.ctx(), 0.06, false));
+        out.textures_delta.clear();
+        let pip_175 = moves(&out).into_iter().last().expect("live zoom of PiP on second monitor should re-anchor");
+        assert!(pip_175.x * 1.75 >= SECOND.left() - 1.0);
+        assert!(pip_175.x * 1.75 + VIDEO_SIZE.x * 1.75 <= SECOND.right() + 1.0);
+        assert!(pip_175.y * 1.75 + VIDEO_SIZE.y * 1.75 <= SECOND.bottom() + 1.0);
+        set_video_active(false);
+    }
+
+    #[test]
+    fn first_open_without_work_area_uses_full_window_pre_zoom_bounds() {
+        let screens = Screens { on_a_monitor: |_| true, work_area: || None, work_area_for: |_, _| None };
+        let full_outer = Rect::from_min_size(pos2(700.0, 100.0), vec2(1200.0, 800.0));
+
+        for (video, size) in [(false, SIZE), (true, VIDEO_SIZE)] {
+            let ctx = egui::Context::default();
+            let mut mini = Mini::load(|_: &str| None);
+            mini.screens = screens;
+            mini.set_scale(1.5);
+            assert!(mini.place.is_none() && mini.video_place.is_none());
+
+            // Frame 1: `toggle` records `self.full` at zoom 1.0 and queues zoom 1.5.
+            let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+                mini.toggle(ui.ctx(), 0.0, video);
+                mini.tick(ui.ctx(), 0.0, false);
+            });
+            out.textures_delta.clear();
+
+            // Frame 2: `zoom_factor` is now 1.5 while `outer_rect` is still in the old 1.0
+            // points. Without a saved place or `work_area`, `resize` must place the mini
+            // player inside the full window's true pre-zoom bounds (700..1900, 100..900).
+            let mut out = ctx.run_ui(at(full_outer, full_outer.size()), |ui| {
+                assert!((ui.ctx().zoom_factor() - 1.5).abs() < 0.001);
+                mini.tick(ui.ctx(), 0.02, false);
+            });
+            out.textures_delta.clear();
+            let pos = moves(&out).into_iter().last().expect("first open should send OuterPosition");
+            let right_px = (pos.x + size.x) * 1.5;
+            let bottom_px = (pos.y + size.y) * 1.5;
+            assert!(pos.x * 1.5 >= full_outer.left() - 1.0);
+            assert!((right_px - (full_outer.right() - MARGIN)).abs() <= 2.0, "right_px={right_px}, expected {}", full_outer.right() - MARGIN);
+            assert!(pos.y * 1.5 >= full_outer.top() - 1.0);
+            assert!((bottom_px - (full_outer.bottom() - MARGIN)).abs() <= 2.0, "bottom_px={bottom_px}, expected {}", full_outer.bottom() - MARGIN);
+        }
+        set_video_active(false);
     }
 
     #[test]

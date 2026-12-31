@@ -345,6 +345,12 @@ impl AudioStatus {
         self.preview_at().filter(|_| !self.preview_paused_song.load(Ordering::Relaxed))
     }
 
+    /// Paused, and to stay so: not a song a hook preview paused, which plays on after it.
+    pub fn left_paused(&self) -> bool {
+        let for_preview = self.previewing.load(Ordering::Acquire) && self.preview_paused_song.load(Ordering::Relaxed);
+        self.hushed.load(Ordering::Relaxed) && !for_preview
+    }
+
     /// Where the preview that play `generation` takes over is by now, while it still plays.
     pub fn carried_at(&self, generation: u64) -> Option<Duration> {
         // The place is read first: another preview calls the takeover off before it sets its own.
@@ -3773,6 +3779,21 @@ mod tests {
         assert!(status.preview_alone_at().is_some());
         status.preview_paused_song.store(true, Ordering::Relaxed);
         assert_eq!(status.preview_alone_at(), None);
+    }
+
+    #[test]
+    fn a_song_paused_for_a_preview_isnt_left_paused() {
+        let status = AudioStatus::default();
+        assert!(!status.left_paused());
+        status.hushed.store(true, Ordering::Relaxed);
+        assert!(status.left_paused());
+        // A hook preview paused it: it plays on after that.
+        status.preview_paused_song.store(true, Ordering::Relaxed);
+        status.previewing.store(true, Ordering::Relaxed);
+        assert!(!status.left_paused());
+        // Paused again once the preview is over.
+        status.previewing.store(false, Ordering::Relaxed);
+        assert!(status.left_paused());
     }
 
     #[test]

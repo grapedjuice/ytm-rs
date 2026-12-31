@@ -20,6 +20,7 @@ use roxmltree::{Document, Node};
 use url::{Host, Position, Url};
 
 use crate::chromecast::{self, BURST, CHUNK, HOLD, Server, TIMEOUT, lock, pcm, wav_header};
+use crate::dash;
 use crate::notify::xml_escape;
 
 pub const RATE: u32 = chromecast::RATE;
@@ -299,9 +300,12 @@ fn most(xml: &str, variable: &str) -> Option<u32> {
     text(range, "maximum")?.parse().ok().filter(|&most| most > 0)
 }
 
-/// `xml`, without what some speakers leave around it.
+/// `xml`, without what some speakers leave around it. Anything on the network can send it, so
+/// what could end the app isn't read (`dash::plain`).
 fn parse(xml: &str) -> Option<Document<'_>> {
-    Document::parse(xml.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\0' | '\u{feff}'))).ok()
+    let xml = xml.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\0' | '\u{feff}'));
+    dash::plain(xml)?;
+    Document::parse(xml).ok()
 }
 
 /// Whether `n` is a `name`, by that alone: speakers don't agree on the namespaces.
@@ -1493,6 +1497,22 @@ mod tests {
         let sonos = player("play/control").replacen("<device>", "<device><deviceType>urn:schemas-upnp-org:device:ZonePlayer:1</deviceType>", 1);
         assert!(described(&sonos, &at).is_none());
         assert!(described("not XML", &at).is_none());
+    }
+
+    /// Anything on the network can answer the search. What would take the XML reader's stack,
+    /// which ends the app, is refused before it sees it.
+    #[test]
+    fn an_answer_made_to_choke_on_is_refused() {
+        let at = Url::parse("http://10.0.0.5/about.xml").unwrap();
+        let deep = format!("{}{}", "<a>".repeat(60_000), "</a>".repeat(60_000));
+        assert!(deep.len() < MAX_ANSWER, "it's read");
+        let read = move || {
+            assert!(described(&deep, &at).is_none());
+            assert!(!can(&deep, "Pause"));
+            assert_eq!(most(&deep, "Volume"), None);
+            assert_eq!(value(&deep, "CurrentVolume"), None);
+        };
+        std::thread::Builder::new().stack_size(256 * 1024).spawn(read).unwrap().join().unwrap();
     }
 
     #[test]

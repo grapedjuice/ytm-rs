@@ -789,8 +789,8 @@ fn shell_select(file: &Path) -> windows::core::Result<()> {
 /// The shell's name for the file or folder at `path`. The caller frees it.
 #[cfg(windows)]
 fn shell_item(path: &Path) -> windows::core::Result<*mut windows::Win32::UI::Shell::Common::ITEMIDLIST> {
-    // The shell takes no forward slashes here.
-    let path: PathBuf = path.components().collect();
+    // The shell takes no forward slashes here, and looks for a relative path on the Desktop.
+    let path = std::path::absolute(path)?;
     let mut item = std::ptr::null_mut();
     // SAFETY: both pointers outlive the call.
     unsafe { windows::Win32::UI::Shell::SHParseDisplayName(&windows::core::HSTRING::from(path.as_path()), None, &mut item, 0, None)? };
@@ -2689,10 +2689,13 @@ mod tests {
         };
         let forward = PathBuf::from(file.to_str().unwrap().replace('\\', "/"));
         let (as_is, slashes, gone) = (found(&file), found(&forward), found(&dir.join("gone.m4a")));
+        // As a relative YTM_DATA_DIR gives: from the working directory, not the Desktop.
+        let relative = found(Path::new("./src/downloads"));
         std::fs::remove_dir_all(&dir).unwrap();
         let as_is = as_is.unwrap();
         assert_eq!(as_is.file_name(), file.file_name());
         assert_eq!(slashes.unwrap(), as_is);
+        assert_eq!(relative.unwrap(), std::env::current_dir().unwrap().join("src").join("downloads"));
         assert!(gone.is_err());
     }
 

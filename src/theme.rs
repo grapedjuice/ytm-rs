@@ -1092,6 +1092,9 @@ pub mod icon {
     pub const PIN_OFF: char = '\u{e2b6}';
     pub const PICTURE_IN_PICTURE: char = '\u{e3af}';
     pub const MAXIMIZE_2: char = '\u{e113}';
+    /// The audio waveform (Lucide, drawn as a vector, not the icon font's): the player bar's
+    /// volume normalization button.
+    pub const WAVEFORM: char = '\u{e495}';
 }
 
 /// Inter (SIL OFL 1.1), the default face: regular / semibold / extra bold, subset to

@@ -3219,6 +3219,24 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
         super::pages::play_on_menu(app, opened, popup, 320.0);
     }
+    // Volume normalization: off / loud / normal / quiet, without opening Settings. The icon
+    // reads as a waveform; it lights up while normalization is on. Folds away in narrow bars.
+    if fold < 4 {
+        use crate::audio::Normalize;
+        let out = right_btn(ui, icon::WAVEFORM, crate::tr!("settings-volume-normalization"), app.normalize != Normalize::Off);
+        let opened = out.clicked();
+        let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+        popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            widgets::menu_body(ui, 160.0);
+            for level in Normalize::ALL {
+                if super::pages::option_row(ui, level.label(), level == app.normalize).clicked() {
+                    app.normalize = level;
+                    app.audio.set_normalize(level);
+                    ui.close();
+                }
+            }
+        });
+    }
     if app.tempo_on {
         tempo_button(app, ui, button_rect(rx), size, bar_rest, accent, dot_floor);
         rx -= right_button_step;

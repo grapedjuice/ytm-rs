@@ -661,6 +661,10 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
         super::vector::lucide(ui, super::vector::CHART, center, size, color);
         return;
     }
+    if glyph == theme::icon::WAVEFORM {
+        super::vector::lucide(ui, super::vector::WAVEFORM, center, size, color);
+        return;
+    }
     if glyph == theme::icon::BAN {
         super::vector::lucide(ui, super::vector::BAN, center, size, color);
         return;

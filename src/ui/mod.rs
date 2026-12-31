@@ -2775,6 +2775,13 @@ impl App {
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
 
+    /// How far the player bar has left the window, 0 to 1: faded out with Now playing's controls,
+    /// or slid away on the lyrics.
+    fn bar_gone(&self) -> f32 {
+        let faded = if self.np_controls <= 0.02 { 1.0 } else { 1.0 - self.np_controls };
+        self.bar_away.max(faded)
+    }
+
     /// What now playing leaves the player bar at its bottom.
     fn np_bar_height(&self) -> f32 {
         // Fading out with the other controls it leaves its place empty: nothing moves for it.
@@ -3257,6 +3264,8 @@ impl eframe::App for App {
         let playing = self.playing();
         // Not with nothing to show (a jam's empty room): it would be opening forever.
         let np_shown = self.np_open && self.current().is_some();
+        // Here, not where the microphone is drawn: that isn't there in every frame.
+        sing::settle_download(self, ctx, np_shown);
         let np_progress = theme::anim_bool_timed(
             ctx,
             "np-open",
@@ -3744,7 +3753,7 @@ impl eframe::App for App {
         // Whether anything took the autoscroll's nudge, and its marker over everything.
         self.autoscroll.after_frame(&ctx);
         // Last, so it wins over whatever pointer a hover asked for.
-        pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
+        pointer_hide::after_frame(&ctx, self.fullscreen, self.dialog.is_some(), self.autoscroll.active(), now);
         // The pointer goes with Now playing's controls.
         if self.np_controls <= 0.02 && ctx.input(|i| i.pointer.hover_pos().is_some()) {
             ctx.set_cursor_icon(egui::CursorIcon::None);

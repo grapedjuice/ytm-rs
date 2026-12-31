@@ -154,6 +154,8 @@ pub(super) fn settle_look(app: &mut App, ctx: &Context, now: f64) {
 const TILE: Vec2 = vec2(66.0, 44.0);
 const TILE_GAP: f32 = 8.0;
 const TILE_LABEL: f32 = 20.0;
+/// How tall the row of dots is.
+pub(super) const DOTS_H: f32 = 26.0;
 
 /// Dots under the cover, one for each look, with an arrow to each side; pointed at, a little
 /// picture of each comes up over them. A click on any goes to it. They go where the cover
@@ -168,7 +170,7 @@ pub(super) fn look_dots(app: &mut App, ui: &mut Ui, center: egui::Pos2) {
     const DOT: f32 = 18.0;
     const ARROW: f32 = 26.0;
     let n = Look::ALL.len() as f32;
-    let row = Rect::from_center_size(center, vec2(n * DOT + 2.0 * ARROW, 26.0));
+    let row = Rect::from_center_size(center, vec2(n * DOT + 2.0 * ARROW, DOTS_H));
     let size = vec2(n * TILE.x + (n - 1.0) * TILE_GAP + 20.0, TILE.y + TILE_LABEL + 18.0);
     let area = ui.max_rect();
     let x = center.x.clamp(area.left() + size.x / 2.0, (area.right() - size.x / 2.0).max(area.left() + size.x / 2.0));
@@ -391,7 +393,8 @@ pub(super) fn rest(app: &mut App, ctx: &Context, now: f64) {
     if on {
         let screen = ctx.content_rect();
         let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|f| f.layer_id == nowplaying::layer() || f.layer_id == nowplaying::bar_layer() || titlebar::has_layer(f.layer_id));
-        let held = focused || app.seek_drag.is_some() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
+        // Search lyrics is a window, not one of the modals.
+        let held = focused || app.seek_drag.is_some() || app.dialog.is_some() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
         let on_them = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.y < screen.top() + 60.0 || p.y > screen.bottom() - app.bar_height());
         if let Some(left) = stays(now - since, held, on_them) {
             shown = left > 0.0;
@@ -417,12 +420,15 @@ const TAB_PAD: f32 = 15.0;
 const LINE_GAP: f32 = 11.0;
 const MIC_W: f32 = TAB_H;
 const LEVEL_W: f32 = 150.0;
+/// Narrower than this, its slider is too short to use.
+const LEVEL_MIN_W: f32 = 110.0;
 
 /// Where the tabs go: over the panel they're for, on the header's line, their first word in line
 /// with the lyrics under it (in the middle over lyrics that are, with `centered`). `None` where
-/// there's no room for them (a narrow window), which keeps them in the header's buttons.
-pub(super) fn tabs_at(app: &App, ui: &Ui, header: Rect, panel: Rangef, centered: bool, switch_at: Option<Rect>) -> Option<Rect> {
-    let w = widths(app, ui).iter().map(|t| t.1).sum::<f32>() + 8.0;
+/// there's no room for them (a narrow window), which keeps them in the header's buttons. With
+/// it, how wide Sing's level is once it's out: 0 where only the tabs fit.
+pub(super) fn tabs_at(app: &App, ui: &Ui, header: Rect, panel: Rangef, centered: bool, switch_at: Option<Rect>) -> Option<(Rect, f32)> {
+    let shut = widths(app, ui, 0.0).iter().map(|t| t.1).sum::<f32>() + 8.0;
     let left = header.left() + titlebar::left_gap(ui.ctx(), header, 0.0) + 44.0;
     let left = switch_at.filter(|s| s.intersects(header)).map_or(left, |s| left.max(s.right() + 14.0));
     // Clear of what's at the other end, the full-screen button that comes out beside ⋯
@@ -432,18 +438,31 @@ pub(super) fn tabs_at(app: &App, ui: &Ui, header: Rect, panel: Rangef, centered:
     } else {
         header.right() - titlebar::right_gap(ui.ctx(), header, 0.0) - HEADER_BUTTONS_W
     } - 8.0;
-    if right - left < w {
-        return None;
-    }
     // In the middle as it is without Sing's level, which comes out to the right: the
     // microphone stays under the pointer that clicked it.
-    let shut = w - if crate::sing::supported() { LEVEL_W * sing_open(ui.ctx()) } else { 0.0 };
-    let x = if centered { panel.center() - shut / 2.0 } else { panel.min - TAB_PAD - 4.0 }.clamp(left, right - w);
-    Some(Rect::from_min_size(pos2(x, header.center().y - TAB_H / 2.0 + 4.0), vec2(w, TAB_H + 8.0)))
+    let x = if centered { panel.center() - shut / 2.0 } else { panel.min - TAB_PAD - 4.0 };
+    let open = if crate::sing::supported() { sing_open(ui.ctx()) } else { 0.0 };
+    let (across, level) = pill_in(Rangef::new(left, right), x, shut, open)?;
+    Some((Rect::from_min_size(pos2(across.min, header.center().y - TAB_H / 2.0 + 4.0), vec2(across.span(), TAB_H + 8.0)), level))
 }
 
-/// The tabs shown and how wide each is, Sing's part of Lyrics included.
-fn widths(app: &App, ui: &Ui) -> Vec<(NpTab, f32, &'static str)> {
+/// Where a pill `shut` wide goes in `room`, from `x` if it can, with Sing's level `open` of
+/// the way out of it, and how wide that level is all the way out. `None`: it doesn't fit.
+fn pill_in(room: Rangef, x: f32, shut: f32, open: f32) -> Option<(Rangef, f32)> {
+    let left_over = room.max - room.min - shut;
+    if left_over < 0.0 {
+        return None;
+    }
+    let level = if left_over < LEVEL_MIN_W { 0.0 } else { left_over.min(LEVEL_W) };
+    let w = shut + level * open;
+    // Rounding can put the last place it fits a hair before the first.
+    let x = x.clamp(room.min, (room.max - w).max(room.min));
+    Some((Rangef::new(x, x + w), level))
+}
+
+/// The tabs shown and how wide each is, Sing's part of Lyrics included, with `level` of its
+/// level out.
+fn widths(app: &App, ui: &Ui, level: f32) -> Vec<(NpTab, f32, &'static str)> {
     let mut tabs = vec![(NpTab::Lyrics, crate::tr!("settings-lyrics")), (NpTab::UpNext, crate::tr!("ui-up-next")), (NpTab::Related, crate::tr!("player-related"))];
     if app.show_comments {
         tabs.push((NpTab::Comments, crate::tr!("player-comments")));
@@ -451,7 +470,7 @@ fn widths(app: &App, ui: &Ui) -> Vec<(NpTab, f32, &'static str)> {
     tabs.into_iter()
         .map(|(tab, label)| {
             let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.5), Color32::PLACEHOLDER).size().x;
-            let sing = if tab == NpTab::Lyrics && crate::sing::supported() { LINE_GAP + MIC_W - TAB_PAD + LEVEL_W * sing_open(ui.ctx()) } else { 0.0 };
+            let sing = if tab == NpTab::Lyrics && crate::sing::supported() { LINE_GAP + MIC_W - TAB_PAD + level } else { 0.0 };
             (tab, text + 2.0 * TAB_PAD + sing, label)
         })
         .collect()
@@ -463,8 +482,9 @@ fn sing_open(ctx: &Context) -> f32 {
 }
 
 /// Lyrics, Up next, Related and Comments in one pill, the light behind the one that's on
-/// gliding between them. Sing is part of Lyrics: its microphone, then the singer's level.
-pub(super) fn tabs(app: &mut App, ui: &mut Ui, at: Rect, no_lyrics: bool, video_mode: bool) {
+/// gliding between them. Sing is part of Lyrics: its microphone, then the singer's level,
+/// `level_w` wide.
+pub(super) fn tabs(app: &mut App, ui: &mut Ui, (at, level_w): (Rect, f32), no_lyrics: bool, video_mode: bool) {
     if !app.show_comments && app.np_tab == NpTab::Comments {
         app.np_tab = NpTab::Art;
     }
@@ -479,7 +499,7 @@ pub(super) fn tabs(app: &mut App, ui: &mut Ui, at: Rect, no_lyrics: bool, video_
         NpTab::UpNext => app.np_tab == NpTab::UpNext || (app.queue_open && app.queue_beside()),
         t => app.np_tab == t,
     };
-    let tabs = widths(app, ui);
+    let tabs = widths(app, ui, level_w * sing_open(ui.ctx()));
     let mut x = at.left() + 4.0;
     let mut places = Vec::new();
     for &(tab, w, label) in &tabs {
@@ -502,7 +522,7 @@ pub(super) fn tabs(app: &mut App, ui: &mut Ui, at: Rect, no_lyrics: bool, video_
         let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.5), Color32::PLACEHOLDER);
         let text_w = g.size().x;
         // Beside Sing's slider only the word is the tab: a miss mustn't close the lyrics.
-        let sings = tab == NpTab::Lyrics && crate::sing::supported() && sing_open(ui.ctx()) > 0.0;
+        let sings = tab == NpTab::Lyrics && crate::sing::supported() && level_w * sing_open(ui.ctx()) > 0.0;
         let hit = if sings { r.with_max_x(r.left() + TAB_PAD + text_w) } else { r };
         let resp = ui.interact(hit, Id::unique(("np-tab", label)), if off { Sense::hover() } else { Sense::click() });
         let resp = if off {
@@ -525,7 +545,7 @@ pub(super) fn tabs(app: &mut App, ui: &mut Ui, at: Rect, no_lyrics: bool, video_
         }
         if tab == NpTab::Lyrics && crate::sing::supported() {
             let mic = Rect::from_min_size(pos2(r.left() + TAB_PAD + text_w + LINE_GAP, r.top()), vec2(MIC_W, TAB_H));
-            sing::in_tab(app, ui, mic, LEVEL_W, sing_open(ui.ctx()));
+            sing::in_tab(app, ui, mic, level_w, sing_open(ui.ctx()));
         }
     }
 }
@@ -572,6 +592,40 @@ mod tests {
         }
         assert!(Look::Poster.make(&theme).cover.side == Side::Left);
         assert!(Look::Record.make(&theme).cover.side == Side::Right, "a record goes where the cover does");
+    }
+
+    /// Sing's level never costs the tabs their place: it takes what's left, or stays in.
+    #[test]
+    fn the_tabs_stay_when_the_level_has_no_room() {
+        let at = |right: f32, x: f32, open: f32| pill_in(Rangef::new(100.0, right), x, 260.0, open);
+        assert_eq!(at(359.0, 200.0, 0.0), None);
+        assert_eq!(at(359.0, 200.0, 1.0), None);
+        // Room for the tabs alone, for a short level, and for all of it.
+        assert_eq!(at(400.0, 120.0, 1.0), Some((Rangef::new(120.0, 380.0), 0.0)));
+        assert_eq!(at(480.0, 120.0, 1.0), Some((Rangef::new(100.0, 480.0), 120.0)));
+        assert_eq!(at(900.0, 120.0, 1.0), Some((Rangef::new(120.0, 530.0), LEVEL_W)));
+        // It's as wide in the end from the start, and the pill moves no more than it comes out.
+        let mut last = at(480.0, 220.0, 0.0).unwrap();
+        for i in 1..=50 {
+            let next = at(480.0, 220.0, i as f32 / 50.0).unwrap();
+            assert_eq!(next.1, last.1);
+            assert!(next.0.min >= 100.0 && next.0.max <= 480.01);
+            assert!((next.0.min - last.0.min).abs() <= 120.0 / 50.0 + 0.01);
+            last = next;
+        }
+    }
+
+    /// Where it only just fits, rounding doesn't leave it nowhere to go.
+    #[test]
+    fn the_tabs_go_where_they_just_fit() {
+        for i in 0..2000 {
+            let (left, shut) = (64.0 + i as f32 * 0.137, 263.3 + i as f32 * 0.071);
+            for level in [0.0, 111.7, 149.9] {
+                if let Some((at, _)) = pill_in(Rangef::new(left, left + shut + level), 500.0, shut, 1.0) {
+                    assert!(at.min >= left && at.max <= left + shut + level + 0.01);
+                }
+            }
+        }
     }
 
     #[test]

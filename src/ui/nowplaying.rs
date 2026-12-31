@@ -147,6 +147,9 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
 struct BehindPanel {
     /// On a wide window it fills the height on the left, the panel beside it; else the whole window.
     beside: bool,
+    /// Beside it, the panel's text starts where the cover has mostly faded away. In a squarer
+    /// window it starts over it still.
+    clear: bool,
     /// How much of it shows: it leaves with the panel, for the cover on its own in the middle.
     vis: f32,
     /// How far it has gone to the middle instead, as a poster does, soft on both sides there.
@@ -163,10 +166,18 @@ fn behind_panel(app: &App, ctx: &egui::Context, area: Rect, now: f64) -> Option<
     let vis = if app.shown_video().is_some() { 1.0 } else { 1.0 - panel_motion(app, ctx, &track.id, app.no_lyrics(), now).art_vis };
     let (_, content) = np_rects(area, app.fullscreen);
     let beside = content_wide(app, ctx, content);
+    let screen = ctx.content_rect();
+    let clear = beside && mostly_gone(app.np_look().background.fade, (sides(app, content).1.min - screen.left()) / screen.height());
     if beside && poster(app) {
-        return Some(BehindPanel { beside, vis: 1.0, middle: 1.0 - vis });
+        return Some(BehindPanel { beside, clear, vis: 1.0, middle: 1.0 - vis });
     }
-    Some(BehindPanel { beside, vis, middle: 0.0 })
+    Some(BehindPanel { beside, clear, vis, middle: 0.0 })
+}
+
+/// Whether a cover fading out across `fade` (two fractions of its width) has mostly gone by the
+/// fraction `at`.
+fn mostly_gone(fade: [f32; 2], at: f32) -> bool {
+    at >= egui::lerp(fade[0]..=fade[1], 0.6)
 }
 
 /// Full screen's controls on a poster, which isn't laid out as a cover: over its picture, clear
@@ -195,7 +206,13 @@ fn poster_player(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model
 
 /// Now playing shows the cover as a poster, and there is one.
 fn poster(app: &App) -> bool {
-    app.np_look_shown == np_controls::Look::Poster && !crate::covers::hidden() && !app.flat_bg
+    app.np_look_shown == np_controls::Look::Poster && full_cover(app)
+}
+
+/// Now playing has a cover filling the view behind it. With covers hidden, or a flat background,
+/// there's none, and what would go beside it takes the middle.
+fn full_cover(app: &App) -> bool {
+    app.np_look().background.fullbleed(app.fullscreen) && !crate::covers::hidden() && !app.flat_bg
 }
 
 /// Now playing's background laid out over `rect`, drawn only inside `clip`.
@@ -215,15 +232,20 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let on_video = (b.video_backdrop && app.video.as_ref().is_some_and(|(_, player, _)| player.is_some())).then_some(());
     let theme_fullscreen = b.fullbleed_over(app.fullscreen);
     let fullbleed_level = (theme_fullscreen.unwrap_or(b.np_dim) * app.bg_brightness).clamp(0.0, 1.0);
-    let (bg_brightness, dim_bright, fullscreen) = (app.bg_brightness, app.dim_bright, app.fullscreen);
+    let (bg_brightness, fullscreen) = (app.bg_brightness, app.fullscreen);
+    // Without its picture there's nothing for a poster's text to be over.
+    let picture = full_cover(app);
+    let darkens = Darkens::of(app.dim_bright, theme_fullscreen.is_some(), (app.np_look_shown == np_controls::Look::Poster).then(|| !picture || behind.is_some_and(|p| p.clear)));
+    // How bright the cover is that the text is over: not over a picture that has mostly faded
+    // where the text starts.
+    let text_level = if darkens == Darkens::Background { 0.0 } else { fullbleed_level };
     // How art of a brightness is dimmed: the theme's dimming and the readable dimming.
     let dims = |brightness: f32| {
         let over = ((brightness - b.auto_dim_from) / (1.0 - b.auto_dim_from).max(0.01)).max(0.0);
         // Settings › Appearance › Background brightness goes on top of the theme's dimming.
         let auto_dim = (1.0 - on_video.and(b.video.auto_dim).unwrap_or(b.auto_dim) * over) * bg_brightness;
-        // Then darker still where the art would show too bright for the white text over it,
-        // unless the theme sets how bright its full-screen cover is (reCover: at full).
-        let readable = if dim_bright && theme_fullscreen.is_none() { crate::art::readable_dim(brightness * shown_level(b, art, fullbleed_level, fullscreen, auto_dim)) } else { 1.0 };
+        // Then darker still where the art would show too bright for the white text over it.
+        let readable = if darkens != Darkens::Nothing { crate::art::readable_dim(brightness * shown_level(b, art, text_level, fullscreen, auto_dim)) } else { 1.0 };
         (auto_dim, readable)
     };
     let (auto_dim, readable) = dims(app.art_brightness);
@@ -234,9 +256,9 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let dim_prev = |dim: &dyn Fn(f32, f32) -> f32| if blend < 1.0 { prev.dim(|b| { let (a, r) = dims(b); dim(a, r) }) } else { dim(auto_dim, readable) };
     let readable_prev = dim_prev(&|_, readable| readable);
     // Without its art it's a flat colour, about as dark as the theme's own.
-    theme::set_behind(match (app.flat_bg, art || b.fullbleed(app.fullscreen)) {
+    theme::set_behind(match (app.flat_bg, art || (b.fullbleed(app.fullscreen) && darkens != Darkens::Background)) {
         (true, _) => super::shell::base_color(app),
-        (_, true) => Color32::from_gray((app.bg.as_ref().map_or(app.art_brightness, |bg| bg.light()) * shown_level(b, art, fullbleed_level, fullscreen, auto_dim) * readable * 255.0) as u8),
+        (_, true) => Color32::from_gray((app.bg.as_ref().map_or(app.art_brightness, |bg| bg.light()) * shown_level(b, art, text_level, fullscreen, auto_dim) * readable * 255.0) as u8),
         _ => look.solid(),
     });
     if themed && let (Some(layer), Some(bg)) = (b.layer, app.bg.as_ref()) {
@@ -287,6 +309,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     }
     // The look changing, its cover goes and comes with the rest.
     let shows = behind.map_or(1.0, |p| p.vis) * app.np_look_fade;
+    let mut head = None;
     if themed && b.fullbleed(app.fullscreen) {
         // The cover itself fills the screen behind a scrim. With the lyrics-only
         // layout on a wide window it fills the height on the left instead and
@@ -300,7 +323,13 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             // Made even while it's hidden, so the buttons after it keep their ids (and focus).
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             child.set_clip_rect(area.intersect(clip));
-            let tint_of = |readable: f32| Color32::from_gray((fullbleed_level * readable * 255.0) as u8);
+            // Clear of the text it keeps its own light, and gets it back as it goes to the middle.
+            let own_light = match darkens {
+                Darkens::Nothing => 0.0,
+                Darkens::Background => 1.0,
+                Darkens::All => middle,
+            };
+            let tint_of = |readable: f32| Color32::from_gray((fullbleed_level * egui::lerp(readable..=1.0, own_light) * 255.0) as u8);
             // Over the theme's own background it fades away to show that; alone, into its flat colour.
             let mask = (side_by_side && b.mode != BgMode::CoverFullbleed).then_some(Mask { right: [egui::lerp(b.fade[0]..=0.78, middle), b.fade[1]], left: middle });
             // The one fading out at its own dimming, as the art does behind it. Kept up while
@@ -314,7 +343,26 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             if shows > 0.001 {
                 if app.np_look_shown == np_controls::Look::Poster {
                     // Shade along its foot, for the song's name to read on any picture.
-                    super::shell::smooth_vgradient(&painter, rect.with_min_y(rect.bottom() - 0.42 * rect.height()), Color32::TRANSPARENT, theme::shade(0.72 * shows));
+                    let foot = rect.with_min_y(rect.bottom() - 0.42 * rect.height());
+                    super::shell::smooth_vgradient(&painter, foot, Color32::TRANSPARENT, theme::shade(FOOT_SHADE * shows));
+                    // By the picture's brightness, the one fading out counting for what's left of it.
+                    let fading = |of: &dyn Fn(f32) -> f32| egui::lerp(prev.dim(of)..=of(app.art_brightness), blend.clamp(0.0, 1.0));
+                    let mut head_shade = egui::Shape::Noop;
+                    // More on a pale one that has its own light.
+                    if picture && own_light > 0.0 && let Some(mask) = mask {
+                        let from = poster_name(app, rect);
+                        // From higher up in a low window, or it would be so short its top shows.
+                        let top = foot.top().min(from - 0.3 * foot.height());
+                        let lit = fullbleed_level * (1.0 - FOOT_SHADE * smooth((from - foot.top()) / foot.height()));
+                        let more = fading(&|b| foot_more(b, lit));
+                        painter.add(edge_shade(area.x_range(), [top, from, foot.bottom()], mask, more * own_light * shows));
+                        // The same along its top, down to under the playlist's name.
+                        let name = np_rects(np_area(app, rect), app.fullscreen).0.center().y + 18.0;
+                        let more = fading(&|b| foot_more(b, fullbleed_level));
+                        head_shade = edge_shade(area.x_range(), [name + 0.2 * rect.height(), name, area.top()], mask, more * own_light * shows);
+                    }
+                    let pale = fading(&pale) * shows;
+                    head = picture.then(|| PosterHead { at: painter.add(egui::Shape::Noop), shade: head_shade, pale, light: if darkens == Darkens::Nothing { 0.0 } else { pale } });
                 }
                 if side_by_side && mask.is_none() {
                     let solid = look.solid();
@@ -325,6 +373,8 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             }
         }
     }
+    // None in the other looks, or one of an earlier frame's would be used.
+    ctx.data_mut(|d| d.insert_temp(PosterHead::id(), head));
     let k = b.scrim / 0.3;
     if themed && let Some([from, to]) = b.scrim_gradient {
         // A poster's is for its panel.
@@ -371,9 +421,34 @@ fn visualizer(app: &App, painter: &egui::Painter, rect: Rect) {
     }
 }
 
+/// What Settings › Appearance › Dim bright covers darkens for the white text to read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Darkens {
+    Nothing,
+    /// Only what's behind the text: the picture, faded away there, keeps its own light.
+    Background,
+    /// The full-size cover too, where there is one: the text is over it.
+    All,
+}
+
+impl Darkens {
+    /// `on`: the setting. `theme_sets`: the theme says how bright its full-screen cover is
+    /// (reCover: at full), and it's left at that. `poster`: over any theme, whether the text is
+    /// clear of the picture (else over it); `None` in the other looks.
+    fn of(on: bool, theme_sets: bool, poster: Option<bool>) -> Darkens {
+        match poster {
+            _ if !on => Darkens::Nothing,
+            Some(true) => Darkens::Background,
+            Some(false) => Darkens::All,
+            None if theme_sets => Darkens::Nothing,
+            None => Darkens::All,
+        }
+    }
+}
+
 /// About how much of the art's own brightness now playing's background shows, after the
 /// theme's dimming (`auto_dim` included) and scrim: `art`, the theme's background is
-/// the art; `fullbleed_level`, the full-screen cover's brightness where there is one.
+/// the art; `fullbleed_level`, the full-screen cover's brightness where the text is over one.
 fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, fullscreen: bool, auto_dim: f32) -> f32 {
     // Without the art, what's under it is a flat colour (which covers any layer too).
     let mut level = match b.layer {
@@ -396,6 +471,90 @@ fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, f
     level * (1.0 - scrim.clamp(0.0, 1.0))
 }
 
+/// How dark the shade along a poster's foot is at the window's bottom.
+const FOOT_SHADE: f32 = 0.72;
+
+/// A smoothstep: no visible start or end.
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How far down the song's name is on a poster filling the height of `window`: its middle, with
+/// the player bar there. Without it the name can only be lower.
+fn poster_name(app: &App, window: Rect) -> f32 {
+    let bar = if app.fullscreen { 0.0 } else { app.bar_height() };
+    let (_, content) = np_rects(np_area(app, window.with_max_y(window.bottom() - bar)), app.fullscreen);
+    info_card_room(&app.np_look().now_playing, over_dots(content)).top() + 23.0
+}
+
+/// What of `content` a song's name in its corner has: over the dots, by the same 34 as a poster's
+/// card in `np_content`.
+fn over_dots(content: Rect) -> Rect {
+    content.with_max_y(content.bottom() - 34.0)
+}
+
+/// How much darker a poster of `brightness` gets behind the song's name than its foot's shade
+/// makes it, for the name to read; `lit` is what white in it still shows there. A dark cover is
+/// left as it is. A pale one is taken as white: its foot can be paler than the rest of it.
+fn foot_more(brightness: f32, lit: f32) -> f32 {
+    /// The brightest that white and a near white read on.
+    const READS: f32 = 0.45;
+    (1.0 - READS / lit.max(READS)) * pale(brightness)
+}
+
+/// How far a picture of `brightness` counts as a pale one, for white text over it.
+fn pale(brightness: f32) -> f32 {
+    smooth((brightness - 0.2) / 0.35)
+}
+
+/// What a poster has ready for the playlist's name over its top: drawn by `playlist_link`, so
+/// only with the name and as much of it as shows.
+#[derive(Clone)]
+struct PosterHead {
+    /// Where the shade goes: on the picture, under everything else.
+    at: egui::layers::ShapeIdx,
+    shade: egui::Shape,
+    /// How pale the picture is ([`pale`]).
+    pale: f32,
+    /// How far what's grey there goes white for it: not at all where nothing darkens it.
+    light: f32,
+}
+
+impl PosterHead {
+    fn id() -> egui::Id {
+        egui::Id::unique("np-poster-head")
+    }
+}
+
+/// Shade along the top or bottom edge of a picture `x` wide, from nothing at `none` to `a` at
+/// `from`, and that much from there to its `edge`; across, as much of it as `mask` leaves of
+/// the picture.
+fn edge_shade(x: egui::Rangef, [none, from, edge]: [f32; 3], mask: Mask, a: f32) -> egui::Shape {
+    if a <= 0.0 {
+        return egui::Shape::Noop;
+    }
+    const STEPS: usize = 12;
+    let steps = (0..=STEPS).map(|i| i as f32 / STEPS as f32);
+    let Mask { right: [solid, gone], left } = mask;
+    // In steps over its soft side too: a cell fading both ways isn't smooth across its diagonal.
+    let soft = steps.clone().map(|t| (egui::lerp(solid..=gone, t), 1.0 - t));
+    let xs: Vec<_> = [(0.0, 1.0 - left), (mask.soft(), 1.0)].into_iter().chain(soft).map(|(f, over)| (x.min + x.span() * f, over)).collect();
+    let ys = steps.map(|t| (egui::lerp(none..=from, t), smooth(t))).chain(std::iter::once((edge, 1.0)));
+    let mut mesh = egui::Mesh::default();
+    for (row, (y, down)) in ys.enumerate() {
+        for (col, &(x, over)) in xs.iter().enumerate() {
+            mesh.colored_vertex(pos2(x, y), theme::shade(a * down * over));
+            if row > 0 && col > 0 {
+                let (at, above) = ((row * xs.len() + col) as u32, ((row - 1) * xs.len() + col) as u32);
+                mesh.add_triangle(above - 1, above, at - 1);
+                mesh.add_triangle(above, at, at - 1);
+            }
+        }
+    }
+    egui::Shape::mesh(mesh)
+}
+
 /// Where a cover filling the view's height fades out: across `right`'s two fractions of its
 /// width, and on its left as much as it does there, by `left`.
 #[derive(Clone, Copy)]
@@ -404,13 +563,21 @@ struct Mask {
     left: f32,
 }
 
+impl Mask {
+    /// How far across it's whole from, where its left fades.
+    fn soft(self) -> f32 {
+        let [from, _] = self.right;
+        (1.0 - from).min(from)
+    }
+}
+
 /// A cover filling `area`, `shows` of it, as its `part` of the ones fading into each other
 /// there. `mask`: it's whole up to the first fraction across and gone by the second
 /// (`mask-image`), for what's under it to show through; `area` is then square. The song's
 /// cover, or the one in its file like [`widgets::paint_song_cover`]. Whether its picture is
 /// there, or it has none to wait for.
 fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color32, mask: Option<Mask>, shows: f32, part: super::cover_fade::Part) -> bool {
-    let Some(Mask { right: [from, to], left }) = mask else { return widgets::paint_song_cover_fill(ui, area, song, tint.gamma_multiply(part.alpha(shows))) };
+    let Some(mask @ Mask { right: [from, to], left }) = mask else { return widgets::paint_song_cover_fill(ui, area, song, tint.gamma_multiply(part.alpha(shows))) };
     let want = (area.width() * ui.ctx().pixels_per_point()) as u32;
     let px = [360u32, 544, 720, 960, 1200].into_iter().find(|&s| s >= want).unwrap_or(1200);
     let thumb = crate::model::pick_thumb(&song.thumbs, px);
@@ -428,7 +595,7 @@ fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color3
     // How solid it is across, in steps: a part of a mix isn't a straight line between two.
     const STEPS: usize = 16;
     let step = |i: usize| i as f32 / STEPS as f32;
-    let soft = (1.0 - from).min(from);
+    let soft = mask.soft();
     let across = (0..=STEPS).map(|i| (soft * step(i), 1.0 - left * (1.0 - step(i)))).chain((0..=STEPS).map(|i| (egui::lerp(from..=to, step(i)), 1.0 - step(i))));
     let mut mesh = egui::Mesh::with_texture(texture.id);
     for (i, (f, solid)) in across.enumerate() {
@@ -496,7 +663,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     if app.fullscreen && under_pointer {
         super::pointer_hide::keep(ui.ctx());
     }
-    let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || egui::Popup::is_any_open(ui.ctx()), now);
+    let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || app.dialog.is_some() || egui::Popup::is_any_open(ui.ctx()), now);
     let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
     // In a window everything leaves together (`np_controls::rest`). Each is all there while the
     // other counts, so going in or out of full screen with them gone fades them in too.
@@ -515,7 +682,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let switch_header = switch_header.translate(vec2(0.0, header.top() - switch_header.top()));
     let switch_at = switch.then(|| song_video_switch_at(app, ui, switch_header).0);
     let tabs_at = wide.then(|| np_controls::tabs_at(app, ui, header, panel_x, centered, switch_at)).flatten();
-    app.np_tabs = tabs_at;
+    app.np_tabs = tabs_at.map(|t| t.0);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
@@ -539,7 +706,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         classic_header(app, ui, header, &heard, lyrics_menu, no_lyrics, video_mode, title_badge, switch_at)
     };
     if app.np_playlist && app.np_tab != NpTab::UpNext && !(app.queue_open && app.queue_beside()) {
-        playlist_link(app, ui, header, extras, switch_at);
+        playlist_link(app, ui, header, extras, switch_at, app.np_tabs);
     }
     if switch && clears_switch(extras, switch_at) {
         song_video_switch(app, ui, switch_header);
@@ -549,10 +716,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // Under the cover. A video, or a window too narrow for cover and lyrics, has one look.
     if wide && !video_mode {
-        // In the middle with the lyrics alone, or the cover alone.
-        let alone = app.np_look == np_controls::Look::Words || panel_motion(app, ui.ctx(), &track.id, no_lyrics, now).p < 0.5;
+        // In the middle with the lyrics alone (as they are too with no picture beside them), or
+        // the cover alone.
+        let bare = look.background.fullbleed(app.fullscreen) && look.cover.layout_in(app.fullscreen) == crate::preset::Layout::LyricsOnly && panel_x == content.x_range();
+        let alone = bare || app.np_look == np_controls::Look::Words || panel_motion(app, ui.ctx(), &track.id, no_lyrics, now).p < 0.5;
         let x = if alone { content.center().x } else { cover_x };
-        np_controls::look_dots(app, ui, pos2(x, content.bottom() - 12.0));
+        np_controls::look_dots(app, ui, pos2(x, content.bottom() - DOTS_UP));
     }
 }
 
@@ -563,9 +732,19 @@ const PANEL_INSET: f32 = 12.0;
 /// whether it's in the middle there: lyrics on their own are.
 fn sides(app: &App, content: Rect) -> (f32, egui::Rangef, bool) {
     let look = app.np_look();
-    let lyrics_only = look.cover.layout_in(app.fullscreen) == crate::preset::Layout::LyricsOnly;
+    let layout = look.cover.layout_in(app.fullscreen);
+    let lyrics_only = layout == crate::preset::Layout::LyricsOnly;
     let w = content.width() * panel_frac(look, app.fullscreen);
-    if lyrics_only && !look.background.fullbleed(app.fullscreen) {
+    // With the cover small in a corner they're in the middle too: of full screen's right side,
+    // or of the view.
+    if app.fullscreen && look.cover.fullscreen.is_some_and(|f| f.corner_layout) {
+        let split = content.right() - content.width() * look.now_playing.fullscreen_panel_frac.unwrap_or(0.5);
+        return ((content.left() + split) / 2.0, egui::Rangef::new(split, content.right()), true);
+    }
+    if layout == crate::preset::Layout::Corner {
+        return (content.left() + w / 2.0, content.x_range(), true);
+    }
+    if lyrics_only && !full_cover(app) {
         return (content.left() + w / 2.0, content.x_range(), true);
     }
     if side_in(&look.cover, app.fullscreen) == crate::preset::Side::Right {
@@ -585,16 +764,20 @@ fn beside_poster(app: &App) -> f32 {
     if app.np_look_shown == np_controls::Look::Poster { 0.52 } else { 0.46 }
 }
 
-/// Leave the close arrow and window controls clear, even as the extras slide out.
-fn playlist_width(header: Rect, left: f32, extras: Rect, switch_at: Option<Rect>) -> f32 {
+/// Leave the close arrow and window controls clear, even as the extras slide out, and the
+/// tabs: nothing's left where they start as far left as the name does.
+fn playlist_width(header: Rect, left: f32, extras: Rect, switch_at: Option<Rect>, tabs_at: Option<Rect>) -> f32 {
     let mut right = header.center().x.min(extras.left() - 12.0);
     if let Some(switch) = switch_at.filter(|s| s.intersects(header)) {
         right = right.min(switch.left() - 12.0);
     }
+    if let Some(tabs) = tabs_at {
+        right = right.min(tabs.left() - 12.0);
+    }
     (right - left).min(360.0)
 }
 
-fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_at: Option<Rect>) {
+fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_at: Option<Rect>, tabs_at: Option<Rect>) {
     use super::PlayingOrigin;
     let Some((label, name, origin)) = app.playing_from() else { return };
     match &origin {
@@ -607,12 +790,30 @@ fn playlist_link(app: &mut App, ui: &mut Ui, header: Rect, extras: Rect, switch_
         _ => return,
     }
     let x = header.left() + super::titlebar::left_gap(ui.ctx(), header, 0.0) + 52.0;
-    let width = playlist_width(header, x, extras, switch_at);
+    let width = playlist_width(header, x, extras, switch_at, tabs_at);
     if width < 80.0 {
         return;
     }
     let y = header.center().y;
-    let (top, cut) = widgets::text_at_elided(ui, pos2(x, y - 17.0), label, theme::regular(12.0), theme::text_dim(), width);
+    // On a poster it's over the picture itself, as the song's name is: the paler that is, the
+    // more it has the same shadow, and the shade under it.
+    let head = ui.data(|d| d.get_temp::<Option<PosterHead>>(PosterHead::id())).flatten();
+    let (pale, light) = head.as_ref().map_or((0.0, 0.0), |h| (h.pale, h.light));
+    if let Some(h) = head {
+        ui.painter().set(h.at, h.shade);
+    }
+    if let Some([down, a]) = app.np_look().now_playing.title_shadow.filter(|_| pale > 0.0) {
+        for (at, text, font) in [(y - 17.0, label, theme::regular(12.0)), (y - 2.0, name.as_str(), theme::semibold(14.0))] {
+            widgets::text_at_elided(ui, pos2(x, at + down), text, font, theme::shade(a * pale), width);
+        }
+    }
+    // As light as the name there, and so is the close arrow beside it (in a notch it has its own ground).
+    let label_ink = theme::lerp_color(theme::text_dim(), theme::text(), light);
+    let arrow = Rect::from_center_size(pos2(x - 33.0, y), Vec2::splat(38.0));
+    if light > 0.0 && !super::titlebar::notch_shown(ui.ctx()) && !ui.rect_contains_pointer(arrow) {
+        widgets::icon_at(ui, arrow.center(), icon::CHEVRON_DOWN, 22.0, theme::with_alpha(theme::text(), light));
+    }
+    let (top, cut) = widgets::text_at_elided(ui, pos2(x, y - 17.0), label, theme::regular(12.0), label_ink, width);
     let (bottom, elided) = widgets::text_at_elided(ui, pos2(x, y - 2.0), &name, theme::semibold(14.0), theme::text(), width);
     let sense = if origin.is_some() { Sense::click() } else { Sense::hover() };
     let full = format!("{label} {name}");
@@ -1156,9 +1357,9 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
     // reCover: the backdrop cover sits on the left, so the lyrics take the right side. With
-    // covers hidden there's nothing there, and they take the middle.
+    // no picture there they take the middle.
     let bleeds = look.background.fullbleed(app.fullscreen);
-    let bare = bleeds && crate::covers::hidden();
+    let bare = bleeds && !full_cover(app);
     let beside_cover = wide && layout == Layout::LyricsOnly && bleeds && !bare;
     let centered = portrait || (lyrics_only && !beside_cover);
     let stacked_portrait = portrait && !lyrics_only;
@@ -1200,19 +1401,21 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, 0.0);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, 0.0, wide);
         }
         if art_vis < 0.999 {
             // `gone`, not `k`: it's only here with the panel, so its text would come and go again.
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(1.0 - art_vis);
-            corner_block(app, &mut cui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), pos2(split - 24.0, content.bottom())), track, gone);
+            let r = over_dots(content);
+            corner_block(app, &mut cui, Rect::from_min_max(pos2(r.left(), r.bottom() - corner_h), pos2(split - 24.0, r.bottom())), track, gone);
         }
         Rect::from_min_max(pos2(split, content.top()), content.max)
     } else if corner {
         // A small cover in the corner, the title beside it, the lyrics in the middle.
-        corner_block(app, ui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), content.max), track, k);
-        corner_panel(content, corner_h, corner_text_h(np), k)
+        let r = over_dots(content);
+        corner_block(app, ui, r.with_min_y(r.bottom() - corner_h), track, k);
+        corner_panel(r, corner_h, corner_text_h(np), k)
     } else if lyrics_only {
         // No cover column next to the panel: the artwork fades in from the left as the panel leaves.
         let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
@@ -1224,7 +1427,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         } else if art_vis > 0.001 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, 0.0);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None, 0.0, wide);
         } else {
             // Hidden behind the lyrics: have it loaded for when they're turned off.
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
@@ -1235,7 +1438,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
         } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * beside_poster(app), content.top()), content.max) } else if bare && wide && np.shows_info_card(app.fullscreen) {
             // In the middle they'd run into the theme's card: they keep below (or above) it.
-            let card = info_card_room(np, content);
+            let card = info_card_room(np, if app.np_look_shown == np_controls::Look::Poster { over_dots(content) } else { content });
             // With the card gone they have all of it.
             if np.info_card_top { content.with_min_y(egui::lerp(card.bottom() + 16.0..=content.top(), k)) } else { content.with_max_y(egui::lerp(card.top() - 16.0..=content.bottom(), k)) }
         } else { content }
@@ -1248,7 +1451,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let col = Rect::from_min_max(col_alone.min.lerp(col_panel.min, glide), col_alone.max.lerp(col_panel.max, glide));
         let side_now = egui::lerp(side_alone..=side_panel, glide);
         let px = (side_alone.max(side_panel) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)), k);
+        cover_column(app, ui, col, track, no_lyrics, now, px, Some((side_now, glide)), k, false);
         // The card goes with the cover: in the corner while it's on its own (which leaves the
         // card room), by it once stacked. It fades between the two rather than moving, or it
         // would cross the panel coming in.
@@ -1268,7 +1471,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         let col = Rect::from_min_max(col_art.min.lerp(col_panel.min, glide), col_art.max.lerp(col_panel.max, glide));
         // One image size for the whole glide, the bigger of its two ends.
         let px = (art_side(cs, col_art, app.fullscreen, window_w).max(art_side(cs, col_panel, app.fullscreen, window_w)) * ppp) as u32;
-        cover_column(app, ui, col, track, no_lyrics, now, px, None, k);
+        cover_column(app, ui, col, track, no_lyrics, now, px, None, k, wide);
         card_at = col;
         if cover_side == Side::Right {
             Rect::from_min_max(content.min, pos2(col_panel.left() - 28.0, content.bottom()))
@@ -1564,7 +1767,15 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
             text_at(ui, at + vec2(0.0, y), &track.title, theme::weighted(card_title, title_px), theme::shade(a), room);
         }
         text_at(ui, at, &track.title, theme::weighted(card_title, title_px), Color32::WHITE, room);
-        widgets::linked_text(ui, at + vec2(0.0, title_px * 1.3 + 2.0), &line, &track.artists, theme::weighted(card_artist, artist_px), theme::text_dim(), room, &mut app.actions);
+        let (artist_at, artist_font) = (at + vec2(0.0, title_px * 1.3 + 2.0), theme::weighted(card_artist, artist_px));
+        // On a poster it's over the picture itself, with nothing under it: as light as the
+        // title, nearly, and with its shadow.
+        let poster = app.np_look_shown == np_controls::Look::Poster;
+        if let Some([y, a]) = np.title_shadow.filter(|_| poster) {
+            widgets::text_at_elided(ui, artist_at + vec2(0.0, y), &line, artist_font.clone(), theme::shade(a), room);
+        }
+        let ink = if poster { theme::with_alpha(Color32::WHITE, 0.86) } else { theme::text_dim() };
+        widgets::linked_text(ui, artist_at, &line, &track.artists, artist_font, ink, room, &mut app.actions);
         return;
     }
     if let Some(g) = app.np_look().app.glass.title_card {
@@ -1829,6 +2040,11 @@ fn cover_drop(height: f32, side: f32, middle: f32, gone: f32) -> f32 {
 /// The most lines a long title takes under the cover.
 const TITLE_ROWS: usize = 4;
 
+/// How far up from the bottom of the view the look dots' middle is.
+const DOTS_UP: f32 = 12.0;
+/// What they take of the view there, with a little room over them.
+const DOTS_ROOM: f32 = DOTS_UP + np_controls::DOTS_H / 2.0 + 8.0;
+
 /// How many lines, each `row_h` tall, a title has room for when `spare` is left under it
 /// and its artists.
 fn title_rows(spare: f32, row_h: f32) -> usize {
@@ -1838,8 +2054,9 @@ fn title_rows(spare: f32, row_h: f32) -> usize {
 /// Artwork with the title and artists under it, laid out in `col`. `px`: the size to
 /// fetch the image at (fixed while the column animates). `stacked`: `(side, glide)` for
 /// the stacked portrait layout. `gone`: how far the title and artists have left (0..1).
+/// `dots`: the look dots are at its foot, where a long title doesn't go.
 #[allow(clippy::too_many_arguments)]
-fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>, gone: f32) {
+fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>, gone: f32, dots: bool) {
     use crate::preset::Shape;
     let look = app.np_look();
     let cs = &look.cover;
@@ -2072,7 +2289,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         // A long title goes onto more lines where the column has room under it. A theme that
         // fades its end keeps it on one.
         let row_h = ui.fonts_mut(|f| f.row_height(&title_font));
-        let rows = if np.title_edge_fade > 0.0 { 1 } else { title_rows(col.bottom() - title_y - title_px * 1.4 - artist_px * 1.6 - pad, row_h) };
+        let rows = if np.title_edge_fade > 0.0 { 1 } else { title_rows(col.bottom() - if dots { DOTS_ROOM } else { 0.0 } - title_y - title_px * 1.4 - artist_px * 1.6 - pad, row_h) };
         let (halign, wrapped_x) = match np.title_align {
             crate::preset::Align::Left => (egui::Align::Min, art.left() + pad),
             crate::preset::Align::Center => (egui::Align::Center, col.center().x),
@@ -3554,10 +3771,22 @@ mod tests {
         use egui::{Rect, pos2, vec2};
         let header = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 44.0));
         let switch = Rect::from_center_size(header.center(), vec2(170.0, 44.0));
-        let width = |extras, at| super::playlist_width(header, 52.0, extras, Some(at));
+        let width = |extras, at| super::playlist_width(header, 52.0, extras, Some(at), None);
         assert_eq!(width(Rect::NOTHING, switch), 151.0);
         assert_eq!(width(Rect::NOTHING, switch.translate(vec2(0.0, 400.0))), 248.0);
         assert!(width(switch.translate(vec2(-90.0, 0.0)), switch) < 80.0);
+    }
+
+    #[test]
+    fn playlist_link_ends_before_the_tabs() {
+        use egui::{Rect, pos2, vec2};
+        let header = Rect::from_min_size(pos2(20.0, 0.0), vec2(960.0, 44.0));
+        let width = |tabs: Option<f32>| super::playlist_width(header, 72.0, Rect::from_min_size(pos2(860.0, 0.0), vec2(120.0, 44.0)), None, tabs.map(|x| Rect::from_min_size(pos2(x, 5.0), vec2(264.0, 42.0))));
+        assert_eq!(width(None), 360.0);
+        assert_eq!(width(Some(368.0)), 284.0);
+        assert_eq!(width(Some(600.0)), 360.0, "far enough away, they change nothing");
+        // A cover on the right: the tabs are where the name would be.
+        assert!(width(Some(64.0)) < 80.0);
     }
 
     #[test]
@@ -3843,6 +4072,66 @@ mod tests {
         for gone in [0.0, 1.0] {
             assert_eq!(super::corner_panel(narrow, cover, text_h, gone), strip);
         }
+    }
+
+    #[test]
+    fn a_poster_beside_the_text_keeps_its_light_and_only_the_background_is_darkened() {
+        use super::Darkens;
+        assert_eq!(Darkens::of(true, true, Some(true)), Darkens::Background);
+        // In a narrow or a squarer window the text is over it.
+        assert_eq!(Darkens::of(true, true, Some(false)), Darkens::All);
+        // A theme's full-screen cover stays as bright as the theme has it.
+        assert_eq!(Darkens::of(true, true, None), Darkens::Nothing);
+        assert_eq!(Darkens::of(true, false, None), Darkens::All);
+        for (theme_sets, poster) in [(true, Some(true)), (true, Some(false)), (true, None), (false, None)] {
+            assert_eq!(Darkens::of(false, theme_sets, poster), Darkens::Nothing);
+        }
+    }
+
+    /// Where the text starts at 1100x700 and 1600x900, and at 960x1032, 1280x1000 and 1100x800,
+    /// in heights of the window: the picture is as wide as that.
+    #[test]
+    fn a_poster_is_clear_of_the_text_only_where_it_has_mostly_faded() {
+        let fade = super::np_controls::Look::Poster.over(crate::preset::get("aeri")).background.fade;
+        for (w, h, clear) in [(1100.0, 700.0, true), (1600.0, 900.0, true), (960.0, 1032.0, false), (1280.0, 1000.0, false), (1100.0, 800.0, false)] {
+            let text = 32.0 + (w - 64.0) * 0.52 + super::PANEL_INSET;
+            assert_eq!(super::mostly_gone(fade, text / h), clear, "{w}x{h}");
+        }
+    }
+
+    /// With the poster's own brightness left out, what's behind its panel is darkened just as
+    /// it is without the poster; over the text, the poster is what counts.
+    #[test]
+    fn a_poster_counts_as_behind_the_text_only_where_it_is() {
+        let theme = crate::preset::get("aeri");
+        let poster = &super::np_controls::Look::Poster.over(theme).background;
+        let shown = |level: f32| super::shown_level(poster, true, level, false, 1.0);
+        assert!((shown(0.0) - poster.np_dim * 0.84).abs() < 1e-4);
+        assert!((shown(1.0) - 0.84).abs() < 1e-4);
+        // A white cover behind the panel comes under the readable cap.
+        assert!(shown(0.0) * crate::art::readable_dim(shown(0.0)) < 0.3);
+    }
+
+    /// The songs' names on a poster: white under them is taken down to what they read on, a dark
+    /// cover is left alone, and it's eased between the two.
+    #[test]
+    fn a_pale_posters_foot_is_darkened_only_as_far_as_the_name_needs() {
+        use super::foot_more;
+        for lit in [0.5, 0.8, 1.0] {
+            assert!((lit * (1.0 - foot_more(0.95, lit)) - 0.45).abs() < 1e-4);
+            assert_eq!(foot_more(0.1, lit), 0.0);
+            let all: Vec<f32> = (0..=20).map(|i| foot_more(i as f32 / 20.0, lit)).collect();
+            assert!(all.windows(2).all(|w| w[0] <= w[1] && w[1] - w[0] < 0.15));
+        }
+        // Where the shade already has it dark enough, nothing's added.
+        assert_eq!(foot_more(0.95, 0.4), 0.0);
+    }
+
+    #[test]
+    fn a_long_title_stops_above_the_look_dots() {
+        // Two more lines would fit the column, but the last is where the dots are.
+        assert_eq!(super::title_rows(70.0, 34.0), 3);
+        assert_eq!(super::title_rows(70.0 - super::DOTS_ROOM, 34.0), 2);
     }
 
     #[test]

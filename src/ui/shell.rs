@@ -1944,7 +1944,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     let flat = flat_bar_color(app);
     let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light() && flat.is_none());
     if let Some(g) = glass {
-        crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
+        crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: ui.opacity(), fade: 0.0 });
     }
     // With no real blur: the art's colour through it, what a blur of the page would show.
     let fill = if glass.is_some() { bar_fill(flat, look, bar_alpha) } else { bar_fill(flat, look, (bar_alpha + 0.07).min(1.0)) };
@@ -2406,8 +2406,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     });
     let knob_at = pos2(knob_x(track_rect.left() + track_rect.width() * if total > 0.0 { pos / total } else { 0.0 }), edge_y + progress_px / 2.0);
     let knob_rect = Rect::from_center_size(knob_at, knob_size);
-    // Nor once the bar has slid away (`nowplaying::tuck_bar`): half of it would stay in sight.
-    let always = progress_thumb && app.seek_knob_always && total > 0.0 && app.bar_away < 1.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
+    // Nor once the bar has left the window: half of it would stay in sight, and the strip above
+    // the line would go on taking clicks at the window's bottom edge.
+    let gone = app.bar_gone() >= 1.0;
+    let always = progress_thumb && app.seek_knob_always && total > 0.0 && !gone && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
     let knob_resp = always.then(|| {
         let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
         ui.ctx().move_to_top(knob.response.layer_id);
@@ -2427,7 +2429,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let wave = (!above && !at_bottom && total > 0.0).then(|| app.waveform(total).cloned()).flatten();
     let heat_was = if heat.is_some() || wave.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
     let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP.max(HEAT_H * heat_was)), pos2(track_rect.right(), edge_y));
-    let lip_resp = (!above && !at_bottom && total > 0.0).then(|| {
+    let lip_resp = (!above && !at_bottom && total > 0.0 && !gone).then(|| {
         let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
         // Kept above what can be over the page there, or it would take the press: now playing
         // (the bar has a layer of its own over it then, kept above the sheet), or the narrow
@@ -2471,7 +2473,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let open = heat.is_some() && on_bar && (was_open || alt);
     ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
     let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };
-    // It goes down as the bar leaves (`nowplaying::tuck_bar`), or it would stand there alone.
+    // It goes down as the bar slides away (`nowplaying::tuck_bar`), or it would stand there
+    // alone. Fading out, the bar takes it along as it is.
     let wave_open = wave.is_some() && !open && app.bar_away <= 0.0 && (app.np_open || pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged));
     let wave_shown = if wave.is_some() { theme::anim_bool(ui.ctx(), "wave-shown", wave_open, 0.2) } else { 0.0 };
     // How far up either of them is, and how much of that takes the pointer: in now playing
@@ -2520,13 +2523,20 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.painter().rect_filled(filled, progress_r, progress_color);
     }
     super::ab_loop::paint_loop_within(app, ui, line, total, pos, progress_r, theme::text(), corners.map(|r| (full, r)));
+    // What sticks out of the bar is on layers of its own, and fades with it all the same.
+    let (ctx, scope, shown) = (ui.ctx().clone(), ui.scope_id(), if gone { 0.0 } else { ui.opacity() });
+    let over_bar = |order: egui::Order, name: &str| {
+        let mut p = ctx.layer_painter(egui::LayerId::new(order, scope.with(name)));
+        p.set_opacity(shown);
+        p
+    };
     if let Some(heat) = &heat {
         // Over the page and now playing, as the knob (drawn after it, on top).
-        let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
+        let over = over_bar(egui::Order::Middle, "seek-knob");
         paint_heat(&over, heat, line, filled.right(), heat_shown, progress_color);
     }
     if let Some(wave) = wave.filter(|_| wave_shown > 0.0) {
-        let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
+        let over = over_bar(egui::Order::Middle, "seek-knob");
         let tall = Rect::from_x_y_ranges(line.x_range(), line.top() - 2.0 - (HEAT_H - 2.0) * wave_shown..=line.top() - 2.0);
         smooth_vgradient(&over, tall.with_min_y(line.top() - (HEAT_H + 20.0) * wave_shown).with_max_y(line.top()), Color32::TRANSPARENT, theme::with_alpha(theme::bg(), 0.92 * wave_shown));
         widgets::paint_wave(&over, &wave, tall, egui::Align::Max, filled.right(), (progress_color, theme::with_alpha(theme::text(), 0.45)), wave_shown);
@@ -2535,7 +2545,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if progress_thumb {
             // It sticks out above the bar, over now playing (a higher layer than the bar), so
             // it goes on a layer above both and outside the bar's clip, still under menus.
-            let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("seek-knob")));
+            let over = over_bar(egui::Order::Middle, "seek-knob");
             let k = if always { 1.0 } else { h };
             let knob = pos2(knob_x(filled.right()), line.center().y);
             // A knob colour of the theme's own is for a dark bar: on a light one the knob is
@@ -2568,7 +2578,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
         if let Some(p) = pointed.iter().flatten().find_map(|r| r.hover_pos()) {
             // The time tip goes over everything, now playing included.
-            let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
+            let over = over_bar(egui::Order::Foreground, "seek-over");
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
             // Above the graph, when that's up; at its most replayed part, saying so.
             let tip = pos2(p.x, line.top() - 16.0 - HEAT_H * risen);
@@ -3344,7 +3354,10 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
         let now = app.audio.volume();
         let at = pos2(track_r.left() + track_r.width() * now, track_r.top() - 12.0);
         let layer = egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with((salt, "pct")));
-        ui.ctx().layer_painter(layer).text(at, Align2::CENTER_BOTTOM, format!("{}%", (now * 100.0).round()), theme::semibold(12.0), theme::with_alpha(theme::text(), vh));
+        // It fades with the slider all the same.
+        let mut over = ui.ctx().layer_painter(layer);
+        over.set_opacity(ui.opacity());
+        over.text(at, Align2::CENTER_BOTTOM, format!("{}%", (now * 100.0).round()), theme::semibold(12.0), theme::with_alpha(theme::text(), vh));
     }
 }
 

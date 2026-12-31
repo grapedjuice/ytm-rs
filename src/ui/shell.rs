@@ -443,7 +443,7 @@ fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Response) {
         }
     }
     if resp.clicked() {
-        app.sidebar_collapsed = !app.sidebar_collapsed;
+        toggle_sidebar(app);
     }
 }
 
@@ -645,10 +645,37 @@ pub fn rail_w(app: &App) -> f32 {
     app.look().app.nav_item.rail_px.max(60.0).max(super::titlebar::rail_min())
 }
 
-/// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme
+/// Below this window width the sidebar shows as a rail, so the page keeps its room.
+const NARROW: f32 = 760.0;
+
+/// Whether the listener has the sidebar as a rail: their choice, turned around in a theme
 /// that starts as one, so the same button opens and closes it either way.
-pub fn is_rail(app: &App) -> bool {
+pub fn rail_chosen(app: &App) -> bool {
     app.sidebar_collapsed != app.look().app.nav_item.rail
+}
+
+/// Whether the sidebar shows as a rail.
+pub fn is_rail(app: &App) -> bool {
+    shows_rail(rail_chosen(app), app.narrow_sidebar)
+}
+
+/// `narrow`: in a narrow window, whether the sidebar was opened there by hand.
+fn shows_rail(chosen: bool, narrow: Option<bool>) -> bool {
+    narrow.map_or(chosen, |open| !open)
+}
+
+/// `App::narrow_sidebar` in a window `width` wide: a rail as it gets narrow, whatever was
+/// opened there before.
+pub fn narrow_sidebar(was: Option<bool>, width: f32) -> Option<bool> {
+    (width < NARROW).then(|| was.unwrap_or(false))
+}
+
+/// The sidebar's button. In a narrow window it's only for as long as that stays narrow.
+fn toggle_sidebar(app: &mut App) {
+    match &mut app.narrow_sidebar {
+        Some(open) => *open = !*open,
+        None => app.sidebar_collapsed = !app.sidebar_collapsed,
+    }
 }
 
 /// How collapsed the sidebar is, 0 (full) to 1 (icon rail), eased over the toggle.
@@ -4003,7 +4030,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, corner_inset, cover_least_x, cover_play_rect, dislike_fits, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx, transport_half};
+    use super::{BG_BRIGHTNESS, BG_SPEED, MIN_TITLE_W, QUEUE_W, SignInRoom, Tempo, autoplay_toggle, bar_right_buttons, corner_inset, cover_least_x, cover_play_rect, dislike_fits, floating_rect, floating_rect_beside, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, narrow_sidebar, parse_sidebar_w, save_anim_speed, search_box_layout, shows_rail, sign_in_room, song_left_fold, tempo_parts, transport_button, transport_dx, transport_half};
 
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
@@ -4190,6 +4217,23 @@ mod tests {
         assert_eq!(parse_sidebar_w("NaN"), None);
         assert_eq!(parse_sidebar_w(""), None);
         assert_eq!(parse_sidebar_w("wide"), None);
+    }
+
+    #[test]
+    fn a_narrow_window_has_the_sidebar_as_a_rail_until_its_opened() {
+        for chosen in [false, true] {
+            let wide = narrow_sidebar(None, 760.0);
+            assert_eq!(shows_rail(chosen, wide), chosen);
+            let narrow = narrow_sidebar(wide, 759.0);
+            assert!(shows_rail(chosen, narrow));
+            // Opened by hand, it stays so while the window is narrow.
+            let opened = narrow_sidebar(narrow.map(|open| !open), 640.0);
+            assert!(!shows_rail(chosen, opened));
+            // Wide again, the choice counts; narrow after that, it's a rail again.
+            let wide = narrow_sidebar(opened, 1200.0);
+            assert_eq!(shows_rail(chosen, wide), chosen);
+            assert!(shows_rail(chosen, narrow_sidebar(wide, 700.0)));
+        }
     }
 
     /// A dragged width leaves the page its room, but the window never takes it below the

@@ -53,8 +53,11 @@ impl<T: Clone> Layers<T> {
             Some(_) if !instant => self.layers.push(Layer { item: item.clone(), added: now, since: None }),
             _ => self.layers = vec![Layer { item: item.clone(), added: f64::NEG_INFINITY, since: Some(f64::NEG_INFINITY) }],
         }
-        if self.layers.len() > MAX_LAYERS {
-            self.layers.drain(..self.layers.len() - MAX_LAYERS);
+        while self.layers.len() > MAX_LAYERS {
+            // One skipped before it had loaded goes first: it never showed. The oldest is what
+            // the rest are seen over, and without it one that isn't there would be.
+            let unseen = self.layers[..self.layers.len() - 1].iter().position(|l| l.since.is_none());
+            self.layers.remove(unseen.unwrap_or(0));
         }
     }
 
@@ -215,6 +218,18 @@ mod tests {
 
     fn same(a: &&str, b: &&str) -> bool {
         a == b
+    }
+
+    /// Skipping on and on before any cover has loaded keeps the one on screen under them.
+    #[test]
+    fn quick_skips_keep_the_cover_on_screen() {
+        let mut l = Layers::default();
+        for (i, song) in ["seen", "b", "c", "d", "e", "f"].iter().enumerate() {
+            l.show(song, same, i as f64 * 0.1, false);
+        }
+        assert_eq!(l.layers.len(), MAX_LAYERS);
+        assert_eq!(l.layers[0].item, "seen");
+        assert_eq!(l.layers.last().unwrap().item, "f");
     }
 
     /// Where covers are see-through (`solid`), the old one gives way to the new one all the

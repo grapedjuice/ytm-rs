@@ -21,6 +21,10 @@ pub(super) fn keep(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(kept_id(), true));
 }
 
+fn wheeled_id() -> egui::Id {
+    egui::Id::unique("pointer-hide-wheeled")
+}
+
 fn is_pointer_event(e: &egui::Event) -> bool {
     matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::MouseWheel { .. } | egui::Event::Touch { .. })
 }
@@ -31,6 +35,14 @@ pub(super) fn note_input(ctx: &egui::Context, events: &[egui::Event]) {
     if events.iter().any(is_pointer_event) {
         ctx.data_mut(|d| d.insert_temp(noted_id(), true));
     }
+    if events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })) {
+        ctx.data_mut(|d| d.insert_temp(wheeled_id(), true));
+    }
+}
+
+/// Whether the wheel turned this frame, also where it was taken for the volume or the song.
+pub(super) fn wheeled(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(wheeled_id())).unwrap_or(false)
 }
 
 /// Whether the mouse moved, clicked or scrolled this frame, or has a button held.
@@ -68,6 +80,7 @@ pub(super) fn after_frame(ctx: &egui::Context, fullscreen: bool, autoscroll: boo
     let stirred = stirred(ctx);
     let kept = ctx.data_mut(|d| {
         d.remove::<bool>(noted_id());
+        d.remove::<bool>(wheeled_id());
         d.remove_temp::<bool>(kept_id())
     })
     .unwrap_or(false);

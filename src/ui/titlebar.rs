@@ -259,6 +259,11 @@ fn notch_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, Id::unique("window-buttons"))
 }
 
+/// Whether `layer` is the window buttons' or that of what's beside them.
+pub fn has_layer(layer: egui::LayerId) -> bool {
+    layer == notch_layer() || layer == notch_items_layer()
+}
+
 fn notch_items_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, Id::unique("notch-items"))
 }

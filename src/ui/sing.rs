@@ -79,6 +79,12 @@ pub(super) fn in_tab(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f3
         card_under(app, ui, &resp);
         return;
     }
+    // Downloaded since: it goes on, as Download was asked for. The card that would see to it is
+    // gone, as the microphone now turns Sing on and off.
+    if ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on_id())).unwrap_or(false) {
+        sing::set_level(app.sing_level as f32 / 100.0);
+        sing::set_on(true);
+    }
     if resp.clicked() {
         if on {
             sing::set_on(false);
@@ -121,6 +127,11 @@ pub(super) fn in_tab(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f3
     card_under(app, &ui, &more);
 }
 
+/// Download was asked for: Sing goes on once it's there.
+fn want_on_id() -> egui::Id {
+    egui::Id::unique("sing-on-when-installed")
+}
+
 /// Sing's card, opened by a click on `resp`.
 fn card_under(app: &mut App, ui: &Ui, resp: &egui::Response) {
     let popup = widgets::menu_popup(resp).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END]);
@@ -151,7 +162,7 @@ fn card(app: &mut App, ui: &mut Ui) {
 fn card_inner(app: &mut App, ui: &mut Ui) {
     // Back from downloading with the card open: Sing goes on, as Download was asked for.
     let installed = sing::install::installed();
-    let want_on = egui::Id::unique("sing-on-when-installed");
+    let want_on = want_on_id();
     if installed && ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on)).unwrap_or(false) {
         sing::set_on(true);
     }

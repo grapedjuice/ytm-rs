@@ -389,12 +389,8 @@ fn same_lang(a: &str, b: &str) -> bool {
 /// Languages Google romanizes (`ROMANIZATION_LANGUAGES`).
 const ROMANIZATION_LANGUAGES: &[&str] = &["ja", "ko", "zh", "ru", "hi", "ar", "th", "el", "he", "bn", "ta", "te", "ml", "kn", "gu", "pa", "si", "my", "ka", "km", "lo", "uk", "bg", "sr", "fa", "ur"];
 
-/// `resolveRomanizationLanguage`: the lyrics' language if Google romanizes it, else
-/// the script most lines are written in.
-fn romanization_language(lang: Option<&str>, lines: &[&str]) -> String {
-    if let Some(l) = lang.filter(|l| ROMANIZATION_LANGUAGES.iter().any(|r| same_lang(l, r))) {
-        return l.to_owned();
-    }
+/// The script most lines are written in, when any line uses a script `script_language` knows.
+pub fn dominant_script_language<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<&'static str> {
     let mut tally: Vec<(&str, usize)> = Vec::new();
     for l in lines {
         if let Some(d) = script_language(l) {
@@ -404,7 +400,16 @@ fn romanization_language(lang: Option<&str>, lines: &[&str]) -> String {
             }
         }
     }
-    tally.into_iter().max_by_key(|(_, n)| *n).map_or("auto".to_owned(), |(k, _)| k.to_owned())
+    tally.into_iter().max_by_key(|(_, n)| *n).map(|(k, _)| k)
+}
+
+/// `resolveRomanizationLanguage`: the lyrics' language if Google romanizes it, else
+/// the script most lines are written in.
+fn romanization_language(lang: Option<&str>, lines: &[&str]) -> String {
+    if let Some(l) = lang.filter(|l| ROMANIZATION_LANGUAGES.iter().any(|r| same_lang(l, r))) {
+        return l.to_owned();
+    }
+    dominant_script_language(lines.iter().copied()).unwrap_or("auto").to_owned()
 }
 
 /// `detectNonLatinLanguage`: the language a script points to, in the same order.
@@ -700,5 +705,14 @@ mod tests {
         e.fill_from(Extras { roman: vec![some("old"), some("old")], trans: vec![some("old"), some("old")], lines_hash: 1, detected_lang: None });
         assert_eq!((e.roman, e.trans), (vec![some("old"), some("new")], vec![some("new"), some("old")]));
         assert_eq!(e.detected_lang.as_deref(), Some("de"));
+    }
+
+    #[test]
+    fn dominant_script_language_picks_most_common_non_latin_script() {
+        assert_eq!(dominant_script_language(["hello", "world"]), None);
+        assert_eq!(dominant_script_language(["আমি বাংলায় গান গাই", "hello", "ভালোবাসা"]), Some("bn"));
+        assert_eq!(dominant_script_language(["नमस्ते दुनिया", "मैं ठीक हूँ", "hello"]), Some("hi"));
+        assert_eq!(dominant_script_language(["안녕하세요", "사랑해"]), Some("ko"));
+        assert_eq!(dominant_script_language(std::iter::empty::<&str>()), None);
     }
 }

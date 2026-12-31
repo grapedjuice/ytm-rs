@@ -812,6 +812,12 @@ fn joining_script(s: &str) -> bool {
     s.chars().any(|c| matches!(c as u32, 0x0600..=0x06FF | 0x0700..=0x074F | 0x0750..=0x077F | 0x0780..=0x07BF | 0x0840..=0x085F | 0x08A0..=0x08FF | 0x1800..=0x18AF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF))
 }
 
+/// Telugu writes a consonant's vowel sign and the consonants joined to it over and under it.
+/// Lifted and lit glyph by glyph they'd come apart, so its words sweep whole too.
+fn stacking_script(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '\u{0C00}'..='\u{0C7F}'))
+}
+
 struct Flow {
     words: Vec<Word>,
     groups: Vec<Group>,
@@ -828,6 +834,7 @@ fn text_size(fonts: &mut FontsView<'_>, s: &str, font: &FontId) -> Vec2 {
 /// `rtl`: the line reads right to left, so each row is laid out from the right.
 #[allow(clippy::too_many_arguments)]
 fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, line_h: f32, align: Align, rtl: bool, spacing: f32, gap: f32) -> Flow {
+    use unicode_segmentation::UnicodeSegmentation;
     // `groupTokensByWord`
     enum Item {
         Space,
@@ -835,17 +842,18 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
     }
     let mut items: Vec<Item> = Vec::new();
     // A single piece wider than the line (a line-synced CJK phrase arrives as one, with no
-    // spaces to break at) is split into its characters, sharing its time, so it can wrap.
+    // spaces to break at) is split into its letters, sharing its time, so it can wrap. Whole
+    // letters: a vowel sign laid out without its consonant is drawn on a dotted circle.
     let toks = toks.into_iter().flat_map(|t| {
         // Not right-to-left words either: their letters, laid out one by one, would read backwards.
         if t.space || joining_script(&t.text) || crate::bidi::has_rtl(&t.text) || t.text.chars().count() < 2 || text_size(fonts, &t.text, font).x <= max_w {
             return vec![t];
         }
-        let n = t.text.chars().count();
+        let n = t.text.graphemes(true).count();
         t.text
-            .chars()
+            .graphemes(true)
             .enumerate()
-            .map(|(i, c)| Tok { text: c.to_string(), start: t.start + t.dur * i as f64 / n as f64, dur: t.dur / n as f64, bg: t.bg, space: false })
+            .map(|(i, g)| Tok { text: g.to_owned(), start: t.start + t.dur * i as f64 / n as f64, dur: t.dur / n as f64, bg: t.bg, space: false })
             .collect()
     });
     for t in toks {
@@ -871,7 +879,7 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
                 let text: String = toks.iter().map(|t| t.text.as_str()).collect();
                 let long = text.chars().count() > LONG_GROUP_CHARS;
                 let rtl_group = crate::bidi::has_rtl(&text);
-                let letters = !joining_script(&text) && !rtl_group;
+                let letters = !joining_script(&text) && !stacking_script(&text) && !rtl_group;
                 let sizes: Vec<Vec2> = toks.iter().map(|t| text_size(fonts, &t.text, font) + vec2(spacing * t.text.chars().count() as f32, 0.0)).collect();
                 let w: f32 = sizes.iter().map(|s| s.x).sum();
                 let sp = if pending_space { space_w } else { 0.0 };
@@ -4432,6 +4440,34 @@ mod tests {
         // A long line wraps instead of running past the edge.
         let f = flow(&mut fv, line(&"word ".repeat(40)), &font, 300.0, 27.0, Align::Left, false, 0.0, 0.0);
         assert!(f.height > 27.0 && f.words.iter().all(|w| w.pos.x + w.w <= 300.0 + 0.5));
+    }
+
+    /// A vowel sign or a joined consonant laid out by itself is drawn on a dotted circle.
+    #[test]
+    fn a_word_too_wide_breaks_between_whole_letters() {
+        let mut fonts = egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
+        let mut fv = fonts.with_pixels_per_point(1.0);
+        let mut words = |text: &str| -> Vec<String> {
+            let toks = split_part(&Part { start: 0, dur: 1000, text: text.into(), bg: false });
+            let f = flow(&mut fv, toks, &FontId::proportional(20.0), 1.0, 27.0, Align::Left, false, 0.0, 0.0);
+            assert!((f.words.iter().map(|w| w.dur).sum::<f64>() - 1.0).abs() < 1e-9, "{text}: its letters share its time");
+            f.words.into_iter().map(|w| w.text).collect()
+        };
+        assert_eq!(words("ప్రేమించు"), ["ప్రే", "మిం", "చు"]);
+        assert_eq!(words("లక్ష్మి"), ["ల", "క్ష్మి"]);
+        assert_eq!(words("世界"), ["世", "界"]);
+    }
+
+    #[test]
+    fn telugu_words_light_up_whole() {
+        let mut fonts = egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
+        let mut fv = fonts.with_pixels_per_point(1.0);
+        let mut by_letter = |text: &str| {
+            let toks = split_part(&Part { start: 0, dur: 1000, text: text.into(), bg: false });
+            flow(&mut fv, toks, &FontId::proportional(20.0), 1000.0, 27.0, Align::Left, false, 0.0, 0.0).words[0].letters
+        };
+        assert!(!by_letter("లక్ష్మి"));
+        assert!(by_letter("love") && by_letter("世界"));
     }
 
     /// Where each word of a two-word RTL phrase lands, laid out as before and as now, with

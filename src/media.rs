@@ -98,7 +98,7 @@ pub struct Media {
     reported: Option<f32>,
     /// The song the OS was last told about.
     track: Option<Track>,
-    /// Shuffle and repeat as the OS was last told them (only MPRIS shows them).
+    /// Shuffle and repeat as the OS was last told them (MPRIS and Windows' media controls show them).
     shuffle: Option<bool>,
     repeat: Option<LoopStatus>,
     #[cfg(windows)]
@@ -308,21 +308,22 @@ impl Media {
         None
     }
 
-    /// The app's shuffle and repeat, where the OS shows them: only MPRIS does. Each goes
-    /// out when it changes.
+    /// The app's shuffle and repeat, where the OS shows them: MPRIS and Windows' media
+    /// controls (which media sessions, the taskbar and media overlays read). Each goes out
+    /// when it changes.
     pub fn sync_modes(&mut self, shuffle: bool, repeat: Repeat) {
-        if !MPRIS {
+        if !MPRIS && !cfg!(windows) {
             return;
         }
         let repeat = loop_status(repeat);
         if self.shuffle.replace(shuffle) != Some(shuffle) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
             if let Some(controls) = &mut self.controls {
                 let _ = controls.set_shuffle(shuffle);
             }
         }
         if self.repeat.replace(repeat) != Some(repeat) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+            #[cfg(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
             if let Some(controls) = &mut self.controls {
                 let _ = controls.set_loop_status(repeat);
             }

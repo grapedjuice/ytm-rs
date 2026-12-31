@@ -10,7 +10,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
 use crate::{
-    MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
+    LoopStatus, MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
+    SeekDirection,
 };
 
 /// A handle to OS media controls.
@@ -20,6 +21,9 @@ pub struct MediaControls {
     // ytm-rs note: kept so `detach` removes the seek handler too. The app turns the
     // controls off and on again, and each `attach` would otherwise add one more (#884).
     position_handler_token: Option<EventRegistrationToken>,
+    // ytm-rs: the media controls' shuffle and repeat requests, removed on `detach` the same way.
+    shuffle_handler_token: Option<EventRegistrationToken>,
+    repeat_handler_token: Option<EventRegistrationToken>,
     display_updater: SystemMediaTransportControlsDisplayUpdater,
     timeline_properties: SystemMediaTransportControlsTimelineProperties,
 }
@@ -72,6 +76,8 @@ impl MediaControls {
             timeline_properties,
             button_handler_token: None,
             position_handler_token: None,
+            shuffle_handler_token: None,
+            repeat_handler_token: None,
         })
     }
 
@@ -128,6 +134,8 @@ impl MediaControls {
         self.button_handler_token = Some(self.controls.ButtonPressed(&button_handler)?);
 
         let position_handler = TypedEventHandler::new({
+            let event_handler = event_handler.clone();
+
             move |_, args: &Option<_>| {
                 let args: &PlaybackPositionChangeRequestedEventArgs = args.as_ref().unwrap();
                 let position = Duration::from(args.RequestedPlaybackPosition()?);
@@ -143,6 +151,44 @@ impl MediaControls {
                 .PlaybackPositionChangeRequested(&position_handler)?,
         );
 
+        let shuffle_handler = TypedEventHandler::new({
+            let event_handler = event_handler.clone();
+
+            move |_, args: &Option<_>| {
+                let args: &ShuffleEnabledChangeRequestedEventArgs = args.as_ref().unwrap();
+                let on = args.RequestedShuffleEnabled()?;
+
+                (event_handler.lock().unwrap())(MediaControlEvent::SetShuffle(on));
+                Ok(())
+            }
+        });
+        self.shuffle_handler_token = Some(
+            self.controls
+                .ShuffleEnabledChangeRequested(&shuffle_handler)?,
+        );
+
+        let repeat_handler = TypedEventHandler::new({
+            let event_handler = event_handler.clone();
+
+            move |_, args: &Option<_>| {
+                let args: &AutoRepeatModeChangeRequestedEventArgs = args.as_ref().unwrap();
+                // 0 none, 1 track, 2 list, as MediaPlaybackAutoRepeatMode has them.
+                let mode = args.RequestedAutoRepeatMode()?.0;
+                let status = match mode {
+                    1 => LoopStatus::Track,
+                    2 => LoopStatus::Playlist,
+                    _ => LoopStatus::None,
+                };
+
+                (event_handler.lock().unwrap())(MediaControlEvent::SetLoopStatus(status));
+                Ok(())
+            }
+        });
+        self.repeat_handler_token = Some(
+            self.controls
+                .AutoRepeatModeChangeRequested(&repeat_handler)?,
+        );
+
         Ok(())
     }
 
@@ -156,6 +202,31 @@ impl MediaControls {
             self.controls
                 .RemovePlaybackPositionChangeRequested(position_handler_token)?;
         }
+        if let Some(shuffle_handler_token) = self.shuffle_handler_token.take() {
+            self.controls
+                .RemoveShuffleEnabledChangeRequested(shuffle_handler_token)?;
+        }
+        if let Some(repeat_handler_token) = self.repeat_handler_token.take() {
+            self.controls
+                .RemoveAutoRepeatModeChangeRequested(repeat_handler_token)?;
+        }
+        Ok(())
+    }
+
+    /// ytm-rs: the app's shuffle state, for the media controls and the media sessions that read them.
+    pub fn set_shuffle(&mut self, shuffle: bool) -> Result<(), Error> {
+        self.controls.SetShuffleEnabled(shuffle)?;
+        Ok(())
+    }
+
+    /// ytm-rs: the app's repeat mode, for the media controls and the media sessions that read them.
+    pub fn set_loop_status(&mut self, loop_status: LoopStatus) -> Result<(), Error> {
+        let mode = match loop_status {
+            LoopStatus::None => MediaPlaybackAutoRepeatMode::None,
+            LoopStatus::Track => MediaPlaybackAutoRepeatMode::Track,
+            LoopStatus::Playlist => MediaPlaybackAutoRepeatMode::List,
+        };
+        self.controls.SetAutoRepeatMode(mode)?;
         Ok(())
     }
 

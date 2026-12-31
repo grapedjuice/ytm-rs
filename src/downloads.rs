@@ -489,6 +489,19 @@ pub fn set_cleanup(on: bool) {
     CLEANUP.store(on, Ordering::Relaxed);
 }
 
+/// A playlist came without some greyed out rows that couldn't be checked (`ytm::keep_playable`).
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Whether cleanup waits for another run: a song a playlist seems to have let go of may be
+/// one of those rows. Not part of [`cleanup`], as turning that off untags every song.
+pub fn cleanup_held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
+pub fn hold_cleanup() {
+    HELD.store(true, Ordering::Relaxed);
+}
+
 /// Whether the song `id` has an entry, its file there or not.
 pub fn indexed(id: &str) -> bool {
     STATE.read().unwrap().index.contains_key(id)
@@ -3168,7 +3181,10 @@ mod tests {
         // PLj not loaded: nothing goes, though PLk lets go of k1 and k2.
         let both_kept = kept(&["PLk", "PLj"]);
         assert!(relist(&both_kept, &[("PLk".into(), ids(&["hand"]))]).is_empty());
+        // Nor with no lists at all, as while cleanup is held: they stay tagged for a later run.
+        assert!(relist(&both_kept, &[]).is_empty());
         assert!(k1.exists() && k2.exists());
+        assert_eq!(STATE.read().unwrap().index["k1"].kept_for, kept(&["PLk"]));
         // Turned off: every song is the listener's from then on, and nothing's deleted.
         set_cleanup(false);
         assert!(relist(&both_kept, &[("PLk".into(), ids(&["hand"])), ("PLj".into(), Vec::new())]).is_empty());

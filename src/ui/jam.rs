@@ -73,6 +73,10 @@ pub struct Session {
     pub name: String,
     /// Guest: manual playback offset in ms (saved); positive plays ahead of the host.
     pub latency_ms: i32,
+    /// Guest: offset shown while dragging the slider, before it is committed.
+    latency_preview: Option<i32>,
+    /// Guest: a forced latency sync was blocked by buffering or a crossfade.
+    latency_sync_pending: bool,
     error: Option<String>,
 
     // host
@@ -445,6 +449,23 @@ fn guest_needs_seek_with_offset(live: bool, off_ms: i64, fading: bool, has_offse
     off_ms.unsigned_abs() > most.as_millis() as u64
 }
 
+/// Whether a guest sync should seek now, and whether a forced sync stays pending.
+fn resolve_sync_seek(mode: SyncMode, pending: bool, live: bool, off_ms: i64, fading: bool, has_offset: bool) -> (bool, bool) {
+    if live {
+        return (false, false);
+    }
+    let effective = if mode == SyncMode::Force || pending { SyncMode::Force } else { mode };
+    if effective == SyncMode::Force && fading {
+        return (false, true);
+    }
+    let seek = match effective {
+        SyncMode::Normal => guest_needs_seek(live, off_ms, fading),
+        SyncMode::Settle => guest_needs_seek_with_offset(live, off_ms, fading, has_offset),
+        SyncMode::Force => !fading,
+    };
+    (seek, false)
+}
+
 /// The part of the queue the room sees, the playing song's position, and a signature
 /// of what would be sent: it runs every frame, so the state itself is only built
 /// (`host_state`) when the signature changed.
@@ -796,39 +817,50 @@ fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>)
 
 /// Guest: manual playback offset to compensate for slower audio outputs (#1465).
 fn latency_row(app: &mut App, ui: &mut Ui) {
-    let mut v = app.jam.latency_ms as f32;
-    let mut reset = false;
-    let mut slider = None;
+    let displayed = app.jam.latency_preview.unwrap_or(app.jam.latency_ms);
+    let mut v = displayed as f32;
+    let mut commit = false;
     setting_row_wide(ui, crate::tr!("jam-latency"), Some(crate::tr!("jam-latency-desc")), 340.0, |ui| {
-        if app.jam.latency_ms != 0 && pill(ui, crate::tr!("extra-reset"), None, false).clicked() {
+        if displayed != 0 && pill(ui, crate::tr!("extra-reset"), None, false).clicked() {
             v = 0.0;
+            app.jam.latency_preview = None;
             app.jam.latency_ms = 0;
-            reset = true;
+            commit = true;
         }
-        let ms = if app.jam.latency_ms == 0 {
+        let ms = if displayed == 0 {
             "0".to_owned()
         } else {
-            format!("{:+}", app.jam.latency_ms)
+            format!("{:+}", displayed)
         };
         let label = crate::tr!("jam-latency-ms", ms = ms);
         ui.add_sized([58.0, 20.0], egui::Label::new(RichText::new(label).font(theme::semibold(13.0)).color(theme::text_dim())));
-        let resp = slider_track(
-            ui,
-            &mut v,
-            (-LATENCY_MAX_MS as f32, LATENCY_MAX_MS as f32, LATENCY_STEP_MS as f32),
-            Some(0.0),
-            160.0,
-            crate::tr!("jam-latency"),
-        );
-        if resp.changed() {
+        let resp = ui
+            .push_id("jam_latency_slider", |ui| {
+                slider_track(
+                    ui,
+                    &mut v,
+                    (-LATENCY_MAX_MS as f32, LATENCY_MAX_MS as f32, LATENCY_STEP_MS as f32),
+                    Some(0.0),
+                    160.0,
+                    crate::tr!("jam-latency"),
+                )
+            })
+            .inner;
+        if resp.dragged() && !resp.drag_stopped() {
+            app.jam.latency_preview = Some(clamp_latency_ms(v.round() as i32));
+        } else if resp.drag_stopped() {
+            app.jam.latency_preview = None;
             app.jam.latency_ms = clamp_latency_ms(v.round() as i32);
+            commit = true;
+        } else if resp.changed() && !resp.dragged() {
+            app.jam.latency_preview = None;
+            app.jam.latency_ms = clamp_latency_ms(v.round() as i32);
+            commit = true;
         }
-        slider = Some(resp);
     });
     // Seek once the value is settled: on release, a single click or double-click,
     // or Reset, rather than on every drag step.
-    let seek = reset || slider.is_some_and(|r| r.drag_stopped() || (r.changed() && !r.dragged()));
-    if seek {
+    if commit {
         sync_with(app, SyncMode::Force);
     }
 }
@@ -948,6 +980,7 @@ fn sync(app: &mut App) {
 }
 
 fn sync_with(app: &mut App, mode: SyncMode) {
+    let effective_mode = if mode == SyncMode::Force || app.jam.latency_sync_pending { SyncMode::Force } else { mode };
     let Some((tick, at)) = app.jam.last.clone() else { return };
     if tick.vid.is_empty() {
         return;
@@ -961,6 +994,7 @@ fn sync_with(app: &mut App, mode: SyncMode) {
     }
     let target = guest_target(tick.position_at(at), app.jam.latency_ms);
     if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at.is_some() {
+        app.jam.latency_sync_pending = false;
         // The room moved on while our song was still playing: crossfade into the next
         // one, as the host's app did. Joining or resuming cuts over.
         let ours = app.jam.loaded.is_some() && app.resume_at.is_none() && !app.buffering && app.playing();
@@ -1008,6 +1042,9 @@ fn sync_with(app: &mut App, mode: SyncMode) {
     }
     app.jam.fade_wait = None;
     if app.buffering {
+        if mode == SyncMode::Force && !app.is_live() {
+            app.jam.latency_sync_pending = true;
+        }
         return;
     }
     if tick.playing != app.playing() {
@@ -1022,11 +1059,8 @@ fn sync_with(app: &mut App, mode: SyncMode) {
     // A seek ends a crossfade: until ours is over, only a host that went elsewhere in
     // the song is followed. `guest_follow` lines up once it's done.
     let fading = app.jam.fading.is_some_and(|until| Instant::now() < until);
-    let seek = match mode {
-        SyncMode::Normal => guest_needs_seek(live, off, fading),
-        SyncMode::Settle => guest_needs_seek_with_offset(live, off, fading, app.jam.latency_ms != 0),
-        SyncMode::Force => !live && !fading,
-    };
+    let (seek, next_pending) = resolve_sync_seek(effective_mode, app.jam.latency_sync_pending, live, off, fading, app.jam.latency_ms != 0);
+    app.jam.latency_sync_pending = next_pending;
     if seek {
         log::info!("jam: {off:+} ms from the host, seeking");
         app.audio.send(if tick.playing { AudioCmd::SeekLive { pos: target, at: Instant::now() } } else { AudioCmd::Seek(target) });
@@ -1060,6 +1094,12 @@ fn guest_follow(app: &mut App) {
             log::info!("jam: song started after {took} ms, {off:+} ms from the host");
         }
         sync_with(app, SyncMode::Settle);
+    }
+    if app.jam.latency_sync_pending
+        && !app.buffering
+        && app.jam.fading.is_none_or(|until| Instant::now() >= until)
+    {
+        sync_with(app, SyncMode::Force);
     }
 }
 
@@ -1802,5 +1842,24 @@ mod play_now_tests {
         assert_eq!(guest_target(host, 999), Duration::from_millis(10_000 + LATENCY_MAX_MS as u64));
         // Never underflows at the start of a song.
         assert_eq!(guest_target(Duration::from_millis(50), -200), Duration::ZERO);
+    }
+
+    #[test]
+    fn pending_force_sync_waits_out_crossfade_and_live_clears_it() {
+        use super::{SyncMode, resolve_sync_seek};
+
+        // Reset during a crossfade stays pending and does not seek until it ends.
+        assert_eq!(resolve_sync_seek(SyncMode::Force, false, false, 500, true, false), (false, true));
+        // Force on a live stream does not seek and clears pending.
+        assert_eq!(resolve_sync_seek(SyncMode::Force, true, true, 60_000, false, true), (false, false));
+        // Normal/Settle with pending promoted to a forced seek once not fading.
+        assert_eq!(resolve_sync_seek(SyncMode::Normal, true, false, 0, false, false), (true, false));
+        assert_eq!(resolve_sync_seek(SyncMode::Settle, true, false, 0, false, true), (true, false));
+        // Normal/Settle without pending keep their existing thresholds.
+        assert_eq!(resolve_sync_seek(SyncMode::Normal, false, false, 200, false, false), (false, false));
+        assert_eq!(resolve_sync_seek(SyncMode::Normal, false, false, 500, false, false), (true, false));
+        assert_eq!(resolve_sync_seek(SyncMode::Settle, false, false, 41, false, true), (true, false));
+        assert_eq!(resolve_sync_seek(SyncMode::Settle, false, false, 40, false, true), (false, false));
+        assert_eq!(resolve_sync_seek(SyncMode::Settle, false, false, 41, false, false), (false, false));
     }
 }

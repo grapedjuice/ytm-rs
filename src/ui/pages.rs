@@ -4726,6 +4726,24 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.np_queue_beside, tr!("settings-up-next-beside-lyrics"));
         });
         divider(ui);
+        let title = tr!("settings-np-look");
+        setting_row(ui, title, Some(tr!("settings-np-look-desc")), |ui| {
+            let btn = dropdown_button(ui, app.np_look.name(), 160.0, title);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for look in super::np_controls::Look::ALL {
+                    if option_row(ui, look.name(), look == app.np_look).clicked() {
+                        app.np_look = look;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-np-rest"), Some(tr!("settings-np-rest-desc")), |ui| {
+            toggle(ui, &mut app.np_rest, tr!("settings-np-rest"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-lyrics-hide-bar"), Some(tr!("settings-lyrics-hide-bar-desc")), |ui| {
             toggle(ui, &mut app.lyrics_hide_bar, tr!("settings-lyrics-hide-bar"));
         });

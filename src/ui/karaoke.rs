@@ -1484,11 +1484,13 @@ pub struct Own {
     /// Light only the row being sung, with its words filling as they are sung (the pill).
     pub active_row: bool,
     pub next_line: bool,
+    /// Lines are seen this far above and below the view too, which stays laid out as it is.
+    pub room: [f32; 2],
 }
 
 impl Default for Own {
     fn default() -> Self {
-        Self { scale: 1.0, weight: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false, next_line: false }
+        Self { scale: 1.0, weight: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false, next_line: false, room: [0.0; 2] }
     }
 }
 
@@ -1912,7 +1914,11 @@ impl View {
         }
 
         // Reader scrolling.
-        let hovered = ui.rect_contains_pointer(rect);
+        // Where lines are seen, and scrolled and clicked: past the view's own ends where there's
+        // room to spare.
+        let [above, below] = f.own.room;
+        let seen = Rect::from_min_max(rect.min - vec2(0.0, above), rect.max + vec2(0.0, below));
+        let hovered = ui.rect_contains_pointer(seen);
         let mut wheel = if hovered && !single { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
         // Taken here, as a scroll area takes it, so nothing under it scrolls too and a
         // middle-click autoscroll sees it scrolls.
@@ -1922,7 +1928,7 @@ impl View {
         // A finger drags them too, as egui's scroll areas let it, and a flick coasts on.
         // Under the lines, which take only taps: a tap still jumps to its line.
         if !single && ui.input(|i| i.has_touch_screen()) {
-            let drag = ui.interact(rect, ui.scope_id().with("lyr-drag"), egui::Sense::DRAG);
+            let drag = ui.interact(seen, ui.scope_id().with("lyr-drag"), egui::Sense::DRAG);
             if drag.dragged() {
                 wheel += ui.input(|i| i.pointer.delta().y);
                 self.coast = 0.0;
@@ -1959,7 +1965,7 @@ impl View {
         }
 
         // ---- paint
-        let painter = ui.painter_at(rect);
+        let painter = ui.painter_at(seen);
         let origin_y = rect.top() - self.scroll_top + layout.pad_top;
         let x0 = rect.left() + cfg.pad.0;
         let line_w = rect.width() - cfg.pad.0 - cfg.pad.1;
@@ -1973,7 +1979,7 @@ impl View {
         let last_sung_now = (0..lines_n).rev().find(|&k| self.states[k].selected && t >= layout.blocks[k].start);
         let mut glow_work: Vec<GlowJob> = Vec::new();
         let mut word_scratch = std::mem::take(&mut self.word_scratch);
-        let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+        let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|p| seen.contains(*p));
 
         for o in &f.style.column_overlays {
             super::shell::overlay_light(&painter, rect, o, [0.0, 0.0], f.accent);
@@ -2000,7 +2006,7 @@ impl View {
                 }
             }
             let top = origin_y + b.top + dy;
-            if top > rect.bottom() + 40.0 || top + b.height < rect.top() - 40.0 {
+            if top > seen.bottom() + 40.0 || top + b.height < seen.top() - 40.0 {
                 continue;
             }
             let block_rect = Rect::from_min_size(pos2(x0, top), vec2(line_w, b.height));
@@ -2034,7 +2040,7 @@ impl View {
                     for (n, (g, at, url)) in parts.iter().enumerate() {
                         let at = pos2(at.x, y + at.y);
                         let dim = theme::with_alpha(ink, a * UNISON_DIM);
-                        let r = xf.rect(Rect::from_min_size(at, g.size())).intersect(rect);
+                        let r = xf.rect(Rect::from_min_size(at, g.size())).intersect(seen);
                         let Some(url) = url.as_ref().filter(|_| r.is_positive()) else {
                             paint_galley(&painter, g, at, &xf, dim, atlas);
                             continue;
@@ -2134,8 +2140,8 @@ impl View {
             // Fading out toward the view's edges.
             let edge_y = top + b.height * 0.5;
             let opacity = opacity
-                * if cfg.edge_fade[0] > 0.0 { ((edge_y - rect.top()) / (rect.height() * cfg.edge_fade[0])).clamp(0.0, 1.0) } else { 1.0 }
-                * if cfg.edge_fade[1] > 0.0 { ((rect.bottom() - edge_y) / (rect.height() * cfg.edge_fade[1])).clamp(0.0, 1.0) } else { 1.0 };
+                * if cfg.edge_fade[0] > 0.0 { ((edge_y - seen.top()) / (rect.height() * cfg.edge_fade[0])).clamp(0.0, 1.0) } else { 1.0 }
+                * if cfg.edge_fade[1] > 0.0 { ((seen.bottom() - edge_y) / (rect.height() * cfg.edge_fade[1])).clamp(0.0, 1.0) } else { 1.0 };
             let dim = match (cfg.reveal_dim, cfg.past_dim) {
                 // The preview already has reduced opacity. Dimming unsung words again
                 // would make the line nearly invisible on some themes.
@@ -2419,7 +2425,7 @@ impl View {
             }
 
             // Click a line to seek to it (the extension seeks to the line's time).
-            let hit = block_rect.intersect(rect);
+            let hit = block_rect.intersect(seen);
             if hit.is_positive() {
                 let resp = ui.interact(hit, ui.scope_id().with(("lyr-line", f.key, i)), egui::Sense::click());
                 if resp.clicked() && f.lyrics.sync != Sync::None {
@@ -2442,7 +2448,7 @@ impl View {
         // Glows (drop-shadows of the lit text) were queued while painting; draw them under
         // the lit text they belong to by inserting at the recorded positions.
         self.glow.finish(&ctx, &painter, glow_work, atlas, ppp);
-        fade_edges(&ctx, painter.layer_id(), first_shape, rect, cfg.size);
+        fade_edges(&ctx, painter.layer_id(), first_shape, seen, cfg.size);
         self.word_scratch = word_scratch;
         self.active_scratch = active;
         self.menu_open = menu_open;

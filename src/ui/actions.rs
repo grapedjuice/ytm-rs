@@ -712,8 +712,15 @@ impl App {
     fn play_page(&mut self, tracks: Vec<Track>, play: impl FnOnce(&mut Self, Vec<Entry>, Option<QueueFill>)) {
         let was = self.history_queue.take();
         let fill = self.page_fill(&tracks);
-        let tracks = self.listed(tracks);
-        play(self, tracks, fill);
+        let tail = fill.as_ref().map_or(0, |f| f.tail);
+        let mut entries = self.listed(tracks);
+        if tail > 0 && tail <= entries.len() {
+            let split = entries.len() - tail;
+            for e in &mut entries[split..] {
+                e.tail = true;
+            }
+        }
+        play(self, entries, fill);
         // None of them could play: the queue there was goes on.
         let started = |(load, _): &(u64, _)| self.queue.fill.as_ref().is_some_and(|f| f.load == *load);
         if !self.history_queue.as_ref().is_some_and(started) {
@@ -728,11 +735,26 @@ impl App {
             let pages = self.history.as_ref().filter(|h| h.pages.more() && h.tracks.len() == tracks.len())?.pages.clone();
             let load = self.next_load();
             self.history_queue = Some((load, pages));
-            return Some(QueueFill { id: super::HISTORY_LIST.to_owned(), load, ran_out: false });
+            return Some(QueueFill { id: super::HISTORY_LIST.to_owned(), load, ran_out: false, tail: 0 });
+        }
+        if self.page == Page::Library(LibTab::Saved) && self.library_source == super::LibrarySource::Uploads {
+            return None;
         }
         let id = self.page_list().filter(|id| self.receiving(id))?;
-        let o = self.opened(id).filter(|o| o.c.tracks.len() == tracks.len())?;
-        Some(QueueFill { id: id.to_owned(), load: o.load, ran_out: false })
+        let o = self.opened(id)?;
+        let tail = if self.page == Page::Library(LibTab::Saved) && self.library_source == super::LibrarySource::All {
+            let uploads = self.uploads.as_deref().unwrap_or(&[]);
+            if o.c.tracks.len() + uploads.len() != tracks.len() || !tracks[o.c.tracks.len()..].iter().zip(uploads).all(|(a, b)| a.id == b.id) {
+                return None;
+            }
+            uploads.len()
+        } else {
+            if o.c.tracks.len() != tracks.len() {
+                return None;
+            }
+            0
+        };
+        Some(QueueFill { id: id.to_owned(), load: o.load, ran_out: false, tail })
     }
 
     fn open_link(&mut self, link: Link, queue: bool) {

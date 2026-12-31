@@ -510,7 +510,9 @@ impl App {
                 for id in edited {
                     self.sync_card_count(&id);
                 }
-                self.loading = false;
+                if !(matches!(self.page, Page::Library(LibTab::Albums | LibTab::Artists)) && self.library_source == super::LibrarySource::Uploads) {
+                    self.loading = false;
+                }
             }
             Resp::History(page) => {
                 let pages = HistoryPages::new(&page.tracks, page.continuation);
@@ -560,19 +562,28 @@ impl App {
                 if self.set_uploads(t) {
                     self.invalidate_upload_grids();
                 }
-                if matches!(self.page, Page::Library(LibTab::Uploads | LibTab::Saved)) {
+                if self.page == Page::Library(LibTab::Uploads)
+                    || (self.page == Page::Library(LibTab::Saved)
+                        && (self.library_source != super::LibrarySource::Library || self.opened(super::LIBRARY_SONGS).is_some()))
+                {
                     self.loading = false;
                 }
             }
-            Resp::UploadAlbums(cards) => {
+            Resp::UploadAlbums { asked, .. } if asked != self.upload_albums_asked => {}
+            Resp::UploadAlbums { cards, .. } => {
                 self.upload_albums = Some(cards);
-                if self.page == Page::Library(LibTab::Albums) {
+                if self.page == Page::Library(LibTab::Albums)
+                    && (self.library_source == super::LibrarySource::Uploads || self.library.is_some())
+                {
                     self.loading = false;
                 }
             }
-            Resp::UploadArtists(cards) => {
+            Resp::UploadArtists { asked, .. } if asked != self.upload_artists_asked => {}
+            Resp::UploadArtists { cards, .. } => {
                 self.upload_artists = Some(cards);
-                if self.page == Page::Library(LibTab::Artists) {
+                if self.page == Page::Library(LibTab::Artists)
+                    && (self.library_source == super::LibrarySource::Uploads || self.library.is_some())
+                {
                     self.loading = false;
                 }
             }
@@ -1220,15 +1231,24 @@ impl App {
         }
     }
 
-    /// A new Uploads list. Picks are row numbers, so they go when the rows change.
+    /// A new Uploads list. Picks are row numbers, so they go or remap when the rows change.
     /// Returns whether the track list changed.
     fn set_uploads(&mut self, t: Vec<Track>) -> bool {
         let ids = |t: &[Track]| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         let changed = self.uploads.as_deref().map(ids) != Some(ids(&t));
+        let old_saved = (changed
+            && self.selection.page == Some(Page::Library(LibTab::Saved))
+            && self.library_source != super::LibrarySource::Library)
+            .then(|| super::pages::saved_tracks(self).map(std::borrow::Cow::into_owned))
+            .flatten();
         if changed && self.selection.page == Some(Page::Library(LibTab::Uploads)) {
             self.selection.clear();
         }
         self.uploads = Some(t);
+        self.saved_all = None;
+        if changed && self.selection.page == Some(Page::Library(LibTab::Saved)) && self.library_source != super::LibrarySource::Library {
+            self.remap_saved_selection(old_saved.as_deref());
+        }
         changed
     }
 
@@ -1236,13 +1256,17 @@ impl App {
     /// until the replacement arrives.
     fn invalidate_upload_grids(&mut self) {
         if self.page == Page::Library(LibTab::Albums) {
-            self.backend.request(Req::UploadAlbums);
+            let req = self.upload_albums_req();
+            self.backend.request(req);
         } else {
+            self.upload_albums_asked = self.next_load();
             self.upload_albums = None;
         }
         if self.page == Page::Library(LibTab::Artists) {
-            self.backend.request(Req::UploadArtists);
+            let req = self.upload_artists_req();
+            self.backend.request(req);
         } else {
+            self.upload_artists_asked = self.next_load();
             self.upload_artists = None;
         }
     }
@@ -1367,12 +1391,7 @@ impl App {
         let fresh: HashSet<String> = new.iter().map(|t| t.id.clone()).collect();
         new.extend(old.iter().filter(|t| !fresh.contains(&t.id)).cloned());
         if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
-            let id = |i: usize| old.get(i).map(|t| t.id.as_str());
-            let at = |id: &str| new.iter().position(|t| t.id == id);
-            let picked: HashSet<&str> = self.selection.rows.iter().filter_map(|&i| id(i)).collect();
-            self.selection.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(t.id.as_str())).map(|(i, _)| i).collect();
-            self.selection.anchor = self.selection.anchor.and_then(id).and_then(at);
-            self.selection.focused = self.selection.focused.and_then(id).and_then(at);
+            self.selection.remap(&old, &new);
         }
         self.downloads = Some(new);
     }
@@ -1583,8 +1602,11 @@ impl App {
         self.history_asked.clear();
         self.listen_again = None;
         self.uploads = None;
+        self.saved_all = None;
         self.upload_albums = None;
+        self.upload_albums_asked = self.next_load();
         self.upload_artists = None;
+        self.upload_artists_asked = self.next_load();
         self.scoped.clear();
         // Whether it's subscribed is this account's (or channel's) to say.
         self.artist = None;
@@ -1616,7 +1638,8 @@ impl App {
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.
         let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
-        if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads) | Page::ListenAgain(_)) {
+        let reload_library_tab = matches!(self.page, Page::Library(LibTab::Albums | LibTab::Artists));
+        if self.page_list().is_some() || scoped || reload_library_tab || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads) | Page::ListenAgain(_)) {
             self.refresh();
         }
         self.home = None;
@@ -1626,7 +1649,9 @@ impl App {
         super::HomeCache::store(self.backend.data_dir(), None);
         self.request_home(None);
         if v {
-            self.request_library();
+            if !reload_library_tab {
+                self.request_library();
+            }
             self.request_liked(false);
             self.backend.request(Req::Account);
         }

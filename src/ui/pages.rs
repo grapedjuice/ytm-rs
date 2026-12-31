@@ -656,7 +656,7 @@ fn select_pill(ui: &mut Ui, sel: &mut Selection, page: &Page) {
 }
 
 /// The songs a page lists, and whether they're your own playlist's.
-fn saved_tracks(app: &App) -> Option<Cow<'_, [Track]>> {
+pub(super) fn saved_tracks(app: &App) -> Option<Cow<'_, [Track]>> {
     let saved = app.opened(super::LIBRARY_SONGS).map(|o| o.c.tracks.as_slice());
     let uploads = app.uploads.as_deref();
     match app.library_source {
@@ -666,7 +666,12 @@ fn saved_tracks(app: &App) -> Option<Cow<'_, [Track]>> {
             (None, Some(u)) => Some(Cow::Borrowed(u)),
             (Some(s), Some([])) => Some(Cow::Borrowed(s)),
             (Some(s), Some(u)) => {
-                let mut all = s.to_vec();
+                let keys = (super::find::list_key(s), super::find::list_key(u));
+                if let Some(cache) = app.saved_all.as_ref().filter(|c| (c.saved, c.uploads) == keys) {
+                    return Some(Cow::Borrowed(&cache.tracks));
+                }
+                let mut all = Vec::with_capacity(s.len() + u.len());
+                all.extend_from_slice(s);
                 all.extend_from_slice(u);
                 Some(Cow::Owned(all))
             }
@@ -2718,15 +2723,28 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
         }
         LibTab::Saved => {
-            if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
+            if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) || app.library_source != LibrarySource::All {
                 source_chips(ui, &mut app.library_source, &mut app.selection);
             }
-            let Some(tracks) = saved_tracks(app).map(Cow::into_owned) else {
+            app.sync_saved_all();
+            let more = app.library_source != LibrarySource::Uploads && app.receiving(super::LIBRARY_SONGS);
+            let complete = app.library_source == LibrarySource::Uploads || app.lists.get(super::LIBRARY_SONGS).is_some_and(|o| o.complete);
+            let saved = app.lists.get(super::LIBRARY_SONGS).map(|o| o.c.tracks.as_slice());
+            let uploads = app.uploads.as_deref();
+            let tracks: Option<&[Track]> = match app.library_source {
+                LibrarySource::All => match (saved, uploads) {
+                    (None, None) => None,
+                    (Some(s), None) | (Some(s), Some([])) => Some(s),
+                    (None, Some(u)) => Some(u),
+                    (Some(_), Some(_)) => app.saved_all.as_ref().map(|c| c.tracks.as_slice()),
+                },
+                LibrarySource::Library => saved,
+                LibrarySource::Uploads => uploads,
+            };
+            let Some(tracks) = tracks else {
                 placeholder(app, ui, now, 1, 48.0);
                 return;
             };
-            let more = app.library_source != LibrarySource::Uploads && app.receiving(super::LIBRARY_SONGS);
-            let complete = app.library_source == LibrarySource::Uploads || app.lists.get(super::LIBRARY_SONGS).is_some_and(|o| o.complete);
             app.find.hold(&app.page, !complete);
             if tracks.is_empty() && complete {
                 ui.add_space(20.0);
@@ -2735,45 +2753,50 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             if !tracks.is_empty() {
                 ui.horizontal(|ui| {
                     if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                        app.actions.push(play_all(&app.find, &app.page, &tracks));
+                        app.actions.push(play_all(&app.find, &app.page, tracks));
                     }
                     if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                        app.actions.push(Action::Shuffle(tracks.clone()));
+                        app.actions.push(Action::Shuffle(tracks.to_vec()));
                     }
                     select_pill(ui, &mut app.selection, &app.page);
-                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &tracks);
+                    find_box_right(ui, &mut app.find, &mut app.selection, &app.page, tracks);
                 });
                 ui.add_space(10.0);
             }
-            list(ui, &rows, &app.liked, &tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: app.playlist_track_numbers }, &mut app.actions);
+            list(ui, &rows, &app.liked, tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: app.playlist_track_numbers }, &mut app.actions);
             if more {
                 widgets::skeleton_rows(ui, now, 3);
             }
         }
         _ => {
-            if app.library.is_none() {
-                placeholder(app, ui, now, 2, CARD);
-                return;
-            }
-            let Some(lib) = &app.library else { return };
-            let lib_cards = match tab {
-                LibTab::Playlists => &lib.playlists,
-                LibTab::Albums => &lib.albums,
-                LibTab::Artists => &lib.artists,
-                LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Cached => unreachable!(),
-            };
+            let upload_tab = matches!(tab, LibTab::Albums | LibTab::Artists);
             let upload_cards = match tab {
                 LibTab::Albums => app.upload_albums.as_deref(),
                 LibTab::Artists => app.upload_artists.as_deref(),
                 _ => None,
             };
-            if upload_cards.is_some_and(|u| !u.is_empty()) {
+            if upload_tab && (upload_cards.is_some_and(|u| !u.is_empty()) || app.library_source != LibrarySource::All) {
                 source_chips(ui, &mut app.library_source, &mut app.selection);
             }
+            if upload_tab && app.library_source == LibrarySource::Uploads && upload_cards.is_none() {
+                placeholder(app, ui, now, 2, CARD);
+                return;
+            }
+            let lib_cards: &[Card] = match (tab, app.library.as_ref()) {
+                (LibTab::Albums | LibTab::Artists, _) if app.library_source == LibrarySource::Uploads => &[],
+                (_, None) => {
+                    placeholder(app, ui, now, 2, CARD);
+                    return;
+                }
+                (LibTab::Playlists, Some(lib)) => &lib.playlists,
+                (LibTab::Albums, Some(lib)) => &lib.albums,
+                (LibTab::Artists, Some(lib)) => &lib.artists,
+                (LibTab::Podcasts, Some(lib)) => &lib.podcasts,
+                (LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Cached, _) => unreachable!(),
+            };
             let cards: Cow<'_, [Card]> = match (upload_cards, app.library_source) {
                 (Some(up), LibrarySource::All) if !up.is_empty() => {
-                    let mut all = lib_cards.clone();
+                    let mut all = lib_cards.to_vec();
                     all.extend_from_slice(up);
                     Cow::Owned(all)
                 }
@@ -2791,9 +2814,10 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             });
             ui.add_space(14.0);
             // A part that didn't load is empty only for now, so it gets no message.
-            let failed = match tab {
-                LibTab::Albums => lib.albums_failed,
-                LibTab::Artists => lib.artists_failed,
+            let failed = match (tab, app.library_source) {
+                (LibTab::Albums | LibTab::Artists, LibrarySource::Uploads) => false,
+                (LibTab::Albums, _) => app.library.as_ref().is_some_and(|l| l.albums_failed),
+                (LibTab::Artists, _) => app.library.as_ref().is_some_and(|l| l.artists_failed),
                 _ => false,
             };
             if tab != LibTab::Playlists && cards.is_empty() && !failed {

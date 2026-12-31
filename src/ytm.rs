@@ -2028,16 +2028,20 @@ pub async fn saved_playlists(api: &Api) -> anyhow::Result<Vec<Card>> {
     saved(api, "4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
 }
 
-/// The podcast shows saved to the library, with its own lists (New episodes, Episodes
-/// for later) first, as YouTube Music has them.
-pub async fn saved_podcasts(api: &Api) -> anyhow::Result<Vec<Card>> {
-    let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_library_non_music_audio_list" })).await?;
-    let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
-    let mut cards = grid_cards(sections);
-    let mut token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
+/// A grid browse page and every following page of its cards.
+async fn browse_grid_cards(api: &Api, browse_id: &str, label: &str) -> anyhow::Result<Vec<Card>> {
+    let v = api.call_signed_in("browse", json!({ "browseId": browse_id })).await?;
+    let (mut cards, mut token) = parse_grid_cards(&v);
     for _ in 0..100 {
         let Some(t) = token.take() else { break };
-        let Ok(v) = api.call_signed_in("browse", json!({ "continuation": t })).await else { break };
+        // A later page failing keeps the pages already loaded.
+        let v = match api.call_signed_in("browse", json!({ "continuation": t })).await {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("{label} page: {e}");
+                break;
+            }
+        };
         let (more, next) = grid_continuation(&v);
         if more.is_empty() {
             break;
@@ -2048,25 +2052,40 @@ pub async fn saved_podcasts(api: &Api) -> anyhow::Result<Vec<Card>> {
     Ok(cards)
 }
 
+fn browse_sections(v: &Value) -> impl Iterator<Item = &Value> {
+    arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"])
+        .iter()
+        .flat_map(|t| arr(&t["tabRenderer"]["content"]["sectionListRenderer"]["contents"]))
+        .flat_map(|s| std::iter::once(s).chain(arr(&s["itemSectionRenderer"]["contents"])))
+}
+
+fn parse_grid_cards(v: &Value) -> (Vec<Card>, Option<String>) {
+    let cards = browse_sections(v).flat_map(|s| two_rows(arr(&s["gridRenderer"]["items"]))).collect();
+    let token = browse_sections(v).find_map(|s| grid_next(&s["gridRenderer"]));
+    (cards, token)
+}
+
+/// The podcast shows saved to the library, with its own lists (New episodes, Episodes
+/// for later) first, as YouTube Music has them.
+pub async fn saved_podcasts(api: &Api) -> anyhow::Result<Vec<Card>> {
+    browse_grid_cards(api, "FEmusic_library_non_music_audio_list", "saved podcasts").await
+}
+
 pub async fn saved_albums(api: &Api) -> anyhow::Result<Vec<Card>> {
     saved(api, "4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D").await
 }
 
-/// The artists the account subscribes to, as Library › Artists lists them.
-pub async fn subscribed_artists(api: &Api) -> anyhow::Result<Vec<Card>> {
-    let v = api.call_signed_in("browse", json!({ "browseId": "FEmusic_library_corpus_artists" })).await?;
-    let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
-    // None subscribed: a message stands where the list would.
-    let Some(shelf) = sections.iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null()) else { return Ok(Vec::new()) };
-    let mut cards = list_cards(arr(&shelf["contents"]));
-    let mut token = continuation(shelf).or_else(|| item_token(arr(&shelf["contents"])));
+/// A list-shelf browse page of cards and every following page of it.
+async fn browse_shelf_cards(api: &Api, browse_id: &str, label: &str) -> anyhow::Result<Vec<Card>> {
+    let v = api.call_signed_in("browse", json!({ "browseId": browse_id })).await?;
+    let (mut cards, mut token) = parse_shelf_cards(&v);
     for _ in 0..100 {
         let Some(t) = token.take() else { break };
         // A later page failing keeps the pages already loaded.
         let v = match api.call_signed_in("browse", json!({ "continuation": t })).await {
             Ok(v) => v,
             Err(e) => {
-                log::warn!("subscribed artists page: {e}");
+                log::warn!("{label} page: {e}");
                 break;
             }
         };
@@ -2078,6 +2097,25 @@ pub async fn subscribed_artists(api: &Api) -> anyhow::Result<Vec<Card>> {
         token = next;
     }
     Ok(cards)
+}
+
+fn parse_shelf_cards(v: &Value) -> (Vec<Card>, Option<String>) {
+    // None in the list: a message stands where the list would; prefer a populated shelf if an
+    // earlier tab carries an empty placeholder.
+    let shelf = browse_sections(v)
+        .map(|s| &s["musicShelfRenderer"])
+        .find(|s| !arr(&s["contents"]).is_empty())
+        .or_else(|| browse_sections(v).map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null()));
+    let Some(shelf) = shelf else { return (Vec::new(), None) };
+    let items = arr(&shelf["contents"]);
+    let cards = list_cards(items);
+    let token = continuation(shelf).or_else(|| item_token(items));
+    (cards, token)
+}
+
+/// The artists the account subscribes to, as Library › Artists lists them.
+pub async fn subscribed_artists(api: &Api) -> anyhow::Result<Vec<Card>> {
+    browse_shelf_cards(api, "FEmusic_library_corpus_artists", "subscribed artists").await
 }
 
 /// A following page of a list shelf: its rows, and the token for the page after.
@@ -2237,6 +2275,16 @@ pub async fn uploads(api: &Api) -> anyhow::Result<Vec<Track>> {
     let mut tracks = upload_rows(shelf);
     tracks.extend(more_uploads(api, continuation(shelf)).await?);
     Ok(tracks)
+}
+
+/// Albums from the account's uploaded songs (Library > Uploads > Albums on music.youtube.com).
+pub async fn upload_albums(api: &Api) -> anyhow::Result<Vec<Card>> {
+    browse_grid_cards(api, &format!("{UPLOADS}releases"), "upload albums").await
+}
+
+/// Artists from the account's uploaded songs (Library > Uploads > Artists on music.youtube.com).
+pub async fn upload_artists(api: &Api) -> anyhow::Result<Vec<Card>> {
+    browse_shelf_cards(api, &format!("{UPLOADS}artists"), "upload artists").await
 }
 
 /// One of your uploaded albums (opened from its songs, or a search of your uploads). Only
@@ -4767,6 +4815,139 @@ mod tests {
         let album = "FEmusic_library_privately_owned_release_detailb_po_CJD2uP34k9CPgQESEHN0YXJkdXN0IGluIGJsdWUaBWthZWRlIg1odHRwIHVwbG9hZGVy";
         assert_eq!(t.album.as_ref().map(|a| (a.name.as_str(), a.id.as_deref())), Some(("Stardust in Blue", Some(album))));
         assert!(!t.video);
+    }
+
+    #[test]
+    fn upload_albums_and_artists_open_uploads_pages() {
+        let albums_json = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "gridRenderer": {
+                                            "items": [{
+                                                "musicTwoRowItemRenderer": {
+                                                    "title": {"runs": [{"text": "Ghost Stories"}]},
+                                                    "subtitle": {"runs": [
+                                                        {"text": "Album"},
+                                                        {"text": " • "},
+                                                        {"text": "Coldplay", "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_library_privately_owned_artist_detaila_po_1"}}}
+                                                    ]},
+                                                    "navigationEndpoint": {"browseEndpoint": {
+                                                        "browseId": "FEmusic_library_privately_owned_release_detailb_po_1",
+                                                        "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+                                                    }}
+                                                }
+                                            }]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let (albums, _) = parse_grid_cards(&albums_json);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].title, "Ghost Stories");
+        assert_eq!(albums[0].target, Target::Album("FEmusic_library_privately_owned_release_detailb_po_1".into()));
+        assert!(!albums[0].round);
+
+        let artists_json = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicShelfRenderer": {
+                                            "contents": [{
+                                                "musicResponsiveListItemRenderer": {
+                                                    "flexColumns": [
+                                                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Coldplay"}]}}},
+                                                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "5 songs"}]}}}
+                                                    ],
+                                                    "navigationEndpoint": {"browseEndpoint": {
+                                                        "browseId": "FEmusic_library_privately_owned_artist_detaila_po_1",
+                                                        "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_UNKNOWN"}}
+                                                    }}
+                                                }
+                                            }]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let (artists, _) = parse_shelf_cards(&artists_json);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].title, "Coldplay");
+        assert_eq!(artists[0].subtitle, "5 songs");
+        assert_eq!(artists[0].target, Target::Artist("FEmusic_library_privately_owned_artist_detaila_po_1".into()));
+        assert!(artists[0].round);
+    }
+
+    #[test]
+    fn parse_grid_and_shelf_cards_check_later_tabs_and_item_sections() {
+        let later_tab = |section: Value| {
+            json!({
+                "contents": {
+                    "singleColumnBrowseResultsRenderer": {
+                        "tabs": [
+                            {"tabRenderer": {"title": "Other", "content": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {}}]}}}},
+                            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": [
+                                {"itemSectionRenderer": {"contents": [section]}}
+                            ]}}}}
+                        ]
+                    }
+                }
+            })
+        };
+        let albums_json = later_tab(json!({
+            "gridRenderer": {
+                "items": [{
+                    "musicTwoRowItemRenderer": {
+                        "title": {"runs": [{"text": "Ghost Stories"}]},
+                        "subtitle": {"runs": [{"text": "Coldplay"}]},
+                        "navigationEndpoint": {"browseEndpoint": {
+                            "browseId": "FEmusic_library_privately_owned_release_detailb_po_1",
+                            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+                        }}
+                    }
+                }]
+            }
+        }));
+        let (albums, _) = parse_grid_cards(&albums_json);
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].title, "Ghost Stories");
+
+        let artists_json = later_tab(json!({
+            "musicShelfRenderer": {
+                "contents": [{
+                    "musicResponsiveListItemRenderer": {
+                        "flexColumns": [
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Coldplay"}]}}},
+                            {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "5 songs"}]}}}
+                        ],
+                        "navigationEndpoint": {"browseEndpoint": {
+                            "browseId": "FEmusic_library_privately_owned_artist_detaila_po_1",
+                            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_UNKNOWN"}}
+                        }}
+                    }
+                }]
+            }
+        }));
+        let (artists, _) = parse_shelf_cards(&artists_json);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].title, "Coldplay");
     }
 
     #[test]

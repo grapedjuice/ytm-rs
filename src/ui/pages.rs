@@ -3503,6 +3503,23 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
         });
         divider(ui);
+        if app.autoplay {
+            let title = tr!("settings-autoplay-from");
+            setting_row(ui, title, Some(tr!("settings-autoplay-from-desc")), |ui| {
+                let label = |related| if related { tr!("player-related") } else { tr!("ui-radio") };
+                let btn = dropdown_button(ui, label(app.autoplay_related), 160.0, title);
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for related in [false, true] {
+                        if option_row(ui, label(related), related == app.autoplay_related).clicked() {
+                            app.autoplay_related = related;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            divider(ui);
+        }
         setting_row(ui, tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), |ui| {
             toggle(ui, &mut app.pick_up_queue, tr!("settings-pick-up-queue"));
         });

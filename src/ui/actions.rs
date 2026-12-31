@@ -111,6 +111,7 @@ impl App {
             // Clicking the song that's already playing pauses/resumes it, not restart it —
             // unless it's clicked in another list than the queue's, which plays it again from there.
             Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && (self.resume_at.is_none() || self.phone_plays()) && !self.click_replays() => {
+                self.queue.called_off = None;
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
@@ -206,8 +207,10 @@ impl App {
                 self.play_current();
             }
             // Autoplay off: a song clicked plays on its own, with no similar songs after it
-            // (#648). Its Radio button and Start radio still put a radio in the queue's place.
-            Action::Open(Target::Song(t)) if !self.autoplay => {
+            // (#648), or with related songs joining one by one (`top_up`; not on a phone, which
+            // is given a whole queue). Its Radio button and Start radio still put a radio in
+            // the queue's place.
+            Action::Open(Target::Song(t)) if !self.autoplay || (self.autoplay_related && !self.phone_plays()) => {
                 if self.playing_song().is(&t.id) {
                     return;
                 }
@@ -864,6 +867,7 @@ impl App {
         self.drop_pending_play();
         self.apply(Action::Open(Target::Song(t)));
         if paused {
+            self.queue.called_off = None;
             self.toggle();
         }
     }

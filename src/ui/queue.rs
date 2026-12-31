@@ -253,6 +253,9 @@ pub struct Queue {
     /// Playback can start on the audio thread just before the UI skips to another song.
     pending_plays: BTreeMap<u64, String>,
     played: HashSet<String>,
+    /// A pause called off the wait for more songs at this one, played as this generation:
+    /// Play goes on to them (`take_called_off`). `None` once Play is for the song itself.
+    pub called_off: Option<(u64, String)>,
 }
 
 /// Smart shuffle mixes one song in after every this many.
@@ -285,7 +288,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), joined_before: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, shuffle_mode: Default::default(), hidden_asked: false, mixed: Default::default(), sel: Default::default(), chips: Vec::new(), pending_plays: Default::default(), played: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), joined_before: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, shuffle_mode: Default::default(), hidden_asked: false, mixed: Default::default(), sel: Default::default(), chips: Vec::new(), pending_plays: Default::default(), played: Default::default(), called_off: None }
     }
 
     /// The picks from row `from` on move down `n`: songs joining at or above them.
@@ -666,6 +669,17 @@ impl Queue {
         if let Some(fill) = &mut self.fill {
             fill.ran_out = false;
         }
+    }
+
+    /// Paused while waiting for more songs.
+    pub fn call_off(&mut self, generation: u64) {
+        self.called_off = self.current().map(|t| (generation, t.id.clone()));
+    }
+
+    /// Whether Play goes on to the songs awaited before the pause: once, and only from the
+    /// song they were awaited at. Another device's queue puts one here without a new play.
+    pub fn take_called_off(&mut self, generation: u64) -> bool {
+        self.called_off.take().is_some_and(|(g, id)| g == generation && self.current().is_some_and(|t| t.id == id))
     }
 
     fn reset_play_history(&mut self) {
@@ -1159,6 +1173,20 @@ impl Queue {
         was_at_end
     }
 
+    /// Autoplay from related songs takes one of `tracks` at a time: any that isn't queued
+    /// yet, by another artist than the song playing if there is one.
+    pub fn pick_related(&self, mut tracks: Vec<Track>) -> Option<Track> {
+        use super::shuffle::{ShuffleMode, artist, shuffle_with_mode};
+        let have: HashSet<&str> = self.entries.iter().map(|e| e.track.id.as_str()).collect();
+        tracks.retain(|t| !have.contains(t.id.as_str()) && !(self.hide_explicit && t.explicit));
+        let playing = self.current().and_then(artist);
+        if tracks.iter().any(|t| artist(t) != playing) {
+            tracks.retain(|t| artist(t) != playing);
+        }
+        shuffle_with_mode(&mut tracks, &[], ShuffleMode::TrueRandom, |t| t);
+        tracks.into_iter().next()
+    }
+
     /// A chip's mix is here, for `add_radio`: the radio songs still to come make way, and the
     /// ones added by hand stay. `mix`: the chip's; `None` when it couldn't be made, and it's
     /// the song's own radio, the first chip's. With no song of `tracks` (`seed`'s mix) to join,
@@ -1406,6 +1434,28 @@ mod tests {
         for list in [QueueList::History, QueueList::Uploads, QueueList::Downloads, QueueList::Cached, QueueList::Recognized, QueueList::Offline("PL1".into())] {
             assert_eq!(list.target(), None);
         }
+    }
+
+    #[test]
+    fn a_related_song_is_a_new_one_by_another_artist_where_there_is_one() {
+        let by = |id: &str, artist: &str| Track { artists: vec![crate::model::Link { name: artist.into(), id: None }], ..track(id) };
+        let mut q = Queue::new(Repeat::Off);
+        q.replace(vec![by("a", "X"), by("b", "Y")], 1, None);
+        let pick = |q: &Queue, tracks: &[Track]| q.pick_related(tracks.to_vec()).map(|t| t.id);
+        // At random, so asked many times over.
+        for _ in 0..50 {
+            assert_eq!(pick(&q, &[by("a", "X"), by("c", "Y"), by("d", "Z"), by("e", "Y")]).as_deref(), Some("d"));
+        }
+        // Even when nearly all of them are by the one playing.
+        let mostly: Vec<Track> = (0..17).map(|i| by(&format!("y{i}"), "Y")).chain([by("d", "Z")]).collect();
+        for _ in 0..50 {
+            assert_eq!(pick(&q, &mostly).as_deref(), Some("d"));
+        }
+        // Only the same artist's left: still one, rather than stopping.
+        assert_eq!(pick(&q, &[by("b", "Y"), by("c", "Y")]).as_deref(), Some("c"));
+        assert_eq!(pick(&q, &[by("a", "X"), by("b", "Y")]), None);
+        q.hide_explicit = true;
+        assert_eq!(pick(&q, &[Track { explicit: true, ..by("c", "Z") }]), None);
     }
 
     #[test]
@@ -2339,6 +2389,27 @@ mod tests {
         assert!(q.fill.is_none());
         assert!(q.advance());
         assert_eq!(q.current().unwrap().id, "d");
+    }
+
+    #[test]
+    fn play_goes_on_to_awaited_songs_only_from_the_song_they_were_awaited_at() {
+        let mut q = queue(&["a"], 0, Repeat::Off);
+        assert!(!q.take_called_off(1));
+        q.call_off(1);
+        assert!(q.take_called_off(1));
+        // Once: a later Play is for the song here.
+        assert!(!q.take_called_off(1));
+        // Another play since, of the same song too.
+        q.call_off(1);
+        assert!(!q.take_called_off(2));
+        // Another device's queue, taken up without a play.
+        q.call_off(1);
+        q.adopt(vec![track("b"), track("c")], 0, None);
+        assert!(!q.take_called_off(1));
+        // Songs that joined meanwhile are what was awaited.
+        q.call_off(1);
+        q.add_radio("b", vec![track("d")]);
+        assert!(q.take_called_off(1));
     }
 
     #[test]

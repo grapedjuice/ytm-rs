@@ -8,6 +8,7 @@ use souvlaki::MediaControlEvent;
 use crate::audio::{AudioCmd, AudioEvent};
 use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
 use crate::link::Link;
+use crate::media::ForWindow;
 use crate::model::{ShelfKind, Target, Track};
 use crate::ytm::{HomePage, Scope};
 
@@ -54,7 +55,7 @@ impl App {
                         self.play_current();
                     } else {
                         let before = self.generation;
-                        self.next();
+                        self.go_on();
                         // Nothing started (the last song, or only hidden ones after it).
                         if self.generation == before {
                             self.park_at_start();
@@ -91,12 +92,34 @@ impl App {
             }
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
+            let ev = match ev {
+                ForWindow::Event(ev) => ev,
+                ForWindow::Paused => {
+                    // The player holds back only what it had (`App::pause`).
+                    if self.buffering {
+                        self.pause();
+                    } else {
+                        self.stop_waiting();
+                    }
+                    continue;
+                }
+                ForWindow::Resumed => {
+                    if !self.wait_again() && self.resume_at.is_some() && !self.waiting() {
+                        self.toggle();
+                    }
+                    continue;
+                }
+            };
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
                 MediaControlEvent::Play | MediaControlEvent::Pause | MediaControlEvent::Stop if self.phone_plays() => self.phone_from_outside(&ev),
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
-                MediaControlEvent::Play => self.audio.send(AudioCmd::Resume),
-                MediaControlEvent::Pause | MediaControlEvent::Stop => self.audio.send(AudioCmd::Pause),
+                MediaControlEvent::Play => {
+                    if !self.wait_again() {
+                        self.audio.send(AudioCmd::Resume);
+                    }
+                }
+                MediaControlEvent::Pause | MediaControlEvent::Stop => self.pause(),
                 MediaControlEvent::Toggle => self.toggle(),
                 MediaControlEvent::Next => self.next(),
                 MediaControlEvent::Previous => self.prev(),
@@ -764,7 +787,7 @@ impl App {
                     }
                 }
             }
-            Resp::Radio { seed, mut tracks, chips, mix, smart: false, ask } => {
+            Resp::Radio { seed, mut tracks, chips, mix, related, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
                 if self.radio_pending != Some(ask) {
                     return;
@@ -781,6 +804,18 @@ impl App {
                     return;
                 }
                 tracks.retain(|t| !self.hiding.hides(t));
+                // One at a time, a radio's too when it stands in for them: the next song
+                // has related songs of its own.
+                if self.autoplay_related && self.radio_top_up == Some(ask) {
+                    tracks = self.queue.pick_related(tracks).into_iter().collect();
+                    // All of them queued or hidden: its radio.
+                    if related && tracks.is_empty() {
+                        if let Some(t) = self.queue.entries.iter().find(|e| e.track.id == seed).map(|e| e.track.clone()) {
+                            self.ask_top_up(t, false);
+                        }
+                        return;
+                    }
+                }
                 if picked {
                     // Its answer's own chips have All selected, whichever it was.
                     self.queue.take_mix(mix.as_deref(), &seed, &tracks);
@@ -1515,17 +1550,17 @@ impl App {
             }
             let upload = self.current().is_some_and(crate::ytm::is_upload);
             let reason = failure_reason(&msg, upload, without_premium && self.logged_in);
-            if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
+            let (then, streak) = after_failure(has_next && !self.jam.guest(), self.radio_pending.is_some(), self.skip_streak);
+            self.skip_streak = streak;
+            if then == AfterFailure::Skip {
                 // Don't stall the queue on one unplayable song.
-                self.skip_streak += 1;
                 self.toast(crate::tr!("status-skipped-track", title = title.as_str(), reason = reason));
                 self.next();
             } else {
-                self.skip_streak = 0;
                 // The last song: radio's next songs, when they come, go on from it.
-                self.ended = !has_next;
+                self.ended = !has_next && then == AfterFailure::Wait;
                 // A guest's song is the room's to start again (`jam::sync`).
-                if self.ended && !self.jam.guest() {
+                if !has_next && !self.jam.guest() {
                     self.park_at_start();
                     // Or the next page's, of a list still coming in.
                     self.queue.wait_for_more();
@@ -1721,6 +1756,48 @@ mod ends_waits_tests {
 
 /// Unplayable songs skipped in a row before playback stops.
 const MAX_SKIPS: u32 = 3;
+
+#[derive(Debug, PartialEq)]
+enum AfterFailure {
+    Skip,
+    /// For more songs, to go on with them.
+    Wait,
+    Stop,
+}
+
+/// What follows a song that couldn't play, and the songs failed in a row by then. `coming`:
+/// autoplay's songs are on their way, and count on from here: each may fail as fast.
+fn after_failure(has_next: bool, coming: bool, streak: u32) -> (AfterFailure, u32) {
+    match (has_next, coming) {
+        (true, _) | (_, true) if streak >= MAX_SKIPS => (AfterFailure::Stop, 0),
+        (true, _) => (AfterFailure::Skip, streak + 1),
+        (false, true) => (AfterFailure::Wait, streak + 1),
+        (false, false) => (AfterFailure::Wait, 0),
+    }
+}
+
+#[cfg(test)]
+mod after_failure_tests {
+    use super::{AfterFailure, MAX_SKIPS, after_failure};
+
+    #[test]
+    fn songs_that_fail_stop_at_the_limit_even_when_each_is_the_last_until_the_next_comes() {
+        for (has_next, coming) in [(true, false), (false, true)] {
+            let mut streak = 0;
+            for _ in 0..MAX_SKIPS {
+                let after = after_failure(has_next, coming, streak);
+                assert_eq!(after, (if has_next { AfterFailure::Skip } else { AfterFailure::Wait }, streak + 1));
+                streak = after.1;
+            }
+            assert_eq!(after_failure(has_next, coming, streak), (AfterFailure::Stop, 0));
+        }
+        // A mix of both counts as one row.
+        assert_eq!(after_failure(false, true, MAX_SKIPS - 1), (AfterFailure::Wait, MAX_SKIPS));
+        assert_eq!(after_failure(true, false, MAX_SKIPS), (AfterFailure::Stop, 0));
+        // The last song with nothing on its way ends the row.
+        assert_eq!(after_failure(false, false, MAX_SKIPS), (AfterFailure::Wait, 0));
+    }
+}
 
 /// What a finished download of many songs did. A selection has an empty title.
 fn download_summary(r: &crate::backend::DownloadRun, title: &str) -> String {

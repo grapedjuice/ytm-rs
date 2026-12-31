@@ -1760,6 +1760,15 @@ pub async fn related(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Ve
     Ok(parse_related(&page))
 }
 
+/// The songs of a Related tab's first shelf of them ("You might also like"), told by what it
+/// holds, as its title comes in the language asked for.
+pub fn related_songs(shelves: Vec<Shelf>) -> Vec<Track> {
+    shelves.into_iter().find_map(|s| match s.kind {
+        ShelfKind::Songs { tracks, episodes: false, .. } if !tracks.is_empty() => Some(tracks),
+        _ => None,
+    }).unwrap_or_default()
+}
+
 /// What to look a song's lyrics up by where only names match (LRCLib): its title without
 /// what marks a music video, a leading "Artist - " or a closing "(feat. …)", and its first
 /// artist.
@@ -7271,6 +7280,10 @@ mod podcast_tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
         assert_eq!(shelves[2].title, "Similar artists");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
+        // Autoplay's songs, wherever their shelf is; none without one.
+        let ids = |shelves| related_songs(shelves).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(shelves.iter().rev().cloned().collect()), ["vid1"]);
+        assert!(ids(shelves[1..].to_vec()).is_empty());
     }
 
     #[test]

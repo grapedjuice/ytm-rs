@@ -573,14 +573,15 @@ impl App {
         self.played_radio = Some(radio_name);
         // Asked for even with a top-up still on its way, whose answer is then dropped: it
         // was for the queue this one replaces, and may be the song's radio, not the mix.
-        self.ask_radio(seed, mix);
+        self.ask_radio(seed, mix, false);
     }
 
-    /// Ask for `seed`'s radio (or `mix`'s) for the queue, as the one now awaited.
-    fn ask_radio(&mut self, seed: Track, mix: Option<String>) {
+    /// Ask for `seed`'s radio (or `mix`'s, or its `related` songs) for the queue, as the
+    /// one now awaited.
+    fn ask_radio(&mut self, seed: Track, mix: Option<String>, related: bool) {
         self.radio_asks += 1;
         self.radio_pending = Some(self.radio_asks);
-        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
+        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, related, ask: self.radio_asks });
     }
 
     /// A chip over Up next: its mix takes the place of the radio songs to come once it's
@@ -591,7 +592,7 @@ impl App {
             return;
         }
         let Some(seed) = self.current().cloned() else { return };
-        self.ask_radio(seed, Some(mix.clone()));
+        self.ask_radio(seed, Some(mix.clone()), false);
         self.radio_chip = Some((self.radio_asks, mix));
     }
 
@@ -633,7 +634,7 @@ impl App {
         }
         let Some(t) = self.current().cloned() else { return };
         self.smart_seed = Some(t.id.clone());
-        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, ask: 0 });
+        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, related: false, ask: 0 });
     }
 
     /// The queue was replaced (`played`): its song starts.
@@ -813,8 +814,8 @@ impl App {
                 if self.ask_phone(crate::aerilink::Cmd::Pause { moved: false }) {
                     return;
                 }
-                // Nor does a list still coming in play on when its next songs arrive.
-                self.queue.started();
+                // Nor does the queue play on when its next songs arrive.
+                self.stop_waiting();
                 // The audio thread's pause doesn't hold back a song still loading: it would
                 // start once it came. Call it off, to wait where it was for Play.
                 if self.buffering {
@@ -850,12 +851,21 @@ impl App {
         } else if on {
             if self.resume_at.is_some() {
                 self.toggle();
-            } else if !self.buffering {
+            } else if !self.buffering && !self.wait_again() {
                 self.audio.send(AudioCmd::Resume);
             }
-        } else if self.buffering {
+        } else {
+            self.pause();
+        }
+    }
+
+    /// Pause, also what would only start later: a song still loading, or the ones awaited at
+    /// the queue's end. The audio thread's pause holds back neither.
+    pub(super) fn pause(&mut self) {
+        if self.buffering {
             self.call_off_loading(self.starting_at);
         } else {
+            self.stop_waiting();
             self.audio.send(AudioCmd::Pause);
         }
     }
@@ -1279,7 +1289,7 @@ impl App {
         if self.repeats_one() {
             self.play_current();
         } else {
-            self.next();
+            self.go_on();
         }
         if self.generation == before {
             self.listening.plays_on();
@@ -1438,9 +1448,14 @@ impl App {
         if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && !self.phone_plays() && self.queue.fill.is_none() && self.queue.at_end_past(&self.hiding) && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
-            self.ask_radio(t, None);
-            self.radio_top_up = Some(self.radio_asks);
+            self.ask_top_up(t, self.autoplay_related);
         }
+    }
+
+    /// Autoplay's songs after `t`: its `related` ones or its radio.
+    pub(super) fn ask_top_up(&mut self, t: Track, related: bool) {
+        self.ask_radio(t, None, related);
+        self.radio_top_up = Some(self.radio_asks);
     }
 
     pub(crate) fn set_eq(&self) {
@@ -1607,7 +1622,7 @@ impl App {
                     if self.repeats_one() {
                         self.play_current();
                     } else {
-                        self.next();
+                        self.go_on();
                     }
                 }
                 if self.generation == before {
@@ -1977,20 +1992,79 @@ impl App {
         self.queue.advance_past(&self.hiding)
     }
 
+    /// Next, as asked for. At the queue's end with autoplay's next song taken out or still on
+    /// its way, playback waits for one.
     pub(super) fn next(&mut self) {
+        if self.go_on() {
+            return;
+        }
+        self.top_up();
+        // Autoplay's own is dropped when it comes, once Autoplay is off.
+        if self.radio_pending.is_some() && (self.autoplay || self.radio_pending != self.radio_top_up) {
+            self.wait_for_autoplay();
+        }
+    }
+
+    /// On to the next song, if there's one: false at the queue's end, where the song playing
+    /// plays on.
+    pub(super) fn go_on(&mut self) -> bool {
         if self.jam.guest() {
-            return jam::request(self, crate::jam::Cmd::Skip);
+            jam::request(self, crate::jam::Cmd::Skip);
+            return true;
         }
         if self.ask_phone(crate::aerilink::Cmd::Next) {
-            return;
+            return true;
         }
         if !self.advance_skipping_hidden() {
-            return;
+            return false;
         }
         let ending = self.handoff;
         self.handoff = ending || self.crossfade_skips;
         self.play_current();
         self.handoff = ending;
+        true
+    }
+
+    /// Nothing to advance to yet: the song stops (a buffered play too), and playback goes on
+    /// if more of the playlist or an autoplay queue arrives.
+    fn wait_for_autoplay(&mut self) {
+        self.note_where_left();
+        self.left_from = None;
+        self.clear_staged();
+        self.generation = self.alloc_generation();
+        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.send(AudioCmd::Stop);
+        self.buffering = false;
+        self.seek_drag = None;
+        self.resume_at = Some(Duration::ZERO);
+        self.resume_counts = true;
+        self.ended = true;
+        self.top_up();
+    }
+
+    /// Whether playback goes on by itself once more songs join the queue.
+    pub(super) fn waiting(&self) -> bool {
+        self.ended || self.queue.fill.as_ref().is_some_and(|f| f.ran_out)
+    }
+
+    /// Paused at the queue's end: more songs still join it, but don't start by themselves.
+    pub(super) fn stop_waiting(&mut self) {
+        if self.waiting() {
+            self.queue.call_off(self.generation);
+        }
+        self.queue.started();
+        self.ended = false;
+    }
+
+    /// Play after a pause that called off the wait for more songs: on to them, or waiting
+    /// again. False when there's nothing to go on to, so the song here plays.
+    pub(super) fn wait_again(&mut self) -> bool {
+        if !self.queue.take_called_off(self.generation) {
+            return false;
+        }
+        let before = self.generation;
+        self.next();
+        self.generation != before || (self.resume_at.is_some() && self.waiting())
     }
 
     pub(super) fn skip_disliked(&mut self) {
@@ -2000,23 +2074,10 @@ impl App {
         let generation = self.generation;
         // With just this track in the queue, Repeat all would play it again.
         if self.queue.repeat != Repeat::All || self.queue.entries.len() > 1 || self.queue.fill.is_some() {
-            self.next();
+            self.go_on();
         }
         if self.generation == generation {
-            // Nothing to advance to yet. Cancel a buffered play too, and carry on
-            // if more of the playlist or an autoplay queue arrives.
-            self.note_where_left();
-            self.left_from = None;
-            self.clear_staged();
-            self.generation = self.alloc_generation();
-            self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
-            self.audio.send(AudioCmd::Stop);
-            self.buffering = false;
-            self.seek_drag = None;
-            self.resume_at = Some(Duration::ZERO);
-            self.resume_counts = true;
-            self.ended = true;
-            self.top_up();
+            self.wait_for_autoplay();
         }
     }
 
@@ -2044,6 +2105,8 @@ impl App {
         if self.ask_phone(crate::aerilink::Cmd::Seek(at)) {
             return;
         }
+        // Play is for this song now.
+        self.queue.called_off = None;
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
@@ -2064,6 +2127,10 @@ impl App {
         if self.toggle_phone() {
             return;
         }
+        let playing = self.playing();
+        if (!playing || self.resume_at.is_some()) && self.wait_again() {
+            return;
+        }
         if let Some(at) = self.resume_at {
             // Last session's song, already counted when it started then (unless it was
             // another device's).
@@ -2071,9 +2138,12 @@ impl App {
             self.play_current_at(at, report);
             return;
         }
-        let playing = self.playing();
         // The media controls catch up in `logic` once the player has switched.
-        self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
+        if playing {
+            self.pause();
+        } else {
+            self.audio.send(AudioCmd::Resume);
+        }
     }
 
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).

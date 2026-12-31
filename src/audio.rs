@@ -245,6 +245,9 @@ pub struct AudioStatus {
     device_gone: AtomicBool,
     /// How many seeks have been asked for, and where the last one goes.
     sought: std::sync::Mutex<(u64, Duration)>,
+    /// Where the song waits, as last asked for: a `StopAt` the player gets to only later leaves
+    /// the position there.
+    waits_at: std::sync::Mutex<Duration>,
     /// How far that fade has turned the playing song down, 0..1 (f32 bits), for a decoder
     /// put in meanwhile (a seek's) to carry on from.
     faded: AtomicU32,
@@ -297,6 +300,8 @@ impl AudioStatus {
     /// The song waits at `pos`, or loads to start there: shown at once, as the player may be
     /// busy opening another output. Only while nothing plays here, which would count on.
     pub fn show_waiting_at(&self, pos: Duration) {
+        let mut waits_at = self.waits_at.lock().unwrap();
+        *waits_at = pos;
         self.set_position(pos.as_millis() as u64);
     }
 
@@ -379,6 +384,7 @@ impl AudioStatus {
                 let mut sought = self.sought.lock().unwrap();
                 *sought = (sought.0 + 1, pos);
             }
+            AudioCmd::StopAt(at) => *self.waits_at.lock().unwrap() = at,
             _ => {}
         }
     }
@@ -3045,7 +3051,12 @@ fn run(
                     old.cancel();
                 }
                 status.playing.store(false, Ordering::Relaxed);
-                status.set_position(if let AudioCmd::StopAt(at) = cmd { at.as_millis() as u64 } else { 0 });
+                if let AudioCmd::StopAt(_) = cmd {
+                    let waits_at = status.waits_at.lock().unwrap();
+                    status.set_position(waits_at.as_millis() as u64);
+                } else {
+                    status.set_position(0);
+                }
             }
             Ok(cmd @ (AudioCmd::Seek(_) | AudioCmd::SeekLive { .. })) => {
                 let (pos, live) = match cmd {
@@ -3856,6 +3867,23 @@ mod tests {
         audio.send(AudioCmd::SeekLive { pos: s(90), at: Instant::now() });
         assert_eq!(audio.status.sought_since(2), Some(s(90)));
         assert_eq!(audio.status.sought_since(3), None);
+    }
+
+    #[test]
+    fn a_seek_while_a_song_waits_outlasts_the_stop_before_it() {
+        let (events, _rx) = unbounded();
+        let audio = spawn(1.0, false, Destination::default(), events, || {});
+        let s = Duration::from_secs;
+        // The engine finds the output device first, so the stop is still to come as the seek is made.
+        audio.send(AudioCmd::StopAt(s(30)));
+        audio.status.show_waiting_at(s(60));
+        audio.send(AudioCmd::SleepAt(None));
+        let up = Instant::now();
+        while !audio.tx.is_empty() {
+            assert!(up.elapsed() < s(30), "the engine never started");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(audio.status.position(), s(60));
     }
 
     #[test]

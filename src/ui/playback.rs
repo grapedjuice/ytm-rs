@@ -954,7 +954,7 @@ impl App {
 
     fn hold_interrupted_track(&mut self, at: Duration) {
         // Stop would also reset the position to 0:00.
-        self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+        self.audio.status.show_waiting_at(at);
         self.resume_at = Some(at);
         self.buffering = false;
     }
@@ -1991,7 +1991,7 @@ impl App {
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
             self.resume_at = Some(at);
-            self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+            self.audio.status.show_waiting_at(at);
         } else {
             self.audio.send(AudioCmd::Seek(at));
         }

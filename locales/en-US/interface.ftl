@@ -44,6 +44,7 @@ ui-duration-seconds = { $seconds } sec
 ui-duration-minutes = { $minutes } min
 ui-duration-minutes-seconds = { $minutes } min, { $seconds } sec
 ui-duration-hours = { $hours } hr
+ui-most-played = Most played
 ui-duration-hours-minutes = { $hours } hr, { $minutes } min
 ui-upload-date = Upload date
 ui-plays = Plays

@@ -175,6 +175,21 @@ impl Lists {
         self.opened.iter().flat_map(|o| &o.c.tracks).filter(|t| t.id == song).find_map(|t| t.duration)
     }
 
+    /// Set a song's play count wherever it's listed, so a "Most played" sort can order by it.
+    /// `true` when a track was found and updated.
+    pub fn set_play(&mut self, video_id: &str, plays: Option<u64>) -> bool {
+        let mut found = false;
+        for o in &mut self.opened {
+            for t in &mut o.c.tracks {
+                if t.id == video_id && t.plays.is_none() {
+                    t.plays = plays;
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
     /// A load of it is under way.
     pub fn loading(&self, id: &str) -> bool {
         self.running.contains_key(id)

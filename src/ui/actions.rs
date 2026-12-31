@@ -588,6 +588,16 @@ impl App {
                 };
                 self.dialog = Some(Dialog::SongInfo { plays: t.plays, track: t, uploaded: None, credits });
             }
+            // A "Most played" sort needs each song's play count, which most lists leave out:
+            // ask for the ones that don't have one yet. The answer updates the track in the
+            // list and re-sorts it (see `Resp::SongPlays`).
+            Action::FillPlays(tracks) => {
+                for t in tracks {
+                    if t.plays.is_none() {
+                        self.backend.request(Req::SongPlays(t));
+                    }
+                }
+            }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),
             Action::DeleteUpload(t) => {

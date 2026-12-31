@@ -436,6 +436,9 @@ pub enum Action {
     TogglePlay,
     /// A song chosen on the search page as the Spotify transfer's match.
     TransferPick(Track),
+    /// Ask for the plays of a "Most played" list's songs that don't have them yet, so the
+    /// list can be ordered by play count (see [`Req::SongPlays`]).
+    FillPlays(Vec<Track>),
 }
 
 /// Giving memory back while the window stays hidden (`trim_hidden`).

@@ -36,6 +36,8 @@ pub enum Sort {
     Album,
     /// Shortest first.
     Duration,
+    /// The most played first: by the song's play count, as YouTube Music shows it.
+    Plays,
     /// The list's own order turned around: oldest first, where it comes newest first.
     Reversed,
 }
@@ -192,6 +194,13 @@ impl ListFind {
         }
     }
 
+    /// Drop the cached order of every list, so each is sorted again next time it's asked.
+    /// Called when a song's play count comes in for a "Most played" sort, which changes
+    /// the order but not the list's keys (so the memo wouldn't notice on its own).
+    pub fn invalidate(&mut self) {
+        self.memo.borrow_mut().take();
+    }
+
     /// `held`: `page`'s list is still coming in, so it keeps its own order for now (and
     /// plays as it arrives).
     pub fn hold(&mut self, page: &Page, held: bool) {
@@ -324,6 +333,7 @@ fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort) {
         Sort::Default => {}
         Sort::Reversed => rows.reverse(),
         Sort::Duration => rows.sort_by_key(|&i| tracks[i].duration.unwrap_or(u32::MAX)),
+        Sort::Plays => rows.sort_by_key(|&i| std::cmp::Reverse(tracks[i].plays.unwrap_or(0))),
         Sort::TitleDesc => rows.sort_by_cached_key(|&i| std::cmp::Reverse(fold(&tracks[i].title))),
         Sort::Title | Sort::Artist | Sort::Album => rows.sort_by_cached_key(|&i| {
             let t = &tracks[i];

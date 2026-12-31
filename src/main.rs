@@ -210,8 +210,8 @@ fn main() -> eframe::Result {
         viewport = viewport.with_active(false);
     }
     let renderer = renderer::init(&data_dir());
-    // Both, so each settles this run's choice.
-    if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) {
+    // All three, so each settles this run's choice.
+    if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) | ui::init_notch(&data_dir(), renderer) {
         viewport = viewport.with_transparent(true);
     }
     let options = eframe::NativeOptions {

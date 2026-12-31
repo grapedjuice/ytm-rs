@@ -44,7 +44,7 @@ pub const KEYS: &[&str] = &[
     // Window, mini player, tray
     "close_to_tray", "tray_click_plays", "window_on_top", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
     "mini_all_spaces", "mini_lyrics", "mini_translation", "mini_next_line", "mini_lyrics_autohide", "mini_scroll_action", "mini_cover_bg", "mini_pill_extended", "mini_pill_snap", "mini_cover_blur",
-    "mini_cover_opacity", "mini_pill_opacity", "mini_scale",
+    "mini_cover_opacity", "mini_pill_opacity", "mini_scale", "mini_notch",
     // Updates and Discord
     "auto_update", "update_channel", "discord_enabled", "discord",
 ];

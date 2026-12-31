@@ -1,0 +1,50 @@
+### App interface.
+
+ui-podcast = പോഡ്‌കാസ്റ്റ്
+ui-unpin-window = മുകളിൽ നിലനിർത്തുന്നത് നിർത്തുക
+ui-scroll-right = { $title }: വലത്തേക്ക് സ്ക്രോൾ ചെയ്യുക
+ui-scroll-left = { $title }: ഇടത്തേക്ക് സ്ക്രോൾ ചെയ്യുക
+nav-listen-again = വീണ്ടും കേൾക്കാം
+nav-quick-picks = ക്വിക്ക് പിക്കുകൾ
+nav-mood-genres = മൂഡുകളും സംഗീത വിഭാഗങ്ങളും
+nav-your-mixes = നിങ്ങളുടെ മിക്സുകൾ
+login-youtube = YouTube Music-ൽ സൈൻ ഇൻ ചെയ്യുക
+login-lyrics = വരികൾക്കുള്ള ആക്സസ് പരിശോധിക്കുന്നു
+login-failed = സൈൻ ഇൻ വിൻഡോ പരാജയപ്പെട്ടു: { $error }
+login-spotify-failed = Spotify സൈൻ ഇൻ വിൻഡോ പരാജയപ്പെട്ടു: { $error }
+# The sign-in window's Edit menu on macOS, which holds Cut, Copy, Paste and Select All.
+login-menu-edit = എഡിറ്റ്
+backend-error = { $operation } പരാജയപ്പെട്ടു: { $error }
+backend-unexpected-reply = YouTube ശരിയായി പ്രതികരിച്ചില്ല
+backend-offline = YouTube Music-ലേക്ക് കണക്റ്റ് ചെയ്യാനാവുന്നില്ല. ഡൗൺലോഡ് ചെയ്ത പാട്ടുകൾ ലൈബ്രറി › ഡൗൺലോഡുകൾ എന്നതിൽ നിന്ന് ഇപ്പോഴും പ്ലേ ചെയ്യാം.
+backend-offline-in-downloads = YouTube Music-ലേക്ക് കണക്റ്റ് ചെയ്യാനാവുന്നില്ല. ഡൗൺലോഡ് ചെയ്ത പാട്ടുകൾ ഇപ്പോഴും പ്ലേ ചെയ്യാം.
+backend-offline-proxy = പ്രോക്സി വഴി YouTube Music-ലേക്ക് കണക്റ്റ് ചെയ്യാനാവുന്നില്ല (ക്രമീകരണങ്ങൾ › നെറ്റ്‌വർക്ക് › പ്രോക്സി). ഡൗൺലോഡ് ചെയ്ത പാട്ടുകൾ ഇപ്പോഴും പ്ലേ ചെയ്യാം.
+backend-offline-dns = നിങ്ങളുടെ DNS over HTTPS ക്രമീകരണം ഉപയോഗിച്ച് YouTube Music-ലേക്ക് കണക്റ്റ് ചെയ്യാനാവുന്നില്ല (ക്രമീകരണങ്ങൾ › നെറ്റ്‌വർക്ക് › DNS over HTTPS). ഡൗൺലോഡ് ചെയ്ത പാട്ടുകൾ ഇപ്പോഴും പ്ലേ ചെയ്യാം.
+backend-unreachable = YouTube Music-ലേക്ക് കണക്റ്റ് ചെയ്യാനാവുന്നില്ല
+backend-stream-refused = ഈ പാട്ടിനായി അടുത്തിടെ ഉണ്ടായിരുന്ന എല്ലാ സ്ട്രീമുകളും YouTube നിരസിച്ചു; പിന്നീട് വീണ്ടും ശ്രമിക്കുക
+backend-tool-downloading = { $name } ഇപ്പോഴും ഡൗൺലോഡ് ചെയ്യുകയാണ്; അല്പം കഴിഞ്ഞ് വീണ്ടും ശ്രമിക്കുക
+backend-tool-failed = { $name } ഡൗൺലോഡ് ചെയ്യാനായില്ല
+backend-proxy-region = നിങ്ങളുടെ പ്രോക്സി കണക്റ്റ് ചെയ്യുന്ന സ്ഥലത്ത് YouTube Music ലഭ്യമല്ല. മറ്റൊരു പ്രോക്സിയോ സെർവറോ പരീക്ഷിക്കുക (ക്രമീകരണങ്ങൾ › നെറ്റ്‌വർക്ക്)
+backend-region = ഈ കണക്ഷൻ വരുന്ന രാജ്യത്ത് YouTube Music ലഭ്യമല്ല
+backend-bot-check = ഈ കണക്ഷൻ ബോട്ട് അല്ലെന്ന് തെളിയിക്കാൻ Google ആവശ്യപ്പെടുന്നു, അതിനാൽ YouTube Music തൽക്കാലം ആപ്പിനോട് പ്രതികരിക്കില്ല. പിന്നീടോ മറ്റൊരു നെറ്റ്‌വർക്കിൽ നിന്നോ വീണ്ടും ശ്രമിക്കുക
+backend-connection-refused = YouTube ഈ കണക്ഷൻ നിരസിക്കുന്നു. VPN ഉപയോഗിക്കുന്നുണ്ടെങ്കിൽ, അത് ഓഫാക്കി നോക്കുക.
+backend-connection-refused-signed-out = YouTube ഈ കണക്ഷൻ നിരസിക്കുന്നു. VPN ഉപയോഗിക്കുന്നുണ്ടെങ്കിൽ, അത് ഓഫാക്കി നോക്കുക. സൈൻ ഇൻ ചെയ്യുന്നതും സഹായിച്ചേക്കാം.
+backend-signed-out = YouTube Music ഈ സെഷൻ സൈൻ ഔട്ട് ചെയ്തു; വീണ്ടും സൈൻ ഇൻ ചെയ്യുക
+# { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.
+backend-http-status = YouTube Music നൽകിയ മറുപടി: HTTP { $status }
+backend-http-status-message = YouTube Music നൽകിയ മറുപടി: HTTP { $status }: { $message }
+backend-session-expired = നിങ്ങളുടെ YouTube സൈൻ ഇൻ കാലഹരണപ്പെട്ടു. ലൈബ്രറി തിരികെ ലഭിക്കാൻ വീണ്ടും സൈൻ ഇൻ ചെയ്യുക.
+backend-cookie-no-sapisid = ഈ കുക്കികളിൽ SAPISID കുക്കി ഇല്ല, അതിനാൽ ഇവ സൈൻ ഇൻ ചെയ്ത സെഷനിൽ നിന്നുള്ളതല്ല; വീണ്ടും സൈൻ ഇൻ ചെയ്യുക
+backend-empty-download = “{ $title }” എന്നതിൽ ഡൗൺലോഡ് ചെയ്യാൻ പാട്ടുകളില്ല
+backend-rating = പാട്ടിന്റെ റേറ്റിംഗ്
+backend-channel-switch = ചാനൽ മാറ്റം
+backend-move-playlist = പ്ലേലിസ്റ്റിലെ സ്ഥാനമാറ്റം
+backend-remove-failed = പ്ലേലിസ്റ്റിൽ നിന്ന് നീക്കാനായില്ല: { $error }
+backend-delete-playlist-failed = പ്ലേലിസ്റ്റ് ഇല്ലാതാക്കാനായില്ല: { $error }
+backend-delete-upload-failed = “{ $title }” ഇല്ലാതാക്കാനായില്ല: { $error }
+backend-channel-wait-likes = ഇപ്പോൾ നടക്കുന്ന ലൈക്കുകൾ പൂർത്തിയാകുന്നതുവരെ കാത്തിരിക്കുക
+backend-channel-account-changed = ഇതിനിടെ അക്കൗണ്ട് മാറി; ചാനൽ വീണ്ടും തിരഞ്ഞെടുക്കുക
+backend-channel-not-saved = തിരഞ്ഞെടുത്ത ചാനൽ സേവ് ചെയ്യാനായില്ല
+status-another-channel = മറ്റൊരു ചാനൽ
+audio-no-device = ഓഡിയോ ഔട്ട്പുട്ട് ഉപകരണമില്ല
+audio-seek-failed = പാട്ടിലെ സ്ഥാനം മാറ്റാനായില്ല: { $error }

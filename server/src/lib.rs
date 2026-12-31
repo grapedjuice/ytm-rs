@@ -71,6 +71,9 @@ struct Member {
     /// here (attachments survive hibernation) instead of costing a storage write each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tick: Option<Value>,
+    /// Video ID of the room's song this member couldn't find in their app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    missing: Option<String>,
 }
 
 #[durable_object]
@@ -132,6 +135,7 @@ impl DurableObject for Room {
             last: now,
             gone: false,
             tick: None,
+            missing: None,
         };
         // First one in (or back into an emptied room) hosts.
         if members.is_empty() {
@@ -269,6 +273,17 @@ impl DurableObject for Room {
                 let fwd = json!({ "t": "req", "from": me.id, "name": me.name, "cmd": cmd });
                 if let Some((host, _)) = self.members(None).iter().find(|(_, x)| x.id == meta.host) {
                     send(host, &fwd);
+                }
+            }
+            "status" => {
+                let Some(missing) = parse_missing(m.get("missing")) else {
+                    return error(&ws, "bad", "malformed status");
+                };
+                if me.missing != missing {
+                    me.missing = missing;
+                    ws.serialize_attachment(&me)?;
+                    let list = member_list(&self.members(None));
+                    self.broadcast(&json!({ "t": "members", "host": meta.host, "members": list }), None);
                 }
             }
             "bye" => {
@@ -411,7 +426,13 @@ fn error(ws: &WebSocket, code: &str, msg: &str) -> Result<()> {
 }
 
 fn member_list(members: &[(WebSocket, Member)]) -> Vec<Value> {
-    members.iter().map(|(_, m)| json!({ "id": m.id, "name": m.name })).collect()
+    members
+        .iter()
+        .map(|(_, m)| match &m.missing {
+            Some(vid) => json!({ "id": m.id, "name": m.name, "missing": vid }),
+            None => json!({ "id": m.id, "name": m.name }),
+        })
+        .collect()
 }
 
 fn random_id() -> String {
@@ -453,12 +474,61 @@ fn valid_state(m: &mut Map<String, Value>) -> bool {
 fn valid_cmd(cmd: &mut Value) -> Option<&str> {
     let ok = match cmd.get("k")?.as_str()? {
         "add" | "next" => cmd.get_mut("track").is_some_and(clean_track),
+        "find" => clean_find(cmd),
         "seek" => is_num(cmd.get("pos")),
         "jump" => is_num(cmd.get("index")),
         "toggle" | "skip" | "prev" => true,
         _ => false,
     };
     if ok { cmd.get("k")?.as_str() } else { None }
+}
+
+fn clean_text(raw: &str, max: usize) -> String {
+    raw.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(max).collect::<String>().trim_end().into()
+}
+
+/// A song request without a YouTube video ID: title, optional artists, optional duration (s),
+/// and optional `next` / `now` flags.
+fn clean_find(cmd: &mut Value) -> bool {
+    let Some(obj) = cmd.as_object_mut() else { return false };
+    let Some(title) = obj.get("title").and_then(Value::as_str).map(|s| clean_text(s, 200)).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    obj.insert("title".into(), title.into());
+    if let Some(v) = obj.get("artists").filter(|v| !v.is_null()) {
+        let Some(arr) = v.as_array() else { return false };
+        if !arr.iter().all(Value::is_string) {
+            return false;
+        }
+        let cleaned: Vec<Value> = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| clean_text(s, 200))
+            .filter(|s| !s.is_empty())
+            .take(20)
+            .map(Value::from)
+            .collect();
+        obj.insert("artists".into(), Value::Array(cleaned));
+    }
+    if let Some(v) = obj.get("duration").filter(|v| !v.is_null()) {
+        let Some(d) = v.as_u64() else { return false };
+        obj.insert("duration".into(), d.min(86_400).into());
+    }
+    for flag in ["next", "now"] {
+        if obj.get(flag).is_some_and(|v| !v.is_null() && !v.is_boolean()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `missing` in a `status` frame: absent or null clears it, a video ID sets it, anything else is bad.
+fn parse_missing(v: Option<&Value>) -> Option<Option<String>> {
+    match v {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) if is_video_id(s) => Some(Some(s.clone())),
+        _ => None,
+    }
 }
 
 /// A song as members may pass it on: its ID (and the one it stands for, if any) a YouTube
@@ -850,5 +920,35 @@ mod tests {
         }
         assert_eq!(peak, (2, 5));
         assert_eq!((l.rooms, l.listeners), (0, 0));
+    }
+
+    #[test]
+    fn find_cmd_and_missing_status_validation() {
+        let mut ok = json!({ "k": "find", "title": "  Song\x07 ", "artists": [" Artist ", ""], "duration": 213 });
+        assert_eq!(valid_cmd(&mut ok), Some("find"));
+        assert_eq!(ok["title"], "Song");
+        assert_eq!(ok["artists"], json!(["Artist"]));
+        assert_eq!(ok["duration"], 213);
+
+        let mut capped = json!({ "k": "find", "title": "x", "duration": 999_999 });
+        assert_eq!(valid_cmd(&mut capped), Some("find"));
+        assert_eq!(capped["duration"], 86_400);
+
+        for mut bad in [
+            json!({ "k": "find" }),
+            json!({ "k": "find", "title": "   " }),
+            json!({ "k": "find", "title": "x", "artists": "not-array" }),
+            json!({ "k": "find", "title": "x", "duration": -5 }),
+            json!({ "k": "find", "title": "x", "next": "yes" }),
+        ] {
+            let desc = bad.to_string();
+            assert_eq!(valid_cmd(&mut bad), None, "{desc}");
+        }
+
+        assert_eq!(parse_missing(None), Some(None));
+        assert_eq!(parse_missing(Some(&Value::Null)), Some(None));
+        assert_eq!(parse_missing(Some(&json!("dQw4w9WgXcQ"))), Some(Some("dQw4w9WgXcQ".into())));
+        assert_eq!(parse_missing(Some(&json!("short"))), None);
+        assert_eq!(parse_missing(Some(&json!(123))), None);
     }
 }

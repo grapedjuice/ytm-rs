@@ -57,6 +57,8 @@ pub enum Req {
     Suggest { query: String, round: u64 },
     /// What a pasted link (a `Link::Song` or `Link::Resolve`) stands for.
     Link { link: Link, to: LinkUse },
+    /// Host of a jam: search YouTube Music for a song requested without a video ID.
+    JamFind { id: u64, title: String, artists: Vec<String>, duration: Option<u32> },
     /// Remove a past search (its token) from the account's history.
     ForgetSearch(String),
     /// `load` comes back with the album, so an older answer can't replace a newer one.
@@ -267,6 +269,7 @@ impl Req {
             Req::Related { .. } => crate::tr!("player-related"),
             Req::Suggestions { .. } => crate::tr!("ui-suggested-songs"),
             Req::Link { .. } => crate::tr!("link-open"),
+            Req::JamFind { .. } => crate::tr!("nav-listen-together"),
             Req::PlayCollection { .. } => crate::tr!("settings-playback"),
             Req::Play { .. } => crate::tr!("settings-playback"),
             Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } => crate::tr!("settings-playback"),
@@ -733,6 +736,7 @@ pub enum Resp {
     /// `None`: it has none (`waveform::measure`). `Err`: its audio didn't come whole.
     Waveform { video_id: String, wave: Result<Option<crate::waveform::Waveform>, String> },
     /// `None`: none was found.
+    JamFound { id: u64, exact: Option<Track>, candidates: Vec<Track> },
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
     /// `asked_target` is the requested target before any detected-language fallback; `target`
@@ -2231,6 +2235,17 @@ impl Backend {
                         }
                     };
                     Resp::Link { link, to, found }
+                }
+                Req::JamFind { id, title, artists, duration } => {
+                    let query = crate::transfer::spotify::Track { name: title, artists, local: false, art: None, duration, uri: None };
+                    let (exact, candidates) = match crate::transfer::find_for_jam(&self.api, &query, me).await {
+                        Ok(res) => res,
+                        Err(e) => {
+                            log::warn!("jam: song lookup failed: {e:#}");
+                            (None, Vec::new())
+                        }
+                    };
+                    Resp::JamFound { id, exact, candidates }
                 }
                 Req::PlayCollection { target } => {
                     let (title, tracks) = self.tracks_of(&target, me).await?;

@@ -287,6 +287,31 @@ async fn main() -> R {
         R::Ok(())
     }.await);
 
+    step!("find req forwarded to host and gated by queue", async {
+        send(&mut b, json!({ "t": "req", "cmd": { "k": "find", "title": "  Never Gonna Give You Up ", "artists": ["Rick Astley"], "duration": 213 } })).await?;
+        let r = expect(&mut a, "req").await?;
+        check(r["cmd"]["k"] == "find" && r["cmd"]["title"] == "Never Gonna Give You Up" && r["cmd"]["duration"] == 213, &r.to_string())?;
+        send(&mut b, json!({ "t": "req", "cmd": { "k": "find", "title": "   " } })).await?;
+        expect_error(&mut b, "bad").await
+    }.await);
+
+    step!("member missing-track status broadcast", async {
+        send(&mut b, json!({ "t": "status", "missing": "bbbbbbbbbbb" })).await?;
+        for ws in [&mut a, &mut b, &mut c] {
+            let m = expect(ws, "members").await?;
+            let found = m["members"].as_array().and_then(|arr| arr.iter().find(|x| x["id"] == b_id));
+            check(found.and_then(|x| x["missing"].as_str()) == Some("bbbbbbbbbbb"), &m.to_string())?;
+        }
+        send(&mut b, json!({ "t": "status", "missing": null })).await?;
+        for ws in [&mut a, &mut b, &mut c] {
+            let m = expect(ws, "members").await?;
+            let found = m["members"].as_array().and_then(|arr| arr.iter().find(|x| x["id"] == b_id));
+            check(found.is_some_and(|x| x.get("missing").is_none()), &m.to_string())?;
+        }
+        send(&mut b, json!({ "t": "status", "missing": "not-a-vid" })).await?;
+        expect_error(&mut b, "bad").await
+    }.await);
+
     step!("JSON ping -> pong", async {
         send(&mut b, json!({ "t": "ping", "c": 7 })).await?;
         let p = expect(&mut b, "pong").await?;

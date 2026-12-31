@@ -59,10 +59,13 @@ pub fn normalize_code(code: &str) -> Option<String> {
     (key.len() == CODE_LEN && key.chars().all(|ch| ALPHABET.contains(ch))).then(|| key.to_owned())
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Member {
     pub id: String,
     pub name: String,
+    /// Video ID of the song this listener couldn't find in their app, if any.
+    #[serde(default)]
+    pub missing: Option<String>,
 }
 
 /// An added occurrence of a song in the room's queue.
@@ -158,6 +161,19 @@ pub enum Cmd {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         now: bool,
     },
+    /// A song requested without a YouTube video ID (e.g. from another app): the host
+    /// searches YouTube Music for it by title, artists, and optional length in seconds.
+    Find {
+        title: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        artists: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration: Option<u32>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        next: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
+    },
     Toggle,
     Skip,
     Prev,
@@ -168,7 +184,7 @@ pub enum Cmd {
 impl Cmd {
     /// Only allowed while the host lets everyone control playback.
     pub fn is_control(&self) -> bool {
-        !matches!(self, Cmd::Add { .. } | Cmd::Next { .. })
+        !matches!(self, Cmd::Add { .. } | Cmd::Next { .. } | Cmd::Find { .. })
     }
 }
 
@@ -256,6 +272,11 @@ impl Jam {
         self.send(serde_json::json!({ "t": "req", "cmd": cmd }));
     }
 
+    /// Guest: tell the room we couldn't find `vid` (`None` clears it).
+    pub fn set_missing(&self, vid: Option<&str>) {
+        self.send(serde_json::json!({ "t": "status", "missing": vid }));
+    }
+
     /// Host: close the room for everyone.
     pub fn end(&self) {
         self.send(serde_json::json!({ "t": "end" }));
@@ -310,14 +331,37 @@ impl In {
                     Some(s) => Some(Stamped { v: s.v.checked()?, ts: s.ts }),
                     None => None,
                 };
-                In::Welcome { you, host, control, queue, members, state, tick, now }
+                In::Welcome { you, host, control, queue, members: clean_members(members), state, tick, now }
             }
+            In::Members { host, members } => In::Members { host, members: clean_members(members) },
             In::State(s) => In::State(Stamped { v: s.v.checked()?, ts: s.ts }),
             In::Req { from, name, cmd: Cmd::Add { track } } => In::Req { from, name, cmd: Cmd::Add { track: peer_track(track)? } },
             In::Req { from, name, cmd: Cmd::Next { track, now } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)?, now } },
+            In::Req { from, name, cmd: Cmd::Find { title, artists, duration, next, now } } => {
+                let title = clean_find_text(&title);
+                if title.is_empty() {
+                    return None;
+                }
+                let artists = artists.into_iter().map(|a| clean_find_text(&a)).filter(|a| !a.is_empty()).take(20).collect();
+                let duration = duration.map(|secs| secs.min(86_400));
+                In::Req { from, name, cmd: Cmd::Find { title, artists, duration, next, now } }
+            }
             m => m,
         })
     }
+}
+
+fn clean_members(mut members: Vec<Member>) -> Vec<Member> {
+    for m in &mut members {
+        if m.missing.as_deref().is_some_and(|v| !is_video_id(v)) {
+            m.missing = None;
+        }
+    }
+    members
+}
+
+fn clean_find_text(raw: &str) -> String {
+    raw.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(200).collect::<String>().trim_end().to_owned()
 }
 
 impl RoomState {
@@ -662,5 +706,43 @@ mod tests {
         assert_eq!(cap(""), GuestCap::songs(5));
         assert_eq!(cap(r#","guest_waiting":null"#), GuestCap::UNLIMITED);
         assert_eq!(cap(r#","guest_waiting":20"#), GuestCap::songs(20));
+    }
+
+    #[test]
+    fn find_requests_and_member_missing_are_checked() {
+        let m: In = serde_json::from_str(
+            r#"{"t":"req","from":"g","name":"Sam","cmd":{"k":"find","title":"  Never Gonna Give You Up\u0007 ","artists":[" Rick Astley ",""],"duration":999999,"next":true}}"#,
+        )
+        .unwrap();
+        let Some(In::Req { cmd: Cmd::Find { title, artists, duration, next, now }, .. }) = m.checked() else {
+            panic!("expected find req");
+        };
+        assert_eq!(title, "Never Gonna Give You Up");
+        assert_eq!(artists, vec!["Rick Astley"]);
+        assert_eq!(duration, Some(86_400));
+        assert!(next && !now);
+
+        let blank: In = serde_json::from_str(r#"{"t":"req","from":"g","name":"Sam","cmd":{"k":"find","title":"   "}}"#).unwrap();
+        assert!(blank.checked().is_none());
+
+        let m: In = serde_json::from_str(
+            r#"{"t":"members","host":"a","members":[{"id":"a","name":"Host"},{"id":"b","name":"Guest","missing":"dQw4w9WgXcQ"},{"id":"c","name":"Bad","missing":"../x"}]}"#,
+        )
+        .unwrap();
+        let Some(In::Members { members, .. }) = m.checked() else { panic!("expected members") };
+        assert_eq!(members[0].missing, None);
+        assert_eq!(members[1].missing.as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(members[2].missing, None);
+
+        let (conn, mut sent) = Jam::test_connection();
+        conn.set_missing(Some("dQw4w9WgXcQ"));
+        conn.set_missing(None);
+        assert_eq!(
+            sent(),
+            vec![
+                serde_json::json!({ "t": "status", "missing": "dQw4w9WgXcQ" }),
+                serde_json::json!({ "t": "status", "missing": null }),
+            ]
+        );
     }
 }

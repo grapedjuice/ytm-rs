@@ -1175,6 +1175,31 @@ async fn candidates(api: &Api, t: &Track) -> Result<Vec<(YtTrack, bool)>> {
     Ok(out)
 }
 
+/// Resolve a song requested by title/artists/duration (e.g. from a jam guest in another app):
+/// returns `(Some(track), vec![])` when a result is surely the song, or `(None, candidates)`
+/// with up to 5 ranked alternatives for the host to pick from or dismiss.
+pub(crate) async fn find_for_jam(api: &Api, t: &Track, me: bool) -> Result<(Option<YtTrack>, Vec<YtTrack>)> {
+    if let Some((hit, true)) = search_song(api, t).await? {
+        let track = ytm::song(api, &hit.id, me).await.ok().flatten().unwrap_or(hit);
+        return Ok((Some(track), Vec::new()));
+    }
+    let q = queries(t).swap_remove(0);
+    let signed_out = ytm::search_songs_in_english(api, &q, false).await.unwrap_or_default();
+    let signed_in = if me { ytm::search_songs_in_english(api, &q, true).await.unwrap_or_default() } else { Vec::new() };
+    let videos = ytm::search_videos(api, &q, me).await.unwrap_or_default();
+    let mut out: Vec<(YtTrack, bool)> = Vec::new();
+    let songs = signed_in.into_iter().take(5).chain(signed_out.into_iter().take(5));
+    for (hit, video) in songs.map(|s| (s, false)).chain(videos.into_iter().take(3).map(|v| (v, true))) {
+        let label = |x: &YtTrack| (x.title.to_lowercase(), x.artist_line().to_lowercase());
+        if !out.iter().any(|(h, _)| h.id == hit.id || (!video && label(h) == label(&hit))) {
+            out.push((hit, video));
+        }
+    }
+    out.sort_by_key(|(h, video)| (*video, if *video { 0 } else { -score(h, t) }));
+    let tracks = out.into_iter().take(5).map(|(h, _)| h).collect();
+    Ok((None, tracks))
+}
+
 /// Whether a result is surely the track: its title, one of its artists (or, when YouTube
 /// writes the artist in another script, the same length to a few seconds), and not a
 /// recording of a very different length.

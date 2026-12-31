@@ -31,6 +31,22 @@ const TICK_EVERY: Duration = Duration::from_secs(15);
 /// Songs before / after the current one sent to guests (liked-songs queues are huge).
 const BEFORE: usize = 20;
 const AFTER: usize = 100;
+/// Unresolved guest song requests kept at once on the host.
+const MAX_PENDING_FINDS: usize = 10;
+
+/// A guest's song request without a YouTube video ID, waiting for lookup or host choice.
+struct PendingFind {
+    id: u64,
+    from: String,
+    name: String,
+    title: String,
+    artists: Vec<String>,
+    duration: Option<u32>,
+    next: bool,
+    now: bool,
+    /// `None` while searching YouTube Music; `Some` once candidates are ready to pick.
+    candidates: Option<Vec<Track>>,
+}
 
 /// How the host keeps the jam's queue in order (#510).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,6 +92,10 @@ pub struct Session {
     sent: Option<(Tick, Instant)>,
     /// Index in our queue of the first song sent (guests' indexes are relative to it).
     sent_from: usize,
+    /// Counter for matching backend `Req::JamFind` responses.
+    find_seq: u64,
+    /// Songs requested by guests without a YouTube ID, waiting on lookup or host choice.
+    pending_finds: Vec<PendingFind>,
 
     // guest
     /// The host's latest position.
@@ -91,6 +111,8 @@ pub struct Session {
     fading: Option<Instant>,
     /// How long songs take to start here, so they're opened that far ahead.
     load_ms: u64,
+    /// Video ID we last reported as missing to the room, so we only send changes.
+    reported_missing: Option<String>,
     /// Steps of the YTM_JAM_SCRIPT dev hook already run.
     script_done: usize,
 }
@@ -507,11 +529,12 @@ fn owned_count(entries: &[Entry], member: &str) -> usize {
 /// while adding is off, and none past their cap of waiting songs, which a song that plays
 /// right away doesn't wait among.
 fn host_takes(jam: &Session, from: &str, cmd: &Cmd, upcoming: &[Entry]) -> Option<bool> {
-    let now = matches!(cmd, Cmd::Next { now: true, .. }) && jam.plays_now();
+    let now = matches!(cmd, Cmd::Next { now: true, .. } | Cmd::Find { now: true, .. }) && jam.plays_now();
     if from == jam.you {
         return Some(now);
     }
-    let over_cap = !now && cap_reached(upcoming, from, jam.guest_waiting).is_some();
+    let pending = jam.pending_finds.iter().filter(|p| p.from == from).count();
+    let over_cap = !now && jam.guest_waiting.limit().is_some_and(|n| owned_count(upcoming, from) + pending >= n as usize);
     (jam.queue && !over_cap).then_some(now)
 }
 
@@ -552,9 +575,35 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             return;
         };
         now = right_away;
+    } else if matches!(&cmd, Cmd::Find { .. }) {
+        let Some(right_away) = host_takes(&app.jam, &from, &cmd, upcoming(app)) else {
+            log::info!("jam: a guest's find request not taken: adding is off or their songs waiting reached the cap");
+            return;
+        };
+        now = right_away;
     }
     match cmd {
         Cmd::Add { track } | Cmd::Next { track, .. } if track.id.is_empty() => {}
+        Cmd::Find { title, artists, duration, next, .. } => {
+            if app.jam.pending_finds.len() >= MAX_PENDING_FINDS {
+                log::info!("jam: too many pending song lookups, dropping request from {name}");
+                return;
+            }
+            app.jam.find_seq += 1;
+            let id = app.jam.find_seq;
+            app.jam.pending_finds.push(PendingFind {
+                id,
+                from,
+                name,
+                title: title.clone(),
+                artists: artists.clone(),
+                duration,
+                next,
+                now,
+                candidates: None,
+            });
+            app.backend.request(crate::backend::Req::JamFind { id, title, artists, duration });
+        }
         Cmd::Add { track } => {
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
@@ -602,6 +651,36 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             }
         }
     }
+}
+
+/// Host: a guest's `Cmd::Find` lookup finished.
+pub fn on_find_result(app: &mut App, id: u64, exact: Option<Track>, candidates: Vec<Track>) {
+    if !app.jam.is_host() {
+        return;
+    }
+    let Some(pos) = app.jam.pending_finds.iter().position(|p| p.id == id) else { return };
+    if let Some(track) = exact {
+        let p = app.jam.pending_finds.remove(pos);
+        let cmd = if p.next || p.now { Cmd::Next { track, now: p.now } } else { Cmd::Add { track } };
+        host_request(app, p.from, p.name, cmd);
+        return;
+    }
+    if candidates.is_empty() {
+        let p = app.jam.pending_finds.remove(pos);
+        app.toast(crate::tr!("jam-find-not-found", name = p.name.as_str(), title = p.title.as_str()));
+        return;
+    }
+    let (name, title) = {
+        let p = &mut app.jam.pending_finds[pos];
+        p.candidates = Some(candidates);
+        (p.name.clone(), p.title.clone())
+    };
+    app.toast(crate::tr!("jam-find-choose", name = name.as_str(), title = title.as_str()));
+}
+
+/// Whether `m` should be shown as missing the room's current song (`cur_vid`).
+fn member_missing_current(m: &Member, host: &str, cur_vid: Option<&str>) -> bool {
+    m.id != host && cur_vid.is_some() && m.missing.as_deref() == cur_vid
 }
 
 /// Songs the host adds have their own turn even if a guest queued the same song.
@@ -950,6 +1029,7 @@ fn guest_follow(app: &mut App) {
         && app.playing()
     {
         app.jam.load_started = None;
+        clear_missing(app);
         let took = t.elapsed().as_millis() as u64;
         app.jam.load_ms = ((app.jam.load_ms + took.min(8000)) / 2).max(200);
         if !app.is_live()
@@ -959,6 +1039,31 @@ fn guest_follow(app: &mut App) {
             log::info!("jam: song started after {took} ms, {off:+} ms from the host");
         }
         sync(app);
+    }
+}
+
+/// Guest: report to the room that the current song couldn't be played here.
+pub fn report_missing(app: &mut App) {
+    if !app.jam.guest() {
+        return;
+    }
+    let Some(vid) = app.current_id().filter(|v| crate::jam::is_video_id(v)).map(str::to_owned) else {
+        return;
+    };
+    if app.jam.reported_missing.as_deref() == Some(vid.as_str()) {
+        return;
+    }
+    if let Some(conn) = &app.jam.conn {
+        conn.set_missing(Some(&vid));
+    }
+    app.jam.reported_missing = Some(vid);
+}
+
+fn clear_missing(app: &mut App) {
+    if app.jam.reported_missing.take().is_some()
+        && let Some(conn) = &app.jam.conn
+    {
+        conn.set_missing(None);
     }
 }
 
@@ -1219,18 +1324,114 @@ fn room(app: &mut App, ui: &mut Ui) {
         });
     });
 
+    if host && !app.jam.pending_finds.is_empty() {
+        section_label(ui, crate::tr!("jam-requests"), None);
+        let mut pick: Option<(u64, Track)> = None;
+        let mut dismiss: Option<u64> = None;
+        settings_card(ui, |ui| {
+            for (idx, p) in app.jam.pending_finds.iter().enumerate() {
+                if idx > 0 {
+                    divider(ui);
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(crate::tr!("jam-request-by", name = p.name.as_str(), title = p.title.as_str()))
+                                .font(theme::semibold(14.0))
+                                .color(theme::text()),
+                        );
+                        let mut meta = p.artists.join(", ");
+                        if let Some(secs) = p.duration {
+                            let len = format!("{}:{:02}", secs / 60, secs % 60);
+                            if !meta.is_empty() {
+                                meta.push_str(" • ");
+                            }
+                            meta.push_str(&len);
+                        }
+                        if !meta.is_empty() {
+                            dim(ui, &meta);
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if pill(ui, crate::tr!("jam-request-dismiss"), None, false).clicked() {
+                            dismiss = Some(p.id);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                match &p.candidates {
+                    None => {
+                        ui.horizontal(|ui| {
+                            super::widgets::loader(ui);
+                            dim(ui, crate::tr!("jam-request-searching"));
+                        });
+                    }
+                    Some(cands) => {
+                        for cand in cands {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&cand.title).font(theme::regular(13.5)).color(theme::text()));
+                                    let mut sub = cand.artist_line();
+                                    if let Some(secs) = cand.duration {
+                                        let len = format!("{}:{:02}", secs / 60, secs % 60);
+                                        if !sub.is_empty() {
+                                            sub.push_str(" • ");
+                                        }
+                                        sub.push_str(&len);
+                                    }
+                                    if !sub.is_empty() {
+                                        ui.label(RichText::new(sub).font(theme::regular(12.0)).color(theme::text_dim()));
+                                    }
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if pill(ui, crate::tr!("jam-request-add"), None, true).clicked() {
+                                        pick = Some((p.id, cand.clone()));
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                        }
+                    }
+                }
+                ui.add_space(8.0);
+            }
+        });
+        if let Some(id) = dismiss {
+            app.jam.pending_finds.retain(|p| p.id != id);
+        }
+        if let Some((id, track)) = pick
+            && let Some(pos) = app.jam.pending_finds.iter().position(|p| p.id == id)
+        {
+            let p = app.jam.pending_finds.remove(pos);
+            let cmd = if p.next || p.now { Cmd::Next { track, now: p.now } } else { Cmd::Add { track } };
+            host_request(app, p.from, p.name, cmd);
+        }
+    }
+
     let n = app.jam.members.len();
+    let cur_vid = app.current_id().map(str::to_owned);
     section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = n)));
     settings_card(ui, |ui| {
         ui.add_space(6.0);
         for m in &app.jam.members {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
             let is_host = m.id == app.jam.host;
-            icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
+            let missing = member_missing_current(m, &app.jam.host, cur_vid.as_deref());
+            let icon_color = if is_host {
+                app.accent
+            } else if missing {
+                theme::text_faint()
+            } else {
+                theme::text_dim()
+            };
+            icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, icon_color);
             let you = if m.id == app.jam.you { " (you)" } else { "" };
             ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{you}", m.name), theme::semibold(14.5), theme::text());
             if is_host {
                 ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
+            } else if missing {
+                ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-member-missing"), theme::regular(12.5), theme::text_dim());
             }
         }
         ui.add_space(6.0);
@@ -1571,7 +1772,7 @@ mod play_now_tests {
     #[test]
     fn a_song_played_right_away_keeps_an_earlier_play_next_next_in_by_listener() {
         let mut s = Session { order: Order::ByListener, ..session(true, true) };
-        s.members = ["a", "b"].map(|id| Member { id: id.into(), name: id.into() }).to_vec();
+        s.members = ["a", "b"].map(|id| Member { id: id.into(), name: id.into(), missing: None }).to_vec();
         let guest = |id: &str, owner: &str| Entry::new(song(id), Some(QueueEntry::new(owner.into(), None)));
         let mut q = queue_of(&["cur"], Some(0));
         // Guest a's Play next, then guest b's song after it.
@@ -1658,5 +1859,40 @@ mod play_now_tests {
         assert!(guest_needs_seek(false, 500, false));
         assert!(!guest_needs_seek(false, 500, true));
         assert!(guest_needs_seek(false, 4_000, true));
+    }
+
+    #[test]
+    fn find_requests_respect_queue_play_now_and_pending_cap() {
+        let find = |now| Cmd::Find { title: "Song".into(), artists: vec!["Artist".into()], duration: Some(200), next: false, now };
+        let mut s = session(true, true);
+        s.guest_waiting = GuestCap::songs(2);
+        assert_eq!(host_takes(&s, "g", &find(false), &[]), Some(false));
+        assert_eq!(host_takes(&s, "g", &find(true), &[]), Some(true));
+        // Pending lookups count toward the guest's waiting cap.
+        s.pending_finds.push(PendingFind {
+            id: 1,
+            from: "g".into(),
+            name: "Guest".into(),
+            title: "One".into(),
+            artists: vec![],
+            duration: None,
+            next: false,
+            now: false,
+            candidates: None,
+        });
+        assert_eq!(host_takes(&s, "g", &find(false), &waiting(1)), None);
+        assert_eq!(host_takes(&s, "g", &find(true), &waiting(1)), Some(true));
+        // Adding off rejects find requests even with now: true.
+        assert_eq!(host_takes(&session(false, true), "g", &find(true), &[]), None);
+    }
+
+    #[test]
+    fn member_missing_only_shows_for_current_song() {
+        let host = Member { id: "h".into(), name: "Host".into(), missing: Some("dQw4w9WgXcQ".into()) };
+        let guest = Member { id: "g".into(), name: "Guest".into(), missing: Some("dQw4w9WgXcQ".into()) };
+        assert!(!member_missing_current(&host, "h", Some("dQw4w9WgXcQ")));
+        assert!(member_missing_current(&guest, "h", Some("dQw4w9WgXcQ")));
+        assert!(!member_missing_current(&guest, "h", Some("other123456")));
+        assert!(!member_missing_current(&guest, "h", None));
     }
 }

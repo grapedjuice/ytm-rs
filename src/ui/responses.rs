@@ -798,6 +798,7 @@ impl App {
             Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
             Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::PlayNext, .. } => self.apply(Action::PlayNext(t)),
             Resp::Link { found: Err(e), to: LinkUse::Queue | LinkUse::PlayNext, .. } => self.toast(e),
+            Resp::JamFound { id, exact, candidates } => super::jam::on_find_result(self, id, exact, candidates),
             Resp::Link { link, found, .. } => {
                 // Unless something else was asked for meanwhile.
                 if self.link_pending.take_if(|l| *l == link).is_none() {
@@ -1509,7 +1510,9 @@ impl App {
                 // The last song: radio's next songs, when they come, go on from it.
                 self.ended = !has_next;
                 // A guest's song is the room's to start again (`jam::sync`).
-                if self.ended && !self.jam.guest() {
+                if self.jam.guest() {
+                    super::jam::report_missing(self);
+                } else if self.ended {
                     self.park_at_start();
                     // Or the next page's, of a list still coming in.
                     self.queue.wait_for_more();

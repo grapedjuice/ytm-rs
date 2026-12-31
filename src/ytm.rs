@@ -2866,23 +2866,39 @@ struct LibraryToggle {
 }
 
 /// The toggles of the songs listed so far, by video id, for the account signed in now. A
-/// song whose menu carries none (an upload, an episode, anything signed out) can't be saved,
-/// and its menu offers no Save to library, as music.youtube.com's doesn't.
+/// song whose menu carries none (an upload, an episode) can't be saved, and its menu offers
+/// no Save to library, as music.youtube.com's doesn't. A signed-out answer's rows never
+/// carry one: see [`SAVABLE_SONGS`].
 static LIBRARY_TOGGLES: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, LibraryToggle>>> = std::sync::LazyLock::new(Default::default);
 
 fn library_toggles() -> std::sync::RwLockWriteGuard<'static, std::collections::HashMap<String, LibraryToggle>> {
     LIBRARY_TOGGLES.write().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether the song is in the library, as the last list that showed it said; `None`: it
-/// can't be saved, or no list has shown it signed in.
+/// Songs a search sent signed out listed while signed in: the account can save them, but no
+/// list has shown their toggle yet, so [`save_song`] looks it up.
+static SAVABLE_SONGS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Whether the song is in the library, as the last list that showed it signed in said. One
+/// only a signed-out search has shown counts as not saved; `None`: it can't be saved, or
+/// nothing says it can.
 pub fn in_library(video_id: &str) -> Option<bool> {
-    LIBRARY_TOGGLES.read().unwrap_or_else(|e| e.into_inner()).get(video_id).map(|t| t.saved)
+    let known = LIBRARY_TOGGLES.read().unwrap_or_else(|e| e.into_inner()).get(video_id).map(|t| t.saved);
+    known.or_else(|| SAVABLE_SONGS.read().unwrap_or_else(|e| e.into_inner()).contains(video_id).then_some(false))
 }
 
-/// Forget every toggle: they're the account's, and another one (or none) is signed in.
+/// Forget every toggle, and the songs still without one: they're the account's, and another
+/// one (or none) is signed in.
 pub fn forget_library_toggles() {
     library_toggles().clear();
+    SAVABLE_SONGS.write().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Offer Save to library for songs a signed-out search listed, for the account signed in
+/// now. Not for videos, episodes and uploads.
+pub fn note_savable<'a>(tracks: impl IntoIterator<Item = &'a Track>) {
+    let songs = tracks.into_iter().filter(|t| !t.has_video() && !is_episode(t) && !is_upload(t)).map(|t| t.id.clone());
+    SAVABLE_SONGS.write().unwrap_or_else(|e| e.into_inner()).extend(songs);
 }
 
 /// Keep a song row's toggle, if its menu carries one. One without leaves what an earlier
@@ -2945,13 +2961,21 @@ pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<
     let known = LIBRARY_TOGGLES.read().unwrap_or_else(|e| e.into_inner()).get(video_id).cloned();
     let toggle = match known {
         Some(t) => t,
-        // Not listed signed in yet (a song from before a restart): its menu in the player.
+        // Not listed signed in yet (a song from before a restart, or that only a signed-out
+        // search found): its menu in the player.
         None => {
+            let epoch = api.epoch();
             let body = json!({"videoId": video_id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true});
             let v = api.call_signed_in("next", body).await?;
-            panel_menus(&v)
+            let toggle = panel_menus(&v)
                 .find_map(|(id, menu)| (id == video_id).then(|| parse_library_toggle(menu)).flatten())
-                .ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Save to library for this song"))?
+                .ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Save to library for this song"))?;
+            // Kept, so its menu says what this leaves it as. Not once signed out or on
+            // another channel: it's the last one's.
+            if api.epoch() == epoch {
+                library_toggles().insert(video_id.to_owned(), toggle.clone());
+            }
+            toggle
         }
     };
     if toggle.saved != save {
@@ -6534,6 +6558,25 @@ mod tests {
         list_item(&signed_out);
         assert_eq!(in_library("togglerow01"), Some(true));
         assert_eq!(in_library("nevershown01"), None);
+    }
+
+    /// Not that forgetting clears them: the other tests' songs are kept in the same place.
+    #[test]
+    fn a_song_found_signed_out_can_be_saved_until_its_toggle_says_more() {
+        let song = |id: &str| Track { id: id.into(), ..Default::default() };
+        let video = Track { video: true, ..song("savablevid1") };
+        let upload = Track { artists: vec![Link { name: "Me".into(), id: Some(format!("{UPLOADS}artist_detail1")) }], ..song("savableupl1") };
+        let episode = Track { artists: vec![Link { name: "Show".into(), id: Some("MPSPPLshow".into()) }], ..song("savableepi1") };
+        assert_eq!(in_library("savable0001"), None);
+        note_savable(&[song("savable0001"), video, upload, episode]);
+        assert_eq!(in_library("savable0001"), Some(false));
+        for id in ["savablevid1", "savableupl1", "savableepi1"] {
+            assert_eq!(in_library(id), None, "{id}");
+        }
+        // A list that shows it signed in knows better, whichever came first.
+        library_toggles().insert("savable0001".into(), LibraryToggle { saved: true, add: "a".into(), remove: "r".into() });
+        note_savable(&[song("savable0001")]);
+        assert_eq!(in_library("savable0001"), Some(true));
     }
 
     /// A Listen again card's menu, trimmed to what the pin is read from: the bookmark that

@@ -2166,8 +2166,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             acts.push(act);
         }
     }
-    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
-    // an upload's, an episode's and a signed-out one's don't.
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle
+    // (an upload's and an episode's don't), or that a search sent signed out found while
+    // signed in, whose toggle is looked up once it's saved.
     if let Some(saved) = super::saved::song(&t.id)
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {

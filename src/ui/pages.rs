@@ -1639,15 +1639,15 @@ fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
         return;
     }
     let Some(r) = app.search.as_mut().filter(|r| r.query == q) else { return };
-    let (more, loading) = match section {
-        SearchSection::Songs => (&r.tracks_more, &mut r.tracks_more_loading),
-        SearchSection::Videos => (&r.videos_more, &mut r.videos_more_loading),
+    let (more, signed_in, loading) = match section {
+        SearchSection::Songs => (&r.tracks_more, r.tracks_more_signed_in, &mut r.tracks_more_loading),
+        SearchSection::Videos => (&r.videos_more, r.videos_more_signed_in, &mut r.videos_more_loading),
         // These arrive whole.
         SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => return,
     };
     if let Some(token) = more.clone().filter(|_| !*loading) {
         *loading = true;
-        app.backend.request(crate::backend::Req::SearchMore { query: q.to_owned(), scope, section, token });
+        app.backend.request(crate::backend::Req::SearchMore { query: q.to_owned(), scope, section, token, signed_in });
     }
 }
 
@@ -3851,6 +3851,12 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-show-podcasts"), Some(tr!("settings-show-podcasts-desc")), |ui| {
             if toggle(ui, &mut app.show_podcasts, tr!("settings-show-podcasts")).changed() {
                 app.set_show_podcasts();
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-personal-search"), Some(tr!("settings-personal-search-desc")), |ui| {
+            if toggle(ui, &mut app.personal_search, tr!("settings-personal-search")).changed() {
+                app.set_personal_search();
             }
         });
         divider(ui);

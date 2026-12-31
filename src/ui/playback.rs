@@ -1767,6 +1767,25 @@ impl App {
         }
     }
 
+    /// Settings › Content › Personalized search results: the search shown is asked for again
+    /// in the order picked, and one gone back to is too. Always, even signed out or on its
+    /// Library tab: an answer still on its way in the other order is dropped
+    /// (`Resp::Search`), so one in this order has to follow. Not by `refresh`, which would
+    /// clear what's typed in the settings' search.
+    pub(super) fn set_personal_search(&mut self) {
+        let super::Page::Search(q) = &self.page else {
+            self.search = None;
+            return;
+        };
+        let req = self.search_req(q);
+        // Nothing to show meanwhile: the page waits for this one, as on Try again.
+        if self.scope_for(q) == crate::ytm::Scope::Everywhere && self.search.as_ref().is_none_or(|s| &s.query != q) {
+            self.loading = true;
+            self.load_failed = false;
+        }
+        self.backend.request_load(req, self.page_load);
+    }
+
     /// Settings › Music videos › Show music videos on Home: re-fetch Home with or without
     /// music videos, and strip any already shown when turned off.
     pub(super) fn set_home_videos(&mut self) {

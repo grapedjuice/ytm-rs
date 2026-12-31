@@ -381,6 +381,9 @@ impl App {
                     self.cover_clip.take_if(|c| c.id == video_id && c.url.is_none());
                 }
             }
+            // Asked for before Personalized search results was switched: the one asked for
+            // since then is the one to show (`set_personal_search`).
+            Resp::Search(r) if other_order(r.personal, self.logged_in.then_some(self.personal_search)) => {}
             Resp::Search(r) => {
                 if self.smoke.as_ref() == Some(&r.query) {
                     self.smoke = None;
@@ -1645,6 +1648,12 @@ impl App {
     }
 }
 
+/// Whether a search was `asked` for in another order than the one picked `now` (`true`: the
+/// account's own). `None`, signed out: there's none to pick, so it's never another.
+fn other_order(asked: Option<bool>, now: Option<bool>) -> bool {
+    asked.zip(now).is_some_and(|(asked, now)| asked != now)
+}
+
 /// Which waits a failed request ends: the page shown's, and Home's. `load` is the page
 /// load it was asked for, `page` the page shown's load, `home` the last Home request's;
 /// that one is the page's too while Home is shown. One asked for without a load (a page
@@ -1653,6 +1662,23 @@ fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, 
     let Some(load) = load else { return (true, true) };
     let home = load == home;
     (load == page || (home && on_home), home)
+}
+
+#[cfg(test)]
+mod other_order_tests {
+    use super::other_order;
+
+    #[test]
+    fn only_a_search_in_the_order_switched_from_is_dropped() {
+        for on in [true, false] {
+            assert!(other_order(Some(!on), Some(on)));
+            assert!(!other_order(Some(on), Some(on)));
+            // Sent signed out (the Spotify import's), or signed out since.
+            assert!(!other_order(None, Some(on)));
+            assert!(!other_order(Some(on), None));
+        }
+        assert!(!other_order(None, None));
+    }
 }
 
 #[cfg(test)]

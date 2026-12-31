@@ -5404,7 +5404,9 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
 /// `song_left_fold`): now playing, the mini player, the queue, lyrics and where it plays,
 /// 40 apart. Volume and speed aside.
 fn bar_right_buttons(fold: usize) -> f32 {
-    (5 - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
+    // The five buttons drawn from the right (now playing, mini, queue, lyrics, play on),
+    // minus what has folded away, plus the volume-normalization button while it shows (fold < 4).
+    ((5 - fold.min(3) - usize::from(fold >= 6)) + usize::from(fold < 4)) as f32 * 40.0
 }
 
 /// One of the player bar's transport buttons, `dx` off its middle `center` with its icon

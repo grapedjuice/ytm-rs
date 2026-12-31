@@ -277,6 +277,9 @@ impl App {
         if !self.key_can_seek(ctx) {
             return;
         }
+        // Drop a seek target left over from the song before this one, so this key seeks the
+        // current song rather than moving the old track's target (as the wheel already does).
+        self.seek_wheel_keep();
         let total = self.seek_length();
         let pos = self.seek_drag.unwrap_or(self.audio.status.position_smooth().as_secs_f32()).min(total.max(0.0));
         let now = self.seek_wheel.key(back, repeat, time, pos, total);

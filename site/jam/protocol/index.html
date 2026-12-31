@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jam protocol (v1) · Aeri</title>
+<meta name="description" content="How third-party music players can join an Aeri Listen together jam, match tracks, request songs, and report missing tracks.">
+<meta name="theme-color" content="#0b0707">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Aeri">
+<meta property="og:title" content="Jam protocol (v1) · Aeri">
+<meta property="og:description" content="Connect another music player to an Aeri Listen together session.">
+<meta property="og:image" content="https://aerimusic.app/og.png">
+<link rel="icon" href="../../favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="../../favicon-32.png">
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../styles.css?v=__V__">
+<style>
+  body {
+    min-height: 100vh; min-height: 100svh;
+    display: flex; flex-direction: column;
+    background: radial-gradient(90% 45% at 50% 0%, #3a0710 0%, var(--bg) 55%) var(--bg);
+  }
+  .jam-top { display: flex; justify-content: space-between; align-items: center; padding: 20px var(--gutter); }
+  .jam-top a { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font: 700 18px/1 var(--display); letter-spacing: -0.02em; }
+  .jam-top .jam-nav { display: flex; gap: 18px; font: 500 14px/1 var(--sans); color: var(--muted); }
+  .jam-top .jam-nav a { font: inherit; color: var(--ink-2); }
+  .jam-top .jam-nav a:hover { color: var(--ink); }
+  .doc { width: 100%; max-width: 780px; margin: 0 auto; padding: 24px var(--gutter) 80px; }
+  .doc__eyebrow { margin: 0 0 10px; color: var(--muted); font: 500 13px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; }
+  .doc h1 { margin: 0 0 14px; font: 800 clamp(30px, 6vw, 44px)/1.08 var(--display); letter-spacing: -0.03em; }
+  .doc .lead { margin: 0 0 32px; color: var(--ink-2); font-size: 16px; line-height: 1.6; }
+  .doc h2 { margin: 36px 0 12px; font: 700 22px/1.25 var(--display); letter-spacing: -0.02em; }
+  .doc p, .doc li { color: var(--ink-2); font-size: 15px; line-height: 1.65; }
+  .doc ul { margin: 10px 0 16px; padding-left: 20px; }
+  .doc li { margin: 6px 0; }
+  .doc strong { color: var(--ink); font-weight: 600; }
+  .doc a { color: var(--ink); text-underline-offset: 3px; }
+  .doc code {
+    font: 500 13px/1.4 var(--mono);
+    background: var(--surface-2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 2px 6px; color: var(--ink);
+  }
+  .doc pre {
+    margin: 12px 0 18px; padding: 14px 16px; overflow-x: auto;
+    background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 12px;
+  }
+  .doc pre code { background: none; border: 0; padding: 0; font-size: 13px; line-height: 1.55; }
+  .doc table { width: 100%; border-collapse: collapse; margin: 14px 0 20px; font-size: 14px; }
+  .doc th, .doc td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--ink-2); }
+  .doc th { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="jam-top">
+  <a href="../../" aria-label="Aeri home"><img src="../../icon-192.png" alt="" width="28" height="28"><span>Aeri</span></a>
+  <nav class="jam-nav">
+    <a href="../stats/">Stats</a>
+    <a href="https://github.com/grapedjuice/aeri/tree/main/server" rel="noopener">Relay source</a>
+  </nav>
+</header>
+
+<main class="doc">
+  <p class="doc__eyebrow">Listen together · Protocol v1</p>
+  <h1>Connecting other players</h1>
+  <p class="lead">
+    Aeri's Jam relay carries no audio—only playback state and small JSON control messages.
+    Another music player can join an Aeri host's room as a guest, match each song from its own
+    catalog or local library, request songs without a YouTube video ID, and report when a track
+    cannot be matched.
+  </p>
+
+  <h2>1. Relay &amp; self-hosting</h2>
+  <p>
+    Connect over WebSocket to the relay with a 6-character room code (alphabet
+    <code>ABCDEFGHJKMNPQRSTUVWXYZ23456789</code>, case-insensitive):
+  </p>
+  <pre><code>wss://jam.aerimusic.app/jam/{CODE}?create=0&amp;name={DISPLAY_NAME}&amp;v=1</code></pre>
+  <ul>
+    <li><strong>Relay limits:</strong> up to 16 members per room, 256 KB max frame size, and a per-socket token bucket of 20 messages refilling at 5/s.</li>
+    <li><strong>Self-hosting:</strong> the relay is open source under <code>server/</code> (Cloudflare Workers). For testing or heavy usage, run your own instance with <code>npx wrangler dev</code> or <code>npx wrangler deploy</code> and point Aeri at it via <code>YTM_JAM_SERVER</code>.</li>
+    <li><strong>Keepalive:</strong> send the literal text frame <code>ping</code> every ~25 seconds; the server replies with literal <code>pong</code>.</li>
+  </ul>
+
+  <h2>2. Joining &amp; clock sync</h2>
+  <p>
+    Right after connecting, the server sends a <code>welcome</code> message containing your member ID
+    (<code>you</code>), the current <code>host</code>, permission flags (<code>control</code>,
+    <code>queue</code>), the <code>members</code> list, the server clock (<code>now</code>, Unix ms),
+    and the latest <code>state</code> and <code>tick</code> if available.
+  </p>
+  <p>
+    To measure clock offset, send a few JSON pings and keep the offset from the lowest round-trip time:
+  </p>
+  <pre><code>// Client -&gt; Server
+{"t":"ping","c":1735600000000}
+
+// Server -&gt; Client
+{"t":"pong","c":1735600000000,"s":1735600000042}</code></pre>
+  <p>
+    Compute <code>offset = s - (c + rtt / 2)</code>. For any stamped <code>state</code> or
+    <code>tick</code> with server timestamp <code>ts</code>, the host's current playhead while
+    <code>playing</code> is <code>true</code> is:
+  </p>
+  <pre><code>target_ms = pos + max(0, (local_unix_ms + offset) - ts)</code></pre>
+
+  <h2>3. Following the host &amp; matching songs</h2>
+  <p>
+    When the queue or play/pause state changes, the host broadcasts <code>state</code>. While playing,
+    the host sends periodic <code>tick</code> heartbeats (about every 15 seconds, and on seeks):
+  </p>
+  <pre><code>{"t":"state","queue":[{"id":"dQw4w9WgXcQ","title":"Never Gonna Give You Up","artists":["Rick Astley"],"duration":213}],"index":0,"by":{},"vid":"dQw4w9WgXcQ","pos":12400,"playing":true,"ts":1735600012400}
+{"t":"tick","vid":"dQw4w9WgXcQ","pos":27400,"playing":true,"ts":1735600027400}</code></pre>
+  <ul>
+    <li>Each entry in <code>queue</code> includes <code>id</code> (11-character YouTube video ID), <code>title</code>, <code>artists</code>, and optional <code>duration</code> in seconds.</li>
+    <li>Match the current track (<code>queue[index]</code> or matching <code>vid</code>) in your player using title, artists, and duration. Comparing duration helps avoid mismatched intros or alternate edits.</li>
+    <li>Seek only when drift from <code>target_ms</code> exceeds ~350–500 ms to avoid audible glitches.</li>
+  </ul>
+
+  <h2>4. Requesting a song without a YouTube ID</h2>
+  <p>
+    When <code>queue</code> is <code>true</code>, a guest without a YouTube video ID can ask the host
+    to find and queue a song using the <code>find</code> command:
+  </p>
+  <pre><code>{
+  "t": "req",
+  "cmd": {
+    "k": "find",
+    "title": "Never Gonna Give You Up",
+    "artists": ["Rick Astley"],
+    "duration": 213,
+    "next": false,
+    "now": false
+  }
+}</code></pre>
+  <ul>
+    <li><code>title</code> is required (non-empty, max 200 characters). <code>artists</code> (up to 20 strings), <code>duration</code> (seconds, capped at 86400), <code>next</code>, and <code>now</code> are optional.</li>
+    <li>If the host finds a confident match, it adds the track to the queue and broadcasts a new <code>state</code>. If unsure, the host can pick from candidate matches or dismiss the request.</li>
+    <li>If the host has disabled adding songs, the server answers with <code>{"t":"error","code":"denied",...}</code>.</li>
+  </ul>
+
+  <h2>5. Reporting a missing track</h2>
+  <p>
+    If your player cannot find or play the room's current song, send a <code>status</code> frame with
+    that song's <code>vid</code>. The relay broadcasts an updated <code>members</code> list so everyone
+    sees that you don't have the current track. When the room moves on to a song you can play, clear it
+    with <code>null</code> (clients also clear the indicator automatically as soon as <code>vid</code> changes):
+  </p>
+  <pre><code>// Couldn't match the current track
+{"t":"status","missing":"dQw4w9WgXcQ"}
+
+// Back in sync on a subsequent track
+{"t":"status","missing":null}</code></pre>
+  <p>
+    Members with a missing track appear in <code>members</code> as:
+  </p>
+  <pre><code>{"t":"members","host":"HOST1234","members":[{"id":"HOST1234","name":"Host"},{"id":"GUES5678","name":"Guest","missing":"dQw4w9WgXcQ"}]}</code></pre>
+
+  <h2>6. Stability &amp; versioning (<code>v=1</code>)</h2>
+  <p>
+    The following parts of <code>v=1</code> will not change incompatibly without bumping the
+    <code>v</code> query parameter:
+  </p>
+  <table>
+    <thead>
+      <tr><th>Area</th><th>Contract in <code>v=1</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Endpoint &amp; codes</td><td><code>/jam/{CODE}?create=0|1&amp;name=&lt;name&gt;&amp;v=1</code>, 6-char alphabet without 0/O/1/I/L.</td></tr>
+      <tr><td>Server messages</td><td><code>welcome</code>, <code>members</code>, <code>control</code>, <code>state</code>, <code>tick</code>, <code>req</code>, <code>pong</code>, <code>error</code>, <code>ended</code>.</td></tr>
+      <tr><td>Client messages</td><td><code>ping</code> (JSON &amp; literal), <code>req</code> (<code>add</code>, <code>next</code>, <code>find</code>, <code>toggle</code>, <code>skip</code>, <code>prev</code>, <code>seek</code>, <code>jump</code>), <code>status</code>, <code>bye</code>.</td></tr>
+      <tr><td>Close codes</td><td><code>4004</code> (<code>not_found</code>), <code>4009</code> (<code>taken</code>), <code>4029</code> (<code>full</code>), <code>4000</code> (<code>bad</code>).</td></tr>
+    </tbody>
+  </table>
+  <p>
+    New optional fields and new message types may be added within <code>v=1</code>. Clients must ignore
+    unknown JSON fields and unknown message types rather than disconnecting.
+  </p>
+</main>
+</body>
+</html>

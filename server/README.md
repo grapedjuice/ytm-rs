@@ -44,7 +44,10 @@ Workers Logs can query it.
 
 ## Protocol (v1)
 
-The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is a summary.
+The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). A standalone guide for
+third-party players—covering joining, matching tracks, `find` requests, missing-track `status`,
+and the `v=1` stability contract—lives at [site/jam/protocol/index.html](../site/jam/protocol/index.html)
+(`https://aerimusic.app/jam/protocol/`). Here is a summary.
 
 - **Codes** are 6 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Input is case-insensitive.
   Anything else gets HTTP 400.

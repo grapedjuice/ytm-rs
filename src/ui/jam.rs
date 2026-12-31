@@ -18,6 +18,9 @@ use crate::theme::{self, icon};
 
 /// Guests further than this from the host jump to where the host is.
 const MAX_DRIFT: Duration = Duration::from_millis(350);
+/// With a manual offset set, the one-time settle after a song starts or a crossfade
+/// ends seeks past this much drift so the offset holds for the whole song.
+const OFFSET_SETTLE_DRIFT: Duration = Duration::from_millis(40);
 /// A song with no more than this left was ending when the host moved on: the longest
 /// crossfade a host can have, and some for a guest playing a little behind.
 const ENDING: Duration = Duration::from_secs(super::CROSSFADE_MAX as u64 + 3);
@@ -425,6 +428,23 @@ fn guest_needs_seek(live: bool, off_ms: i64, fading: bool) -> bool {
     off_ms.unsigned_abs() > most.as_millis() as u64
 }
 
+/// Whether a one-time settle seek is needed. With a manual offset set it uses the
+/// tighter threshold so the offset holds when the next song starts; live streams
+/// and crossfades keep their safeguards.
+fn guest_needs_seek_with_offset(live: bool, off_ms: i64, fading: bool, has_offset: bool) -> bool {
+    if live {
+        return false;
+    }
+    let most = if fading {
+        FADE_DRIFT
+    } else if has_offset {
+        OFFSET_SETTLE_DRIFT
+    } else {
+        MAX_DRIFT
+    };
+    off_ms.unsigned_abs() > most.as_millis() as u64
+}
+
 /// The part of the queue the room sees, the playing song's position, and a signature
 /// of what would be sent: it runs every frame, so the state itself is only built
 /// (`host_state`) when the signature changed.
@@ -777,11 +797,13 @@ fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>)
 /// Guest: manual playback offset to compensate for slower audio outputs (#1465).
 fn latency_row(app: &mut App, ui: &mut Ui) {
     let mut v = app.jam.latency_ms as f32;
-    let mut changed = false;
+    let mut reset = false;
+    let mut slider = None;
     setting_row_wide(ui, crate::tr!("jam-latency"), Some(crate::tr!("jam-latency-desc")), 340.0, |ui| {
         if app.jam.latency_ms != 0 && pill(ui, crate::tr!("extra-reset"), None, false).clicked() {
             v = 0.0;
-            changed = true;
+            app.jam.latency_ms = 0;
+            reset = true;
         }
         let ms = if app.jam.latency_ms == 0 {
             "0".to_owned()
@@ -790,25 +812,24 @@ fn latency_row(app: &mut App, ui: &mut Ui) {
         };
         let label = crate::tr!("jam-latency-ms", ms = ms);
         ui.add_sized([58.0, 20.0], egui::Label::new(RichText::new(label).font(theme::semibold(13.0)).color(theme::text_dim())));
-        if slider_track(
+        let resp = slider_track(
             ui,
             &mut v,
             (-LATENCY_MAX_MS as f32, LATENCY_MAX_MS as f32, LATENCY_STEP_MS as f32),
             Some(0.0),
             160.0,
             crate::tr!("jam-latency"),
-        )
-        .changed()
-        {
-            changed = true;
+        );
+        if resp.changed() {
+            app.jam.latency_ms = clamp_latency_ms(v.round() as i32);
         }
+        slider = Some(resp);
     });
-    if changed {
-        let next = clamp_latency_ms(v.round() as i32);
-        if next != app.jam.latency_ms {
-            app.jam.latency_ms = next;
-            sync_with(app, true);
-        }
+    // Seek once the value is settled: on release, a single click or double-click,
+    // or Reset, rather than on every drag step.
+    let seek = reset || slider.is_some_and(|r| r.drag_stopped() || (r.changed() && !r.dragged()));
+    if seek {
+        sync_with(app, SyncMode::Force);
     }
 }
 
@@ -912,12 +933,21 @@ fn fades_in(left: Option<Duration>, skips: bool) -> bool {
     skips || left.is_some_and(|l| l <= ENDING)
 }
 
-/// Get playback to where the host is.
-fn sync(app: &mut App) {
-    sync_with(app, false);
+/// How a guest sync follows the host: periodic, settling after a start/crossfade,
+/// or forced by a user action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyncMode {
+    Normal,
+    Settle,
+    Force,
 }
 
-fn sync_with(app: &mut App, force_seek: bool) {
+/// Get playback to where the host is.
+fn sync(app: &mut App) {
+    sync_with(app, SyncMode::Normal);
+}
+
+fn sync_with(app: &mut App, mode: SyncMode) {
     let Some((tick, at)) = app.jam.last.clone() else { return };
     if tick.vid.is_empty() {
         return;
@@ -992,7 +1022,12 @@ fn sync_with(app: &mut App, force_seek: bool) {
     // A seek ends a crossfade: until ours is over, only a host that went elsewhere in
     // the song is followed. `guest_follow` lines up once it's done.
     let fading = app.jam.fading.is_some_and(|until| Instant::now() < until);
-    if (force_seek && !live && !fading) || guest_needs_seek(live, off, fading) {
+    let seek = match mode {
+        SyncMode::Normal => guest_needs_seek(live, off, fading),
+        SyncMode::Settle => guest_needs_seek_with_offset(live, off, fading, app.jam.latency_ms != 0),
+        SyncMode::Force => !live && !fading,
+    };
+    if seek {
         log::info!("jam: {off:+} ms from the host, seeking");
         app.audio.send(if tick.playing { AudioCmd::SeekLive { pos: target, at: Instant::now() } } else { AudioCmd::Seek(target) });
     }
@@ -1006,7 +1041,7 @@ fn guest_follow(app: &mut App) {
     // Faded in: line up with the host, which a seek during the crossfade would have cut.
     if app.jam.fading.is_some_and(|until| Instant::now() >= until) {
         app.jam.fading = None;
-        sync(app);
+        sync_with(app, SyncMode::Settle);
     }
     // A song we started for the room just began: learn how long that took, and
     // line up with the host.
@@ -1024,7 +1059,7 @@ fn guest_follow(app: &mut App) {
             let off = app.audio.status.position().as_millis() as i64 - target.as_millis() as i64;
             log::info!("jam: song started after {took} ms, {off:+} ms from the host");
         }
-        sync(app);
+        sync_with(app, SyncMode::Settle);
     }
 }
 
@@ -1726,6 +1761,30 @@ mod play_now_tests {
         assert!(guest_needs_seek(false, 500, false));
         assert!(!guest_needs_seek(false, 500, true));
         assert!(guest_needs_seek(false, 4_000, true));
+    }
+
+    #[test]
+    fn offset_settle_seeks_at_forty_ms_while_normal_sync_keeps_350_ms() {
+        use std::time::Duration;
+        use super::{MAX_DRIFT, OFFSET_SETTLE_DRIFT, guest_needs_seek, guest_needs_seek_with_offset};
+
+        assert_eq!(OFFSET_SETTLE_DRIFT, Duration::from_millis(40));
+        assert_eq!(MAX_DRIFT, Duration::from_millis(350));
+        // With an offset, settling after a song starts or crossfade ends lines up
+        // within 40 ms instead of waiting for the normal 350 ms drift.
+        assert!(guest_needs_seek_with_offset(false, 41, false, true));
+        assert!(guest_needs_seek_with_offset(false, -41, false, true));
+        assert!(!guest_needs_seek_with_offset(false, 40, false, true));
+        assert!(!guest_needs_seek(false, 41, false));
+        assert!(guest_needs_seek(false, 351, false));
+        // Without an offset, settling keeps the normal threshold.
+        assert!(!guest_needs_seek_with_offset(false, 41, false, false));
+        assert!(guest_needs_seek_with_offset(false, 351, false, false));
+        // Live streams and crossfades keep their safeguards.
+        assert!(!guest_needs_seek_with_offset(true, 60_000, false, true));
+        assert!(!guest_needs_seek_with_offset(false, 41, true, true));
+        assert!(!guest_needs_seek_with_offset(false, 500, true, true));
+        assert!(guest_needs_seek_with_offset(false, 3_001, true, true));
     }
 
     #[test]

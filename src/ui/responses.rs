@@ -354,6 +354,9 @@ impl App {
                     && max_height == self.video_quality
                 {
                     let none = stream.is_none();
+                    if let Some(s) = stream.as_ref().filter(|s| s.width > 0 && s.height > 0) {
+                        self.video_size = Some((video_id.clone(), egui::vec2(s.width as f32, s.height as f32)));
+                    }
                     *player = stream.map(|s| crate::video::Player::start(s, self.audio.status.clone(), self.backend.video_refresher(video_id, max_height), self.backend.visionos_hls_flag()));
                     if none {
                         // Not the picture from before a change of quality, frozen.

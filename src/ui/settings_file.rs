@@ -37,7 +37,7 @@ pub const KEYS: &[&str] = &[
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
-    "high_refresh", "smooth_scroll", "always_show_scrollbars", "compact_collection_actions", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "playlist_track_numbers", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside", "np_playlist", "lyrics_hide_bar", "lyrics_hide_title",
+    "high_refresh", "smooth_scroll", "always_show_scrollbars", "compact_collection_actions", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "playlist_track_numbers", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside", "np_playlist", "np_look", "np_rest", "lyrics_hide_bar", "lyrics_hide_title",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_offset",
     "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",
@@ -60,7 +60,7 @@ const NUMBERS: &[&str] = &[
 const TEXT: &[&str] = &[
     "shuffle_mode", "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
     "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_weight",
-    "lyric_look", "lyric_font", "mini_scroll_action", "update_channel", "sing_model",
+    "lyric_look", "lyric_font", "np_look", "mini_scroll_action", "update_channel", "sing_model",
 ];
 /// No text preference comes close to this long.
 const MAX_TEXT: usize = 1000;

@@ -187,6 +187,10 @@ impl Api {
         self.restricted.store(on, Relaxed);
     }
 
+    pub fn restricted(&self) -> bool {
+        self.restricted.load(Relaxed)
+    }
+
     pub fn set_locale(&self, locale: Locale) {
         *self.locale.write().unwrap() = locale;
     }
@@ -697,7 +701,7 @@ impl Api {
             "request": {"useSsl": true},
             "user": {"lockedSafetyMode": false},
         });
-        if self.restricted.load(Relaxed) {
+        if self.restricted() {
             payload["context"]["user"]["enableSafetyMode"] = true.into();
         }
         let mut req = crate::proxy::http()

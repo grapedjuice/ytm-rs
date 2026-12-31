@@ -2115,6 +2115,13 @@ mod tests {
         /// Seeks to `first`, and on to `then` while the player still waits for the first
         /// one's fragment.
         fn seek_twice(&self, first: f64, then: f64) {
+            // Once nothing more is on its way: a decoder that fails has its fragment asked for
+            // again too, which would pass for the seek to `first`.
+            let since = std::time::Instant::now();
+            while self.player.shared.frames.lock().unwrap().len() < READY {
+                assert!(since.elapsed() < Duration::from_secs(20), "not ready to seek to {first} s");
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let there = self.fragments[fragment_at(&self.fragments, first)].offset;
             let times = || self.asked.lock().unwrap().iter().filter(|from| **from == there).count();
             *self.held.lock().unwrap() = Some(there);

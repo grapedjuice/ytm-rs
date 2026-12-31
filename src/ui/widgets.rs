@@ -1422,8 +1422,9 @@ pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
 
 /// [`paint_cover_fill`] for a song: the cover in its file when its own can't be fetched,
 /// like [`paint_song_cover`].
-pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) {
-    cover_fill(ui, rect, 0.0, &t.thumbs, Some(t), tint);
+/// Whether its picture is there, or it has none to wait for.
+pub fn paint_song_cover_fill(ui: &Ui, rect: Rect, t: &Track, tint: Color32) -> bool {
+    cover_fill(ui, rect, 0.0, &t.thumbs, Some(t), tint)
 }
 
 /// Like [`paint_song_cover_fill`], with rounded corners.
@@ -1431,7 +1432,7 @@ pub fn paint_song_cover_fill_rounded(ui: &Ui, rect: Rect, radius: f32, t: &Track
     cover_fill(ui, rect, radius, &t.thumbs, Some(t), tint);
 }
 
-fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) {
+fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&Track>, tint: Color32) -> bool {
     let ppp = ui.ctx().pixels_per_point();
     let px = fetch_px((rect.width().max(rect.height()) * ppp) as u32).clamp(200, 1200);
     let thumb = pick_thumb(thumbs, px);
@@ -1440,7 +1441,9 @@ fn cover_fill(ui: &Ui, rect: Rect, radius: f32, thumbs: &[Thumb], song: Option<&
         egui::Image::from_texture(texture).uv(fill_uv(uv, rect.size())).corner_radius(radius).tint(tint).paint_at(ui, rect);
     } else if let (Some(t), Some(url)) = (thumb, url) {
         paint_remote(ui, &url, rect, radius, fill_uv(t.square_uv(), rect.size()), tint);
+        return !matches!(egui::Image::new(url).load_for_size(ui.ctx(), rect.size()), Ok(egui::load::TexturePoll::Pending { .. }));
     }
+    true
 }
 
 /// The middle of the cover at `url` filling `rect`, whatever its shape, fetched `px` wide:
@@ -2446,7 +2449,19 @@ pub fn equalizer(ui: &Ui, rect: Rect, time: f64, playing: bool, color: Color32) 
         let frame = ctx.cumulative_frame_nr();
         ctx.data_mut(|d| d.insert_temp(equalizer_id(), frame));
     }
-    let px = ctx.pixels_per_point();
+    equalizer_bars(ui, rect, time, on, color);
+}
+
+/// [`equalizer`] that leaves the frame pacing alone, for bars that only move along with
+/// something else that does.
+pub fn equalizer_along(ui: &Ui, rect: Rect, time: f64, playing: bool, color: Color32) {
+    let on = theme::anim_bool(ui.ctx(), ui.scope_id().with("eq"), playing, 0.35);
+    equalizer_bars(ui, rect, time, on, color);
+}
+
+/// The bars themselves, `on` from 0 (at rest) to 1 (moving).
+fn equalizer_bars(ui: &Ui, rect: Rect, time: f64, on: f32, color: Color32) {
+    let px = ui.ctx().pixels_per_point();
     let snap = |v: f32| (v * px).round() / px;
     let bar_w = snap((rect.width() * 0.22).max(2.0));
     let gap = snap(bar_w * 0.75);
@@ -4536,6 +4551,28 @@ mod time_tests {
             }
         });
         out.textures_delta.clear();
+    }
+
+    /// The sidebar's bars move only while something else has the frame rate up: telling the
+    /// pacing about themselves, they'd keep it there.
+    #[test]
+    fn bars_that_move_along_dont_ask_for_the_frame_rate() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::Vec2::splat(16.0));
+        for paced in [false, true] {
+            for _ in 0..2 {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    if paced {
+                        super::equalizer(ui, rect, 0.0, true, egui::Color32::WHITE);
+                    } else {
+                        super::equalizer_along(ui, rect, 0.0, true, egui::Color32::WHITE);
+                    }
+                })
+                .textures_delta
+                .clear();
+            }
+            assert_eq!(super::equalizer_shown(&ctx), paced);
+        }
     }
 
     #[test]

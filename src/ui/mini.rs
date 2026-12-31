@@ -441,6 +441,19 @@ fn unzoomed() -> f32 {
     1.0
 }
 
+/// When the platform hasn't reported `outer_rect` yet (e.g. X11 mid-switch),
+/// `Place::current` falls back to `0,0`. Keep the previous position so a
+/// transient missing rect never clobbers the pill's saved corner.
+fn keep_reported_pos(mut current: Place, has_outer_rect: bool, previous: Option<Place>) -> Place {
+    if !has_outer_rect
+        && let Some(prev) = previous
+    {
+        current.x = prev.x;
+        current.y = prev.y;
+    }
+    current
+}
+
 impl Place {
     /// The window's place now, once the platform has said. Wayland never tells apps
     /// where their windows are (nor lets them move them): there only the size counts.
@@ -1634,7 +1647,8 @@ impl Mini {
                 }
             }
             if let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0) {
-                let p = self.unlifted(ctx, clamp_size(p));
+                let has_outer_rect = ctx.input(|i| i.viewport().outer_rect.is_some());
+                let p = keep_reported_pos(self.unlifted(ctx, clamp_size(p)), has_outer_rect, self.place());
                 self.set_place(p);
             }
         }
@@ -1953,6 +1967,13 @@ impl Mini {
                 return Step::Rescale(target);
             }
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            // A window manager that keeps windows on screen places the full window, which
+            // has no room to move, before it shrinks: the pill lands near the top left.
+            // Asking for its corner again once it is pill-sized puts it back (#1202).
+            #[cfg(target_os = "linux")]
+            if mini {
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+            }
         }
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
@@ -2746,6 +2767,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             follow: true,
             active_row: true,
             next_line: app.mini.next_line,
+            room: [0.0; 2],
         },
         fullscreen: false,
         glass_chip: None,
@@ -2847,6 +2869,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             follow: false,
             active_row: false,
             next_line: app.mini.next_line,
+            room: [0.0; 2],
         },
         fullscreen: false,
         glass_chip: app.look().app.glass.instrumental,
@@ -3567,7 +3590,8 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
             egui::Image::from_texture((tex.id(), fit)).paint_at(ui, Rect::from_center_size(r.center(), fit));
         }
         (None, Some(v), _) => {
-            let fit = vec2(16.0, 9.0) * (r.width() / 16.0).min(r.height() / 9.0);
+            let size = super::nowplaying::video_size(app, None, v);
+            let fit = size * (r.width() / size.x).min(r.height() / size.y);
             super::nowplaying::video_placeholder(ui, Rect::from_center_size(r.center(), fit), v, 0.0);
         }
         (None, None, Some(t)) => cover(ui, "pip", Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), t, theme::thumb_radius() + 2.0),
@@ -4809,5 +4833,58 @@ mod tests {
             assert!((bottom_px - (full_outer.bottom() - MARGIN)).abs() <= 2.0, "bottom_px={bottom_px}, expected {}", full_outer.bottom() - MARGIN);
         }
         set_video_active(false);
+    }
+
+    #[test]
+    fn a_pill_with_no_reported_position_keeps_its_last_place() {
+        let saved = Place { x: 1600.0, y: 900.0, w: 320.0, h: 64.0, scale: 1.0, zoom: 1.0 };
+        let zeroed = Place { x: 0.0, y: 0.0, w: 320.0, h: 64.0, scale: 1.0, zoom: 1.0 };
+
+        // Missing outer_rect: keep the saved corner, never overwrite with 0,0.
+        let kept = keep_reported_pos(zeroed, false, Some(saved));
+        assert_eq!((kept.x, kept.y), (1600.0, 900.0));
+
+        // Reported outer_rect: accept the new position (even if it really is 0,0).
+        let moved = keep_reported_pos(zeroed, true, Some(saved));
+        assert_eq!((moved.x, moved.y), (0.0, 0.0));
+
+        // No previous place (e.g. first frame on Wayland): keep size and 0,0.
+        let first = keep_reported_pos(zeroed, false, None);
+        assert_eq!((first.x, first.y, first.w, first.h), (0.0, 0.0, 320.0, 64.0));
+    }
+
+    /// On X11 a window manager that keeps windows on screen places the full window
+    /// before it shrinks, so the move to the pill is sent again once it is pill-sized.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn going_to_the_pill_asks_for_its_corner_again_after_the_shrink() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        let target = Place { x: 772.0, y: 600.0, w: SIZE.x, h: SIZE.y, scale: 1.0, zoom: 1.0 };
+        let pos = place_pos(target, 1.0, 1.0);
+        let mut commands = |mini_target: bool| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                mini.go(ui.ctx(), target, false, mini_target);
+            });
+            out.textures_delta.clear();
+            let (mut kinds, mut at) = (Vec::new(), Vec::new());
+            for c in out.viewport_output.values().flat_map(|v| &v.commands) {
+                match c {
+                    ViewportCommand::OuterPosition(p) => {
+                        kinds.push("move");
+                        at.push(*p);
+                    }
+                    ViewportCommand::InnerSize(_) => kinds.push("size"),
+                    _ => {}
+                }
+            }
+            (kinds, at)
+        };
+        // To the pill: moved, shrunk, and moved again to its corner.
+        let (kinds, at) = commands(true);
+        assert_eq!(kinds, ["move", "size", "move"]);
+        assert_eq!(at, [pos, pos]);
+        // To the full window: moved once, before the size.
+        assert_eq!(commands(false).0, ["move", "size"]);
     }
 }

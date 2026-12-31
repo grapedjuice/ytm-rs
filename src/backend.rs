@@ -2034,7 +2034,7 @@ impl Backend {
                     Resp::ManualLyricsSearch { video_id, generation, results }
                 }
                 Req::SaveCustomLyrics { video_id, lyrics, edit } => {
-                    let set = LyricsSet { sources: vec![lyrics], incomplete: false };
+                    let set = LyricsSet::new(vec![lyrics], false);
                     let (store, id, keep) = (self.lyrics.clone(), video_id.clone(), set.clone());
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         // Held to the end, so a reset or save after it waits its turn.

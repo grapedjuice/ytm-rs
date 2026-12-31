@@ -165,12 +165,20 @@ pub struct Background {
     /// In full screen only, the cover fills the screen as `cover_fullbleed` does, at this
     /// brightness, over this background.
     pub fullscreen_fullbleed: Option<f32>,
+    /// `fullscreen_fullbleed` in a window too: Now playing's Poster look, not a theme's to set.
+    #[serde(skip)]
+    pub fullbleed_windowed: bool,
 }
 
 impl Background {
+    /// How bright the cover filling the screen over this background is, where one does.
+    pub fn fullbleed_over(&self, fullscreen: bool) -> Option<f32> {
+        self.fullscreen_fullbleed.filter(|_| fullscreen || self.fullbleed_windowed)
+    }
+
     /// Now playing's cover fills the screen behind it.
     pub fn fullbleed(&self, fullscreen: bool) -> bool {
-        self.mode == BgMode::CoverFullbleed || (fullscreen && self.fullscreen_fullbleed.is_some())
+        self.mode == BgMode::CoverFullbleed || self.fullbleed_over(fullscreen).is_some()
     }
 }
 
@@ -220,6 +228,7 @@ impl Default for Background {
             fullbleed_fade: false,
             video: VideoBackdrop::default(),
             fullscreen_fullbleed: None,
+            fullbleed_windowed: false,
         }
     }
 }

@@ -126,6 +126,8 @@ impl View {
             Cmd::Shuffle => s.shuffle = !s.shuffle,
             // Which song that is, it knows best. The queue's own are `Away::command`'s.
             Cmd::Next | Cmd::Prev | Cmd::Jump { .. } | Cmd::Remove { .. } | Cmd::Move { .. } | Cmd::Add { .. } => {}
+            // No phone is asked for these.
+            Cmd::Effects(_) => {}
         }
         self.at = now;
         self.wait(n, now + PATIENCE);

@@ -571,8 +571,10 @@ impl App {
             let o = self.lists.get(id).filter(|o| o.complete && !self.receiving(id) && !edits.pending(id))?;
             (id != LIKED_MUSIC || !edits.likes_pending()).then(|| (id.clone(), o.c.tracks.iter().map(|t| t.id.clone()).collect()))
         };
-        // A removal that can still be undone isn't one yet.
-        let lists: Option<Vec<(String, Vec<String>)>> = if self.undo.is_none() && crate::downloads::cleanup() { kept.iter().map(settled).collect() } else { None };
+        // A removal that can still be undone isn't one yet, and a song missing from a list may
+        // only have gone unchecked.
+        let settles = self.undo.is_none() && crate::downloads::cleanup() && !crate::downloads::cleanup_held();
+        let lists: Option<Vec<(String, Vec<String>)>> = if settles { kept.iter().map(settled).collect() } else { None };
         self.backend.request(Req::KeptListed { kept, lists: lists.unwrap_or_default() });
     }
 

@@ -164,13 +164,34 @@ fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String, Opt
     Some((settled, send))
 }
 
+fn effective_roman_language<'a>(lyrics: &'a Lyrics, detected: Option<&'a str>) -> Option<&'a str> {
+    lyrics
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .or_else(|| detected.map(str::trim).filter(|l| !l.is_empty()))
+        .or_else(|| crate::translate::dominant_script_language(lyrics.lines.iter().filter(|l| !l.instrumental).map(|l| l.text.as_str())))
+}
+
 impl App {
     pub fn current(&self) -> Option<&Track> {
         self.queue.current()
     }
 
     pub(super) fn romanize_lyrics(&self, lyrics: &Lyrics) -> bool {
-        self.show_roman && !self.lyric_prefs.skips_romanization(lyrics.language.as_deref())
+        if !self.show_roman {
+            return false;
+        }
+        if self.lyric_prefs.skip_romanization.is_empty() {
+            return true;
+        }
+        let detected = self
+            .lyrics_extras
+            .as_ref()
+            .filter(|e| self.lyrics.as_ref().is_some_and(|(id, _)| e.video_id == *id) && e.source == lyrics.provider.key())
+            .and_then(|e| e.extras.detected_lang.as_deref());
+        !self.lyric_prefs.skips_romanization(effective_roman_language(lyrics, detected))
     }
 
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
@@ -2353,6 +2374,33 @@ mod tests {
         assert!(super::needs_extras(&lyrics, "en", true, false));
         lyrics.lines[0].romanization = Some("asa".into());
         assert!(!super::needs_extras(&lyrics, "en", true, false));
+    }
+
+    #[test]
+    fn effective_roman_language_uses_metadata_then_detected_then_script() {
+        use crate::lyrics::{Line, Lyrics, Provider, Sync};
+        let mut lyrics = Lyrics {
+            lines: vec![
+                Line { text: "আমি বাংলায় গান গাই".into(), ..Default::default() },
+                Line { text: "नमस्ते".into(), instrumental: true, ..Default::default() },
+            ],
+            sync: Sync::Line,
+            provider: Provider::LrclibSynced,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        // No source metadata and no translation detected: falls back to script (ignoring instrumental lines).
+        assert_eq!(super::effective_roman_language(&lyrics, None), Some("bn"));
+        // Detected language overrides script (e.g. shared-script languages like Ukrainian vs Russian or Assamese vs Bengali).
+        assert_eq!(super::effective_roman_language(&lyrics, Some("as")), Some("as"));
+        // Blank source metadata falls through to detected language, then script.
+        lyrics.language = Some("  ".into());
+        assert_eq!(super::effective_roman_language(&lyrics, Some("uk")), Some("uk"));
+        assert_eq!(super::effective_roman_language(&lyrics, None), Some("bn"));
+        // Source metadata takes priority when present.
+        lyrics.language = Some("bn-BD".into());
+        assert_eq!(super::effective_roman_language(&lyrics, Some("en")), Some("bn-BD"));
     }
 
     /// "Songs only", as Now playing works it out: songs, not videos, with no liked video

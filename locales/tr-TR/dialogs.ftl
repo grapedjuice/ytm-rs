@@ -1,9 +1,12 @@
 ### Dialog titles, buttons and explanatory text.
 
 dialog-clear-cache-title = Önbellek temizlensin mi?
-dialog-cache-freed-size = Bu, { $size }'de yer açar.
+dialog-cache-freed-size = { $size } alan boşalacak.
 dialog-clear-history-title = Dinleme geçmişi silinsin mi?
 dialog-clear-history-body = Bu bilgisayarda kaydedilen her çalma, tüm hesaplar için silinir. Bu işlem geri alınamaz.
+dialog-clear-recognized-title = Tanınan şarkılar temizlensin mi?
+dialog-clear-recognized-body = Tanınan şarkıların listesi bu bilgisayardan silinecek. Bu işlem geri alınamaz.
+dialog-clear-recognized = Tanınan şarkıları temizle
 dialog-cache-frees-space = Bu, alanı boşaltır.
 dialog-delete-playlist-title = Çalma listesi silinsin mi?
 dialog-delete-playlist = Çalma listesini sil
@@ -16,7 +19,7 @@ dialog-add-source = Kaynak ekle
 dialog-theme-link-title = Bu tema yüklensin mi?
 dialog-theme-link-body = Aeri, tema galerisinden { $id } temasını indirip ona geçecek.
 # { $name }: the installed theme's name.
-dialog-theme-link-replace = Aynı kimliğe sahip yüklü tema { $name } temasının yerini alır.
+dialog-theme-link-replace = Yeni tema, aynı ID’ye sahip yüklü { $name } temasının yerini alacak.
 dialog-theme-link-install = Temayı yükle
 # A link to one of the themes Aeri comes with. { $name }: its name.
 dialog-theme-switch-title = Tema değiştirilsin mi?
@@ -37,7 +40,7 @@ dialog-name = Ad
 dialog-my-playlist = Çalma listem
 dialog-search-playlists = Çalma listelerinizde arayın
 dialog-private-desc = Özel · yalnızca siz görebilirsiniz
-dialog-playlist-name = Oynatma listesi adı
+dialog-playlist-name = Çalma listesi adı
 dialog-description = Açıklama
 dialog-optional-description = İsteğe bağlı bir açıklama ekleyin
 dialog-visibility = Görünürlük
@@ -47,9 +50,9 @@ dialog-public = Herkese açık
 dialog-visibility-prompt = Değişmedi. Kimin görebileceğini değiştirmek için birini seçin.
 dialog-turn-off = Kapat
 dialog-stop-collaboration = İşbirliği kapatılsın mı?
-dialog-stop-collaboration-desc = Ortak çalışanlar oynatma listesinden kaldırılacak. Ekledikleri şarkılar kalıyor.
+dialog-stop-collaboration-desc = Ortak çalışanlar çalma listesinden kaldırılacak. Ekledikleri şarkılar kalıyor.
 dialog-collaboration-allow = Ortak çalışanlar şarkı ekleyebilir.
-dialog-collaboration-allow-private = Ortak çalışanlar şarkı ekleyebilir. Bu özel oynatma listesini liste dışı yapar.
+dialog-collaboration-allow-private = Ortak çalışanlar şarkı ekleyebilir. Bu özel çalma listesini liste dışı yapar.
 dialog-new-collaborators = Yeni ortak çalışanlara izin ver
 dialog-new-collaborators-desc = Yeni kişilerin bağlantıyla katılmasını engellemek için kapatın.
 dialog-copy-invite = Davet bağlantısını kopyala
@@ -58,10 +61,10 @@ dialog-invite-instructions = Bağlantıyı eklemek istediğiniz kişilere gönde
 dialog-invites-off = Yeni ortak çalışanlar katılamaz. Davet bağlantısı için Yeni ortak çalışanlara izin ver seçeneğini açın.
 dialog-collaborators = Ortak Çalışanlar
 dialog-no-collaborators = Henüz kimse katılmadı.
-dialog-no-credits = YouTube Music’te bunun için kredi yok. Yalnızca şarkılarda vardır, videolarda değil.
-dialog-credits-failed = Krediler yüklenemedi.
+dialog-no-credits = YouTube Music’te katkıda bulunanların bilgileri bu içerik için mevcut değil. Bu bilgiler yalnızca şarkılarda bulunur.
+dialog-credits-failed = Katkıda bulunanların bilgileri yüklenemedi.
 dialog-delete-playlist-body = “{ $title }”, YouTube Music kitaplığınızdan kaldırılacak. Bu geri alınamaz.
-dialog-delete-upload-body = “{ $title }”, YouTube Music yüklemelerinizden silindi. Bu geri alınamaz.
+dialog-delete-upload-body = “{ $title }”, YouTube Music’e yüklediğiniz dosyalardan silinecek. Bu işlem geri alınamaz.
 dialog-download-count = İndir ({ $count })
 dialog-edit-playlist = Çalma listesini düzenle
 dialog-picture = Resim
@@ -128,3 +131,4 @@ dialog-pair-phone-address =
         [one] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adresi yazın: { $address }
        *[other] Telefonunuz bu bilgisayarı listelemiyorsa oraya şu adreslerden birini yazın: { $address }
     }
+dialog-pair-phone-firewall = Telefonunuz bağlanamıyorsa bilgisayarınızın güvenlik duvarı bağlantıyı engelliyor olabilir. Yerel ağınızdan { $port } numaralı TCP bağlantı noktasına erişime izin verin.

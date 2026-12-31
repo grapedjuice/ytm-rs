@@ -46,12 +46,12 @@ impl<T> Default for Layers<T> {
 
 impl<T: Clone> Layers<T> {
     /// `item` is what should show now (`same` tells whether it's the newest's song). A
-    /// first one shows straight away; with `instant` (animations off) every change does.
-    fn show(&mut self, item: &T, same: impl Fn(&T, &T) -> bool, now: f64, instant: bool) {
+    /// first one shows straight away.
+    fn show(&mut self, item: &T, same: impl Fn(&T, &T) -> bool, now: f64) {
         match self.layers.last_mut() {
             Some(top) if same(&top.item, item) => top.item = item.clone(),
-            Some(_) if !instant => self.layers.push(Layer { item: item.clone(), added: now, since: None }),
-            _ => self.layers = vec![Layer { item: item.clone(), added: f64::NEG_INFINITY, since: Some(f64::NEG_INFINITY) }],
+            Some(_) => self.layers.push(Layer { item: item.clone(), added: now, since: None }),
+            None => self.layers = vec![Layer { item: item.clone(), added: f64::NEG_INFINITY, since: Some(f64::NEG_INFINITY) }],
         }
         while self.layers.len() > MAX_LAYERS {
             // One skipped before it had loaded goes first: it never showed. The oldest is what
@@ -148,6 +148,8 @@ pub fn mix(ctx: &egui::Context, key: &str, song: &Track, (delay, secs): (f64, f6
         return;
     }
     let now = ctx.input(|i| i.time);
+    // With animations off it still waits for the new cover to load, then changes at once.
+    let (delay, secs) = if theme::anim_off() { (0.0, 0.0) } else { (delay, secs) };
     step(ctx, key, song, (delay, secs), |layers| {
         let parts = parts(&layers.alphas(now, secs));
         let mut top_shown = false;
@@ -199,7 +201,7 @@ fn step(ctx: &egui::Context, key: &str, song: &Track, (delay, secs): (f64, f64),
     // of its own: swapped into the old one's place, nothing would show while it loads.
     let same = |a: &Arc<Track>, b: &Arc<Track>| a.id == b.id && a.thumbs == b.thumbs;
     if layers.layers.last().is_none_or(|l| l.item.id != song.id || l.item.thumbs != song.thumbs) {
-        layers.show(&Arc::new(song.clone()), same, now, theme::anim_off());
+        layers.show(&Arc::new(song.clone()), same, now);
     }
     layers.wait_over(now);
     if draw(&layers) {
@@ -225,7 +227,7 @@ mod tests {
     fn quick_skips_keep_the_cover_on_screen() {
         let mut l = Layers::default();
         for (i, song) in ["seen", "b", "c", "d", "e", "f"].iter().enumerate() {
-            l.show(song, same, i as f64 * 0.1, false);
+            l.show(song, same, i as f64 * 0.1);
         }
         assert_eq!(l.layers.len(), MAX_LAYERS);
         assert_eq!(l.layers[0].item, "seen");
@@ -258,9 +260,9 @@ mod tests {
     #[test]
     fn next_cover_fades_in_once_loaded() {
         let mut l = Layers::default();
-        l.show(&"a", same, 0.0, false);
+        l.show(&"a", same, 0.0);
         assert_eq!(l.alphas(0.0, 0.5), vec![1.0]);
-        l.show(&"b", same, 1.0, false);
+        l.show(&"b", same, 1.0);
         assert_eq!(l.alphas(1.1, 0.5), vec![1.0, 0.0], "not shown while it loads");
         l.loaded(1.2);
         let mid = l.alphas(1.45, 0.5)[1];
@@ -275,8 +277,8 @@ mod tests {
     #[test]
     fn same_song_does_not_fade() {
         let mut l = Layers::default();
-        l.show(&"a", same, 0.0, false);
-        l.show(&"a", same, 1.0, false);
+        l.show(&"a", same, 0.0);
+        l.show(&"a", same, 1.0);
         assert_eq!(l.layers.len(), 1);
     }
 
@@ -284,8 +286,8 @@ mod tests {
     #[test]
     fn slow_cover_stops_waiting() {
         let mut l = Layers::default();
-        l.show(&"a", same, 0.0, false);
-        l.show(&"b", same, 1.0, false);
+        l.show(&"a", same, 0.0);
+        l.show(&"b", same, 1.0);
         l.wait_over(1.5);
         assert!(l.layers[1].since.is_none());
         l.wait_over(1.0 + LOAD_WAIT_SECS);
@@ -297,29 +299,34 @@ mod tests {
     #[test]
     fn rapid_skips_never_jump() {
         let mut l = Layers::default();
-        l.show(&"a", same, 0.0, false);
-        l.show(&"b", same, 1.0, false);
+        l.show(&"a", same, 0.0);
+        l.show(&"b", same, 1.0);
         l.loaded(1.0);
         let before = l.alphas(1.2, 0.5);
-        l.show(&"c", same, 1.2, false);
+        l.show(&"c", same, 1.2);
         l.settle(1.2, 0.5);
         let after = l.alphas(1.2, 0.5);
         assert_eq!(&after[..2], &before[..], "b keeps fading in under c");
         assert_eq!(after[2], 0.0);
         for (i, s) in ["d", "e", "f", "g"].iter().enumerate() {
-            l.show(s, same, 1.3 + i as f64 * 0.01, false);
+            l.show(s, same, 1.3 + i as f64 * 0.01);
         }
         assert_eq!(l.layers.len(), MAX_LAYERS);
         assert_eq!(l.layers.last().unwrap().item, "g");
     }
 
-    /// With animations off the new cover replaces the old in the same frame.
+    /// With animations off (no time to fade over) the old cover stays until the new one has
+    /// loaded, which then replaces it with nothing in between.
     #[test]
-    fn instant_when_animations_are_off() {
+    fn changes_at_once_when_animations_are_off() {
         let mut l = Layers::default();
-        l.show(&"a", same, 0.0, true);
-        l.show(&"b", same, 1.0, true);
+        l.show(&"a", same, 0.0);
+        l.show(&"b", same, 1.0);
+        assert_eq!(l.alphas(1.3, 0.0), vec![1.0, 0.0], "the old one stays while it loads");
+        l.loaded(1.3);
+        assert_eq!(l.alphas(1.316, 0.0), vec![1.0, 1.0]);
+        l.settle(1.316, 0.0);
         assert_eq!(l.layers.len(), 1);
-        assert_eq!(l.alphas(1.0, 0.5), vec![1.0]);
+        assert_eq!(l.layers[0].item, "b");
     }
 }

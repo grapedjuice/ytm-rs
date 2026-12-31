@@ -53,7 +53,9 @@ const MIC: &str = "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3M19 10v2a7
 
 /// Sing as a part of Now playing's Lyrics tab: a microphone at `mic` that turns it on and off,
 /// and the singer's level coming out of it, `open` of its `width`. The microphone opens the
-/// card while there's something to download first, the level's number after that.
+/// card while there's something to download first, the level's number after that. With no room
+/// for the level (`width` 0) it's the microphone's again while Sing is on. It's one card
+/// whichever opened it, so choosing vocals that aren't downloaded yet only changes what's in it.
 pub(super) fn in_tab(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f32) {
     let (on, ok, installed) = (sing::on(), sing::track_ok(), sing::install::installed());
     let resp = ui.interact(mic, egui::Id::unique("np-sing"), if ok { Sense::click() } else { Sense::hover() });
@@ -75,17 +77,12 @@ pub(super) fn in_tab(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f3
         ui.painter().circle_stroke(mic.center(), 14.5, egui::Stroke::new(1.5, theme::with_alpha(Color32::WHITE, a)));
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
-    if !installed {
-        card_under(app, ui, &resp);
-        return;
-    }
-    // Downloaded since: it goes on, as Download was asked for. The card that would see to it is
-    // gone, as the microphone now turns Sing on and off.
-    if ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on_id())).unwrap_or(false) {
-        sing::set_level(app.sing_level as f32 / 100.0);
-        sing::set_on(true);
-    }
-    if resp.clicked() {
+    // The card opened on a download stays when vocals that are here are chosen in it.
+    let kept_id = resp.id.with("card-kept");
+    let kept = ui.ctx().data(|d| d.get_temp::<bool>(kept_id)).unwrap_or(false);
+    // With no level beside it, the card has the slider, and turns Sing off.
+    let opens_card = installed && on && width <= 0.0;
+    if installed && resp.clicked() && !opens_card {
         if on {
             sing::set_on(false);
         } else {
@@ -93,9 +90,23 @@ pub(super) fn in_tab(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f3
             sing::set_on(true);
         }
     }
-    if open <= 0.01 {
+    let number = (width * open > 0.01).then(|| level(app, ui, mic, width, open));
+    if installed && number.is_none() && !kept && !opens_card {
+        ui.ctx().data_mut(|d| d.remove::<bool>(kept_id));
         return;
     }
+    // Under the number, and with it back to the microphone as the level goes in.
+    let at = number.as_ref().map_or(mic, |n| mic.lerp_towards(&n.rect, open));
+    let by = number.as_ref().filter(|_| installed).unwrap_or(&resp);
+    card_under(app, ui, &resp, by, at);
+    let up = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let kept = up && (!installed || (kept && !opens_card && (!on || number.is_none())));
+    ui.ctx().data_mut(|d| d.insert_temp(kept_id, kept));
+}
+
+/// The singer's level coming out of the microphone at `mic`, `open` of its `width`: a slider,
+/// and its number, which opens the card.
+fn level(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f32) -> egui::Response {
     let slot = Rect::from_min_size(mic.right_top() + vec2(2.0, 0.0), vec2(width * open, mic.height()));
     let mut ui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-sing-level")).max_rect(slot));
     ui.set_clip_rect(slot.intersect(ui.clip_rect()));
@@ -124,7 +135,7 @@ pub(super) fn in_tab(app: &mut App, ui: &mut Ui, mic: Rect, width: f32, open: f3
     let more = widgets::named(ui.interact(r, egui::Id::unique("np-sing-more"), Sense::click()), crate::tr!("sing-model")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), more.id.with("h"), more.hovered(), 0.12);
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{level}%"), theme::semibold(12.0), theme::with_alpha(Color32::WHITE, 0.72 + 0.28 * h));
-    card_under(app, &ui, &more);
+    more
 }
 
 /// Download was asked for: Sing goes on once it's there.
@@ -132,9 +143,30 @@ fn want_on_id() -> egui::Id {
     egui::Id::unique("sing-on-when-installed")
 }
 
-/// Sing's card, opened by a click on `resp`.
-fn card_under(app: &mut App, ui: &Ui, resp: &egui::Response) {
-    let popup = widgets::menu_popup(resp).align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END]);
+/// Every frame, whatever is drawn: once the download asked for has ended, Sing goes on, or not.
+pub(super) fn settle_download(app: &App, ctx: &egui::Context, np_shown: bool) {
+    if !ctx.data(|d| d.get_temp::<bool>(want_on_id())).unwrap_or(false) {
+        return;
+    }
+    if let Some(on) = after_download(sing::install::running(), sing::install::installed(), np_shown) {
+        ctx.data_mut(|d| d.remove_temp::<bool>(want_on_id()));
+        if on {
+            sing::set_level(app.sing_level as f32 / 100.0);
+            sing::set_on(true);
+        }
+    }
+}
+
+/// Whether Sing goes on after the download asked for: if it worked, and Now playing is still up.
+/// `None` while it's `running`.
+fn after_download(running: bool, installed: bool, np_shown: bool) -> Option<bool> {
+    (!running).then_some(installed && np_shown)
+}
+
+/// Sing's card, the microphone's (`mic`): under `at`, opened by a click on `by`.
+fn card_under(app: &mut App, ui: &Ui, mic: &egui::Response, by: &egui::Response, at: Rect) {
+    let popup = widgets::menu_popup(mic).open_memory(by.clicked().then_some(egui::SetOpenCommand::Toggle)).anchor(at).anchor_widget(by.id);
+    let popup = popup.align(egui::RectAlign::BOTTOM_END).align_alternatives(&[egui::RectAlign::TOP_END]);
     if popup.close_behavior(card_close(ui.ctx())).show(|ui| card(app, ui)).is_none() {
         ui.ctx().data_mut(|d| d.remove::<bool>(dropdown_id()));
     }
@@ -160,17 +192,11 @@ fn card(app: &mut App, ui: &mut Ui) {
 }
 
 fn card_inner(app: &mut App, ui: &mut Ui) {
-    // Back from downloading with the card open: Sing goes on, as Download was asked for.
-    let installed = sing::install::installed();
-    let want_on = want_on_id();
-    if installed && ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on)).unwrap_or(false) {
-        sing::set_on(true);
-    }
-    if installed { controls(app, ui) } else { prompt(app, ui, want_on) }
+    if sing::install::installed() { controls(app, ui) } else { prompt(app, ui) }
 }
 
 /// Before the download: what it is, what it takes, and the button.
-fn prompt(app: &mut App, ui: &mut Ui, want_on: egui::Id) {
+fn prompt(app: &mut App, ui: &mut Ui) {
     text(ui, crate::tr!("sing-intro"), 13.5, theme::text());
     // Which one to download (not while one is coming).
     ui.add_enabled_ui(!sing::install::running(), model_picker);
@@ -192,7 +218,7 @@ fn prompt(app: &mut App, ui: &mut Ui, want_on: egui::Id) {
         ui.horizontal(|ui| {
             if widgets::pill(ui, crate::tr!("sing-cancel"), None, false).clicked() {
                 sing::install::cancel();
-                ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on));
+                ui.ctx().data_mut(|d| d.remove_temp::<bool>(want_on_id()));
             }
         });
         ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -205,9 +231,13 @@ fn prompt(app: &mut App, ui: &mut Ui, want_on: egui::Id) {
     }
     ui.horizontal(|ui| {
         if widgets::pill(ui, crate::tr!("sing-install"), None, true).clicked() && sing::install::begin() {
-            ui.ctx().data_mut(|d| d.insert_temp(want_on, true));
-            let http = app.backend.http();
-            app.backend.spawn(async move { sing::install::run(http).await });
+            ui.ctx().data_mut(|d| d.insert_temp(want_on_id(), true));
+            let (http, ctx) = (app.backend.http(), ui.ctx().clone());
+            app.backend.spawn(async move {
+                sing::install::run(http).await;
+                // For `settle_download`: nothing else may be drawing by then.
+                ctx.request_repaint();
+            });
         }
     });
 }
@@ -382,6 +412,19 @@ pub(super) fn storage_row(app: &mut App, ui: &mut Ui) {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::after_download;
+
+    #[test]
+    fn sing_goes_on_only_after_a_download_that_worked_with_now_playing_open() {
+        for (installed, np_shown) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(after_download(true, installed, np_shown), None, "still going");
+            assert_eq!(after_download(false, installed, np_shown), Some(installed && np_shown));
+        }
+    }
 }
 
 #[cfg(test)]

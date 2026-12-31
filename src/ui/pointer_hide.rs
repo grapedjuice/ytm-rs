@@ -76,7 +76,7 @@ fn decide(since: &mut Option<f64>, allowed: bool, stirred: bool, now: f64) -> Po
 }
 
 /// After everything's drawn, so it wins over a hover's hand.
-pub(super) fn after_frame(ctx: &egui::Context, fullscreen: bool, autoscroll: bool, now: f64) {
+pub(super) fn after_frame(ctx: &egui::Context, fullscreen: bool, dialog: bool, autoscroll: bool, now: f64) {
     let stirred = stirred(ctx);
     let kept = ctx.data_mut(|d| {
         d.remove::<bool>(noted_id());
@@ -86,7 +86,7 @@ pub(super) fn after_frame(ctx: &egui::Context, fullscreen: bool, autoscroll: boo
     .unwrap_or(false);
     let (inside, focused) = ctx.input(|i| (i.pointer.hover_pos().is_some(), i.viewport().focused != Some(false)));
     // Not while something's waiting on it: a menu, a dialog, typing.
-    let busy = egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some() || ctx.text_edit_focused() || autoscroll;
+    let busy = dialog || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some() || ctx.text_edit_focused() || autoscroll;
     let allowed = fullscreen && inside && focused && !busy;
     let mut since = ctx.data(|d| d.get_temp::<f64>(since_id()));
     let verdict = decide(&mut since, allowed, stirred || kept, now);

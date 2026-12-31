@@ -386,7 +386,9 @@ fn garbled(sources: &[Lyrics]) -> bool {
 fn words(l: &Lyrics) -> HashMap<String, usize> {
     let mut all = HashMap::new();
     for line in l.lines.iter().filter(|l| !l.instrumental) {
-        for word in line.text.to_lowercase().split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() > 2) {
+        // Some copies have the accent as a character of its own, after the letter.
+        let text: String = line.text.to_lowercase().nfc().collect();
+        for word in text.split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() > 2) {
             *all.entry(word.to_owned()).or_default() += 1;
         }
     }
@@ -418,14 +420,20 @@ pub fn usable(l: &Lyrics) -> bool {
 }
 
 /// Sources that have lyrics for a song, in the listener's `order` (switched-off ones
-/// left out), then local-file and saved Musixmatch lyrics. A garbled one is last, so it's
-/// only shown if it's picked, or all there is.
+/// left out), then local-file and saved Musixmatch lyrics. A garbled one goes behind the
+/// other synced ones, so it's only shown if it's picked, or the song has no others.
 pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
     let extra = [Provider::LocalSynced, Provider::LocalPlain, Provider::MusixmatchSaved]
         .into_iter()
         .filter(|p| set.get(*p).is_some_and(usable));
     let mut all: Vec<Provider> = order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).chain(extra).collect();
-    all.sort_by_key(|p| set.garbled && *p == Provider::PortatoRich);
+    if set.garbled
+        && let Some(at) = all.iter().position(|p| *p == Provider::PortatoRich)
+    {
+        // Not behind the plain ones it was before: the song would lose its synced lyrics.
+        let synced = |p| set.get(p).is_some_and(|l| l.sync != Sync::None);
+        all[at..].sort_by_key(|&p| (!synced(p), p == Provider::PortatoRich));
+    }
     all
 }
 
@@ -2774,14 +2782,20 @@ mod accent_tests {
         with(lines, "", "")
     }
 
-    /// Portato's copy of a song beside LRCLib's, saved and read back.
-    fn saved(portato: &[String], lrclib: &[String]) -> LyricsSet {
-        let from = |provider, lines: &[String]| {
-            let lines = lines.iter().enumerate().map(|(i, t)| Line { start: 1000 * (i as i32 + 1), dur: 1000, text: t.clone(), ..Default::default() }).collect();
+    /// Portato's copy of a song beside the `others`, saved and read back.
+    fn beside(portato: &[String], others: &[(Provider, &[String])]) -> LyricsSet {
+        let from = |provider: Provider, lines: &[String]| {
+            let timed = i32::from(provider.sync() != SyncKind::Unsynced);
+            let lines = lines.iter().enumerate().map(|(i, t)| Line { start: timed * 1000 * (i as i32 + 1), dur: timed * 1000, text: t.clone(), ..Default::default() }).collect();
             Lyrics::new(provider, lines, None, vec![]).unwrap()
         };
-        let set = LyricsSet { sources: vec![from(Provider::PortatoRich, portato), from(Provider::LrclibSynced, lrclib)], ..Default::default() };
+        let sources = [(Provider::PortatoRich, portato)].iter().chain(others).map(|(p, lines)| from(*p, lines)).collect();
+        let set = LyricsSet { sources, ..Default::default() };
         serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap()
+    }
+
+    fn saved(portato: &[String], lrclib: &[String]) -> LyricsSet {
+        beside(portato, &[(Provider::LrclibSynced, lrclib)])
     }
 
     fn order() -> Vec<(Provider, bool)> {
@@ -2808,6 +2822,34 @@ mod accent_tests {
             let off: Vec<_> = order().into_iter().map(|(p, on)| (p, on && p != Provider::LrclibSynced)).collect();
             assert_eq!(choose(&off, &HashMap::new(), "v", &set), Some(Provider::PortatoRich), "{how}");
         }
+    }
+
+    /// With letters missing it's still in time with the song, which a plain one isn't.
+    #[test]
+    fn a_copy_that_lost_its_accented_letters_stays_before_plain_ones() {
+        use Provider::{LrclibPlain, LrclibSynced, PortatoRich, YoutubePlain};
+        let (portato, others) = (with(&WHOLE, "ıİğĞşŞ", "ýÝðÐþÞ"), whole(&WHOLE));
+        let plain = beside(&portato, &[(LrclibPlain, &others), (YoutubePlain, &others)]);
+        assert!(plain.garbled);
+        assert_eq!(available(&order(), &plain), [PortatoRich, LrclibPlain, YoutubePlain]);
+        let both = beside(&portato, &[(LrclibSynced, &others), (LrclibPlain, &others)]);
+        assert_eq!(available(&order(), &both), [LrclibSynced, PortatoRich, LrclibPlain]);
+        // In an order of the listener's own as well, where a plain one put first stays first.
+        let mine = |order: [Provider; 3]| available(&order.map(|p| (p, true)), &both);
+        assert_eq!(mine([PortatoRich, LrclibPlain, LrclibSynced]), [LrclibSynced, PortatoRich, LrclibPlain]);
+        assert_eq!(mine([LrclibPlain, PortatoRich, LrclibSynced]), [LrclibPlain, LrclibSynced, PortatoRich]);
+    }
+
+    #[test]
+    fn accents_written_as_characters_of_their_own_arent_missing() {
+        let apart = |lines: &[String]| -> Vec<String> { lines.iter().map(|l| l.nfd().collect()).collect() };
+        let lines = whole(&WHOLE);
+        assert_ne!(apart(&lines), lines);
+        assert_eq!(shown(&saved(&apart(&lines), &lines)), Some(Provider::PortatoRich));
+        assert_eq!(shown(&saved(&lines, &apart(&lines))), Some(Provider::PortatoRich));
+        // Ones that are missing are noticed beside them.
+        let typed = with(&WHOLE, "ıİğĞşŞçÇöÖüÜ", "iIgGsScCoOuU");
+        assert_eq!(shown(&saved(&typed, &apart(&lines))), Some(Provider::LrclibSynced));
     }
 
     #[test]

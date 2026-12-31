@@ -1124,6 +1124,8 @@ pub struct App {
     np_rest: bool,
     /// How much of them shows (`np_controls::rest`).
     np_controls: f32,
+    /// The room they leave above and below the panel, as they go.
+    np_room: [f32; 2],
     /// Its tabs have room over the panel, rather than among the header's buttons.
     np_tabs: bool,
     /// Now playing's cover goes without the song's title and artist while lyrics show.
@@ -2029,6 +2031,7 @@ impl App {
             np_look_fade: 1.0,
             np_rest: get("np_rest").is_none_or(|v| v == "1"),
             np_controls: 1.0,
+            np_room: [0.0; 2],
             np_tabs: false,
             bar_away: 0.0,
             bar_held: 0.0,

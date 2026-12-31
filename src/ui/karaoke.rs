@@ -1484,11 +1484,13 @@ pub struct Own {
     /// Light only the row being sung, with its words filling as they are sung (the pill).
     pub active_row: bool,
     pub next_line: bool,
+    /// Lines are seen this far above and below the view too, which stays laid out as it is.
+    pub room: [f32; 2],
 }
 
 impl Default for Own {
     fn default() -> Self {
-        Self { scale: 1.0, weight: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false, next_line: false }
+        Self { scale: 1.0, weight: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false, next_line: false, room: [0.0; 2] }
     }
 }
 
@@ -1959,7 +1961,10 @@ impl View {
         }
 
         // ---- paint
-        let painter = ui.painter_at(rect);
+        // Where lines are seen: past the view's own ends where there's room to spare.
+        let [above, below] = f.own.room;
+        let seen = Rect::from_min_max(rect.min - vec2(0.0, above), rect.max + vec2(0.0, below));
+        let painter = ui.painter_at(seen);
         let origin_y = rect.top() - self.scroll_top + layout.pad_top;
         let x0 = rect.left() + cfg.pad.0;
         let line_w = rect.width() - cfg.pad.0 - cfg.pad.1;
@@ -2000,7 +2005,7 @@ impl View {
                 }
             }
             let top = origin_y + b.top + dy;
-            if top > rect.bottom() + 40.0 || top + b.height < rect.top() - 40.0 {
+            if top > seen.bottom() + 40.0 || top + b.height < seen.top() - 40.0 {
                 continue;
             }
             let block_rect = Rect::from_min_size(pos2(x0, top), vec2(line_w, b.height));
@@ -2134,8 +2139,8 @@ impl View {
             // Fading out toward the view's edges.
             let edge_y = top + b.height * 0.5;
             let opacity = opacity
-                * if cfg.edge_fade[0] > 0.0 { ((edge_y - rect.top()) / (rect.height() * cfg.edge_fade[0])).clamp(0.0, 1.0) } else { 1.0 }
-                * if cfg.edge_fade[1] > 0.0 { ((rect.bottom() - edge_y) / (rect.height() * cfg.edge_fade[1])).clamp(0.0, 1.0) } else { 1.0 };
+                * if cfg.edge_fade[0] > 0.0 { ((edge_y - seen.top()) / (rect.height() * cfg.edge_fade[0])).clamp(0.0, 1.0) } else { 1.0 }
+                * if cfg.edge_fade[1] > 0.0 { ((seen.bottom() - edge_y) / (rect.height() * cfg.edge_fade[1])).clamp(0.0, 1.0) } else { 1.0 };
             let dim = match (cfg.reveal_dim, cfg.past_dim) {
                 // The preview already has reduced opacity. Dimming unsung words again
                 // would make the line nearly invisible on some themes.
@@ -2442,7 +2447,7 @@ impl View {
         // Glows (drop-shadows of the lit text) were queued while painting; draw them under
         // the lit text they belong to by inserting at the recorded positions.
         self.glow.finish(&ctx, &painter, glow_work, atlas, ppp);
-        fade_edges(&ctx, painter.layer_id(), first_shape, rect, cfg.size);
+        fade_edges(&ctx, painter.layer_id(), first_shape, seen, cfg.size);
         self.word_scratch = word_scratch;
         self.active_scratch = active;
         self.menu_open = menu_open;

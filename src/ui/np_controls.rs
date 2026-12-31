@@ -316,6 +316,13 @@ pub(super) fn record_light(ui: &Ui, c: egui::Pos2, r: f32) {
 const STILL: f64 = pointer_hide::STILL_SECS;
 const STILL_ON_THEM: f64 = 6.0;
 
+/// How long the music may stop before it counts as paused.
+const BETWEEN_SONGS: f64 = 1.0;
+
+fn goes_on(stopped: f64) -> bool {
+    stopped < BETWEEN_SONGS
+}
+
 /// How long the controls stay, still for `still` seconds. `None`: for as long as they're `held`.
 fn stays(still: f64, held: bool, on_them: bool) -> Option<f64> {
     (!held).then(|| ((if on_them { STILL_ON_THEM } else { STILL }) - still).max(0.0))
@@ -354,7 +361,18 @@ fn stirred(ctx: &Context) -> bool {
 /// and are back with the next move. Full screen has its own way (`nowplaying::body`).
 pub(super) fn rest(app: &mut App, ctx: &Context, now: f64) {
     let since_id = Id::unique("np-still-since");
-    let on = app.np_rest && app.np_open && !app.fullscreen && !app.settings_open && app.current().is_some() && app.playing();
+    // From one song to the next nothing plays for a moment: that isn't a pause.
+    let played = Id::unique("np-last-played");
+    let plays = app.playing() || app.buffering;
+    if plays {
+        ctx.data_mut(|d| d.insert_temp(played, now));
+    }
+    let paused = now - ctx.data(|d| d.get_temp::<f64>(played)).unwrap_or(f64::MIN);
+    let plays = plays || goes_on(paused);
+    if !app.playing() && plays {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(BETWEEN_SONGS));
+    }
+    let on = app.np_rest && app.np_open && !app.fullscreen && !app.settings_open && !app.queue.sel.on && app.current().is_some() && plays;
     let moved = !on || stirred(ctx);
     let since = ctx.data(|d| d.get_temp::<f64>(since_id)).filter(|_| !moved).unwrap_or_else(|| {
         ctx.data_mut(|d| d.insert_temp(since_id, now));
@@ -532,5 +550,6 @@ mod tests {
         assert_eq!(stays(STILL, false, true), Some(STILL_ON_THEM - STILL), "longer with the pointer on them");
         assert_eq!(stays(60.0, false, true), Some(0.0), "but not for good");
         assert_eq!(stays(60.0, true, false), None, "a menu open holds them");
+        assert!(goes_on(0.3) && !goes_on(2.0), "the gap between two songs isn't a pause");
     }
 }

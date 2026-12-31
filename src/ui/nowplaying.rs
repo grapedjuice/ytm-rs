@@ -1077,6 +1077,10 @@ pub fn note_beside_room(app: &mut App, ctx: &egui::Context) {
 fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64) {
     use crate::preset::{Layout, Side};
     let look = app.np_look();
+    // What the header and the player bar leave as they go, for the panel to go on into.
+    let (screen, gone) = (ui.ctx().content_rect(), 1.0 - app.np_controls);
+    app.np_room = [(content.top() - screen.top()).max(0.0) * gone, (screen.bottom() - content.bottom()).max(0.0) * gone];
+    let [above, below] = app.np_room;
     let cs = &look.cover;
     let layout = cs.layout_in(app.fullscreen);
     let cover_side = cs.fullscreen.filter(|_| app.fullscreen).and_then(|f| f.side).unwrap_or(cs.side);
@@ -1276,8 +1280,12 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         }
         let rise = if panel_tab == tab { 18.0 * (1.0 - vis) } else { 0.0 };
         let r = rect.translate(vec2(0.0, rise));
+        // A list goes on down there. The lyrics see to it themselves (`karaoke`): in a taller
+        // view the line being sung would move.
+        let r = if tab == NpTab::Lyrics { r } else { r.with_max_y(r.bottom() + below) };
         let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
-        let mut clip = if inset.is_some() { ui.clip_rect() } else { content.intersect(ui.clip_rect()) };
+        let view = Rect::from_min_max(content.min - vec2(0.0, above), content.max + vec2(0.0, below));
+        let mut clip = if inset.is_some() { ui.clip_rect() } else { view.intersect(ui.clip_rect()) };
         if stacked_portrait {
             clip = clip.with_min_y(clip.min.y.max(right.top()));
         }
@@ -1288,10 +1296,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
                 // Lyrics on the left, Up next in a column on the right. (No more than half
                 // while the cover is still making room.)
                 let qw = split.queue.min((r.width() - BESIDE_GAP) * 0.5);
-                let qr = r.with_min_x(r.right() - qw);
+                let qr = r.with_min_x(r.right() - qw).with_max_y(r.bottom() + below);
                 let lr = r.with_max_x(qr.left() - BESIDE_GAP);
                 let mut lui = rui.new_child(egui::UiBuilder::new().max_rect(lr));
-                lui.set_clip_rect(lr.intersect(rui.clip_rect()));
+                lui.set_clip_rect(Rect::from_x_y_ranges(lr.x_range(), rui.clip_rect().y_range()));
                 lyrics_panel(app, &mut lui, lr, now, centered);
                 let mut qui = rui.new_child(egui::UiBuilder::new().max_rect(qr));
                 qui.set_clip_rect(qr.intersect(rui.clip_rect()));
@@ -3016,7 +3024,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         trans.hash(&mut h);
         h.finish()
     };
-    let own = karaoke::Own { scale: app.lyric_prefs.text_scale * app.np_look_shown.lyric_scale(), weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, ..Default::default() };
+    let own = karaoke::Own { scale: app.lyric_prefs.text_scale * app.np_look_shown.lyric_scale(), room: app.np_room, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, ..Default::default() };
     let fullscreen = app.fullscreen;
     let glass_chip = app.np_look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
@@ -3093,6 +3101,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
 }
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics) {
+    let rect = rect.with_max_y(rect.bottom() + app.np_room[1]);
     let extras = matching_extras(app.lyrics_extras.as_ref(), id, lyrics, app.lyric_prefs.target_for(lyrics.language.as_deref())).map(|(_, e)| e);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let mut copied = None;

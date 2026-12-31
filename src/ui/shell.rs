@@ -3775,11 +3775,19 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
 fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
     let smart = app.smart_shuffle;
     let mut clicked = false;
+    // In Now playing it leaves with the other controls, from where it is.
+    let np = salt.starts_with("np");
+    let shown = if np { app.np_controls } else { 1.0 };
+    if shown <= 0.02 {
+        return;
+    }
+    let area = if np { area.with_max_y(area.bottom() - app.np_room[1]) } else { area };
     egui::Area::new(egui::Id::unique(("queue-reshuffle-pill", salt)))
         .order(egui::Order::Foreground)
         .pivot(Align2::CENTER_BOTTOM)
         .fixed_pos(pos2(area.center().x, area.bottom() - 14.0))
         .show(ctx, |ui| {
+            ui.set_opacity(shown);
             let label = crate::tr!("player-reshuffle");
             let font = theme::semibold(13.0);
             let galley = ui.painter().layout_no_wrap(label.to_owned(), font, theme::text());

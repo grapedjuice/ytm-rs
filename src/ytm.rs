@@ -1969,13 +1969,13 @@ fn grid_cards(sections: &[Value]) -> Vec<Card> {
 /// `true` second: every page loaded, so a list it lacks really isn't in the library.
 async fn saved(api: &Api, token: &str) -> anyhow::Result<(Vec<Card>, bool)> {
     let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
-    // A response with no contents list is not an empty library: it leaves the rest unknown.
-    let Some(sections) = v["continuationContents"]["sectionListContinuation"]["contents"].as_array() else {
+    // Not a library grid we can read (no contents list, or another layout): leaves the rest unknown.
+    let Some(sections) = library_sections(&v) else {
         return Ok((Vec::new(), false));
     };
+    let mut complete = true;
     let mut cards = grid_cards(sections);
     let mut token = sections.iter().find_map(|s| grid_next(&s["gridRenderer"]));
-    let mut complete = true;
     for page in 0..100 {
         let Some(t) = token.take() else { break };
         // A later page failing keeps the pages already loaded.
@@ -1999,6 +1999,13 @@ async fn saved(api: &Api, token: &str) -> anyhow::Result<(Vec<Card>, bool)> {
         }
     }
     Ok((cards, complete))
+}
+
+/// A saved-library page's sections, when its response is one we can read: a contents list of
+/// grids (an empty one is a library with nothing saved). `None` for anything else.
+fn library_sections(v: &Value) -> Option<&[Value]> {
+    let sections = v["continuationContents"]["sectionListContinuation"]["contents"].as_array()?;
+    sections.iter().all(|s| s.get("gridRenderer").is_some()).then_some(sections.as_slice())
 }
 
 /// The cards of a grid's next page, and the token for the page after it.
@@ -5424,6 +5431,19 @@ mod tests {
         let radio = json!({"buttonRenderer": {"navigationEndpoint": {"watchEndpoint": {"playlistId": "RDEMx", "videoId": "v", "params": "wAEB"}}}});
         assert_eq!(parse_artist(&artist(radio), "UCa").unwrap().mix.as_deref(), Some("RDEMx"));
         assert_eq!(parse_artist(&artist(Value::Null), "UCa").unwrap().mix, None);
+    }
+
+    #[test]
+    fn a_library_page_is_read_only_when_it_is_grids() {
+        let grid = json!({"gridRenderer": {"items": []}});
+        let page = |sections: Value| json!({"continuationContents": {"sectionListContinuation": {"contents": sections}}});
+        // Grids, or an empty list of them: a library we can read (and know is complete).
+        assert!(library_sections(&page(json!([grid.clone()]))).is_some());
+        assert!(library_sections(&page(json!([]))).is_some());
+        // No contents list, or a section that isn't a grid: not one we can read.
+        assert!(library_sections(&json!({"continuationContents": {}})).is_none());
+        assert!(library_sections(&page(json!([{"musicShelfRenderer": {"contents": []}}]))).is_none());
+        assert!(library_sections(&page(json!([grid.clone(), {"musicShelfRenderer": {}}]))).is_none());
     }
 
     #[test]

@@ -1171,6 +1171,25 @@ mod tests {
     }
 
     #[test]
+    fn retag_after_playback_began_keeps_the_listed_video_id() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
+        // A list holds the music video; its song version is found only after playback began.
+        h.begin(1, song("videoId0001"), None, None);
+        status.mark_listen(1);
+        h.frame(1);
+        // Song::of gives a song version no listed ID: the history fills it in from the play.
+        h.retag(song("songId00001"));
+        h.end(End::Done);
+        quit(&mut h);
+        let all = super::plays(&dir).unwrap().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].song.id.as_str(), all[0].song.listed.as_deref()), ("songId00001", Some("videoId0001")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_play_turned_back_to_its_own_id_counts_once() {
         let dir = temp_dir();
         {

@@ -79,6 +79,13 @@ fn has_song_version(play_songs: bool, music_video: bool, jam: bool) -> bool {
     play_songs && !jam && music_video
 }
 
+/// Whether the listening history may read what plays now as another song: only once what
+/// was picked is playing. A switch still held paused (`resume_at`), or a stream not started
+/// yet, has played nothing as that upload.
+fn may_retag(resume_pending: bool, started: bool) -> bool {
+    !resume_pending && started
+}
+
 /// Whether a track plays as its song version: the switch chose Song, or the setting asks
 /// for songs, and it has one.
 fn as_song_version(play_songs: bool, setting: bool, choice: Option<bool>, music_video: bool, jam: bool) -> bool {
@@ -1701,8 +1708,10 @@ impl App {
         self.name_kept_song();
         let note = self.listening.frame(self.generation);
         // What actually plays: the song version standing in for a music video, or the video
-        // itself again after the switch back (its own length goes with it).
-        let song = self.heard_song();
+        // itself again after the switch back (its own length goes with it). Only once what
+        // was picked is playing: a switch still paused (`resume_at`), or loading, has played
+        // nothing as that upload yet.
+        let song = may_retag(self.resume_at.is_some(), self.audio.status.started(self.generation)).then(|| self.heard_song()).flatten();
         if self.listening.wants_song(song)
             && let Some(song) = song.map(crate::history::Song::of)
         {
@@ -2237,8 +2246,18 @@ fn make_room<T>(map: &mut HashMap<String, T>, playing: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
+    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, may_retag, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    /// The play's song is only retagged once what was picked is playing: a switch held paused,
+    /// or a stream not started yet, leaves the history as it was recorded.
+    #[test]
+    fn a_switch_is_retagged_only_once_it_plays() {
+        assert!(may_retag(false, true));
+        assert!(!may_retag(true, false));
+        assert!(!may_retag(true, true), "paused: the previous upload was the last to play");
+        assert!(!may_retag(false, false), "not started yet");
+    }
 
     #[test]
     fn a_full_map_is_let_go_but_for_what_plays() {

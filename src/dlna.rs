@@ -1238,7 +1238,7 @@ mod tests {
 
     /// The frames of a stream, by their number (one out at most, for rounding).
     fn frames(heard: &[u8]) -> Vec<i32> {
-        heard[44..].chunks_exact(4).map(|f| i32::from(i16::from_le_bytes([f[0], f[1]]))).collect()
+        heard[44..].as_chunks::<4>().0.iter().map(|f| i32::from(i16::from_le_bytes([f[0], f[1]]))).collect()
     }
 
     /// The bytes of the header and of all that goes ahead at once.

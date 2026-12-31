@@ -4263,7 +4263,7 @@ mod home_cache_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let playlist = |id: &str| Target::Playlist(id.into());
         let shelf = |title: &str, ids: &[&str]| {
-            let cards = ids.iter().map(|id| Card { title: (*id).into(), subtitle: String::new(), thumbs: vec![], target: playlist(id), round: false, links: vec![], album: None }).collect();
+            let cards = ids.iter().map(|id| Card { title: (*id).into(), subtitle: String::new(), thumbs: vec![], target: playlist(id), round: false, links: vec![], album: None, album_explicit: false }).collect();
             Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind: ShelfKind::Cards(cards) }
         };
         let chips = vec![Chip { title: "Relax".into(), params: Some("p".into()), selected: false }];

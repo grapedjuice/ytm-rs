@@ -2548,6 +2548,7 @@ mod tests {
             round: false,
             links: vec![],
             album: None,
+            album_explicit: false,
         };
         let shelf = |title: &str, own: bool, speed_dial: bool, cards: Vec<Card>| Shelf {
             title: title.into(),
@@ -2577,7 +2578,7 @@ mod tests {
 
     #[test]
     fn not_interested_goes_from_every_home_shelf() {
-        let card = |target: Target| Card { title: String::new(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let card = |target: Target| Card { title: String::new(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None, album_explicit: false };
         let song = |id: &str| Target::Song(track(id, false, false));
         let shelf = |title: &str, kind: ShelfKind| Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, more: None, not_interested: Default::default(), kind };
         let playlist = |id: &str| Target::Playlist(id.into());

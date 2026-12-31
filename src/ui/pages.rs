@@ -1352,6 +1352,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 round: false,
                 links: t.artists.clone(),
                 album: None,
+                album_explicit: false,
             };
             top_result(ui, &c, liked.contains(&t.id), pick, acts);
         }
@@ -1699,7 +1700,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         // Narrower in a window too narrow for it.
         let w = ui.available_width().clamp(260.0, TOP_RESULT_W);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 236.0), Sense::click());
-        let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = named(resp, &widgets::card_name(c)).on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.2);
         ui.painter().rect_filled(rect, theme::corner(14.0), theme::glass(0.07 + 0.05 * h));
         let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
@@ -1707,7 +1708,11 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let x = rect.left() + 20.0;
         widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
         // The subtitle stops short of the play button, which sits on its line.
-        widgets::linked_text(ui, pos2(x, img.bottom() + 52.0), &c.subtitle, &c.links, theme::regular(14.0), theme::text_dim(), rect.width() - 20.0 - 82.0, acts);
+        let pos = pos2(x, img.bottom() + 52.0);
+        let font = theme::regular(14.0);
+        let color = theme::text_dim();
+        let badge_w = widgets::album_badge_before(ui, pos, c.album_explicit, &font, color);
+        widgets::linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, rect.width() - 20.0 - 82.0 - badge_w, acts);
         // Floating play button
         let pc = rect.right_bottom() + vec2(-44.0, -44.0 + 6.0 * (1.0 - h));
         let pr = Rect::from_center_size(pc, Vec2::splat(52.0));
@@ -1890,10 +1895,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         ui.label(RichText::new(crate::i18n::upper(kind)).font(theme::semibold(12.0)).color(theme::text_dim()));
                     }
                 }
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                let title = ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                if c.album_explicit {
+                    title.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, tr!("ui-album-explicit", title = c.title.as_str())));
+                }
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-                widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
+                let font = theme::regular(15.0);
+                let color = theme::text_dim();
+                let badge_w = widgets::album_badge_before(ui, r.min, c.album_explicit, &font, color);
+                widgets::linked_text(ui, r.min + vec2(badge_w, 0.0), &c.byline(), &c.artists, font, color, r.width() - badge_w, acts);
                 let total_seconds: u64 = tracks.iter().filter_map(|t| t.duration).map(u64::from).sum();
                 if total_seconds > 0 {
                     ui.label(RichText::new(length_line(c, total_seconds, o.complete)).font(theme::regular(13.5)).color(theme::text_faint()));
@@ -7694,6 +7705,7 @@ mod album_artist_tests {
         let page = |id: &str, is_album: bool| Collection {
             id: id.to_owned(),
             is_album,
+            album_explicit: false,
             save_id: None,
             mix: None,
             title: "Radiolab".to_owned(),
@@ -7743,7 +7755,7 @@ mod speed_dial_tests {
     use super::{CARD, CARD_WIDE, Card, Target, Track, same_home_section, speed_dial_columns, speed_dial_rows, speed_dial_songs, speed_dial_two_rows, speed_dial_wide};
 
     fn item(video: bool) -> Card {
-        Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None }
+        Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None, album_explicit: false }
     }
 
     fn shelf_width(columns: usize) -> f32 {

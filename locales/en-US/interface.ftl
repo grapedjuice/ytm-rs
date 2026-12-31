@@ -24,6 +24,7 @@ ui-song = Song
 ui-video = Video
 ui-artist = Artist
 ui-album = Album
+ui-album-explicit = { $title }, Explicit album
 ui-title = Title
 # Song info and Now playing: the playing song's audio. Codec names (Opus, AAC, MP3, FLAC) stay as they are.
 ui-audio-quality = Audio

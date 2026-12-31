@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn pinned_playlists_come_first() {
-        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None, album_explicit: false };
         let cards = [card("a"), card("b"), card("c"), card("d")];
         let pinned = ["d".to_owned(), "b".to_owned(), "gone".to_owned()];
         assert_eq!(pinned_first(&pinned, &cards, 0..4), [3, 1, 0, 2]);
@@ -858,7 +858,7 @@ mod tests {
 
     #[test]
     fn the_playlist_picked_last_is_found_by_id_while_it_is_listed() {
-        let card = |id: &str, title: &str| Card { title: title.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let card = |id: &str, title: &str| Card { title: title.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None, album_explicit: false };
         let cards = [card("PL1", "Chill"), card("PL2", "Late night")];
         assert_eq!(remembered_playlist(&cards, "PL2"), Some(("PL2".to_owned(), "Late night".to_owned())));
         assert_eq!(remembered_playlist(&cards, "PL1"), Some(("PL1".to_owned(), "Chill".to_owned())));
@@ -943,6 +943,7 @@ mod tests {
         Collection {
             id: id.into(),
             is_album: false,
+            album_explicit: false,
             save_id: None,
             mix: None,
             title: String::new(),
@@ -1089,7 +1090,7 @@ mod tests {
     fn a_playlist_made_here_stays_listed_until_the_library_has_it() {
         use super::{MADE_FOR, keep_made};
         use std::time::{Duration, Instant};
-        let card = |id: &str| Card { title: id.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let card = |id: &str| Card { title: id.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None, album_explicit: false };
         let ids = |cards: &[Card]| cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>();
         // A library loaded before YouTube Music lists them: both are put in, the newer
         // first, after Liked Music.

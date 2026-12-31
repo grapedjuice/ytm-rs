@@ -827,6 +827,7 @@ pub(super) mod tests {
         Collection {
             id: id.into(),
             is_album: false,
+            album_explicit: false,
             save_id: None,
             mix: None,
             title: String::new(),

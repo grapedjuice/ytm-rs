@@ -956,7 +956,7 @@ impl App {
             Resp::PlaylistCreated { id, title, songs } => {
                 // In the sidebar and Add to playlist at once: the library asked for below
                 // can come back without it.
-                let card = crate::model::Card { title, subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.clone()), round: false, links: Vec::new(), album: None };
+                let card = crate::model::Card { title, subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.clone()), round: false, links: Vec::new(), album: None, album_explicit: false };
                 self.made_playlists.push((card, std::time::Instant::now()));
                 let mut made = std::mem::take(&mut self.made_playlists);
                 if let Some(cards) = self.playlist_cards() {

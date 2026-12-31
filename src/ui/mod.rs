@@ -35,6 +35,7 @@ mod mini;
 mod move_downloads;
 mod notes;
 mod presence;
+mod np_controls;
 mod nowplaying;
 mod offline_playlists;
 mod pace;
@@ -1114,6 +1115,17 @@ pub struct App {
     lyrics_hide_bar: bool,
     bar_away: f32,
     bar_held: f64,
+    /// How Now playing shows the song, as picked, and as shown: it goes over to a new one
+    /// through a fade (`np_controls::settle_look`), this far through it.
+    np_look: np_controls::Look,
+    np_look_shown: np_controls::Look,
+    np_look_fade: f32,
+    /// Settings › Appearance: Now playing's controls leave once nothing moves.
+    np_rest: bool,
+    /// How much of them shows (`np_controls::rest`).
+    np_controls: f32,
+    /// Its tabs have room over the panel, rather than among the header's buttons.
+    np_tabs: bool,
     /// Now playing's cover goes without the song's title and artist while lyrics show.
     lyrics_hide_title: bool,
     /// Now playing has the room for that, open or not, as of the last frame.
@@ -2012,6 +2024,12 @@ impl App {
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
             np_playlist: get("np_playlist").is_some_and(|v| v == "1"),
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
+            np_look: get("np_look").map(|k| np_controls::Look::from_key(&k)).unwrap_or_default(),
+            np_look_shown: get("np_look").map(|k| np_controls::Look::from_key(&k)).unwrap_or_default(),
+            np_look_fade: 1.0,
+            np_rest: get("np_rest").is_none_or(|v| v == "1"),
+            np_controls: 1.0,
+            np_tabs: false,
             bar_away: 0.0,
             bar_held: 0.0,
             lyrics_hide_title: get("lyrics_hide_title").is_some_and(|v| v == "1"),
@@ -2674,6 +2692,11 @@ impl App {
         crate::preset::active()
     }
 
+    /// The theme as Now playing draws it: with the look picked there over it.
+    fn np_look(&self) -> &'static crate::preset::Preset {
+        self.np_look_shown.over(self.look())
+    }
+
     fn sync_look(&self) {
         if crate::preset::active().id != self.theme_id {
             crate::preset::set_active(&self.theme_id);
@@ -2742,6 +2765,7 @@ impl App {
 
     /// What now playing leaves the player bar at its bottom.
     fn np_bar_height(&self) -> f32 {
+        // Fading out with the other controls it leaves its place empty: nothing moves for it.
         if self.fullscreen { 0.0 } else { self.bar_height() * (1.0 - self.bar_away) }
     }
 
@@ -3418,8 +3442,13 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
+        np_controls::rest(self, &ctx, now);
+        np_controls::settle_look(self, &ctx);
         nowplaying::tuck_bar(self, &ctx, now);
-        let tucked = egui::vec2(0.0, self.bar_height() * self.bar_away);
+        // Sinking a little as it fades, and out of the window once it's gone: a tap where a
+        // button was only brings it back.
+        let faded = if self.np_controls <= 0.02 { self.bar_height() } else { 12.0 * (1.0 - self.np_controls) };
+        let tucked = egui::vec2(0.0, (self.bar_height() * self.bar_away).max(faded));
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
         let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
@@ -3460,6 +3489,7 @@ impl eframe::App for App {
                         Some(layer) => {
                             let r = ui.max_rect().translate(tucked);
                             let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                            bar.multiply_opacity(self.np_controls);
                             bar.painter().add(frame.paint(r));
                             bar_layer_state(&ctx, layer, r);
                             shell::player_bar(self, &mut bar, now)
@@ -3627,6 +3657,7 @@ impl eframe::App for App {
             }
             let mut bar = ui.new_child(builder);
             bar.set_clip_rect(screen);
+            bar.multiply_opacity(self.np_controls);
             let pages = theme::set_mode(&ctx, bar_light);
             if bar_light != light {
                 bar.style_mut().visuals = ctx.global_style().visuals.clone();
@@ -3699,6 +3730,10 @@ impl eframe::App for App {
         self.autoscroll.after_frame(&ctx);
         // Last, so it wins over whatever pointer a hover asked for.
         pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
+        // The pointer goes with Now playing's controls.
+        if self.np_controls <= 0.02 && ctx.input(|i| i.pointer.hover_pos().is_some()) {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
@@ -3990,6 +4025,8 @@ impl App {
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
         storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
+        storage.set_string("np_look", self.np_look.key().to_owned());
+        storage.set_string("np_rest", b(self.np_rest));
         storage.set_string("lyrics_hide_title", b(self.lyrics_hide_title));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));

@@ -2,7 +2,6 @@
 //! animated background. The lyrics themselves are drawn by `karaoke` (a port of the
 //! better-lyrics renderer); this adds their toolbar and the plain-text fallback.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -277,21 +276,18 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             // Made even while it's hidden, so the buttons after it keep their ids (and focus).
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             child.set_clip_rect(area.intersect(clip));
-            // Kept up while hidden too, so it doesn't replay an old song's crossfade when it's back.
-            let fading = b.fullbleed_fade.then(|| fullbleed_fade(&child, track, now, b.crossfade_delay as f64, b.crossfade_secs as f64)).flatten();
+            let tint_of = |readable: f32| Color32::from_gray((fullbleed_level * readable * 255.0) as u8);
+            // Over the theme's own background it fades away to show that; alone, into its flat colour.
+            let mask = (side_by_side && b.mode != BgMode::CoverFullbleed).then_some(Mask { right: [egui::lerp(b.fade[0]..=0.78, middle), b.fade[1]], left: middle });
+            // The one fading out at its own dimming, as the art does behind it. Kept up while
+            // hidden too, so it doesn't replay an old song's crossfade when it's back.
+            let paint = |song: &crate::model::Track, part: super::cover_fade::Part, newest: bool| shows <= 0.001 || paint_fullbleed(&child, area, song, tint_of(if newest { readable } else { readable_prev }), mask, shows, part);
+            if b.fullbleed_fade {
+                super::cover_fade::mix(&ctx, "fullbleed", track, (b.crossfade_delay as f64, b.crossfade_secs as f64), paint);
+            } else {
+                paint(track, super::cover_fade::Part::WHOLE, true);
+            }
             if shows > 0.001 {
-                let tint_of = |readable: f32| Color32::from_gray((fullbleed_level * readable * 255.0) as u8).gamma_multiply(shows);
-                let tint = tint_of(readable);
-                // Over the theme's own background it fades away to show that; alone, into its flat colour.
-                let mask = (side_by_side && b.mode != BgMode::CoverFullbleed).then_some(Mask { right: [egui::lerp(b.fade[0]..=0.78, middle), b.fade[1]], left: middle });
-                match fading {
-                    Some((old, k)) => {
-                        // At its own dimming, as the art fades out behind it.
-                        paint_fullbleed(&child, area, &old, tint_of(readable_prev), mask);
-                        paint_fullbleed(&child, area, track, tint.gamma_multiply(k), mask);
-                    }
-                    None => paint_fullbleed(&child, area, track, tint, mask),
-                }
                 if app.np_look_shown == np_controls::Look::Poster {
                     // Shade along its foot, for the song's name to read on any picture.
                     super::shell::smooth_vgradient(&painter, rect.with_min_y(rect.bottom() - 0.42 * rect.height()), Color32::TRANSPARENT, theme::shade(0.72 * shows));
@@ -384,11 +380,13 @@ struct Mask {
     left: f32,
 }
 
-/// A cover filling `area`. `mask`: it's whole up to the first fraction across and gone by
-/// the second (`mask-image`), for what's under it to show through; `area` is then square.
-/// The song's cover, or the one in its file like [`widgets::paint_song_cover`].
-fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color32, mask: Option<Mask>) {
-    let Some(Mask { right: [from, to], left }) = mask else { return widgets::paint_song_cover_fill(ui, area, song, tint) };
+/// A cover filling `area`, `shows` of it, as its `part` of the ones fading into each other
+/// there. `mask`: it's whole up to the first fraction across and gone by the second
+/// (`mask-image`), for what's under it to show through; `area` is then square. The song's
+/// cover, or the one in its file like [`widgets::paint_song_cover`]. Whether its picture is
+/// there, or it has none to wait for.
+fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color32, mask: Option<Mask>, shows: f32, part: super::cover_fade::Part) -> bool {
+    let Some(Mask { right: [from, to], left }) = mask else { return widgets::paint_song_cover_fill(ui, area, song, tint.gamma_multiply(part.alpha(shows))) };
     let want = (area.width() * ui.ctx().pixels_per_point()) as u32;
     let px = [360u32, 544, 720, 960, 1200].into_iter().find(|&s| s >= want).unwrap_or(1200);
     let thumb = crate::model::pick_thumb(&song.thumbs, px);
@@ -396,13 +394,21 @@ fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color3
     let (texture, uv) = if let Some(file) = widgets::file_cover_for(ui, song, url.as_deref(), px) {
         file
     } else {
-        let (Some(t), Some(url)) = (thumb, url) else { return };
-        let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), area.size()) else { return };
-        (texture, t.square_uv())
+        let (Some(t), Some(url)) = (thumb, url) else { return true };
+        match egui::Image::new(url).load_for_size(ui.ctx(), area.size()) {
+            Ok(egui::load::TexturePoll::Ready { texture }) => (texture, t.square_uv()),
+            Ok(egui::load::TexturePoll::Pending { .. }) => return false,
+            Err(_) => return true,
+        }
     };
+    // How solid it is across, in steps: a part of a mix isn't a straight line between two.
+    const STEPS: usize = 16;
+    let step = |i: usize| i as f32 / STEPS as f32;
+    let soft = (1.0 - from).min(from);
+    let across = (0..=STEPS).map(|i| (soft * step(i), 1.0 - left * (1.0 - step(i)))).chain((0..=STEPS).map(|i| (egui::lerp(from..=to, step(i)), 1.0 - step(i))));
     let mut mesh = egui::Mesh::with_texture(texture.id);
-    for (i, (f, a)) in [(0.0f32, 1.0 - left), ((1.0 - from).min(from), 1.0), (from, 1.0), (to, 0.0), (1.0, 0.0)].into_iter().enumerate() {
-        let color = tint.gamma_multiply(a);
+    for (i, (f, solid)) in across.enumerate() {
+        let color = tint.gamma_multiply(part.alpha(solid * shows));
         let (x, u) = (area.left() + area.width() * f, uv.left() + uv.width() * f);
         mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, area.top()), uv: pos2(u, uv.top()), color });
         mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, area.bottom()), uv: pos2(u, uv.bottom()), color });
@@ -413,6 +419,7 @@ fn paint_fullbleed(ui: &Ui, area: Rect, song: &crate::model::Track, tint: Color3
         }
     }
     ui.painter().add(mesh);
+    true
 }
 
 fn body(app: &mut App, ui: &mut Ui, now: f64) {
@@ -1296,31 +1303,6 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             _ => super::shell::queue_list(app, &mut rui, "np"),
         }
     }
-}
-
-/// While a fullbleed cover crossfades to the next: the one it's leaving, and how far along.
-fn fullbleed_fade(ui: &Ui, song: &crate::model::Track, now: f64, delay: f64, secs: f64) -> Option<(Arc<crate::model::Track>, f32)> {
-    #[derive(Clone)]
-    struct Fade {
-        song: Arc<crate::model::Track>,
-        old: Option<Arc<crate::model::Track>>,
-        at: f64,
-    }
-    let key = egui::Id::unique("fullbleed-fade");
-    let mut f = ui.ctx().data(|d| d.get_temp::<Fade>(key)).unwrap_or_else(|| Fade { song: Arc::new(song.clone()), old: None, at: f64::MIN });
-    if f.song.id != song.id {
-        f = Fade { song: Arc::new(song.clone()), old: Some(f.song), at: now };
-        ui.ctx().data_mut(|d| d.insert_temp(key, f.clone()));
-    } else if f.at == f64::MIN {
-        ui.ctx().data_mut(|d| d.insert_temp(key, f.clone()));
-    }
-    let k = theme::ease_in_out(((now - f.at - delay) / secs.max(0.05)) as f32);
-    let old = f.old.filter(|old| !old.thumbs.is_empty())?;
-    if k >= 1.0 {
-        return None;
-    }
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-    Some((old, k))
 }
 
 /// A seek bar along the bottom of full screen, with the times on it.

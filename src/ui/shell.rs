@@ -1541,11 +1541,22 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 edit.request_focus();
             }
         }
-        // `/` goes to the box, as on the web, unless something is being typed in.
-        if field.clicked()
-            || ui.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::F))
-            || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::Slash)))
-        {
+        // `/` goes to the box, as on the web: not while a text box is being typed in, and
+        // not while a sheet over the box owns the keyboard (Settings has its own `/`).
+        // A focused button doesn't count as typing. The modifiers come from the press
+        // itself: let go of Ctrl by the next frame and the frame's own would be empty.
+        let slash = !ui.ctx().text_edit_focused()
+            && !app.settings_open
+            && !app.np_open
+            && ui.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key { key: egui::Key::Slash, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()
+                    )
+                })
+            });
+        if field.clicked() || ui.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::F)) || slash {
             edit.request_focus();
         }
         if edit.changed() {

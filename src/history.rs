@@ -260,6 +260,9 @@ pub enum Note {
 struct Open {
     generation: u64,
     song: String,
+    /// The ID the play started with as listed (a music video's ID for its song version):
+    /// the queue must still be on it to relabel the play.
+    listed: String,
     /// The engine's mark for its start has been taken (`Msg::Since`).
     marked: bool,
     /// It played to its end: whatever comes next, it ended `Done`.
@@ -327,7 +330,8 @@ impl History {
         if !self.on {
             return;
         }
-        self.open = Some(Open { generation, song: song.id.clone(), marked: false, played_out: false });
+        let listed = song.listed.clone().unwrap_or_else(|| song.id.clone());
+        self.open = Some(Open { generation, song: song.id.clone(), listed, marked: false, played_out: false });
         let _ = self.tx.send(Msg::Begin { song, account, context, started_ms: crate::unix_ms(), since: self.status.listened_us() });
     }
 
@@ -380,9 +384,11 @@ impl History {
     }
 
     /// The play going on is heard as another song than it was noted as: its song version
-    /// for a music video, found once it started (see `retag`).
-    pub fn wants_song(&self, song: Option<&crate::model::Track>) -> bool {
-        self.open.as_ref().zip(song).is_some_and(|(o, t)| o.song != t.id)
+    /// for a music video, found once it started (see `retag`). Only while the queue is
+    /// still on the song the play started with (`listed`): a jam's guest can move on to the
+    /// next song before the old one stops, and that play mustn't be relabelled to it.
+    pub fn wants_song(&self, listed: Option<&str>, song: Option<&crate::model::Track>) -> bool {
+        self.open.as_ref().is_some_and(|o| listed == Some(o.listed.as_str()) && song.is_some_and(|t| o.song != t.id))
     }
 
     /// The play going on is heard as another song than it was noted as: its song version
@@ -391,7 +397,7 @@ impl History {
     pub fn retag(&mut self, mut song: Song) {
         if let Some(o) = &mut self.open {
             if song.listed.is_none() && o.song != song.id {
-                song.listed = Some(o.song.clone());
+                song.listed = Some(o.listed.clone());
             }
             // Back to the ID the play started under (a song version that wouldn't play): no
             // separate listed ID.
@@ -1186,6 +1192,30 @@ mod tests {
         let all = super::plays(&dir).unwrap().unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!((all[0].song.id.as_str(), all[0].song.listed.as_deref()), ("songId00001", Some("videoId0001")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A jam's guest can move the queue on to the next song while the old one still plays
+    /// (crossfade): the open play is only relabelled while the queue is still on the song it
+    /// started with, so it isn't saved as the next song.
+    #[test]
+    fn a_play_is_not_retagged_once_the_queue_moved_on() {
+        let dir = temp_dir();
+        let status = Arc::new(AudioStatus::default());
+        let mut h = History::start(&dir, status.clone(), true, Arc::new(|| {}));
+        h.begin(1, song("videoId0001"), None, None);
+        status.mark_listen(1);
+        h.frame(1);
+        let next = crate::model::Track { id: "nextSong001".into(), title: "Next".into(), ..Default::default() };
+        // The queue is still on the song the play started with: its song version relabels it.
+        assert!(h.wants_song(Some("videoId0001"), Some(&next)));
+        // The queue moved on (jam guest, crossfade): the open play must not be relabelled.
+        assert!(!h.wants_song(Some("nextSong001"), Some(&next)));
+        assert!(!h.wants_song(None, Some(&next)));
+        // A song version of the play's own song is wanted too.
+        let same = crate::model::Track { id: "songId00001".into(), title: "Song".into(), ..Default::default() };
+        assert!(h.wants_song(Some("videoId0001"), Some(&same)));
+        quit(&mut h);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

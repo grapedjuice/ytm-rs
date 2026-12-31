@@ -1712,7 +1712,7 @@ impl App {
         // was picked is playing: a switch still paused (`resume_at`), or loading, has played
         // nothing as that upload yet.
         let song = may_retag(self.resume_at.is_some(), self.audio.status.started(self.generation)).then(|| self.heard_song()).flatten();
-        if self.listening.wants_song(song)
+        if self.listening.wants_song(self.current_id(), song)
             && let Some(song) = song.map(crate::history::Song::of)
         {
             self.listening.retag(song);

@@ -454,7 +454,7 @@ enum Trim {
 
 enum Unlike {
     Track(Track),
-    Versions(Track, Track),
+    Versions(Track, Box<Track>),
     Selection(Vec<Track>),
     Rating(Track),
 }

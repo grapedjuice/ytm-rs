@@ -385,11 +385,12 @@ impl App {
         self.audio.status.is_playing()
     }
 
-    /// Ask for the album of the song starting when its listing named none: a card's text
-    /// doesn't (Home's Listen again), and the media controls, Discord, scrobbles and the
-    /// animated cover all go by it. Once a play; not a video, which has no album.
+    /// Ask for the album and release year of the song starting when its listing omitted
+    /// either: a card's or list's text often doesn't carry them, and the media controls,
+    /// Discord, scrobbles and the animated cover all go by the album. Once a play; not a
+    /// video or episode.
     pub(super) fn ask_album(&mut self) {
-        let Some(t) = self.current().filter(|t| t.album.is_none() && !t.has_video()) else { return };
+        let Some(t) = self.current().filter(|t| (t.album.is_none() || t.year.is_none()) && !t.has_video() && !crate::ytm::is_episode(t)) else { return };
         if self.album_asked.as_deref() == Some(t.id.as_str()) {
             return;
         }
@@ -1601,7 +1602,7 @@ impl App {
         self.note_list_place(&track.id);
         let shown = match staged.song {
             Some(song) => {
-                let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
+                let song = Track { album: song.album.or(track.album.clone()), year: song.year.or(track.year), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
                 self.playing_as = Some(PlayingAs { generation, listed: track.id.clone(), song: song.clone() });
                 song
             }

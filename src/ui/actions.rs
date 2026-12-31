@@ -51,7 +51,7 @@ impl App {
                 let send = Req::Like { video_id: track.id.clone(), like: false };
                 self.unlike_soon(vec![track], send);
             }
-            Unlike::Versions(song, video) => self.unlike_versions(song, video),
+            Unlike::Versions(song, video) => self.unlike_versions(song, *video),
             Unlike::Selection(tracks) => self.set_many_likes(tracks, false),
             Unlike::Rating(track) => {
                 let send = Req::RemoveRating { video_id: track.id.clone(), was_disliked: false };
@@ -417,7 +417,7 @@ impl App {
                 }
                 // Its music video, disliked, keeps its dislike: the song goes on its own.
                 match video.filter(|v| !like && self.ratings.get(&v.id) != Some(SongRating::Dislike)) {
-                    Some(video) => self.request_unlike(Unlike::Versions(heard, video)),
+                    Some(video) => self.request_unlike(Unlike::Versions(heard, Box::new(video))),
                     _ => self.apply(Action::Like(heard, like)),
                 }
             }

@@ -212,7 +212,7 @@ pub enum Over {
     /// A song is held over it.
     Held,
     /// This song was let go on it.
-    Dropped(Track),
+    Dropped(Box<Track>),
 }
 
 /// For a place that takes dragged songs, such as a playlist in the sidebar: whether a song
@@ -229,7 +229,7 @@ pub fn target(ui: &Ui, drag: &mut Option<RowDrag>, rect: Rect) -> Option<Over> {
     if down {
         return Some(Over::Held);
     }
-    drag.take().map(|d| Over::Dropped(d.track))
+    drag.take().map(|d| Over::Dropped(Box::new(d.track)))
 }
 
 /// Inside a scroll area of drop targets: scrolls it while a song is held near its top or

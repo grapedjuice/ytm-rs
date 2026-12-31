@@ -3479,6 +3479,8 @@ impl eframe::App for App {
                 });
             theme::set_mode(&ctx, pages);
         }
+        // With the sidebar out of sight too: the window can get wide and narrow again meanwhile.
+        self.narrow_sidebar = shell::narrow_sidebar(self.narrow_sidebar, screen.width());
         self.queue_float = None;
         if self.fullscreen || covered {
             shell::sidebar_resize_settle(self, &ctx);
@@ -3505,7 +3507,6 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
             // As wide as it's drawn: the rail's width once collapsed.
-            self.narrow_sidebar = shell::narrow_sidebar(self.narrow_sidebar, screen.width());
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
             let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;

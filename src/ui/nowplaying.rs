@@ -175,8 +175,9 @@ fn poster_player(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model
     let screen = ui.ctx().content_rect();
     let side = screen.height();
     let left = screen.left() + (screen.width() - side) / 2.0 * middle;
-    // Beside the lyrics, up to where they start.
-    let right = left + side * egui::lerp(0.88..=1.0, middle);
+    // Beside the lyrics, up to where they start: on a squarer screen that's over the picture.
+    let lyrics = content.left() + content.width() * beside_poster(app) - 20.0;
+    let right = egui::lerp((left + side * 0.88).min(lyrics)..=left + side, middle);
     let art = Rect::from_min_max(pos2(left.max(screen.left()), content.top()), pos2(right.min(screen.right()), content.bottom() - 110.0));
     if art.width() < 280.0 || art.height() < 280.0 {
         return;

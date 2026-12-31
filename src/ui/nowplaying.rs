@@ -498,8 +498,11 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let quiet = header_quiet(ui.ctx(), app.fullscreen, under_pointer || focused || egui::Popup::is_any_open(ui.ctx()), now);
     let shown_header = theme::anim_bool(ui.ctx(), "np-header-shown", !quiet, 0.3);
-    // In a window everything leaves together (`np_controls::rest`).
-    let (quiet, shown_header) = if app.fullscreen { (quiet, shown_header) } else { (app.np_controls <= 0.02, app.np_controls) };
+    // In a window everything leaves together (`np_controls::rest`). Each is all there while the
+    // other counts, so going in or out of full screen with them gone fades them in too.
+    let quiet = if app.fullscreen { quiet } else { app.np_controls <= 0.02 };
+    let shown_header = shown_header * app.np_controls;
+    app.np_shown = shown_header.clamp(0.0, 1.0);
     let header = if look.now_playing.header_autohide && app.fullscreen { header.translate(vec2(0.0, -(header.height() + 20.0) * (1.0 - shown_header))) } else { header };
     if app.fullscreen && look.now_playing.fullscreen_progress_px > 0.0 {
         fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
@@ -3101,7 +3104,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     // reads as about twice those on screen). It slides down from -3em to 2em as it fades
     // in, and its text glows on hover.
     // It leaves with the other controls, once nothing moves.
-    let shown = theme::anim_bool(ui.ctx(), "lyr-resume", out.user_scrolling, 0.2) * app.np_controls;
+    let shown = theme::anim_bool(ui.ctx(), "lyr-resume", out.user_scrolling, 0.2) * app.np_shown;
     if shown > 0.0 {
         let font = theme::lyric_font(&style.font, crate::preset::Weight::Semibold, style.resume_text_px.unwrap_or(17.5));
         let g = widgets::galley(ui, crate::tr!("player-resume-autoscroll"), font, Color32::WHITE, rect.width() - 40.0);

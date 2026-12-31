@@ -1124,6 +1124,9 @@ pub struct App {
     np_rest: bool,
     /// How much of them shows (`np_controls::rest`).
     np_controls: f32,
+    /// The same with full screen's own way counted in: what its header, and the buttons over
+    /// its lists, fade by (`nowplaying::body`).
+    np_shown: f32,
     /// The room they leave above and below the panel, as they go.
     np_room: [f32; 2],
     /// Where its tabs are, over the panel. `None`: there's no room for them there, and they're
@@ -2032,6 +2035,7 @@ impl App {
             np_look_fade: 1.0,
             np_rest: get("np_rest").is_none_or(|v| v == "1"),
             np_controls: 1.0,
+            np_shown: 1.0,
             np_room: [0.0; 2],
             np_tabs: None,
             bar_away: 0.0,

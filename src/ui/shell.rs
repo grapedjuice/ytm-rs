@@ -3781,7 +3781,7 @@ fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
     let mut clicked = false;
     // In Now playing it leaves with the other controls, from where it is.
     let np = salt.starts_with("np");
-    let shown = if np { app.np_controls } else { 1.0 };
+    let shown = if np { app.np_shown } else { 1.0 };
     if shown <= 0.02 {
         return;
     }

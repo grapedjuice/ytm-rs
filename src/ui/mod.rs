@@ -183,6 +183,26 @@ impl LibTab {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum LibrarySource {
+    #[default]
+    All,
+    Library,
+    Uploads,
+}
+
+impl LibrarySource {
+    pub(super) const ALL: [Self; 3] = [Self::All, Self::Library, Self::Uploads];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::All => crate::tr!("ui-all"),
+            Self::Library => crate::tr!("nav-library"),
+            Self::Uploads => crate::tr!("nav-uploads"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum NpTab {
     Lyrics,
@@ -219,6 +239,12 @@ fn start_page_label(page: &Page) -> String {
         Page::Library(tab) => crate::tr!("nav-library-section", tab = tab.label()),
         _ => crate::tr!("settings-home").to_owned(),
     }
+}
+
+pub(super) struct SavedAllCache {
+    pub(super) saved: find::ListKey,
+    pub(super) uploads: find::ListKey,
+    pub(super) tracks: Vec<Track>,
 }
 
 /// Settings › Appearance › Artist column in song lists, from its saved key: off unless turned on.
@@ -591,6 +617,19 @@ impl Selection {
         }
         click.play
     }
+
+    /// Keep picked, anchored, and focused rows on the same songs when a list changes.
+    pub fn remap(&mut self, old: &[Track], new: &[Track]) {
+        if old.iter().map(|t| &t.id).eq(new.iter().map(|t| &t.id)) {
+            return;
+        }
+        let id = |i: usize| old.get(i).map(|t| t.id.as_str());
+        let at = |id: &str| new.iter().position(|t| t.id == id);
+        let picked: HashSet<&str> = self.rows.iter().filter_map(|&i| id(i)).collect();
+        self.rows = new.iter().enumerate().filter(|(_, t)| picked.contains(t.id.as_str())).map(|(i, _)| i).collect();
+        self.anchor = self.anchor.and_then(id).and_then(at);
+        self.focused = self.focused.and_then(id).and_then(at);
+    }
 }
 
 pub struct HomeState {
@@ -834,6 +873,12 @@ pub struct App {
     /// The last request for it: an earlier one's late answer is dropped.
     listen_again_asked: u64,
     uploads: Option<Vec<Track>>,
+    saved_all: Option<SavedAllCache>,
+    library_source: LibrarySource,
+    upload_albums: Option<Vec<Card>>,
+    upload_albums_asked: u64,
+    upload_artists: Option<Vec<Card>>,
+    upload_artists_asked: u64,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
     /// Library › Cached, read from the folder when the tab opens.
@@ -1801,6 +1846,12 @@ impl App {
             listen_again: None,
             listen_again_asked: 0,
             uploads: None,
+            saved_all: None,
+            library_source: LibrarySource::default(),
+            upload_albums: None,
+            upload_albums_asked: 0,
+            upload_artists: None,
+            upload_artists_asked: 0,
             downloads: None,
             cached: None,
             kept_named: None,
@@ -2442,6 +2493,116 @@ impl App {
         Req::ListenAgain(params, self.listen_again_asked)
     }
 
+    pub(super) fn upload_albums_req(&mut self) -> Req {
+        self.upload_albums_asked = self.next_load();
+        Req::UploadAlbums(self.upload_albums_asked)
+    }
+
+    pub(super) fn upload_artists_req(&mut self) -> Req {
+        self.upload_artists_asked = self.next_load();
+        Req::UploadArtists(self.upload_artists_asked)
+    }
+
+    pub(super) fn sync_saved_all(&mut self) {
+        if self.library_source != LibrarySource::All {
+            return;
+        }
+        let (Some(saved), Some(uploads)) = (self.lists.get(LIBRARY_SONGS).map(|o| o.c.tracks.as_slice()), self.uploads.as_deref()) else {
+            self.saved_all = None;
+            return;
+        };
+        if uploads.is_empty() {
+            self.saved_all = None;
+            return;
+        }
+        let keys = (find::list_key(saved), find::list_key(uploads));
+        if self.saved_all.as_ref().is_some_and(|c| (c.saved, c.uploads) == keys) {
+            return;
+        }
+        let mut tracks = Vec::with_capacity(saved.len() + uploads.len());
+        tracks.extend_from_slice(saved);
+        tracks.extend_from_slice(uploads);
+        self.saved_all = Some(SavedAllCache { saved: keys.0, uploads: keys.1, tracks });
+    }
+
+    pub(super) fn remap_saved_selection(&mut self, old: Option<&[Track]>) {
+        let Some(old) = old else { return };
+        self.sync_saved_all();
+        if let Some(new) = pages::saved_tracks_slice(self) {
+            let new = new.to_vec();
+            self.selection.remap(old, &new);
+        }
+    }
+
+    pub(super) fn on_library_source_changed(&mut self) {
+        self.load_failed = false;
+        self.offline = false;
+        if !self.logged_in {
+            self.loading = false;
+            return;
+        }
+        match self.page {
+            Page::Library(LibTab::Saved) => {
+                if self.library_source == LibrarySource::Uploads {
+                    if self.uploads.is_none() {
+                        self.page_load = self.next_load();
+                        self.loading = true;
+                        self.backend.request_load(Req::Uploads, self.page_load);
+                    } else {
+                        self.loading = false;
+                    }
+                } else if self.opened(LIBRARY_SONGS).is_none() {
+                    self.page_load = self.next_load();
+                    if !self.lists.loading(LIBRARY_SONGS) {
+                        self.visit_list(LIBRARY_SONGS, false);
+                    }
+                    self.loading = true;
+                } else {
+                    self.loading = false;
+                }
+            }
+            Page::Library(LibTab::Albums) => {
+                if self.library_source == LibrarySource::Uploads {
+                    if self.upload_albums.is_none() {
+                        self.page_load = self.next_load();
+                        let req = self.upload_albums_req();
+                        self.loading = true;
+                        self.backend.request_load(req, self.page_load);
+                    } else {
+                        self.loading = false;
+                    }
+                } else if self.library.is_none() {
+                    self.page_load = self.next_load();
+                    self.loading = true;
+                    self.library_requested = std::time::Instant::now();
+                    self.backend.request_load(Req::Library, self.page_load);
+                } else {
+                    self.loading = false;
+                }
+            }
+            Page::Library(LibTab::Artists) => {
+                if self.library_source == LibrarySource::Uploads {
+                    if self.upload_artists.is_none() {
+                        self.page_load = self.next_load();
+                        let req = self.upload_artists_req();
+                        self.loading = true;
+                        self.backend.request_load(req, self.page_load);
+                    } else {
+                        self.loading = false;
+                    }
+                } else if self.library.is_none() {
+                    self.page_load = self.next_load();
+                    self.loading = true;
+                    self.library_requested = std::time::Instant::now();
+                    self.backend.request_load(Req::Library, self.page_load);
+                } else {
+                    self.loading = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Whether a visit to Home asks for it.
     fn home_due(&self) -> bool {
         home_due(self.home_loading, self.home_stale, self.home.as_ref().map(|h| h.shelves.len()))
@@ -2506,8 +2667,16 @@ impl App {
             Page::Library(LibTab::Saved) => {
                 if self.logged_in {
                     self.visit_list(LIBRARY_SONGS, false);
+                    if self.library_source == LibrarySource::Uploads && self.uploads.is_none() {
+                        Some(Req::Uploads)
+                    } else {
+                        let load = self.next_load();
+                        self.backend.request_load(Req::Uploads, load);
+                        None
+                    }
+                } else {
+                    None
                 }
-                None
             }
             // On this computer: no request, and the files are read again on each visit.
             Page::Library(LibTab::Downloads) => {
@@ -2536,12 +2705,15 @@ impl App {
             Page::ListenAgain(params) => self.listen_again_loaded(params),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
+            Page::Library(LibTab::Saved) if self.library_source == LibrarySource::Uploads => self.uploads.is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads | LibTab::Cached | LibTab::Recognized) => true,
+            Page::Library(LibTab::Albums) if self.library_source == LibrarySource::Uploads => self.upload_albums.is_some(),
+            Page::Library(LibTab::Artists) if self.library_source == LibrarySource::Uploads => self.upload_artists.is_some(),
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };
-        let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
+        let coming = self.page_list().filter(|_| !(self.page == Page::Library(LibTab::Saved) && self.library_source == LibrarySource::Uploads)).is_some_and(|id| self.lists.loading(id));
         self.loading = (req.is_some() || coming) && !cached;
         self.load_failed = false;
         self.offline = false;
@@ -2551,8 +2723,27 @@ impl App {
         match req {
             Some(Req::Home(params, _)) => self.request_home(params),
             Some(Req::Library) => {
+                let upload_only = match self.page {
+                    Page::Library(LibTab::Albums) => self.library_source == LibrarySource::Uploads && self.upload_albums.is_none(),
+                    Page::Library(LibTab::Artists) => self.library_source == LibrarySource::Uploads && self.upload_artists.is_none(),
+                    _ => false,
+                };
                 self.library_requested = std::time::Instant::now();
-                self.backend.request_load(Req::Library, self.page_load);
+                if upload_only {
+                    let load = self.next_load();
+                    self.backend.request_load(Req::Library, load);
+                } else {
+                    self.backend.request_load(Req::Library, self.page_load);
+                }
+                if self.page == Page::Library(LibTab::Albums) {
+                    let req = self.upload_albums_req();
+                    let load = if self.library_source == LibrarySource::Uploads && self.upload_albums.is_none() { self.page_load } else { self.next_load() };
+                    self.backend.request_load(req, load);
+                } else if self.page == Page::Library(LibTab::Artists) {
+                    let req = self.upload_artists_req();
+                    let load = if self.library_source == LibrarySource::Uploads && self.upload_artists.is_none() { self.page_load } else { self.next_load() };
+                    self.backend.request_load(req, load);
+                }
             }
             Some(r) => self.backend.request_load(r, self.page_load),
             None => {}
@@ -5214,5 +5405,36 @@ mod pin_tests {
         // An empty id is nothing pinned.
         assert_eq!(pinned(Some(String::new()), Some("Desk".into())), None);
         assert_eq!(pinned(Some("wasapi:a".into()), None), Some((Destination::Local(Some("wasapi:a".into())), String::new())));
+    }
+}
+
+#[cfg(test)]
+mod selection_remap_tests {
+    use super::{LibTab, Page, Selection};
+    use crate::model::Track;
+
+    fn tracks(ids: &[&str]) -> Vec<Track> {
+        ids.iter().map(|id| Track { id: (*id).into(), ..Track::default() }).collect()
+    }
+
+    #[test]
+    fn remap_keeps_picks_on_the_same_tracks_when_prefix_grows_or_rows_shift() {
+        let old = tracks(&["l1", "u1", "u2"]);
+        let mut sel = Selection::default();
+        sel.pick(&Page::Library(LibTab::Saved), 1, false, None);
+        assert_eq!(sel.rows.iter().copied().collect::<Vec<_>>(), [1]);
+        assert_eq!(sel.anchor, Some(1));
+
+        // Library continuation inserts l2 before uploads: u1 moves from 1 to 2.
+        let grown = tracks(&["l1", "l2", "u1", "u2"]);
+        sel.remap(&old, &grown);
+        assert_eq!(sel.rows.iter().copied().collect::<Vec<_>>(), [2]);
+        assert_eq!(sel.anchor, Some(2));
+
+        // New upload prepended, and u1 removed: selection drops u1 instead of hitting another track.
+        let without_u1 = tracks(&["l1", "l2", "u_new", "u2"]);
+        sel.remap(&grown, &without_u1);
+        assert!(sel.rows.is_empty());
+        assert_eq!(sel.anchor, None);
     }
 }

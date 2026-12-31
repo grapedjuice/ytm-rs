@@ -22,6 +22,8 @@ pub struct Entry {
     pub radio: bool,
     /// Explicitly added by the user via Play next or Add to queue (up-next mode).
     pub queued: bool,
+    /// Appended from another source (e.g. uploads after Library › Songs in All view).
+    pub tail: bool,
 }
 
 /// One row of a playlist: the playlist and the row's own id (its `setVideoId`).
@@ -79,14 +81,14 @@ pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere:
 
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
-        Self { track, jam: jam.map(Arc::new), row: None, radio: false, queued: false }
+        Self { track, jam: jam.map(Arc::new), row: None, radio: false, queued: false, tail: false }
     }
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
         // An empty one would remove the song by its video id: every copy.
         let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
-        Self { track, jam: None, row, radio: false, queued: false }
+        Self { track, jam: None, row, radio: false, queued: false, tail: false }
     }
 
     pub fn jam_id(&self) -> Option<&str> {
@@ -204,11 +206,15 @@ impl Repeat {
 /// A playlist's load whose next pages also go to the queue (mixed into what's still to
 /// come while shuffle is on). `ran_out`: playback reached the end of what had come, and
 /// carries on when more does (or the load ends).
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct QueueFill {
     pub id: String,
     pub load: u64,
     pub ran_out: bool,
+    /// Number of trailing `tail` entries kept after incoming continuation pages.
+    pub tail: usize,
+    /// Insertion boundary in `unshuffled` before trailing non-queued `tail` entries.
+    pub tail_at: usize,
 }
 
 /// More of a playlist joined the queue.
@@ -414,7 +420,7 @@ impl Queue {
     /// Play `tracks` from `start`; `fill`: a playlist still coming in, whose other songs
     /// follow. False (and nothing changes) when there are none. With explicit songs hidden
     /// they're left out, and an explicit `start` plays the next song that isn't.
-    pub fn replace(&mut self, tracks: Vec<impl Into<Entry>>, mut start: usize, fill: Option<QueueFill>) -> bool {
+    pub fn replace(&mut self, tracks: Vec<impl Into<Entry>>, mut start: usize, mut fill: Option<QueueFill>) -> bool {
         let mut entries: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         if self.hide_explicit {
             start = entries.iter().take(start).filter(|e| !e.track.explicit).count();
@@ -422,6 +428,10 @@ impl Queue {
         }
         if entries.is_empty() {
             return false;
+        }
+        if let Some(f) = &mut fill {
+            f.tail = entries.iter().filter(|e| e.tail).count();
+            f.tail_at = entries.len();
         }
         self.fill = fill;
         self.index = Some(start.min(entries.len() - 1));
@@ -469,11 +479,17 @@ impl Queue {
     /// Play `tracks` shuffled, with shuffle on (see `shuffle_to_play`): false as `replace`.
     pub fn replace_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) -> bool {
         let mut entries: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
-        let order = entries.iter().map(|e| e.track.id.clone()).collect();
+        let order: Vec<String> = entries.iter().map(|e| e.track.id.clone()).collect();
+        let tail = entries.iter().filter(|e| e.tail).count();
+        let tail_at = entries.iter().position(|e| e.tail && !e.queued).unwrap_or(order.len());
         super::shuffle_to_play(&mut entries, self);
         let played = self.replace(entries, 0, fill);
         if played {
             self.unshuffled = Some(order);
+            if let Some(f) = &mut self.fill {
+                f.tail = tail;
+                f.tail_at = tail_at;
+            }
             self.mixed.clear();
         }
         played
@@ -706,6 +722,10 @@ impl Queue {
             return;
         }
         self.unshuffled = Some(self.entries.iter().map(|e| e.track.id.clone()).collect());
+        if let Some(f) = &mut self.fill {
+            f.tail = self.entries.iter().filter(|e| e.tail).count();
+            f.tail_at = self.entries.iter().position(|e| e.tail && !e.queued).unwrap_or(self.entries.len());
+        }
         self.mixed.clear();
         let cur = self.index.filter(|&i| i < self.entries.len());
         if let Some(c) = cur {
@@ -1039,7 +1059,7 @@ impl Queue {
         }
         let moved = self.move_track(i, self.index.map_or(0, |c| c + 1));
         let entry = &mut self.entries[self.index.map_or(0, |c| c + 1)];
-        (entry.queued, entry.radio) = (true, false);
+        (entry.queued, entry.radio, entry.tail) = (true, false, false);
         self.mixed.remove(&entry.track.id);
         moved
     }
@@ -1188,6 +1208,7 @@ impl Queue {
     pub fn fill_from(&mut self, id: &str, load: u64, tracks: Vec<impl Into<Entry>>, more: bool, playing_it: bool) -> Option<Filled> {
         let fill = self.fill.as_mut().filter(|f| f.id == id && f.load == load)?;
         let ran_out = std::mem::take(&mut fill.ran_out);
+        let tail_at = fill.tail_at;
         if !more {
             self.fill = None;
         }
@@ -1208,10 +1229,31 @@ impl Queue {
             }
         }
         let was_at_end = self.at_end();
+        let new_count = tracks.len();
         if let Some(order) = &mut self.unshuffled {
-            order.extend(tracks.iter().map(|e| e.track.id.clone()));
+            let at = tail_at.min(order.len());
+            order.splice(at..at, tracks.iter().map(|e| e.track.id.clone()));
+            if let Some(fill) = &mut self.fill {
+                fill.tail_at = at + new_count;
+            }
+            self.entries.extend(tracks.into_iter().filter(|e| !(hide && e.track.explicit)));
+        } else {
+            let visible: Vec<Entry> = tracks.into_iter().filter(|e| !(hide && e.track.explicit)).collect();
+            let mut at = self.entries.iter().position(|e| e.tail && !e.queued).unwrap_or(self.entries.len());
+            if ran_out {
+                at = at.max(self.index.map_or(0, |i| i + 1));
+            }
+            let n = visible.len();
+            if n > 0 {
+                self.entries.splice(at..at, visible);
+                if let Some(idx) = &mut self.index
+                    && *idx >= at
+                {
+                    *idx += n;
+                }
+                self.picks_inserted(at, n);
+            }
         }
-        self.entries.extend(tracks.into_iter().filter(|e| !(hide && e.track.explicit)));
         if self.unshuffled.is_some() {
             // Shuffled, the songs to come come in another order: nothing stays picked.
             self.sel.clear();
@@ -1846,7 +1888,7 @@ mod tests {
     }
 
     fn filling(id: &str, load: u64) -> Option<QueueFill> {
-        Some(QueueFill { id: id.into(), load, ran_out: false })
+        Some(QueueFill { id: id.into(), load, ran_out: false, tail: 0, tail_at: 0 })
     }
 
     #[test]
@@ -2846,7 +2888,7 @@ mod tests {
     fn fill_from_while_shuffled_keeps_queued_songs_in_place() {
         let mut q = Queue::new(Repeat::Off);
         let page1: Vec<Track> = ["p1", "p2", "p3", "p4"].map(track).into();
-        q.replace_shuffled(page1, Some(QueueFill { id: "PL1".into(), load: 1, ran_out: false }));
+        q.replace_shuffled(page1, Some(QueueFill { id: "PL1".into(), load: 1, ran_out: false, tail: 0, tail_at: 0 }));
         // Requeue kept songs right after current, plus one queued at the end.
         q.add_many(vec![track("q1").into(), track("q2").into(), track("q3").into()], true);
         q.enqueue(track("q_end"));
@@ -2903,5 +2945,98 @@ mod tests {
         assert_eq!(q.entries[2].track.id, "smart");
         assert_eq!(q.entries[4].track.id, "jam");
         assert_eq!(q.entries[end_idx].track.id, "queued_end");
+    }
+
+    #[test]
+    fn fill_from_inserts_continuations_before_trailing_tail_entries() {
+        let l1: Entry = track("l1").into();
+        let mut u1: Entry = track("u1").into();
+        u1.tail = true;
+        let mut q = Queue::new(Repeat::Off);
+        // Unshuffled: [l1, u1], playing u1 at index 1; incoming l2 inserts ahead of u1 and shifts index.
+        assert!(q.replace(vec![l1.clone(), u1.clone()], 1, Some(QueueFill { id: "FEmusic_liked_videos".into(), load: 1, ran_out: false, tail: 1, tail_at: 2 })));
+        q.fill_from("FEmusic_liked_videos", 1, vec![track("l2")], false, true).unwrap();
+        assert_eq!(ids(&q), ["l1", "l2", "u1"]);
+        assert_eq!(q.index, Some(2));
+
+        // Shuffled: incoming l2 also lands before u1 in the unshuffled order.
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace_shuffled(vec![l1, u1], Some(QueueFill { id: "FEmusic_liked_videos".into(), load: 2, ran_out: false, tail: 1, tail_at: 2 })));
+        q.fill_from("FEmusic_liked_videos", 2, vec![track("l2")], false, true).unwrap();
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["l1", "l2", "u1"]);
+    }
+
+    #[test]
+    fn fill_from_keeps_continuations_behind_explicitly_queued_play_next_tail_entry() {
+        let l1: Entry = track("l1").into();
+        let l2: Entry = track("l2").into();
+        let mut u1: Entry = track("u1").into();
+        u1.tail = true;
+        let mut u2: Entry = track("u2").into();
+        u2.tail = true;
+
+        // Only tail entry moved to play next: continuation appends behind l2, keeping u1 next.
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(vec![l1.clone(), l2.clone(), u1.clone()], 0, Some(QueueFill { id: "FEmusic_liked_videos".into(), load: 1, ran_out: false, tail: 1, tail_at: 3 })));
+        assert!(q.move_next(2));
+        assert_eq!(ids(&q), ["l1", "u1", "l2"]);
+        q.fill_from("FEmusic_liked_videos", 1, vec![track("l3")], false, true).unwrap();
+        assert_eq!(ids(&q), ["l1", "u1", "l2", "l3"]);
+
+        // Two tail entries with the first moved to play next: continuation lands before remaining u2, keeping u1 next.
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(vec![l1, l2, u1, u2], 0, Some(QueueFill { id: "FEmusic_liked_videos".into(), load: 1, ran_out: false, tail: 2, tail_at: 4 })));
+        assert!(q.move_next(2));
+        q.fill_from("FEmusic_liked_videos", 1, vec![track("l3")], false, true).unwrap();
+        assert_eq!(ids(&q), ["l1", "u1", "l2", "l3", "u2"]);
+    }
+
+    #[test]
+    fn fill_from_preserves_tail_boundary_when_explicit_uploads_are_hidden() {
+        let l1: Entry = track("l1").into();
+        let mut u_explicit_t = track("u_explicit");
+        u_explicit_t.explicit = true;
+        let mut u_explicit: Entry = u_explicit_t.into();
+        u_explicit.tail = true;
+        let mut u1: Entry = track("u1").into();
+        u1.tail = true;
+
+        let mut q = Queue::new(Repeat::Off);
+        q.hide_explicit = true;
+        assert!(q.replace(vec![l1, u_explicit, u1], 0, Some(QueueFill { id: "FEmusic_liked_videos".into(), load: 1, ran_out: false, tail: 2, tail_at: 3 })));
+        assert_eq!(ids(&q), ["l1", "u1"]);
+        q.fill_from("FEmusic_liked_videos", 1, vec![track("l2")], false, true).unwrap();
+        assert_eq!(ids(&q), ["l1", "l2", "u1"]);
+        assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn fill_from_after_enqueue_and_shuffle_keeps_continuation_before_uploads() {
+        let l1: Entry = track("l1").into();
+        let mut u1: Entry = track("u1").into();
+        u1.tail = true;
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(vec![l1, u1], 0, Some(QueueFill { id: "FEmusic_liked_videos".into(), load: 1, ran_out: false, tail: 1, tail_at: 2 })));
+        q.enqueue(track("q_end"));
+        q.toggle_shuffle();
+        q.fill_from("FEmusic_liked_videos", 1, vec![track("l2")], false, true).unwrap();
+        q.toggle_shuffle();
+        assert_eq!(ids(&q), ["l1", "l2", "u1", "q_end"]);
+    }
+
+    #[test]
+    fn fill_from_after_running_out_on_upload_keeps_continuation_playable() {
+        let l1: Entry = track("l1").into();
+        let mut u1: Entry = track("u1").into();
+        u1.tail = true;
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(vec![l1, u1], 1, Some(QueueFill { id: "FEmusic_liked_videos".into(), load: 1, ran_out: false, tail: 1, tail_at: 2 })));
+        assert!(!q.advance());
+        let filled = q.fill_from("FEmusic_liked_videos", 1, vec![track("l2")], false, true).unwrap();
+        assert!(filled.ran_out);
+        assert_eq!(ids(&q), ["l1", "u1", "l2"]);
+        assert!(q.advance());
+        assert_eq!(q.current().unwrap().id, "l2");
     }
 }

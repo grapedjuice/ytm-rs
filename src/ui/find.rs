@@ -76,7 +76,7 @@ struct Memo {
 
 /// Which songs, in which order: where they're kept, how many, and their ids (a row moved
 /// in place keeps the first two, and rows go by number).
-type ListKey = (usize, usize, u64);
+pub(super) type ListKey = (usize, usize, u64);
 
 /// The Library grid's last answer: its sort, the cards it was for, and their order.
 type CardMemo = (Sort, ListKey, Rc<[usize]>);
@@ -103,7 +103,7 @@ fn fingerprint<'a>(items: impl Iterator<Item = &'a str>) -> u64 {
     hash
 }
 
-fn list_key(tracks: &[Track]) -> ListKey {
+pub(super) fn list_key(tracks: &[Track]) -> ListKey {
     (tracks.as_ptr() as usize, tracks.len(), fingerprint(tracks.iter().map(|t| t.id.as_str())))
 }
 

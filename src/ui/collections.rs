@@ -344,7 +344,7 @@ impl App {
     pub(super) fn play_opened(&mut self, id: String, shuffled: bool) {
         let Some(o) = self.opened(&id).filter(|o| !o.c.tracks.is_empty()) else { return };
         let tracks = o.c.tracks.clone();
-        let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, ran_out: false });
+        let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, ran_out: false, tail: 0, tail_at: 0 });
         let target = if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) };
         self.queue_list = QueueList::of(&target);
         self.queue_source = Some(target);
@@ -397,11 +397,18 @@ impl App {
             keep.push(id.clone());
         }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+        let old_saved = (id == LIBRARY_SONGS && self.selection.page == Some(super::Page::Library(super::LibTab::Saved)))
+            .then(|| super::pages::saved_tracks(self).map(std::borrow::Cow::into_owned))
+            .flatten();
         let Some(arrival) = self.lists.arrived(load, c, more, &keep) else { return };
         if id == LIBRARY_SONGS {
+            self.saved_all = None;
             self.hide_removing_songs();
+            self.remap_saved_selection(old_saved.as_deref());
         }
-        if self.page_list() == Some(id.as_str()) {
+        if self.page_list() == Some(id.as_str())
+            && !(id == LIBRARY_SONGS && self.library_source == super::LibrarySource::Uploads)
+        {
             self.loading = false;
         }
         if id == LIKED_MUSIC
@@ -434,9 +441,14 @@ impl App {
             keep.push(id.clone());
         }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
+        let old_saved = (id == LIBRARY_SONGS && self.selection.page == Some(super::Page::Library(super::LibTab::Saved)))
+            .then(|| super::pages::saved_tracks(self).map(std::borrow::Cow::into_owned))
+            .flatten();
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
         if id == LIBRARY_SONGS {
+            self.saved_all = None;
             self.hide_removing_songs();
+            self.remap_saved_selection(old_saved.as_deref());
         }
         if id == LIKED_MUSIC {
             if page.kept {

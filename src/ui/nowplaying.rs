@@ -2123,7 +2123,7 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let queue_w = if side && content.width() > 900.0 && !portrait_layout(app, ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
     let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
-    let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
+    let Vec2 { x: w, y: h } = video_size(app, frame.as_ref(), track);
     let room_w = match app.look().now_playing.video_max_frac.filter(|_| app.fullscreen) {
         Some(f) => stage.width() * f,
         None => stage.width(),
@@ -2306,7 +2306,7 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let ctx = ui.ctx().clone();
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     let frame = video_frame(app, &ctx, track);
-    let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
+    let Vec2 { x: w, y: h } = video_size(app, frame.as_ref(), track);
     // Not while typing: into the command palette, say.
     if !ctx.egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Z) && !i.modifiers.any()) {
         set_video_fill(app, !app.video_fill);
@@ -2468,8 +2468,21 @@ fn quality_rows(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// While a video is on its way, or can't be shown: its own thumbnail in its place, the
-/// whole 16:9 of it, sharp once YouTube's biggest one has loaded.
+/// The video's size: its picture's, or the stream's while the first one is on its way. 16:9
+/// until that's known.
+pub(super) fn video_size(app: &App, frame: Option<&egui::TextureHandle>, track: &crate::model::Track) -> Vec2 {
+    let known = || app.video_size.as_ref().filter(|(id, _)| *id == track.id).map(|(_, size)| *size);
+    frame.map(|t| t.size_vec2()).or_else(known).unwrap_or(vec2(16.0, 9.0))
+}
+
+/// The middle of `uv`, which shows a 16:9 picture, that fills `size` without squeezing it.
+fn wide_uv_in(uv: Rect, size: Vec2) -> Rect {
+    let ratio = size.x / size.y.max(1.0) / (16.0 / 9.0);
+    Rect::from_center_size(uv.center(), uv.size() * vec2(ratio.min(1.0), (1.0 / ratio.max(1e-3)).min(1.0)))
+}
+
+/// While a video is on its way, or can't be shown: its own thumbnail in its place, as much
+/// of its 16:9 as the video's shape takes, sharp once YouTube's biggest one has loaded.
 pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Track, radius: f32) {
     ui.painter().rect_filled(picture, radius, Color32::BLACK);
     if crate::covers::hidden() {
@@ -2483,12 +2496,12 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
         // Offline, a downloaded one's cover from its file: the 16:9 of that.
         if let Some((texture, _)) = widgets::file_cover_for(ui, track, Some(&t.url), (picture.height() * ui.ctx().pixels_per_point()) as u32) {
             let wide = crate::model::Thumb::wide_uv_for(texture.size.x.round() as u32, texture.size.y.round() as u32);
-            egui::Image::from_texture(texture).uv(wide).corner_radius(radius).paint_at(ui, picture);
+            egui::Image::from_texture(texture).uv(wide_uv_in(wide, picture.size())).corner_radius(radius).paint_at(ui, picture);
             return;
         }
-        widgets::paint_remote(ui, &t.url, picture, radius, uv, Color32::WHITE);
+        widgets::paint_remote(ui, &t.url, picture, radius, wide_uv_in(uv, picture.size()), Color32::WHITE);
         if let Some(big) = crate::model::ytimg_max(&t.url) {
-            widgets::paint_when_ready(ui, &big, picture, radius, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+            widgets::paint_when_ready(ui, &big, picture, radius, wide_uv_in(Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), picture.size()));
         }
     }
 }
@@ -3471,6 +3484,23 @@ mod tests {
         assert!(!hovered(500.0, 100.0, true));
         assert!(super::extras_hovered(Some(switch.center()), near, None, false));
         assert!(super::extras_hovered(Some(switch.center()), near, Some(switch.translate(vec2(0.0, 400.0))), false));
+    }
+
+    /// A video's thumbnail in a place of any shape: its middle, never squeezed.
+    #[test]
+    fn a_wide_thumbnail_fills_any_shape_from_its_middle() {
+        use egui::{pos2, Rect};
+        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        // A 4:3 file with bars above and below its 16:9.
+        let barred = Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875));
+        for (uv, file) in [(full, vec2(1280.0, 720.0)), (barred, vec2(480.0, 360.0))] {
+            for size in [vec2(720.0, 720.0), vec2(960.0, 720.0), vec2(1280.0, 720.0), vec2(405.0, 720.0), vec2(1280.0, 540.0)] {
+                let part = super::wide_uv_in(uv, size);
+                let shown = part.size() * file;
+                assert!((shown.x / shown.y - size.x / size.y).abs() < 1e-3, "{size:?}: {part:?}");
+                assert!(uv.expand(1e-4).contains_rect(part) && (part.center() - uv.center()).length() < 1e-4, "{size:?}: {part:?}");
+            }
+        }
     }
 
     #[test]

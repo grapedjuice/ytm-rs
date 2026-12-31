@@ -1468,6 +1468,8 @@ pub struct App {
     good_window: Option<String>,
     /// The sidebar is a narrow icon rail.
     sidebar_collapsed: bool,
+    /// While the window is too narrow for the open sidebar: whether it was opened there by hand.
+    narrow_sidebar: Option<bool>,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
@@ -1959,6 +1961,7 @@ impl App {
             trim: Trim::No,
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
+            narrow_sidebar: None,
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -3523,6 +3526,8 @@ impl eframe::App for App {
                 });
             theme::set_mode(&ctx, pages);
         }
+        // With the sidebar out of sight too: the window can get wide and narrow again meanwhile.
+        self.narrow_sidebar = shell::narrow_sidebar(self.narrow_sidebar, screen.width());
         self.queue_float = None;
         if self.fullscreen || covered {
             shell::sidebar_resize_settle(self, &ctx);

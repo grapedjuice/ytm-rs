@@ -3891,11 +3891,11 @@ mod tests {
         m.screens.work_area = || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1000.0, 700.0)));
         let p = m.full_place(strip, Vec2::ZERO);
         assert_eq!((p.w, p.h), (900.0, 630.0));
-        m.screens.work_area = || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 500.0)));
+        m.screens.work_area = || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(700.0, 500.0)));
         assert_eq!(m.full_place(strip, Vec2::ZERO).size(), Vec2::from(crate::MIN_SIZE));
         // No monitor to go by: its place, at least the minimum size.
         m.screens.work_area = || None;
-        assert_eq!(m.full_place(strip, Vec2::ZERO), Place { w: 760.0, h: 480.0, ..strip });
+        assert_eq!(m.full_place(strip, Vec2::ZERO), Place { w: 640.0, h: 480.0, ..strip });
         // Once repaired, that place is what's saved, maximized or not; a switch takes over.
         assert_eq!(m.full_window(), None);
         m.repaired = Some((ok, true));

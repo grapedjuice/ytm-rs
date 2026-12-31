@@ -29,6 +29,9 @@ impl App {
         if self.queue.current_entry().is_some_and(|e| e.queued) {
             return Some((crate::tr!("player-playing-from"), crate::tr!("ui-queue").to_owned(), None));
         }
+        if self.queue.current().is_some_and(|t| self.queue.is_mixed(&t.id)) {
+            return Some((crate::tr!("player-playing-from"), crate::tr!("settings-smart-shuffle").to_owned(), None));
+        }
         if !self.queue.plays_elsewhere() {
             if let Some(source) = self.queue_source.as_ref()
                 && let Some((label, name)) = self.source_label_and_name(source)
@@ -568,8 +571,10 @@ impl App {
             let o = self.lists.get(id).filter(|o| o.complete && !self.receiving(id) && !edits.pending(id))?;
             (id != LIKED_MUSIC || !edits.likes_pending()).then(|| (id.clone(), o.c.tracks.iter().map(|t| t.id.clone()).collect()))
         };
-        // A removal that can still be undone isn't one yet.
-        let lists: Option<Vec<(String, Vec<String>)>> = if self.undo.is_none() && crate::downloads::cleanup() { kept.iter().map(settled).collect() } else { None };
+        // A removal that can still be undone isn't one yet, and a song missing from a list may
+        // only have gone unchecked.
+        let settles = self.undo.is_none() && crate::downloads::cleanup() && !crate::downloads::cleanup_held();
+        let lists: Option<Vec<(String, Vec<String>)>> = if settles { kept.iter().map(settled).collect() } else { None };
         self.backend.request(Req::KeptListed { kept, lists: lists.unwrap_or_default() });
     }
 

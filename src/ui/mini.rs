@@ -2476,6 +2476,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
             follow: true,
             active_row: true,
             next_line: app.mini.next_line,
+            room: [0.0; 2],
         },
         fullscreen: false,
         glass_chip: None,
@@ -2577,6 +2578,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             follow: false,
             active_row: false,
             next_line: app.mini.next_line,
+            room: [0.0; 2],
         },
         fullscreen: false,
         glass_chip: app.look().app.glass.instrumental,
@@ -3297,7 +3299,8 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
             egui::Image::from_texture((tex.id(), fit)).paint_at(ui, Rect::from_center_size(r.center(), fit));
         }
         (None, Some(v), _) => {
-            let fit = vec2(16.0, 9.0) * (r.width() / 16.0).min(r.height() / 9.0);
+            let size = super::nowplaying::video_size(app, None, v);
+            let fit = size * (r.width() / size.x).min(r.height() / size.y);
             super::nowplaying::video_placeholder(ui, Rect::from_center_size(r.center(), fit), v, 0.0);
         }
         (None, None, Some(t)) => cover(ui, "pip", Rect::from_center_size(r.center(), Vec2::splat(r.height() - 24.0)), t, theme::thumb_radius() + 2.0),

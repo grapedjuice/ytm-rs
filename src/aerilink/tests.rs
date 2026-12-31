@@ -167,6 +167,7 @@ fn shared(data_dir: Option<PathBuf>, events: Sender<Event>) -> Arc<Shared> {
         code: Mutex::default(),
         sessions: Mutex::default(),
         reached_at: Mutex::default(),
+        port: OnceLock::new(),
         keeps_plays: AtomicBool::new(true),
         sums: Arc::new(Semaphore::new(1)),
         state: watch::Sender::default(),
@@ -379,7 +380,7 @@ impl Fake {
     }
 }
 
-const ALL: [&str; 9] = ["remote", "play", "speed", "come", "control", "sound", "hidden", "sources", "plays"];
+const ALL: [&str; 10] = ["remote", "play", "speed", "come", "control", "effects", "sound", "hidden", "sources", "plays"];
 
 #[tokio::test]
 async fn a_phone_pairs_and_connects() {
@@ -653,7 +654,7 @@ async fn sources_are_for_a_phone_theyre_switched_on_for() {
     assert_eq!(caps, json!(said));
     assert_eq!(desk.opened().await.1, [Kind::Sources]);
     // The phone's own switch is off.
-    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
+    let mut phone = desk.session(PHONE, &[1; 32], &ALL[..8]).await;
     let (mut kinds, mut closed) = (None, false);
     while kinds.is_none() || !closed {
         match desk.event().await {
@@ -834,7 +835,7 @@ async fn sources_are_kept_the_same_since_both_share_them() {
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
     assert_eq!(desk.since().await, first);
     // Until one of them doesn't: then it starts anew.
-    let _phone = desk.session(PHONE, &[1; 32], &ALL[..7]).await;
+    let _phone = desk.session(PHONE, &[1; 32], &ALL[..8]).await;
     assert_eq!(desk.since().await.sources, 0);
     std::thread::sleep(Duration::from_millis(20));
     let _phone = desk.session(PHONE, &[1; 32], &ALL).await;
@@ -868,6 +869,17 @@ fn a_phone_that_couldnt_be_forgotten_is_told_of() {
     assert!(!link.has_phones());
     super::saved(Duration::MAX);
     assert!(matches!(link.events.try_recv(), Ok(Event::NotForgotten { name }) if name == "Pocket"));
+}
+
+#[tokio::test]
+async fn the_port_told_is_the_one_it_listens_on() {
+    let desk = desk().await;
+    // Anyone's answered only once it listens.
+    drop(desk.plain().await);
+    let mut link = Link::default();
+    assert_eq!(link.port(), None);
+    link.running = Some((desk.shared.clone(), oneshot::channel().0, std::thread::spawn(|| {})));
+    assert_eq!(link.port(), Some(desk.port));
 }
 
 #[tokio::test]
@@ -1117,7 +1129,7 @@ fn the_log_has_a_few_lines_a_minute_about_those_turned_away() {
 // ---- what's asked ----
 
 fn all() -> Caps {
-    Caps { remote: true, play: true, speed: true, come: true, control: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
+    Caps { remote: true, play: true, speed: true, come: true, control: true, effects: true, kinds: Kind::ALL.to_vec(), ahead: 0 }
 }
 
 fn read(v: Value) -> Option<Ask> {
@@ -1159,6 +1171,8 @@ fn what_the_phone_writes_is_what_is_read() {
         (r#"{"t":"cmd","n":4,"k":"pause","moved":true}"#.to_owned(), Cmd::Pause { moved: true }),
         (r#"{"t":"cmd","n":4,"k":"seek","pos":0}"#.to_owned(), Cmd::Seek(Duration::ZERO)),
         (r#"{"t":"cmd","n":4,"k":"volume","value":0.35}"#.to_owned(), Cmd::Volume(0.35)),
+        (r#"{"t":"cmd","n":4,"k":"effects","speed":1.25,"transpose":-3,"bass":30,"reverb":40,"room":"big_hall"}"#.to_owned(), Cmd::Effects(Effects { speed: Some(1.25), transpose: Some(-3), bass: Some(30), reverb: Some(40), room: Some(RoomSize::BigHall) })),
+        (r#"{"t":"cmd","n":4,"k":"effects","reverb":0}"#.to_owned(), Cmd::Effects(Effects { reverb: Some(0), ..Effects::default() })),
         (r#"{"t":"cmd","n":4,"k":"like","value":true}"#.to_owned(), Cmd::Like(true)),
         (r#"{"t":"cmd","n":4,"k":"repeat","value":"one"}"#.to_owned(), Cmd::Repeat(RepeatMode::One)),
         (r#"{"t":"cmd","n":4,"k":"move","from":7,"to":4,"id":"dQw4w9WgXcQ"}"#.to_owned(), Cmd::Move { from: 7, to: 4, id: id.clone() }),
@@ -1228,11 +1242,25 @@ fn commands_are_read() {
         json!({ "k": "add", "track": song("../../../evil"), "next": true }),
         json!({ "k": "add", "track": { "id": A } }),
         json!({ "k": "add" }),
+        json!({ "k": "effects" }),
+        json!({ "k": "effects", "speed": 2.5 }),
+        json!({ "k": "effects", "speed": "fast" }),
+        json!({ "k": "effects", "transpose": 13 }),
+        json!({ "k": "effects", "transpose": -13 }),
+        json!({ "k": "effects", "transpose": 1.5 }),
+        json!({ "k": "effects", "bass": 101 }),
+        json!({ "k": "effects", "reverb": -1 }),
+        json!({ "k": "effects", "room": "cave" }),
+        // One thing wrong, and nothing of it is done.
+        json!({ "k": "effects", "speed": 1.5, "reverb": 300 }),
     ] {
         assert_eq!(cmd(bad.clone()), None, "{bad}");
     }
     // Without a number there's nobody to answer.
     assert_eq!(read(json!({ "t": "cmd", "k": "next" })), None);
+    // Nor are the effects for a phone that didn't say it does those.
+    let Value::Object(said) = json!({ "t": "cmd", "n": 9, "k": "effects", "speed": 1.5 }) else { unreachable!() };
+    assert_eq!(ask(said, &Caps { effects: false, ..all() }), Some(Ask::Bad { n: 9 }));
 }
 
 /// One side's output is the other's input.
@@ -1250,6 +1278,8 @@ fn a_command_goes_out_as_one_is_read() {
         Cmd::Volume(0.0),
         Cmd::Volume(0.35),
         Cmd::Volume(1.0),
+        Cmd::Effects(Effects { speed: Some(1.15), transpose: Some(-12), bass: Some(100), reverb: Some(5), room: Some(RoomSize::Hall) }),
+        Cmd::Effects(Effects { transpose: Some(0), ..Effects::default() }),
         Cmd::Like(true),
         Cmd::Like(false),
         Cmd::Dislike(true),

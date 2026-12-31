@@ -72,42 +72,50 @@ fn is_original(xtags: &str) -> bool {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(xtags.trim_end_matches('=')).is_ok_and(|b| b.windows(PAIR.len()).any(|w| w == PAIR))
 }
 
+/// A request to `endpoint` as the Android VR client, with its context added to `body`.
+fn android_vr(http: &reqwest::Client, endpoint: &str, mut body: Value) -> reqwest::RequestBuilder {
+    const VERSION: &str = "1.73.21";
+    body["context"] = json!({"client": {
+        "clientName": "ANDROID_VR",
+        "clientVersion": VERSION,
+        "deviceMake": "Pico",
+        "deviceModel": "A8110",
+        "osName": "Android",
+        "osVersion": "10",
+        "androidSdkVersion": 29,
+        // English whatever Settings › Song info says, so an album's playlist is titled
+        // "Album - …" (`album_songs` reads it).
+        "hl": ENGLISH.hl,
+        "gl": ENGLISH.gl,
+    }});
+    http.post(format!("https://youtubei.googleapis.com/youtubei/v1/{endpoint}"))
+        .query(&[("prettyPrint", "false")])
+        .header("User-Agent", format!("com.google.android.apps.youtube.vr.pico/{VERSION} (Linux; U; Android 10; A8110 Build/QKQ1) gzip"))
+        .header("X-YouTube-Client-Name", "28")
+        .header("X-YouTube-Client-Version", VERSION)
+        .json(&body)
+}
+
 /// The Android VR client's queue for an album's playlist (`OLAK5uy_…`). Unlike the web
 /// clients, which list a track's music video when it has one, it lists the album's songs.
 /// Needs no sign-in or PO token. Mirrors Morphe's "Play albums songs" patch
 /// (github.com/MorpheApp/morphe-patches, `PlaylistRequest.java`); update together.
 pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::Result<Value> {
-    const VERSION: &str = "1.73.21";
-    let body = json!({
-        "context": {"client": {
-            "clientName": "ANDROID_VR",
-            "clientVersion": VERSION,
-            "deviceMake": "Pico",
-            "deviceModel": "A8110",
-            "osName": "Android",
-            "osVersion": "10",
-            "androidSdkVersion": 29,
-            // English whatever Settings › Song info says, so the playlist's title says
-            // "Album - …" (`album_songs` reads it).
-            "hl": ENGLISH.hl,
-            "gl": ENGLISH.gl,
-        }},
-        "playlistId": playlist_id,
-        "contentCheckOk": true,
-        "racyCheckOk": true,
-    });
-    Ok(http
-        .post("https://youtubei.googleapis.com/youtubei/v1/next?prettyPrint=false")
-        .header("User-Agent", format!("com.google.android.apps.youtube.vr.pico/{VERSION} (Linux; U; Android 10; A8110 Build/QKQ1) gzip"))
-        .header("X-YouTube-Client-Name", "28")
-        .header("X-YouTube-Client-Version", VERSION)
-        .timeout(std::time::Duration::from_secs(8))
-        .json(&body)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
+    let body = json!({"playlistId": playlist_id, "contentCheckOk": true, "racyCheckOk": true});
+    Ok(android_vr(http, "next", body).timeout(std::time::Duration::from_secs(8)).send().await?.error_for_status()?.json().await?)
+}
+
+/// These videos as the Android VR client would queue them: one it won't play says why in
+/// `unplayableText`. Needs no sign-in. `Null`: one of them was deleted (404) or is private
+/// (403), and YouTube then says nothing of the others either.
+pub async fn queue_videos(http: &reqwest::Client, ids: &[String]) -> anyhow::Result<Value> {
+    const PLAYS: &str = "queueDatas/content/playlistPanelVideoRenderer(videoId,unplayableText)";
+    let request = android_vr(http, "music/get_queue", json!({"videoIds": ids})).query(&[("fields", PLAYS)]);
+    let answer = request.timeout(std::time::Duration::from_secs(4)).send().await?;
+    if matches!(answer.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN) {
+        return Ok(Value::Null);
+    }
+    Ok(answer.error_for_status()?.json().await?)
 }
 
 /// A song's Lyrics tab (`MPLY…`) as the Android app gets it: each line with its time, which

@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
 use serde_json::{Value, json};
 
 use crate::backend::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
@@ -1116,19 +1118,19 @@ pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize
 pub async fn playlist_start_as(api: &Api, id: &str, account: Option<&Session>, auth: bool, limit: Option<usize>) -> anyhow::Result<(Collection, Option<String>, usize)> {
     if id == LIBRARY_SONGS {
         let account = account.ok_or_else(|| anyhow::anyhow!("sign in first"))?;
-        let v = api.call_with("browse", json!({ "browseId": LIBRARY_SONGS }), Some(account)).await?;
+        let v = list_browse(api, json!({ "browseId": LIBRARY_SONGS }), Some(account)).await?;
         let (c, token) = parse_library_songs(&v);
         return Ok((c, token, limit.unwrap_or(usize::MAX)));
     }
     if library_artist(id) {
         let account = account.ok_or_else(|| anyhow::anyhow!("sign in first"))?;
-        let v = api.call_with("browse", json!({ "browseId": id }), Some(account)).await?;
+        let v = list_browse(api, json!({ "browseId": id }), Some(account)).await?;
         let (c, token) = parse_library_artist(&v, id);
         return Ok((c, token, limit.unwrap_or(usize::MAX)));
     }
     // A podcast show's own page lists its episodes; a playlist's is "VL" and its id.
     let browse = if id.starts_with(SHOW_PREFIX) { id.to_owned() } else { format!("VL{id}") };
-    let v = api.call_with("browse", json!({ "browseId": browse }), account.filter(|_| auth)).await?;
+    let v = list_browse(api, json!({ "browseId": browse }), account.filter(|_| auth)).await?;
     let Some((mut pl, token, count)) = parse_playlist(&v, id) else {
         // A session Google has revoked still gets answers, just signed-out ones.
         anyhow::ensure!(!(auth && account.is_some() && crate::ytmapi::logged_out(&v)), "Your YouTube sign-in has expired");
@@ -1193,7 +1195,7 @@ pub async fn playlist_more(api: &Api, token: &str, auth: bool, show: Option<&Lin
 
 /// Like [`playlist_more`], as `account` (`None`: anonymously).
 pub async fn playlist_more_as(api: &Api, token: &str, account: Option<&Session>, show: Option<&Link>) -> anyhow::Result<(Vec<Track>, Vec<Option<String>>, Option<String>)> {
-    let v = api.call_with("browse", json!({ "continuation": token }), account).await?;
+    let v = list_browse(api, json!({ "continuation": token }), account).await?;
     // Taken for the end, a page of another shape would cut the list short.
     playlist_continuation(&v, show).ok_or_else(|| anyhow::anyhow!("a playlist page with no songs list"))
 }
@@ -1376,15 +1378,111 @@ fn playlist_continuation(v: &Value, show: Option<&Link>) -> Option<ListPage> {
     Some((tracks, ids, token.or_else(|| continuation(shelf))))
 }
 
-/// A row YouTube Music shows greyed out and won't play: a video that was hidden, made
-/// private or deleted, or one this account or country can't have.
+/// A row YouTube Music shows greyed out: a video that was hidden, made private or deleted,
+/// one this account or country can't have, or one only its own site won't play. The row
+/// doesn't say which (see [`keep_playable`]).
 fn greyed_out(row: &Value) -> bool {
     row["musicItemRendererDisplayPolicy"].as_str() == Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT")
 }
 
+/// A page of a playlist's songs, or the library's, with its greyed out rows looked into.
+async fn list_browse(api: &Api, body: Value, account: Option<&Session>) -> anyhow::Result<Value> {
+    let mut page = api.call_with("browse", body, account).await?;
+    let ask = |ids: Vec<String>| async move { crate::innertube::queue_videos(&crate::proxy::http(), &ids).await };
+    if !keep_playable(&mut page, api.restricted(), ask).await {
+        crate::downloads::hold_cleanup();
+    }
+    Ok(page)
+}
+
+/// Takes the mark off a page's greyed out rows that YouTube does play, so they're listed.
+/// The page waits on this, so it gets 4 seconds; those not checked by then stay hidden.
+/// Returns whether all were checked. `ask` is [`crate::innertube::queue_videos`], which a
+/// page with none of them doesn't call, nor one in Restricted Mode (`restricted`): the
+/// answer would bring back videos that greyed out.
+async fn keep_playable<F: Future<Output = anyhow::Result<Value>>>(page: &mut Value, restricted: bool, ask: impl Fn(Vec<String>) -> F) -> bool {
+    let mut ids = Vec::new();
+    each_greyed(page, &mut |row| ids.extend(row["playlistItemData"]["videoId"].as_str().map(str::to_owned)));
+    if ids.is_empty() || restricted {
+        return ids.is_empty();
+    }
+    let greyed = ids.len();
+    let (mut playable, mut unchecked) = (HashSet::new(), greyed);
+    // Out of time, what's confirmed by then still counts.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(4), which_play(ids, &mut playable, &mut unchecked, ask)).await;
+    if unchecked > 0 {
+        log::warn!("playlist: couldn't check {unchecked} of {greyed} greyed out rows, leaving them out");
+    }
+    let mut kept = 0;
+    each_greyed(page, &mut |row| {
+        if !row["playlistItemData"]["videoId"].as_str().is_some_and(|id| playable.contains(id)) {
+            return;
+        }
+        kept += 1;
+        row["musicItemRendererDisplayPolicy"] = Value::Null;
+        // Greyed out, a row has no link to say what it plays: a video, unless it names an
+        // album. It's told as a channel's upload is.
+        if text(&row["flexColumns"][2]["musicResponsiveListItemFlexColumnRenderer"]["text"]).is_none() {
+            row["overlay"] = json!({"musicVideoType": "MUSIC_VIDEO_TYPE_UGC"});
+        }
+    });
+    log::info!("playlist: {kept} of {greyed} greyed out rows play");
+    unchecked == 0
+}
+
+/// Calls `f` with each greyed out song row on a page.
+fn each_greyed(v: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    match v {
+        Value::Object(m) => match m.get_mut("musicResponsiveListItemRenderer") {
+            Some(row) if greyed_out(row) => f(row),
+            Some(_) => {}
+            None => m.values_mut().for_each(|v| each_greyed(v, f)),
+        },
+        Value::Array(a) => a.iter_mut().for_each(|v| each_greyed(v, f)),
+        _ => {}
+    }
+}
+
+/// The most requests to check one page's greyed out rows: enough to find two deleted
+/// videos among a hundred (27 at worst). With more of them, those not reached stay hidden.
+const CHECKS_MAX: usize = 32;
+
+/// Adds those of these videos that play to `playable`, and takes each one YouTube answered
+/// for off `unchecked`. One that's gone refuses the whole lot (`ask` gives `Null`), so a lot
+/// is asked again in halves, until the one is alone. A lot that fails is left unchecked.
+async fn which_play<F: Future<Output = anyhow::Result<Value>>>(ids: Vec<String>, playable: &mut HashSet<String>, unchecked: &mut usize, ask: impl Fn(Vec<String>) -> F) {
+    let (mut lots, mut left) = (vec![ids], CHECKS_MAX);
+    while !lots.is_empty() && left > 0 {
+        lots.truncate(left);
+        left -= lots.len();
+        // Each as it comes, so a slow one doesn't lose the others to the time limit.
+        let ask = |lot: Vec<String>| {
+            let answer = ask(lot.clone());
+            async { (answer.await, lot) }
+        };
+        let mut asked: FuturesUnordered<_> = lots.drain(..).map(ask).collect();
+        while let Some((answer, lot)) = asked.next().await {
+            match answer {
+                Ok(Value::Null) if lot.len() > 1 => {
+                    let (a, b) = lot.split_at(lot.len() / 2);
+                    lots.extend([a.to_vec(), b.to_vec()]);
+                }
+                Ok(Value::Null) => *unchecked -= 1,
+                Ok(answer) => {
+                    let queued: Vec<&Value> = arr(&answer["queueDatas"]).iter().map(|q| &q["content"]["playlistPanelVideoRenderer"]).filter(|r| r["videoId"].is_string()).collect();
+                    *unchecked -= queued.len().min(lot.len());
+                    playable.extend(queued.iter().filter(|r| r["unplayableText"].is_null()).filter_map(|r| r["videoId"].as_str().map(str::to_owned)));
+                }
+                Err(e) => log::debug!("checking greyed out rows: {e:#}"),
+            }
+        }
+    }
+}
+
 /// Song rows, each one's playlist entry id (`setVideoId`, what removing it takes), and the
-/// token for the next page when the list continues. Rows that can't be played are left
-/// out, as YouTube hides them: queued, each one failed and was skipped (#713).
+/// token for the next page when the list continues. Greyed out rows are left out, as
+/// YouTube hides them: queued, each one failed and was skipped (#713). Those that do play
+/// have lost the mark by now ([`keep_playable`]).
 fn list_page(items: &[Value]) -> (Vec<Track>, Vec<Option<String>>, Option<String>) {
     let (tracks, ids) = items
         .iter()
@@ -4264,25 +4362,146 @@ mod tests {
         assert_eq!(parse_suggestions(&new), expected);
     }
 
-    #[test]
-    fn a_playlists_greyed_out_rows_are_left_out() {
+    /// A playlist's row as YouTube Music sends it; a greyed out one says nothing of what it plays.
+    fn playlist_row(id: &str, title: &str, greyed: bool) -> Value {
         let col = |runs: Value| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
-        let row = |id: &str, title: &str, greyed: bool| {
-            let mut r = json!({
-                "flexColumns": [col(json!([{"text": title}])), col(json!([{"text": "Someone"}]))],
-                "playlistItemData": {"videoId": id, "playlistSetVideoId": format!("set-{id}")},
-            });
-            if greyed {
-                r["musicItemRendererDisplayPolicy"] = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+        let mut r = json!({
+            "flexColumns": [col(json!([{"text": title}])), col(json!([{"text": "Someone"}])), {"musicResponsiveListItemFlexColumnRenderer": {"text": {}}}],
+            "overlay": {"musicItemThumbnailOverlayRenderer": {}},
+            "playlistItemData": {"videoId": id, "playlistSetVideoId": format!("set-{id}")},
+        });
+        if greyed {
+            r["musicItemRendererDisplayPolicy"] = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+        } else {
+            let watch = json!({"videoId": id, "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_UGC"}}});
+            r["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]["playNavigationEndpoint"]["watchEndpoint"] = watch;
+        }
+        json!({"musicResponsiveListItemRenderer": r})
+    }
+
+    /// A get_queue answer listing these videos, each with whether it plays.
+    fn queue_answer(videos: &[(&str, bool)]) -> Value {
+        let queued = videos.iter().map(|(id, plays)| {
+            let mut r = json!({"videoId": id});
+            if !plays {
+                r["unplayableText"] = json!({"runs": [{"text": "Video unavailable"}]});
             }
-            json!({"musicResponsiveListItemRenderer": r})
-        };
+            json!({"content": {"playlistPanelVideoRenderer": r}})
+        });
+        json!({"queueDatas": queued.collect::<Vec<_>>()})
+    }
+
+    #[tokio::test]
+    async fn a_playlists_greyed_out_rows_are_left_out_unless_they_play() {
         // A hidden video still has its id, so it used to be listed and queued.
-        let items = [row("aaaaaaaaaaa", "Plays", false), row("bbbbbbbbbbb", "Hidden", true), row("ccccccccccc", "Plays too", false)];
-        let (tracks, set_ids, _) = list_page(&items);
-        assert_eq!(tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Plays", "Plays too"]);
+        let rows = json!([
+            playlist_row("aaaaaaaaaaa", "Plays", false),
+            playlist_row("bbbbbbbbbbb", "Hidden", true),
+            playlist_row("ccccccccccc", "Greyed but plays", true),
+            playlist_row("ddddddddddd", "Not in the answer", true),
+            playlist_row("eeeeeeeeeee", "Plays too", false),
+        ]);
+        let answer = |ids: Vec<String>| async move {
+            assert_eq!(ids, ["bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);
+            Ok(queue_answer(&[("bbbbbbbbbbb", false), ("ccccccccccc", true)]))
+        };
+        let titles = |tracks: &[Track]| tracks.iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+        let mut page = rows.clone();
+        // YouTube said nothing of one.
+        assert!(!keep_playable(&mut page, false, answer).await);
+        let (tracks, set_ids, _) = list_page(arr(&page));
+        assert_eq!(titles(&tracks), ["Plays", "Greyed but plays", "Plays too"]);
         // Each song left keeps its own entry id.
-        assert_eq!(set_ids, [Some("set-aaaaaaaaaaa".to_owned()), Some("set-ccccccccccc".to_owned())]);
+        assert_eq!(set_ids, ["aaaaaaaaaaa", "ccccccccccc", "eeeeeeeeeee"].map(|id| Some(format!("set-{id}"))));
+        // The one that plays is a video, as the rows around it are.
+        assert!(tracks.iter().all(|t| t.video && !t.music_video));
+        // A later page's too.
+        let mut more = json!({"continuationContents": {"musicPlaylistShelfContinuation": {"contents": rows}}});
+        keep_playable(&mut more, false, answer).await;
+        let (tracks, set_ids, _) = playlist_continuation(&more, None).unwrap();
+        assert_eq!((titles(&tracks), set_ids.len()), (vec!["Plays".to_owned(), "Greyed but plays".to_owned(), "Plays too".to_owned()], 3));
+        // One that names its album is a song.
+        let mut song = json!([playlist_row("ccccccccccc", "A song", true)]);
+        song[0]["musicResponsiveListItemRenderer"]["flexColumns"][2]["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"] = json!([{"text": "Its album"}]);
+        assert!(keep_playable(&mut song, false, |_| async { Ok(queue_answer(&[("ccccccccccc", true)])) }).await);
+        assert!(!list_page(arr(&song)).0[0].video);
+        // No answer, or one that can't be read: none of them.
+        for failed in [None, Some(json!({})), Some(json!({"queueDatas": "?"}))] {
+            let mut page = rows.clone();
+            assert!(!keep_playable(&mut page, false, |_| std::future::ready(failed.clone().ok_or_else(|| anyhow::anyhow!("503")))).await);
+            assert_eq!(titles(&list_page(arr(&page)).0), ["Plays", "Plays too"]);
+        }
+        // Told that they don't play, or refused alone as a deleted video is, a row is checked.
+        for said in [queue_answer(&[("bbbbbbbbbbb", false)]), Value::Null] {
+            let mut page = json!([playlist_row("bbbbbbbbbbb", "Hidden", true)]);
+            assert!(keep_playable(&mut page, false, |_| std::future::ready(Ok(said.clone()))).await);
+            assert!(list_page(arr(&page)).0.is_empty());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn greyed_out_rows_are_only_asked_about_when_there_are_any_and_not_for_long() {
+        let mut page = json!([playlist_row("aaaaaaaaaaa", "Plays", false)]);
+        let before = page.clone();
+        for restricted in [false, true] {
+            assert!(keep_playable(&mut page, restricted, |_| async { panic!("asked about a page with no greyed out rows") }).await);
+        }
+        assert_eq!(page, before);
+        let mut page = json!([playlist_row("aaaaaaaaaaa", "Plays", false), playlist_row("bbbbbbbbbbb", "Greyed", true)]);
+        // Restricted Mode may be what greyed it out.
+        assert!(!keep_playable(&mut page, true, |_| async { panic!("asked in Restricted Mode") }).await);
+        assert_eq!(list_page(arr(&page)).0.len(), 1);
+        let asked = tokio::time::Instant::now();
+        assert!(!keep_playable(&mut page, false, |_| std::future::pending()).await);
+        assert_eq!(asked.elapsed().as_secs(), 4);
+        assert_eq!(list_page(arr(&page)).0.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_video_doesnt_hide_the_ones_asked_about_with_it() {
+        let ids: Vec<String> = (0..100).map(|i| format!("video{i:06}")).collect();
+        let asked = std::cell::Cell::new(0);
+        let check = async |gone: &[usize]| {
+            asked.set(0);
+            let ask = |lot: Vec<String>| {
+                asked.set(asked.get() + 1);
+                let refused = gone.iter().any(|&g| lot.contains(&ids[g]));
+                let videos: Vec<(&str, bool)> = lot.iter().map(|id| (id.as_str(), true)).collect();
+                std::future::ready(Ok(if refused { Value::Null } else { queue_answer(&videos) }))
+            };
+            let (mut playable, mut unchecked) = (HashSet::new(), ids.len());
+            which_play(ids.clone(), &mut playable, &mut unchecked, ask).await;
+            (playable, unchecked)
+        };
+        assert_eq!((check(&[]).await.0.len(), asked.get()), (100, 1));
+        for gone in [&[0][..], &[63], &[99], &[0, 99], &[37, 62]] {
+            let (playable, unchecked) = check(gone).await;
+            assert_eq!((playable.len(), unchecked), (100 - gone.len(), 0));
+            assert!(gone.iter().all(|&g| !playable.contains(&ids[g])));
+            assert!(asked.get() <= 27, "{} requests", asked.get());
+        }
+        // All of them gone: it gives up rather than ask for each.
+        let (playable, unchecked) = check(&(0..100).collect::<Vec<_>>()).await;
+        assert_eq!((playable.len(), unchecked, asked.get()), (0, 100, CHECKS_MAX));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_rows_confirmed_stay_when_the_others_checks_fail_or_take_too_long() {
+        let rows = json!([playlist_row("aaaaaaaaaaa", "First", true), playlist_row("bbbbbbbbbbb", "Second", true)]);
+        for slow in [false, true] {
+            // Refused together, then one plays and the other's answer doesn't come.
+            let ask = |lot: Vec<String>| async move {
+                match lot[..] {
+                    [_, _] => Ok(Value::Null),
+                    _ if lot[0] == "aaaaaaaaaaa" => Ok(queue_answer(&[("aaaaaaaaaaa", true)])),
+                    _ if slow => std::future::pending().await,
+                    _ => Err(anyhow::anyhow!("503")),
+                }
+            };
+            let mut page = rows.clone();
+            assert!(!keep_playable(&mut page, false, ask).await);
+            assert_eq!(list_page(arr(&page)).0.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["First"]);
+        }
     }
 
     #[test]

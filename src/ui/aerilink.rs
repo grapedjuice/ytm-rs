@@ -12,7 +12,7 @@ use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
-use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, play_id, saved_sources, valid_artist};
+use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Effects, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, play_id, saved_sources, thousandths, valid_artist};
 use crate::audio::Normalize;
 use crate::model::Track;
 use crate::remote::RepeatMode;
@@ -20,10 +20,10 @@ use crate::sources::{AddError, UserSource, shown};
 
 use super::hidden::Hidden;
 use super::lyrics_ask::STALLED;
-use super::pages::{divider, setting_row, settings_section, toggle};
+use super::pages::{divider, setting_row, setting_row_buttons, settings_section, toggle};
 use super::queue::Entry;
 use super::responses::remote_move;
-use super::song_sound::Eq;
+use super::song_sound::{Eq, Tempo};
 use super::widgets::pill;
 use super::{Action, App, Dialog, Repeat};
 
@@ -303,6 +303,11 @@ impl Phones {
         self.link.reached_at()
     }
 
+    /// The port it's reached on, for a firewall to let through.
+    pub(super) fn port(&self) -> Option<u16> {
+        self.link.port()
+    }
+
     pub(super) fn new_code(&self) {
         self.link.new_code();
     }
@@ -408,6 +413,31 @@ fn queue_number(entries: &[Entry], index: Option<usize>) -> u64 {
     }
     // As many bits as any JSON reader keeps.
     h.finish() >> 11
+}
+
+/// The speed and effects set here, as the phones are told. The pitch is only said to go with
+/// the speed or not: how low a transpose can go hangs on that.
+fn effects_body(tempo: Tempo) -> Value {
+    json!({
+        "speed": thousandths(tempo.speed),
+        "keep_pitch": tempo.keeps_pitch(),
+        "transpose": tempo.transpose,
+        "bass": tempo.bass,
+        "reverb": tempo.reverb,
+        "room": tempo.room.key(),
+    })
+}
+
+/// `now` with what a phone set.
+fn with_effects(now: Tempo, set: Effects) -> Tempo {
+    Tempo {
+        speed: set.speed.unwrap_or(now.speed),
+        transpose: set.transpose.unwrap_or(now.transpose),
+        bass: set.bass.unwrap_or(now.bass),
+        reverb: set.reverb.unwrap_or(now.reverb),
+        room: set.room.unwrap_or(now.room),
+        ..now
+    }
 }
 
 /// What the phones are told while the music is on one of them.
@@ -838,6 +868,15 @@ impl App {
             Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => self.queue.repeat = repeat_from(mode),
             Cmd::Volume(v) => self.audio.set_volume(v),
+            // Out of use, they'd be set unheard, and unseen on the phone.
+            Cmd::Effects(_) if self.jam.active() => return Err("jam"),
+            Cmd::Effects(_) if !self.tempo_on => return Err("off"),
+            Cmd::Effects(set) => {
+                self.set_tempo(with_effects(self.sound().tempo, set));
+                // Now, as the phone is told what came of it in this frame: a transpose may not
+                // go as low as it was asked to.
+                self.sync_tempo();
+            }
             Cmd::Seek(at) => {
                 let len = self.seek_length();
                 if self.current().is_none() || len <= 0.0 {
@@ -1001,7 +1040,10 @@ impl App {
         }) else {
             return;
         };
-        let speed = (f64::from(self.audio.status.speed()) * 1000.0).round() / 1000.0;
+        if self.tempo_on {
+            body.insert("effects".into(), effects_body(self.sound().tempo));
+        }
+        let speed = thousandths(self.audio.status.speed());
         if speed != 1.0 {
             body.insert("speed".into(), speed.into());
         }
@@ -1661,7 +1703,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         }
         divider(ui);
         let mut pair = false;
-        setting_row(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), |ui| {
+        setting_row_buttons(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), &[tr!("settings-link-show-code")], |ui| {
             pair = pill(ui, tr!("settings-link-show-code"), None, false).clicked();
         });
         if pair {
@@ -1790,6 +1832,20 @@ mod tests {
     fn what_a_phone_is_asked_is_numbered_from_one() {
         let mut connected = vec![phone(3), phone(4)];
         assert_eq!([3, 3, 4, 5].map(|serial| next_number(&mut connected, serial)), [Some(1), Some(2), Some(1), None]);
+    }
+
+    #[test]
+    fn a_phone_sets_only_the_effects_it_names() {
+        use crate::audio::reverb::RoomSize;
+        let now = Tempo { speed: 0.85, transpose: 2, reverb: 55, room: RoomSize::Hall, bass: 30, pitch_follows: true, ..Tempo::default() };
+        assert_eq!(with_effects(now, Effects::default()), now);
+        assert_eq!(with_effects(now, Effects { bass: Some(0), ..Effects::default() }), Tempo { bass: 0, ..now });
+        // The phone's Back to normal leaves the room, which is a taste.
+        let normal = Effects { speed: Some(1.0), transpose: Some(0), bass: Some(0), reverb: Some(0), room: None };
+        assert_eq!(with_effects(now, normal), Tempo { pitch_follows: true, ..now.normal() });
+        // As the phone's own tests read it.
+        let told = json!({ "speed": 0.85, "keep_pitch": false, "transpose": 2, "bass": 30, "reverb": 55, "room": "hall" });
+        assert_eq!(effects_body(now), told);
     }
 
     /// How many times a phone that counts at `counted` is told of a song, with a look every

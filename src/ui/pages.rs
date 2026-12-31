@@ -3377,7 +3377,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
         if app.logged_in {
             let name = app.account_name.clone().unwrap_or_else(|| "YouTube Music".to_owned());
             let desc = if cfg!(windows) { tr!("settings-signed-in-desc") } else { tr!("settings-signed-in-desc-system") };
-            setting_row(ui, &name, Some(desc), |ui| {
+            setting_row_buttons(ui, &name, Some(desc), &[tr!("settings-sign-out")], |ui| {
                 sign_out = pill(ui, tr!("settings-sign-out"), Some(icon::LOG_OUT), false).clicked();
             });
             // Also with one, when the one in use isn't it (a brand channel since deleted).
@@ -3398,7 +3398,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                 }
             });
         } else {
-            setting_row(ui, tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), |ui| {
+            setting_row_buttons(ui, tr!("settings-not-signed-in"), Some(tr!("settings-not-signed-in-desc")), &[tr!("settings-sign-in-with-google")], |ui| {
                 if busy {
                     widgets::loader(ui);
                 } else {
@@ -3406,7 +3406,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                 }
             });
             divider(ui);
-            setting_row(ui, tr!("settings-sign-in-with-cookies"), Some(tr!("settings-sign-in-with-cookies-desc")), |ui| {
+            setting_row_buttons(ui, tr!("settings-sign-in-with-cookies"), Some(tr!("settings-sign-in-with-cookies-desc")), &[tr!("settings-paste-cookies")], |ui| {
                 if pill(ui, tr!("settings-paste-cookies"), None, false).clicked() {
                     app.cookie_import_open = !app.cookie_import_open;
                 }
@@ -3662,7 +3662,7 @@ fn source_rows(ui: &mut Ui, list: &[crate::sources::UserSource], test: &super::S
     let (mut change, mut try_out) = (None, None);
     let testing = matches!(test, Some((_, None)));
     for (i, s) in list.iter().enumerate() {
-        let row = setting_row_response(ui, &s.name, Some(&s.host()), 320.0, |ui| {
+        let row = setting_row_response(ui, &s.name, Some(&s.host()), &[], 320.0, |ui| {
             let mut on = s.enabled;
             if toggle(ui, &mut on, &s.name).changed() {
                 change = Some(SourceChange::Switch(i, on));
@@ -4047,7 +4047,7 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
 fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
         let folder = crate::downloads::folder().display().to_string();
-        setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
+        setting_row_buttons(ui, tr!("settings-download-folder"), Some(&folder), &[tr!("settings-change"), tr!("settings-open")], |ui| {
             if pill(ui, tr!("settings-change"), None, false).clicked() {
                 crate::downloads::pick_folder(ui.ctx());
             }
@@ -4205,7 +4205,7 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
             Some(n) => crate::cache::size_text(n),
             None => tr!("settings-measuring").to_owned(),
         };
-        setting_row(ui, tr!("settings-cache"), Some(&desc), |ui| {
+        setting_row_buttons(ui, tr!("settings-cache"), Some(&desc), &[tr!("settings-clear-cache")], |ui| {
             if pill(ui, tr!("settings-clear-cache"), None, false).clicked() && !clearing {
                 app.dialog = Some(super::Dialog::ConfirmClearCache);
             }
@@ -4248,7 +4248,7 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        setting_row(ui, tr!("settings-history-data"), None, |ui| {
+        setting_row_buttons(ui, tr!("settings-history-data"), None, &[tr!("settings-clear-history"), tr!("settings-export-history")], |ui| {
             if pill(ui, tr!("settings-clear-history"), None, false).clicked() {
                 app.dialog = Some(super::Dialog::ConfirmClearHistory);
             }
@@ -4542,7 +4542,8 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
             } else {
                 tr!("settings-accent-desc").to_owned()
             };
-            setting_row(ui, tr!("settings-accent-colour"), Some(&desc), |ui| {
+            let button = if app.accent_source == AccentSource::File { tr!("settings-edit-file") } else { "" };
+            setting_row_buttons(ui, tr!("settings-accent-colour"), Some(&desc), &[button], |ui| {
                 let btn = dropdown_button(ui, app.accent_source.label(), 120.0, tr!("settings-accent-colour"));
                 let mut pick = None;
                 widgets::menu_popup(&btn).show(|ui| {
@@ -4718,6 +4719,24 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-up-next-beside-lyrics"), Some(tr!("settings-up-next-beside-lyrics-desc")), |ui| {
             toggle(ui, &mut app.np_queue_beside, tr!("settings-up-next-beside-lyrics"));
+        });
+        divider(ui);
+        let title = tr!("settings-np-look");
+        setting_row(ui, title, Some(tr!("settings-np-look-desc")), |ui| {
+            let btn = dropdown_button(ui, app.np_look.name(), 160.0, title);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for look in super::np_controls::Look::ALL {
+                    if option_row(ui, look.name(), look == app.np_look).clicked() {
+                        app.np_look = look;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-np-rest"), Some(tr!("settings-np-rest-desc")), |ui| {
+            toggle(ui, &mut app.np_rest, tr!("settings-np-rest"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-lyrics-hide-bar"), Some(tr!("settings-lyrics-hide-bar-desc")), |ui| {
@@ -5211,7 +5230,7 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
-        setting_row(ui, tr!("settings-settings-file"), Some(tr!("settings-settings-file-desc")), |ui| {
+        setting_row_buttons(ui, tr!("settings-settings-file"), Some(tr!("settings-settings-file-desc")), &[tr!("settings-import-settings"), tr!("settings-export-settings")], |ui| {
             if pill(ui, tr!("settings-import-settings"), None, false).clicked() {
                 app.pick_settings_import(ui.ctx());
             }
@@ -5411,7 +5430,8 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
             None => tr!("settings-lastfm-desc").to_owned(),
         };
         let (mut connect, mut disconnect) = (false, false);
-        setting_row(ui, "Last.fm", Some(&desc), |ui| {
+        let button = if app.lastfm_user.is_some() { tr!("settings-disconnect") } else if available { tr!("settings-connect") } else { "" };
+        setting_row_buttons(ui, "Last.fm", Some(&desc), &[button], |ui| {
             if app.lastfm_user.is_some() {
                 disconnect = pill(ui, tr!("settings-disconnect"), None, false).clicked();
             } else if busy {
@@ -5435,7 +5455,8 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         };
         let (mut connect, mut disconnect) = (false, false);
         let typed = !app.listenbrainz_token.trim().is_empty();
-        setting_row(ui, "ListenBrainz", Some(&desc), |ui| {
+        let button = if app.listenbrainz_user.is_some() { tr!("settings-disconnect") } else { tr!("settings-connect") };
+        setting_row_buttons(ui, "ListenBrainz", Some(&desc), &[button], |ui| {
             if app.listenbrainz_user.is_some() {
                 disconnect = pill(ui, tr!("settings-disconnect"), None, false).clicked();
             } else if busy {
@@ -5445,7 +5466,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
             }
         });
         // Shown with its row in a search.
-        if app.listenbrainz_user.is_none() && filter_hit(&format!("ListenBrainz {desc}")) {
+        if app.listenbrainz_user.is_none() && filter_hit(&format!("ListenBrainz {desc} {button}")) {
             let resp = super::text_field(ui, tr!("settings-user-token"), &mut app.listenbrainz_token, false, tr!("settings-listenbrainz-token-hint"));
             connect |= typed && !busy && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.horizontal(|ui| {
@@ -5477,6 +5498,17 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
     app.remote_enabled = remote_enabled;
     app.remote_playlists_enabled = remote_playlists_enabled;
     super::aerilink::settings(app, ui);
+}
+
+/// The button a search finds the update status by. "Check now" also while the loader is in its
+/// place: the row would vanish from the search at the click.
+fn update_button(state: Option<&crate::update::State>) -> &'static str {
+    use crate::update::State;
+    match state {
+        Some(State::Ready { .. }) => tr!("settings-restart-to-update"),
+        Some(State::Available { .. }) if !crate::update::flatpak() => tr!("settings-download"),
+        _ => tr!("settings-check-now"),
+    }
 }
 
 /// Settings › Updates.
@@ -5531,7 +5563,8 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             });
             divider(ui);
         }
-        setting_row(ui, tr!("settings-status"), Some(&status), |ui| {
+        let button = if installed { update_button(state.as_ref()) } else { "" };
+        setting_row_buttons(ui, tr!("settings-status"), Some(&status), &[button], |ui| {
             if !installed {
                 return;
             }
@@ -5659,7 +5692,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         // The row only senses hover, so it's no extra Tab stop: the pill is the one for
         // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
-        let row = setting_row_response(ui, &format!("Aeri {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
+        let row = setting_row_response(ui, &format!("Aeri {version}"), Some(tr!("settings-about-tagline")), &[tr!("settings-copy")], 210.0, |ui| {
             let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
             (copy, on_pill) = (p.clicked(), p.contains_pointer());
         });
@@ -5686,7 +5719,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
             app.toast(tr!("settings-version-copied"));
         }
         divider(ui);
-        setting_row(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), |ui| {
+        setting_row_buttons(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), &[tr!("settings-open")], |ui| {
             if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
                 crate::downloads::open_dir(&crate::data_dir());
             }
@@ -5888,7 +5921,7 @@ fn network(app: &mut App, ui: &mut Ui) {
         Some(None) => tr!("settings-checking").to_owned(),
         None => tr!("settings-proxy-test-desc").to_owned(),
     };
-    setting_row(ui, tr!("settings-test-connection"), Some(&desc), |ui| {
+    setting_row_buttons(ui, tr!("settings-test-connection"), Some(&desc), &[tr!("settings-test")], |ui| {
         if matches!(result, Some(None)) {
             widgets::loader(ui);
         } else if pill(ui, tr!("settings-test"), None, false).clicked() {
@@ -6594,7 +6627,7 @@ fn settings_remembered(app: &mut App, ui: &mut Ui) {
         }
         if count > 1 {
             divider(ui);
-            setting_row(ui, &tr!("settings-remembered-count", count = count), None, |ui| {
+            setting_row_buttons(ui, &tr!("settings-remembered-count", count = count), None, &[tr!("settings-remembered-forget-all")], |ui| {
                 if widgets::pill(ui, tr!("settings-remembered-forget-all"), None, false).clicked() {
                     app.forget_all_songs();
                 }
@@ -6935,14 +6968,19 @@ pub(super) fn setting_row(ui: &mut Ui, title: &str, desc: Option<&str>, control:
     setting_row_wide(ui, title, desc, 210.0, control);
 }
 
+/// A settings row that a search also finds by the labels of its `buttons`.
+pub(super) fn setting_row_buttons(ui: &mut Ui, title: &str, desc: Option<&str>, buttons: &[&str], control: impl FnOnce(&mut Ui)) {
+    setting_row_response(ui, title, desc, buttons, 210.0, control);
+}
+
 /// A settings row whose controls take `control_w` rather than one control's 210.
 pub(super) fn setting_row_wide(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) {
-    setting_row_response(ui, title, desc, control_w, control);
+    setting_row_response(ui, title, desc, &[], control_w, control);
 }
 
 /// A settings row, and its hover response; `None` when a search leaves it out.
-fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
-    if !filter_show(ui, &format!("{title} {}", desc.unwrap_or_default())) {
+fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, buttons: &[&str], control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
+    if !filter_show(ui, &format!("{title} {} {}", desc.unwrap_or_default(), buttons.join(" "))) {
         return None;
     }
     let w = ui.available_width();
@@ -7553,7 +7591,7 @@ mod settings_search_tests {
             FILTER.set(SettingsFilter { words: words(q), ..Default::default() });
             let top = ui.cursor().top();
             settings_section(ui, "Window", None, None, |ui| {
-                setting_row(ui, "Close to tray", Some("Keeps the music playing."), |_| ran = true);
+                setting_row_buttons(ui, "Close to tray", Some("Keeps the music playing."), &["Hide now", "Quit"], |_| ran = true);
             });
             height = ui.cursor().top() - top;
             FILTER.take();
@@ -7574,6 +7612,26 @@ mod settings_search_tests {
         let (ran, height) = section_with_a_row("music");
         assert!(ran);
         assert!(height > 60.0, "the heading and the row need room, got {height}");
+    }
+
+    #[test]
+    fn a_row_is_found_by_its_buttons() {
+        for q in ["hide now", "QUIT", "tray quit", "window hide", "hid"] {
+            assert!(section_with_a_row(q).0, "{q}");
+        }
+        assert!(!section_with_a_row("quit discord").0);
+    }
+
+    #[test]
+    fn check_now_still_finds_the_row_while_it_checks() {
+        use crate::update::State;
+        let version = || "1.0.0".to_owned();
+        let check = tr!("settings-check-now");
+        for state in [State::Idle, State::Checking, State::Downloading { version: version(), percent: 5 }, State::UpToDate, State::Failed(String::new())] {
+            assert_eq!(update_button(Some(&state)), check);
+        }
+        let ready = State::Ready { version: version(), installer: Default::default() };
+        assert_eq!(update_button(Some(&ready)), tr!("settings-restart-to-update"));
     }
 
     #[test]

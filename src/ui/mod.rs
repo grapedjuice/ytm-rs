@@ -35,6 +35,7 @@ mod mini;
 mod move_downloads;
 mod notes;
 mod presence;
+mod np_controls;
 mod nowplaying;
 mod offline_playlists;
 mod pace;
@@ -972,6 +973,9 @@ pub struct App {
     /// The video on show or on its way, by id. Its lookup goes on while the `Arc` is here.
     video: Option<(String, Option<crate::video::Player>, std::sync::Arc<()>)>,
     video_frame: Option<egui::TextureHandle>,
+    /// The size of the latest video looked up, by id: its place has the video's shape before
+    /// the first picture is here, and when it's switched back to.
+    video_size: Option<(String, egui::Vec2)>,
     /// Full screen fills the screen with the video, past the black bars that came with it.
     video_fill: bool,
     /// The video's picture inside those bars, as a fraction of the frame, widened frame by
@@ -1111,6 +1115,23 @@ pub struct App {
     lyrics_hide_bar: bool,
     bar_away: f32,
     bar_held: f64,
+    /// How Now playing shows the song, as picked, and as shown: it goes over to a new one
+    /// through a fade (`np_controls::settle_look`), this far through it.
+    np_look: np_controls::Look,
+    np_look_shown: np_controls::Look,
+    np_look_fade: f32,
+    /// Settings › Appearance: Now playing's controls leave once nothing moves.
+    np_rest: bool,
+    /// How much of them shows (`np_controls::rest`).
+    np_controls: f32,
+    /// The same with full screen's own way counted in: what its header, and the buttons over
+    /// its lists, fade by (`nowplaying::body`).
+    np_shown: f32,
+    /// The room they leave above and below the panel, as they go.
+    np_room: [f32; 2],
+    /// Where its tabs are, over the panel. `None`: there's no room for them there, and they're
+    /// among the header's buttons.
+    np_tabs: Option<egui::Rect>,
     /// Now playing's cover goes without the song's title and artist while lyrics show.
     lyrics_hide_title: bool,
     /// Now playing has the room for that, open or not, as of the last frame.
@@ -1285,6 +1306,9 @@ pub struct App {
     lyrics_full_rate: bool,
     /// The last frame's lyrics asked for the next at the screen's rate: `frame_pace` doesn't hold it.
     full_rate_frame: bool,
+    /// A song plays and something on screen has the window past a still page's frame rate:
+    /// the sidebar's bars move along, without asking for that rate themselves.
+    quick_frames: bool,
     lyric_prefs: lyric_prefs::Prefs,
     lyric_view: karaoke::View,
     lyric_clock: lyric_prefs::Clock,
@@ -1859,6 +1883,7 @@ impl App {
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
+            video_size: None,
             video_fill: get("video_fill").is_some_and(|v| v == "1"),
             video_content: None,
             video_content_at: 0.0,
@@ -2008,6 +2033,14 @@ impl App {
             np_queue_beside: get("np_queue_beside").is_some_and(|v| v == "1"),
             np_playlist: get("np_playlist").is_some_and(|v| v == "1"),
             lyrics_hide_bar: get("lyrics_hide_bar").is_some_and(|v| v == "1"),
+            np_look: get("np_look").map(|k| np_controls::Look::from_key(&k)).unwrap_or_default(),
+            np_look_shown: get("np_look").map(|k| np_controls::Look::from_key(&k)).unwrap_or_default(),
+            np_look_fade: 1.0,
+            np_rest: get("np_rest").is_none_or(|v| v == "1"),
+            np_controls: 1.0,
+            np_shown: 1.0,
+            np_room: [0.0; 2],
+            np_tabs: None,
             bar_away: 0.0,
             bar_held: 0.0,
             lyrics_hide_title: get("lyrics_hide_title").is_some_and(|v| v == "1"),
@@ -2108,6 +2141,7 @@ impl App {
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
             lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
             full_rate_frame: false,
+            quick_frames: false,
             lyric_prefs: {
                 // Downloaded files' lyrics follow the same source order and picks.
                 let p = lyric_prefs::Prefs::load(&get);
@@ -2670,6 +2704,11 @@ impl App {
         crate::preset::active()
     }
 
+    /// The theme as Now playing draws it: with the look picked there over it.
+    fn np_look(&self) -> &'static crate::preset::Preset {
+        self.np_look_shown.over(self.look())
+    }
+
     fn sync_look(&self) {
         if crate::preset::active().id != self.theme_id {
             crate::preset::set_active(&self.theme_id);
@@ -2736,8 +2775,16 @@ impl App {
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
 
+    /// How far the player bar has left the window, 0 to 1: faded out with Now playing's controls,
+    /// or slid away on the lyrics.
+    fn bar_gone(&self) -> f32 {
+        let faded = if self.np_controls <= 0.02 { 1.0 } else { 1.0 - self.np_controls };
+        self.bar_away.max(faded)
+    }
+
     /// What now playing leaves the player bar at its bottom.
     fn np_bar_height(&self) -> f32 {
+        // Fading out with the other controls it leaves its place empty: nothing moves for it.
         if self.fullscreen { 0.0 } else { self.bar_height() * (1.0 - self.bar_away) }
     }
 
@@ -3145,10 +3192,16 @@ impl eframe::App for App {
             self.drop_cover_clip(now);
         }
         // Picture in picture goes on with the video, on the way there and back included.
-        if (self.window_hidden || (self.mini.busy() && !mini::video_active())) && self.video.take().is_some() {
-            self.video_frame = None;
+        if self.window_hidden || (self.mini.busy() && !mini::video_active()) {
+            // On its own: it outlasts the video while it fades out.
             self.glow = None;
-            self.restore_art();
+            if self.video.take().is_some() {
+                self.video_frame = None;
+                self.restore_art();
+            }
+        } else if self.mini.busy() && self.shown_video().is_none() {
+            // Come to a song in there: nothing draws the light, so it wouldn't fade out.
+            self.glow = None;
         }
         self.sync_remote(ctx);
         self.sync_phones(ctx);
@@ -3211,6 +3264,8 @@ impl eframe::App for App {
         let playing = self.playing();
         // Not with nothing to show (a jam's empty room): it would be opening forever.
         let np_shown = self.np_open && self.current().is_some();
+        // Here, not where the microphone is drawn: that isn't there in every frame.
+        sing::settle_download(self, ctx, np_shown);
         let np_progress = theme::anim_bool_timed(
             ctx,
             "np-open",
@@ -3219,6 +3274,7 @@ impl eframe::App for App {
         )
         .min(1.0);
         let np_transition = (np_shown && np_progress < 1.0) || (!np_shown && np_progress > 0.0);
+        self.quick_frames = false;
         if self.window_hidden {
             // In the tray, minimized or covered: nothing to draw, only the player
             // bookkeeping. The audio thread's events wake it; what goes by the clock asks
@@ -3228,7 +3284,9 @@ impl eframe::App for App {
             }
         } else if np_transition || playing {
             let still = !np_transition && !self.np_open && !self.mini.busy() && !widgets::equalizer_shown(ctx) && !shell::browse_moves(self);
-            pace::repaint_after(ctx, pace::playback_gap(self.high_refresh, still));
+            let gap = pace::playback_gap(self.high_refresh, still);
+            self.quick_frames = playing && gap < pace::STILL_GAP;
+            pace::repaint_after(ctx, gap);
         } else if self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -3408,8 +3466,13 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
+        np_controls::rest(self, &ctx, now);
+        np_controls::settle_look(self, &ctx, now);
         nowplaying::tuck_bar(self, &ctx, now);
-        let tucked = egui::vec2(0.0, self.bar_height() * self.bar_away);
+        // Sinking a little as it fades, and out of the window once it's gone: a tap where a
+        // button was only brings it back.
+        let faded = if self.np_controls <= 0.02 { self.bar_height() } else { 12.0 * (1.0 - self.np_controls) };
+        let tucked = egui::vec2(0.0, (self.bar_height() * self.bar_away).max(faded));
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
         let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
@@ -3450,6 +3513,7 @@ impl eframe::App for App {
                         Some(layer) => {
                             let r = ui.max_rect().translate(tucked);
                             let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                            bar.multiply_opacity(self.np_controls);
                             bar.painter().add(frame.paint(r));
                             bar_layer_state(&ctx, layer, r);
                             shell::player_bar(self, &mut bar, now)
@@ -3617,6 +3681,7 @@ impl eframe::App for App {
             }
             let mut bar = ui.new_child(builder);
             bar.set_clip_rect(screen);
+            bar.multiply_opacity(self.np_controls);
             let pages = theme::set_mode(&ctx, bar_light);
             if bar_light != light {
                 bar.style_mut().visuals = ctx.global_style().visuals.clone();
@@ -3652,12 +3717,12 @@ impl eframe::App for App {
             nowplaying::overlay(self, &ctx, now);
         } else {
             nowplaying::note_beside_room(self, &ctx);
+            self.glow = None;
             if self.cover_clip.is_some() || self.video.is_some() {
                 // Now playing's closed, and its own cleanup only runs while it's drawn.
                 self.drop_cover_clip(now);
                 self.video = None;
                 self.video_frame = None;
-                self.glow = None;
                 self.restore_art();
             }
         }
@@ -3688,7 +3753,11 @@ impl eframe::App for App {
         // Whether anything took the autoscroll's nudge, and its marker over everything.
         self.autoscroll.after_frame(&ctx);
         // Last, so it wins over whatever pointer a hover asked for.
-        pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
+        pointer_hide::after_frame(&ctx, self.fullscreen, self.dialog.is_some(), self.autoscroll.active(), now);
+        // The pointer goes with Now playing's controls.
+        if self.np_controls <= 0.02 && ctx.input(|i| i.pointer.hover_pos().is_some()) {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
+        }
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
@@ -3981,6 +4050,8 @@ impl App {
         storage.set_string("np_queue_beside", b(self.np_queue_beside));
         storage.set_string("np_playlist", b(self.np_playlist));
         storage.set_string("lyrics_hide_bar", b(self.lyrics_hide_bar));
+        storage.set_string("np_look", self.np_look.key().to_owned());
+        storage.set_string("np_rest", b(self.np_rest));
         storage.set_string("lyrics_hide_title", b(self.lyrics_hide_title));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("visualizer", b(self.visualizer));
@@ -4373,6 +4444,30 @@ struct SavedGeometry {
     outer_position_pixels: Option<egui::Pos2>,
     scale_factor: f32,
     inner_size_points: egui::Vec2,
+}
+
+impl SavedWindow {
+    /// Its normal place in physical pixels. None in full screen, which is on a monitor
+    /// of its own.
+    fn place(&self, zoom: f32) -> Option<egui::Rect> {
+        let g = &self.normal_geometry;
+        let pos = g.outer_position_pixels.filter(|_| !self.fullscreen)?;
+        Some(egui::Rect::from_min_size(pos, g.inner_size_points * g.scale_factor * zoom))
+    }
+}
+
+/// Before the first frame: a window eframe opened on another monitor than its saved place is
+/// on goes back there. eframe counts the saved size at each monitor's own scale when it looks
+/// for the one the window was on, so a TV at 300% beside it can win (#1580). Nothing where
+/// that monitor is gone, or where the app can't ask (not Windows).
+pub fn open_on_own_monitor(storage: Option<&dyn eframe::Storage>, zoom: f32) {
+    let Some(w) = storage.and_then(|s| eframe::get_value::<SavedWindow>(s, "window")) else { return };
+    let Some(place) = w.place(zoom) else { return };
+    let (Some(area), Some(here)) = (crate::fullscreen::work_area_at(place), crate::fullscreen::work_area()) else { return };
+    if area != here {
+        log::info!("window opened on {here:?}, but its place {place:?} is on {area:?}; moving it there");
+        crate::fullscreen::move_to_monitor(area, place, w.normal_geometry.inner_size_points * zoom, w.maximized);
+    }
 }
 
 /// eframe notes a window's normal place only when it saves, and keeps that one while the
@@ -4786,7 +4881,7 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::{centered_in, keep_maximized_on, reset_size, too_big};
+    use super::{SavedWindow, centered_in, keep_maximized_on, reset_size, too_big};
     use eframe::Storage as _;
     use egui::{Rect, pos2, vec2};
 
@@ -4830,6 +4925,20 @@ mod window_tests {
             keep_maximized_on(&mut s, area);
             assert_eq!(s.get_string("window"), Some(window));
         }
+    }
+
+    #[test]
+    fn a_saved_place_is_in_pixels_at_its_own_scale_and_zoom() {
+        let saved = |pos: &str, fullscreen: bool| {
+            let mut s = Strings::default();
+            s.set_string("window", format!("(normal_geometry:(outer_position_pixels:{pos},scale_factor:1.5,inner_size_points:(x:1200.0,y:780.0)),fullscreen:{fullscreen},maximized:false)"));
+            eframe::get_value::<SavedWindow>(&s, "window").unwrap()
+        };
+        let at = "Some((x:-19.0,y:36.0))";
+        assert_eq!(saved(at, false).place(1.0), Some(Rect::from_min_size(pos2(-19.0, 36.0), vec2(1800.0, 1170.0))));
+        assert_eq!(saved(at, false).place(2.0).map(|r| r.size()), Some(vec2(3600.0, 2340.0)));
+        assert_eq!(saved(at, true).place(1.0), None);
+        assert_eq!(saved("None", false).place(1.0), None);
     }
 
     #[test]

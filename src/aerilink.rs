@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use base64::Engine;
@@ -49,7 +49,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
 use crate::airplay::pair::{self, Cipher};
-use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
+use crate::audio::reverb::RoomSize;
+use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
 use crate::model::Track;
 use crate::remote::RepeatMode;
 
@@ -271,6 +272,18 @@ pub enum Cmd {
     /// So it ends up at `to`.
     Move { from: usize, to: usize, id: String },
     Add { track: Box<Track>, next: bool },
+    Effects(Effects),
+}
+
+/// The speed and effects to set, which only a phone asks for (`Caps::effects`). `None`: left
+/// as it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Effects {
+    pub speed: Option<f32>,
+    pub transpose: Option<i32>,
+    pub bass: Option<u8>,
+    pub reverb: Option<u8>,
+    pub room: Option<RoomSize>,
 }
 
 /// A queue handed over, to play on from where it was.
@@ -392,6 +405,8 @@ struct Shared {
     sessions: Mutex<Vec<Session>>,
     /// Where this computer is reached, as it's typed on a phone that doesn't list it.
     reached_at: Mutex<Vec<String>>,
+    /// The port it listens on, once it does.
+    port: OnceLock<u16>,
     /// Whether the app keeps the listening history: off, it's shared with no phone.
     keeps_plays: AtomicBool,
     /// One long sum at a time (`compute`).
@@ -642,6 +657,7 @@ impl Link {
             code: Mutex::default(),
             sessions: Mutex::default(),
             reached_at: Mutex::default(),
+            port: OnceLock::new(),
             keeps_plays: AtomicBool::new(self.keeps_plays),
             sums: Arc::new(Semaphore::new(1)),
             state: watch::Sender::default(),
@@ -736,6 +752,12 @@ impl Link {
     /// Where this computer is reached, to type on a phone that doesn't list it.
     pub fn reached_at(&self) -> Vec<String> {
         self.shared().map(|s| lock(&s.reached_at).clone()).unwrap_or_default()
+    }
+
+    /// The port phones connect to: [`PORT`], or another one if that was taken. `None` while it
+    /// doesn't listen.
+    pub fn port(&self) -> Option<u16> {
+        self.shared()?.port.get().copied()
     }
 
     /// Whether any phone is paired.
@@ -1050,6 +1072,9 @@ impl Lines {
 }
 
 async fn accept(listener: TcpListener, shared: Arc<Shared>) {
+    if let Ok(at) = listener.local_addr() {
+        let _ = shared.port.set(at.port());
+    }
     let lines = Arc::new(Mutex::new(Lines { said: 0, since: Instant::now() }));
     let (all, unproven) = (Arc::new(Semaphore::new(CONNECTIONS)), Arc::new(Semaphore::new(UNPROVEN)));
     // Dropped with this, and every connection with it.
@@ -1427,6 +1452,8 @@ struct Caps {
     come: bool,
     /// Each controls the other, not only the phone this computer. Only with `remote` and `play`.
     control: bool,
+    /// The phone shows the speed and effects the state has, and can change them.
+    effects: bool,
     kinds: Vec<Kind>,
     /// How far the phone's clock is ahead of this computer's (ms).
     ahead: i64,
@@ -1466,7 +1493,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     // Each way has a count of its own, so two of them, each used one way, are one.
     let mut mouth = Mouth { write, cipher: Cipher::with(d2p, p2d), last: Instant::now() };
     let mut ear = Ear { read, cipher: Cipher::with(d2p, p2d), raw: Vec::new(), plain: Vec::new() };
-    let mut caps = vec!["remote", "play", "speed", "come", "control"];
+    let mut caps = vec!["remote", "play", "speed", "come", "control", "effects"];
     caps.extend(Kind::ALL.into_iter().filter(|k| match k {
         Kind::Sources => known.share_sources,
         Kind::Plays => known.share_plays,
@@ -1486,7 +1513,7 @@ async fn open(first: &Said, read: OwnedReadHalf, mut write: OwnedWriteHalf, shar
     let clock = hello.get("now").and_then(Value::as_i64).unwrap_or_default();
     let ahead = clock.saturating_sub_unsigned(crate::unix_ms());
     let (remote, play) = (both("remote"), both("play"));
-    let caps = Caps { remote, play, speed: both("speed"), come: play && both("come"), control: remote && play && both("control"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
+    let caps = Caps { remote, play, speed: both("speed"), come: play && both("come"), control: remote && play && both("control"), effects: remote && both("effects"), kinds: Kind::ALL.into_iter().filter(|k| both(k.key())).collect(), ahead };
     let name = phone_name(&hello);
     Ok(Proven { ear, mouth, id, name, known, caps })
 }
@@ -1601,10 +1628,31 @@ pub fn cmd_message(n: u64, cmd: &Cmd) -> Value {
         Cmd::Remove { index, id } => json!({ "k": "remove", "index": index, "id": id }),
         Cmd::Move { from, to, id } => json!({ "k": "move", "from": from, "to": to, "id": id }),
         Cmd::Add { track, next } => json!({ "k": "add", "track": track, "next": next }),
+        Cmd::Effects(e) => {
+            let mut message = json!({ "k": "effects" });
+            let fields = [
+                ("speed", e.speed.map(|v| thousandths(v).into())),
+                ("transpose", e.transpose.map(Value::from)),
+                ("bass", e.bass.map(Value::from)),
+                ("reverb", e.reverb.map(Value::from)),
+                ("room", e.room.map(|r| r.key().into())),
+            ];
+            for (key, value) in fields {
+                if let Some(value) = value {
+                    message[key] = value;
+                }
+            }
+            message
+        }
     };
     message["t"] = "cmd".into();
     message["n"] = n.into();
     message
+}
+
+/// A speed, as it's sent: the digits of an `f32` would go on past it.
+pub fn thousandths(speed: f32) -> f64 {
+    (f64::from(speed) * 1000.0).round() / 1000.0
 }
 
 /// Asks a phone whether it's still there: a command it doesn't know, which it says with a `no`,
@@ -1673,7 +1721,7 @@ fn ask(mut said: Said, caps: &Caps) -> Option<Ask> {
     match t.as_str()? {
         "cmd" if caps.remote => {
             let n = n?;
-            Some(cmd(said, caps.control).map_or(Ask::Bad { n }, |cmd| Ask::Cmd { n, cmd }))
+            Some(cmd(said, caps).map_or(Ask::Bad { n }, |cmd| Ask::Cmd { n, cmd }))
         }
         // An answer. One that can't be read is as good as none, and whoever waits is told so.
         "give" if caps.control && n.is_none() => {
@@ -1815,12 +1863,11 @@ fn songs(mut said: Said) -> Option<Ask> {
     Some(Ask::Songs { number, items })
 }
 
-/// `control`: the two control each other, and the music can be said to have moved.
-fn cmd(mut said: Said, control: bool) -> Option<Cmd> {
+fn cmd(mut said: Said, caps: &Caps) -> Option<Cmd> {
     let id = |said: &Said| said.get("id")?.as_str().map(str::to_owned);
     Some(match said.get("k")?.as_str()? {
         "play" => Cmd::Play,
-        "pause" => Cmd::Pause { moved: control && flag(&said, "moved").unwrap_or(false) },
+        "pause" => Cmd::Pause { moved: caps.control && flag(&said, "moved").unwrap_or(false) },
         "next" => Cmd::Next,
         "prev" => Cmd::Prev,
         "shuffle" => Cmd::Shuffle,
@@ -1833,8 +1880,28 @@ fn cmd(mut said: Said, control: bool) -> Option<Cmd> {
         "remove" => Cmd::Remove { index: index(&said, "index")?, id: id(&said)? },
         "move" => Cmd::Move { from: index(&said, "from")?, to: index(&said, "to")?, id: id(&said)? },
         "add" => Cmd::Add { next: said.get("next").and_then(Value::as_bool).unwrap_or(false), track: Box::new(track(said.remove("track")?)?) },
+        "effects" if caps.effects => Cmd::Effects(effects(&said)?),
         _ => return None,
     })
+}
+
+/// Only what's in it is set. `None`: that's nothing, or there's something wrong in it.
+fn effects(said: &Said) -> Option<Effects> {
+    let amount = |said: &Said, key: &str| Some(Some(said.get(key)?.as_u64().filter(|v| *v <= 100)? as u8));
+    let set = Effects {
+        speed: or(said, "speed", None, |said, key| Some(Some(speed(said, key)? as f32)))?,
+        transpose: or(said, "transpose", None, |said, key| {
+            let max = i64::from(MAX_SEMITONES);
+            Some(Some(said.get(key)?.as_i64().filter(|n| (-max..=max).contains(n))? as i32))
+        })?,
+        bass: or(said, "bass", None, amount)?,
+        reverb: or(said, "reverb", None, amount)?,
+        room: or(said, "room", None, |said, key| {
+            let key = said.get(key)?.as_str()?;
+            Some(Some(RoomSize::ALL.into_iter().find(|r| r.key() == key)?))
+        })?,
+    };
+    (set != Effects::default()).then_some(set)
 }
 
 fn give(mut said: Said) -> Option<Give> {

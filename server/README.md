@@ -44,7 +44,10 @@ Workers Logs can query it.
 
 ## Protocol (v1)
 
-The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is a summary.
+The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). A standalone guide for
+third-party players—covering joining, matching tracks, `find` requests, missing-track `status`,
+and the `v=1` stability contract—lives at [site/jam/protocol/index.html](../site/jam/protocol/index.html)
+(`https://aerimusic.app/jam/protocol/`). Here is a summary.
 
 - **Codes** are 6 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`. Input is case-insensitive.
   Anything else gets HTTP 400.
@@ -67,8 +70,12 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
 - **Client to server**:
   - `ping {c}` is for clock sync.
   - Only the host can send `state`, `tick`, `control {on}` and `end`. Anyone else gets `denied`.
-  - `req {cmd}` is forwarded to the host. `add` and `next` are always allowed.
-    `toggle`, `skip`, `prev`, `seek` and `jump` need guest control on.
+  - `req {cmd}` is forwarded to the host. `add`, `next`, and `find` (add by `title`, optional
+    `artists` and `duration` in seconds, without a YouTube video ID) are allowed while adding
+    songs is enabled. `toggle`, `skip`, `prev`, `seek` and `jump` need guest control on.
+  - `status {missing}` lets a guest report the video ID of the current song when their app
+    cannot find it (or `null` to clear). The server broadcasts an updated `members` list with
+    each affected member carrying `"missing": "<vid>"`.
   - `bye` leaves the room.
 - **Errors** are `not_found`, `taken`, `full` and `bad`. These close the socket with
   4004, 4009, 4029 and 4000. `rate`, `denied`, and `bad` for a single bad frame keep the

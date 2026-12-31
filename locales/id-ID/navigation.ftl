@@ -11,6 +11,8 @@ nav-artists = Artis
 nav-podcasts = Podcast
 nav-history = Riwayat
 nav-uploads = Unggahan
+# The songs Recognize song found, a tab of the Library.
+nav-recognized = Dikenali
 nav-listen-together = Mendengarkan bersama
 nav-expand-sidebar = Lebarkan bilah samping
 nav-resize-sidebar = Ubah ukuran bilah sisi
@@ -75,6 +77,7 @@ nav-library-sign-in = Masuk untuk melihat playlist, lagu yang disukai, dan riway
 nav-upload-music = Unggah musik
 nav-upload-drop = Atau seret file audio ke mana saja di jendela. MP3, M4A, FLAC, OGG, dan WMA.
 nav-no-uploads = Belum ada unggahan
+nav-no-recognized = Belum ada lagu yang dikenali. Klik ikon headphone di kotak pencarian saat lagu diputar di aplikasi lain.
 nav-open-folder = Buka folder
 nav-kept-playlists = Playlist tersimpan
 nav-all-downloads = Semua unduhan

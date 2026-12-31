@@ -1626,11 +1626,17 @@ const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
     ("C:\\Windows\\Fonts\\LeelawUI.ttf", [("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0), ("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0)]),
     ("C:\\Windows\\Fonts\\ebrima.ttf", [("C:\\Windows\\Fonts\\ebrimabd.ttf", 0), ("C:\\Windows\\Fonts\\ebrimabd.ttf", 0)]),
 ];
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+const HEAVIER: &[(&str, [(&str, u32); 2])] = &[(MAC_TELUGU, [(MAC_TELUGU, 1), (MAC_TELUGU, 3)])];
+#[cfg(not(any(windows, target_os = "macos")))]
 const HEAVIER: &[(&str, [(&str, u32); 2])] = &[];
 
 #[cfg(target_os = "macos")]
+const MAC_TELUGU: &str = "/System/Library/Fonts/KohinoorTelugu.ttc";
+#[cfg(target_os = "macos")]
 const CANDIDATES: &[(&str, u32)] = &[
+    // Before Arial Unicode, which has Telugu's letters but not the rules that join them.
+    (MAC_TELUGU, 0),
     ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
     ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
     ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
@@ -1998,6 +2004,27 @@ mod tests {
         assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет love")), "dmsans-0");
         assert_eq!(name(font_for_text("dmsans", w, 20.0, "Привет love")), "inter-0");
         assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет")), "inter-0");
+    }
+
+    /// The fallback that draws Telugu has to join its letters: స్త్రీ is six characters, drawn
+    /// as one letter with the others over and under it, not as six in a row.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn telugu_letters_join() {
+        for w in 0..3 {
+            let mut defs = FontDefinitions::empty();
+            for &(path, index) in CANDIDATES {
+                let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
+                let (path, index) = heavy.unwrap_or((path, index));
+                let Some(bytes) = map(path) else { continue };
+                defs.font_data.insert(path.into(), Arc::new(FontData { index, ..FontData::from_static(bytes) }));
+                defs.families.entry(FontFamily::Proportional).or_default().push(path.into());
+            }
+            let mut fonts = egui::epaint::text::Fonts::new(Default::default(), defs);
+            let g = fonts.with_pixels_per_point(1.0).layout_no_wrap("స్త్రీ".into(), FontId::proportional(30.0), Color32::WHITE);
+            let drawn = g.rows.iter().flat_map(|r| &r.row.glyphs).filter(|gl| !gl.uv_rect.is_nothing()).count();
+            assert!((1..=3).contains(&drawn), "weight {w}: {drawn} glyphs");
+        }
     }
 
     #[test]

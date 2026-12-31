@@ -984,7 +984,7 @@ impl<'a> Roman<'a> {
 }
 
 /// A replacement for layout only. Seeking, copying and saved lyrics keep the source.
-fn main_line(line: &Line, roman: Option<Roman<'_>>, only: bool) -> Option<Line> {
+pub(super) fn main_line(line: &Line, roman: Option<Roman<'_>>, only: bool) -> Option<Line> {
     if !only || line.instrumental {
         return None;
     }
@@ -4273,6 +4273,7 @@ mod tests {
             asked_target: "en".to_owned(),
             target: "en".to_owned(),
             extras,
+            generation: 1,
         };
         let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
         let displayed = |i: usize, only| main_line(&lyrics.lines[i], roman[i], only);
@@ -4314,6 +4315,22 @@ mod tests {
         lyrics.lines[0].romanization = None;
         let (roman, _) = super::super::nowplaying::decorations(true, false, "en", None, "v", &lyrics);
         assert!(main_line(&lyrics.lines[0], roman[0], true).is_none());
+    }
+
+    #[test]
+    fn romanized_lyrics_have_one_text_per_line() {
+        let part = |start, text: &str| crate::lyrics::Part { start, dur: 400, text: text.to_owned(), bg: false };
+        let shipped = Line { start: 1000, dur: 800, text: "君に".into(), parts: vec![part(1000, "君"), part(1400, "に")], romanization: Some("kimi ni".into()), timed_roman: vec![part(1000, "kimi "), part(1400, "ni")], ..Default::default() };
+        let line = |start, text: &str| Line { start, dur: 500, text: text.into(), ..Default::default() };
+        let lines = vec![shipped, line(2000, "会いたい"), line(2500, "夜"), line(3000, "hello")];
+        let lyrics = Lyrics { lines, sync: Sync::Word, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), None, Some("hello".into())], trans: vec![], detected_lang: None, lines_hash: 0 };
+        let romanized = super::super::nowplaying::romanized(&lyrics, Some(&extras));
+        // The words the lyrics came with keep their times, and a line without a
+        // romanization its own text.
+        let sent = "[00:01.00]<00:01.00>kimi <00:01.40>ni<00:01.80>\n[00:02.00]ai tai\n[00:02.50]夜\n[00:03.00]hello\n[00:03.50]";
+        assert_eq!(crate::lyrics::to_word_lrc(&romanized, 0), sent);
+        assert_eq!(lyrics.lines[0].text, "君に");
     }
 
     /// When a romanization replaces a line it keeps the app font, as

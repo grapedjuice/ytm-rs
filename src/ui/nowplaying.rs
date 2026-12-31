@@ -3216,6 +3216,14 @@ fn roman_for<'a>(line: &'a crate::lyrics::Line, extras: Option<&'a crate::transl
     extras?.roman.get(i)?.as_deref().filter(usable).map(karaoke::Roman::Text)
 }
 
+/// `lyrics` with each line's romanization in its place, for a reader that shows one text
+/// per line. Lines without one keep their own.
+pub(super) fn romanized(lyrics: &Lyrics, extras: Option<&crate::translate::Extras>) -> Lyrics {
+    let lines = lyrics.lines.iter().enumerate();
+    let lines = lines.map(|(i, line)| karaoke::main_line(line, roman_for(line, extras, i), true).unwrap_or_else(|| line.clone())).collect();
+    Lyrics { lines, ..lyrics.clone() }
+}
+
 /// Romanization and translation for each line, the way the extension picks them: what
 /// the lyrics ship (Apple-style TTML) first, then Unison/Google.
 pub(super) fn decorations<'a>(
@@ -3749,6 +3757,7 @@ mod tests {
             asked_target: "en".to_owned(),
             target: "en".to_owned(),
             extras: crate::translate::Extras { detected_lang: detected.map(Into::into), ..Default::default() },
+            generation: 0,
         };
         let mut prefs = super::super::lyric_prefs::Prefs::load(&|k| (k == "lyric_skip_languages").then(|| "de".into()));
         let skips = |prefs: &_, tag, extras: Option<super::super::LyricsExtras>| super::left_untranslated(prefs, extras.as_ref(), "v", &lyrics(tag));

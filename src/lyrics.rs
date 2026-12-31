@@ -513,13 +513,60 @@ pub fn parse_duration_input(input: &str) -> Option<u32> {
 /// line sung doesn't stay up through it. Lyrics without timing are just their words.
 /// `shift_ms` is added to every stamp: the song's own timing, as set in the app.
 pub fn to_lrc(l: &Lyrics, shift_ms: i32) -> String {
+    lrc(l, shift_ms, false)
+}
+
+/// `to_lrc` with a `<mm:ss.xx>` before each timed word and where singing stops (enhanced
+/// LRC), for readers known to take those: others show them.
+pub fn to_word_lrc(l: &Lyrics, shift_ms: i32) -> String {
+    lrc(l, shift_ms, true)
+}
+
+fn lrc_stamp(ms: i32) -> String {
+    let cs = ms.max(0) / 10;
+    format!("{:02}:{:02}.{:02}", cs / 6000, cs / 100 % 60, cs % 100)
+}
+
+/// A line's words, each after its time. Background vocals are left out, since they're sung
+/// over the others and the times have to go up. None when the line has no timed words.
+fn lrc_words(line: &Line, shift_ms: i32) -> Option<String> {
+    let tag = |ms: i32| format!("<{}>", lrc_stamp(ms + shift_ms));
+    let mut out = String::new();
+    let mut sung_until = None;
+    for part in line.parts.iter().filter(|p| !p.bg) {
+        let word = part.text.trim();
+        if word.is_empty() || part.text.starts_with(char::is_whitespace) {
+            // Breaks and indents between words (formatted TTML) are one space.
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            if word.is_empty() {
+                continue;
+            }
+        }
+        if let Some(end) = sung_until.filter(|end| *end < part.start) {
+            // Held apart from the next word: this one stops before it.
+            let space = if out.ends_with(' ') { out.pop() } else { None };
+            out.push_str(&tag(end));
+            out.extend(space);
+        }
+        out.push_str(&tag(part.start));
+        out.push_str(word);
+        if part.text.ends_with(char::is_whitespace) {
+            out.push(' ');
+        }
+        sung_until = Some(part.start + part.dur);
+    }
+    let end = tag(sung_until?);
+    out.truncate(out.trim_end().len());
+    Some(out + &end)
+}
+
+fn lrc(l: &Lyrics, shift_ms: i32, words: bool) -> String {
     if l.sync == Sync::None {
         return plain_words(l);
     }
-    let stamp = |ms: i32| {
-        let cs = (ms + shift_ms).max(0) / 10;
-        format!("[{:02}:{:02}.{:02}]", cs / 6000, cs / 100 % 60, cs % 100)
-    };
+    let stamp = |ms: i32| format!("[{}]", lrc_stamp(ms + shift_ms));
     let mut out = Vec::with_capacity(l.lines.len());
     for (i, line) in l.lines.iter().enumerate() {
         if line.instrumental {
@@ -531,7 +578,8 @@ pub fn to_lrc(l: &Lyrics, shift_ms: i32) -> String {
             out.push(stamp(line.start));
             continue;
         }
-        out.push(format!("{}{text}", stamp(line.start)));
+        let timed = words.then(|| lrc_words(line, shift_ms)).flatten();
+        out.push(format!("{}{}", stamp(line.start), timed.as_deref().unwrap_or(text)));
         // A long quiet after this line that the lyrics don't mark: clear it at its end.
         let next = l.lines.get(i + 1);
         let quiet = next.map_or(line.dur > 0, |n| !n.instrumental && line.dur > 0 && n.start - line.end() > 5000);
@@ -3462,6 +3510,26 @@ mod tests {
         // Without timing, just the words.
         assert_eq!(to_lrc(&timed(&[(0, 0, "One", false), (0, 0, "Two", false)], Sync::None), 0), "One
 Two");
+    }
+
+    #[test]
+    fn word_lrc_times_each_word() {
+        let part = |start, dur, text: &str, bg| Part { start, dur, text: text.into(), bg };
+        let mut l = timed(&[(1000, 2000, "Hold on (oh)", false), (4000, 1000, "No words timed", false)], Sync::Word);
+        // "on" is held apart from "Hold", and the backing vocals overlap both.
+        l.lines[0].parts = vec![part(1000, 400, "Hold", false), part(1400, 0, "\n  ", false), part(1600, 900, "on ", false), part(1200, 1800, "oh", true)];
+        let text = "[00:01.00]<00:01.00>Hold<00:01.40> <00:01.60>on<00:02.50>
+[00:04.00]No words timed
+[00:05.00]";
+        assert_eq!(to_word_lrc(&l, 0), text);
+        assert!(to_word_lrc(&l, 500).starts_with("[00:01.50]<00:01.50>Hold<00:01.90> <00:02.10>on<00:03.00>"));
+        // Syllables stay together.
+        l.lines[0].parts = vec![part(1000, 400, "Hol", false), part(1400, 200, "ding", false)];
+        assert_eq!(to_word_lrc(&l, 0).lines().next(), Some("[00:01.00]<00:01.00>Hol<00:01.40>ding<00:01.60>"));
+        // It reads back with the same times.
+        let back = parse_lrc(text, 5000);
+        assert_eq!(back[0].text, "Hold on");
+        assert_eq!(back[0].parts.iter().filter(|p| !p.text.trim().is_empty()).map(|p| (p.start, p.text.trim())).collect::<Vec<_>>(), [(1000, "Hold"), (1600, "on")]);
     }
 
     #[test]

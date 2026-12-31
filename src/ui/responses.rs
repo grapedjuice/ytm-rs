@@ -82,7 +82,10 @@ impl App {
                 AudioEvent::Ending { .. } => {}
                 AudioEvent::PrepareNext { generation } => self.stage_next(generation),
                 AudioEvent::GaplessAdvanced { generation } => self.on_gapless_advanced(generation),
-                AudioEvent::Interrupted { generation, at, failure } if generation == self.generation => self.recover(at, failure),
+                // Once it waits for Play (`resume_at`), a seek that fails late doesn't move it.
+                AudioEvent::Interrupted { generation, at, seek, failure } if generation == self.generation && self.resume_at.is_none() => {
+                    self.recover(self.audio.status.sought_since(seek).unwrap_or(at), failure)
+                }
                 AudioEvent::Interrupted { .. } => {}
                 AudioEvent::Error(e) => self.toast(e),
             }

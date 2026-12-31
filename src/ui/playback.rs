@@ -1176,6 +1176,7 @@ impl App {
             *g = self.generation;
         }
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.status.play_asked();
         let shown = carried.clone().unwrap_or_else(|| track.clone());
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched

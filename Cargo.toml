@@ -103,7 +103,9 @@ uuid = { version = "1.27", features = ["v4"] }
 
 # Sing (sing/): ONNX Runtime, loaded only in Sing's worker process, from the copy Sing
 # downloads (sing/install.rs). Nothing of it is linked into the app.
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["half", "std", "load-dynamic"] }
+# Its models in 16-bit floats (sing/fp16.rs).
+half = "2.7.1"
 
 [target.'cfg(windows)'.dependencies]
 # Sing on the GPU through DirectML.

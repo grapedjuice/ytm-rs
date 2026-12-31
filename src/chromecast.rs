@@ -387,7 +387,7 @@ fn put_bytes(out: &mut Vec<u8>, field: u8, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
-fn put_varint(out: &mut Vec<u8>, mut n: u64) {
+pub fn put_varint(out: &mut Vec<u8>, mut n: u64) {
     loop {
         let b = (n & 0x7f) as u8;
         n >>= 7;
@@ -426,7 +426,7 @@ fn decode(body: &[u8]) -> anyhow::Result<(String, String)> {
     Ok((namespace, payload))
 }
 
-fn varint(body: &[u8], at: &mut usize) -> anyhow::Result<u64> {
+pub fn varint(body: &[u8], at: &mut usize) -> anyhow::Result<u64> {
     let mut n = 0u64;
     for shift in (0..64).step_by(7) {
         let b = *body.get(*at).ok_or_else(|| anyhow!("a message cut short"))?;

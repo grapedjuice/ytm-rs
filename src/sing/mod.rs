@@ -8,6 +8,7 @@
 //! ahead of playback and has the worker separate it (`source::feed`).
 
 pub mod client;
+pub mod fp16;
 pub mod install;
 pub mod proto;
 pub mod source;

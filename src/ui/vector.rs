@@ -390,7 +390,7 @@ pub const WIFI_OFF: &str = "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0
 pub const CHART: &str = "M18 20V10M12 20V4M6 20v-6";
 
 /// Lucide's audio-waveform (ISC): the player bar's volume normalization button.
-pub const WAVEFORM: &str = "M2 13a2 2 0 0 0 2-2V7a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0v-4a2 2 0 0 1 2-2";
+pub const WAVEFORM: &str = "M2 13a2 2 0 0 0 2-2V7a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0V4a2 2 0 0 1 4 0v13a2 2 0 0 0 4 0v-4a2 2 0 0 1 2-2";
 
 /// Lucide's bookmark (ISC): outlined when unsaved, filled when in the library.
 const BOOKMARK: &str = "M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z";

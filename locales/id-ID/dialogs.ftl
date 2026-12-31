@@ -4,6 +4,9 @@ dialog-clear-cache-title = Bersihkan cache?
 dialog-cache-freed-size = Ini membebaskan { $size }.
 dialog-clear-history-title = Hapus riwayat dengar?
 dialog-clear-history-body = Setiap pemutaran yang dicatat di komputer ini akan dihapus, untuk semua akun. Tindakan ini tidak dapat dibatalkan.
+dialog-clear-recognized-title = Hapus lagu yang dikenali?
+dialog-clear-recognized-body = Daftar lagu yang pernah Anda kenali akan dihapus dari komputer ini. Tindakan ini tidak dapat dibatalkan.
+dialog-clear-recognized = Hapus lagu yang dikenali
 dialog-cache-frees-space = Ini membebaskan ruang penyimpanan.
 dialog-delete-playlist-title = Hapus playlist?
 dialog-delete-playlist = Hapus playlist
@@ -128,3 +131,5 @@ dialog-pair-phone-address =
         [1] Jika perangkat ini tidak tercantum di ponsel Anda, ketik alamat ini di sana: { $address }
        *[other] Jika perangkat ini tidak tercantum di ponsel Anda, ketik salah satu alamat ini di sana: { $address }
     }
+# Below that, on Linux. { $port } is a number, such as 26541.
+dialog-pair-phone-firewall = Jika ponsel Anda tidak dapat terhubung, firewall komputer ini mungkin memblokirnya. Izinkan port TCP { $port } dari jaringan Anda.

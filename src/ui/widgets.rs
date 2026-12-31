@@ -417,6 +417,17 @@ fn explicit_badge_after(ui: &Ui, r: Rect, font_px: f32, color: Color32) -> Rect 
     b
 }
 
+/// An album's E goes on the subtitle, leaving its title's width alone. Returns the
+/// space to leave before the text.
+pub fn album_badge_before(ui: &Ui, pos: Pos2, explicit: bool, font: &egui::FontId, color: Color32) -> f32 {
+    if !explicit { return 0.0; }
+    let (_, gap) = explicit_badge_size(ui, font.size);
+    let line = ui.fonts_mut(|f| f.row_height(font));
+    let before = Rect::from_center_size(pos2(pos.x - gap, pos.y + line / 2.0), Vec2::ZERO);
+    explicit_badge_after(ui, before, font.size, color);
+    explicit_badge_width(ui, font.size)
+}
+
 /// A title too long for one line of `width`, wrapped onto at most `rows` with each line
 /// aligned to `align`. `None` when it fits on one, or there's no room for more:
 /// [`title_at`] has it then.
@@ -544,6 +555,11 @@ fn badge_mask(side: usize) -> egui::ColorImage {
 /// What a screen reader calls a song: its title, and whether it's explicit.
 pub fn song_name(title: &str, explicit: bool) -> std::borrow::Cow<'_, str> {
     if explicit { crate::tr!("player-song-explicit", title = title).into() } else { title.into() }
+}
+
+/// What a screen reader calls a card: its title, and an album's explicit badge.
+pub fn card_name(c: &Card) -> std::borrow::Cow<'_, str> {
+    if c.album_explicit { crate::tr!("ui-album-explicit", title = c.title.as_str()).into() } else { c.title.as_str().into() }
 }
 
 /// Single-line text whose artist names are links: underlined on hover, and a click
@@ -1545,7 +1561,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, &card_name(c)).on_hover_cursor(egui::CursorIcon::PointingHand);
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp), 0.22);
@@ -1641,7 +1657,11 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     if mark_w > 0.0 {
         download_mark(ui, rect.left(), sub_y + CARD_SUBTITLE_CENTER, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
+    let font = theme::regular(13.0);
+    let color = theme::with_alpha(theme::text_dim(), cl.subtitle_alpha);
+    let pos = pos2(rect.left() + mark_w, sub_y);
+    let badge_w = album_badge_before(ui, pos, c.album_explicit, &font, color);
+    linked_text(ui, pos + vec2(badge_w, 0.0), &c.subtitle, &c.links, font, color, width - 36.0 - mark_w - badge_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
     let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + CARD_SUBTITLE_CENTER), Vec2::splat(CARD_MENU_SIZE));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
@@ -4863,7 +4883,7 @@ mod not_interested_tests {
     /// `tokens` left by Home (`None`: another page).
     fn sent(target: Target, tokens: Option<&[(&str, &str)]>) -> Vec<(Target, String)> {
         let ctx = egui::Context::default();
-        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None };
+        let card = Card { title: "It".into(), subtitle: String::new(), thumbs: vec![], target, round: false, links: vec![], album: None, album_explicit: false };
         let tokens: Option<NotInterested> = tokens.map(|t| std::sync::Arc::new(t.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()));
         let mut acts = Vec::new();
         let mut time = 0.0;

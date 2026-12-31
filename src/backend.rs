@@ -428,6 +428,8 @@ pub struct SearchResults {
 pub struct Collection {
     pub id: String,
     pub is_album: bool,
+    /// The E badge on the album's header, independent of its tracks.
+    pub album_explicit: bool,
     /// Album's playlist ID for saving it to the account library.
     pub save_id: Option<String>,
     /// The list's own mix, which its Radio button plays (see `ytm::radio`).
@@ -6939,7 +6941,7 @@ mod artist_pic_tests {
 
     fn artist(name: &str, id: &str, url: &str) -> Card {
         let thumbs = vec![Thumb { url: url.into(), width: 120, height: 120 }];
-        Card { title: name.into(), subtitle: String::new(), thumbs, target: Target::Artist(id.into()), round: true, links: Vec::new(), album: None }
+        Card { title: name.into(), subtitle: String::new(), thumbs, target: Target::Artist(id.into()), round: true, links: Vec::new(), album: None, album_explicit: false }
     }
 
     #[test]
@@ -7234,6 +7236,7 @@ mod explore_tests {
             round: false,
             links: artist_id.map(|id| model::Link { name: "Artist".into(), id: Some(id.into()) }).into_iter().collect(),
             album: None,
+            album_explicit: false,
         }
     }
 

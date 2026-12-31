@@ -554,6 +554,7 @@ fn lead_cards(s: &Stats) -> Vec<Card> {
             round: false,
             links: Vec::new(),
             album: None,
+            album_explicit: false,
         })
         .collect();
     if top.len() < 3 {
@@ -569,6 +570,7 @@ fn lead_cards(s: &Stats) -> Vec<Card> {
                 round: false,
                 links: Vec::new(),
                 album: None,
+                album_explicit: false,
             })
             .collect();
     }
@@ -819,6 +821,7 @@ fn artists(app: &mut App, ui: &mut Ui, s: &Stats, acts: &mut Vec<Action>) {
                 round: true,
                 links: Vec::new(),
                 album: None,
+                album_explicit: false,
             };
             ui.push_id(id, |ui| widgets::card(ui, &c, size(a, first), false, None, acts));
         }

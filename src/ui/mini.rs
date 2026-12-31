@@ -3646,7 +3646,7 @@ mod tests {
     fn playlist_card(id: &str, title: &str) -> crate::model::Card {
         crate::model::Card {
             title: title.into(), subtitle: String::new(), thumbs: vec![], target: crate::model::Target::Playlist(id.into()),
-            round: false, links: vec![], album: None,
+            round: false, links: vec![], album: None, album_explicit: false,
         }
     }
 

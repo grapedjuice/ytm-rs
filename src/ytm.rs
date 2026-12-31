@@ -407,7 +407,8 @@ fn top_card(r: &Value) -> Option<Card> {
     }
     let album = matches!(target, Target::Song(_)).then(|| menu_album(&r["menu"])).flatten();
     let round = matches!(target, Target::Artist(_));
-    Some(Card { title, subtitle: text(sub).unwrap_or_default(), thumbs, target, round, links: artists_or_show(sub), album })
+    let album_explicit = matches!(target, Target::Album(_)) && explicit(&r["subtitleBadges"]);
+    Some(Card { title, subtitle: text(sub).unwrap_or_default(), thumbs, target, round, links: artists_or_show(sub), album, album_explicit })
 }
 
 /// `auth`: as the signed-in account, which adds the query to its search history.
@@ -547,7 +548,7 @@ fn suggested_hit(r: &Value, podcasts: bool) -> Option<Card> {
     // An episode names its show where a song names its artists.
     if !show_links(detail).is_empty() {
         let t = episode_row(r).filter(|_| podcasts)?;
-        return Some(Card { title: t.title.clone(), subtitle: subtitle(), thumbs: t.thumbs.clone(), round: false, links: t.artists.clone(), target: Target::Song(t), album: None });
+        return Some(Card { title: t.title.clone(), subtitle: subtitle(), thumbs: t.thumbs.clone(), round: false, links: t.artists.clone(), target: Target::Song(t), album: None, album_explicit: false });
     }
     let mut t = list_item(r)?;
     // These rows lead with their kind ("Song • Daft Punk • 401M plays"), in the language
@@ -562,7 +563,7 @@ fn suggested_hit(r: &Value, podcasts: bool) -> Option<Card> {
             t.artists.remove(0);
         }
     }
-    Some(Card { title: t.title.clone(), subtitle: subtitle(), thumbs: t.thumbs.clone(), round: false, links: t.artists.clone(), target: Target::Song(t), album: None })
+    Some(Card { title: t.title.clone(), subtitle: subtitle(), thumbs: t.thumbs.clone(), round: false, links: t.artists.clone(), target: Target::Song(t), album: None, album_explicit: false })
 }
 
 fn parse_suggestions(v: &Value) -> Vec<Suggestion> {
@@ -1007,6 +1008,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
     let a = Collection {
         id: id.to_owned(),
         is_album: true,
+        album_explicit: explicit(&h["subtitleBadge"]),
         save_id,
         mix: mix(h),
         title,
@@ -1159,6 +1161,7 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
     let c = Collection {
         id: LIBRARY_SONGS.to_owned(),
         is_album: false,
+        album_explicit: false,
         save_id: None,
         mix: None,
         title: String::new(),
@@ -1223,6 +1226,7 @@ fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Op
     let mut c = Collection {
         id: id.to_owned(),
         is_album: false,
+        album_explicit: false,
         save_id: None,
         mix: mix(h),
         title: text(&h["title"])?,
@@ -2447,6 +2451,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
     let a = Collection {
         id: id.to_owned(),
         is_album: true,
+        album_explicit: false,
         // Not one to save to the library: it's in your uploads.
         save_id: None,
         mix: None,
@@ -3308,12 +3313,14 @@ fn lockup_card(r: &Value) -> Option<Card> {
         .join(" • ");
     let links: Vec<Link> = parts.iter().flat_map(|p| lockup_links(&p["text"])).collect();
     let thumbs = lockup_thumbs(r);
-    let target = lockup_target(tap, title, &thumbs, &links, lockup_explicit(&r["metadata"]))?;
+    let explicit = lockup_explicit(&r["metadata"]);
+    let target = lockup_target(tap, title, &thumbs, &links, explicit)?;
     if let Target::Song(t) = &target {
         note_library_toggle(&t.id, &r["menu"]);
     }
     note_speed_dial(&target, &r["menu"]);
     let round = matches!(target, Target::Artist(_));
+    let album_explicit = matches!(target, Target::Album(_)) && explicit;
     Some(Card {
         title: title.to_owned(),
         subtitle,
@@ -3322,6 +3329,7 @@ fn lockup_card(r: &Value) -> Option<Card> {
         round,
         links,
         album: None,
+        album_explicit,
     })
 }
 
@@ -3536,7 +3544,8 @@ fn two_row(r: &Value) -> Option<Card> {
     }
     let round = matches!(target, Target::Artist(_));
     let album = matches!(target, Target::Song(_)).then(|| menu_album(&r["menu"])).flatten();
-    Some(Card { title, subtitle, thumbs, target, round, links: artists_or_show(&r["subtitle"]), album })
+    let album_explicit = matches!(target, Target::Album(_)) && explicit(&r["subtitleBadges"]);
+    Some(Card { title, subtitle, thumbs, target, round, links: artists_or_show(&r["subtitle"]), album, album_explicit })
 }
 
 /// What a browse endpoint opens.
@@ -3582,7 +3591,8 @@ fn list_card(r: &Value) -> Option<Card> {
         _ => parts.join(" • "),
     };
     let round = matches!(target, Target::Artist(_));
-    Some(Card { title, subtitle, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), target, round, links: artist_links(detail), album: None })
+    let album_explicit = matches!(target, Target::Album(_)) && explicit(&r["badges"]);
+    Some(Card { title, subtitle, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), target, round, links: artist_links(detail), album: None, album_explicit })
 }
 
 /// A podcast episode as Home's Podcasts feed and a show's page list it: its show stands
@@ -5495,7 +5505,7 @@ mod tests {
     fn artist_release_cards_show_the_kind_and_year_without_the_artist() {
         let me = Link { name: "Dream Theater".into(), id: Some("UCartist".into()) };
         let card = |subtitle: &str, single| {
-            let card = Card { title: "Release".into(), subtitle: subtitle.into(), thumbs: vec![], target: Target::Album("MPREbALBUM".into()), round: false, links: vec![], album: None };
+            let card = Card { title: "Release".into(), subtitle: subtitle.into(), thumbs: vec![], target: Target::Album("MPREbALBUM".into()), round: false, links: vec![], album: None, album_explicit: false };
             artist_release_card(card, &me, single)
         };
         assert_eq!(card("2019", false).subtitle, "Album • 2019");
@@ -6723,6 +6733,50 @@ mod tests {
         assert!(panel_item(&p).unwrap().explicit);
         let card = json!({"title": {"runs": [{"text": "Song"}]}, "navigationEndpoint": {"watchEndpoint": {"videoId": "x"}}, "subtitleBadges": badge("MUSIC_EXPLICIT_BADGE")});
         assert!(matches!(two_row(&card).unwrap().target, Target::Song(t) if t.explicit));
+    }
+
+    #[test]
+    fn an_albums_header_has_its_own_explicit_badge() {
+        let mut page = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        assert!(!parse_album(&page, "MPREb_album").unwrap().0.album_explicit);
+        page["contents"]["twoColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]
+            ["sectionListRenderer"]["contents"][0]["musicResponsiveHeaderRenderer"]["subtitleBadge"] =
+            json!([{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]);
+        assert!(parse_album(&page, "MPREb_album").unwrap().0.album_explicit);
+    }
+
+    #[test]
+    fn explicit_albums_are_marked_in_cards_and_rows() {
+        let nav = |kind: &str| json!({"browseEndpoint": {"browseId": "MPREbALBUM", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": kind}}}});
+        let badge = |icon: &str| json!([{"musicInlineBadgeRenderer": {"icon": {"iconType": icon}}}]);
+        let mut card = json!({"title": {"runs": [{"text": "Album"}]}, "navigationEndpoint": nav("MUSIC_PAGE_TYPE_ALBUM")});
+        assert!(!two_row(&card).unwrap().album_explicit);
+        card["subtitleBadges"] = badge("MUSIC_EXPLICIT_BADGE");
+        assert!(two_row(&card).unwrap().album_explicit);
+        card["onTap"] = nav("MUSIC_PAGE_TYPE_ALBUM");
+        assert!(top_card(&card).unwrap().album_explicit);
+        card["subtitleBadges"] = badge("OFFLINE_PIN");
+        assert!(!two_row(&card).unwrap().album_explicit);
+        card["subtitleBadges"] = badge("MUSIC_EXPLICIT_BADGE");
+        card["navigationEndpoint"] = nav("MUSIC_PAGE_TYPE_PLAYLIST");
+        assert!(!two_row(&card).unwrap().album_explicit);
+        let mut row = json!({"navigationEndpoint": nav("MUSIC_PAGE_TYPE_ALBUM"), "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Album"}]}}}]});
+        assert!(!list_card(&row).unwrap().album_explicit);
+        row["badges"] = badge("MUSIC_EXPLICIT_BADGE");
+        assert!(list_card(&row).unwrap().album_explicit);
+        let mut lockup = json!({
+            "metadata": {"lockupMetadataViewModel": {"title": {"content": "Album"}}},
+            "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": nav("MUSIC_PAGE_TYPE_ALBUM")}}}
+        });
+        assert!(!lockup_card(&lockup).unwrap().album_explicit);
+        lockup["metadata"]["lockupMetadataViewModel"]["metadata"] = json!({"contentMetadataViewModel": {"metadataRows": [{"metadataParts": [{"badge": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]}]}});
+        let card = lockup_card(&lockup).unwrap();
+        assert!(card.album_explicit);
+        let mut saved = serde_json::to_value(&card).unwrap();
+        saved.as_object_mut().unwrap().remove("album_explicit");
+        let old = serde_json::from_value::<Card>(saved).unwrap();
+        assert!(!old.album_explicit);
+        assert!(serde_json::to_value(old).unwrap().get("album_explicit").is_none());
     }
 
     /// What leads a few signed-out searches, as answered. Run alone:

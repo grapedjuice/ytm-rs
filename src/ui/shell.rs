@@ -1458,7 +1458,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let search_icon = if sl.accent_icon { app.accent_color() } else { theme::text_dim() };
         icon_at(ui, pos2(rect.left() + 22.0, rect.center().y), icon::SEARCH, 17.0, search_icon);
         let clearable = !app.search_text.is_empty();
-        let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 78.0 } else { 46.0 }, rect.bottom() - 4.0));
+        // The `/` keycap shows while the box is empty and unfocused, as in Settings.
+        let slash_hint = !clearable && !app.search_focused;
+        let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 78.0 } else if slash_hint { 64.0 } else { 46.0 }, rect.bottom() - 4.0));
         // Up and Down walk the suggestions (past either end back to what was typed). Taken
         // before the box sees them, where they'd move the caret. Only bare arrows (Shift
         // selects text), and only suggestions for what's typed now, not ones still being replaced.
@@ -1504,6 +1506,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         if edit.gained_focus() && app.search_text.trim().is_empty() {
             app.suggest_due = Some(ui.input(|i| i.time));
         }
+        if slash_hint {
+            let key = Rect::from_center_size(pos2(rect.right() - 46.0, rect.center().y), vec2(18.0, 18.0));
+            ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
+            ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
+        }
         // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
         let busy = app.recognize.busy();
         let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
@@ -1534,7 +1541,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 edit.request_focus();
             }
         }
-        if field.clicked() || ui.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::F)) {
+        // `/` goes to the box, as on the web, unless something is being typed in.
+        if field.clicked()
+            || ui.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::F))
+            || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::Slash)))
+        {
             edit.request_focus();
         }
         if edit.changed() {

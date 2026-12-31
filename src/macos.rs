@@ -114,7 +114,8 @@ fn open_url(url: &NSString) {
     if let Some(link) = crate::link::parse(&url) {
         crate::deeplink::push(link);
     } else {
-        log::warn!("macos: no link in the opened URL {url}");
+        // Only the host: logs get shared, and the rest of the address may be private.
+        log::warn!("macos: no link in the opened URL, on {}", reqwest::Url::parse(&url).ok().as_ref().and_then(reqwest::Url::host_str).unwrap_or("?"));
     }
 }
 

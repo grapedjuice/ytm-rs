@@ -1337,7 +1337,13 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         return;
     }
     // Its glow fades out by itself (`paint_glow`).
-    if app.video.take().is_some() {
+    if let Some((id, player, _)) = app.video.take() {
+        // Not the last song's, which nothing here switches back to, nor one still on its way.
+        let current = app.current().filter(|t| t.id == id || app.music_videos.get(&t.id).and_then(Option::as_ref).is_some_and(|m| m.video.id == id));
+        app.resting_video = player.filter(|p| !p.failed()).zip(current).map(|(player, song)| {
+            player.rest();
+            (song.id.clone(), id, player)
+        });
         app.video_frame = None;
         app.restore_art();
     }
@@ -3070,6 +3076,7 @@ pub(super) fn set_video_quality(app: &mut App, height: u32) {
         return;
     }
     app.video_quality = height;
+    app.resting_video = None;
     if let Some((id, player, wanted)) = &mut app.video {
         *player = None;
         *wanted = Default::default();
@@ -3088,13 +3095,24 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         let wanted = std::sync::Arc::default();
         app.video_frame = None;
         app.video_content = None;
-        app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
-        app.video = Some((track.id.clone(), None, wanted));
+        // Switched back to from its song: it goes on.
+        let rested = app.resting_video.take().filter(|(_, id, p)| *id == track.id && !p.failed()).map(|(.., player)| player);
+        if rested.is_none() {
+            app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
+        }
+        app.video = Some((track.id.clone(), rested, wanted));
     }
     // On its way at another quality: the last picture stays up meanwhile.
     let Some(player) = app.video.as_ref()?.1.as_ref() else { return app.video_frame.clone() };
     if player.failed() {
         return None;
+    }
+    if player.resting() {
+        // Until the video's sound is on, the clock is at 0: its first picture would flash by.
+        if app.buffering && !app.phone_plays() {
+            return None;
+        }
+        player.resume();
     }
     if let Some(frame) = player.take_due() {
         // The background following the picture, a few times a second.

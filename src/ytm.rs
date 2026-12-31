@@ -3614,16 +3614,19 @@ fn show_links(v: &Value) -> Vec<Link> {
 /// "3 hr 36 min", "49 min", "1 hr", "45 sec", and as some other languages write them
 /// ("7 分 49 秒", "1 Std. 5 Min.") → seconds.
 fn spoken_duration(s: &str) -> Option<u32> {
-    let mut words = s.split_whitespace();
+    let mut words = s.split_whitespace().peekable();
     let (mut total, mut any) = (0u32, false);
-    while let (Some(n), Some(unit)) = (words.next(), words.next()) {
+    // Every word has to belong to a pair: a trailing number or word on its own
+    // ("1 hr 30", "1 hr junk") is not a length this can read whole.
+    while words.peek().is_some() {
+        let (Some(n), Some(unit)) = (words.next(), words.next()) else { return None };
         let n: u32 = n.parse().ok()?;
-        total += n * match unit.trim_end_matches('.') {
+        total = total.checked_add(n.checked_mul(match unit.trim_end_matches('.') {
             "hr" | "hrs" | "hour" | "hours" | "h" | "Std" | "時間" | "시간" | "ч" => 3600,
             "min" | "mins" | "Min" | "分" | "분" | "мин" => 60,
             "sec" | "secs" | "s" | "Sek" | "秒" | "초" | "сек" => 1,
             _ => return None,
-        };
+        })?)?;
         any = true;
     }
     any.then_some(total)
@@ -3831,7 +3834,7 @@ fn looks_like_duration(s: &str) -> bool {
 }
 
 fn parse_duration(s: &str) -> Option<u32> {
-    s.split(':').try_fold(0u32, |acc, p| Some(acc * 60 + p.trim().parse::<u32>().ok()?))
+    s.split(':').try_fold(0u32, |acc, p| acc.checked_mul(60)?.checked_add(p.trim().parse::<u32>().ok()?))
 }
 
 /// "3.6B plays", "40.1M", "12K subscribers", and as other languages write them ("再生回数
@@ -5754,6 +5757,9 @@ mod tests {
         assert_eq!(count("40.1M"), Some(40_100_000));
         assert_eq!(count("1,234 views"), Some(1_234));
         assert_eq!(parse_duration("1:02:03"), Some(3723));
+        // An absurd length is refused. It does not wrap to a short one.
+        assert_eq!(parse_duration("99999999:00"), None);
+        assert_eq!(parse_duration("71582788:16"), None);
         assert!(!looks_like_duration("Blinding Lights"));
     }
 
@@ -7018,6 +7024,10 @@ mod podcast_tests {
         assert_eq!(spoken_duration("45 sec"), Some(45));
         assert_eq!(spoken_duration(" • "), None);
         assert_eq!(spoken_duration("Aug 19"), None);
+        assert_eq!(spoken_duration("1193047 hr"), None);
+        assert_eq!(spoken_duration("1193046 hr 29 min"), None);
+        assert_eq!(spoken_duration("1 hr 30"), None);
+        assert_eq!(spoken_duration("1 hr junk"), None);
     }
 
     #[test]

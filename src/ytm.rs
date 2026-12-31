@@ -594,16 +594,27 @@ pub async fn album(api: &Api, id: &str) -> anyhow::Result<Collection> {
     }
     let v = api.call("browse", json!({ "browseId": id }), false).await?;
     let (mut a, videos) = parse_album(&v, id).ok_or_else(|| anyhow::anyhow!("YouTube Music returned an empty album"))?;
+    // Other versions has a translated title, and recommendations use the same renderer.
+    // Reuse the English browse for matching videos, or ask when the shelf might be here.
+    let english = if api.locale().hl != crate::locale::ENGLISH.hl
+        && (!videos.is_empty() || (a.other_versions.is_empty()
+            && album_sections(&v).iter().any(|s| !s["musicCarouselShelfRenderer"].is_null())))
+    {
+        api.call_in_english("browse", json!({ "browseId": id }), false).await.ok()
+    } else {
+        None
+    };
+    if a.other_versions.is_empty() && let Some(english) = &english {
+        a.other_versions = other_album_versions(english);
+        localize_album_versions(&v, &mut a.other_versions);
+    }
     if !videos.is_empty() {
         // The song list it's matched against is in English whatever Settings › Song info
         // says ("Starboy" for "スターボーイ"): so are the titles it's matched by.
-        let english = if api.locale().hl == crate::locale::ENGLISH.hl {
-            None
-        } else {
-            let v = api.call_in_english("browse", json!({ "browseId": id }), false).await;
-            v.ok().and_then(|v| parse_album(&v, id)).map(|(e, _)| e.tracks.into_iter().map(|t| t.title).collect::<Vec<_>>()).filter(|t| t.len() == a.tracks.len())
-        };
-        songs_for_videos(&mut a, &videos, english.as_deref()).await;
+        let english_titles = english.as_ref().and_then(|v| parse_album(v, id))
+            .map(|(e, _)| e.tracks.into_iter().map(|t| t.title).collect::<Vec<_>>())
+            .filter(|t| t.len() == a.tracks.len());
+        songs_for_videos(&mut a, &videos, english_titles.as_deref()).await;
     }
     Ok(a)
 }
@@ -989,7 +1000,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
     let subtitle = [Some(kind), (!names.is_empty()).then_some(names), year].into_iter().flatten().collect::<Vec<_>>().join(" • ");
     let thumbs = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]);
     let link = Link { name: title.clone(), id: Some(id.to_owned()) };
-    let rows = arr(&two["secondaryContents"]["sectionListRenderer"]["contents"]).iter().flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]));
+    let rows = album_sections(v).iter().flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]));
     let rows: Vec<(Track, bool)> = rows.filter_map(|i| Some((list_item(&i["musicResponsiveListItemRenderer"])?, is_video(i)))).collect();
     let videos = rows.iter().enumerate().filter(|(_, (_, video))| *video).map(|(i, _)| i).collect();
     let tracks = rows.into_iter().map(|(t, _)| album_song(t, &thumbs, &artists, &link)).collect();
@@ -1016,6 +1027,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         thumbs,
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: other_album_versions(v),
         set_ids: Vec::new(),
         count: None,
         owned: false,
@@ -1023,6 +1035,36 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         suggestions_token: None,
     };
     Some((a, videos))
+}
+
+fn album_sections(v: &Value) -> &[Value] {
+    arr(&v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]["sectionListRenderer"]["contents"])
+}
+
+/// Read the named carousel from an English browse. Other album-only carousels
+/// (such as Releases for you) are recommendations, not versions.
+fn other_album_versions(v: &Value) -> Vec<Card> {
+    album_sections(v).iter()
+        .map(|s| &s["musicCarouselShelfRenderer"])
+        .filter(|r| text(&r["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"]).as_deref() == Some("Other versions"))
+        .flat_map(|r| two_rows(arr(&r["contents"])))
+        .collect()
+}
+
+/// Match localized cards by album ID rather than translated title or shelf position.
+fn localize_album_versions(v: &Value, versions: &mut [Card]) {
+    for card in versions {
+        let Target::Album(id) = &card.target else { continue };
+        if let Some(local) = album_sections(v).iter()
+            .flat_map(|s| arr(&s["musicCarouselShelfRenderer"]["contents"]))
+            .map(|i| &i["musicTwoRowItemRenderer"])
+            .find(|r| r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str() == Some(id.as_str())
+                && page_type(&r["navigationEndpoint"]) == Some("MUSIC_PAGE_TYPE_ALBUM"))
+            .and_then(two_row)
+        {
+            *card = local;
+        }
+    }
 }
 
 /// An album's row, with what it leaves out because the header already says it.
@@ -1168,6 +1210,7 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
         thumbs: Vec::new(),
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: Vec::new(),
         set_ids,
         count: None,
         owned: false,
@@ -1233,6 +1276,7 @@ fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Op
         thumbs: thumbs(thumb),
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: Vec::new(),
         set_ids,
         owned: owned(two),
         sorts: sorts(shelf),
@@ -2457,6 +2501,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         thumbs,
         tracks,
         album_credit_videos: Vec::new(),
+        other_versions: Vec::new(),
         set_ids: Vec::new(),
         count: None,
         owned: false,
@@ -5107,6 +5152,61 @@ mod tests {
             }}]}}}}],
             "secondaryContents": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": rows}}]}}
         }}})
+    }
+
+    fn album_version_shelf(title: &str, albums: &[(&str, &str)]) -> Value {
+        let cards = albums.iter().map(|(id, name)| json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": name}]},
+                "subtitle": {"runs": [{"text": "Album"}]},
+                "navigationEndpoint": {"browseEndpoint": {
+                    "browseId": id,
+                    "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+                }}
+            }
+        })).collect::<Vec<_>>();
+        json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": title}]}}},
+            "contents": cards
+        }})
+    }
+
+    fn add_album_shelf(page: &mut Value, shelf: Value) {
+        page["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]
+            ["sectionListRenderer"]["contents"].as_array_mut().unwrap().push(shelf);
+    }
+
+    #[test]
+    fn album_other_versions_are_not_recommendations() {
+        let mut page = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        add_album_shelf(&mut page, album_version_shelf("Releases for you", &[("MPREb_recommended", "Unrelated")]));
+        add_album_shelf(&mut page, album_version_shelf("Other versions", &[
+            ("MPREb_deluxe", "Deluxe"),
+            ("MPREb_clean", "Clean"),
+        ]));
+        let (album, _) = parse_album(&page, "MPREb_current").unwrap();
+        assert_eq!(album.tracks.len(), 1);
+        assert_eq!(album.other_versions.iter().map(|c| &c.target).collect::<Vec<_>>(),
+            vec![&Target::Album("MPREb_deluxe".into()), &Target::Album("MPREb_clean".into())]);
+    }
+
+    #[test]
+    fn album_other_versions_absent_when_only_recommendations() {
+        let mut page = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        add_album_shelf(&mut page, album_version_shelf("Releases for you", &[("MPREb_recommended", "Unrelated")]));
+        assert!(parse_album(&page, "MPREb_current").unwrap().0.other_versions.is_empty());
+    }
+
+    #[test]
+    fn album_other_versions_keep_localized_cards_by_id() {
+        let mut page = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        add_album_shelf(&mut page, album_version_shelf("Other versions", &[("MPREb_deluxe", "Deluxe")]));
+        let mut versions = other_album_versions(&page);
+        let mut local = album_page(&[("song", "Track", "MUSIC_VIDEO_TYPE_ATV")]);
+        add_album_shelf(&mut local, album_version_shelf("Localized heading", &[("MPREb_deluxe", "Localized deluxe")]));
+        localize_album_versions(&local, &mut versions);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].title, "Localized deluxe");
     }
 
     #[test]

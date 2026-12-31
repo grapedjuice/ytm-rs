@@ -952,6 +952,7 @@ mod tests {
             thumbs: vec![],
             tracks: rows.iter().map(|(v, _)| track(v)).collect(),
             album_credit_videos: Vec::new(),
+            other_versions: Vec::new(),
             set_ids: rows.iter().map(|(_, s)| s.map(str::to_owned)).collect(),
             count: Some(rows.len() as u64),
             owned,

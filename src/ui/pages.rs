@@ -2137,6 +2137,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if more {
         widgets::skeleton_rows(ui, now, 3);
     }
+    if is_album && !c.other_versions.is_empty() {
+        let cards: Vec<&Card> = c.other_versions.iter().collect();
+        cards_shelf(ui, &app.liked, acts, &format!("album-versions-{id}"), crate::tr!("nav-other-versions"), None, None, &cards, false, None);
+    }
     // Only your whole playlists: Liked Music and Episodes for later aren't ones to add to.
     if app.playlist_suggestions && suggest {
         super::suggested::section(app, ui, id, now);
@@ -7697,6 +7701,7 @@ mod album_artist_tests {
             thumbs: Vec::new(),
             tracks: Vec::new(),
             album_credit_videos: Vec::new(),
+            other_versions: Vec::new(),
             set_ids: Vec::new(),
             count: None,
             owned: false,

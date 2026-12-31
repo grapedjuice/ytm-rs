@@ -2542,8 +2542,9 @@ fn run(
         let timeout = improve_in.map_or(timeout, |t| timeout.min(t));
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
         let cmd = if std::mem::take(&mut play_on) { Ok(AudioCmd::PlayOn) } else { rx.recv_timeout(timeout) };
-        // The song a preview paused is the listener's to play again from here.
-        if matches!(cmd, Ok(AudioCmd::Pause | AudioCmd::Stop | AudioCmd::StopAt(_))) {
+        // The song a preview paused is the listener's to play again from here (with its device
+        // gone, till it's back on the same one).
+        if matches!(cmd, Ok(AudioCmd::Pause | AudioCmd::Stop | AudioCmd::StopAt(_) | AudioCmd::DeviceLost)) {
             status.preview_paused_song.store(false, Ordering::Relaxed);
         }
         match cmd {

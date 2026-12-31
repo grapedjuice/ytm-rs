@@ -30,6 +30,7 @@ mod covers;
 mod deeplink;
 mod destination;
 mod discord;
+mod dlna;
 mod dns;
 mod elsewhere;
 #[cfg(target_os = "macos")]

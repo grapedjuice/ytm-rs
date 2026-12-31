@@ -2457,7 +2457,7 @@ mod tests {
         let here = Destination::Local(None);
         assert_eq!(shown_stream_info(info(), &here, false), info());
         assert_eq!(shown_stream_info(info(), &Destination::Local(Some("usb".into())), false), info());
-        for kind in [Kind::Chromecast, Kind::AirPlay] {
+        for kind in Kind::ALL {
             assert_eq!(shown_stream_info(info(), &Destination::Remote { kind, members: vec!["tv".into()] }, false), None);
         }
         assert_eq!(shown_stream_info(info(), &here, true), None);

@@ -3862,6 +3862,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
+        crate::destination::quit();
         self.listening.quit();
         self.phones.quit(self.backend.data_dir());
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {

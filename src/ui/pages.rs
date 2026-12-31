@@ -6335,7 +6335,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             let found = destination::receivers();
             let state = app.audio.remote_state();
             for r in &found {
-                if speaker_row(ui, r, here && app.destination.has(&r.id), &state).clicked() {
+                if speaker_row(ui, r, here && r.ids().any(|id| app.destination.has(id)), &state).clicked() {
                     pick = Some((Destination::speaker(r), r.name.clone()));
                 }
             }

@@ -485,9 +485,8 @@ impl AudioStatus {
     }
 
     fn heard_position(&self, decoded: Duration, from: Duration) -> Duration {
-        let heard = decoded.saturating_sub(self.output_latency());
-        // A new Cast stream starts at the seek point even while its burst is filling.
-        if self.cast_clock.load(Ordering::Relaxed) { heard.max(from) } else { heard }
+        // What a speaker is sent after a seek starts there, even while its buffer is filling.
+        decoded.saturating_sub(self.output_latency()).max(from)
     }
 
     /// The app's own volume while a speaker's is on the slider.
@@ -1619,9 +1618,9 @@ impl Output {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
     }
 
-    /// Whether a Chromecast speaker has the mixer.
+    /// Whether a speaker that fetches the music has the mixer: see `destination::Stream::fetches`.
     fn casting(&self) -> bool {
-        matches!(self.remote, Some(destination::Stream::Chromecast(_)))
+        self.remote.as_ref().is_some_and(destination::Stream::fetches)
     }
 
     /// Drops what the speaker has buffered, so a pause, seek or new song is heard now
@@ -1698,7 +1697,7 @@ impl Output {
             Ok(stream) => {
                 self.speaker_level = volume;
                 status.latency_ms.store(kind.latency().as_millis() as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
-                status.cast_clock.store(kind == Kind::Chromecast, Ordering::Relaxed);
+                status.cast_clock.store(stream.fetches(), Ordering::Relaxed);
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
                 self.remote = Some(stream);
@@ -1908,8 +1907,8 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
     }
 }
 
-/// Where the playing song is as heard on the Chromecast speaker that has the mixer, if one
-/// does: the decoder runs a burst ahead, which the output taking over shouldn't skip.
+/// Where the playing song is as heard on the speaker that fetches it, if one does: the
+/// decoder runs a burst ahead, which the output taking over shouldn't skip.
 fn left_cast(output: &Output, status: &AudioStatus, song_ms: &AtomicU64, from: Duration, current: u64) -> Option<Duration> {
     (output.casting() && current != 0).then(|| status.heard_position(Duration::from_millis(song_ms.load(Ordering::Relaxed)), from))
 }
@@ -2431,7 +2430,7 @@ const DEVICE_CHECK: Duration = Duration::from_secs(1);
 
 /// How long nothing plays before the output device is let go. An open stream counts as
 /// audio playing to the OS (on Windows it keeps the computer from sleeping), even paused.
-const IDLE_CLOSE: Duration = Duration::from_secs(30);
+const IDLE_CLOSE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 pub fn spawn(volume: f32, log_volume: bool, device: Destination, events: Sender<AudioEvent>, wake: impl Fn() + Send + 'static) -> AudioHandle {
     let (tx, rx) = unbounded();
@@ -2553,9 +2552,9 @@ fn run(
     let mut sleep_rise = None;
     // Where the playing song went silent, for `silent_tail`.
     let mut quiet_from: Option<Duration> = None;
-    // Where to carry on from after a pause dropped an AirPlay speaker's buffer.
+    // Where to carry on from after a pause lost what a speaker had buffered.
     let mut rewind: Option<Duration> = None;
-    // Paused by an AirPlay 2 speaker pausing itself, which holds what it was sent.
+    // Paused by a speaker pausing itself (AirPlay 2, DLNA), which holds what it was sent.
     let mut held = false;
     // Whether the volume was the speaker's, last time round: it changes hands with the output.
     let mut on_speaker = false;
@@ -2676,8 +2675,8 @@ fn run(
                 player.append(Meter::new(status.tempo(decoder, speed.clone(), position_start, song_ms.clone()), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 output.mixer.add(queue);
                 player.play();
-                if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
-                    cast.track_ready();
+                if let Some(speaker) = &output.remote {
+                    speaker.track_ready();
                 }
                 // Live streams have no finite length; clear any duration the UI put in.
                 // Otherwise 0 means the stream didn't say; keep the length the UI already knows.
@@ -2952,6 +2951,12 @@ fn run(
                     }
                     if std::mem::take(&mut held) {
                         output.remote.as_ref().inspect(|a| a.resume());
+                        // It wouldn't pause, and dropped what it had to be silent: as below.
+                        // (Asked once it's told to play on: refusing after that, it drops
+                        // nothing.)
+                        if !output.pauses() && seek_done == seek_seq {
+                            rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
+                        }
                     }
                     // The speaker never played what it dropped at the pause: back to there.
                     if let Some(pos) = rewind.take() {
@@ -3007,10 +3012,7 @@ fn run(
                     end_preview(&mut preview, &mut leaving, &status);
                 }
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                let cast = match &output.remote {
-                    Some(destination::Stream::Chromecast(cast)) => Some(cast),
-                    _ => None,
-                };
+                let cast = output.remote.as_ref().filter(|s| s.fetches());
                 // Cut short (a skip, or stop), not a song that ended: a speaker's buffer of
                 // it goes too. One that ended keeps it, the end of the song still to be heard.
                 if let Some(cast) = cast {
@@ -3080,7 +3082,8 @@ fn run(
                 ending_sent = false;
                 // A seek while paused is where to carry on from. A Chromecast speaker
                 // fetches the new spot's silence meanwhile: playing again loads it afresh.
-                rewind = (output.casting() && player.is_paused()).then_some(pos);
+                // (One that pauses itself takes nothing till then.)
+                rewind = (output.casting() && !output.pauses() && player.is_paused()).then_some(pos);
                 // A Chromecast speaker's flush is a new stream it has to come and fetch, and
                 // the mixer isn't pulled until it does: it gets one, with the new decoder
                 // (`Replace`), and no seek in place, which would wait on the mixer.
@@ -3155,6 +3158,7 @@ fn run(
                     let reason = match remote {
                         destination::Stream::AirPlay(_) => crate::tr!("airplay-lost"),
                         destination::Stream::Chromecast(_) => crate::tr!("cast-lost"),
+                        destination::Stream::Dlna(_) => crate::tr!("dlna-lost"),
                     };
                     output.remote_retry = false;
                     output.notice = Some(reason.to_owned());
@@ -3331,14 +3335,6 @@ fn run(
         {
             output.open(tx.clone(), &status);
         }
-        // A speaker that held a pause gone (let go after a while, or another device picked):
-        // what it held is lost, so playing again goes back to what it last played.
-        if held && !output.pauses() {
-            held = false;
-            if current != 0 {
-                rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
-            }
-        }
         // The volume's the speaker's while one plays, and the players' otherwise. The slider
         // shows the speaker's own level meanwhile, the app's kept aside, and back after.
         if output.remote.is_some() != on_speaker {
@@ -3369,6 +3365,15 @@ fn run(
             output.close();
             output.device = None;
             status.remote_gone();
+        }
+        // A speaker that held a pause gone (let go of just now, or another device picked), or
+        // one that wouldn't pause after all: what it held is lost, so playing again goes back
+        // to what it last played. Not with a seek still on its way: it goes on from there.
+        if held && !output.pauses() {
+            held = false;
+            if current != 0 && seek_done == seek_seq {
+                rewind = Some(status.set_heard(song_pos(&song_ms), position_start));
+            }
         }
         if !fading.is_empty() {
             // The next song is taking too long: don't hold this one up any longer.
@@ -3586,6 +3591,9 @@ mod tests {
         status.cast_clock.store(false, Ordering::Relaxed);
         assert_eq!(status.playback_position(after, from), after);
         assert_eq!(status.lyric_latency(), Duration::from_millis(8_400));
+        // On AirPlay, nothing from before a seek is heard after it either.
+        assert_eq!(status.set_heard(from + burst, from), from);
+        assert_eq!(status.set_heard(after, from), from + Duration::from_secs(2));
     }
 
     /// ALSA as it lists a PC's outputs under PipeWire (this one's, cut down): the plugins

@@ -125,4 +125,5 @@ ui-custom-order = Ordre personnalisé
 ui-newest-first = Plus récents d’abord
 ui-oldest-first = Plus anciens d’abord
 ui-recent = Récents
+ui-most-played = Les plus écoutés
 ui-preview-album-cover = Aperçu de la pochette

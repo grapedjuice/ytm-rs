@@ -887,6 +887,10 @@ pub struct App {
     rating_settings: ratings::Settings,
     selection: Selection,
     find: find::ListFind,
+    /// The history's change count the Most played sort's plays were last read at.
+    play_counts_at: Option<u64>,
+    /// The plays the Most played sort goes by, read off the UI thread.
+    play_counts: playback::PlayCounts,
     account_name: Option<String>,
     account_avatar: Option<String>,
     /// The signed-in account's channels and which one is used, once Settings asked.
@@ -1669,7 +1673,10 @@ impl App {
         backend.set_music_premium(music_premium);
         // On unless turned off: it's only shared with a phone that's switched on for it. Test instances keep nothing.
         let listening_on = get("listening_history").is_none_or(|v| v == "1");
-        let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays());
+        let listening = crate::history::History::start(backend.data_dir(), audio.status.clone(), listening_on && crate::backend::reports_plays(), {
+            let b = backend.clone();
+            Arc::new(move || b.wake())
+        });
         let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
         let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
         backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
@@ -1839,6 +1846,8 @@ impl App {
             rating_settings: ratings::Settings::load(get),
             selection: Selection::default(),
             find: Default::default(),
+            play_counts_at: None,
+            play_counts: Default::default(),
             account_name: None,
             account_avatar: None,
             channels: None,
@@ -3224,7 +3233,7 @@ impl eframe::App for App {
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
         self.sync_scrobbles();
-        self.sync_history();
+        self.sync_history(ctx);
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
         self.tick_themes(ctx, now);

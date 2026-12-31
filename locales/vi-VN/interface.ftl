@@ -125,4 +125,5 @@ ui-custom-order = Đơn hàng tùy chỉnh
 ui-newest-first = Mới nhất đầu tiên
 ui-oldest-first = Cũ nhất đầu tiên
 ui-recent = Gần đây
+ui-most-played = Phát nhiều nhất
 ui-preview-album-cover = Xem trước ảnh bìa album

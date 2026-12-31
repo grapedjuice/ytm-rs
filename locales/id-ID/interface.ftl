@@ -127,4 +127,5 @@ ui-custom-order = Urutan khusus
 ui-newest-first = Terbaru lebih dahulu
 ui-oldest-first = Terlama lebih dahulu
 ui-recent = Baru-baru ini
+ui-most-played = Paling sering diputar
 ui-preview-album-cover = Pratinjau sampul album

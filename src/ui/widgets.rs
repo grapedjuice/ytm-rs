@@ -2003,6 +2003,13 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// [`menu_choice`] with a tooltip under it.
+pub fn menu_choice_hint(ui: &mut Ui, label: &str, on: bool, hint: &str) -> bool {
+    let (resp, picked) = menu_row_at(ui, on.then_some(icon::CHECK), label, false, None, false);
+    resp.on_hover_text(hint);
+    picked
+}
+
 /// A menu row with only its label: no icon, and no arrow in its place.
 pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
     menu_row(ui, None, label, false, None)

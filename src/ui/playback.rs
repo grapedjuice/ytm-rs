@@ -19,6 +19,23 @@ use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoChoice, jam
 /// How long a SponsorBlock skip takes to show in the position: no second one meanwhile.
 const SKIP_SETTLE: Duration = Duration::from_millis(1500);
 
+/// How long to wait before asking again for the plays the Most played sort goes by, after a
+/// read failed (the history file may still be locked by another writer).
+const PLAY_COUNTS_RETRY: Duration = Duration::from_secs(5);
+
+/// The plays the Most played sort goes by, read off the UI thread: a history with many
+/// plays takes a moment to count, and the frame loop must not wait for it.
+#[derive(Default)]
+pub(super) struct PlayCounts {
+    /// What came back, if anything yet.
+    ready: Option<Arc<HashMap<String, u32>>>,
+    /// Which change of the history the read going on (or the last one) was for.
+    asked: Option<u64>,
+    rx: Option<crossbeam_channel::Receiver<anyhow::Result<HashMap<String, u32>>>>,
+    /// When a failed read may be tried again.
+    retry_at: Option<std::time::Instant>,
+}
+
 enum Start {
     Usual,
     Swap,
@@ -60,6 +77,13 @@ fn has_stand_in(playing_as: bool, song_on_show: bool) -> bool {
 /// it's a music video, and not in a jam, which plays the host's exact upload.
 fn has_song_version(play_songs: bool, music_video: bool, jam: bool) -> bool {
     play_songs && !jam && music_video
+}
+
+/// Whether the listening history may read what plays now as another song: only once what
+/// was picked is playing. A switch still held paused (`resume_at`), or a stream not started
+/// yet, has played nothing as that upload.
+fn may_retag(resume_pending: bool, started: bool) -> bool {
+    !resume_pending && started
 }
 
 /// Whether a track plays as its song version: the switch chose Song, or the setting asks
@@ -1687,7 +1711,11 @@ impl App {
         if !report && self.listening.carry_on(self.generation) {
             return;
         }
-        let Some(song) = self.heard_song().map(crate::history::Song::of) else { return };
+        let Some(mut song) = self.heard_song().map(crate::history::Song::of) else { return };
+        // A music video played as its song version: lists hold it under the video's ID.
+        if let Some(listed) = self.playing_as.as_ref().filter(|p| p.generation == self.generation && p.listed != song.id) {
+            song.listed = Some(listed.listed.clone());
+        }
         let context = self.play_context();
         let account = self.backend.history_account();
         self.listening.begin(self.generation, song, account, context);
@@ -1732,11 +1760,15 @@ impl App {
 
     /// Every frame: the listening history notes a stop and the song version a music
     /// video turned out to play as, and what it has to say is shown.
-    pub(super) fn sync_history(&mut self) {
+    pub(super) fn sync_history(&mut self, ctx: &egui::Context) {
         self.name_kept_song();
         let note = self.listening.frame(self.generation);
-        let song = self.playing_as.as_ref().filter(|p| p.generation == self.generation && !p.song.has_video()).map(|p| &p.song);
-        if self.listening.wants_song(song)
+        // What actually plays: the song version standing in for a music video, or the video
+        // itself again after the switch back (its own length goes with it). Only once what
+        // was picked is playing: a switch still paused (`resume_at`), or loading, has played
+        // nothing as that upload yet.
+        let song = may_retag(self.resume_at.is_some(), self.audio.status.started(self.generation)).then(|| self.heard_song()).flatten();
+        if self.listening.wants_song(self.current_id(), song)
             && let Some(song) = song.map(crate::history::Song::of)
         {
             self.listening.retag(song);
@@ -1749,6 +1781,70 @@ impl App {
             Some(crate::history::Note::Exported(n)) => self.toast(crate::tr!("settings-history-exported", count = n)),
             Some(crate::history::Note::Failed(e)) => self.toast(e),
             None => {}
+        }
+        self.sync_play_counts(ctx);
+    }
+
+    /// The plays the Most played sort goes by, read again whenever the history changes.
+    /// The read runs on its own thread; what comes back is taken on a later frame.
+    fn sync_play_counts(&mut self, ctx: &egui::Context) {
+        let changes = self.listening.changes();
+        if let Some(rx) = &self.play_counts.rx {
+            match rx.try_recv() {
+                Ok(Ok(plays)) => {
+                    self.play_counts.ready = Some(Arc::new(plays));
+                    self.play_counts.rx = None;
+                    // The revision this read was asked for; a newer change is read again below.
+                    self.play_counts_at = self.play_counts.asked;
+                }
+                Ok(Err(e)) => {
+                    log::warn!("history: couldn't count plays: {e:#}");
+                    self.play_counts.rx = None;
+                    // The last counts stay; try again in a while, not on every frame.
+                    self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {}
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.play_counts.rx = None;
+                    self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                }
+            }
+        }
+        if let Some(ready) = &self.play_counts.ready {
+            self.find.plays = Arc::clone(ready);
+        }
+        if self.play_counts.rx.is_some() || self.play_counts_at == Some(changes) {
+            return;
+        }
+        // Only count when a list is sorted by Most played; the counts are read when one is picked.
+        if !self.find.uses_most_played() {
+            return;
+        }
+        if let Some(at) = self.play_counts.retry_at {
+            let now = std::time::Instant::now();
+            if now < at {
+                // Paused, nothing else may ask for a frame: one is asked for when the retry is due.
+                ctx.request_repaint_after(at - now);
+                return;
+            }
+        }
+        self.play_counts.retry_at = None;
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (dir, backend) = (self.backend.data_dir().to_owned(), self.backend.clone());
+        let spawned = std::thread::Builder::new().name("play-counts".into()).spawn(move || {
+            let _ = tx.send(crate::history::play_counts(&dir));
+            backend.wake();
+        });
+        match spawned {
+            Ok(_) => {
+                self.play_counts.asked = Some(changes);
+                self.play_counts.rx = Some(rx);
+            }
+            Err(e) => {
+                log::warn!("history: couldn't start the play counts thread: {e}");
+                self.play_counts.retry_at = Some(std::time::Instant::now() + PLAY_COUNTS_RETRY);
+                ctx.request_repaint_after(PLAY_COUNTS_RETRY);
+            }
         }
     }
 
@@ -2284,8 +2380,18 @@ fn make_room<T>(map: &mut HashMap<String, T>, playing: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
+    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, may_retag, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
+
+    /// The play's song is only retagged once what was picked is playing: a switch held paused,
+    /// or a stream not started yet, leaves the history as it was recorded.
+    #[test]
+    fn a_switch_is_retagged_only_once_it_plays() {
+        assert!(may_retag(false, true));
+        assert!(!may_retag(true, false));
+        assert!(!may_retag(true, true), "paused: the previous upload was the last to play");
+        assert!(!may_retag(false, false), "not started yet");
+    }
 
     #[test]
     fn a_full_map_is_let_go_but_for_what_plays() {

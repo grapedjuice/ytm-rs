@@ -125,4 +125,5 @@ ui-custom-order = สั่งทำพิเศษ
 ui-newest-first = ใหม่ล่าสุดก่อน
 ui-oldest-first = เก่าแก่ที่สุดก่อน
 ui-recent = ล่าสุด
+ui-most-played = เล่นมากที่สุด
 ui-preview-album-cover = ดูตัวอย่างปกอัลบั้ม

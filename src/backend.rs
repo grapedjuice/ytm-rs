@@ -642,6 +642,9 @@ pub struct Library {
     pub playlists_failed: bool,
     pub albums_failed: bool,
     pub artists_failed: bool,
+    /// Every page of the playlists loaded: one it lacks really isn't in the library. A later
+    /// page failing leaves this false, as the cards are only part of them.
+    pub playlists_complete: bool,
 }
 
 /// The signed-in account's channels.
@@ -2850,8 +2853,9 @@ impl Backend {
             playlists_failed: pls.is_err(),
             albums_failed: albums.is_err(),
             artists_failed: artists.is_err(),
-            playlists: pls.map(|p| p.into_iter().filter(saved_playlist_visible).collect()).unwrap_or_default(),
-            albums: albums.unwrap_or_default(),
+            playlists_complete: pls.as_ref().is_ok_and(|(_, complete)| *complete),
+            playlists: pls.map(|(cards, _)| cards.into_iter().filter(saved_playlist_visible).collect()).unwrap_or_default(),
+            albums: albums.map(|(cards, _)| cards).unwrap_or_default(),
             podcasts,
             artists: artists.unwrap_or_default(),
         }))

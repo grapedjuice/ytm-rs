@@ -125,4 +125,5 @@ ui-custom-order = סדר מותאם אישית
 ui-newest-first = החדשים קודם
 ui-oldest-first = הישנים קודם
 ui-recent = לאחרונה
+ui-most-played = המושמעים ביותר
 ui-preview-album-cover = תצוגה מקדימה של עטיפת האלבום

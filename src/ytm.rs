@@ -2895,10 +2895,14 @@ pub fn forget_library_toggles() {
 }
 
 /// Offer Save to library for songs a signed-out search listed, for the account signed in
-/// now. Not for videos, episodes and uploads.
-pub fn note_savable<'a>(tracks: impl IntoIterator<Item = &'a Track>) {
+/// now. Not for videos, episodes and uploads. `current`: whether that's still the account
+/// the search was for, asked under the lock: one that changes after it forgets these.
+pub fn note_savable<'a>(tracks: impl IntoIterator<Item = &'a Track>, current: impl FnOnce() -> bool) {
     let songs = tracks.into_iter().filter(|t| !t.has_video() && !is_episode(t) && !is_upload(t)).map(|t| t.id.clone());
-    SAVABLE_SONGS.write().unwrap_or_else(|e| e.into_inner()).extend(songs);
+    let mut savable = SAVABLE_SONGS.write().unwrap_or_else(|e| e.into_inner());
+    if current() {
+        savable.extend(songs);
+    }
 }
 
 /// Keep a song row's toggle, if its menu carries one. One without leaves what an earlier
@@ -2971,9 +2975,13 @@ pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<
                 .find_map(|(id, menu)| (id == video_id).then(|| parse_library_toggle(menu)).flatten())
                 .ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Save to library for this song"))?;
             // Kept, so its menu says what this leaves it as. Not once signed out or on
-            // another channel: it's the last one's.
-            if api.epoch() == epoch {
-                library_toggles().insert(video_id.to_owned(), toggle.clone());
+            // another channel: it's the last one's. Checked under the lock, so a change
+            // after it forgets this one too.
+            {
+                let mut toggles = library_toggles();
+                if api.epoch() == epoch {
+                    toggles.insert(video_id.to_owned(), toggle.clone());
+                }
             }
             toggle
         }
@@ -6568,14 +6576,17 @@ mod tests {
         let upload = Track { artists: vec![Link { name: "Me".into(), id: Some(format!("{UPLOADS}artist_detail1")) }], ..song("savableupl1") };
         let episode = Track { artists: vec![Link { name: "Show".into(), id: Some("MPSPPLshow".into()) }], ..song("savableepi1") };
         assert_eq!(in_library("savable0001"), None);
-        note_savable(&[song("savable0001"), video, upload, episode]);
+        // Another account by now.
+        note_savable(&[song("savable0001")], || false);
+        assert_eq!(in_library("savable0001"), None);
+        note_savable(&[song("savable0001"), video, upload, episode], || true);
         assert_eq!(in_library("savable0001"), Some(false));
         for id in ["savablevid1", "savableupl1", "savableepi1"] {
             assert_eq!(in_library(id), None, "{id}");
         }
         // A list that shows it signed in knows better, whichever came first.
         library_toggles().insert("savable0001".into(), LibraryToggle { saved: true, add: "a".into(), remove: "r".into() });
-        note_savable(&[song("savable0001")]);
+        note_savable(&[song("savable0001")], || true);
         assert_eq!(in_library("savable0001"), Some(true));
     }
 

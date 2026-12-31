@@ -1778,12 +1778,16 @@ impl App {
             return;
         };
         let req = self.search_req(q);
+        let waits = self.scope_for(q) == crate::ytm::Scope::Everywhere && self.search.as_ref().is_none_or(|s| &s.query != q);
+        // A load of its own: the one before, should it fail, doesn't end this one's wait.
+        let load = self.next_load();
         // Nothing to show meanwhile: the page waits for this one, as on Try again.
-        if self.scope_for(q) == crate::ytm::Scope::Everywhere && self.search.as_ref().is_none_or(|s| &s.query != q) {
+        if waits {
+            self.page_load = load;
             self.loading = true;
             self.load_failed = false;
         }
-        self.backend.request_load(req, self.page_load);
+        self.backend.request_load(req, load);
     }
 
     /// Settings › Music videos › Show music videos on Home: re-fetch Home with or without

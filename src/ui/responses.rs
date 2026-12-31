@@ -393,7 +393,12 @@ impl App {
                     }
                 }
                 self.search = Some(r);
-                self.loading = false;
+                // The Library or Uploads tab shown may still wait for its own answer.
+                let tab_waits = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere
+                    && super::pages::shown_results(&self.search, &self.scoped, q, self.scope_for(q)).is_none());
+                if !tab_waits {
+                    self.loading = false;
+                }
             }
             // Kept while its search is the page shown.
             Resp::SearchIn(r) if self.page == Page::Search(r.query.clone()) => {
@@ -1589,6 +1594,11 @@ impl App {
         // History, Uploads and a search's Library or Uploads tab went above: asked for again
         // with a new load, so the page waits for this account's and its failure shows.
         let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
+        // Signed out on that tab, its answer is dropped and the search itself shows: if it's
+        // here, nothing is waited for.
+        if !scoped && matches!(&self.page, Page::Search(q) if self.search.as_ref().is_some_and(|s| &s.query == q)) {
+            self.loading = false;
+        }
         if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads) | Page::ListenAgain(_)) {
             self.refresh();
         }

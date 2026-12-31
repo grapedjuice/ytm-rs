@@ -2688,9 +2688,7 @@ impl Backend {
     /// Songs a search sent signed out found, which their rows don't say can be saved: the
     /// account can, while it's still the one signed in at `epoch`.
     fn note_savable<'a>(&self, tracks: impl IntoIterator<Item = &'a Track>, epoch: u64) {
-        if matches!(self.api.account_at(epoch), Ok(Some(_))) {
-            ytm::note_savable(tracks);
-        }
+        ytm::note_savable(tracks, || matches!(self.api.account_at(epoch), Ok(Some(_))));
     }
 
     /// Songs, videos, albums, artists and playlists for a search, asked at once (podcast
@@ -2760,7 +2758,8 @@ impl Backend {
                 if let Some(Card { target: Target::Song(t), .. }) = &l.top {
                     self.note_savable([t], epoch);
                 }
-                (l.top, l.spelling)
+                // It doesn't always have one.
+                (l.top.or(lead.top), l.spelling)
             }
             Some(Err(e)) => {
                 log::warn!("the signed-out search's own answer didn't load, using the account's: {e:#}");

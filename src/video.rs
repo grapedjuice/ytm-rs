@@ -820,7 +820,9 @@ fn run(mut kind: Kind, stream: &VideoStream, http: reqwest::Client, status: &Aud
     // What came up deeper in.
     let mut halt = None;
     'play: while !shared.stop.load(Ordering::Relaxed) {
-        shared.rested();
+        if shared.rested() && shared.stop.load(Ordering::Relaxed) {
+            break;
+        }
         let clock = status.position_smooth().as_secs_f64();
         let seek = match halt.take() {
             None => seek_target(&fragments, next, clock, shared.showing_from(reached.last_out)),
@@ -2314,6 +2316,22 @@ mod tests {
                 assert_eq!(video.asked.lock().unwrap().iter().filter(|from| **from == 0).count(), 1);
             }
         }
+    }
+
+    #[test]
+    fn a_resting_video_thats_let_go_fetches_nothing_more() {
+        // Decoded to its end, so it rests between fragments.
+        let video = Numbered::start(Kind::OpenH264, 5.9);
+        video.shown_at(5.97);
+        std::thread::sleep(LOOK_EVERY);
+        video.player.rest();
+        std::thread::sleep(LOOK_EVERY + Duration::from_millis(100));
+        let asked = video.asked.lock().unwrap().len();
+        // The song has gone on elsewhere meanwhile.
+        video.seek(0.41);
+        drop(video.player);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(video.asked.lock().unwrap().len(), asked);
     }
 
     #[test]

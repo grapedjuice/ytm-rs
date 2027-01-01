@@ -3095,8 +3095,10 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         let wanted = std::sync::Arc::default();
         app.video_frame = None;
         app.video_content = None;
-        // Switched back to from its song: it goes on.
-        let rested = app.resting_video.take().filter(|(_, id, p)| *id == track.id && !p.failed()).map(|(.., player)| player);
+        // Switched back to from its song: it goes on. Paused, it starts over: the picture for
+        // now was already taken, and the next one never comes due.
+        let moving = app.playing() || app.buffering;
+        let rested = app.resting_video.take().filter(|(_, id, p)| moving && *id == track.id && !p.failed()).map(|(.., player)| player);
         if rested.is_none() {
             app.backend.request(crate::backend::Req::VideoStream { video_id: track.id.clone(), max_height: app.video_quality, wanted: std::sync::Arc::downgrade(&wanted) });
         }

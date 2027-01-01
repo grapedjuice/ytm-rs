@@ -2345,9 +2345,8 @@ pub async fn uploads(api: &Api) -> anyhow::Result<Vec<Track>> {
 /// the account sees it, so it's asked for as the account.
 async fn upload_album(api: &Api, id: &str) -> anyhow::Result<Collection> {
     let v = api.call_signed_in("browse", json!({ "browseId": id })).await?;
-    let (mut a, token) = parse_upload_album(&v, id).ok_or_else(|| anyhow::anyhow!("YouTube Music returned an empty album"))?;
+    let (mut a, year, token) = parse_upload_album(&v, id).ok_or_else(|| anyhow::anyhow!("YouTube Music returned an empty album"))?;
     let link = Link { name: a.title.clone(), id: Some(id.to_owned()) };
-    let year = a.subtitle.rsplit(" • ").next().and_then(parse_year);
     for t in more_uploads(api, token).await? {
         let t = album_song(t, &a.thumbs, &a.artists, &link, year);
         a.tracks.push(t);
@@ -2436,7 +2435,7 @@ fn parse_year(s: &str) -> Option<u16> {
 
 /// An uploaded album and the token for more of its songs. Its header is the one albums had
 /// before 2024 ("Album • Artist • 2020" under the title), or the one they have now.
-fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>)> {
+fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<u16>, Option<String>)> {
     let h = std::iter::once(&v["header"]["musicDetailHeaderRenderer"]).chain(header(&v["contents"]["twoColumnBrowseResultsRenderer"])).find(|h| !h.is_null())?;
     let title = text(&h["title"])?;
     let mut parts = links(&h["subtitle"]);
@@ -2444,7 +2443,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         Some(p) if p.id.is_none() && !is_year(&p.name) => parts.remove(0).name,
         _ => "Album".to_owned(),
     };
-    let year = parts.iter().position(|p| is_year(&p.name)).map(|i| parts.remove(i).name);
+    let year = parts.iter().rposition(|p| p.id.is_none() && is_year(&p.name)).map(|i| parts.remove(i).name);
     let strapline = links(&h["straplineTextOne"]);
     let artists = if strapline.is_empty() { parts } else { strapline };
     let names = artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
@@ -2474,7 +2473,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         sorts: Vec::new(),
         suggestions_token: None,
     };
-    Some((a, shelf.and_then(continuation)))
+    Some((a, track_year, shelf.and_then(continuation)))
 }
 
 /// An uploaded artist's page and the token for more of its songs: their name, and your
@@ -4938,7 +4937,8 @@ mod tests {
     #[test]
     fn uploaded_album_page_lists_its_songs() {
         let id = "FEmusic_library_privately_owned_release_detailb_po_CICr2crg7OWpchIOZ2hvc3Qgc3Rvcmllcw";
-        let (a, token) = parse_upload_album(&upload_album_page(), id).unwrap();
+        let (a, year, token) = parse_upload_album(&upload_album_page(), id).unwrap();
+        assert_eq!(year, Some(2014));
         assert_eq!((a.title.as_str(), a.subtitle.as_str(), a.is_album, a.save_id.as_deref()), ("Ghost Stories", "Album • Coldplay • 2014", true, None));
         assert_eq!(a.artists[0].id.as_deref(), Some("FEmusic_library_privately_owned_artist_detaila_po_CICr2crg7OWpchIIY29sZHBsYXk"));
         assert_eq!(a.thumbs.len(), 1);
@@ -4961,8 +4961,36 @@ mod tests {
             }}]}}}}],
             "secondaryContents": {"sectionListRenderer": {"contents": [shelf]}},
         }}});
-        let (a, _) = parse_upload_album(&v, "FEmusic_library_privately_owned_release_detailb").unwrap();
-        assert_eq!((a.subtitle.as_str(), a.tracks.len()), ("Album • Coldplay • 2014", 2));
+        let (a, year, _) = parse_upload_album(&v, "FEmusic_library_privately_owned_release_detailb").unwrap();
+        assert_eq!((a.subtitle.as_str(), year, a.tracks.len()), ("Album • Coldplay • 2014", Some(2014), 2));
+    }
+
+    #[test]
+    fn uploaded_album_does_not_mistake_numeric_artist_for_year() {
+        let mut old = upload_album_page();
+        old["header"]["musicDetailHeaderRenderer"]["subtitle"]["runs"] = json!([
+            {"text": "Album"},
+            {"text": " • "},
+            {"text": "1975", "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_library_privately_owned_artist_detaila_1975"}}},
+            {"text": " • "},
+            {"text": "2022"}
+        ]);
+        let (a, year, _) = parse_upload_album(&old, "FEmusic_library_privately_owned_release_detailb_old").unwrap();
+        assert_eq!(year, Some(2022));
+        assert!(a.tracks.iter().all(|t| t.year == Some(2022)));
+
+        let shelf = old["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0].clone();
+        let newer = json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": {
+                "title": {"runs": [{"text": "No Year"}]},
+                "subtitle": {"runs": [{"text": "Album"}]},
+                "straplineTextOne": {"runs": [{"text": "1975"}]},
+            }}]}}}}],
+            "secondaryContents": {"sectionListRenderer": {"contents": [shelf]}},
+        }}});
+        let (a, year, _) = parse_upload_album(&newer, "FEmusic_library_privately_owned_release_detailb_new").unwrap();
+        assert_eq!(year, None);
+        assert!(a.tracks.iter().all(|t| t.year.is_none()));
     }
 
     #[test]

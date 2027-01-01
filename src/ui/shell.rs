@@ -2657,21 +2657,20 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let artists = width(t.artist_line(), byline.clone());
         let plain = width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(artists);
         let has_album = t.album.as_ref().is_some_and(|a| !a.name.trim().is_empty());
-        let (album, album_end) = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or((plain, artists), |a| {
+        let (album, album_end, album_included) = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or((plain, artists, false), |a| {
             let before = if t.artists.is_empty() { 0.0 } else { artists + sep_w };
             if before + ALBUM_MIN_W > title_w(f32::INFINITY) {
-                (plain, artists)
+                (plain, artists, false)
             } else {
                 let end = before + width(a.name.clone(), byline.clone());
-                (plain.max(end), end)
+                (plain.max(end), end, true)
             }
         });
         let year = t.year.map(|y| y.to_string()).map_or(album, |y| {
             let yw = width(y, byline.clone());
             if has_album {
-                let before = if t.artists.is_empty() { 0.0 } else { artists + sep_w };
                 let need = sep_w + yw;
-                if before + ALBUM_MIN_W + need > title_w(f32::INFINITY) { album } else { album.max(album_end + need) }
+                if !album_included || album_end + need > title_w(f32::INFINITY) { album } else { album.max(album_end + need) }
             } else {
                 let need = if t.artists.is_empty() { yw } else { sep_w + yw };
                 if artists + need > title_w(f32::INFINITY) { album } else { album.max(artists + need) }
@@ -2924,7 +2923,6 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let bullet = " \u{2022} ";
             let bullet_w = ui.painter().layout_no_wrap(bullet.to_owned(), byline_font.clone(), byline_color).size().x;
             let year = t.year.filter(|_| year_fits && !cut).map(|y| y.to_string());
-            let year_w = year.as_ref().map(|y| ui.painter().layout_no_wrap(y.clone(), byline_font.clone(), byline_color).size().x);
             let has_album = t.album.as_ref().is_some_and(|a| !a.name.trim().is_empty());
             let mut drew_album = false;
             let mut show_year = !has_album && year.is_some();
@@ -2933,9 +2931,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let sep_w = if sep.is_empty() { 0.0 } else { bullet_w };
                 let room = x + w - ax - sep_w;
                 if room >= ALBUM_MIN_W {
-                    let reserve_year = year_w.filter(|&yw| room >= ALBUM_MIN_W + bullet_w + yw).map_or(0.0, |yw| bullet_w + yw);
                     ui.painter().text(pos2(ax, cy + 2.0), Align2::LEFT_TOP, sep, byline_font.clone(), byline_color);
-                    let (r, elided) = widgets::text_at_elided(ui, pos2(ax + sep_w, cy + 2.0), &album.name, byline_font.clone(), byline_color, room - reserve_year);
+                    let (r, elided) = widgets::text_at_elided(ui, pos2(ax + sep_w, cy + 2.0), &album.name, byline_font.clone(), byline_color, room);
                     if let Some(id) = &album.id {
                         let resp = ui.interact(r, ui.scope_id().with("album"), Sense::click());
                         let resp = named(resp, &album.name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2952,7 +2949,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                     }
                     ax = r.right();
                     drew_album = true;
-                    show_year = reserve_year > 0.0;
+                    show_year = !elided;
                 }
             }
             if show_year && let Some(year) = year {

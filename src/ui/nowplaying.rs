@@ -3114,6 +3114,13 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
         if app.buffering && !app.phone_plays() {
             return None;
         }
+        // Paused before the sound was on: it starts over, as when switched back to while paused.
+        // (`resume_at`: called off, which the player only hears of a moment later.)
+        if app.resume_at.is_some() || !app.playing() {
+            app.video = None;
+            ctx.request_repaint();
+            return None;
+        }
         player.resume();
     }
     if let Some(frame) = player.take_due() {

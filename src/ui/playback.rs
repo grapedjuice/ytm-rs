@@ -1689,6 +1689,9 @@ impl App {
         self.buffering = false;
         self.seek_drag = None;
         let track = self.current().cloned().unwrap_or(staged.track);
+        if !self.audio.status.is_live(generation) {
+            self.queue.clear_live(&track.id);
+        }
         // Gapless is on by default: most songs of a playlist played through start here.
         self.note_list_place(&track.id);
         let shown = match staged.song {

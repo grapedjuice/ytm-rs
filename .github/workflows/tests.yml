@@ -32,6 +32,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: .github/scripts
       - run: node .github/scripts/check-labeler.cjs
+      - run: node --test .github/scripts/jam-web.test.mjs
 
       # Only to read: a language with messages missing doesn't fail. Also when a step above did.
       - name: Translation progress

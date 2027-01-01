@@ -12,7 +12,7 @@ use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scro
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
+use crate::backend::{ArtistPage, ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::themes_site::{self, Sort as ThemeSort};
@@ -2383,29 +2383,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, numbers.join(" • "), theme::regular(14.0), theme::text_dim());
     }
     ui.add_space(18.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let first = songs().next();
-        play_pill(ui, acts, &Target::Artist(id.to_owned()), || {
-            first.map(|_| Action::Play(queue(), 0))
-        });
-        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && first.is_some() {
-            acts.push(Action::Shuffle(queue()));
-        }
-        if let Some(first) = first
-            && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
-                acts.push(radio(first, &a.mix));
-            }
-        // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
-        if a.channel_id.is_some()
-            && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
-        {
-            acts.push(Action::Subscribe(!a.subscribed));
-        }
-        if pill(ui, if hidden { crate::tr!("ui-unhide-artist") } else { crate::tr!("ui-hide-artist") }, None, false).clicked() {
-            acts.push(Action::HideArtist { ids, name: a.name.clone(), hide: !hidden });
-        }
-    });
+    artist_buttons(ui, a, songs(), ids, hidden, subscribing, acts);
     if !top.is_empty() {
         ui.add_space(26.0);
         ui.horizontal(|ui| {
@@ -2534,6 +2512,35 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         widgets::credit_line(ui, &credit);
     }
+}
+
+/// The buttons under an artist's banner. `songs` are the page's, `ids` all of the artist's.
+fn artist_buttons<'a>(ui: &mut Ui, a: &ArtistPage, songs: impl Iterator<Item = &'a Track> + Clone, ids: Vec<String>, hidden: bool, subscribing: bool, acts: &mut Vec<Action>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+        let first = songs.clone().next();
+        let queue = || songs.clone().cloned().collect::<Vec<_>>();
+        play_pill(ui, acts, &Target::Artist(a.id.clone()), || {
+            first.map(|_| Action::Play(queue(), 0))
+        });
+        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && first.is_some() {
+            acts.push(Action::Shuffle(queue()));
+        }
+        if let Some(first) = first
+            && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
+                acts.push(radio(first, &a.mix));
+            }
+        // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count. Not
+        // `add_enabled_ui`, whose own Ui would wrap the button under itself.
+        if a.channel_id.is_some()
+            && ui.add_enabled(!subscribing, |ui: &mut Ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).clicked()
+        {
+            acts.push(Action::Subscribe(!a.subscribed));
+        }
+        if pill(ui, if hidden { crate::tr!("ui-unhide-artist") } else { crate::tr!("ui-hide-artist") }, None, false).clicked() {
+            acts.push(Action::HideArtist { ids, name: a.name.clone(), hide: !hidden });
+        }
+    });
 }
 
 /// "More" (or "Less") under a description cut short, in the text's own size.
@@ -8043,6 +8050,70 @@ mod collection_duration_tests {
         assert_eq!(collection_duration(3_599), "59 min, 59 sec");
         assert_eq!(collection_duration(86_399), "23 hr, 59 min");
         assert_eq!(collection_duration(86_400 + 59), "24 hr");
+    }
+}
+
+#[cfg(test)]
+mod artist_button_tests {
+    use egui::{Pos2, RawInput, Rect, vec2};
+
+    use super::artist_buttons;
+    use crate::backend::ArtistPage;
+    use crate::model::Track;
+
+    fn page() -> ArtistPage {
+        ArtistPage {
+            id: "UCa".into(),
+            name: "A".into(),
+            banner: Vec::new(),
+            subscribers: None,
+            monthly_audience: None,
+            subscribed: false,
+            channel_id: Some("UCa".into()),
+            mix: None,
+            asked: std::time::Instant::now(),
+            description: None,
+            top: vec![Track { id: "a".into(), ..Track::default() }],
+            top_playlist: None,
+            releases: Vec::new(),
+            videos: Vec::new(),
+            library: Vec::new(),
+            library_list: None,
+            playlists: Vec::new(),
+            similar: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_buttons_stay_on_the_page_however_narrow_it_is() {
+        let labels = [crate::tr!("ui-play"), crate::tr!("ui-shuffle"), crate::tr!("ui-radio"), crate::tr!("ui-subscribe"), crate::tr!("ui-hide-artist")];
+        let page = page();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        for subscribing in [false, true] {
+            for width in (160..=800).step_by(10).map(|w| w as f32) {
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.0))), ..Default::default() };
+                let mut row = Rect::NOTHING;
+                let mut out = ctx.run_ui(raw, |ui| {
+                    artist_buttons(ui, &page, page.top.iter(), Vec::new(), false, subscribing, &mut Vec::new());
+                    row = ui.min_rect();
+                });
+                out.textures_delta.clear();
+                let nodes = out.platform_output.accesskit_update.unwrap().nodes;
+                let at = labels.map(|label| {
+                    let b = nodes.iter().find(|(_, n)| n.label() == Some(label)).and_then(|(_, n)| n.bounds()).unwrap();
+                    Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))
+                });
+                assert!(row.right() <= width, "the page is {} wide at {width}", row.right());
+                for (i, r) in at.iter().enumerate() {
+                    assert!(r.right() <= width, "{} ends at {} at {width}", labels[i], r.right());
+                    // After the one before it, or first in a row of its own.
+                    let after = i > 0 && r.top() == at[i - 1].top() && r.left() > at[i - 1].right();
+                    let new_row = r.left() == at[0].left() && (i == 0 || r.top() > at[i - 1].bottom());
+                    assert!(after || new_row, "{} is at {r:?} at {width}, after {:?}", labels[i], i.checked_sub(1).map(|i| at[i]));
+                }
+            }
+        }
     }
 }
 

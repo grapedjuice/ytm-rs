@@ -119,6 +119,13 @@ fn reopens_for_jam(buffering: bool, info: Option<&crate::quality::StreamInfo>) -
     buffering || from_source(info)
 }
 
+/// The video a track is known to have without looking one up: the liked one it's listed for,
+/// or a podcast episode's own, as YouTube has an episode's sound and picture in one upload.
+fn own_video(t: &Track) -> Option<Track> {
+    let id = t.stands_for.as_ref().or_else(|| crate::ytm::is_episode(t).then_some(&t.id))?;
+    Some(Track { id: id.clone(), video: true, stands_for: None, ..t.clone() })
+}
+
 /// Whether what plays is a file of one of the user's sources.
 fn from_source(info: Option<&crate::quality::StreamInfo>) -> bool {
     info.is_some_and(|i| matches!(i.origin, crate::quality::Origin::Source { .. }))
@@ -376,8 +383,13 @@ impl App {
         // The switch did something: its choice is for this play, the setting for the next.
         self.choose_video(video);
         let at = shifted(self.current_at(), -self.video_offset());
+        // An episode's video is the same upload: only the picture goes, and the sound plays on.
+        let same_upload = self.playing_as().is_some_and(|v| self.current_id() == Some(v.id.as_str()));
         self.playing_as = None;
         self.resume_as_song = false;
+        if same_upload {
+            return;
+        }
         if self.playing() || self.buffering {
             self.play_current_at(at, false);
         } else {
@@ -1054,6 +1066,11 @@ impl App {
     /// time it's wanted, once per song.
     pub(super) fn song_video(&mut self) -> Option<crate::ytm::MusicVideo> {
         let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?.clone();
+        // An episode of a podcast added by its RSS feed plays from the feed's own file:
+        // YouTube has no video of it.
+        if self.audio.status.stream_info(self.generation).is_some_and(|i| i.origin == crate::quality::Origin::Podcast) {
+            return None;
+        }
         self.song_video_of(&t)
     }
 
@@ -1068,9 +1085,7 @@ impl App {
             if self.music_videos.len() >= 1000 {
                 self.music_videos.clear();
             }
-            if let Some(id) = &t.stands_for {
-                // A video liked on YouTube, listed as its matched song: that video is its own.
-                let video = Track { id: id.clone(), video: true, stands_for: None, ..t.clone() };
+            if let Some(video) = own_video(&t) {
                 self.music_videos.insert(t.id, Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
             } else {
                 self.music_videos.insert(t.id.clone(), None);
@@ -1151,7 +1166,13 @@ impl App {
         let Some(listed) = self.current_id().map(str::to_owned) else { return };
         self.choose_video(true);
         let at = shifted(self.current_at(), found.offset_ms);
+        let same_upload = found.video.id == listed;
         self.playing_as = Some(PlayingAs { generation: self.generation, listed, song: found.video });
+        // An episode's video is the same upload: the picture joins the sound playing already.
+        if same_upload {
+            self.request_segments();
+            return;
+        }
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
@@ -2380,7 +2401,7 @@ fn make_room<T>(map: &mut HashMap<String, T>, playing: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, may_retag, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
+    use super::{HashMap, as_song_version, asked_of_sources, auto_song_video, from_source, has_song_version, has_stand_in, make_room, may_retag, own_video, reopens_for_jam, restored_prefetch, segments_for, shown_stream_info, shows_video_switch, strip_home_videos, strip_not_interested, video_default, video_follows_gapless, video_on};
     use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 
     /// The play's song is only retagged once what was picked is playing: a switch held paused,
@@ -2645,6 +2666,23 @@ mod tests {
         assert!(video_on(false, Some(true)));
         assert!(!as_song_version(true, false, Some(true), true, false));
         assert!(shows_video_switch(songs_only(true, false, false), Some(true), true, false, false, false));
+    }
+
+    /// An episode's video is its own upload, a liked video's the one it's listed for, and any
+    /// other song's has to be looked up.
+    #[test]
+    fn an_episodes_video_is_the_episode_itself() {
+        let by = |id: &str| vec![crate::model::Link { name: "Radiolab".into(), id: Some(id.into()) }];
+        let episode = Track { artists: by("MPSPPL1"), duration: Some(3780), ..track("episode", false, false) };
+        let video = own_video(&episode).unwrap();
+        assert!(video.has_video() && !episode.has_video());
+        assert_eq!(video, Track { video: true, ..episode });
+
+        let liked = Track { stands_for: Some("liked-video".into()), ..track("song", false, false) };
+        let video = own_video(&liked).unwrap();
+        assert_eq!((video.id.as_str(), video.has_video(), video.stands_for), ("liked-video", true, None));
+
+        assert_eq!(own_video(&Track { artists: by("UC1"), ..track("song", false, false) }), None);
     }
 
     #[test]

@@ -635,8 +635,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // it, unless this play already chose a side. A music video keeps its own: it's the only
     // way from its song back to the video, and the switch's choice for this play keeps it
     // there after Song.
-    // A song standing in for a liked video is that video's too, as a music video is.
-    let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none();
+    // A song standing in for a liked video is that video's too, as a music video is, and an
+    // episode is its own video.
+    let songs_only = app.play_songs && !app.show_video && app.video_pref.is_none() && track.stands_for.is_none() && !crate::ytm::is_episode(&track);
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()

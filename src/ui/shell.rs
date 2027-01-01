@@ -3832,12 +3832,40 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         app.queue.sel.focused = None;
     }
     let show_reshuffle = !picking && !phone_plays && app.queue.shuffled() && !app.jam.guest() && app.queue.index.map_or(app.queue.entries.len(), |i| i + 1) + 1 < app.queue.entries.len();
-    if picking {
-        pick_bar(app, ui.ctx(), ui.max_rect(), salt);
-    } else if show_reshuffle {
-        reshuffle_pill(app, ui.ctx(), ui.max_rect(), salt);
+    // Neither overlay draws while Settings is open: the sheet is an `Order::Middle` area under
+    // these `Order::Foreground` ones, so they'd sit on top of it.
+    match queue_overlay(picking, show_reshuffle, app.settings_open) {
+        QueueOverlay::PickBar => pick_bar(app, ui.ctx(), ui.max_rect(), salt),
+        QueueOverlay::Reshuffle => reshuffle_pill(app, ui.ctx(), ui.max_rect(), salt),
+        QueueOverlay::None => {}
     }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
+}
+
+/// Which floating overlay the queue draws over its list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum QueueOverlay {
+    /// Nothing floats over the list.
+    None,
+    /// The pick bar, while picking songs.
+    PickBar,
+    /// The Reshuffle pill, while shuffle or smart shuffle is on.
+    Reshuffle,
+}
+
+/// The queue's floating overlay: the pick bar while picking, else the Reshuffle pill when
+/// there are songs left to reorder. Neither shows while the Settings sheet is open, because
+/// the sheet is an `Order::Middle` area under these `Order::Foreground` ones.
+fn queue_overlay(picking: bool, show_reshuffle: bool, settings_open: bool) -> QueueOverlay {
+    if settings_open {
+        QueueOverlay::None
+    } else if picking {
+        QueueOverlay::PickBar
+    } else if show_reshuffle {
+        QueueOverlay::Reshuffle
+    } else {
+        QueueOverlay::None
+    }
 }
 
 /// Floating pill over the bottom-center of the queue when shuffle or smart shuffle is on,
@@ -4231,6 +4259,21 @@ mod tests {
         assert!(at[2] < 29.0 && at[2..].iter().all(|o| (o - at[2]).abs() < 0.01), "{at:?}");
         // Fewer songs than fit: it never moves.
         assert_eq!(queue_offsets(3, &[0, 1, 1, 2, 2]), [0.0; 5]);
+    }
+
+    /// Settings open hides both floating queue overlays; picking wins over the pill.
+    #[test]
+    fn settings_sheet_hides_the_floating_queue_overlays() {
+        use super::{QueueOverlay, queue_overlay};
+        // Picking shows the pick bar, even with the pill's shuffle on.
+        assert_eq!(queue_overlay(true, false, false), QueueOverlay::PickBar);
+        assert_eq!(queue_overlay(true, true, false), QueueOverlay::PickBar);
+        // Not picking: the Reshuffle pill when shuffle has songs to reorder, else nothing.
+        assert_eq!(queue_overlay(false, true, false), QueueOverlay::Reshuffle);
+        assert_eq!(queue_overlay(false, false, false), QueueOverlay::None);
+        // With the Settings sheet open, neither floats over it.
+        assert_eq!(queue_overlay(true, true, true), QueueOverlay::None);
+        assert_eq!(queue_overlay(false, true, true), QueueOverlay::None);
     }
 
     /// A song dropped in Up next can give the one playing another place: the list stays where

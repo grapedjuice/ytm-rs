@@ -3297,6 +3297,9 @@ impl eframe::App for App {
         let np_shown = self.np_open && self.current().is_some();
         // Here, not where the microphone is drawn: that isn't there in every frame.
         sing::settle_download(self, ctx, np_shown);
+        if crate::sing::take_fell_back() {
+            self.toast(crate::tr!("toast-sing-on-cpu"));
+        }
         let np_progress = theme::anim_bool_timed(
             ctx,
             "np-open",

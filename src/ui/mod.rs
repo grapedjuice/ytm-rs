@@ -1627,6 +1627,13 @@ impl App {
         language: Option<String>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
+        // Downloaded files' lyrics follow the same source order and picks, shared
+        // before anything judges old lyrics by what shows: the lyrics cache's
+        // startup sweep first of all, which the backend couldn't run when it was
+        // made, before these were loaded.
+        let lyric_prefs = lyric_prefs::Prefs::load(&get);
+        lyric_prefs.share();
+        backend.sweep_lyrics_cache();
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
         theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
@@ -2163,12 +2170,7 @@ impl App {
             lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
             full_rate_frame: false,
             quick_frames: false,
-            lyric_prefs: {
-                // Downloaded files' lyrics follow the same source order and picks.
-                let p = lyric_prefs::Prefs::load(&get);
-                p.share();
-                p
-            },
+            lyric_prefs,
             lyric_view: Default::default(),
             lyric_clock: Default::default(),
             record_angle: 0.0,

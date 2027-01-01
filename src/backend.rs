@@ -1616,6 +1616,12 @@ impl Backend {
         Ok(backend)
     }
 
+    /// Trim the lyrics cache in the background, once the listener's lyrics source
+    /// order and picks are shared: see `lyrics::Client::sweep_cache_in_background`.
+    pub fn sweep_lyrics_cache(&self) {
+        self.lyrics.sweep_cache_in_background();
+    }
+
     /// Refresh the session's cookies every few minutes, as an open YouTube tab does:
     /// Google signs out a copy that stops taking new ones.
     fn keep_signed_in(&self) {

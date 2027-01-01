@@ -698,7 +698,6 @@ impl Client {
             CACHE_TTL,
             CACHE_TTL_NONE,
         ));
-        disk.sweep_in_background();
         Self {
             http,
             no_redirects: Default::default(),
@@ -712,6 +711,14 @@ impl Client {
             recent: Default::default(),
             disk,
         }
+    }
+
+    /// Trim the kept lyrics' folder in the background, once at start. Only once the
+    /// listener's source order and picks are shared (`downloads::set_lyric_choice`):
+    /// the sweep drops old entries by what shows, and before that is shared it would
+    /// judge by the default order and could drop ones the listener's order keeps.
+    pub fn sweep_cache_in_background(&self) {
+        self.disk.sweep_in_background();
     }
 
     /// Every source's lyrics for a song: the Better Lyrics stream, Unison, LRCLib and

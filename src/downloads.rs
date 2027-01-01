@@ -1420,15 +1420,6 @@ fn file_age(file: &Path) -> Option<std::time::Duration> {
 /// other players) up to date. Nothing for a song that isn't downloaded, or lyrics that
 /// are empty. The listener's own lyrics, with nothing to look up again for.
 pub fn save_lyrics(video_id: &str, set: &LyricsSet) {
-    save_lyrics_if(video_id, set, false, || true);
-}
-
-/// `save_lyrics`, when `keep` (asked once it's this write's turn) still wants it: an
-/// automatic look that finished after custom lyrics were saved doesn't write over them.
-/// `old` lyrics, from before LRCLib's word-timed ones were a source and kept only
-/// because a fresh look wouldn't change what shows, are saved as old (version 0): the
-/// look that finds LRCLib's is still owed when what shows changes.
-pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, old: bool, keep: impl FnOnce() -> bool) {
     let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return };
     if set.sources.is_empty() {
         return;
@@ -1436,9 +1427,49 @@ pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, old: bool, keep: impl FnO
     // The lyrics and the tag noted with them are written together, so a retag can't put
     // back what they replace.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    if keep() {
-        save_locked(&settled(&audio), &file, video_id, set, saved_version(old), chosen_source);
+    save_locked(&settled(&audio), &file, video_id, set, SAVED_LYRICS_VERSION, chosen_source);
+}
+
+/// An automatic look's lyrics, kept for a downloaded song when `keep` (asked once it's
+/// this write's turn) still wants them: a look that finished after custom lyrics were
+/// saved doesn't write over them. `old` lyrics, from before LRCLib's word-timed ones
+/// were a source and kept only because a fresh look wouldn't change what shows, are
+/// saved as old (version 0): the look that finds LRCLib's is still owed when what
+/// shows changes.
+pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, old: bool, keep: impl FnOnce() -> bool) {
+    let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) else { return };
+    if set.sources.is_empty() {
+        return;
     }
+    save_files(&audio, &file, video_id, set, old, chosen_source, keep);
+}
+
+/// `save_lyrics_if` on these files, so a test can say where they are.
+fn save_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, old: bool, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, keep: impl FnOnce() -> bool) {
+    // The lyrics and the tag noted with them are written together, so a retag can't put
+    // back what they replace.
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if keep() {
+        let set = keeping_saved_musixmatch(file, set);
+        save_locked(&settled(audio), file, video_id, &set, saved_version(old), chosen);
+    }
+}
+
+/// `set` with the Musixmatch lyrics saved in `file` kept in it. No source brings them
+/// any more, so an automatic look's set never holds them: saved as it came, it would
+/// drop the ones a downloaded song kept from when Musixmatch was a source, and a pick
+/// on them with it. Call with `WRITING` held, so what's read is what this write
+/// replaces.
+fn keeping_saved_musixmatch(file: &Path, set: &LyricsSet) -> LyricsSet {
+    if set.get(Provider::MusixmatchSaved).is_some() {
+        return set.clone();
+    }
+    let Some(saved) = read_saved(file).and_then(|saved| saved.set.get(Provider::MusixmatchSaved).cloned()) else {
+        return set.clone();
+    };
+    let mut sources = set.sources.clone();
+    sources.push(saved);
+    LyricsSet::new(sources, set.incomplete)
 }
 
 /// The version lyrics are saved at: old ones (see `save_lyrics_if`) stay at 0, so
@@ -1476,7 +1507,8 @@ fn reset_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, old: 
     }
     let audio = &settled(audio);
     if !set.sources.is_empty() {
-        save_locked(audio, file, video_id, set, saved_version(old), chosen);
+        let set = keeping_saved_musixmatch(file, set);
+        save_locked(audio, file, video_id, &set, saved_version(old), chosen);
         return Ok(());
     }
     if set.incomplete {
@@ -3761,6 +3793,50 @@ mod tests {
         assert_eq!(read_saved(&file).unwrap().version, 0);
         reset_files(&audio, &file, "o", &custom, false, local, || true).unwrap();
         assert_eq!(read_saved(&file).unwrap().version, SAVED_LYRICS_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_automatic_sets_save_keeps_the_saved_musixmatch_lyrics() {
+        use crate::lyrics::{Line, Lyrics, Sync};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-musixmatch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Not an .m4a, .opus or .mp3: the tag itself is left alone, what's noted is what's checked.
+        let (audio, file) = (dir.join("song.webm"), dir.join("v.json"));
+        let lyrics = |provider, text: &str| Lyrics { lines: vec![Line { start: 0, dur: 1000, text: text.into(), ..Default::default() }], sync: Sync::Line, provider, language: None, songwriters: vec![], unison: None };
+        let set = |sources| LyricsSet { sources, ..Default::default() };
+        let providers = |file: &Path| read_saved(file).unwrap().set.sources.iter().map(|l| l.provider).collect::<Vec<_>>();
+        // Saved from when Musixmatch was a source, and picked for this song.
+        let saved = set(vec![lyrics(Provider::LrclibSynced, "old"), lyrics(Provider::MusixmatchSaved, "kept")]);
+        std::fs::write(&file, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let order: Vec<(Provider, bool)> = Provider::ALL.iter().map(|p| (*p, true)).collect();
+        let pins = HashMap::from([("v".to_owned(), Provider::MusixmatchSaved)]);
+        let chosen = |_: &str, set: &LyricsSet| crate::lyrics::choose(&order, &pins, "v", set);
+
+        // A save a newer one came before leaves them, file and all.
+        let fresh = set(vec![lyrics(Provider::LrclibWord, "word"), lyrics(Provider::LrclibSynced, "fresh")]);
+        save_files(&audio, &file, "v", &fresh, false, chosen, || false);
+        assert_eq!(providers(&file), [Provider::LrclibSynced, Provider::MusixmatchSaved]);
+
+        // The fresh look's set is saved with the Musixmatch lyrics still in it, once,
+        // and the pick on them still says what the file's tag is written from.
+        save_files(&audio, &file, "v", &fresh, false, chosen, || true);
+        assert_eq!(providers(&file), [Provider::LrclibWord, Provider::LrclibSynced, Provider::MusixmatchSaved]);
+        let kept = read_saved(&file).unwrap();
+        assert_eq!(kept.set.get(Provider::MusixmatchSaved).unwrap().lines[0].text, "kept");
+        assert_eq!((kept.version, kept.tagged.as_deref()), (SAVED_LYRICS_VERSION, Some(Provider::MusixmatchSaved.key())));
+
+        // The next look's save keeps them too, without a second copy.
+        let fresher = set(vec![lyrics(Provider::LrclibSynced, "fresher")]);
+        save_files(&audio, &file, "v", &fresher, false, chosen, || true);
+        assert_eq!(providers(&file), [Provider::LrclibSynced, Provider::MusixmatchSaved]);
+
+        // And a reset back to an automatic set does the same.
+        let reset = set(vec![lyrics(Provider::BLyricsRich, "rich")]);
+        reset_files(&audio, &file, "v", &reset, false, chosen, || true).unwrap();
+        assert_eq!(providers(&file), [Provider::BLyricsRich, Provider::MusixmatchSaved]);
+        assert_eq!(read_saved(&file).unwrap().set.get(Provider::MusixmatchSaved).unwrap().lines[0].text, "kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

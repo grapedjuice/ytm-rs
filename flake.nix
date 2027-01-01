@@ -13,16 +13,46 @@
 
       forAllSystems = fn: nixpkgs.lib.genAttrs supportedSystems (system: fn system);
       pkgs = system: nixpkgs.legacyPackages.${system};
+
+      # The newest stable release and nightly. The release workflow sets these
+      # to the commit of each new release and nightly; `nix flake update` (or
+      # the new rev in flake.lock) picks the change up.
+      release = { version = "0.5.2"; rev = "fefcf5bfb673fc21d9ac8fe77799a9d099ecaa76"; };
+      nightly = { version = "0.5.3-nightly.20270101"; rev = "f2cb2d82bc9d008d255721ee92d3b4eb3d9e130d"; };
+
+      # Fetched by rev, so no hash to keep: the commit pins the tree.
+      sourceOf = channel: builtins.fetchGit {
+        url = "https://github.com/grapedjuice/aeri";
+        inherit (channel) rev;
+      };
+      packageOf = system: src: (pkgs system).callPackage "${src}/linux/package.nix" { };
     in
     {
       packages = forAllSystems (system: {
-        ytm-rs = (pkgs system).callPackage ./linux/package.nix { };
-        default = self.packages.${system}.ytm-rs;
+        # Newest stable release.
+        aeri = packageOf system (sourceOf release);
+        # Newest nightly.
+        aeri-nightly = packageOf system (sourceOf nightly);
+        # This checkout: main, or the commit the flake is at.
+        aeri-edge = packageOf system ./.;
+        default = self.packages.${system}.aeri;
       });
       apps = forAllSystems (system: {
         default = {
           type = "app";
           program = "${self.packages.${system}.default}/bin/ytm-rs";
+        };
+        aeri = {
+          type = "app";
+          program = "${self.packages.${system}.aeri}/bin/ytm-rs";
+        };
+        aeri-nightly = {
+          type = "app";
+          program = "${self.packages.${system}.aeri-nightly}/bin/ytm-rs";
+        };
+        aeri-edge = {
+          type = "app";
+          program = "${self.packages.${system}.aeri-edge}/bin/ytm-rs";
         };
       });
       devShells = forAllSystems (system: {

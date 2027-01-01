@@ -551,3 +551,46 @@ jobs:
             echo "removing $tag"
             gh release delete "$tag" --yes --cleanup-tag
           done
+
+  # The flake's aeri and aeri-nightly packages build the newest release and
+  # nightly from the release and nightly pins in flake.nix. After a release is
+  # published, point the pin at its commit and push it to main: no pull request
+  # for anyone to merge, and nothing to do by hand. `nix flake update` then
+  # moves a user to the new release. The push starts no workflow runs when it
+  # uses the default GITHUB_TOKEN; set a PAT in the CHANNELS_TOKEN secret when
+  # it must start one.
+  channels:
+    needs: [prepare, attach, nightly]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.attach.result == 'success' || needs.nightly.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: main
+          token: ${{ secrets.CHANNELS_TOKEN || github.token }}
+
+      - name: Update the release pins in flake.nix
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          REV: ${{ github.sha }}
+          NIGHTLY: ${{ needs.nightly.result }}
+        run: |
+          if [ "$NIGHTLY" = success ]; then channel=nightly; else channel=release; fi
+          sed -i -E "s|^( *)${channel} = .*|\1${channel} = { version = \"${VERSION}\"; rev = \"${REV}\"; };|" flake.nix
+          if git diff --quiet; then
+            echo "$channel is already at $VERSION ($REV)"
+            exit 0
+          fi
+          git diff flake.nix
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "nix: $channel channel at $VERSION" -- flake.nix
+          for try in 1 2 3; do
+            git push origin HEAD:main && break
+            [ "$try" = 3 ] && exit 1
+            git pull --rebase origin main
+          done

@@ -160,6 +160,49 @@ Sign-ins are kept in your login Keychain. Jam links don't open the app on macOS 
 </details>
 
 <details>
+<summary><b>Nix</b></summary>
+
+The [flake](flake.nix) builds Aeri from source on x86_64 and aarch64 Linux. It has three packages:
+
+- `aeri`: the newest stable release. This is the default.
+- `aeri-nightly`: the newest nightly release.
+- `aeri-edge`: the commit the flake is at (`main`, or the branch or tag you point it at).
+
+```sh
+nix profile add github:grapedjuice/aeri                 # newest stable release
+nix profile add github:grapedjuice/aeri#aeri-nightly    # newest nightly
+nix profile add github:grapedjuice/aeri#aeri-edge       # latest commit
+```
+
+To update, run `nix profile upgrade --all`. This fetches the newest flake, so `aeri` and `aeri-nightly` move to the pins in `flake.nix`, and `aeri-edge` moves to the newest commit on the branch or tag you pointed at. For a flake input, `nix flake update aeri` takes the new pins in the same way.
+
+For a declarative NixOS or home-manager install, add the flake as an input and use one of the packages:
+
+```nix
+{
+  inputs.aeri.url = "github:grapedjuice/aeri";
+
+  # then use aeri.packages.${pkgs.stdenv.hostPlatform.system}.aeri,
+  # .aeri-nightly or .aeri-edge, for example in environment.systemPackages
+}
+```
+
+**Cachix cache.** On x86_64 and aarch64 Linux, the stable `aeri` package is built and pushed to Cachix by `.github/workflows/cachix.yml`. Nightly and edge builds are not cached. To download `aeri` without building it, add the cache to `configuration.nix` and replace `<cache-name>` and `<public-key>` with the values from the cache:
+
+```nix
+nix.settings = {
+  substituters = [
+    "https://<cache-name>.cachix.org"
+  ];
+  trusted-public-keys = [
+    "<cache-name>.cachix.org-1:<public-key>"
+  ];
+};
+```
+
+</details>
+
+<details>
 <summary><b>Linux</b></summary>
 
 ```sh

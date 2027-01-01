@@ -47,7 +47,10 @@ enum InternalEvent {
 }
 
 /// What the object path of an entry of the queue starts with; its id follows.
-const TRACK_PATH: &str = "/org/mpris/MediaPlayer2/TrackList/t";
+const TRACK_PATH: &str = "/app/aeri/track/t";
+
+/// The track id a track list reports when no listed row is current.
+const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 
 #[derive(Debug)]
 pub struct ServiceState {
@@ -85,7 +88,7 @@ pub struct TrackListDiff {
 }
 
 /// The playlist orderings the service offers.
-pub const PLAYLIST_ORDERINGS: [&str; 2] = ["Alphabetical", "UserDefined"];
+pub const PLAYLIST_ORDERINGS: [&str; 2] = ["Alphabetical", "User"];
 
 /// One playlist as the service holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,9 +220,11 @@ impl ServiceState {
         Path::from(format!("{TRACK_PATH}{}", id.0))
     }
 
-    /// The current entry's path, or `/` when no listed entry is current.
+    /// The current entry's path, or `NoTrack` when no listed entry is current.
     pub fn current_track_path(&self) -> Path<'static> {
-        self.current_track.filter(|id| self.track(*id).is_some()).map_or_else(Path::default, Self::track_path)
+        self.current_track
+            .filter(|id| self.track(*id).is_some())
+            .map_or_else(|| Path::from(NO_TRACK), Self::track_path)
     }
 
     /// The metadata of `track` as the track list publishes it.
@@ -795,7 +800,7 @@ mod tests {
     fn track_paths_carry_their_identity() {
         assert_eq!(
             &*ServiceState::track_path(TrackListId(42)),
-            "/org/mpris/MediaPlayer2/TrackList/t42"
+            "/app/aeri/track/t42"
         );
     }
 
@@ -805,7 +810,7 @@ mod tests {
         let dict = ServiceState::track_metadata(&track);
         assert_eq!(
             dict.get("mpris:trackid").and_then(|value| value.0.as_str()),
-            Some("/org/mpris/MediaPlayer2/TrackList/t7")
+            Some("/app/aeri/track/t7")
         );
     }
 
@@ -816,10 +821,8 @@ mod tests {
 
         assert_eq!(state.track_id_for_path(&ServiceState::track_path(TrackListId(2))), Some(TrackListId(2)));
         assert_eq!(state.track_id_for_path(&ServiceState::track_path(TrackListId(3))), None);
-        assert_eq!(
-            state.track_id_for_path(&Path::from("/org/mpris/MediaPlayer2/TrackList/t1x")),
-            None
-        );
+        assert_eq!(state.track_id_for_path(&Path::from("/app/aeri/track/t1x")), None);
+        assert_eq!(state.track_id_for_path(&Path::from("/org/mpris/MediaPlayer2/TrackList/t2")), None);
     }
 
     #[test]
@@ -866,11 +869,11 @@ mod tests {
     }
 
     #[test]
-    fn the_current_path_is_the_root_when_the_current_row_is_not_listed() {
+    fn the_current_path_is_no_track_when_the_current_row_is_not_listed() {
         let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
         state.replace_track_list(vec![track(1, "A")], Some(TrackListId(2)));
 
-        assert_eq!(&*state.current_track_path(), "/");
+        assert_eq!(&*state.current_track_path(), "/org/mpris/MediaPlayer2/TrackList/NoTrack");
     }
 
     #[test]
@@ -885,10 +888,11 @@ mod tests {
     #[test]
     fn playlists_keep_the_requested_order_and_page() {
         let mut state = state_with(MediaPlayback::Stopped, Instant::now(), None);
+        assert!(PLAYLIST_ORDERINGS.contains(&"User"));
         state.replace_playlists(vec![playlist("PLb", "Beta", None), playlist("PLa", "Alpha", None), playlist("PLc", "Charlie", None)]);
         let names = |page: Vec<(Path<'static>, String, String)>| page.into_iter().map(|(_, name, _)| name).collect::<Vec<_>>();
 
-        assert_eq!(names(state.playlists_page(0, 10, "UserDefined", false)), ["Beta", "Alpha", "Charlie"]);
+        assert_eq!(names(state.playlists_page(0, 10, "User", false)), ["Beta", "Alpha", "Charlie"]);
         assert_eq!(names(state.playlists_page(0, 10, "Alphabetical", false)), ["Alpha", "Beta", "Charlie"]);
         assert_eq!(names(state.playlists_page(0, 10, "Alphabetical", true)), ["Charlie", "Beta", "Alpha"]);
         assert_eq!(names(state.playlists_page(1, 1, "Alphabetical", false)), ["Beta"]);

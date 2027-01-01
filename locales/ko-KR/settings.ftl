@@ -202,7 +202,7 @@ settings-centre = 센터
 ## Equalizer
 
 settings-equalizer = 평형 장치
-settings-equalizer-desc = 깊은 저음부터 고음까지 사운드를 형성합니다. 내가 듣는 내용만 변경됩니다. 다운로드나 Jam에 참여한 다른 사람이 듣는 내용은 변경되지 않습니다.
+settings-equalizer-desc = 깊은 저음부터 고음까지 사운드를 형성합니다. 내가 듣는 내용만 변경됩니다. 다운로드나 함께 듣기에 참여한 다른 사람이 듣는 내용은 변경되지 않습니다.
 settings-preset = 프리셋
 settings-custom = 커스텀
 settings-equalizer-preset = 이퀄라이저 프리셋

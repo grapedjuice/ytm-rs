@@ -1045,7 +1045,7 @@ pub fn default_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
 /// The size to fetch an image at for `px` pixels: rounded up to a few fixed steps, so
 /// resizing the window doesn't fetch a new size every frame and small covers (rows,
 /// sidebar, player bar) share one download.
-fn fetch_px(px: u32) -> u32 {
+pub(super) fn fetch_px(px: u32) -> u32 {
     const STEPS: [u32; 9] = [60, 120, 180, 240, 360, 544, 720, 960, 1200];
     STEPS.into_iter().find(|&s| s >= px).unwrap_or(1200)
 }
@@ -1370,6 +1370,7 @@ fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f3
 
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
+        super::prefetch::cover(ui, rect, thumbs, px, wide);
         return true;
     }
     let px = fetch_px(px);
@@ -1559,6 +1560,9 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let height = img_h + card_caption_height(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
+        // The size the picture is then drawn at, or it would be fetched twice.
+        let across = if wide { width.max(img_h) } else { width };
+        super::prefetch::cover(ui, rect, &c.thumbs, (across * ui.ctx().pixels_per_point()) as u32, wide);
         return;
     }
     let resp = named(resp, &card_name(c)).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2877,6 +2881,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
     try_scroll_to_row(ui, &t.id, rect);
     if !ui.is_rect_visible(rect) {
+        if o.number.is_none() {
+            super::prefetch::cover(ui, rect, &t.thumbs, (rl.thumb_px * ui.ctx().pixels_per_point()) as u32, false);
+        }
         return base;
     }
     // While dragging, only the drop place should show. Not from the press: the row's drag
@@ -3744,7 +3751,7 @@ fn scroll_strip<R>(
         let fade = EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: layout.fade(clip.left() - start), band: 4.0 };
         let first = ui.painter().add(egui::Shape::Noop);
         ui.ctx().data_mut(|d| d.insert_temp(shelf_fade_id(), fade));
-        let inner = add(ui);
+        let inner = super::prefetch::shelf(&ui.ctx().clone(), sid.with("prefetch"), current, || add(ui));
         ui.ctx().data_mut(|d| d.remove::<EdgeFade>(shelf_fade_id()));
         fade.apply(ui.ctx(), ui.layer_id(), first);
         inner

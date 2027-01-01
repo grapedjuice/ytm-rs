@@ -43,6 +43,7 @@ mod pages;
 mod palette;
 mod playback;
 mod pointer_hide;
+mod prefetch;
 mod queue;
 mod ratings;
 mod recap;

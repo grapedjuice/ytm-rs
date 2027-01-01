@@ -215,6 +215,7 @@ settings-eq-output-profile = Profile for this output: { $profile }
 settings-eq-song-profile = Remembered song EQ
 settings-eq-profile-to-edit = Profile to edit
 settings-eq-global-profile = Global fallback
+settings-eq-use-global = Use the global profile
 settings-eq-profile-active = { $profile } (active output)
 settings-eq-profile-unavailable = { $device } (not connected)
 settings-eq-song-override = This song's remembered equalizer is overriding the device profile.

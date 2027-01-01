@@ -1192,11 +1192,17 @@ pub struct App {
     eq_gains: crate::audio::eq::Gains,
     eq_no_clip: bool,
     eq_profiles: crate::audio::eq_profiles::Profiles,
-    /// None until Equalizer opens; Some("") is the global fallback, otherwise a profile ID.
+    /// The profiles as the song playing came in, for "Remember for this song".
+    eq_came_in: crate::audio::eq_profiles::Profiles,
+    /// Active-profile edits made during this song are captured by Remember, then rolled back.
+    eq_song_changed_devices: std::collections::BTreeSet<String>,
+    eq_song_changed_global: bool,
+    /// The profile chosen to edit ("" is the global one); None follows what is heard.
     eq_profile_pick: Option<String>,
-    eq_profile_song: bool,
     eq_profile_devices: Vec<crate::audio::EqProfileDevice>,
-    eq_profile_devices_checked: std::time::Instant,
+    eq_profile_devices_checked: Option<std::time::Instant>,
+    eq_profile_devices_result: Arc<std::sync::Mutex<Option<Vec<crate::audio::EqProfileDevice>>>>,
+    eq_profile_devices_pending: bool,
     /// The endpoint the audio engine actually opened, or a stable remote destination key.
     active_eq_device: Option<String>,
     /// Crossfeed, mono and balance.
@@ -2108,11 +2114,15 @@ impl App {
             eq_on: eq_fallback.on,
             eq_gains: eq_fallback.gains,
             eq_no_clip: get("eq_no_clip").is_none_or(|v| v == "1"),
+            eq_came_in: eq_profiles.clone(),
+            eq_song_changed_devices: Default::default(),
+            eq_song_changed_global: false,
             eq_profiles,
             eq_profile_pick: None,
-            eq_profile_song: false,
             eq_profile_devices: Vec::new(),
-            eq_profile_devices_checked: std::time::Instant::now() - Duration::from_secs(60),
+            eq_profile_devices_checked: None,
+            eq_profile_devices_result: Arc::new(std::sync::Mutex::new(None)),
+            eq_profile_devices_pending: false,
             active_eq_device: None,
             stereo: crate::audio::stereo::Settings {
                 crossfeed: get("crossfeed").map(|v| crate::audio::stereo::Crossfeed::from_key(&v)).unwrap_or_default(),
@@ -4134,7 +4144,7 @@ impl App {
         storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
         storage.set_string("eq_device_profiles", self.eq_profiles.save_devices());
-        // Not a remembered song's, when one is playing.
+        // The global equalizer, not a song's or an output's.
         let usual = self.usual_sound();
         storage.set_string("eq", b(self.eq_profiles.fallback.on));
         storage.set_string("eq_gains", self.eq_profiles.fallback.gains.map(|g| g.to_string()).join(","));

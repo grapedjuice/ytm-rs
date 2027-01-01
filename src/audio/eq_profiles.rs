@@ -35,6 +35,15 @@ pub struct Profiles {
     devices: BTreeMap<String, StoredProfile>,
 }
 
+/// What the equalizer page's controls change.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Editing {
+    /// The remembered equalizer of the song playing.
+    Song,
+    Global,
+    Device(String),
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct StoredProfile {
     #[serde(flatten)]
@@ -81,6 +90,58 @@ impl Profiles {
         id.and_then(|id| self.devices.get(id))
             .map(|stored| stored.profile)
             .unwrap_or(self.fallback)
+    }
+
+    /// The device profile `active` plays with: none while it follows the global one.
+    pub fn applied_device<'a>(&self, active: Option<&'a str>) -> Option<&'a str> {
+        active.filter(|id| self.has_device(id))
+    }
+
+    /// `pick` is what was chosen in the list ("" for the global profile). With nothing
+    /// chosen the editor follows what is heard, so a device only gets a profile of its
+    /// own once it is picked.
+    pub fn editing(&self, pick: Option<&str>, active: Option<&str>, song: bool) -> Editing {
+        match pick {
+            Some("") => Editing::Global,
+            Some(id) => Editing::Device(id.to_owned()),
+            None if song => Editing::Song,
+            None => self
+                .applied_device(active)
+                .map_or(Editing::Global, |id| Editing::Device(id.to_owned())),
+        }
+    }
+
+    /// Puts `id` back on the global profile.
+    pub fn remove_device(&mut self, id: &str) {
+        self.devices.remove(id);
+    }
+
+    pub fn restore_device(&mut self, came_in: &Self, id: &str) {
+        match came_in.devices.get(id) {
+            Some(before) => {
+                self.devices.insert(id.to_owned(), before.clone());
+            }
+            None => {
+                self.devices.remove(id);
+            }
+        }
+    }
+
+    /// Undoes what changed in the profile `active` is heard with since `came_in`: those
+    /// changes turned out to be for one song only.
+    #[cfg(test)]
+    pub fn take_back(&mut self, came_in: &Self, active: Option<&str>) {
+        let Some(id) =
+            active.filter(|id| self.has_device(id) || came_in.has_device(id))
+        else {
+            self.fallback = came_in.fallback;
+            return;
+        };
+        if !came_in.devices.contains_key(id) {
+            // Made during the song: the global profile was heard until then.
+            self.fallback = came_in.fallback;
+        }
+        self.restore_device(came_in, id);
     }
 
     pub fn has_device(&self, id: &str) -> bool {
@@ -261,5 +322,76 @@ mod tests {
         );
         assert!(!bad_entry.has_device("bad"));
         assert_eq!(bad_entry.resolve(Some("good")).gains[0], MAX_DB);
+    }
+
+    #[test]
+    fn the_editor_follows_what_is_heard_until_a_profile_is_picked() {
+        let mut profiles = Profiles::default();
+        assert_eq!(profiles.editing(None, Some("usb"), false), Editing::Global);
+        assert_eq!(profiles.editing(None, Some("usb"), true), Editing::Song);
+        profiles.set_device_named("usb".into(), profile(2.0, true), None);
+        assert_eq!(
+            profiles.editing(None, Some("usb"), false),
+            Editing::Device("usb".into())
+        );
+        assert_eq!(profiles.editing(None, Some("hdmi"), false), Editing::Global);
+        assert_eq!(profiles.editing(Some(""), Some("usb"), true), Editing::Global);
+        assert_eq!(
+            profiles.editing(Some("hdmi"), Some("usb"), false),
+            Editing::Device("hdmi".into())
+        );
+    }
+
+    #[test]
+    fn a_device_can_go_back_to_the_global_profile() {
+        let mut profiles = Profiles {
+            fallback: profile(1.0, true),
+            ..Profiles::default()
+        };
+        profiles.set_device_named("usb".into(), profile(5.0, true), None);
+        profiles.remove_device("usb");
+        assert!(!profiles.has_device("usb"));
+        assert_eq!(profiles.resolve(Some("usb")), profile(1.0, true));
+
+        let mut came_in = Profiles::default();
+        came_in.set_device_named("usb".into(), profile(5.0, true), Some("USB"));
+        let mut profiles = came_in.clone();
+        profiles.remove_device("usb");
+        came_in.remove_device("usb");
+        profiles.take_back(&came_in, Some("usb"));
+        assert!(!profiles.has_device("usb"), "remembering must not recreate a removed profile");
+    }
+
+    #[test]
+    fn a_change_kept_for_one_song_leaves_the_global_profile_as_it_was() {
+        let came_in = Profiles::default();
+        let mut profiles = came_in.clone();
+        profiles.fallback = profile(6.0, true);
+        profiles.take_back(&came_in, None);
+        assert_eq!(profiles, came_in);
+        profiles.fallback = profile(6.0, true);
+        profiles.take_back(&came_in, Some("no-profile"));
+        assert_eq!(profiles, came_in);
+    }
+
+    #[test]
+    fn a_change_kept_for_one_song_leaves_the_device_profile_as_it_was() {
+        let mut came_in = Profiles::default();
+        came_in.set_device_named("usb".into(), profile(2.0, true), Some("USB"));
+        let mut profiles = came_in.clone();
+        profiles.set_device_named("usb".into(), profile(9.0, true), None);
+        // Global was picked and changed on purpose, while not heard: it stays.
+        profiles.fallback = profile(-3.0, true);
+        profiles.take_back(&came_in, Some("usb"));
+        assert_eq!(profiles.resolve(Some("usb")), profile(2.0, true));
+        assert_eq!(profiles.fallback, profile(-3.0, true));
+
+        // A device profile made during the song goes, with the global change before it.
+        let came_in = Profiles::default();
+        let mut profiles = came_in.clone();
+        profiles.fallback = profile(4.0, true);
+        profiles.set_device_named("usb".into(), profile(7.0, true), None);
+        profiles.take_back(&came_in, Some("usb"));
+        assert_eq!(profiles, came_in);
     }
 }

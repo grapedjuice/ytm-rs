@@ -2639,7 +2639,15 @@ fn run(
     let mut play_on = false;
     // The song and position last counted toward `listened_us`.
     let mut listened_at: Option<(u64, Duration)> = None;
+    let mut told_output = None;
     loop {
+        // The app picks the output's equalizer profile, and with its window hidden only
+        // looks when woken.
+        let output_now = status.active_output();
+        if output_now != told_output {
+            told_output = output_now;
+            wake();
+        }
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
         // waking to let go of the device.
         let timeout = match idle_since {
@@ -3436,8 +3444,9 @@ fn run(
             idle_since = None;
         } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= IDLE_CLOSE && output.is_open() {
             log::info!("audio: nothing playing, letting go of the output device");
+            // The output stays known: forgetting it would put the global equalizer in, and
+            // the first moment of the next play would be heard with that.
             output.close();
-            output.clear_active_output();
             output.device = None;
             status.remote_gone();
         }

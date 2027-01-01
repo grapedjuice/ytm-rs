@@ -645,7 +645,7 @@ impl App {
     /// Every frame: note what was changed here since the last one, and when.
     fn notice_changes(&mut self) {
         let now = Seen {
-            sound: (self.usual_sound().eq, self.eq_no_clip, self.normalize),
+            sound: (self.shared_eq(), self.eq_no_clip, self.normalize),
             hidden: Arc::clone(&self.hiding),
             sources: crate::sources::changes(),
             plays: self.listening.changes(),
@@ -1328,7 +1328,7 @@ impl App {
     /// The same, each with its value.
     fn values(&self, kind: Kind) -> Arc<BTreeMap<String, Value>> {
         match kind {
-            Kind::Sound => Arc::new(sound_values(self.usual_sound().eq, self.eq_no_clip, self.normalize)),
+            Kind::Sound => Arc::new(sound_values(self.shared_eq(), self.eq_no_clip, self.normalize)),
             Kind::Hidden => Arc::new(hidden_values(&self.hiding)),
             Kind::Sources => Arc::new(source_values(&crate::sources::current())),
             Kind::Settings => Arc::new(setting_values(self.shared_settings())),
@@ -1372,9 +1372,9 @@ impl App {
         self.note_taken(Kind::Plays, &taken, Some(serial));
     }
 
-    /// The usual sound: a song's own, playing now, stays.
+    /// The global sound: a song's or an output's own equalizer stays.
     fn take_sound(&mut self, items: &[Item]) {
-        let mut eq = self.usual_sound().eq;
+        let mut eq = self.shared_eq();
         for item in items {
             let Some(value) = item.data.as_ref().and_then(Value::as_str) else { continue };
             let on = match value {

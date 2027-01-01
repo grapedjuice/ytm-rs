@@ -1,6 +1,6 @@
 //! Starting, talking to and stopping the Sing worker (`worker.rs`). One worker at a time,
 //! shared by every song that needs vocals. A worker that crashes, hangs (a GPU reset) or
-//! can't start on the GPU is replaced by one on the CPU, which is remembered.
+//! can't start on the GPU is replaced by one on the CPU, which this version remembers.
 
 use std::io::{BufReader, BufWriter};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};

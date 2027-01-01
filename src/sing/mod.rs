@@ -13,7 +13,7 @@ pub mod proto;
 pub mod source;
 pub mod worker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -197,9 +197,19 @@ fn cpu_fallback_file() -> PathBuf {
     dir().join("cpu-fallback")
 }
 
+/// Whether this version failed on the GPU before. Another one tries it again: a newer Sing
+/// or graphics driver may do it, and on the CPU Sing can be slower than the song.
+fn gpu_failed(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|v| v == crate::update::build_version())
+}
+
+fn note_gpu_failed(file: &Path) {
+    let _ = std::fs::write(file, crate::update::build_version());
+}
+
 static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
     let (jobs, rx) = crossbeam_channel::unbounded::<source::Job>();
-    let cpu = cpu_fallback_file().exists();
+    let cpu = gpu_failed(&cpu_fallback_file());
     let engine = Arc::new_cyclic(|weak: &std::sync::Weak<Engine>| {
         let weak = weak.clone();
         let spawn = Box::new(move |ep| match weak.upgrade() {
@@ -213,7 +223,7 @@ static ENGINE: LazyLock<Arc<Engine>> = LazyLock::new(|| {
         });
         let on_fallback = Box::new(|| {
             let _ = std::fs::create_dir_all(dir());
-            let _ = std::fs::write(cpu_fallback_file(), b"");
+            note_gpu_failed(&cpu_fallback_file());
         });
         Engine {
             client: Mutex::new(client::Client::new(spawn, client::Ep::preferred(), cpu, on_fallback)),
@@ -390,4 +400,23 @@ pub fn uninstall() -> std::io::Result<()> {
             r => r,
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{gpu_failed, note_gpu_failed};
+
+    #[test]
+    fn a_gpu_that_failed_is_tried_again_by_another_version() {
+        let file = std::env::temp_dir().join(format!("ytm-sing-cpu-fallback-{}", std::process::id()));
+        assert!(!gpu_failed(&file));
+        note_gpu_failed(&file);
+        assert!(gpu_failed(&file));
+        // Up to 0.5.2 the file was empty.
+        for other in ["", "0.0.1"] {
+            std::fs::write(&file, other).unwrap();
+            assert!(!gpu_failed(&file), "{other:?}");
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
 }

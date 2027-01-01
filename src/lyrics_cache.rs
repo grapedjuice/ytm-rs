@@ -176,7 +176,7 @@ impl DiskCache {
     }
 
     fn sweep_to(&self, now: u64, cap: u64) {
-        let (evicted, total) = crate::cache::trim(&self.dir, ".json.gz", cap, |path, _| {
+        let (evicted, total) = crate::cache::trim(&self.dir, ".json.gz", cap, |_| true, |path, _| {
             std::fs::read(path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
                 let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
                 !en.current(crate::downloads::chosen_source) || now.saturating_sub(en.saved) >= ttl

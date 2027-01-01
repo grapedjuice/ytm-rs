@@ -4334,6 +4334,20 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
     if let Some(freed) = app.storage.take_freed() {
         app.toast(tr!("settings-cache-cleared", size = crate::cache::size_text(freed)));
     }
+    let data_dir = app.backend.data_dir().to_path_buf();
+    let cache_dir = crate::audio_cache::dir(&data_dir);
+    let cache_dir_custom = crate::audio_cache::custom(&data_dir);
+    let dir_changed = ui.data_mut(|d| {
+        let id = egui::Id::unique("settings-storage-cache-dir");
+        let changed = d.get_temp::<std::path::PathBuf>(id).as_ref() != Some(&cache_dir);
+        if changed {
+            d.insert_temp(id, cache_dir.clone());
+        }
+        changed
+    });
+    if dir_changed {
+        app.storage.remeasure();
+    }
     let now = ui.input(|i| i.time);
     let size = app.storage.size(ui.ctx(), app.backend.data_dir(), now);
     let clearing = app.storage.clearing();
@@ -4377,6 +4391,31 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
                 });
             });
         });
+        divider(ui);
+        let folder = cache_dir.display().to_string();
+        let cap = app.audio_cache.then(|| crate::audio_cache::cap_bytes(app.audio_cache_gb));
+        let change = tr!("settings-change");
+        let open = tr!("settings-open");
+        let reset = tr!("settings-audio-cache-folder-reset");
+        let buttons: Vec<&str> = [Some(change), Some(open), cache_dir_custom.then_some(reset)].into_iter().flatten().collect();
+        let row = setting_row_response(ui, tr!("settings-audio-cache-folder"), Some(&folder), &buttons, 290.0, |ui| {
+            if pill(ui, change, None, false).clicked() {
+                crate::audio_cache::pick_folder(ui.ctx(), &data_dir, cap);
+            }
+            ui.add_space(6.0);
+            if pill(ui, open, Some(icon::FOLDER_OPEN), false).clicked() {
+                crate::audio_cache::open_folder(&data_dir);
+            }
+            if cache_dir_custom {
+                ui.add_space(6.0);
+                if pill(ui, reset, None, false).clicked() {
+                    crate::audio_cache::reset_folder(ui.ctx(), &data_dir, cap);
+                }
+            }
+        });
+        if let Some(row) = row {
+            row.on_hover_text(tr!("settings-audio-cache-folder-desc"));
+        }
         super::sing::storage_row(app, ui);
         divider(ui);
         let label = tr!("settings-history");

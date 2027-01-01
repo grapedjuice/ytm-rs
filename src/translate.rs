@@ -359,7 +359,7 @@ fn expired(meta: &std::fs::Metadata, now: SystemTime) -> bool {
 
 /// Delete entries unused for `TTL`, then the least recently used until the folder is within `cap`.
 fn sweep(dir: &Path, now: SystemTime, cap: u64) {
-    let (evicted, total) = crate::cache::trim(dir, ".json", cap, |_, meta| expired(meta, now));
+    let (evicted, total) = crate::cache::trim(dir, ".json", cap, |_| true, |_, meta| expired(meta, now));
     if evicted > 0 {
         log::info!("translations: evicted {evicted} least recently used entries, {total} bytes left");
     }

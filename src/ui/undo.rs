@@ -43,10 +43,10 @@ pub enum Undo {
 impl Undo {
     /// What the toast's button says, and its tooltip: Change, which undoes nothing by
     /// itself, has none.
-    pub(super) fn button(&self) -> (&'static str, Option<&'static str>) {
+    pub(super) fn button(&self) -> (&'static str, Option<String>) {
         match self {
             Undo::Added { .. } => (crate::tr!("ui-change"), None),
-            _ => (crate::tr!("ui-undo"), Some(crate::tr!("ui-undo-shortcut"))),
+            _ => (crate::tr!("ui-undo"), Some(undo_shortcut(cfg!(target_os = "macos")))),
         }
     }
 
@@ -60,6 +60,16 @@ impl Undo {
             Undo::Added { .. } => None,
             Undo::RemoveFromLibrary { target, .. } => Some(Req::SaveToLibrary { target: *target, save: false }),
         }
+    }
+}
+
+/// Tooltip for the Undo toast button: `Cmd+Z` on macOS, `Ctrl+Z` elsewhere.
+fn undo_shortcut(mac: bool) -> String {
+    if mac {
+        let key = format!("{}+Z", crate::tr!("settings-cmd"));
+        crate::tr!("player-with-shortcut", action = crate::tr!("ui-undo"), key = key.as_str())
+    } else {
+        crate::tr!("ui-undo-shortcut").to_owned()
     }
 }
 

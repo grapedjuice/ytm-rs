@@ -2299,6 +2299,32 @@ impl App {
         self.prefetch_next();
     }
 
+    /// Current shuffle mode for the active queue (`Smart` collapses to `On` when
+    /// Smart shuffle is disabled or playback is on a connected phone).
+    pub(super) fn shuffle_state(&self) -> super::ShuffleState {
+        if self.queue.shuffled() {
+            if self.smart_shuffle_enabled && !self.phone_plays() && self.smart_shuffle {
+                super::ShuffleState::Smart
+            } else {
+                super::ShuffleState::On
+            }
+        } else {
+            super::ShuffleState::Off
+        }
+    }
+
+    /// Next shuffle mode in the 3-state (`Off -> On -> Smart -> Off`) or 2-state
+    /// (`Off -> On -> Off`) cycle.
+    pub(super) fn next_shuffle_state(&self) -> super::ShuffleState {
+        next_shuffle_state(self.shuffle_state(), self.smart_shuffle_enabled && !self.phone_plays())
+    }
+
+    /// Advance the active queue to the next shuffle mode (`Off -> On -> Smart -> Off`,
+    /// or `Off -> On -> Off` when Smart shuffle is disabled or playing on a phone).
+    pub(super) fn cycle_shuffle(&mut self) {
+        self.set_shuffle_mode(self.next_shuffle_state());
+    }
+
     /// Set the active queue's 3-state shuffle mode (Off / On / Smart), preserving jam,
     /// connected phone, album-unplayed, ran-out, top-up, and prefetch behavior from `toggle_shuffle`.
     pub(super) fn set_shuffle_mode(&mut self, mode: super::ShuffleState) {
@@ -2353,6 +2379,14 @@ impl App {
         // Off can leave the song playing last, so autoplay's songs are wanted now.
         self.top_up();
         self.prefetch_next();
+    }
+}
+
+fn next_shuffle_state(mode: super::ShuffleState, smart_ok: bool) -> super::ShuffleState {
+    match (mode, smart_ok) {
+        (super::ShuffleState::Off, _) => super::ShuffleState::On,
+        (super::ShuffleState::On, true) => super::ShuffleState::Smart,
+        (super::ShuffleState::On, false) | (super::ShuffleState::Smart, _) => super::ShuffleState::Off,
     }
 }
 
@@ -2875,5 +2909,29 @@ mod pending_link_tests {
         // An album only opens its page.
         assert!(!plays(&Link::Elsewhere(Item::SpotifyAlbum("6eUW0wxWtzkFdaEFsTJto6".into()))));
         assert!(!plays(&Link::SpotifyPlaylist("37i9dQZF1DXcBWIGoYBM5M".into())));
+    }
+
+    #[test]
+    fn shuffle_cycle_follows_three_or_two_state_order() {
+        use super::super::ShuffleState::{Off, On, Smart};
+
+        // 3-state cycle when Smart shuffle is available.
+        let mut s = Off;
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            s = next_shuffle_state(s, true);
+            seen.push(s);
+        }
+        assert_eq!(seen, [On, Smart, Off, On]);
+
+        // 2-state cycle when Smart shuffle is disabled or playing on a phone.
+        let mut s = Off;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            s = next_shuffle_state(s, false);
+            seen.push(s);
+        }
+        assert_eq!(seen, [On, Off, On]);
+        assert_eq!(next_shuffle_state(Smart, false), Off);
     }
 }

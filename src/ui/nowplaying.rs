@@ -1943,8 +1943,28 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     }
 
     let at = |k: f32| pos2(c.x + gap * k, row_y);
-    if cover_glyph(ui, at(-2.0), icon::SHUFFLE, 20.0 * s, "shuffle", crate::tr!("ui-shuffle"), app.queue.shuffled()).clicked() {
-        app.toggle_shuffle();
+    let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
+    let shuffle_mode = app.shuffle_state();
+    let shuffle_active = shuffle_mode != super::ShuffleState::Off;
+    let shuffle_tip = match (shuffle_mode, smart_ok) {
+        (super::ShuffleState::Off, _) => crate::tr!("settings-shuffle-tip-off"),
+        (super::ShuffleState::On, true) => crate::tr!("settings-shuffle-tip-on-smart"),
+        (super::ShuffleState::On, false) => crate::tr!("settings-shuffle-tip-on"),
+        (super::ShuffleState::Smart, _) => crate::tr!("settings-shuffle-tip-smart"),
+    };
+    let shuffle_tip = crate::tr!("player-with-shortcut", action = shuffle_tip, key = "S");
+    let shuffle_resp = if shuffle_mode == super::ShuffleState::Smart {
+        cover_button(ui, at(-2.0), 20.0 * s, "shuffle", &shuffle_tip, true, |size, color| {
+            super::vector::lucide(ui, super::vector::SMART_SHUFFLE, at(-2.0), size, color);
+        })
+    } else {
+        cover_glyph(ui, at(-2.0), icon::SHUFFLE, 20.0 * s, "shuffle", &shuffle_tip, shuffle_active)
+    };
+    if shuffle_resp.clicked() {
+        app.actions.push(Action::SetShuffleMode(app.next_shuffle_state()));
+    }
+    if shuffle_active {
+        ui.painter().circle_filled(at(-2.0) + vec2(0.0, 19.0 * s), 2.0, Color32::WHITE);
     }
     if cover_glyph(ui, at(-1.0), icon::SKIP_BACK, 26.0 * s, "prev", crate::tr!("ui-previous"), true).clicked() {
         app.prev();
@@ -2018,9 +2038,9 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     }
 }
 
-/// A white glyph on full screen's cover, a soft disc behind it under the pointer. `on`:
+/// A white button on full screen's cover, a soft disc behind it under the pointer. `on`:
 /// fully white; off (as Repeat is), a little dimmer. `key` keeps its id while `name` changes.
-fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &str, on: bool) -> egui::Response {
+fn cover_button(ui: &Ui, c: egui::Pos2, px: f32, key: &str, name: &str, on: bool, draw: impl FnOnce(f32, Color32)) -> egui::Response {
     let d = px + 22.0;
     let rect = Rect::from_center_size(c, Vec2::splat(d));
     let resp = named(ui.interact(rect, ui.scope_id().with(("np-cover-player", key)), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2031,8 +2051,12 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
     widgets::focus_ring(ui, &resp, rect, d / 2.0);
     let press = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 + 0.08 * h };
     let a = if on { 1.0 } else { 0.6 + 0.4 * h };
-    widgets::icon_at(ui, c, glyph, px * press, theme::with_alpha(Color32::WHITE, a));
+    draw(px * press, theme::with_alpha(Color32::WHITE, a));
     resp
+}
+
+fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &str, on: bool) -> egui::Response {
+    cover_button(ui, c, px, key, name, on, |size, color| widgets::icon_at(ui, c, glyph, size, color))
 }
 
 /// How far down a column `height` tall the cover's top is: a little above the middle, with

@@ -798,10 +798,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let full = ((collapsed && !item.rail_labels) || under_cut || (t < 0.01 && widgets::is_elided(&text, label))).then_some(label);
         // Clicking the page you're on reloads it; say so where that loads anything. (Home
         // stays as it is: only the refresh button reloads it.)
-        let refresh = (page == p && (matches!(page, Page::Explore) || (logged_in && matches!(page, Page::Library(_))))).then(|| crate::tr!("nav-refresh-shortcut"));
+        let refresh = (page == p && (matches!(page, Page::Explore) || (logged_in && matches!(page, Page::Library(_))))).then(|| refresh_shortcut(cfg!(target_os = "macos")));
         let tip = match (full, refresh) {
             (Some(l), Some(r)) => Some(format!("{l}\n{r}")),
-            (Some(s), None) | (None, Some(s)) => Some(s.to_owned()),
+            (Some(s), None) => Some(s.to_owned()),
+            (None, Some(s)) => Some(s),
             (None, None) => None,
         };
         if let Some(tip) = tip {
@@ -1242,13 +1243,23 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
 
 // ------------------------------------------------------------------ top bar
 
+/// Tooltip for Refresh: `Cmd+R` on macOS, `F5` elsewhere.
+fn refresh_shortcut(mac: bool) -> String {
+    if mac {
+        let key = format!("{}+R", crate::tr!("settings-cmd"));
+        crate::tr!("player-with-shortcut", action = crate::tr!("nav-refresh"), key = key.as_str())
+    } else {
+        crate::tr!("nav-refresh-shortcut").to_owned()
+    }
+}
+
 /// Round button with a clockwise arrow, drawn like the icon font's (Lucide's rotate-cw),
 /// which the bundled subset doesn't have.
 fn refresh_button(ui: &mut Ui) -> egui::Response {
     const SIZE: f32 = 18.0;
     let d = SIZE + 18.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(d), Sense::click());
-    let resp = named(resp, crate::tr!("nav-refresh")).on_hover_text(crate::tr!("nav-refresh-shortcut")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, crate::tr!("nav-refresh")).on_hover_text(refresh_shortcut(cfg!(target_os = "macos"))).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     if h > 0.0 {
         ui.painter().circle_filled(rect.center(), d / 2.0, theme::glass(0.10 * h));
@@ -3080,11 +3091,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let ends = fold < 4;
     if ends {
         let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
-        let mode = if app.queue.shuffled() {
-            if smart_ok && app.smart_shuffle { super::ShuffleState::Smart } else { super::ShuffleState::On }
-        } else {
-            super::ShuffleState::Off
-        };
+        let mode = app.shuffle_state();
         let active = mode != super::ShuffleState::Off;
         let tip = match (mode, smart_ok) {
             (super::ShuffleState::Off, _) => crate::tr!("settings-shuffle-tip-off"),
@@ -3092,29 +3099,25 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             (super::ShuffleState::On, false) => crate::tr!("settings-shuffle-tip-on"),
             (super::ShuffleState::Smart, _) => crate::tr!("settings-shuffle-tip-smart"),
         };
+        let tip = crate::tr!("player-with-shortcut", action = tip, key = "S");
         let r = transport_button(center, -outer, 18.0, spread);
         let size = 18.0 * spread[1];
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         let resp = if mode == super::ShuffleState::Smart {
             let resp = child.interact(r, ui.scope_id().with("smart-shuffle-btn"), Sense::click());
-            let resp = named(resp, tip).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+            let resp = named(resp, &tip).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&tip);
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
             let fg = accent.lerp_to_gamma(theme::text(), h * 0.25);
             super::vector::lucide(&child, super::vector::SMART_SHUFFLE, r.center(), size, fg);
             resp
         } else {
-            icon_button(&mut child, icon::SHUFFLE, size, tip, active)
+            icon_button(&mut child, icon::SHUFFLE, size, &tip, active)
         };
         if active {
             ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 2.0).min(dot_floor)), 2.0, accent);
         }
         if resp.clicked() {
-            let next = match (mode, smart_ok) {
-                (super::ShuffleState::Off, _) => super::ShuffleState::On,
-                (super::ShuffleState::On, true) => super::ShuffleState::Smart,
-                (super::ShuffleState::On, false) | (super::ShuffleState::Smart, _) => super::ShuffleState::Off,
-            };
-            app.actions.push(Action::SetShuffleMode(next));
+            app.actions.push(Action::SetShuffleMode(app.next_shuffle_state()));
         }
     }
     if ctl(ui, -inner, icon::SKIP_BACK, crate::tr!("ui-previous"), false, 22.0) {
@@ -4086,7 +4089,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                             resp.clicked()
                         };
                         if let Some((label, tip)) = undo {
-                            clicked = button(ui, label, tip);
+                            clicked = button(ui, label, tip.as_deref());
                         } else if folder.is_some() {
                             open = button(ui, crate::tr!("nav-open-folder"), None);
                         }

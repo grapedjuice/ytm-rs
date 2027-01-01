@@ -170,6 +170,10 @@ egui_system_font_provider = "0.37.0"
 # Paused time: a stalled download's 20 s pass at once in tests.
 tokio = { version = "1.53.2", features = ["test-util"] }
 
+# The vendored one (see below), to test its window on its own.
+[target.'cfg(windows)'.dev-dependencies]
+winit = { version = "0.30.13", default-features = false }
+
 [build-dependencies]
 winresource = "0.1.31"
 
@@ -194,6 +198,8 @@ winresource = "0.1.31"
 # see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/window.rs and
 # vendor/winit/src/platform_impl/windows/event_loop.rs. On Windows, size limits also follow
 # the window to a monitor at another scale (#1580): see the same file.
+# Hiding a window there that Win+M minimized keeps it minimized, and so its size: see the
+# ytm-rs note in vendor/winit/src/platform_impl/windows/window_state.rs.
 # The X11 backend also requests saved window positions explicitly on KWin so the
 # full window's size doesn't constrain where the mini player can go.
 # It also hears the X11 settings that come after it connects, and takes the cursor size

@@ -157,7 +157,19 @@ impl Mdx {
                 .map_err(e)?,
             #[cfg(target_os = "macos")]
             Ep::CoreMl => b.with_intra_threads(threads).map_err(e)?.with_execution_providers([ort::ep::CoreML::default().build().error_on_failure()]).map_err(e)?,
-            _ => b.with_intra_threads(threads).map_err(e)?.with_inter_threads(1).map_err(e)?.with_intra_op_spinning(false).map_err(e)?,
+            // Without the memory arena and the pattern laid out in it: they take more than the
+            // model works in, and keep it all between segments, 2.6 GB with All vocals.
+            _ => b
+                .with_intra_threads(threads)
+                .map_err(e)?
+                .with_inter_threads(1)
+                .map_err(e)?
+                .with_intra_op_spinning(false)
+                .map_err(e)?
+                .with_memory_pattern(false)
+                .map_err(e)?
+                .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+                .map_err(e)?,
         };
         let s = b.commit_from_file(model_file).map_err(|e| anyhow!("{e}"))?;
         let inp = s.inputs().first().ok_or_else(|| anyhow!("model without inputs"))?.name().to_string();

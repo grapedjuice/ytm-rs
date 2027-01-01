@@ -1,5 +1,5 @@
 //! Now playing's own controls, and how they get out of the way: the looks it can take, the
-//! tabs over its panel with Sing in them, and all of it fading out while the music plays and
+//! tabs at its top with Sing in them, and all of it fading out while the music plays and
 //! nothing moves.
 
 use std::sync::Mutex;
@@ -423,14 +423,13 @@ const LEVEL_W: f32 = 150.0;
 /// Narrower than this, its slider is too short to use.
 const LEVEL_MIN_W: f32 = 110.0;
 
-/// Where the tabs go: over the panel they're for, on the header's line, their first word in line
-/// with the lyrics under it (in the middle over lyrics that are, with `centered`). `None` where
-/// there's no room for them (a narrow window), which keeps them in the header's buttons. With
-/// it, how wide Sing's level is once it's out: 0 where only the tabs fit.
-pub(super) fn tabs_at(app: &App, ui: &Ui, header: Rect, panel: Rangef, centered: bool, switch_at: Option<Rect>) -> Option<(Rect, f32)> {
+/// Where the tabs go: on the header's line, in the middle of the window whatever is under them,
+/// or as near it as what else is in the header lets them. `None` where there's no room for them
+/// (a narrow window), which keeps them in the header's buttons. With it, how wide Sing's level
+/// is once it's out: 0 where only the tabs fit.
+pub(super) fn tabs_at(app: &App, ui: &Ui, header: Rect, switch_at: Option<Rect>) -> Option<(Rect, f32)> {
     let shut = widths(app, ui, 0.0).iter().map(|t| t.1).sum::<f32>() + 8.0;
     let left = header.left() + titlebar::left_gap(ui.ctx(), header, 0.0) + 44.0;
-    let left = switch_at.filter(|s| s.intersects(header)).map_or(left, |s| left.max(s.right() + 14.0));
     // Clear of what's at the other end, the full-screen button that comes out beside ⋯
     // included: measured while it's out, the tabs would move as the pointer gets near.
     let right = if titlebar::notch_shown(ui.ctx()) {
@@ -438,17 +437,23 @@ pub(super) fn tabs_at(app: &App, ui: &Ui, header: Rect, panel: Rangef, centered:
     } else {
         header.right() - titlebar::right_gap(ui.ctx(), header, 0.0) - HEADER_BUTTONS_W
     } - 8.0;
-    // In the middle as it is without Sing's level, which comes out to the right: the
-    // microphone stays under the pointer that clicked it.
-    let x = if centered { panel.center() - shut / 2.0 } else { panel.min - TAB_PAD - 4.0 };
+    let middle = header.center().x;
+    // The Song/Video switch is over the cover, so right of the middle with a cover on the right.
+    // In the middle itself, it has the tabs on its right (a point over: rounding isn't a side).
+    let (left, right) = match switch_at.filter(|s| s.intersects(header)) {
+        Some(s) if s.center().x > middle + 1.0 => (left, right.min(s.left() - 14.0)),
+        Some(s) => (left.max(s.right() + 14.0), right),
+        None => (left, right),
+    };
     let open = if crate::sing::supported() { sing_open(ui.ctx()) } else { 0.0 };
-    let (across, level) = pill_in(Rangef::new(left, right), x, shut, open)?;
+    let (across, level) = pill_in(Rangef::new(left, right), middle, shut, open)?;
     Some((Rect::from_min_size(pos2(across.min, header.center().y - TAB_H / 2.0 + 4.0), vec2(across.span(), TAB_H + 8.0)), level))
 }
 
-/// Where a pill `shut` wide goes in `room`, from `x` if it can, with Sing's level `open` of
-/// the way out of it, and how wide that level is all the way out. `None`: it doesn't fit.
-fn pill_in(room: Rangef, x: f32, shut: f32, open: f32) -> Option<(Rangef, f32)> {
+/// Where a pill `shut` wide goes in `room`, its middle on `center` if it can, with Sing's level
+/// `open` of the way out of it, and how wide that level is all the way out. It grows as much to
+/// each side as the level comes out. `None`: it doesn't fit.
+fn pill_in(room: Rangef, center: f32, shut: f32, open: f32) -> Option<(Rangef, f32)> {
     let left_over = room.max - room.min - shut;
     if left_over < 0.0 {
         return None;
@@ -456,7 +461,7 @@ fn pill_in(room: Rangef, x: f32, shut: f32, open: f32) -> Option<(Rangef, f32)> 
     let level = if left_over < LEVEL_MIN_W { 0.0 } else { left_over.min(LEVEL_W) };
     let w = shut + level * open;
     // Rounding can put the last place it fits a hair before the first.
-    let x = x.clamp(room.min, (room.max - w).max(room.min));
+    let x = (center - w / 2.0).clamp(room.min, (room.max - w).max(room.min));
     Some((Rangef::new(x, x + w), level))
 }
 
@@ -597,21 +602,31 @@ mod tests {
     /// Sing's level never costs the tabs their place: it takes what's left, or stays in.
     #[test]
     fn the_tabs_stay_when_the_level_has_no_room() {
-        let at = |right: f32, x: f32, open: f32| pill_in(Rangef::new(100.0, right), x, 260.0, open);
-        assert_eq!(at(359.0, 200.0, 0.0), None);
-        assert_eq!(at(359.0, 200.0, 1.0), None);
+        let at = |right: f32, center: f32, open: f32| pill_in(Rangef::new(100.0, right), center, 260.0, open);
+        assert_eq!(at(359.0, 230.0, 0.0), None);
+        assert_eq!(at(359.0, 230.0, 1.0), None);
         // Room for the tabs alone, for a short level, and for all of it.
-        assert_eq!(at(400.0, 120.0, 1.0), Some((Rangef::new(120.0, 380.0), 0.0)));
-        assert_eq!(at(480.0, 120.0, 1.0), Some((Rangef::new(100.0, 480.0), 120.0)));
-        assert_eq!(at(900.0, 120.0, 1.0), Some((Rangef::new(120.0, 530.0), LEVEL_W)));
+        assert_eq!(at(400.0, 250.0, 1.0), Some((Rangef::new(120.0, 380.0), 0.0)));
+        assert_eq!(at(480.0, 250.0, 1.0), Some((Rangef::new(100.0, 480.0), 120.0)));
+        assert_eq!(at(900.0, 325.0, 1.0), Some((Rangef::new(120.0, 530.0), LEVEL_W)));
         // It's as wide in the end from the start, and the pill moves no more than it comes out.
-        let mut last = at(480.0, 220.0, 0.0).unwrap();
+        let mut last = at(480.0, 350.0, 0.0).unwrap();
         for i in 1..=50 {
-            let next = at(480.0, 220.0, i as f32 / 50.0).unwrap();
+            let next = at(480.0, 350.0, i as f32 / 50.0).unwrap();
             assert_eq!(next.1, last.1);
             assert!(next.0.min >= 100.0 && next.0.max <= 480.01);
             assert!((next.0.min - last.0.min).abs() <= 120.0 / 50.0 + 0.01);
             last = next;
+        }
+    }
+
+    /// With room on both sides its middle stays put as the level comes out.
+    #[test]
+    fn the_tabs_stay_in_the_middle() {
+        for open in [0.0, 0.5, 1.0] {
+            let (at, level) = pill_in(Rangef::new(100.0, 1700.0), 960.0, 260.0, open).unwrap();
+            assert!((at.center() - 960.0).abs() < 0.01 && (at.span() - 260.0 - LEVEL_W * open).abs() < 0.01);
+            assert_eq!(level, LEVEL_W);
         }
     }
 

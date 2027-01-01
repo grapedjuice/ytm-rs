@@ -184,7 +184,7 @@ struct Engine {
     /// The model the segment going in is for: a worker started for it loads this one.
     job_model: AtomicU8,
     /// The worker was killed as Sing turned off: its connection is dropped before the next
-    /// segment, not taken for a crash (which would move Sing to the processor for good).
+    /// segment, not taken for a crash (which would move Sing to the processor until an update).
     killed: AtomicBool,
 }
 

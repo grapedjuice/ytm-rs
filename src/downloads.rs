@@ -489,6 +489,19 @@ pub fn set_cleanup(on: bool) {
     CLEANUP.store(on, Ordering::Relaxed);
 }
 
+/// A playlist came without some greyed out rows that couldn't be checked (`ytm::keep_playable`).
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Whether cleanup waits for another run: a song a playlist seems to have let go of may be
+/// one of those rows. Not part of [`cleanup`], as turning that off untags every song.
+pub fn cleanup_held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
+pub fn hold_cleanup() {
+    HELD.store(true, Ordering::Relaxed);
+}
+
 /// Whether the song `id` has an entry, its file there or not.
 pub fn indexed(id: &str) -> bool {
     STATE.read().unwrap().index.contains_key(id)
@@ -669,12 +682,13 @@ pub fn open_folder() {
 
 /// Open a folder in the file manager.
 pub fn open_dir(dir: &Path) {
-    // Quoted: unquoted, explorer reads a comma in it as the end of the folder.
+    if crate::open::blocked() {
+        return;
+    }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let dir: PathBuf = dir.components().collect();
-        let _ = std::process::Command::new("explorer").raw_arg(format!("\"{}\"", dir.display())).spawn();
+        let dir = dir.to_owned();
+        with_shell(move || shell_open(&dir));
     }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
@@ -682,12 +696,15 @@ pub fn open_dir(dir: &Path) {
     let _ = crate::open::url(dir);
 }
 
-/// Open the song's folder in Explorer with the file selected.
+/// Open the song's folder in the file manager with the file selected.
 pub fn show_file(path: &Path) {
+    if crate::open::blocked() {
+        return;
+    }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn();
+        let path = path.to_owned();
+        with_shell(move || shell_select(&path));
     }
     // macOS: Finder reveals it.
     #[cfg(target_os = "macos")]
@@ -708,6 +725,79 @@ pub fn show_file(path: &Path) {
             let _ = crate::open::url(dir);
         }
     }
+}
+
+/// Ask the Windows shell to open a folder, so a file manager set in Explorer's place gets it
+/// (#1619). On its own thread: the shell needs COM there, and can keep it waiting.
+#[cfg(windows)]
+fn with_shell(open: impl FnOnce() -> windows::core::Result<()> + Send + 'static) {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    std::thread::spawn(move || {
+        // SAFETY: COM on this thread only, for the shell calls in `open`; undone after them.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        if let Err(e) = open() {
+            log::warn!("couldn't open a folder: {e}");
+        }
+        if com {
+            unsafe { CoUninitialize() };
+        }
+    });
+}
+
+/// Open `dir` as a double-click on it would.
+#[cfg(windows)]
+fn shell_open(dir: &Path) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    // Not its path: for a folder that's gone, the shell would run a program of that name.
+    let item = shell_item(dir)?;
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        // NOASYNC: the thread ends right after.
+        fMask: SEE_MASK_IDLIST | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpIDList: item.cast(),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: `item` is the shell's, freed once, after its last use.
+    unsafe {
+        let opened = ShellExecuteExW(&mut info);
+        CoTaskMemFree(Some(item.cast()));
+        opened
+    }
+}
+
+/// Open the folder `file` is in with the file selected, or just the folder once the file is gone.
+#[cfg(windows)]
+fn shell_select(file: &Path) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::E_ABORT;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::SHOpenFolderAndSelectItems;
+    let item = match shell_item(file) {
+        Ok(item) => item,
+        Err(e) => return file.parent().map_or(Err(e), shell_open),
+    };
+    // SAFETY: `item` is the shell's, freed once, after its last use.
+    let opened = unsafe {
+        let opened = SHOpenFolderAndSelectItems(item, None, 0);
+        CoTaskMemFree(Some(item.cast()));
+        opened
+    };
+    // Another file manager has opened the folder, but the shell waited 20 s for an Explorer
+    // window to select the file in.
+    opened.or_else(|e| if e.code() == E_ABORT { Ok(()) } else { Err(e) })
+}
+
+/// The shell's name for the file or folder at `path`. The caller frees it.
+#[cfg(windows)]
+fn shell_item(path: &Path) -> windows::core::Result<*mut windows::Win32::UI::Shell::Common::ITEMIDLIST> {
+    // The shell takes no forward slashes here, and looks for a relative path on the Desktop.
+    let path = std::path::absolute(path)?;
+    let mut item = std::ptr::null_mut();
+    // SAFETY: both pointers outlive the call.
+    unsafe { windows::Win32::UI::Shell::SHParseDisplayName(&windows::core::HSTRING::from(path.as_path()), None, &mut item, 0, None)? };
+    Ok(item)
 }
 
 /// Show an album's or playlist's downloads (`tracks`: its songs, when known): its own
@@ -1283,6 +1373,12 @@ fn lyrics_file(video_id: &str) -> Option<PathBuf> {
     (!id.is_empty()).then(|| dir.join(format!("{id}.json")))
 }
 
+/// The version a downloaded song's saved lyrics are written at. 1 is from when LRCLib's
+/// word-timed lyrics became a source: lyrics saved before it (no version, read as 0) can
+/// be missing them, and are looked up again rather than believed for the cache's 28 days
+/// (see `saved_lyrics_current` in the backend).
+pub const SAVED_LYRICS_VERSION: u32 = 1;
+
 /// A downloaded song's lyrics file: every source that had lyrics, and the source its
 /// audio file's lyrics tag was last written from.
 #[derive(Serialize, Deserialize)]
@@ -1293,6 +1389,8 @@ struct SavedLyrics {
     /// file's tag is brought in line once, the next time the song plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tagged: Option<String>,
+    #[serde(default)]
+    version: u32,
 }
 
 fn read_saved(file: &Path) -> Option<SavedLyrics> {
@@ -1300,10 +1398,11 @@ fn read_saved(file: &Path) -> Option<SavedLyrics> {
     (!saved.set.sources.is_empty()).then_some(saved)
 }
 
-/// The lyrics saved for a downloaded song, every source that had them.
-pub fn saved_lyrics(video_id: &str) -> Option<LyricsSet> {
+/// The lyrics saved for a downloaded song, every source that had them, and the version
+/// they were saved at (`SAVED_LYRICS_VERSION`; 0 for lyrics saved before it was kept).
+pub fn saved_lyrics(video_id: &str) -> Option<(LyricsSet, u32)> {
     path(video_id)?;
-    read_saved(&lyrics_file(video_id)?).map(|s| s.set)
+    read_saved(&lyrics_file(video_id)?).map(|s| (s.set, s.version))
 }
 
 /// How long ago a downloaded song's lyrics were last saved. None when unknown, or when
@@ -1343,7 +1442,7 @@ pub fn save_lyrics_if(video_id: &str, set: &LyricsSet, keep: impl FnOnce() -> bo
 /// that couldn't be written isn't noted: it's tried again the next time the song plays.
 fn save_locked(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) {
     let tagged = tag_lyrics_locked(audio, video_id, set, chosen).map(tag_key);
-    let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged }).unwrap_or_default();
+    let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged, version: SAVED_LYRICS_VERSION }).unwrap_or_default();
     let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(file, json));
     if let Err(e) = saved {
         log::warn!("couldn't save the lyrics of {video_id}: {e}");
@@ -1435,7 +1534,8 @@ fn sync_tag(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &Ly
     sync_tag_locked(&settled(audio), file, video_id, chosen, saved, always)
 }
 
-/// `sync_tag` with `WRITING` held and `saved` read from `file` under it.
+/// `sync_tag` with `WRITING` held and `saved` read from `file` under it. The file is
+/// written back as read, its version included: noting a tag doesn't freshen the lyrics.
 fn sync_tag_locked(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, mut saved: SavedLyrics, always: bool) -> bool {
     let behind = |saved: &SavedLyrics, key: &str| saved.tagged.as_deref() != Some(key);
     if !always && !behind(&saved, &tag_key(chosen(video_id, &saved.set))) {
@@ -2580,6 +2680,39 @@ mod tests {
         assert_eq!(file_stem(&track("Con", Vec::new())), "Con_");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_shell_finds_a_file_however_its_path_is_written() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+        use windows::Win32::UI::Shell::SHGetPathFromIDListW;
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).unwrap() };
+        let dir = std::env::temp_dir().join(format!("ytm-shell-item-{}", std::process::id()));
+        let file = dir.join("AC, DC & 'Mưa' ♥.m4a");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let found = |path: &Path| {
+            let item = shell_item(path)?;
+            let mut buf = [0; 260];
+            unsafe {
+                assert!(SHGetPathFromIDListW(item, &mut buf).as_bool());
+                CoTaskMemFree(Some(item.cast()));
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap();
+            windows::core::Result::Ok(PathBuf::from(String::from_utf16(&buf[..len]).unwrap()))
+        };
+        let forward = PathBuf::from(file.to_str().unwrap().replace('\\', "/"));
+        let (as_is, slashes, gone) = (found(&file), found(&forward), found(&dir.join("gone.m4a")));
+        // As a relative YTM_DATA_DIR gives: from the working directory, not the Desktop.
+        let relative = found(Path::new("./src/downloads"));
+        unsafe { CoUninitialize() };
+        std::fs::remove_dir_all(&dir).unwrap();
+        let as_is = as_is.unwrap();
+        assert_eq!(as_is.file_name(), file.file_name());
+        assert_eq!(slashes.unwrap(), as_is);
+        assert_eq!(relative.unwrap(), std::env::current_dir().unwrap().join("src").join("downloads"));
+        assert!(gone.is_err());
+    }
+
     #[test]
     fn folder_names_are_safe_on_windows() {
         assert_eq!(safe_name("Drama: Act I?", 100), "Drama_ Act I_");
@@ -3162,7 +3295,10 @@ mod tests {
         // PLj not loaded: nothing goes, though PLk lets go of k1 and k2.
         let both_kept = kept(&["PLk", "PLj"]);
         assert!(relist(&both_kept, &[("PLk".into(), ids(&["hand"]))]).is_empty());
+        // Nor with no lists at all, as while cleanup is held: they stay tagged for a later run.
+        assert!(relist(&both_kept, &[]).is_empty());
         assert!(k1.exists() && k2.exists());
+        assert_eq!(STATE.read().unwrap().index["k1"].kept_for, kept(&["PLk"]));
         // Turned off: every song is the listener's from then on, and nothing's deleted.
         set_cleanup(false);
         assert!(relist(&both_kept, &[("PLk".into(), ids(&["hand"])), ("PLj".into(), Vec::new())]).is_empty());
@@ -3541,6 +3677,8 @@ mod tests {
         // A pick or new timing always retags.
         assert!(sync_tag(&audio, &file, "v", lrclib, true));
         assert_eq!(read_saved(&file).unwrap().set.sources.len(), 2);
+        // Saved before the version was kept, and a retag doesn't freshen it.
+        assert_eq!(read_saved(&file).unwrap().version, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

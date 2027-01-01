@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::lyrics::{LyricsSet, Provider, SyncKind};
 
 /// Bumped when what an entry holds changes, so old entries read as misses (`Entry::current`).
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// Custom lyrics are the user's own data, not a disposable cache: they get their own
 /// version, so bumping the cache's never touches them.
 const CUSTOM_VERSION: u32 = 1;
@@ -34,11 +34,18 @@ struct Entry {
 }
 
 impl Entry {
-    /// Version 1 is from before YouTube Music's own lyrics came with times. Only a song that
-    /// shows no synced lyrics (`shown` says which source does) is looked up again for them,
-    /// to spare the lyrics service.
+    /// Version 1 is from before YouTube Music's own lyrics came with times, and version 2
+    /// from before LRCLib's word-timed lyrics were a source: an entry of either can be
+    /// missing lyrics a fresh look would find, and would hide them for the whole TTL.
+    /// Only a song that shows no word-timed lyrics (`shown` says which source does) is
+    /// looked up again for them, to spare the lyrics service. An entry that already holds
+    /// LRCLib's word-timed lyrics (saved after they arrived, before the version moved)
+    /// is kept whatever it shows.
     fn current(&self, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> bool {
-        self.version == VERSION || self.version == 1 && shown(&self.video_id, &self.set).is_some_and(|p| p.sync() != SyncKind::Unsynced)
+        self.version == VERSION
+            || (self.version == 1 || self.version == 2)
+                && (self.set.get(Provider::LrclibWord).is_some()
+                    || shown(&self.video_id, &self.set).is_some_and(|p| matches!(p.sync(), SyncKind::Syllable | SyncKind::Word)))
     }
 }
 
@@ -290,27 +297,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
-    /// Version 1 is from before YouTube Music's own lyrics came with times.
+    /// Versions 1 and 2 are from before LRCLib's word-timed lyrics were a source (and 1
+    /// from before YouTube Music's own lyrics came with times): a song showing only
+    /// line-timed or plain lyrics may have word-timed ones a fresh look would find.
     #[test]
-    fn version_1_is_a_miss_for_a_song_that_shows_no_synced_lyrics() {
-        let c = cache("version-1");
+    fn old_versions_are_misses_for_a_song_that_shows_no_word_timed_lyrics() {
+        let c = cache("old-versions");
         std::fs::create_dir_all(&c.dir).unwrap();
-        let entry = |id: &str, source: Provider| {
+        let entry = |id: &str, version: u32, source: Provider| {
             let mut set = set("x");
             set.sources[0].provider = source;
-            Entry { version: 1, saved: 0, video_id: id.to_owned(), netease: false, set }
+            Entry { version, saved: 0, video_id: id.to_owned(), netease: false, set }
         };
-        let keep = |id: &str, source: Provider| std::fs::write(c.file(id, false).unwrap(), encode(&entry(id, source)).unwrap()).unwrap();
-        keep("synced", Provider::BLyricsSynced);
-        keep("plain", Provider::YoutubePlain);
-        assert!(c.load("synced", false, 1).is_some());
+        let keep = |id: &str, version: u32, source: Provider| {
+            std::fs::write(c.file(id, false).unwrap(), encode(&entry(id, version, source)).unwrap()).unwrap()
+        };
+        // Line-timed LRCLib lyrics from before its word-timed ones were read: looked up again.
+        keep("lrclib-line", 2, Provider::LrclibSynced);
+        assert!(c.load("lrclib-line", false, 1).is_none());
+        // Plain lyrics likewise, of either old version.
+        keep("plain", 1, Provider::YoutubePlain);
         assert!(c.load("plain", false, 1).is_none());
+        // Already showing word-timed lyrics: kept, to spare the lyrics service.
+        keep("rich", 2, Provider::BLyricsRich);
+        assert!(c.load("rich", false, 1).is_some());
         // The sweep goes by the same.
-        keep("plain", Provider::YoutubePlain);
+        keep("lrclib-line", 2, Provider::LrclibSynced);
         c.sweep_to(1, u64::MAX);
-        assert!(c.file("synced", false).unwrap().exists() && !c.file("plain", false).unwrap().exists());
-        // Synced lyrics the listener puts after plain ones aren't what shows.
-        assert!(!entry("both", Provider::BLyricsSynced).current(|_, _| Some(Provider::YoutubePlain)));
+        assert!(c.file("rich", false).unwrap().exists() && !c.file("lrclib-line", false).unwrap().exists());
+        // Word-timed lyrics the listener puts after line-timed ones aren't what shows.
+        assert!(!entry("both", 2, Provider::BLyricsRich).current(|_, _| Some(Provider::LrclibSynced)));
+        // An entry already holding LRCLib's word-timed lyrics is kept whatever it shows.
+        let mut set = set("x");
+        set.sources[0].provider = Provider::LrclibSynced;
+        let mut word = set.sources[0].clone();
+        word.provider = Provider::LrclibWord;
+        set.sources.push(word);
+        let held = Entry { version: 2, saved: 0, video_id: "held".to_owned(), netease: false, set };
+        assert!(held.current(|_, _| Some(Provider::LrclibSynced)));
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 

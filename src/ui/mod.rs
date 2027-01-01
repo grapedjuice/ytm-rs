@@ -988,6 +988,9 @@ pub struct App {
     video_quality: u32,
     /// The video on show or on its way, by id. Its lookup goes on while the `Arc` is here.
     video: Option<(String, Option<crate::video::Player>, std::sync::Arc<()>)>,
+    /// The video switched from to its song, resting so that switching back is quick: the
+    /// song's id, the video's, and its player.
+    resting_video: Option<(String, String, crate::video::Player)>,
     video_frame: Option<egui::TextureHandle>,
     /// The size of the latest video looked up, by id: its place has the video's shape before
     /// the first picture is here, and when it's switched back to.
@@ -1911,6 +1914,7 @@ impl App {
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
+            resting_video: None,
             video_frame: None,
             video_size: None,
             video_fill: get("video_fill").is_some_and(|v| v == "1"),
@@ -3221,6 +3225,11 @@ impl eframe::App for App {
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
         if self.window_hidden || self.mini.busy() {
             self.drop_cover_clip(now);
+        }
+        // Another song, or nowhere to switch back: it's let go.
+        let current = self.current_id();
+        if self.resting_video.as_ref().is_some_and(|(song, ..)| current != Some(song) || !self.np_open || self.window_hidden || self.mini.busy()) {
+            self.resting_video = None;
         }
         // Picture in picture goes on with the video, on the way there and back included.
         if self.window_hidden || (self.mini.busy() && !mini::video_active()) {

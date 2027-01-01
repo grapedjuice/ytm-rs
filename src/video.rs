@@ -861,7 +861,12 @@ fn resolve_live_anchor(
                 clock_fallback()
             }
         } else if mapped < clock - max_behind {
-            clock_fallback()
+            let audio_target = audio_target_seq(s, clock, target_duration_s);
+            if audio_target > seq {
+                LiveAnchorStep::Rewind { seq: audio_target, anchor: candidate }
+            } else {
+                clock_fallback()
+            }
         } else {
             match prev {
                 Some(old) if old.synced_to_audio && (ts_diff(ts, old.media_ts) - (audio_pos - old.audio_pos)).abs() <= 0.75 => {
@@ -1022,7 +1027,8 @@ impl LivePipe {
 
     fn push(&self, item: LiveItem) {
         let mut state = self.state.lock().unwrap();
-        if !state.closed {
+        let stale = state.rewind_to.is_some() && matches!(item, LiveItem::Segment { .. });
+        if !state.closed && !stale {
             state.queue.push_back(item);
             self.cv.notify_all();
         }
@@ -3667,6 +3673,44 @@ mod tests {
         pipe.rewind(9);
 
         assert_eq!(pipe.take_rewind(), Some(9));
+        assert!(matches!(pipe.pop(&shared), Some(LiveItem::Ended)));
+        pipe.close();
+        assert!(pipe.pop(&shared).is_none());
+    }
+
+    #[test]
+    fn live_anchor_skips_forward_when_segment_is_far_behind_audio() {
+        let sync = crate::stream::LiveSync { seq: 105, audio_pos: 25.0, media_ts: Some(525.0) };
+        let step = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 25.0, Some(sync), false);
+        assert_eq!(
+            step,
+            LiveAnchorStep::Rewind {
+                seq: 105,
+                anchor: LiveAnchor { media_ts: 525.0, audio_pos: 25.0, synced_to_audio: true },
+            }
+        );
+
+        // When audio has not moved ahead of the segment, keep the clock fallback instead of looping on the same seq.
+        let same_seq_sync = crate::stream::LiveSync { seq: 100, audio_pos: 25.0, media_ts: Some(525.0) };
+        let fallback = resolve_live_anchor(None, 100, 100, 500.0, 5.0, 25.0, Some(same_seq_sync), false);
+        assert_eq!(
+            fallback,
+            LiveAnchorStep::Decode {
+                anchor: LiveAnchor { media_ts: 500.0, audio_pos: 25.0, synced_to_audio: false },
+                reset_decoder: false,
+            }
+        );
+    }
+
+    #[test]
+    fn live_pipe_drops_segments_pushed_while_rewind_pending() {
+        let shared = Shared::default();
+        let pipe = LivePipe::new();
+        pipe.rewind(105);
+        pipe.push(LiveItem::Segment { seq: 101, first: 100, target_duration_s: 5.0, reset_decoder: false, data: bytes::Bytes::new() });
+        pipe.push(LiveItem::Ended);
+
+        assert_eq!(pipe.take_rewind(), Some(105));
         assert!(matches!(pipe.pop(&shared), Some(LiveItem::Ended)));
         pipe.close();
         assert!(pipe.pop(&shared).is_none());

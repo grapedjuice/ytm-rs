@@ -1286,8 +1286,9 @@ impl App {
         // A remembered Video pick starts the next song as its music video when one is
         // known, from the song's place in it; an unknown one is looked up and swapped in.
         let mut video_offset = None;
+        let same_live = !report && self.is_live();
         if !swap
-            && auto_song_video(self.video_pref, self.jam.active(), track_has_video(&track, self.is_live()), carried.is_some())
+            && auto_song_video(self.video_pref, self.jam.active(), track_has_video(&track, same_live), carried.is_some())
             && let Some(found) = self.song_video_of(&track)
         {
             carried = Some(found.video);

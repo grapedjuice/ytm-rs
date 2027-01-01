@@ -29,7 +29,7 @@ const UPDATES: &str = "updates";
 /// Bytes the cache takes up, and how much of it is the songs kept on disk. Both are read
 /// from one snapshot of the folder setting, so they describe the same place. When the
 /// kept songs moved to another place, the ones left in the data folder's own
-/// `aeri_audio_cache` still take room, so they count too.
+/// `audio_cache` still take room, so they count too.
 fn measure(data_dir: &Path) -> std::io::Result<(u64, u64)> {
     let (active, old) = crate::audio_cache::folders(data_dir);
     let mut audio = crate::audio_cache::checked_size(&active)?;
@@ -41,7 +41,7 @@ fn measure(data_dir: &Path) -> std::io::Result<(u64, u64)> {
 }
 
 /// Bytes the cache takes up. When the kept songs moved to another place, the ones left in
-/// the data folder's own `aeri_audio_cache` still take room, so they count too.
+/// the data folder's own `audio_cache` still take room, so they count too.
 #[cfg(test)]
 pub fn size(data_dir: &Path) -> u64 {
     measure(data_dir).map_or(0, |(size, _)| size)
@@ -412,11 +412,11 @@ mod tests {
     fn size_and_clear_follow_the_chosen_audio_cache_folder() {
         let data = std::env::temp_dir().join(format!("ytm-rs-cache-chosen-{}", std::process::id()));
         let place = data.join("custom");
-        let chosen = place.join(crate::audio_cache::DIR);
+        let chosen = place.join(crate::audio_cache::PICKED_DIR);
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(data.join("thumbs")).unwrap();
         std::fs::write(data.join("thumbs/a"), vec![0u8; 100]).unwrap();
-        // A song kept while the data folder's own aeri_audio_cache was in use.
+        // A song kept while the data folder's own audio_cache was in use.
         std::fs::create_dir_all(data.join(crate::audio_cache::DIR)).unwrap();
         std::fs::write(data.join(crate::audio_cache::DIR).join("old.cache"), tagged_bytes(30)).unwrap();
         crate::audio_cache::set_dir(&data, Some(&place)).unwrap();

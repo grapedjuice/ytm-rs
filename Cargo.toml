@@ -139,7 +139,7 @@ block2 = "0.6"
 # The traffic lights on the app's own top row (ui/titlebar.rs), the Dock icon (dock_icon.rs),
 # and the menu bar and the Dock's reopen (macos.rs).
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "block2", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "block2", "NSApplication", "NSBitmapImageRep", "NSButton", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAppleEventDescriptor", "NSAppleEventManager", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]

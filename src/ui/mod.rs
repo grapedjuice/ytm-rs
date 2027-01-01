@@ -192,7 +192,7 @@ pub enum NpTab {
     Art,
 }
 
-pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
+pub use mini::{init_notch, init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
@@ -1612,14 +1612,12 @@ impl App {
     /// Keep the audio thread's spectrum work tied to the one surface that shows it: now
     /// playing's visualizer. The playing row's bars are drawn without it.
     fn sync_spectrum(&mut self) {
+        let notch = self.mini.notch_showing();
         let running = !self.window_hidden
-            && !self.mini.busy()
             && self.playing()
-            && self.np_open
             && self.current().is_some()
-            && self.visualizer
             && !self.phone_plays()
-            && self.shown_video().is_none();
+            && (notch || (!self.mini.busy() && self.np_open && self.visualizer && self.shown_video().is_none()));
         if running != self.spectrum_running || self.visualizer != self.spectrum_setting {
             self.audio.set_spectrum(running);
             self.spectrum_running = running;
@@ -3008,7 +3006,7 @@ fn focus_mini_request(
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
+        if self.mini.pill_showing() || self.mini.notch_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
         }
         // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
@@ -3181,6 +3179,11 @@ impl eframe::App for App {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            let hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
+            self.mini.reveal_notch_if_ready(now, hidden);
+        }
         if let Some(on) = self.mini.take_request() {
             self.set_mini(ctx, on, now);
         }
@@ -3256,7 +3259,11 @@ impl eframe::App for App {
         ctx.data_mut(|d| d.insert_temp(widgets::NowPlaying::id(), np));
         // Toasts go by `clock`: an Undo's time runs out with the window hidden too.
         let hold = f64::from(self.toast_hold()) + theme::secs(0.4);
-        let toast_hovered = !self.window_hidden && shell::toast_hovered(ctx);
+        #[cfg(target_os = "macos")]
+        let notch_toast_hovered = self.mini.notch_showing() && mini::notch::toast_hovered(ctx);
+        #[cfg(not(target_os = "macos"))]
+        let notch_toast_hovered = false;
+        let toast_hovered = !self.window_hidden && (shell::toast_hovered(ctx) || notch_toast_hovered);
         if let Some((_, t)) = &mut self.toast {
             if *t < 0.0 {
                 *t = wall;
@@ -3409,6 +3416,8 @@ impl eframe::App for App {
         widgets::set_quick_add(&ctx, self.quick_add_target().map(|(_, title)| title));
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
+        // Song menus everywhere (the notch's Up next too) offer Hide or Unhide by it.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hiding)));
         let app_style = &look.app;
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
@@ -3424,12 +3433,24 @@ impl eframe::App for App {
             titlebar::resize_edges(&ctx);
             shell::toast(self, &ctx);
             self.mini.fade_in(&ctx, now, Color32::BLACK);
+            #[cfg(target_os = "macos")]
+            self.mini.mark_notch_painted(&ctx);
+            dev_screenshot(&ctx, now);
+            self.autoscroll.after_frame(&ctx);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if layout == mini::Layout::Mini && self.mini.notch_showing() {
+            mini::notch::ui(self, ui, now);
+            self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;
         }
         if layout == mini::Layout::Mini && mini::pill_active() {
             mini::pill(self, ui, frame, now);
+            #[cfg(target_os = "macos")]
+            self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;
@@ -3443,6 +3464,8 @@ impl eframe::App for App {
                 shell::toast(self, &ctx);
                 self.mini.fade_in(&ctx, now, shell::base_color(self));
             }
+            #[cfg(target_os = "macos")]
+            self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             // The mini player's middle clicks too.
             self.autoscroll.after_frame(&ctx);
@@ -3455,8 +3478,6 @@ impl eframe::App for App {
         } else {
             shell::background(self, ui, screen, now);
         }
-        // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hiding)));
         // The snapshots are consumed by page widgets. Keep their allocations while the
         // page is covered, then publish the latest state as soon as it is drawn again.
         if !self.fullscreen && np < 1.0 {
@@ -3780,6 +3801,8 @@ impl eframe::App for App {
         titlebar::resize_edges(&ctx);
         // Back from the mini player.
         self.mini.fade_in(&ctx, now, shell::base_color(self));
+        #[cfg(target_os = "macos")]
+        self.mini.mark_notch_painted(&ctx);
 
         if dev_var("YTM_THEME_TOUR").is_some() {
             self.theme_tour(&ctx, now);

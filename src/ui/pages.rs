@@ -3208,6 +3208,10 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if opengl && app.pill_saved != mini::pill_active() {
         why.push(tr!("settings-pill-mini-player-restart-desc"));
     }
+    #[cfg(target_os = "macos")]
+    if opengl && app.mini.notch != mini::notch_this_run() {
+        why.push(tr!("settings-notch-player-restart-desc"));
+    }
     if opengl && crate::backdrop::supported() && app.backdrop_saved != crate::backdrop::active() {
         why.push(tr!("settings-window-material-restart-desc"));
     }
@@ -5371,12 +5375,23 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
     } else {
         tr!("settings-pill-mini-player-desc-needs-opengl")
     };
+    let notch = app.mini.notch_in_use();
     settings_section(ui, tr!("settings-mini-player"), None, None, |ui| {
         setting_row(ui, tr!("settings-auto-mini-player"), Some(tr!("settings-auto-mini-player-desc")), |ui| {
             toggle(ui, &mut app.auto_mini_on_focus_loss, tr!("settings-auto-mini-player"));
         });
         divider(ui);
-        ui.add_enabled_ui(opengl, |ui| {
+        #[cfg(target_os = "macos")]
+        {
+            let desc = if opengl { tr!("settings-mini-player-on-notch-desc") } else { tr!("settings-mini-player-on-notch-desc-needs-opengl") };
+            ui.add_enabled_ui(opengl, |ui| {
+                setting_row(ui, tr!("settings-mini-player-on-notch"), Some(desc), |ui| {
+                    toggle(ui, &mut app.mini.notch, tr!("settings-mini-player-on-notch"));
+                });
+            });
+            divider(ui);
+        }
+        ui.add_enabled_ui(opengl && !notch, |ui| {
             setting_row(ui, tr!("settings-pill-mini-player"), Some(desc), |ui| {
                 let mut on = opengl && app.pill_saved;
                 if toggle(ui, &mut on, tr!("settings-pill-mini-player")).changed() {
@@ -5413,52 +5428,54 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
-        setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {
-            let mut on = app.mini.pinned;
-            if toggle(ui, &mut on, tr!("settings-keep-on-top")).changed() {
-                app.mini.set_pinned(ui.ctx(), on);
-            }
-        });
-        #[cfg(any(target_os = "macos", windows))]
-        ui.add_enabled_ui(app.mini.pinned, |ui| {
-            divider(ui);
-            setting_row(ui, tr!("settings-mini-all-spaces"), Some(tr!("settings-mini-all-spaces-desc")), |ui| {
-                toggle(ui, &mut app.mini.all_spaces, tr!("settings-mini-all-spaces"));
+        ui.add_enabled_ui(!notch, |ui| {
+            setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {
+                let mut on = app.mini.pinned;
+                if toggle(ui, &mut on, tr!("settings-keep-on-top")).changed() {
+                    app.mini.set_pinned(ui.ctx(), on);
+                }
             });
-        });
-        divider(ui);
-        {
-            use super::mini::ScrollAction;
-            let label = |a: ScrollAction| match a {
-                ScrollAction::Volume => tr!("settings-mini-scroll-volume"),
-                ScrollAction::Seek => tr!("settings-mini-scroll-seek"),
-                ScrollAction::Swipe => tr!("settings-mini-swipe"),
-            };
-            let current = app.mini.scroll_action.effective();
-            setting_row(ui, tr!("settings-mini-scroll-action"), Some(tr!("settings-mini-scroll-action-desc")), |ui| {
-                let btn = dropdown_button(ui, label(current), 170.0, tr!("settings-mini-scroll-action"));
-                widgets::menu_popup(&btn).show(|ui| {
-                    widgets::menu_body(ui, 170.0);
-                    let mut opts = vec![ScrollAction::Volume, ScrollAction::Seek];
-                    if !crate::wayland_window() {
-                        opts.push(ScrollAction::Swipe);
-                    }
-                    for action in opts {
-                        if option_row(ui, label(action), action == current).clicked() {
-                            app.mini.scroll_action = action;
-                            ui.close();
-                        }
-                    }
+            #[cfg(any(target_os = "macos", windows))]
+            ui.add_enabled_ui(app.mini.pinned, |ui| {
+                divider(ui);
+                setting_row(ui, tr!("settings-mini-all-spaces"), Some(tr!("settings-mini-all-spaces-desc")), |ui| {
+                    toggle(ui, &mut app.mini.all_spaces, tr!("settings-mini-all-spaces"));
                 });
             });
-        }
-        // winit can't keep a Wayland window above others; an X11 one (XWayland) can.
-        if crate::wayland_session() {
             divider(ui);
-            setting_row(ui, tr!("settings-keep-on-top-wayland"), Some(tr!("settings-keep-on-top-wayland-desc")), |ui| {
-                toggle(ui, &mut app.mini_x11, tr!("settings-keep-on-top-wayland"));
-            });
-        }
+            {
+                use super::mini::ScrollAction;
+                let label = |a: ScrollAction| match a {
+                    ScrollAction::Volume => tr!("settings-mini-scroll-volume"),
+                    ScrollAction::Seek => tr!("settings-mini-scroll-seek"),
+                    ScrollAction::Swipe => tr!("settings-mini-swipe"),
+                };
+                let current = app.mini.scroll_action.effective();
+                setting_row(ui, tr!("settings-mini-scroll-action"), Some(tr!("settings-mini-scroll-action-desc")), |ui| {
+                    let btn = dropdown_button(ui, label(current), 170.0, tr!("settings-mini-scroll-action"));
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 170.0);
+                        let mut opts = vec![ScrollAction::Volume, ScrollAction::Seek];
+                        if !crate::wayland_window() {
+                            opts.push(ScrollAction::Swipe);
+                        }
+                        for action in opts {
+                            if option_row(ui, label(action), action == current).clicked() {
+                                app.mini.scroll_action = action;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+            }
+            // winit can't keep a Wayland window above others; an X11 one (XWayland) can.
+            if crate::wayland_session() {
+                divider(ui);
+                setting_row(ui, tr!("settings-keep-on-top-wayland"), Some(tr!("settings-keep-on-top-wayland-desc")), |ui| {
+                    toggle(ui, &mut app.mini_x11, tr!("settings-keep-on-top-wayland"));
+                });
+            }
+        });
     });
     ui.add_enabled_ui(opengl, |ui| {
         settings_section(ui, tr!("settings-lyrics"), None, None, |ui| {

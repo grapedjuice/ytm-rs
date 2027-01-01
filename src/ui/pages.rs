@@ -5435,6 +5435,14 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.mini.all_spaces, tr!("settings-mini-all-spaces"));
             });
         });
+        // An app in full screen has a Space of its own, which only a mini player on every one joins.
+        #[cfg(target_os = "macos")]
+        ui.add_enabled_ui(app.mini.pinned && app.mini.all_spaces, |ui| {
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-over-fullscreen"), Some(tr!("settings-mini-over-fullscreen-desc")), |ui| {
+                toggle(ui, &mut app.mini.over_fullscreen, tr!("settings-mini-over-fullscreen"));
+            });
+        });
         divider(ui);
         {
             use super::mini::ScrollAction;

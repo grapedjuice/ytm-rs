@@ -598,6 +598,8 @@ settings-link-sync = Sync now
 settings-link-sync-desc = Send the phones what has changed here, and ask for what has changed there, now rather than as it happens.
 # A notice when that was done.
 settings-link-sync-done = Everything that syncs was looked through, and the phones told.
+# The notice instead, when no phone is connected to tell.
+settings-link-sync-none = No phone is connected, so nothing was synced. Open Aeri on your phone, on the same network.
 settings-lastfm-connected = Scrobbling what you play to { $name }'s profile.
 settings-lastfm-allow = Allow Aeri on the Last.fm page that opened in your browser.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.

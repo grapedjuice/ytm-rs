@@ -1,8 +1,8 @@
 //! SimpMusic Lyrics provider.
 //!
 //! Reads by YouTube video ID first, then falls back to a strict title/artist/duration
-//! match for search results. Requests keep ytm-rs's own identity; no application
-//! credential or official-client User-Agent is used.
+//! match for search results. Requests use the provider's required User-Agent and no
+//! application credentials.
 
 use super::{Line, Lyrics, Part, Provider, Query, Sync, parse_lrc, parse_plain, usable};
 use anyhow::Context;
@@ -209,14 +209,7 @@ async fn fetch_at(
 async fn get(http: &Client, url: String, timeout: Duration) -> anyhow::Result<Option<Value>> {
     let mut response = http
         .get(url)
-        .header(
-            header::USER_AGENT,
-            concat!(
-                "ytm-rs/",
-                env!("CARGO_PKG_VERSION"),
-                " (https://github.com/grapedjuice/ytm-rs)"
-            ),
-        )
+        .header(header::USER_AGENT, super::SIMPMUSIC_USER_AGENT)
         .header(header::ACCEPT, "application/json")
         .timeout(timeout)
         .send()
@@ -491,7 +484,7 @@ mod tests {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut bytes = vec![0; 4096];
                 let size = socket.read(&mut bytes).await.unwrap();
-                requests.push(String::from_utf8_lossy(&bytes[..size]).to_lowercase());
+                requests.push(String::from_utf8_lossy(&bytes[..size]).into_owned());
                 let reason = if status == 404 { "Not Found" } else { "OK" };
                 let response = format!(
                     "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -685,7 +678,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_lookup_falls_back_to_search_and_uses_ytm_user_agent() {
+    async fn direct_lookup_falls_back_to_search_and_uses_required_user_agent() {
         let body = r#"{"data":[{"songTitle":"Song","artistName":"Artist","durationSeconds":180,"plainLyric":"line"}]}"#;
         let (base, server) = mock_api(vec![(404, ""), (200, body)]).await;
         let http = Client::new();
@@ -696,8 +689,9 @@ mod tests {
         assert_eq!(result[0].provider, Provider::SimpMusicPlain);
         assert_eq!(result[0].lines[0].text, "line");
         let requests = server.await.unwrap();
-        assert!(requests[0].contains("user-agent: ytm-rs/"));
-        assert!(requests[1].contains("/v1/search?q=song+artist"));
+        assert!(requests[0].contains("user-agent: SimpMusicLyrics/1.0\r\n"));
+        assert!(requests[1].to_ascii_lowercase().contains("/v1/search?q=song+artist"));
+        assert!(requests[1].contains("user-agent: SimpMusicLyrics/1.0\r\n"));
     }
 
     #[tokio::test]
@@ -712,7 +706,8 @@ mod tests {
         assert_eq!(result[0].lines[0].text, "direct lyric");
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 1);
-        assert!(requests[0].contains("get /v1/video "));
+        assert!(requests[0].to_ascii_lowercase().contains("get /v1/video "));
+        assert!(requests[0].contains("user-agent: SimpMusicLyrics/1.0\r\n"));
     }
 
     #[tokio::test]
@@ -766,7 +761,7 @@ mod tests {
         assert_eq!(retried[0].lines[0].text, "lyrics after retry");
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 2);
-        assert!(requests.iter().all(|request| request.contains("user-agent: ytm-rs/")));
+        assert!(requests.iter().all(|request| request.contains("user-agent: SimpMusicLyrics/1.0\r\n")));
     }
 
     #[tokio::test]
@@ -793,10 +788,10 @@ mod tests {
         .unwrap_err();
         let mut all_ok = true;
         all_ok &= !invalidates_cache(&error);
-        let partial = LyricsSet {
-            sources: vec![Lyrics::new(Provider::YoutubePlain, parse_plain("other lyrics"), None, vec![]).unwrap()],
-            incomplete: !all_ok,
-        };
+        let partial = LyricsSet::new(
+            vec![Lyrics::new(Provider::YoutubePlain, parse_plain("other lyrics"), None, vec![]).unwrap()],
+            !all_ok,
+        );
         client.disk.store("video", false, true, &partial, 10);
         client.remember("video", false, true, &partial);
         assert!(client.disk.load("video", false, true, 20).is_none());
@@ -813,7 +808,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let complete = LyricsSet { sources: fresh, incomplete: false };
+        let complete = LyricsSet::new(fresh, false);
         client.disk.store("video", false, true, &complete, 20);
         client.remember("video", false, true, &complete);
         assert_eq!(client.disk.load("video", false, true, 30).unwrap().sources[0].lines[0].text, "new SimpMusic lyrics");

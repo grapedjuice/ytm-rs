@@ -248,9 +248,6 @@ impl Provider {
         }
     }
 
-    fn priority(self) -> usize {
-        Provider::ALL.iter().position(|p| *p == self).unwrap_or(usize::MAX)
-    }
 }
 
 /// How a set of lines is timed, decided from the lines themselves (`deriveSyncType`).
@@ -499,6 +496,11 @@ pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
         all[at..].sort_by_key(|&p| (!synced(p), p == Provider::PortatoRich));
     }
     all
+}
+
+fn dedup_sources(sources: &mut Vec<Lyrics>) {
+    let mut seen = std::collections::HashSet::new();
+    sources.retain(|lyrics| seen.insert(lyrics.provider));
 }
 
 /// The source a song's lyrics come from: its pick when that has lyrics, else the first
@@ -985,8 +987,7 @@ impl Client {
             anyhow::bail!("no lyrics source answered: {why}");
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
-        let mut seen = std::collections::HashSet::new();
-        sources.retain(|l| seen.insert(l.provider));
+        dedup_sources(&mut sources);
         Ok(LyricsSet::new(sources, false))
     }
 
@@ -4349,15 +4350,12 @@ plain: |
             songwriters: vec![],
             unison: None,
         };
-        let set = LyricsSet {
-            sources: vec![
+        let set = LyricsSet::new(vec![
                 line(rich_provider, Sync::Word, 1000),
                 line(synced_provider, Sync::Line, 1000),
                 line(plain_provider, Sync::None, 0),
                 line(Provider::LrclibSynced, Sync::Line, 1000),
-            ],
-            incomplete: false,
-        };
+            ], false);
         let order = [
             (synced_provider, true),
             (Provider::LrclibSynced, true),
@@ -4375,9 +4373,6 @@ plain: |
         assert_eq!(rich_provider.sync(), SyncKind::Word);
         assert_eq!(synced_provider.sync(), SyncKind::Line);
         assert_eq!(plain_provider.sync(), SyncKind::Unsynced);
-        let positions = [rich_provider, synced_provider, plain_provider].map(|provider| provider.priority());
-        assert_ne!(positions[0], positions[1]);
-        assert_ne!(positions[1], positions[2]);
         assert!(available(&[(rich_provider, false), (synced_provider, false), (plain_provider, false)], &set).is_empty());
         assert_eq!(Provider::SimpMusicRichSynced.name(), "SimpMusic");
         assert_eq!(serde_json::from_str::<Provider>(r#""SimpMusic""#).unwrap(), rich_provider);

@@ -284,7 +284,7 @@ mod tests {
             unison: None,
         })
         .collect();
-        let set = LyricsSet { sources, incomplete: false };
+        let set = LyricsSet::new(sources, false);
         c.store("song", false, true, &set, 10);
         let got = c.load("song", false, true, 20).unwrap();
         assert_eq!(
@@ -361,17 +361,17 @@ mod tests {
         let entry = |id: &str, source: Provider| {
             let mut set = set("x");
             set.sources[0].provider = source;
-            Entry { version: 1, saved: 0, video_id: id.to_owned(), netease: false, set }
+            Entry { version: 1, saved: 0, video_id: id.to_owned(), netease: false, simpmusic: false, simpmusic_checked: false, set }
         };
-        let keep = |id: &str, source: Provider| std::fs::write(c.file(id, false).unwrap(), encode(&entry(id, source)).unwrap()).unwrap();
+        let keep = |id: &str, source: Provider| std::fs::write(c.file(id, false, false).unwrap(), encode(&entry(id, source)).unwrap()).unwrap();
         keep("synced", Provider::BLyricsSynced);
         keep("plain", Provider::YoutubePlain);
-        assert!(c.load("synced", false, 1).is_some());
-        assert!(c.load("plain", false, 1).is_none());
+        assert!(c.load("synced", false, false, 1).is_some());
+        assert!(c.load("plain", false, false, 1).is_none());
         // The sweep goes by the same.
         keep("plain", Provider::YoutubePlain);
         c.sweep_to(1, u64::MAX);
-        assert!(c.file("synced", false).unwrap().exists() && !c.file("plain", false).unwrap().exists());
+        assert!(c.file("synced", false, false).unwrap().exists() && !c.file("plain", false, false).unwrap().exists());
         // Synced lyrics the listener puts after plain ones aren't what shows.
         assert!(!entry("both", Provider::BLyricsSynced).current(|_, _| Some(Provider::YoutubePlain)));
         let _ = std::fs::remove_dir_all(&c.dir);

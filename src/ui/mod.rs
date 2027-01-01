@@ -3108,7 +3108,9 @@ impl eframe::App for App {
             m.sync_modes(self.queue.shuffled(), self.queue.repeat);
             // Only Linux's media controls show the queue and the playlists.
             if crate::media::MPRIS {
-                m.sync_queue(&self.queue.entries, self.queue.current_entry().map(|entry| entry.id));
+                if let Some(wait) = m.sync_queue(&self.queue.entries, self.queue.current_entry().map(|entry| entry.id)) {
+                    ctx.request_repaint_after(wait);
+                }
                 let cards = self
                     .library
                     .as_ref()

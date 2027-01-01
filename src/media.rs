@@ -252,6 +252,12 @@ impl Media {
     }
 
     fn show(&mut self) {
+        self.send_metadata();
+        // Windows puts back the position it had before and macOS drops it: send it again.
+        self.resend = true;
+    }
+
+    fn send_metadata(&mut self) {
         if let Some(t) = &self.track
             && let Some(controls) = &mut self.controls
         {
@@ -264,8 +270,6 @@ impl Media {
                 duration: t.len,
             });
         }
-        // Windows puts back the position it had before and macOS drops it: send it again.
-        self.resend = true;
     }
 
     /// A song starts playing at `at`.
@@ -372,15 +376,23 @@ impl Media {
 
     /// The play queue, where MPRIS shows it as the track list. The queue is compared
     /// with what was last sent, so a frame without a change sends nothing: its rows on
-    /// every frame, what's in them (a title that came later) once a second.
-    pub fn sync_queue(&mut self, entries: &[Entry], current: Option<EntryId>) {
+    /// every frame, what's in them (a title that came later) once a second. Returns the
+    /// wait until that next comparison when the comparison was skipped.
+    pub fn sync_queue(&mut self, entries: &[Entry], current: Option<EntryId>) -> Option<Duration> {
         if !MPRIS {
-            return;
+            return None;
+        }
+        let current_id = current.map(|id| TrackListId(id.get()));
+        if self.track.as_ref().is_some_and(|track| track.track_id != current_id) {
+            if let Some(track) = &mut self.track {
+                track.track_id = current_id;
+            }
+            self.send_metadata();
         }
         if self.controls.is_none() {
             self.track_list = None;
             self.track_list_current = None;
-            return;
+            return None;
         }
         let (seen, bare) = self.track_list_seen;
         let closely = seen.elapsed() >= Duration::from_secs(1);
@@ -394,20 +406,19 @@ impl Media {
                     && published.iter().zip(entries).all(|(published, entry)| published.id == entry.id && (!closely || published.track == entry.track))
             });
         let current_changed = self.track_list_current != current;
-        if !list_changed && !current_changed {
-            return;
-        }
+        if list_changed || current_changed {
+            self.track_list_current = current;
 
-        self.track_list_current = current;
-
-        if list_changed {
-            self.publish_track_list(entries);
-        } else {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            if let Some(controls) = &mut self.controls {
-                let _ = controls.set_track_list_current(current.map(|id| TrackListId(id.get())));
+            if list_changed {
+                self.publish_track_list(entries);
+            } else {
+                #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+                if let Some(controls) = &mut self.controls {
+                    let _ = controls.set_track_list_current(current_id);
+                }
             }
         }
+        (!closely).then(|| Duration::from_secs(1).saturating_sub(self.track_list_seen.0.elapsed()))
     }
 
     fn publish_track_list(&mut self, entries: &[Entry]) {
@@ -564,7 +575,9 @@ impl From<&Playlist<'_>> for PublishedPlaylist {
 /// Whether the OS may have the addresses of the queue's and the playlists' covers. It
 /// fetches them itself, past a proxy set in the app (as in `App::show_in_media`).
 fn covers_by_url() -> bool {
-    !crate::covers::hidden() && matches!(crate::proxy::active(), crate::proxy::Setting::System)
+    !crate::covers::hidden()
+        && matches!(crate::proxy::active(), crate::proxy::Setting::System)
+        && !crate::proxy::dns_active()
 }
 
 /// The playlists among `cards`, as the Playlists interface lists them: those in `hidden`

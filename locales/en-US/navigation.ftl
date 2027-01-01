@@ -11,6 +11,8 @@ nav-artists = Artists
 nav-podcasts = Podcasts
 nav-history = History
 nav-uploads = Uploads
+# The songs Recognize song found, a tab of the Library.
+nav-recognized = Recognized
 nav-listen-together = Listen together
 nav-expand-sidebar = Expand sidebar
 nav-resize-sidebar = Resize sidebar
@@ -75,9 +77,14 @@ nav-library-sign-in = Sign in to see your playlists, liked songs and history.
 nav-upload-music = Upload music
 nav-upload-drop = Or drop audio files anywhere on the window. MP3, M4A, FLAC, OGG and WMA.
 nav-no-uploads = No uploads yet
+nav-no-recognized = No recognized songs yet. Click the headphones in the search box while a song plays in another app.
 nav-open-folder = Open folder
 nav-kept-playlists = Kept playlists
 nav-all-downloads = All downloads
+# A Library tab, with the songs Settings › Storage › Keep played songs on disk has kept.
+nav-cached = Cached
+nav-cached-desc = Songs you've played, kept on this computer so they play without internet. When the space for them is full, the ones you haven't played for longest make room.
+nav-no-cached = No songs kept yet. The ones you play from now on show up here.
 nav-offline-track-missing = File unavailable
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
 nav-no-downloads = No downloads yet. Download a song from its ⋮ menu, or a whole album or playlist from its page.

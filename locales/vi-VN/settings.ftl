@@ -73,10 +73,26 @@ settings-pick-up-queue = Lấy hàng đợi từ thiết bị khác
 settings-pick-up-queue-desc = Khi không có gì đang phát ở đây, lấy hàng đợi bạn phát lần cuối trên điện thoại hoặc nơi khác, ở trạng thái tạm dừng. Cần Premium.
 settings-resume-on-open = Tiếp tục phát khi mở ứng dụng
 settings-resume-on-open-desc = Phát tiếp bài hát cuối từ chỗ bạn đã dừng, kể cả khi ứng dụng khởi động trong khay hệ thống lúc đăng nhập.
+settings-shuffle-mode = Chế độ phát ngẫu nhiên
+settings-shuffle-mode-desc = Cân bằng dàn đều nghệ sĩ và album trong hàng đợi. Ngẫu nhiên thực sự dùng cách xáo trộn ngẫu nhiên thông thường, không giãn cách nghệ sĩ.
+settings-shuffle-mode-balanced = Cân bằng
+settings-shuffle-mode-random = Ngẫu nhiên thực sự
 settings-shuffle-unplayed-albums = Chỉ xáo trộn các bài album chưa phát
 settings-shuffle-unplayed-albums-desc = Khi bạn bật xáo trộn trong lúc nghe album, chỉ những bài chưa bắt đầu phát trong hàng đợi này mới được xáo trộn tiếp theo.
 settings-smart-shuffle = Phát ngẫu nhiên thông minh
-settings-smart-shuffle-desc = Khi phát ngẫu nhiên, bài giống bài đang phát được xen vào, một sau mỗi ba bài. Chúng biến mất khi tắt phát ngẫu nhiên.
+settings-smart-shuffle-desc = Cho phép chuyển sang Trộn thông minh, xen kẽ các bài tương tự bài đang phát theo khoảng cách đã đặt. Tắt đi sẽ gỡ các bài gợi ý xen kẽ và giữ nút trộn ở 2 trạng thái.
+settings-shuffle-off = Đã tắt phát ngẫu nhiên
+settings-shuffle-tip-off = Đã tắt phát ngẫu nhiên (nhấp để phát ngẫu nhiên)
+settings-shuffle-tip-off-menu = Nhấp để phát ngẫu nhiên · Nhấp chuột phải để xem tùy chọn
+settings-shuffle-tip-on = Đã bật phát ngẫu nhiên (nhấp để tắt)
+settings-shuffle-tip-on-smart = Đã bật phát ngẫu nhiên (nhấp để bật Phát ngẫu nhiên thông minh)
+settings-shuffle-tip-smart = Đã bật Phát ngẫu nhiên thông minh (nhấp để tắt)
+settings-smart-shuffle-interval = Khoảng cách trộn thông minh
+settings-smart-shuffle-interval-desc = Số bài trong hàng đợi phát trước khi xen một bài gợi ý (mặc định: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+       *[other] { $count } bài hát
+    }
 settings-gapless-playback = Phát liền mạch
 settings-gapless-playback-desc = Phát các bài liên tiếp không ngắt quãng, cho album và bản live chạy liền nhau.
 settings-crossfade-songs = Bài hát xen kẽ
@@ -94,7 +110,13 @@ settings-skip-silence-desc = Khi bài hát im lặng vài giây ở nửa sau, c
 settings-keep-screen-on = Giữ màn hình bật khi phát nhạc
 settings-keep-screen-on-desc = Khi đang phát bài hát, ứng dụng sẽ yêu cầu hệ thống giữ màn hình bật như khi xem video nhạc. Dù thế nào, nhạc vẫn yêu cầu máy tính không chuyển sang chế độ ngủ.
 settings-double-click-play = Nhấp đúp để phát bài hát
-settings-double-click-play-desc = Nhấp một lần vào bài hát trong danh sách sẽ chọn bài đó thay vì phát; nhấp đúp để phát.
+settings-double-click-play-desc = Nhấp một lần sẽ làm nổi bật hàng bài hát mà không vào chế độ chọn; nhấp đúp (hoặc nhấp vào biểu tượng phát trên ảnh bìa) để phát. Ctrl+nhấp, Shift+nhấp hoặc Chọn vẫn chọn được các hàng.
+settings-queue-up-next = Thêm vào hàng đợi sẽ phát tiếp theo
+settings-queue-up-next-desc = Đặt các bài hát vừa thêm vào hàng đợi lên trước các bài còn lại trong danh sách phát và tự động phát, theo đúng thứ tự bạn thêm.
+settings-keep-queued-on-play = Giữ bài trong hàng đợi khi phát nội dung khác
+settings-keep-queued-on-play-desc = Giữ các bài đã thêm bằng Phát tiếp theo hoặc Thêm vào hàng đợi ở trước danh sách phát, album hoặc bài hát mới thay vì xóa chúng.
+settings-hide-disconnected-outputs = Ẩn đầu ra âm thanh không khả dụng
+settings-hide-disconnected-outputs-desc = Ẩn các đầu ra âm thanh HDMI và DisplayPort đã ngắt kết nối và không có màn hình nào được cắm.
 settings-hide-explicit-songs = Ẩn bài hát tục tĩu
 settings-hide-explicit-songs-desc = Loại bỏ các bài hát được đánh dấu E khỏi danh sách, tìm kiếm, hàng đợi và tự động phát. Những người đã chơi xong.
 settings-hidden-artists = Nghệ sĩ đã ẩn
@@ -203,7 +225,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Tốc độ và hiệu ứng
-settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở Aeri, trừ những bài hát bạn đã chọn ghi nhớ.
+settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác, với tiếng vang hoặc nhiều âm trầm hơn, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở Aeri, trừ những bài hát bạn đã chọn ghi nhớ.
 settings-speed = Tốc độ
 settings-podcast-speed = Tốc độ podcast
 settings-podcast-speed-desc = Các tập podcast sẽ phát ở tốc độ này và được giữ nguyên khi mở lại Aeri. Chỉnh tốc độ trên thanh phát nhạc sẽ thay đổi mức này trong khi phát một tập.
@@ -217,7 +239,9 @@ settings-reverb-room-size = Kích thước phòng
 settings-reverb-room = Phòng
 settings-reverb-hall = Hội trường
 settings-reverb-big-hall = Hội trường lớn
+settings-bass-desc = Tăng dải âm trầm bên trên bộ cân bằng âm thanh. Chỉ bạn nghe thấy: tệp tải xuống không bị áp dụng.
 settings-playback-speed-jam-note = Trở lại bình thường khi bạn đang gặp khó khăn, nên mọi người đều nghe cùng một bài hát.
+settings-playback-speed-phone-note = Điện thoại của bạn đang phát nhạc ở tốc độ riêng và không có các hiệu ứng này. Chúng sẽ trở lại khi nhạc phát trên máy tính này.
 settings-remembered-songs = Bài hát đã ghi nhớ
 settings-remembered-eq = Bộ chỉnh âm: { $preset }
 settings-remembered-forget = Quên
@@ -274,6 +298,8 @@ settings-skip-non-music-parts-desc = Chuyển qua phần trò chuyện, tiểu p
 
 settings-romanization = Phiên âm sang chữ Latinh
 settings-romanization-desc = Chữ viết tiếng Nhật, tiếng Hàn, tiếng Trung, chữ Cyrillic và các chữ viết khác bằng chữ Latinh. Tính thời gian với lời bài hát khi có nguồn.
+settings-skip-romanization = Không phiên âm Latin các ngôn ngữ này
+settings-skip-romanization-desc = Giữ nguyên chữ viết gốc khi nguồn lời bài hát nhận diện một trong các ngôn ngữ này. Tính năng dịch vẫn hoạt động.
 settings-roman-only = Chỉ lời bài hát phiên âm
 settings-roman-only-desc = Hiện phiên âm thay cho từng dòng. Giữ bản gốc khi không có phiên âm.
 settings-translation = Bản dịch
@@ -344,12 +370,16 @@ settings-accent-coloured-controls = Điều khiển màu nhấn
 settings-accent-coloured-controls-desc = Nút phát và thanh trượt âm lượng có màu nhấn, giống như dòng tiến trình.
 settings-always-show-seek-knob = Luôn hiển thị núm tìm kiếm
 settings-always-show-seek-knob-desc = Núm trên dòng tiến trình vẫn giữ nguyên, không chỉ khi bạn trỏ vào nó, trong các chủ đề có một nút này.
+settings-waveform-seek-bar = Thanh tua dạng sóng âm
+settings-waveform-seek-bar-desc = Xem độ lớn của bài hát xuyên suốt trên thanh tiến trình ở màn hình Đang phát, và ở nơi khác khi bạn trỏ chuột vào thanh. Hiển thị sau khi bài hát đã tải xuống.
 settings-quality-badge = Chất lượng bên cạnh tên bài hát
 settings-quality-badge-desc = Hiển thị nhãn chất lượng âm thanh bên cạnh tên bài hát thay vì trên tiêu đề Đang phát.
 settings-centered-search-bar = Thanh tìm kiếm căn giữa
 settings-centered-search-bar-desc = Đặt ô tìm kiếm ở giữa thanh trên cùng thay vì bên cạnh các nút điều hướng.
 settings-artist-column = Cột nghệ sĩ trong danh sách bài hát
 settings-artist-column-desc = Hiện nghệ sĩ ở cột riêng trên danh sách bài hát rộng thay vì dưới tiêu đề.
+settings-playlist-track-numbers = Số thứ tự bài trong danh sách phát
+settings-playlist-track-numbers-desc = Hiển thị số vị trí của mỗi bài hát ở bên trái ảnh bìa trong danh sách phát.
 settings-hide-covers = Ẩn ảnh bìa
 settings-hide-covers-desc = Giữ mỗi ảnh bìa là ô màu trung tính và không tải ảnh, để nền và màu nhấn lấy từ giao diện thay vì từ bài hát.
 settings-animated-background = Nền hoạt hình
@@ -364,8 +394,14 @@ settings-brighter = Sáng hơn
 settings-darker = Tối hơn
 settings-animation-speed = Tốc độ hoạt ảnh
 settings-animation-speed-desc = Tốc độ di chuyển và hiện dần của trang, menu và bảng. Lời bài hát vẫn khớp nhịp với bài hát. 100% là tốc độ mặc định của giao diện.
+settings-high-refresh = Tần số quét cao
+settings-high-refresh-desc = Phát lại và hoạt ảnh chạy nhanh theo tần số quét màn hình của bạn, chẳng hạn 120 fps. Tiêu thụ nhiều pin hơn khi cửa sổ đang hiển thị.
 settings-smooth-scrolling = Cuộn mượt
 settings-smooth-scrolling-desc = Các nấc con lăn chuột trượt mượt mà. Khi tắt, mỗi nấc cuộn ngay lập tức. Bàn di chuột cuộn giống nhau trong cả hai trường hợp.
+settings-always-show-scrollbars = Luôn hiển thị thanh cuộn
+settings-always-show-scrollbars-desc = Hiển thị thanh cuộn ngay cả trong các chủ đề ẩn chúng.
+settings-compact-collection-actions = Thao tác tiêu đề danh sách phát gọn gàng
+settings-compact-collection-actions-desc = Dùng nút biểu tượng cho Thư viện và Tải xuống, chuyển Chọn và Đài phát vào menu mở rộng, đồng thời đặt ô tìm kiếm và Sắp xếp thành một hàng riêng phía trên các bài hát.
 settings-rubber-band-scrolling = Cuộn đàn hồi
 settings-rubber-band-scrolling-desc = Trang kéo quá đầu hoặc cuối rồi bật lại. Khi tắt, trang dừng ở hai đầu.
 settings-flat-background = Nền phẳng
@@ -373,6 +409,10 @@ settings-flat-background-desc = Một màu phía sau các trang và Đang phát,
 settings-flat-background-colour = Màu nền
 settings-frosted-glass = Kính mờ
 settings-frosted-glass-desc = Các menu và thanh nổi làm mờ những gì đằng sau chúng, trong các chủ đề sử dụng chúng. Tắt đi, chúng chắc chắn hơn một chút.
+settings-up-next-beside-lyrics = Tiếp theo bên cạnh lời bài hát
+settings-up-next-beside-lyrics-desc = Ở màn hình Đang phát, nút Lời bài hát và Hàng đợi (cũng như phím L và Q) có thể bật cùng lúc, với hàng đợi nằm thành một cột bên cạnh lời bài hát. Cần cửa sổ đủ rộng và chủ đề hiển thị ảnh bìa bên cạnh lời bài hát.
+settings-lyrics-hide-bar = Ẩn thanh phát nhạc khi xem lời
+settings-lyrics-hide-bar-desc = Trong Đang phát, thanh phát nhạc sẽ trượt ẩn khi lời bài hát hiển thị. Di chuột xuống cạnh dưới cửa sổ để hiện lại.
 settings-classic-title-bar = Thanh tiêu đề cổ điển
 settings-classic-title-bar-desc = Các nút cửa sổ hình vuông ở góc trên bên phải, thay vì trong một khuyết. Nút của Đang phát và nút tài khoản nằm bên cạnh.
 settings-pulse-with-the-music = Rung động theo âm nhạc
@@ -405,7 +445,6 @@ settings-auto-mini-player-desc = Khi bạn chuyển sang ứng dụng khác, c�
 settings-pill-mini-player = Máy nghe nhạc mini
 settings-mini-autohide = Tự ẩn điều khiển
 settings-mini-swipe = Vuốt vào góc
-settings-mini-swipe-desc = Vuốt hai ngón trên touchpad phía trên máy nghe nhạc mini sẽ đưa nó vào góc màn hình, thay vì đổi âm lượng.
 settings-mini-autohide-desc = Ở chế độ lời, thanh trên và điều khiển trình phát trượt đi, chỉ còn lời. Chúng trở lại khi bạn chỉ vào máy nghe mini.
 settings-mini-next-line = Hiện dòng lời bài hát tiếp theo
 settings-mini-next-line-desc = Hiện dòng tiếp theo bên dưới dòng hiện tại với màu dịu hơn khi cả hai dòng đều vừa khung.
@@ -453,6 +492,54 @@ settings-app-icon-warp = Warp
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Cho phép plugin Stream Deck trên máy tính này điều khiển quá trình phát lại.
+settings-stream-deck-playlists = Quản lý danh sách phát
+settings-stream-deck-playlists-desc = Cho phép tiện ích Stream Deck hoặc bộ điều khiển khác liệt kê danh sách phát của bạn và thêm bài hát vào đó.
+settings-link-phone = Aeri trên điện thoại của bạn
+settings-link = Aeri Link
+settings-link-desc = Phát nhạc trên máy tính này hoặc điện thoại bạn đã ghép nối, điều khiển qua lại giữa hai thiết bị và giữ cả hai đồng bộ trong mạng gia đình.
+settings-link-pair = Ghép nối điện thoại
+settings-link-pair-desc = Lấy mã để nhập trên điện thoại. Cả hai thiết bị cần ở cùng một mạng.
+settings-link-show-code = Hiện mã
+settings-link-paired = Đã ghép nối với { $name }.
+settings-link-here-now = Đang kết nối
+settings-link-here-moment = Kết nối gần nhất cách đây giây lát
+settings-link-here-minutes =
+    { $count ->
+       *[other] Kết nối gần nhất { $count } phút trước
+    }
+settings-link-here-hours =
+    { $count ->
+       *[other] Kết nối gần nhất { $count } giờ trước
+    }
+settings-link-here-days =
+    { $count ->
+       *[other] Kết nối gần nhất { $count } ngày trước
+    }
+settings-link-forget = Quên
+settings-link-not-forgotten = Không thể quên vĩnh viễn { $name }, nên thiết bị sẽ xuất hiện lại vào lần tới khi mở Aeri.
+settings-link-your-phone = Điện thoại của bạn
+settings-link-open-there = Mở Aeri trên điện thoại để kết nối
+settings-link-reconnecting = Đang kết nối lại…
+settings-link-reconnecting-to = Đang kết nối lại với { $name }…
+settings-link-not-moved = Không thể chuyển nhạc sang { $name }
+settings-link-not-back = Không thể đưa nhạc trở lại từ { $name }
+settings-link-cant-play = { $name } không thể phát tệp từ máy tính này
+settings-link-their-song = Một bài hát trên { $name }
+settings-link-share-sources = Chia sẻ các nguồn của tôi với { $name }
+settings-link-share-sources-desc = Gửi địa chỉ các nguồn của bạn, cùng mọi khóa bên trong, tới { $name } qua kết nối được mã hóa.
+settings-link-share-sources-left-out =
+    { $count ->
+       *[other] Đã bỏ qua { $count } nguồn nằm trên chính máy tính này.
+    }
+settings-link-sources-added =
+    { $count ->
+       *[other] Đã thêm { $count } nguồn từ { $name }. Các nguồn này đang bật nhưng không dùng để tải xuống.
+    }
+settings-link-share-plays = Chia sẻ lịch sử nghe của tôi với { $name }
+settings-link-share-plays-desc = Gửi lượt phát từ lịch sử của bạn sang { $name } và nhận lịch sử của thiết bị đó qua kết nối mã hóa. Mặc định tắt cho đến khi bạn bật ở đây và trên { $name }, vì lịch sử đã gộp rất khó tách lại.
+settings-link-sync = Đồng bộ ngay
+settings-link-sync-desc = Gửi các thay đổi ở đây sang điện thoại và yêu cầu thay đổi từ đó ngay lập tức thay vì chờ tự động.
+settings-link-sync-done = Đã kiểm tra mọi mục đồng bộ và báo cho các điện thoại.
 settings-lastfm-connected = Ghi lại những gì bạn chơi vào hồ sơ của { $name }.
 settings-lastfm-allow = Cho phép Aeri trên trang Last.fm đã mở trong trình duyệt của bạn.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -506,10 +593,12 @@ settings-hidden-home-show = Hiện
 ## Window
 
 settings-window = Cửa sổ
+settings-window-on-top = Giữ cửa sổ luôn ở trên cùng
+settings-window-on-top-desc = Cửa sổ đầy đủ luôn nằm trên các cửa sổ khác. Trình phát thu gọn có cài đặt riêng.
 settings-open-on = Trang khi mở ứng dụng
 settings-open-on-desc = Trang khởi động ứng dụng. Các tab riêng của Thư viện cần bạn đăng nhập, ngoại trừ Tải xuống; đăng xuất, ứng dụng sẽ mở trên Trang chủ.
 settings-home = Trang chủ
-settings-close-to-tray-desc-linux = Giữ một biểu tượng trong khay. Nhấp vào × ẩn cửa sổ ở đó và tiếp tục phát nhạc. Nhấp vào biểu tượng để hiện hoặc ẩn cửa sổ, hoặc dùng menu để hiện, ẩn hoặc thoát. Trên một số máy tính để bàn như GNOME, một lần nhấp sẽ mở menu. Nhấp vào bài hát trong điều khiển phương tiện của hệ thống cũng đưa cửa sổ trở lại, và Ctrl+Q để thoát.
+settings-close-to-tray-desc-linux = Giữ một biểu tượng trong khay. Nhấp vào × ẩn cửa sổ ở đó và tiếp tục phát nhạc. Nhấp vào biểu tượng để hiện hoặc ẩn cửa sổ, hoặc dùng menu để hiện, ẩn hoặc thoát. Trên một số máy tính để bàn như GNOME, một lần nhấp sẽ mở menu. Cuộn con lăn chuột trên biểu tượng sẽ thay đổi âm lượng nếu môi trường màn hình hỗ trợ. Nhấp vào bài hát trong điều khiển phương tiện của hệ thống cũng đưa cửa sổ trở lại, và Ctrl+Q để thoát.
 settings-close-to-tray-desc = Giữ một biểu tượng trong khay. Nhấp vào × ẩn cửa sổ ở đó và tiếp tục phát nhạc. Nhấp vào biểu tượng để hiện hoặc ẩn cửa sổ, hoặc nhấp chuột phải để ẩn, hiện hoặc thoát.
 settings-close-to-tray = Thu nhỏ xuống khay hệ thống khi đóng
 settings-autostart = Mở khi đăng nhập
@@ -578,6 +667,12 @@ settings-no-opus = Khi bài hát không có Opus
 settings-no-opus-desc = Một số bài hát chỉ có AAC.
 settings-no-opus-aac = Lưu dạng AAC
 settings-no-opus-skip = Bỏ qua
+settings-opus-as-ogg = Lưu tệp tải xuống Opus dưới dạng .ogg
+settings-opus-as-ogg-desc = Dùng phần mở rộng tệp .ogg thay vì .opus để tương thích tốt hơn với các trình phát khác. Không chuyển đổi định dạng; âm thanh, ảnh bìa, siêu dữ liệu và lời bài hát giữ nguyên hoàn toàn.
+settings-opus-as-ogg-prompt = Đổi tên luôn { $count } tệp .opus hiện có thành .ogg chứ?
+settings-opus-as-ogg-rename = Đổi tên ngay
+settings-opus-as-ogg-keep = Giữ nguyên .opus
+settings-opus-as-ogg-renamed = Đã đổi tên { $count } tệp .opus thành .ogg.
 
 ## Network
 
@@ -629,6 +724,18 @@ settings-proxy-timed-out = proxy không phản hồi kịp thời.
 settings-proxy-sign-in-refused = proxy không chấp nhận tên người dùng hoặc mật khẩu.
 settings-proxy-not-found = không tìm thấy địa chỉ của proxy đó.
 settings-proxy-restart-desc = Cài đặt proxy mới được sử dụng từ lần khởi động tiếp theo.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Tra cứu địa chỉ máy chủ qua HTTPS thay vì DNS hệ thống. Bị bỏ qua khi proxy đang hoạt động.
+settings-dns-desc-macos = Tra cứu địa chỉ máy chủ qua HTTPS thay vì DNS hệ thống. Bị bỏ qua khi proxy đang hoạt động; cửa sổ đăng nhập trên macOS vẫn dùng DNS hệ thống.
+settings-dns-system = Dùng DNS hệ thống
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = URL DNS-over-HTTPS
+settings-dns-custom-note = Bất kỳ địa chỉ máy chủ DNS-over-HTTPS chuẩn RFC 8484 nào (https://).
+settings-dns-not-an-address = đó không phải là URL DNS-over-HTTPS, chẳng hạn như https://1.1.1.1/dns-query
+settings-dns-scheme = hãy dùng địa chỉ https://
+settings-dns-no-host = địa chỉ cần có tên máy chủ
+settings-dns-restart-desc = Cài đặt DNS mới sẽ được dùng từ lần khởi động tiếp theo.
 
 ## Storage
 
@@ -648,6 +755,7 @@ settings-audio-cache-limit = Dung lượng cho bài đã phát
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Đã dùng { $used } / { $limit }
 settings-history = Giữ lịch sử nghe
+settings-history-desc = Ghi lại những gì bạn phát và thời lượng nghe cho thống kê của bạn. Dữ liệu ở lại trên máy tính này trừ khi bạn chia sẻ với điện thoại qua Aeri Link. Khi tắt, không có gì mới được ghi lại.
 settings-history-data = Lịch sử nghe
 settings-clear-history = Xóa lịch sử
 settings-export-history = Xuất lịch sử

@@ -27,7 +27,6 @@ themes-installed = इंस्टॉल की गईं
 themes-remove = हटाएँ
 themes-update-available = अपडेट उपलब्ध है
 themes-import = थीम फ़ाइल आयात करें
-themes-top = समुदाय की शीर्ष थीमें
 themes-browse = सभी थीमें देखें
 themes-downloads = { $count ->
     [one] { $count } डाउनलोड

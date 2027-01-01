@@ -19,6 +19,7 @@ backend-unexpected-reply = Resposta inesperada do YouTube
 backend-offline = Não foi possível acessar o YouTube Music. As músicas baixadas continuam tocando, em Biblioteca › Downloads.
 backend-offline-in-downloads = Não foi possível acessar o YouTube Music. As músicas baixadas continuam tocando.
 backend-offline-proxy = Não foi possível acessar o YouTube Music pelo proxy (Configurações › Rede › Proxy). As músicas baixadas continuam tocando.
+backend-offline-dns = Não foi possível acessar o YouTube Music usando sua configuração de DNS sobre HTTPS (Configurações › Rede › DNS sobre HTTPS). As músicas baixadas continuam tocando.
 backend-unreachable = não foi possível acessar o YouTube Music
 backend-stream-refused = O YouTube recusou todos os streams disponíveis para esta música recentemente; tente novamente mais tarde
 backend-tool-downloading = { $name } ainda está sendo baixado; tente de novo daqui a pouco

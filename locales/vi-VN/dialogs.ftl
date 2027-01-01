@@ -116,3 +116,12 @@ dialog-move-downloads-to = Thư mục mới
 dialog-move-downloads = Chuyển sang Aeri
 dialog-move-downloads-keep = Giữ thư mục cũ
 dialog-move-downloads-moving = Đang chuyển nhạc của bạn…
+dialog-pair-phone-title = Ghép nối điện thoại
+dialog-pair-phone-body = Trên điện thoại, mở Cài đặt › Máy tính và nhập mã này. Mã có hiệu lực trong hai phút.
+dialog-pair-phone-left = Còn { $time }
+dialog-pair-phone-out = Mã đó đã hết hạn.
+dialog-pair-phone-new = Mã mới
+dialog-pair-phone-address =
+    { $count ->
+       *[other] Nếu điện thoại không hiện máy tính này trong danh sách, hãy nhập địa chỉ này vào đó: { $address }
+    }

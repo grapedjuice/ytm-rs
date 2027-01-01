@@ -179,11 +179,16 @@ jobs:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Not the cache from before nasm: the video decoder in it is built without.
+          key: nasm
 
+      # nasm: without it the video decoder (openh264) is built without its fast code, and says
+      # nothing. The Windows runner has it.
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev dpkg-dev
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev dpkg-dev nasm
 
       - name: Build
         env:

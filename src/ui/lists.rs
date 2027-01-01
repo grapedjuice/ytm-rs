@@ -827,6 +827,7 @@ pub(super) mod tests {
         Collection {
             id: id.into(),
             is_album: false,
+            album_explicit: false,
             save_id: None,
             mix: None,
             title: String::new(),
@@ -986,7 +987,7 @@ pub(super) mod tests {
         let saved = serde_json::to_string(&saved).unwrap();
         assert_eq!(saved, serde_json::to_string(&[song]).unwrap());
 
-        queue.adopt(serde_json::from_str(&saved).unwrap(), index, None);
+        queue.adopt(serde_json::from_str::<Vec<Track>>(&saved).unwrap(), index, None);
         assert!(queue.current_entry().unwrap().jam.is_none());
         assert!(queue.replace(liked.clone(), 0, None));
         assert!(queue.current_entry().unwrap().jam.is_none());

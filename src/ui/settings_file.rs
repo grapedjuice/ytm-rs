@@ -20,12 +20,12 @@ pub const MAX_BYTES: u64 = 1 << 20;
 /// The preferences a settings file holds, by their key in the app's saved settings.
 pub const KEYS: &[&str] = &[
     // Playback
-    "autoplay", "double_click_to_play", "queue_up_next", "keep_queued_on_play", "hide_disconnected_outputs", "smart_shuffle", "smart_shuffle_enabled", "smart_shuffle_every", "shuffle_mode", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
+    "autoplay", "autoplay_related", "double_click_to_play", "queue_up_next", "keep_queued_on_play", "hide_disconnected_outputs", "smart_shuffle", "smart_shuffle_enabled", "smart_shuffle_every", "shuffle_mode", "shuffle_unplayed_albums", "normalize", "log_volume", "volume_step", "pause_fade", "skip_silence",
     "pick_up_queue", "resume_on_open", "keep_screen_on", "high_quality", "backup_stream", "music_premium", "play_songs", "show_video", "video_quality",
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "podcast_speed", "keep_pitch", "reverb_room", "sing_on", "sing_level", "sing_model",
     // Content
-    "hide_search_videos", "home_videos", "home_video_widescreen", "hide_explicit", "playlist_suggestions", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
+    "hide_search_videos", "personal_search", "home_videos", "home_video_widescreen", "hide_explicit", "playlist_suggestions", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
     "hidden_home_sections", "hidden_tracks", "hidden_song_titles", "hidden_artists", "start_page", "youtube_links",
     // Likes and dislikes
     "ratings_player_button", "ratings_list_icons", "ratings_dim_disliked", "ratings_skip_disliked", "ratings_confirm_unlike",
@@ -37,14 +37,14 @@ pub const KEYS: &[&str] = &[
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
-    "high_refresh", "smooth_scroll", "always_show_scrollbars", "compact_collection_actions", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside",
+    "high_refresh", "smooth_scroll", "always_show_scrollbars", "compact_collection_actions", "rubber_band", "seek_knob_always", "waveform_seek_bar", "quality_badge", "centered_search_bar", "artist_column", "playlist_track_numbers", "hide_covers", "time_left", "sidebar_collapsed", "np_art", "np_queue_beside", "np_playlist", "np_look", "np_rest", "lyrics_hide_bar", "lyrics_hide_title",
     // Lyrics
     "show_roman", "roman_only", "show_trans", "quick_lyric_scroll", "lyrics_full_rate", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_offset",
     "lyric_trim_word", "lyric_trim_line", "lyric_scale", "lyric_weight", "lyric_deco_scale", "lyric_look", "lyric_font",
     // Window, mini player, tray
     "close_to_tray", "tray_click_plays", "window_on_top", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
-    "mini_all_spaces", "mini_lyrics", "mini_translation", "mini_next_line", "mini_lyrics_autohide", "mini_swipe_to_corner", "mini_cover_bg", "mini_pill_extended", "mini_pill_snap", "mini_cover_blur",
-    "mini_cover_opacity", "mini_pill_opacity",
+    "mini_all_spaces", "mini_lyrics", "mini_translation", "mini_next_line", "mini_lyrics_autohide", "mini_scroll_action", "mini_cover_bg", "mini_pill_extended", "mini_pill_snap", "mini_cover_blur",
+    "mini_cover_opacity", "mini_pill_opacity", "mini_scale",
     // Updates and Discord
     "auto_update", "update_channel", "discord_enabled", "discord",
 ];
@@ -53,20 +53,20 @@ pub const KEYS: &[&str] = &[
 /// `TEXT` and the few that `fits` names.
 const NUMBERS: &[&str] = &[
     "smart_shuffle_every", "volume_step", "video_quality", "crossfade_secs", "balance", "bg_speed", "bg_brightness", "lyric_offset", "lyric_trim_word",
-    "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity",
+    "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity", "mini_scale",
     "ratings_unlike_hold_ms", "audio_cache_gb", "sing_level",
 ];
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
     "shuffle_mode", "normalize", "crossfade_style", "crossfeed", "reverb_room", "content_language", "content_country", "start_page", "download_lyrics",
     "download_format", "language", "appearance", "custom_accent", "theme", "font", "lyric_providers", "lyric_lang", "lyric_fallback_lang", "lyric_skip_languages", "lyric_skip_romanization", "lyric_weight",
-    "lyric_look", "lyric_font", "update_channel", "sing_model",
+    "lyric_look", "lyric_font", "np_look", "mini_scroll_action", "update_channel", "sing_model",
 ];
 /// No text preference comes close to this long.
 const MAX_TEXT: usize = 1000;
 
 /// Whether `v` is the kind of value the app saves for `k`.
-fn fits(k: &str, v: &str) -> bool {
+pub(super) fn fits(k: &str, v: &str) -> bool {
     let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
     match k {
         "eq_gains" => v.split(',').all(number),
@@ -218,7 +218,21 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, Bad> {
     if file.version > VERSION {
         return Err(Bad::Newer);
     }
-    let settings: BTreeMap<String, String> = file.settings.into_iter().filter(|(k, _)| KEYS.contains(&k.as_str())).collect();
+    let legacy_swipe = file.settings.get("mini_swipe_to_corner").cloned();
+    let mut settings: BTreeMap<String, String> = file.settings.into_iter().filter(|(k, _)| KEYS.contains(&k.as_str())).collect();
+    if !settings.contains_key("mini_scroll_action")
+        && let Some(v) = legacy_swipe
+    {
+        match v.as_str() {
+            "1" => {
+                settings.insert("mini_scroll_action".to_owned(), "swipe".to_owned());
+            }
+            "0" => {
+                settings.insert("mini_scroll_action".to_owned(), "volume".to_owned());
+            }
+            _ => return Err(Bad::Value("mini_swipe_to_corner".to_owned())),
+        }
+    }
     if let Some((k, _)) = settings.iter().find(|(k, v)| !fits(k, v)) {
         return Err(Bad::Value(k.clone()));
     }
@@ -253,6 +267,7 @@ mod tests {
             ("autostart", "tray"),
             ("jam_name", "Me"),
             ("remote_enabled", "1"),
+            ("remote_playlists_enabled", "1"),
             ("link_enabled", "1"),
             ("pinned_a", "wasapi:desk-card"),
             ("pinned_a_name", "Desk Speakers"),
@@ -260,7 +275,7 @@ mod tests {
             ("pinned_b_name", "USB Headset"),
         ]);
         let text = export(|k| saved.get(k).map(|v| (*v).to_owned()));
-        for kept_out in ["account_cache", "recent_searches", "quiet song", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "link_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
+        for kept_out in ["account_cache", "recent_searches", "quiet song", "session", "window", "download_dir", "download_default", "download_move_asked", "output_device", "autostart", "jam_name", "remote_enabled", "remote_playlists_enabled", "link_enabled", "secret", "Me", "lyric_pins", "pinned", "lyric_song_offsets", "mini_x11", "desk-card", "Desk Speakers", "usb-headset", "USB Headset"] {
             assert!(!text.contains(kept_out), "{kept_out} is in the file");
         }
         let back = parse(&text).unwrap();
@@ -273,7 +288,7 @@ mod tests {
         assert_eq!(parse(text).unwrap(), BTreeMap::from([("theme".to_owned(), "midnight".to_owned())]));
         let never = [
             "account_cache", "session", "window", "egui", "download_dir", "download_default", "download_move_asked", "output_device", "output_device_name", "autostart", "jam_name",
-            "remote_enabled", "link_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
+            "remote_enabled", "remote_playlists_enabled", "link_enabled", "kept_downloaded", "pinned_playlists", "last_add_playlist", "volume", "resume_points", "lyric_pins", "lyric_song_offsets",
             "mini_x11", "pinned_a", "pinned_a_name", "pinned_b", "pinned_b_name",
         ];
         for k in KEYS {

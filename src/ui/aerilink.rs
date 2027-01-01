@@ -12,7 +12,7 @@ use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use egui::Ui;
 use serde_json::{Map, Value, json};
 
-use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, play_id, saved_sources, valid_artist};
+use crate::aerilink::{Ask, BACKLOG, Cmd, CodeNow, Effects, Event, Give, Item, Kind, LARGE, Ledger, Link, Marks, NAMED, ORDER, Since, State, There, When, can_share, hash, play_id, saved_sources, thousandths, valid_artist};
 use crate::audio::Normalize;
 use crate::model::Track;
 use crate::remote::RepeatMode;
@@ -20,10 +20,10 @@ use crate::sources::{AddError, UserSource, shown};
 
 use super::hidden::Hidden;
 use super::lyrics_ask::STALLED;
-use super::pages::{divider, setting_row, settings_section, toggle};
+use super::pages::{divider, setting_row, setting_row_buttons, settings_section, toggle};
 use super::queue::Entry;
 use super::responses::remote_move;
-use super::song_sound::Eq;
+use super::song_sound::{Eq, Tempo};
 use super::widgets::pill;
 use super::{Action, App, Dialog, Repeat};
 
@@ -71,6 +71,8 @@ struct Phone {
     control: bool,
     /// What it last said it plays, and when.
     last: Option<(There, Instant)>,
+    /// Since when it has been sounding, by that.
+    sounding: there::Sounding,
     /// The number of the last thing asked of it.
     asked: u64,
 }
@@ -175,11 +177,17 @@ struct PlaysHere {
     changes: u64,
 }
 
+/// How long to wait before reading the history again while it is still being updated to the
+/// current schema by its writer.
+const PLAYS_RETRY: Duration = Duration::from_millis(500);
+
 #[derive(Default)]
 enum PlaysRead {
     #[default]
     Unread,
-    Reading(Receiver<Result<PlaysHere, ()>>),
+    Reading(Receiver<Result<PlaysHere, ReadFailed>>),
+    /// The history is still being updated to the current schema: read again after a moment.
+    Pending(Instant),
     Ready(PlaysHere),
     /// The history can't be read, so its plays are left out of it all until the next start.
     Lost,
@@ -194,7 +202,12 @@ struct Seen {
     sources: u64,
     /// Which change of the history's plays it is.
     plays: u64,
+    settings: Settings,
 }
+
+/// The settings that are kept the same: the switches by the names they're saved under, and how
+/// many seconds a crossfade takes.
+type Settings = ([(&'static str, bool); 12], u32);
 
 impl Seen {
     /// The kinds that may have changed since `before`.
@@ -204,6 +217,7 @@ impl Seen {
             (Kind::Hidden, !Arc::ptr_eq(&self.hidden, &before.hidden)),
             (Kind::Sources, self.sources != before.sources),
             (Kind::Plays, self.plays != before.plays),
+            (Kind::Settings, self.settings != before.settings),
         ];
         changed.into_iter().filter_map(|(kind, changed)| changed.then_some(kind))
     }
@@ -293,6 +307,11 @@ impl Phones {
     /// Where this computer is reached, to type on a phone that doesn't list it.
     pub(super) fn reached_at(&self) -> Vec<String> {
         self.link.reached_at()
+    }
+
+    /// The port it's reached on, for a firewall to let through.
+    pub(super) fn port(&self) -> Option<u16> {
+        self.link.port()
     }
 
     pub(super) fn new_code(&self) {
@@ -402,6 +421,31 @@ fn queue_number(entries: &[Entry], index: Option<usize>) -> u64 {
     h.finish() >> 11
 }
 
+/// The speed and effects set here, as the phones are told. The pitch is only said to go with
+/// the speed or not: how low a transpose can go hangs on that.
+fn effects_body(tempo: Tempo) -> Value {
+    json!({
+        "speed": thousandths(tempo.speed),
+        "keep_pitch": tempo.keeps_pitch(),
+        "transpose": tempo.transpose,
+        "bass": tempo.bass,
+        "reverb": tempo.reverb,
+        "room": tempo.room.key(),
+    })
+}
+
+/// `now` with what a phone set.
+fn with_effects(now: Tempo, set: Effects) -> Tempo {
+    Tempo {
+        speed: set.speed.unwrap_or(now.speed),
+        transpose: set.transpose.unwrap_or(now.transpose),
+        bass: set.bass.unwrap_or(now.bass),
+        reverb: set.reverb.unwrap_or(now.reverb),
+        room: set.room.unwrap_or(now.room),
+        ..now
+    }
+}
+
 /// What the phones are told while the music is on one of them.
 fn nothing_plays(volume: f32) -> Map<String, Value> {
     let body = json!({
@@ -497,8 +541,12 @@ impl App {
         self.tell_new_phones();
         // Nor does anything draw one when the sources or the plays have been read, which is in a moment.
         let waiting = !self.phones.held.is_empty() || self.phones.connected.iter().any(|p| p.untold.contains(&Kind::Sources) || p.untold.contains(&Kind::Plays));
+        let pending = matches!(&self.phones.plays, PlaysRead::Pending(at) if Instant::now() < *at);
         if waiting && !crate::sources::loaded() {
             ctx.request_repaint_after(Duration::from_millis(500));
+        } else if pending {
+            // The history is still being updated: look at it again when the wait is over.
+            ctx.request_repaint_after(PLAYS_RETRY);
         }
         if let Some(name) = self.phones.place.late(Instant::now()) {
             self.didnt_come(&name);
@@ -601,6 +649,7 @@ impl App {
             hidden: Arc::clone(&self.hiding),
             sources: crate::sources::changes(),
             plays: self.listening.changes(),
+            settings: self.shared_settings(),
         };
         if let Some(before) = &self.phones.seen {
             for kind in now.changed(before) {
@@ -668,7 +717,7 @@ impl App {
                 Event::Open { serial, .. } | Event::Asked { serial, .. } if !self.phones.link.is_open(serial) => {}
                 Event::Open { serial, id, name, kinds, since, speed, comes, control } => {
                     let place = self.phones.place.opened(&id, serial, Instant::now());
-                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, asked: 0 });
+                    self.phones.connected.push(Phone { serial, id, name, untold: kinds.clone(), kinds, since, done: 0, speed, comes, control, last: None, sounding: Default::default(), asked: 0 });
                     self.phones.due = true;
                     match place {
                         true if control => self.phones.link.send(serial, &crate::aerilink::watch_message(true)),
@@ -721,6 +770,7 @@ impl App {
             Ask::There(there) => {
                 if let Some(p) = self.phones.connected.iter_mut().find(|p| p.serial == serial) {
                     p.last = Some(((*there).clone(), now));
+                    p.sounding.hear(&there, now);
                 }
                 // What was turned here a moment ago isn't in it yet.
                 self.phone_knobs();
@@ -828,6 +878,15 @@ impl App {
             Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => self.queue.repeat = repeat_from(mode),
             Cmd::Volume(v) => self.audio.set_volume(v),
+            // Out of use, they'd be set unheard, and unseen on the phone.
+            Cmd::Effects(_) if self.jam.active() => return Err("jam"),
+            Cmd::Effects(_) if !self.tempo_on => return Err("off"),
+            Cmd::Effects(set) => {
+                self.set_tempo(with_effects(self.sound().tempo, set));
+                // Now, as the phone is told what came of it in this frame: a transpose may not
+                // go as low as it was asked to.
+                self.sync_tempo();
+            }
             Cmd::Seek(at) => {
                 let len = self.seek_length();
                 if self.current().is_none() || len <= 0.0 {
@@ -991,7 +1050,10 @@ impl App {
         }) else {
             return;
         };
-        let speed = (f64::from(self.audio.status.speed()) * 1000.0).round() / 1000.0;
+        if self.tempo_on {
+            body.insert("effects".into(), effects_body(self.sound().tempo));
+        }
+        let speed = thousandths(self.audio.status.speed());
         if speed != 1.0 {
             body.insert("speed".into(), speed.into());
         }
@@ -1072,19 +1134,25 @@ impl App {
         let read = match &mut self.phones.plays {
             PlaysRead::Reading(read) => match read.try_recv() {
                 Ok(Ok(here)) => Some(Ok(here)),
-                Ok(Err(())) => {
+                Ok(Err(ReadFailed::Migrating)) => Some(Err(ReadFailed::Migrating)),
+                Ok(Err(ReadFailed::Unreadable)) => {
                     log::warn!("link: the history can't be read, so its plays aren't kept the same with a phone until the next start");
-                    Some(Err(()))
+                    Some(Err(ReadFailed::Unreadable))
                 }
                 Err(TryRecvError::Empty) => return None,
                 // As if it couldn't be read.
-                Err(TryRecvError::Disconnected) => Some(Err(())),
+                Err(TryRecvError::Disconnected) => Some(Err(ReadFailed::Unreadable)),
             },
+            PlaysRead::Pending(at) if Instant::now() < *at => return None,
             _ => None,
         };
         match read {
             Some(Ok(here)) => self.phones.plays = PlaysRead::Ready(here),
-            Some(Err(())) => self.phones.plays = PlaysRead::Lost,
+            Some(Err(ReadFailed::Migrating)) => {
+                self.phones.plays = PlaysRead::Pending(Instant::now() + PLAYS_RETRY);
+                return None;
+            }
+            Some(Err(ReadFailed::Unreadable)) => self.phones.plays = PlaysRead::Lost,
             None => {}
         }
         let fresh = matches!(&self.phones.plays, PlaysRead::Ready(here) if here.changes == changes);
@@ -1216,6 +1284,7 @@ impl App {
             Kind::Hidden => self.change_hidden(|h| take_hidden(h, &items)),
             Kind::Sources => return self.take_sources(serial, items),
             Kind::Plays => return self.take_plays(serial, items),
+            Kind::Settings => self.take_settings(&items),
         }
         let items: Vec<(String, When, bool)> = items.into_iter().map(|i| (i.id, i.at, i.data.is_some())).collect();
         self.note_taken(kind, &items, Some(serial));
@@ -1262,6 +1331,7 @@ impl App {
             Kind::Sound => Arc::new(sound_values(self.usual_sound().eq, self.eq_no_clip, self.normalize)),
             Kind::Hidden => Arc::new(hidden_values(&self.hiding)),
             Kind::Sources => Arc::new(source_values(&crate::sources::current())),
+            Kind::Settings => Arc::new(setting_values(self.shared_settings())),
             // Nothing while they're being read: they're only asked for once they're there.
             Kind::Plays => match &self.phones.plays {
                 PlaysRead::Ready(here) => here.items.clone(),
@@ -1327,6 +1397,72 @@ impl App {
         }
         self.set_usual_eq(eq);
         self.set_eq();
+    }
+
+    fn shared_settings(&self) -> Settings {
+        let switches = [
+            ("autoplay", self.autoplay),
+            ("crossfade", self.crossfade),
+            ("crossfade_skips", self.crossfade_skips),
+            ("gapless", self.gapless),
+            ("hide_explicit", self.hide_explicit),
+            ("pause_fade", self.pause_fade),
+            ("play_songs", self.play_songs),
+            ("ratings_dim_disliked", self.rating_settings.dim_disliked),
+            ("ratings_skip_disliked", self.rating_settings.skip_disliked),
+            ("shuffle_unplayed_albums", self.shuffle_unplayed_albums),
+            ("skip_silence", self.skip_silence),
+            ("sponsorblock", self.sponsorblock),
+        ];
+        (switches, self.crossfade_secs)
+    }
+
+    /// Settings a phone sent, each as if it was changed on its page here.
+    fn take_settings(&mut self, items: &[Item]) {
+        for item in items {
+            let Some(value) = item.data.as_ref().and_then(Value::as_str) else { continue };
+            if item.id == "crossfade_secs" {
+                let secs = value.parse().ok().filter(|s| (1..=super::CROSSFADE_MAX).contains(s) && *s != self.crossfade_secs);
+                if let Some(secs) = secs {
+                    self.crossfade_secs = secs;
+                    self.set_crossfade();
+                }
+                continue;
+            }
+            let on = match value {
+                "1" => true,
+                "0" => false,
+                _ => continue,
+            };
+            let switch = match item.id.as_str() {
+                "autoplay" => &mut self.autoplay,
+                "crossfade" => &mut self.crossfade,
+                "crossfade_skips" => &mut self.crossfade_skips,
+                "gapless" => &mut self.gapless,
+                "hide_explicit" => &mut self.hide_explicit,
+                "pause_fade" => &mut self.pause_fade,
+                "play_songs" => &mut self.play_songs,
+                "ratings_dim_disliked" => &mut self.rating_settings.dim_disliked,
+                "ratings_skip_disliked" => &mut self.rating_settings.skip_disliked,
+                "shuffle_unplayed_albums" => &mut self.shuffle_unplayed_albums,
+                "skip_silence" => &mut self.skip_silence,
+                "sponsorblock" => &mut self.sponsorblock,
+                _ => continue,
+            };
+            // What follows a change isn't for nothing: a song made ready is let go of, for one.
+            if std::mem::replace(switch, on) == on {
+                continue;
+            }
+            match item.id.as_str() {
+                "crossfade" => self.set_crossfade(),
+                "gapless" => self.set_gapless(),
+                "hide_explicit" => self.set_hide_explicit(),
+                "pause_fade" => self.audio.set_pause_fade(on),
+                "skip_silence" => self.audio.set_skip_silence(on),
+                "sponsorblock" => self.request_segments(),
+                _ => {}
+            }
+        }
     }
 
     /// Sources a phone sent. A new one is asked first, off this thread, as one typed in is;
@@ -1468,12 +1604,32 @@ fn sound_values(eq: Eq, no_clip: bool, normalize: Normalize) -> BTreeMap<String,
     ])
 }
 
+/// Each as the settings save it.
+fn setting_values((switches, secs): Settings) -> BTreeMap<String, Value> {
+    let mut values: BTreeMap<String, Value> = switches.into_iter().map(|(id, on)| (id.to_owned(), if on { "1" } else { "0" }.into())).collect();
+    values.insert("crossfade_secs".to_owned(), secs.to_string().into());
+    debug_assert!(values.keys().eq(crate::aerilink::SETTINGS.iter()), "one that's here can't go over, or the other way round");
+    values
+}
+
 /// The history's plays as they're kept the same with a phone, or why they can't be read. For a
 /// thread of its own: reading a long history takes a moment. `changes` is which change of them
 /// they're as of, so that what changed while they were being read is looked at again.
-fn read_plays(dir: &Path, changes: u64) -> Result<PlaysHere, ()> {
+/// Why the history's plays couldn't be read.
+enum ReadFailed {
+    /// Still being updated to the current schema: try again shortly.
+    Migrating,
+    /// Can't be read: left out until the next start.
+    Unreadable,
+}
+
+fn read_plays(dir: &Path, changes: u64) -> Result<PlaysHere, ReadFailed> {
     let plays = crate::history::plays(dir).map_err(|e| {
+        if e.downcast_ref::<crate::history::Migrating>().is_some() {
+            return ReadFailed::Migrating;
+        }
         log::warn!("link: the history can't be read: {e:#}");
+        ReadFailed::Unreadable
     })?;
     Ok(play_items(plays.unwrap_or_default(), changes))
 }
@@ -1575,7 +1731,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         }
         divider(ui);
         let mut pair = false;
-        setting_row(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), |ui| {
+        setting_row_buttons(ui, tr!("settings-link-pair"), Some(tr!("settings-link-pair-desc")), &[tr!("settings-link-show-code")], |ui| {
             pair = pill(ui, tr!("settings-link-show-code"), None, false).clicked();
         });
         if pair {
@@ -1658,10 +1814,16 @@ mod tests {
         Item { id: id.into(), at: 1.into(), data: None }
     }
 
+    /// Every switch `on`, and a crossfade of `secs` seconds.
+    fn settings(on: bool, secs: u32) -> Settings {
+        let mut switches = crate::aerilink::SETTINGS.into_iter().filter(|id| *id != "crossfade_secs").map(|id| (id, on));
+        (std::array::from_fn(|_| switches.next().unwrap()), secs)
+    }
+
     #[test]
     fn a_change_here_is_seen_at_the_next_frame() {
         let changed = |a: &Seen, b: &Seen| b.changed(a).collect::<Vec<_>>();
-        let before = Seen { sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1, plays: 1 };
+        let before = Seen { sound: (Eq::default(), true, Normalize::default()), hidden: Arc::default(), sources: 1, plays: 1, settings: settings(true, 5) };
         let mut now = before.clone();
         assert!(changed(&before, &now).is_empty());
         // As `App::change_hidden` does it: with this one held, it can't be changed in place.
@@ -1669,12 +1831,13 @@ mod tests {
         assert_eq!(changed(&before, &now), [Kind::Hidden]);
         now.sound.0.gains[3] = 2.0;
         assert_eq!(changed(&before, &now), [Kind::Sound, Kind::Hidden]);
-        let all = Seen { sources: 2, plays: 2, ..now };
+        assert_eq!(changed(&now, &Seen { settings: settings(true, 6), ..now.clone() }), [Kind::Settings]);
+        let all = Seen { sources: 2, plays: 2, settings: settings(false, 5), ..now };
         assert_eq!(changed(&before, &all), Kind::ALL);
     }
 
     fn phone(serial: u64) -> Phone {
-        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, asked: 0 }
+        Phone { serial, id: "aa".into(), name: "Pocket".into(), kinds: Vec::new(), untold: Vec::new(), since: Since::default(), done: 0, speed: true, comes: true, control: true, last: None, sounding: Default::default(), asked: 0 }
     }
 
     /// A phone that says the music plays there now hears that it stopped here, with that
@@ -1697,6 +1860,20 @@ mod tests {
     fn what_a_phone_is_asked_is_numbered_from_one() {
         let mut connected = vec![phone(3), phone(4)];
         assert_eq!([3, 3, 4, 5].map(|serial| next_number(&mut connected, serial)), [Some(1), Some(2), Some(1), None]);
+    }
+
+    #[test]
+    fn a_phone_sets_only_the_effects_it_names() {
+        use crate::audio::reverb::RoomSize;
+        let now = Tempo { speed: 0.85, transpose: 2, reverb: 55, room: RoomSize::Hall, bass: 30, pitch_follows: true, ..Tempo::default() };
+        assert_eq!(with_effects(now, Effects::default()), now);
+        assert_eq!(with_effects(now, Effects { bass: Some(0), ..Effects::default() }), Tempo { bass: 0, ..now });
+        // The phone's Back to normal leaves the room, which is a taste.
+        let normal = Effects { speed: Some(1.0), transpose: Some(0), bass: Some(0), reverb: Some(0), room: None };
+        assert_eq!(with_effects(now, normal), Tempo { pitch_follows: true, ..now.normal() });
+        // As the phone's own tests read it.
+        let told = json!({ "speed": 0.85, "keep_pitch": false, "transpose": 2, "bass": 30, "reverb": 55, "room": "hall" });
+        assert_eq!(effects_body(now), told);
     }
 
     /// How many times a phone that counts at `counted` is told of a song, with a look every
@@ -1819,9 +1996,21 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_go_over_as_theyre_saved() {
+        let values = setting_values(settings(true, 12));
+        assert_eq!(values.keys().map(String::as_str).collect::<Vec<_>>(), crate::aerilink::SETTINGS);
+        assert_eq!((&values["gapless"], &values["crossfade_secs"]), (&json!("1"), &json!("12")));
+        assert_eq!(setting_values(settings(false, 12))["gapless"], "0");
+        // What a settings file may hold is what may go over.
+        for (id, value) in &values {
+            assert!(super::super::settings_file::fits(id, value.as_str().unwrap()), "{id}");
+        }
+    }
+
+    #[test]
     fn the_plays_go_over_by_their_id_and_their_hash() {
         let play = |id: &str, at: u64| crate::history::Play {
-            song: crate::history::Song { id: id.into(), title: format!("Song {id}"), artists: Vec::new(), album: None, length_ms: Some(200_000), art: None },
+            song: crate::history::Song { id: id.into(), listed: None, title: format!("Song {id}"), artists: Vec::new(), album: None, length_ms: Some(200_000), art: None },
             started_ms: at,
             utc_offset_min: 0,
             heard_ms: 100_000,

@@ -37,6 +37,7 @@ status-library-saved = تم الحفظ في المكتبة
 status-library-removed = تمت الإزالة من المكتبة
 status-speed-dial-pinned = تم التثبيت في استمع مجدداً
 status-speed-dial-unpinned = أُلغي التثبيت من استمع مجدداً
+status-not-interested = تمت الإزالة من الصفحة الرئيسية
 status-artist-hidden = تم إخفاء { $name }. يمكنك إعادته من الإعدادات › المحتوى والتقييمات.
 status-hidden-from-sidebar = أُخفي من الشريط الجانبي. أظهره مجدداً من قائمته في المكتبة › قوائم التشغيل.
 status-unsubscribed = تم إلغاء الاشتراك

@@ -62,6 +62,7 @@ widget-hide-from-sidebar = Verbergen in zijbalk
 widget-show-in-sidebar = Tonen in zijbalk
 widget-pin-speed-dial = Vastmaken aan Opnieuw luisteren
 widget-unpin-speed-dial = Losmaken van Opnieuw luisteren
+widget-not-interested = Niet geïnteresseerd
 widget-show-in-folder = Tonen in map
 widget-delete-download = Verwijderen uit de downloadmap
 palette-pages = Pagina’s

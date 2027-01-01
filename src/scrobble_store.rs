@@ -27,6 +27,25 @@ impl Credentials for Vault {
     }
 }
 
+/// Between the parts of a saved login. Not a line break: GNOME Keyring keeps a keyring
+/// without a password as lines of text, and a line break inside one secret makes the whole
+/// file unreadable, so the logins of every app in it are gone after the next restart.
+pub const SEPARATOR: char = '\t';
+
+/// A saved login, its parts split by `SEPARATOR`. Earlier versions put a line break there;
+/// such a login is saved again without one.
+pub fn load_login(credentials: &dyn Credentials, name: &str, dir: &Path) -> Option<String> {
+    let login = String::from_utf8(credentials.get(name, dir)?).ok()?;
+    if !login.contains('\n') {
+        return Some(login);
+    }
+    let login = login.replace('\n', &SEPARATOR.to_string());
+    if let Err(e) = credentials.set(name, dir, login.as_bytes()) {
+        log::warn!("{name}: couldn't save the login again without line breaks: {e:#}");
+    }
+    Some(login)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Saved<T> {
     version: u32,

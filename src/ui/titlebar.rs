@@ -245,9 +245,23 @@ pub fn buttons_rect(ctx: &egui::Context) -> Option<Rect> {
     notch_body(ctx, Side::End, t.end.max(t.last_end), 0.0).map(|b| b.with_min_x(b.left() - NOTCH_FLARE))
 }
 
+/// How much of the window's buttons shows: they leave with Now playing's controls.
+pub fn set_shown(ctx: &egui::Context, shown: f32) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("window-buttons-shown"), shown));
+}
+
+fn how_shown(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(Id::unique("window-buttons-shown"))).unwrap_or(1.0)
+}
+
 /// The layer the notches are painted on, and the one just above it for what's in them.
 fn notch_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, Id::unique("window-buttons"))
+}
+
+/// Whether `layer` is the window buttons' or that of what's beside them.
+pub fn has_layer(layer: egui::LayerId) -> bool {
+    layer == notch_layer() || layer == notch_items_layer()
 }
 
 fn notch_items_layer() -> egui::LayerId {
@@ -283,7 +297,7 @@ pub fn notch_ui(ui: &mut Ui, side: Side, w: f32) -> Option<Ui> {
     let mut child = ui.new_child(egui::UiBuilder::new().layer_id(notch_items_layer()).max_rect(rect).layout(layout));
     child.set_clip_rect(s);
     // The notch doesn't fade or slide with what put them there (now playing coming up).
-    child.set_opacity(1.0);
+    child.set_opacity(how_shown(child.ctx()));
     // Exactly `w` wide: the caller spaces its buttons itself.
     child.spacing_mut().item_spacing.x = 0.0;
     Some(child)
@@ -608,6 +622,10 @@ fn window_button_hit(r: Rect, screen: Rect, notch_bottom: f32, close: bool) -> R
 /// The notches, and in the right one minimize, maximize or restore, and close. Last in
 /// the pass, once pages have put what they will in them.
 pub fn window_buttons(ctx: &egui::Context) {
+    // Gone, nor is there anything to click: a tap there first brings them back.
+    if how_shown(ctx) <= 0.02 {
+        return;
+    }
     if classic(ctx) {
         return classic_buttons(ctx);
     }
@@ -619,6 +637,7 @@ pub fn window_buttons(ctx: &egui::Context) {
     // The layer is this area's, so what pages put in the notch (just above it) moves with it.
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
+        ui.set_opacity(how_shown(ctx));
         let fill = notch_fill();
         // The notches move the window too, between their buttons.
         for (b, side) in [(Some(body), Side::End), (start, Side::Start)] {
@@ -656,6 +675,7 @@ fn classic_buttons(ctx: &egui::Context) {
     let Some(rect) = classic_rect(ctx) else { return };
     let max = maximized(ctx);
     egui::Area::new(Id::unique("window-buttons")).order(egui::Order::Foreground).fixed_pos(rect.min).show(ctx, |ui| {
+        ui.set_opacity(how_shown(ctx));
         for (i, (kind, name)) in kinds(max).into_iter().enumerate() {
             let r = Rect::from_min_size(rect.min + vec2(i as f32 * CLASSIC_BUTTON_W, 0.0), vec2(CLASSIC_BUTTON_W, HEIGHT));
             // Close reaches the window's right edge, so the pointer thrown into the corner
@@ -855,7 +875,8 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
     if custom() {
-        let var = |name| std::env::var(name).ok();
+        // Trimmed: Command Prompt's `set X=frame && ytm-rs.exe` leaves a space after it.
+        let var = |name| std::env::var(name).ok().map(|v| v.trim().to_owned());
         frame::init(hwnd, strip(gl_vendor, var("YTM_DROP_CAPTION").as_deref(), frame::windhawk(), var("YTM_CAPTION_FIX").as_deref()));
     }
 }
@@ -867,6 +888,8 @@ pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
 enum Strip {
     Nothing,
     Caption,
+    /// The caption and the resize frame.
+    Frame,
     SystemMenu,
 }
 
@@ -881,6 +904,11 @@ enum Strip {
 /// animations, so it's for those drivers and Windhawk alone. `YTM_DROP_CAPTION=1` drops
 /// it anywhere, `=0` keeps it.
 ///
+/// Some of those chips (HD 4000 and 4600) then still put it a resize frame's width, 7
+/// pixels, too low and too far right, which leaves black lines along the top and left
+/// (#787, #1306). `YTM_CAPTION_FIX=frame` drops the resize frame too. Only when asked for:
+/// it most likely costs Windows' snapping, and most chips on that list have no such report.
+///
 /// Only the older chips have that offset: an Xe or Arc driver draws in place, and
 /// dropping the caption there costs the animations for nothing (#701, where an Iris Xe
 /// machine lost them after an update). `older_intel` is which side of that line a driver
@@ -891,14 +919,15 @@ enum Strip {
 /// draws none on a window without the caption or the system menu style. Windows can't
 /// say whether something else extended the frame, so `windhawk` is whether a Windhawk mod
 /// is in the process. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
-/// caption (as with Windhawk), `menu` the system menu instead (the animations stay, the
-/// Alt+Space menu goes), `off` neither for Windhawk. `YTM_DROP_CAPTION=0` keeps the caption
-/// whatever this says, while `menu` keeps it anyway.
+/// caption (as with Windhawk), `frame` the resize frame too, `menu` the system menu
+/// instead (the animations stay, the Alt+Space menu goes), `off` neither for Windhawk.
+/// `YTM_DROP_CAPTION=0` keeps the caption whatever this says, while `menu` keeps it anyway.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Option<&str>) -> Strip {
     match (fix, forced) {
         (Some("menu"), _) => Strip::SystemMenu,
         (_, Some("0")) => Strip::Nothing,
+        (Some("frame"), _) => Strip::Frame,
         (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
         _ if windhawk && fix != Some("off") => Strip::Caption,
         _ if gl_vendor.is_some_and(older_intel) => Strip::Caption,
@@ -1187,10 +1216,10 @@ mod frame {
     use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTBOTTOMRIGHT, HTLEFT, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
-        WS_CAPTION, WS_SYSMENU, WS_VISIBLE,
+        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
+        WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -1198,6 +1227,9 @@ mod frame {
 
     /// The style the window goes without (`super::strip`), or 0.
     static STRIPPED: AtomicU32 = AtomicU32::new(0);
+
+    /// The stripped resize frame is back for a moment: see [`resize`].
+    static FRAME_BACK: AtomicBool = AtomicBool::new(false);
 
     /// Windows' own messages to draw a title bar and a frame the old way (not in its headers).
     const WM_NCUAHDRAWCAPTION: u32 = 0xAE;
@@ -1234,6 +1266,7 @@ mod frame {
         let style = match strip {
             Strip::Nothing => 0,
             Strip::Caption => WS_CAPTION.0,
+            Strip::Frame => WS_CAPTION.0 | WS_THICKFRAME.0,
             Strip::SystemMenu => WS_SYSMENU.0,
         };
         STRIPPED.store(style, Ordering::Relaxed);
@@ -1372,9 +1405,31 @@ mod frame {
 
     /// Whether Windows should skip painting the classic frame for `msg` (either while clipped
     /// to the mini player's pill shape, or while borderless full screen has dropped `WS_CAPTION`
-    /// without `Strip::Caption` being set).
+    /// without `Strip::Caption` or `Strip::Frame` being set).
     fn suppress_frame_draw(msg: u32, fullscreen: bool, shaped: impl FnOnce() -> bool) -> bool {
         matches!(msg, WM_NCACTIVATE | WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME | WM_SETTEXT | WM_SETICON) && (fullscreen || shaped())
+    }
+
+    /// A press on an edge or corner, for a window without the resize frame. Windows starts no
+    /// resize for a window that has a system menu and not that style, so the style is back
+    /// until the resize has begun, before anything is drawn. Runs until the resize ends.
+    fn resize(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        FRAME_BACK.store(true, Ordering::Relaxed);
+        // SAFETY: the app's own window, on its thread, with its own message.
+        let result = unsafe {
+            SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) | WS_THICKFRAME.0 as i32);
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        };
+        resize_began(hwnd);
+        result
+    }
+
+    /// Takes the resize frame off again after [`resize`] put it back, if it's still there.
+    fn resize_began(hwnd: HWND) {
+        if FRAME_BACK.swap(false, Ordering::Relaxed) {
+            // SAFETY: the app's own window, on its thread.
+            unsafe { SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(WS_THICKFRAME.0 as i32)) };
+        }
     }
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
@@ -1389,11 +1444,20 @@ mod frame {
             }
             let stripped = STRIPPED.load(Ordering::Relaxed);
             if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 {
-                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !stripped;
+                let back = if FRAME_BACK.load(Ordering::Relaxed) { WS_THICKFRAME.0 } else { 0 };
+                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !(stripped & !back);
+            }
+            if stripped & WS_THICKFRAME.0 != 0 {
+                if msg == WM_NCLBUTTONDOWN && (HTLEFT..=HTBOTTOMRIGHT).contains(&(wparam.0 as u32)) {
+                    return resize(hwnd, msg, wparam, lparam);
+                }
+                if msg == WM_ENTERSIZEMOVE {
+                    resize_began(hwnd);
+                }
             }
             // Without the caption style, as GLFW's frameless windows (#196): maximized to
             // the work area, and no old-style title bar drawn on activation or a new title.
-            if stripped == WS_CAPTION.0 {
+            if stripped & WS_CAPTION.0 != 0 {
                 if msg == WM_GETMINMAXINFO {
                     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                     to_work_area(hwnd, &mut *(lparam.0 as *mut MINMAXINFO));
@@ -1655,6 +1719,20 @@ mod tests {
         assert_eq!(strip(None, None, false, Some("typo")), Strip::Nothing);
         assert_eq!(strip(None, Some("0"), false, Some("caption")), Strip::Nothing);
         assert_eq!(strip(None, Some("0"), false, Some("menu")), Strip::SystemMenu);
+    }
+
+    /// Only the variable drops the resize frame, on the chips with the black lines (#787,
+    /// #1306) as anywhere: without it they lose the caption alone.
+    #[test]
+    fn the_resize_frame_goes_only_when_asked_for() {
+        use super::{Strip, strip};
+        for gl in ["Intel(R) HD Graphics 4000 (Intel)", "Intel(R) HD Graphics 4600 (Intel)", "Intel(R) UHD Graphics 630 (Intel)"] {
+            assert_eq!(strip(Some(gl), None, false, None), Strip::Caption, "{gl}");
+            assert_eq!(strip(Some(gl), None, false, Some("frame")), Strip::Frame, "{gl}");
+        }
+        assert_eq!(strip(None, None, false, Some("frame")), Strip::Frame);
+        assert_eq!(strip(None, None, true, Some("frame")), Strip::Frame);
+        assert_eq!(strip(None, Some("0"), false, Some("frame")), Strip::Nothing);
     }
 
     #[test]

@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# Comments are for likely bugs and things that go against CONTRIBUTING.md.
+# They're advice: people decide what gets merged.
+reviews:
+  profile: quiet
+
+  # Never approve, request changes or fail a pull request.
+  auto_approvals:
+    enabled: false
+  fail_commit_status: false
+  pre_merge_checks:
+    title:
+      mode: "off"
+    description:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+    docstrings:
+      mode: "off"
+
+  # No summaries, diagrams or other extras.
+  high_level_summary: false
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  review_status: false
+  review_info: false
+  in_progress_fortune: false
+  enable_prompt_for_ai_agents: false
+  slop_detection:
+    enabled: false
+
+  # Contributors write their own fixes and tests.
+  finishing_touches:
+    autofix:
+      enabled: false
+    unit_tests:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+
+  disable_cache: true
+
+  # Only exclusions: a single include would limit reviews to that path.
+  # Lock files and most images, fonts and media are already skipped by default.
+  path_filters:
+    - "!**/vendor/**"
+    - "!locales/!(en-US)/**"
+    - "!**/testdata/**"
+    - "!**/*.webp"
+
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Comment only on a likely bug or something that goes against CONTRIBUTING.md.
+        Don't comment on style, naming or formatting.
+    - path: "src/**/*.rs"
+      instructions: |
+        Text people see goes through `tr!` with an id in `locales/en-US/`, not an English string in the code.
+        Comments say why, not what the next line does.
+        This code isn't formatted with rustfmt. Never suggest formatting changes.
+    - path: "locales/en-US/**"
+      instructions: |
+        This is text people see. It has to be American English, such as "color", "center" and "canceled".
+
+  # Clippy and the tests already run in CI. The rest mostly report style.
+  tools:
+    clippy:
+      enabled: false
+    github-checks:
+      enabled: false
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+    yamllint:
+      enabled: false
+    biome:
+      enabled: false
+    htmlhint:
+      enabled: false
+    stylelint:
+      enabled: false
+
+# Reply only when someone asks.
+chat:
+  art: false
+  auto_reply: false
+
+# Stay off issues.
+issue_enrichment:
+  auto_enrich:
+    enabled: false
+  planning:
+    enabled: false
+
+knowledge_base:
+  # AGENTS.md is picked up by default.
+  code_guidelines:
+    filePatterns:
+      - CONTRIBUTING.md
+  learnings:
+    scope: local

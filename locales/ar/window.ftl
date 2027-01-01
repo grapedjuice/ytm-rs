@@ -66,6 +66,7 @@ widget-hide-from-sidebar = إخفاء من الشريط الجانبي
 widget-show-in-sidebar = إظهار في الشريط الجانبي
 widget-pin-speed-dial = تثبيت في استمع مجدداً
 widget-unpin-speed-dial = إلغاء التثبيت من استمع مجدداً
+widget-not-interested = غير مهتم
 widget-show-in-folder = إظهار في المجلد
 widget-delete-download = حذف من مجلد التنزيلات
 palette-pages = الصفحات

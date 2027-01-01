@@ -79,11 +79,35 @@ pub struct Overlay {
     pub y: f32,
     pub rx: f32,
     pub ry: f32,
+    /// How far it floats to each side of its place, in fractions of the view: `[x, y]`.
+    /// Now playing's only: the lyrics' column's stay still.
+    pub drift: [f32; 2],
+    /// Seconds to float up and back down. 0: it stays still.
+    pub drift_secs: f32,
 }
 
 impl Default for Overlay {
     fn default() -> Self {
-        Self { color: "white".into(), alpha: 0.1, x: 0.5, y: 0.5, rx: 0.5, ry: 0.5 }
+        Self { color: "white".into(), alpha: 0.1, x: 0.5, y: 0.5, rx: 0.5, ry: 0.5, drift: [0.0, 0.0], drift_secs: 0.0 }
+    }
+}
+
+impl Overlay {
+    pub fn drifts(&self) -> bool {
+        self.drift_secs > 0.0 && self.drift != [0.0, 0.0]
+    }
+
+    /// How far it is from its place at `t` seconds, in fractions of the view. `i` is its
+    /// place in the list: each starts elsewhere on its way, so they don't move as one.
+    pub fn drift_at(&self, i: usize, t: f64) -> [f32; 2] {
+        if !self.drifts() {
+            return [0.0, 0.0];
+        }
+        // Steps of the golden ratio spread any number of them evenly.
+        let turn = t / self.drift_secs as f64 + i as f64 * 0.618_033_988_75;
+        // Sideways at half the pace, so it wanders rather than going back and forth on a line.
+        let wave = |turns: f64| (turns.fract() * std::f64::consts::TAU).sin() as f32;
+        [self.drift[0] * wave(turn / 2.0), self.drift[1] * wave(turn)]
     }
 }
 
@@ -141,12 +165,20 @@ pub struct Background {
     /// In full screen only, the cover fills the screen as `cover_fullbleed` does, at this
     /// brightness, over this background.
     pub fullscreen_fullbleed: Option<f32>,
+    /// `fullscreen_fullbleed` in a window too: Now playing's Poster look, not a theme's to set.
+    #[serde(skip)]
+    pub fullbleed_windowed: bool,
 }
 
 impl Background {
+    /// How bright the cover filling the screen over this background is, where one does.
+    pub fn fullbleed_over(&self, fullscreen: bool) -> Option<f32> {
+        self.fullscreen_fullbleed.filter(|_| fullscreen || self.fullbleed_windowed)
+    }
+
     /// Now playing's cover fills the screen behind it.
     pub fn fullbleed(&self, fullscreen: bool) -> bool {
-        self.mode == BgMode::CoverFullbleed || (fullscreen && self.fullscreen_fullbleed.is_some())
+        self.mode == BgMode::CoverFullbleed || self.fullbleed_over(fullscreen).is_some()
     }
 }
 
@@ -196,6 +228,7 @@ impl Default for Background {
             fullbleed_fade: false,
             video: VideoBackdrop::default(),
             fullscreen_fullbleed: None,
+            fullbleed_windowed: false,
         }
     }
 }
@@ -2532,6 +2565,30 @@ pub fn sanitize(p: &mut Preset) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A theme's lights stay put unless it says they float, and then keep near their place,
+    /// each on its own way.
+    #[test]
+    fn overlays_float_only_when_a_theme_says_so() {
+        let overlay = |json: &str| serde_json::from_str::<Overlay>(json).unwrap();
+        for still in ["{}", r#"{"drift": [0.1, 0.1]}"#, r#"{"drift_secs": 8}"#, r#"{"drift": [0.1, 0.1], "drift_secs": -8}"#] {
+            let o = overlay(still);
+            assert!(!o.drifts() && (0..50).all(|t| o.drift_at(3, t as f64) == [0.0, 0.0]), "{still}");
+        }
+        let o = overlay(r#"{"drift": [0.02, 0.05], "drift_secs": 8}"#);
+        let at = |i, t: f64| o.drift_at(i, t);
+        let (mut most, mut last) = ([0.0f32; 2], at(0, 0.0));
+        for step in 0..1600 {
+            let [x, y] = at(0, step as f64 / 100.0);
+            assert!(x.abs() <= 0.02 && y.abs() <= 0.05);
+            // No jumps, where the turn starts over either.
+            assert!((x - last[0]).abs() < 0.001 && (y - last[1]).abs() < 0.001, "jumps at {step}");
+            most = [most[0].max(x.abs()), most[1].max(y.abs())];
+            last = [x, y];
+        }
+        assert!(most[0] > 0.019 && most[1] > 0.049, "{most:?}");
+        assert!((at(0, 1.0)[1] - at(1, 1.0)[1]).abs() > 0.01, "two move as one");
+    }
 
     /// Every theme file parses (unknown fields are refused), is named after its id and
     /// says what it comes from.

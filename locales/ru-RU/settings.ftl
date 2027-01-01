@@ -73,10 +73,29 @@ settings-pick-up-queue = Подхватывать очередь с других
 settings-pick-up-queue-desc = Когда здесь ничего не играет, подтянуть очередь, которую вы слушали в последний раз на телефоне или в другом месте, на паузе. Нужен Premium.
 settings-resume-on-open = Возобновлять воспроизведение при открытии приложения
 settings-resume-on-open-desc = Продолжает последний трек с места, где вы остановились, в том числе когда приложение запускается в трее при входе в систему.
+settings-shuffle-mode = Режим перемешивания
+settings-shuffle-mode-desc = «Сбалансированный» равномерно распределяет исполнителей и альбомы по очереди. «Чистая случайность» просто перемешивает треки без разделения исполнителей.
+settings-shuffle-mode-balanced = Сбалансированный
+settings-shuffle-mode-random = Чистая случайность
 settings-shuffle-unplayed-albums = Перемешивать только непроигранные треки альбома
 settings-shuffle-unplayed-albums-desc = Когда вы включаете перемешивание во время альбома, дальше перемешиваются только треки, которые ещё не начинали играть в этой очереди.
 settings-smart-shuffle = Умное перемешивание
-settings-smart-shuffle-desc = В режиме перемешивания к очереди добавляются похожие треки, один после каждых трёх. Они пропадают, когда перемешивание выключают.
+settings-smart-shuffle-desc = Позволяет переключать перемешивание на Умное перемешивание, добавляющее похожие треки через заданный интервал. При выключении рекомендации убираются, а кнопка остаётся двухпозиционной.
+settings-shuffle-off = Перемешивание выключено
+settings-shuffle-tip-off = Перемешивание выключено (нажмите, чтобы включить)
+settings-shuffle-tip-off-menu = Нажмите, чтобы перемешать · Правый клик — параметры
+settings-shuffle-tip-on = Перемешивание включено (нажмите, чтобы выключить)
+settings-shuffle-tip-on-smart = Перемешивание включено (нажмите для Умного перемешивания)
+settings-shuffle-tip-smart = Умное перемешивание включено (нажмите, чтобы выключить)
+settings-smart-shuffle-interval = Интервал умного перемешивания
+settings-smart-shuffle-interval-desc = Сколько треков из очереди сыграет перед добавлением рекомендованного трека (по умолчанию: 3).
+settings-smart-shuffle-interval-songs =
+    { $count ->
+        [one] { $count } трек
+        [few] { $count } трека
+        [many] { $count } треков
+       *[other] { $count } треков
+    }
 settings-gapless-playback = Воспроизведение без пауз
 settings-gapless-playback-desc = Воспроизводит треки подряд без паузы — для альбомов и концертных записей, которые идут слитно.
 settings-crossfade-songs = Плавный переход между треками
@@ -94,7 +113,13 @@ settings-skip-silence-desc = Если во второй половине тре�
 settings-keep-screen-on = Не выключать экран во время воспроизведения музыки
 settings-keep-screen-on-desc = Пока играет трек, приложение просит систему не гасить экран, как при просмотре клипа. В любом случае музыка не даёт компьютеру уснуть.
 settings-double-click-play = Двойной щелчок для воспроизведения
-settings-double-click-play-desc = Одиночный щелчок по треку в списке выделяет его, а не включает; двойной щелчок запускает воспроизведение.
+settings-double-click-play-desc = Одиночный щелчок подсвечивает строку трека без входа в режим выбора; двойной щелчок (или щелчок по значку воспроизведения на обложке) запускает воспроизведение. Ctrl+щелчок, Shift+щелчок или кнопка «Выбрать» по-прежнему выделяют строки.
+settings-queue-up-next = Добавленные в очередь играют следующими
+settings-queue-up-next-desc = Ставит добавленные в очередь треки перед оставшимися треками плейлиста и автовоспроизведения в порядке добавления.
+settings-keep-queued-on-play = Сохранять очередь при запуске другого
+settings-keep-queued-on-play-desc = Оставляет треки, добавленные через «Играть следующим» или «Добавить в очередь», перед новым плейлистом, альбомом или треком вместо их очистки.
+settings-hide-disconnected-outputs = Скрывать недоступные аудиовыходы
+settings-hide-disconnected-outputs-desc = Скрывает отключённые аудиовыходы HDMI и DisplayPort, к которым не подключён монитор.
 settings-hide-explicit-songs = Скрывать треки с пометкой E
 settings-hide-explicit-songs-desc = Убирает треки с пометкой E из списков, поиска, очереди и автовоспроизведения. Текущий трек доиграет до конца.
 settings-hidden-artists = Скрытые исполнители
@@ -203,7 +228,7 @@ settings-0-db = 0 дБ
 ## Speed and effects
 
 settings-playback-speed = Скорость и эффекты
-settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, в другой тональности или с реверберацией — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске Aeri, кроме запомненных треков.
+settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, в другой тональности, с реверберацией или усиленными басами — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске Aeri, кроме запомненных треков.
 settings-speed = Скорость
 settings-podcast-speed = Скорость подкастов
 settings-podcast-speed-desc = Выпуски подкастов воспроизводятся с этой скоростью, и она сохраняется при повторном запуске Aeri. Скорость на панели плеера меняет её во время воспроизведения выпуска.
@@ -217,7 +242,9 @@ settings-reverb-room-size = Размер помещения
 settings-reverb-room = Комната
 settings-reverb-hall = Зал
 settings-reverb-big-hall = Большой зал
+settings-bass-desc = Усиливает низкие частоты поверх эквалайзера. Слышите только вы — на загруженные файлы это не влияет.
 settings-playback-speed-jam-note = При совместном прослушивании скорость возвращается к обычной, чтобы все слышали одну и ту же песню.
+settings-playback-speed-phone-note = Сейчас музыка играет на телефоне — с его скоростью и без этих эффектов. Они вернутся, когда воспроизведение переключится на этот компьютер.
 settings-remembered-songs = Запомненные треки
 settings-remembered-eq = Эквалайзер: { $preset }
 settings-remembered-forget = Забыть
@@ -277,6 +304,8 @@ settings-skip-non-music-parts-desc = Пропускает разговоры, с
 
 settings-romanization = Транслитерация латиницей
 settings-romanization-desc = Отображает японский, корейский, китайский, кириллицу и другие письменности латинскими буквами. Синхронизируется с текстом при наличии таймингов у источника.
+settings-skip-romanization = Не транслитерировать эти языки
+settings-skip-romanization-desc = Сохранять оригинальную письменность, когда источник текста определяет один из этих языков. Перевод продолжает работать.
 settings-roman-only = Только транслитерация текста
 settings-roman-only-desc = Показывать транслитерацию вместо каждой строки. Оставлять оригинал, если транслитерации нет.
 settings-translation = Перевод
@@ -347,12 +376,16 @@ settings-accent-coloured-controls = Акцентный цвет элементо
 settings-accent-coloured-controls-desc = Окрашивает кнопку воспроизведения и регулятор громкости в цвет акцента, как полосу прогресса.
 settings-always-show-seek-knob = Всегда показывать бегунок воспроизведения
 settings-always-show-seek-knob-desc = В темах с бегунком он остаётся виден, даже если курсор находится вне полосы прогресса.
+settings-waveform-seek-bar = Волновая полоса прокрутки
+settings-waveform-seek-bar-desc = Показывает громкость по ходу трека поверх линии прогресса в «Сейчас играет» и в других местах при наведении на линию. Появляется после загрузки трека.
 settings-quality-badge = Качество рядом с названием трека
 settings-quality-badge-desc = Показывать значок качества звука рядом с названием трека, а не в заголовке «Сейчас играет».
 settings-centered-search-bar = Строка поиска по центру
 settings-centered-search-bar-desc = Размещает поле поиска посередине верхней панели, а не рядом с кнопками навигации.
 settings-artist-column = Столбец исполнителя в списках треков
 settings-artist-column-desc = Показывать исполнителей в отдельном столбце на широких списках треков, а не под названием.
+settings-playlist-track-numbers = Номера треков в плейлистах
+settings-playlist-track-numbers-desc = Показывает порядковый номер каждого трека слева от его обложки в плейлистах.
 settings-hide-covers = Скрыть обложки
 settings-hide-covers-desc = Оставляет каждую обложку нейтральной плиткой и не загружает изображения, чтобы фон и акцентные цвета брались из темы, а не из трека.
 settings-animated-background = Анимированный фон
@@ -367,8 +400,14 @@ settings-brighter = Светлее
 settings-darker = Темнее
 settings-animation-speed = Скорость анимации
 settings-animation-speed-desc = Насколько быстро перемещаются и появляются страницы, меню и панели. Текст песни остаётся в такт музыке. 100% — значение темы по умолчанию.
+settings-high-refresh = Высокая частота обновления
+settings-high-refresh-desc = Воспроизведение и анимации работают с частотой обновления экрана, например 120 кадров/с. Потребляет больше энергии, пока окно видно.
 settings-smooth-scrolling = Плавная прокрутка
 settings-smooth-scrolling-desc = Щелчки колёсика мыши прокручиваются плавно. Если выключить, каждый щелчок прокручивает сразу. Тачпады работают одинаково в обоих случаях.
+settings-always-show-scrollbars = Всегда показывать полосы прокрутки
+settings-always-show-scrollbars-desc = Показывать полосы прокрутки даже в темах, которые их скрывают.
+settings-compact-collection-actions = Компактные кнопки в заголовке плейлиста
+settings-compact-collection-actions-desc = Использует кнопки-значки для Библиотеки и Загрузки, переносит «Выбрать» и «Радио» в дополнительное меню и выносит поиск и «Сортировать» в отдельную строку над треками.
 settings-rubber-band-scrolling = Прокрутка с отскоком
 settings-rubber-band-scrolling-desc = Страница уходит за верх или низ и возвращается. Если выключить, она останавливается на краях.
 settings-flat-background = Плоский фон
@@ -376,6 +415,10 @@ settings-flat-background-desc = Один цвет за страницами и �
 settings-flat-background-colour = Цвет фона
 settings-frosted-glass = Матовое стекло
 settings-frosted-glass-desc = В подходящих темах меню и плавающие панели размывают фон под собой. Без эффекта они чуть менее прозрачны.
+settings-up-next-beside-lyrics = Очередь рядом с текстом
+settings-up-next-beside-lyrics-desc = В «Сейчас играет» кнопки «Текст» и «Очередь» (и клавиши L и Q) могут быть включены одновременно, показывая очередь в столбце рядом с текстом. Требуется широкое окно и тема, показывающая обложку рядом с текстом.
+settings-lyrics-hide-bar = Скрывать панель плеера при показе текста
+settings-lyrics-hide-bar-desc = В «Сейчас играет» панель уходит, пока отображается текст. Наведите курсор на нижний край окна, чтобы вернуть её.
 settings-classic-title-bar = Классическая строка заголовка
 settings-classic-title-bar-desc = Квадратные кнопки окна в правом верхнем углу, а не в вырезе. Кнопки «Сейчас играет» и кнопка аккаунта рядом с ними.
 settings-pulse-with-the-music = Пульсация в такт музыке
@@ -408,7 +451,6 @@ settings-auto-mini-player-desc = Когда вы переходите в дру�
 settings-pill-mini-player = Мини-плеер в форме капсулы
 settings-mini-autohide = Скрывать управление само
 settings-mini-swipe = Смахнуть в угол
-settings-mini-swipe-desc = Смахивание двумя пальцами по тачпаду над мини-плеером отправляет его в угол экрана, а не меняет громкость.
 settings-mini-autohide-desc = В режиме текста верхняя панель и управление плеером уходят, остаются только слова. Они возвращаются, когда вы наводите на мини-плеер.
 settings-mini-next-line = Показывать следующую строку текста
 settings-mini-next-line-desc = Показывает следующую строку под текущей более тусклым цветом, когда обе помещаются.
@@ -456,6 +498,69 @@ settings-app-icon-warp = Искажение
 
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Разрешает плагину Stream Deck на этом компьютере управлять воспроизведением.
+settings-stream-deck-playlists = Управление плейлистами
+settings-stream-deck-playlists-desc = Разрешить плагину Stream Deck или другому контроллеру получать список ваших плейлистов и добавлять в них треки.
+settings-link-phone = Aeri на телефоне
+settings-link = Aeri Link
+settings-link-desc = Слушайте музыку на этом компьютере или подключённом телефоне, управляйте одним устройством с другого и держите их синхронизированными в домашней сети.
+settings-link-pair = Подключить телефон
+settings-link-pair-desc = Получите код для ввода на телефоне. Оба устройства должны быть в одной сети.
+settings-link-show-code = Показать код
+settings-link-paired = Подключено к { $name }.
+settings-link-here-now = Подключено сейчас
+settings-link-here-moment = Был в сети только что
+settings-link-here-minutes =
+    { $count ->
+        [one] Был в сети { $count } минуту назад
+        [few] Был в сети { $count } минуты назад
+        [many] Был в сети { $count } минут назад
+       *[other] Был в сети { $count } минуты назад
+    }
+settings-link-here-hours =
+    { $count ->
+        [one] Был в сети { $count } час назад
+        [few] Был в сети { $count } часа назад
+        [many] Был в сети { $count } часов назад
+       *[other] Был в сети { $count } часа назад
+    }
+settings-link-here-days =
+    { $count ->
+        [one] Был в сети { $count } день назад
+        [few] Был в сети { $count } дня назад
+        [many] Был в сети { $count } дней назад
+       *[other] Был в сети { $count } дня назад
+    }
+settings-link-forget = Забыть
+settings-link-not-forgotten = Не удалось окончательно забыть { $name }, поэтому устройство появится снова при следующем запуске Aeri.
+settings-link-your-phone = Ваш телефон
+settings-link-open-there = Откройте на нём Aeri для подключения
+settings-link-reconnecting = Переподключение…
+settings-link-reconnecting-to = Переподключение к { $name }…
+settings-link-not-moved = Не удалось перенести воспроизведение на { $name }
+settings-link-not-back = Не удалось вернуть воспроизведение с { $name }
+settings-link-cant-play = { $name } не может воспроизводить файлы с этого компьютера
+settings-link-their-song = Трек на { $name }
+settings-link-share-sources = Поделиться моими источниками с { $name }
+settings-link-share-sources-desc = Отправляет адреса ваших источников вместе со всеми ключами в них на { $name } по зашифрованному соединению.
+settings-link-share-sources-left-out =
+    { $count ->
+        [one] { $count } источник на самом этом компьютере не включён.
+        [few] { $count } источника на самом этом компьютере не включены.
+        [many] { $count } источников на самом этом компьютере не включены.
+       *[other] { $count } источника на самом этом компьютере не включены.
+    }
+settings-link-sources-added =
+    { $count ->
+        [one] Добавлен { $count } источник с { $name }. Он включён, но не используется для загрузок.
+        [few] Добавлены { $count } источника с { $name }. Они включены, но не используются для загрузок.
+        [many] Добавлено { $count } источников с { $name }. Они включены, но не используются для загрузок.
+       *[other] Добавлено { $count } источников с { $name }. Они включены, но не используются для загрузок.
+    }
+settings-link-share-plays = Делиться историей прослушивания с { $name }
+settings-link-share-plays-desc = Отправляет прослушивания из вашей истории на { $name } и принимает его историю по зашифрованному соединению. Выключено, пока вы не включите настройку здесь и на { $name }, так как объединённую историю сложно разделить обратно.
+settings-link-sync = Синхронизировать сейчас
+settings-link-sync-desc = Отправить на телефоны здешние изменения и запросить тамошние прямо сейчас, не дожидаясь автоматической синхронизации.
+settings-link-sync-done = Всё синхронизируемое проверено, телефоны уведомлены.
 settings-lastfm-connected = Прослушивания записываются в профиль { $name }.
 settings-lastfm-allow = Разрешите доступ для Aeri на странице Last.fm, открывшейся в браузере.
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
@@ -509,10 +614,12 @@ settings-hidden-home-show = Показать
 ## Window
 
 settings-window = Окно
+settings-window-on-top = Поверх всех окон
+settings-window-on-top-desc = Полное окно остаётся поверх других окон. У мини-плеера есть своя настройка.
 settings-open-on = Страница при запуске
 settings-open-on-desc = Выбирает страницу при запуске. Для вкладок медиатеки, кроме загрузок, нужен вход. Без входа откроется главная.
 settings-home = Главная
-settings-close-to-tray-desc-linux = Оставляет значок в области уведомлений. Кнопка × скрывает окно, музыка продолжает играть. Щёлкните по значку, чтобы показать или скрыть окно, или откройте меню, чтобы показать, скрыть окно или выйти. На некоторых рабочих столах, например в GNOME, щелчок открывает меню. Щелчок по треку в системных элементах управления воспроизведением тоже возвращает окно. Ctrl+Q закрывает приложение.
+settings-close-to-tray-desc-linux = Оставляет значок в области уведомлений. Кнопка × скрывает окно, музыка продолжает играть. Щёлкните по значку, чтобы показать или скрыть окно, или откройте меню, чтобы показать, скрыть окно или выйти. На некоторых рабочих столах, например в GNOME, щелчок открывает меню. Колесо мыши над значком меняет громкость, если окружение рабочего стола передаёт это событие. Щелчок по треку в системных элементах управления воспроизведением тоже возвращает окно. Ctrl+Q закрывает приложение.
 settings-close-to-tray-desc = Оставляет значок в области уведомлений. Кнопка × скрывает окно, музыка продолжает играть. Щёлкните по значку, чтобы показать или скрыть окно, или щёлкните правой кнопкой, чтобы скрыть, показать окно или выйти.
 settings-close-to-tray = Сворачивать в область уведомлений
 settings-autostart = Открывать при входе в систему
@@ -581,6 +688,24 @@ settings-no-opus = Если у трека нет Opus
 settings-no-opus-desc = Некоторые треки есть только в AAC.
 settings-no-opus-aac = Сохранить в AAC
 settings-no-opus-skip = Пропустить
+settings-opus-as-ogg = Сохранять загрузки Opus как .ogg
+settings-opus-as-ogg-desc = Использовать расширение .ogg вместо .opus для лучшей совместимости с другими плеерами. Конвертация не выполняется; звук, обложка, метаданные и текст остаются прежними.
+settings-opus-as-ogg-prompt =
+    { $count ->
+        [one] Переименовать и { $count } существующий файл .opus в .ogg?
+        [few] Переименовать и { $count } существующих файла .opus в .ogg?
+        [many] Переименовать и { $count } существующих файлов .opus в .ogg?
+       *[other] Переименовать и { $count } существующих файлов .opus в .ogg?
+    }
+settings-opus-as-ogg-rename = Переименовать сейчас
+settings-opus-as-ogg-keep = Оставить как .opus
+settings-opus-as-ogg-renamed =
+    { $count ->
+        [one] Переименован { $count } файл .opus в .ogg.
+        [few] Переименовано { $count } файла .opus в .ogg.
+        [many] Переименовано { $count } файлов .opus в .ogg.
+       *[other] Переименовано { $count } файлов .opus в .ogg.
+    }
 
 ## Network
 
@@ -632,6 +757,18 @@ settings-proxy-timed-out = прокси не ответил вовремя.
 settings-proxy-sign-in-refused = прокси не принял имя пользователя или пароль.
 settings-proxy-not-found = не удалось найти адрес этого прокси.
 settings-proxy-restart-desc = Новая настройка прокси применяется при следующем запуске.
+settings-dns = DNS over HTTPS
+settings-dns-desc = Определять адреса серверов по HTTPS вместо системного DNS. Игнорируется при активном прокси.
+settings-dns-desc-macos = Определять адреса серверов по HTTPS вместо системного DNS. Игнорируется при активном прокси; окна входа в macOS по-прежнему используют системный DNS.
+settings-dns-system = Использовать системный DNS
+settings-dns-cloudflare = Cloudflare (1.1.1.1)
+settings-dns-google = Google (8.8.8.8)
+settings-dns-address = URL DNS-over-HTTPS
+settings-dns-custom-note = Любой адрес сервера DNS-over-HTTPS по стандарту RFC 8484 (https://).
+settings-dns-not-an-address = это не URL DNS-over-HTTPS, например https://1.1.1.1/dns-query
+settings-dns-scheme = используйте адрес https://
+settings-dns-no-host = в адресе должно быть имя хоста
+settings-dns-restart-desc = Новая настройка DNS начнёт действовать при следующем запуске.
 
 ## Storage
 
@@ -651,6 +788,7 @@ settings-audio-cache-limit = Место для прослушанных трек
 # How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
 settings-audio-cache-used = Использовано { $used } из { $limit }
 settings-history = Сохранять историю прослушивания
+settings-history-desc = Записывает, что и сколько вы слушаете, для вашей статистики. Остаётся на этом компьютере, если вы не делитесь ею с телефоном через Aeri Link. При выключении новые записи не ведутся.
 settings-history-data = История прослушивания
 settings-clear-history = Очистить историю
 settings-export-history = Экспортировать историю

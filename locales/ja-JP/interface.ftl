@@ -45,6 +45,7 @@ ui-duration-minutes = { $minutes } 分
 ui-duration-minutes-seconds = { $minutes } 分 { $seconds } 秒
 ui-duration-hours = { $hours } 時間
 ui-duration-hours-minutes = { $hours } 時間 { $minutes } 分
+ui-upload-date = アップロード日
 ui-now-playing = 再生中
 ui-open-now-playing = 再生中画面を開く
 ui-close-now-playing = 再生中画面を閉じる
@@ -124,5 +125,6 @@ ui-custom-order = カスタム順
 ui-newest-first = 新しい順
 ui-oldest-first = 古い順
 ui-recent = 最近
+ui-most-played = 再生回数が多い順
 
 ui-preview-album-cover = アルバムのカバー画像を表示

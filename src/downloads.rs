@@ -23,7 +23,7 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lyrics::{LyricsSet, Provider};
+use crate::lyrics::{Lyrics, LyricsSet, Provider};
 use crate::model::Track;
 use crate::stream::Shared;
 
@@ -1405,6 +1405,15 @@ pub fn saved_lyrics(video_id: &str) -> Option<(LyricsSet, u32)> {
     read_saved(&lyrics_file(video_id)?).map(|s| (s.set, s.version))
 }
 
+/// The Musixmatch lyrics a downloaded song kept from when it was a source, if it
+/// kept any. No source brings them any more, so they're kept alongside an automatic
+/// look's lyrics when those are saved for the song (`keeping_saved_musixmatch`), and
+/// old kept lyrics are judged by what shows with them (`lyrics::shown_lyrics`).
+/// Disk work.
+pub fn saved_musixmatch(video_id: &str) -> Option<Lyrics> {
+    saved_lyrics(video_id)?.0.get(Provider::MusixmatchSaved).cloned()
+}
+
 /// How long ago a downloaded song's lyrics were last saved. None when unknown, or when
 /// the file is dated later than now (the clock was put back): they're looked up again.
 pub fn saved_lyrics_age(video_id: &str) -> Option<std::time::Duration> {
@@ -1461,15 +1470,8 @@ fn save_files(audio: &Path, file: &Path, video_id: &str, set: &LyricsSet, old: b
 /// on them with it. Call with `WRITING` held, so what's read is what this write
 /// replaces.
 fn keeping_saved_musixmatch(file: &Path, set: &LyricsSet) -> LyricsSet {
-    if set.get(Provider::MusixmatchSaved).is_some() {
-        return set.clone();
-    }
-    let Some(saved) = read_saved(file).and_then(|saved| saved.set.get(Provider::MusixmatchSaved).cloned()) else {
-        return set.clone();
-    };
-    let mut sources = set.sources.clone();
-    sources.push(saved);
-    LyricsSet::new(sources, set.incomplete)
+    let saved = read_saved(file).and_then(|saved| saved.set.get(Provider::MusixmatchSaved).cloned());
+    set.with_saved_musixmatch(saved.as_ref())
 }
 
 /// The version lyrics are saved at: old ones (see `save_lyrics_if`) stay at 0, so
@@ -1602,6 +1604,7 @@ pub fn chosen_source(video_id: &str, set: &LyricsSet) -> Option<Provider> {
     let c = CHOICE.read().unwrap();
     crate::lyrics::choose(&c.order, &c.pins, video_id, set)
 }
+
 
 fn tag_key(source: Option<Provider>) -> String {
     source.map_or("", |p| p.key()).to_owned()

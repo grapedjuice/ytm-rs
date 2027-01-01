@@ -406,15 +406,30 @@ impl LyricsSet {
     }
 
     /// Whether lyrics looked up before LRCLib's word-timed ones were a source are worth
-    /// looking up again for them: they don't hold LRCLib's, and what shows (`shown` says
-    /// which source does) isn't word-timed either, so a fresh look could change what
-    /// shows. Otherwise it wouldn't, and sparing it spares the lyrics service. What
-    /// shows is judged by its own timing, not its source's: saved Musixmatch lyrics
-    /// can be word-timed, though their source no longer says so, and a rich source's
-    /// can come back line-timed.
-    pub fn missing_lrclib_word(&self, shown: Option<Provider>) -> bool {
-        self.get(Provider::LrclibWord).is_none()
-            && !shown.and_then(|p| self.get(p)).is_some_and(|l| l.sync == Sync::Word)
+    /// looking up again for them: they don't hold LRCLib's, and the lyrics that show
+    /// (`shown`, which may be a downloaded song's saved Musixmatch lyrics kept
+    /// alongside these rather than in them) aren't word-timed either, so a fresh look
+    /// could change what shows. Otherwise it wouldn't, and sparing it spares the
+    /// lyrics service. What shows is judged by its own timing, not its source's:
+    /// saved Musixmatch lyrics can be word-timed, though their source no longer says
+    /// so, and a rich source's can come back line-timed.
+    pub fn missing_lrclib_word(&self, shown: Option<&Lyrics>) -> bool {
+        self.get(Provider::LrclibWord).is_none() && !shown.is_some_and(|l| l.sync == Sync::Word)
+    }
+
+    /// `self` with a downloaded song's saved Musixmatch lyrics kept in it, unless it
+    /// already holds them: no source brings them any more, so an automatic look's
+    /// set never does, and saving it as it came would drop the ones the song kept
+    /// from when Musixmatch was a source, and a pick on them with it.
+    pub fn with_saved_musixmatch(&self, saved: Option<&Lyrics>) -> LyricsSet {
+        match saved {
+            Some(saved) if self.get(Provider::MusixmatchSaved).is_none() => {
+                let mut sources = self.sources.clone();
+                sources.push(saved.clone());
+                LyricsSet::new(sources, self.incomplete)
+            }
+            _ => self.clone(),
+        }
     }
 
     /// Unison lyrics saved before they carried its credit get one crediting Unison alone,
@@ -454,6 +469,18 @@ pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
 pub fn choose(order: &[(Provider, bool)], pins: &HashMap<String, Provider>, video_id: &str, set: &LyricsSet) -> Option<Provider> {
     let available = available(order, set);
     pins.get(video_id).filter(|p| available.contains(p)).copied().or_else(|| available.first().copied())
+}
+
+/// The lyrics that show when `set` is kept for `video_id` with a downloaded song's
+/// saved Musixmatch lyrics (`saved_musixmatch`, which no source brings any more) kept
+/// alongside it, as saving `set` for that song would leave it: `chosen` says which
+/// source shows. Old kept lyrics are judged by this, not by `set` alone: a pick on
+/// line-timed saved Musixmatch lyrics shows those over word-timed ones in `set`, so
+/// `set` sparing the fresh look for LRCLib's word-timed lyrics would skip it every
+/// play, the saved lyrics staying old each time they are saved again.
+pub(crate) fn shown_lyrics(video_id: &str, set: &LyricsSet, saved_musixmatch: Option<&Lyrics>, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<Lyrics> {
+    let kept = set.with_saved_musixmatch(saved_musixmatch);
+    chosen(video_id, &kept).and_then(|p| kept.get(p).cloned())
 }
 
 /// Parse a user-supplied local `.lrc` or plain-text lyrics file.
@@ -724,15 +751,18 @@ impl Client {
     /// Every source's lyrics for a song: the Better Lyrics stream, Unison, LRCLib and
     /// `youtube` (YouTube Music's own, from `ytm::lyrics`) together. The `bool` says
     /// they are `old` (see `Recent`): kept from before LRCLib's word-timed lyrics were
-    /// a source, with no fresh look behind them.
-    pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<(LyricsSet, bool)> {
+    /// a source, with no fresh look behind them. `saved_musixmatch`: a downloaded
+    /// song's saved Musixmatch lyrics, kept alongside whatever this finds when it's
+    /// saved for the song, so old kept lyrics are judged by what shows with them
+    /// (`shown_lyrics`) rather than by the kept set alone.
+    pub async fn fetch(&self, q: &Query<'_>, saved_musixmatch: Option<&Lyrics>, youtube: impl Future<Output = anyhow::Result<(Vec<Lyrics>, bool)>>) -> anyhow::Result<(LyricsSet, bool)> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        if let Some(hit) = self.recent_hit(q.video_id, netease_on, crate::downloads::chosen_source) {
+        if let Some(hit) = self.recent_hit(q.video_id, netease_on, |id, set| shown_lyrics(id, set, saved_musixmatch, crate::downloads::chosen_source)) {
             return Ok(hit);
         }
         let kept = tokio::task::spawn_blocking({
-            let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
-            move || disk.load(&id, netease_on, crate::unix_secs())
+            let (disk, id, saved_musixmatch) = (self.disk.clone(), q.video_id.to_owned(), saved_musixmatch.cloned());
+            move || disk.load(&id, netease_on, crate::unix_secs(), |id, set| shown_lyrics(id, set, saved_musixmatch.as_ref(), crate::downloads::chosen_source))
         })
         .await
         .ok()
@@ -819,14 +849,14 @@ impl Client {
     }
 
     /// A replay's kept lyrics, unless they are old and what shows has changed since
-    /// they were kept (`shown` says which source does now): those go, and the play
+    /// they were kept (`shown` says which lyrics do now): those go, and the play
     /// looks again instead of the old set hiding LRCLib's word-timed lyrics.
-    fn recent_hit(&self, video_id: &str, netease_on: bool, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<(LyricsSet, bool)> {
+    fn recent_hit(&self, video_id: &str, netease_on: bool, shown: impl Fn(&str, &LyricsSet) -> Option<Lyrics>) -> Option<(LyricsSet, bool)> {
         let hit = {
             let recent = self.recent.lock().unwrap();
             recent.iter().find(|r| r.video_id == video_id && r.netease == netease_on).map(|r| (r.set.clone(), r.old))?
         };
-        if hit.1 && hit.0.missing_lrclib_word(shown(video_id, &hit.0)) {
+        if hit.1 && hit.0.missing_lrclib_word(shown(video_id, &hit.0).as_ref()) {
             self.recent.lock().unwrap().retain(|r| !(r.video_id == video_id && r.netease == netease_on));
             return None;
         }
@@ -2934,16 +2964,54 @@ mod incomplete_tests {
         let sources = vec![rich, Lyrics::new(Provider::LrclibSynced, parse_plain("a line"), None, vec![]).unwrap()];
         client.remember("old", false, &LyricsSet::new(sources.clone(), false), true);
         // Rich still shows: kept, and still old, so a download saving them keeps them so.
-        let hit = client.recent_hit("old", false, |_, _| Some(Provider::BLyricsRich)).unwrap();
+        let hit = client.recent_hit("old", false, |_, set| set.get(Provider::BLyricsRich).cloned()).unwrap();
         assert!(hit.1, "no fresh look behind them");
         // The listener puts the line-timed source first: the next play looks again,
         // and the old set is gone rather than hiding LRCLib's word-timed lyrics.
-        assert!(client.recent_hit("old", false, |_, _| Some(Provider::LrclibSynced)).is_none());
-        assert!(client.recent_hit("old", false, |_, _| Some(Provider::BLyricsRich)).is_none());
+        assert!(client.recent_hit("old", false, |_, set| set.get(Provider::LrclibSynced).cloned()).is_none());
+        assert!(client.recent_hit("old", false, |_, set| set.get(Provider::BLyricsRich).cloned()).is_none());
         // A fresh look's lyrics are kept whatever shows.
         client.remember("fresh", false, &LyricsSet::new(sources, false), false);
-        let hit = client.recent_hit("fresh", false, |_, _| Some(Provider::LrclibSynced)).unwrap();
+        let hit = client.recent_hit("fresh", false, |_, set| set.get(Provider::LrclibSynced).cloned()).unwrap();
         assert!(!hit.1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_lyrics_kept_for_replays_go_when_saved_musixmatch_lyrics_show_by_the_line() {
+        use super::{choose, parse_plain, shown_lyrics, Client, Lyrics, Provider, Sync};
+        use std::collections::HashMap;
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-musixmatch-{}", std::process::id()));
+        let client = Client::new(reqwest::Client::new(), &dir);
+        // Looked up before LRCLib's word-timed lyrics were a source, showing rich
+        // word-timed ones, and holding no Musixmatch lyrics: no source brings those
+        // any more, so a downloaded song's are kept alongside this set when it's
+        // saved for the song.
+        let mut rich = Lyrics::new(Provider::BLyricsRich, parse_plain("a line"), None, vec![]).unwrap();
+        rich.sync = Sync::Word;
+        let set = LyricsSet::new(vec![rich], false);
+        let musixmatch = |sync| {
+            let mut l = Lyrics::new(Provider::MusixmatchSaved, parse_plain("kept"), None, vec![]).unwrap();
+            l.sync = sync;
+            l
+        };
+        let order: Vec<_> = Provider::ALL.iter().map(|p| (*p, true)).collect();
+        let pins = HashMap::from([("old".to_owned(), Provider::MusixmatchSaved)]);
+        let shown = |saved: &Lyrics, pins: &HashMap<String, Provider>| {
+            let (order, pins, saved) = (order.clone(), pins.clone(), saved.clone());
+            move |id: &str, set: &LyricsSet| shown_lyrics(id, set, Some(&saved), |id, kept| choose(&order, &pins, id, kept))
+        };
+        client.remember("old", false, &set, true);
+        // Unpicked line-timed saved Musixmatch lyrics sit behind the rich ones that
+        // show, and picked word-timed ones show word-timed lyrics: either way the
+        // old set still spares the fresh look, and stays old.
+        assert!(client.recent_hit("old", false, shown(&musixmatch(Sync::Line), &HashMap::new())).is_some_and(|hit| hit.1));
+        assert!(client.recent_hit("old", false, shown(&musixmatch(Sync::Word), &pins)).is_some());
+        // A pick on line-timed ones shows those over the rich ones: the next play
+        // looks again for LRCLib's word-timed lyrics instead of the old set
+        // skipping that look every time, and the old set is gone.
+        assert!(client.recent_hit("old", false, shown(&musixmatch(Sync::Line), &pins)).is_none());
+        assert!(client.recent_hit("old", false, shown(&musixmatch(Sync::Word), &pins)).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -3851,17 +3919,17 @@ Two");
         // ones don't.
         let lyrics = |provider, sync| Lyrics { lines: vec![], sync, provider, language: None, songwriters: vec![], unison: None };
         let saved_word = LyricsSet::new(vec![lyrics(Provider::MusixmatchSaved, Sync::Word)], false);
-        assert!(!saved_word.missing_lrclib_word(Some(Provider::MusixmatchSaved)));
+        assert!(!saved_word.missing_lrclib_word(saved_word.get(Provider::MusixmatchSaved)));
         let saved_line = LyricsSet::new(vec![lyrics(Provider::MusixmatchSaved, Sync::Line)], false);
-        assert!(saved_line.missing_lrclib_word(Some(Provider::MusixmatchSaved)));
+        assert!(saved_line.missing_lrclib_word(saved_line.get(Provider::MusixmatchSaved)));
         // A rich source whose lyrics came back line-timed doesn't spare it either:
         // what shows isn't word-timed, whatever its source usually brings.
         let rich_line = LyricsSet::new(vec![lyrics(Provider::BLyricsRich, Sync::Line)], false);
-        assert!(rich_line.missing_lrclib_word(Some(Provider::BLyricsRich)));
+        assert!(rich_line.missing_lrclib_word(rich_line.get(Provider::BLyricsRich)));
         // Already holding LRCLib's word-timed lyrics settles it, whatever shows;
         // showing nothing doesn't.
         let held = LyricsSet::new(vec![lyrics(Provider::LrclibSynced, Sync::Line), lyrics(Provider::LrclibWord, Sync::Word)], false);
-        assert!(!held.missing_lrclib_word(Some(Provider::LrclibSynced)));
+        assert!(!held.missing_lrclib_word(held.get(Provider::LrclibSynced)));
         assert!(saved_line.missing_lrclib_word(None));
     }
 

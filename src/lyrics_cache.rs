@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::lyrics::{LyricsSet, Provider};
+use crate::lyrics::{Lyrics, LyricsSet};
 
 /// Bumped when what an entry holds changes, so old entries read as misses (`Entry::current`).
 const VERSION: u32 = 3;
@@ -37,13 +37,14 @@ impl Entry {
     /// Version 1 is from before YouTube Music's own lyrics came with times, and version 2
     /// from before LRCLib's word-timed lyrics were a source: an entry of either can be
     /// missing lyrics a fresh look would find, and would hide them for the whole TTL.
-    /// Only a song that shows no word-timed lyrics (`shown` says which source does) is
-    /// looked up again for them, to spare the lyrics service. An entry that already holds
-    /// LRCLib's word-timed lyrics (saved after they arrived, before the version moved)
-    /// is kept whatever it shows.
-    fn current(&self, shown: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> bool {
+    /// Only a song that shows no word-timed lyrics (`shown` says which lyrics do,
+    /// a downloaded song's saved Musixmatch lyrics kept alongside the entry
+    /// included) is looked up again for them, to spare the lyrics service. An entry
+    /// that already holds LRCLib's word-timed lyrics (saved after they arrived,
+    /// before the version moved) is kept whatever it shows.
+    fn current(&self, shown: impl Fn(&str, &LyricsSet) -> Option<Lyrics>) -> bool {
         self.version == VERSION
-            || (self.version == 1 || self.version == 2) && !self.set.missing_lrclib_word(shown(&self.video_id, &self.set))
+            || (self.version == 1 || self.version == 2) && !self.set.missing_lrclib_word(shown(&self.video_id, &self.set).as_ref())
     }
 }
 
@@ -137,13 +138,15 @@ impl DiskCache {
     /// The kept lyrics (`Some(empty)` for a kept "no lyrics"), unless there are none, they've
     /// expired or the file can't be read. The `bool` says the entry is from before LRCLib's
     /// word-timed lyrics were a source, kept only because a fresh look wouldn't change what
-    /// shows: whoever keeps or saves them keeps that with them. Blocking IO: call from
+    /// shows: whoever keeps or saves them keeps that with them. `shown` says which
+    /// lyrics show when an old entry is kept for the song, its saved Musixmatch
+    /// lyrics included (`lyrics::shown_lyrics`). Blocking IO: call from
     /// `spawn_blocking`.
-    pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<(LyricsSet, bool)> {
+    pub fn load(&self, video_id: &str, netease: bool, now: u64, shown: impl Fn(&str, &LyricsSet) -> Option<Lyrics>) -> Option<(LyricsSet, bool)> {
         let path = self.file(video_id, netease)?;
         let bytes = std::fs::read(&path).ok()?;
         let entry = match decode::<Entry>(&bytes) {
-            Some(e) if e.current(crate::downloads::chosen_source) && e.video_id == video_id && e.netease == netease => e,
+            Some(e) if e.current(shown) && e.video_id == video_id && e.netease == netease => e,
             // A file of another version or that doesn't read is no use to anyone.
             _ => {
                 log::debug!("lyrics cache: {video_id} unreadable or old, dropped");
@@ -187,7 +190,8 @@ impl DiskCache {
         let (evicted, total) = crate::cache::trim(&self.dir, ".json.gz", cap, |path, _| {
             std::fs::read(path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
                 let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
-                !en.current(crate::downloads::chosen_source) || now.saturating_sub(en.saved) >= ttl
+                !en.current(|id, set| crate::lyrics::shown_lyrics(id, set, crate::downloads::saved_musixmatch(id).as_ref(), crate::downloads::chosen_source))
+                    || now.saturating_sub(en.saved) >= ttl
             })
         });
         if evicted > 0 {
@@ -212,7 +216,7 @@ fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lyrics::{Line, Lyrics, Sync, SyncKind};
+    use crate::lyrics::{Line, Lyrics, Provider, Sync, SyncKind};
     use std::time::SystemTime;
 
     const FOUND: u64 = 1000;
@@ -222,6 +226,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ytm-rs-lyrics-cache-test-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         DiskCache::new(root.join("lyrics_cache"), root.join("lyrics_custom"), FOUND, NONE)
+    }
+
+    /// The lyrics that show, by the listener's choice as it stands.
+    fn shown(video_id: &str, set: &LyricsSet) -> Option<Lyrics> {
+        crate::downloads::chosen_source(video_id, set).and_then(|p| set.get(p).cloned())
     }
 
     fn set(text: &str) -> LyricsSet {
@@ -237,12 +246,12 @@ mod tests {
     fn stores_then_loads() {
         let c = cache("roundtrip");
         c.store("abc_DEF-123", false, &set("hello"), 10);
-        let (got, old) = c.load("abc_DEF-123", false, 20).unwrap();
+        let (got, old) = c.load("abc_DEF-123", false, 20, shown).unwrap();
         assert_eq!(text(&got), "hello");
         assert!(!old, "just stored, at the current version");
         // Another NetEase setting is another entry.
-        assert!(c.load("abc_DEF-123", true, 20).is_none());
-        assert!(c.load("other", false, 20).is_none());
+        assert!(c.load("abc_DEF-123", true, 20, shown).is_none());
+        assert!(c.load("other", false, 20, shown).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -251,10 +260,10 @@ mod tests {
         let c = cache("expired");
         c.store("found", false, &set("x"), 0);
         c.store("none", false, &LyricsSet::default(), 0);
-        assert!(c.load("found", false, FOUND - 1).is_some());
-        assert!(c.load("none", false, NONE - 1).is_some());
-        assert!(c.load("found", false, FOUND).is_none());
-        assert!(c.load("none", false, NONE).is_none());
+        assert!(c.load("found", false, FOUND - 1, shown).is_some());
+        assert!(c.load("none", false, NONE - 1, shown).is_some());
+        assert!(c.load("found", false, FOUND, shown).is_none());
+        assert!(c.load("none", false, NONE, shown).is_none());
         // They were deleted when met.
         assert!(!c.file("found", false).unwrap().exists());
         let _ = std::fs::remove_dir_all(&c.dir);
@@ -264,10 +273,10 @@ mod tests {
     fn no_lyrics_is_served_within_its_ttl() {
         let c = cache("negative");
         c.store("none", false, &LyricsSet::default(), 0);
-        let (got, _) = c.load("none", false, NONE - 1).expect("a kept 'no lyrics'");
+        let (got, _) = c.load("none", false, NONE - 1, shown).expect("a kept 'no lyrics'");
         assert!(got.sources.is_empty());
         // The longer wait is for lyrics that were found, not for these.
-        assert!(c.load("none", false, NONE + 1).is_none());
+        assert!(c.load("none", false, NONE + 1, shown).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -276,17 +285,17 @@ mod tests {
         let c = cache("corrupt");
         std::fs::create_dir_all(&c.dir).unwrap();
         std::fs::write(c.file("bad", false).unwrap(), b"not gzip at all").unwrap();
-        assert!(c.load("bad", false, 0).is_none());
+        assert!(c.load("bad", false, 0, shown).is_none());
         // Valid gzip around something that isn't an entry.
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         gz.write_all(b"{\"version\":1}").unwrap();
         std::fs::write(c.file("bad2", false).unwrap(), gz.finish().unwrap()).unwrap();
-        assert!(c.load("bad2", false, 0).is_none());
+        assert!(c.load("bad2", false, 0, shown).is_none());
         std::fs::write(c.file("empty", false).unwrap(), b"").unwrap();
-        assert!(c.load("empty", false, 0).is_none());
+        assert!(c.load("empty", false, 0, shown).is_none());
         // And it still stores over them.
         c.store("bad", false, &set("fine"), 0);
-        assert!(c.load("bad", false, 1).is_some());
+        assert!(c.load("bad", false, 1, shown).is_some());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -296,7 +305,7 @@ mod tests {
         std::fs::create_dir_all(&c.dir).unwrap();
         let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, set: set("x") };
         std::fs::write(c.file("v", false).unwrap(), encode(&old).unwrap()).unwrap();
-        assert!(c.load("v", false, 1).is_none());
+        assert!(c.load("v", false, 1, shown).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -322,21 +331,23 @@ mod tests {
         };
         // Line-timed LRCLib lyrics from before its word-timed ones were read: looked up again.
         keep("lrclib-line", 2, Provider::LrclibSynced);
-        assert!(c.load("lrclib-line", false, 1).is_none());
+        assert!(c.load("lrclib-line", false, 1, shown).is_none());
         // Plain lyrics likewise, of either old version.
         keep("plain", 1, Provider::YoutubePlain);
-        assert!(c.load("plain", false, 1).is_none());
+        assert!(c.load("plain", false, 1, shown).is_none());
         // Already showing word-timed lyrics: kept, to spare the lyrics service, but
         // still old: saving them for a download mustn't mark them freshly looked up.
         keep("rich", 2, Provider::BLyricsRich);
-        let (got, old) = c.load("rich", false, 1).unwrap();
+        let (got, old) = c.load("rich", false, 1, shown).unwrap();
         assert!(!got.sources.is_empty() && old);
         // The sweep goes by the same.
         keep("lrclib-line", 2, Provider::LrclibSynced);
         c.sweep_to(1, u64::MAX);
         assert!(c.file("rich", false).unwrap().exists() && !c.file("lrclib-line", false).unwrap().exists());
         // Word-timed lyrics the listener puts after line-timed ones aren't what shows.
-        assert!(!entry("both", 2, Provider::BLyricsRich).current(|_, _| Some(Provider::LrclibSynced)));
+        let mut line = set("x").sources.remove(0);
+        line.provider = Provider::LrclibSynced;
+        assert!(!entry("both", 2, Provider::BLyricsRich).current(|_, _| Some(line.clone())));
         // An entry already holding LRCLib's word-timed lyrics is kept whatever it shows.
         let mut set = set("x");
         set.sources[0].provider = Provider::LrclibSynced;
@@ -345,7 +356,31 @@ mod tests {
         word.sync = Sync::Word;
         set.sources.push(word);
         let held = Entry { version: 2, saved: 0, video_id: "held".to_owned(), netease: false, set };
-        assert!(held.current(|_, _| Some(Provider::LrclibSynced)));
+        assert!(held.current(|_, _| Some(line.clone())));
+        // A downloaded song's saved Musixmatch lyrics are kept alongside an entry
+        // when it's saved for the song, so they're what the entry is judged by: a
+        // pick on line-timed ones shows those over the entry's word-timed lyrics,
+        // and the entry is looked up again for LRCLib's instead of skipping that
+        // look every play. Word-timed ones, or unpicked line-timed ones behind the
+        // word-timed lyrics, still spare it.
+        let musixmatch = |sync| Lyrics {
+            lines: vec![Line { start: 1000, dur: 2000, text: "kept".to_owned(), ..Default::default() }],
+            sync,
+            provider: Provider::MusixmatchSaved,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        let order: Vec<_> = Provider::ALL.iter().map(|p| (*p, true)).collect();
+        let pins = std::collections::HashMap::from([("rich".to_owned(), Provider::MusixmatchSaved)]);
+        let shown = |saved: &Lyrics, pins: &std::collections::HashMap<String, Provider>| {
+            let (order, pins, saved) = (order.clone(), pins.clone(), saved.clone());
+            move |id: &str, set: &LyricsSet| crate::lyrics::shown_lyrics(id, set, Some(&saved), |id, kept| crate::lyrics::choose(&order, &pins, id, kept))
+        };
+        keep("rich", 2, Provider::BLyricsRich);
+        assert!(c.load("rich", false, 1, shown(&musixmatch(Sync::Line), &std::collections::HashMap::new())).is_some_and(|(_, old)| old));
+        assert!(c.load("rich", false, 1, shown(&musixmatch(Sync::Word), &pins)).is_some());
+        assert!(c.load("rich", false, 1, shown(&musixmatch(Sync::Line), &pins)).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -424,7 +459,7 @@ mod tests {
 
         // Sweep with zero cap and far-future timestamp wipes the TTL/LRU cache...
         c.sweep_to(FOUND + 10_000, 0);
-        assert!(c.load("cached", false, FOUND + 10_000).is_none());
+        assert!(c.load("cached", false, FOUND + 10_000, shown).is_none());
         assert!(!c.file("cached", false).unwrap().exists());
 
         // ...while custom lyrics remain intact.

@@ -2133,7 +2133,12 @@ impl Backend {
                             Resp::Lyrics { video_id: track.id, lyrics, custom, edit }
                         }
                         Ok(true) => {
-                            let (set, old) = self.fetch_lyrics(&track).await;
+                            // A reset keeps a downloaded song's saved Musixmatch lyrics
+                            // alongside what this finds, so old kept lyrics are judged
+                            // by what shows with them, as in `lyrics_for`.
+                            let id = track.id.clone();
+                            let saved_musixmatch = tokio::task::spawn_blocking(move || crate::downloads::saved_musixmatch(&id)).await.ok().flatten();
+                            let (set, old) = self.fetch_lyrics(&track, saved_musixmatch.as_ref()).await;
                             let (store, id, keep) = (self.lyrics.clone(), track.id.clone(), set.clone());
                             let reset = tokio::task::spawn_blocking(move || {
                                 let edits = lyrics_edits();
@@ -3175,7 +3180,7 @@ impl Backend {
             return (custom_set, true);
         }
         if crate::downloads::path(&t.id).is_none() {
-            return (self.fetch_lyrics(t).await.0, false);
+            return (self.fetch_lyrics(t, None).await.0, false);
         }
         let (saved, age) = tokio::task::spawn_blocking({
             let id = t.id.clone();
@@ -3202,6 +3207,11 @@ impl Backend {
             }
             saved => saved.map(|(set, _)| set),
         };
+        // Kept alongside what the look finds when it's saved for the song, so old
+        // kept lyrics are judged by what shows with them: a pick on line-timed
+        // saved Musixmatch lyrics mustn't let a word-timed cache entry skip the
+        // look for LRCLib's word-timed lyrics every play.
+        let saved_musixmatch = saved.as_ref().and_then(|set| set.get(lyrics::Provider::MusixmatchSaved).cloned());
         let video_id = t.id.clone();
         let (this, t) = (self.clone(), t.clone());
         // A save or reset after the look started wins over what it finds.
@@ -3209,7 +3219,7 @@ impl Backend {
         let id = t.id.clone();
         let started = tokio::task::spawn_blocking(move || lyrics_edit_now(&lyrics_edits(), &id)).await.unwrap_or_default();
         let fresh = tokio::spawn(async move {
-            let (set, old) = this.fetch_lyrics(&t).await;
+            let (set, old) = this.fetch_lyrics(&t, saved_musixmatch.as_ref()).await;
             let keep = set.clone();
             let store = this.lyrics.clone();
             // Custom lyrics saved meanwhile stay: checked once it's this write's turn.
@@ -3255,8 +3265,10 @@ impl Backend {
     }
 
     /// A song's lyrics, and whether they are old ones kept from the cache with no
-    /// fresh look behind them (see `lyrics::Client::fetch`).
-    async fn fetch_lyrics(&self, t: &Track) -> (LyricsSet, bool) {
+    /// fresh look behind them (see `lyrics::Client::fetch`). `saved_musixmatch`: a
+    /// downloaded song's saved Musixmatch lyrics, kept alongside what this finds
+    /// when it's saved for the song.
+    async fn fetch_lyrics(&self, t: &Track, saved_musixmatch: Option<&lyrics::Lyrics>) -> (LyricsSet, bool) {
         let artist = t.artist_line();
         let (bare_song, main_artist) = ytm::lyrics_names(t);
         let query = lyrics::Query {
@@ -3271,7 +3283,7 @@ impl Backend {
             bare_song: &bare_song,
             main_artist: &main_artist,
         };
-        let (mut set, old) = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id, query.duration.unwrap_or(0) as i32 * 1000)).await.unwrap_or_else(|e| {
+        let (mut set, old) = self.lyrics.fetch(&query, saved_musixmatch, ytm::lyrics(&self.api, &t.id, query.duration.unwrap_or(0) as i32 * 1000)).await.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
             (LyricsSet { incomplete: true, ..Default::default() }, false)
         });
@@ -6907,7 +6919,7 @@ fn saved_lyrics_current(saved: &LyricsSet, version: u32, age: Option<std::time::
         && !saved.incomplete
         && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
         && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
-        && (version >= crate::downloads::SAVED_LYRICS_VERSION || !saved.missing_lrclib_word(shown))
+        && (version >= crate::downloads::SAVED_LYRICS_VERSION || !saved.missing_lrclib_word(shown.and_then(|p| saved.get(p))))
 }
 
 #[cfg(test)]

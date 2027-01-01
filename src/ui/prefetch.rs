@@ -114,19 +114,22 @@ pub fn finish(ctx: &egui::Context, id: egui::Id, offset: f32) {
     forward(ctx, id, offset);
     let Some(Ahead { mut wanted, .. }) = with(ctx, Option::take) else { return };
     wanted.sort_by(|a, b| a.away.total_cmp(&b.away));
-    let mut loading = std::collections::HashSet::new();
+    let pending = |url: &str, px: u32| matches!(egui::Image::new(url).load_for_size(ctx, Vec2::splat(px as f32)), Ok(egui::load::TexturePoll::Pending { .. }));
+    // Ones from earlier frames still take a download each, also once the page has turned
+    // back or another is open.
+    let id = egui::Id::unique("prefetch-loading");
+    let mut loading: Vec<(String, u32)> = ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default(id)));
+    loading.retain(|(url, px)| pending(url, *px));
     for w in wanted {
-        let url = sized_for(&w.url, w.px, w.wide);
-        if loading.contains(&url) {
-            continue;
+        if loading.len() >= MAX_LOADING {
+            break;
         }
-        if matches!(egui::Image::new(url.as_str()).load_for_size(ctx, Vec2::splat(w.px as f32)), Ok(egui::load::TexturePoll::Pending { .. })) {
-            loading.insert(url);
-            if loading.len() == MAX_LOADING {
-                return;
-            }
+        let url = sized_for(&w.url, w.px, w.wide);
+        if !loading.iter().any(|(l, _)| *l == url) && pending(&url, w.px) {
+            loading.push((url, w.px));
         }
     }
+    ctx.data_mut(|d| d.insert_temp(id, loading));
 }
 
 #[cfg(test)]
@@ -196,10 +199,11 @@ mod tests {
 
     #[test]
     fn covers_come_nearest_first_the_way_the_page_scrolls() {
+        let all: Vec<usize> = (0..40).collect();
         // Down, with 10 to 16 on screen or touching it.
-        assert_eq!(asked(&[], &[0.0, 1000.0, 1000.0], column), [17, 18, 19, 20].map(url));
+        assert_eq!(asked(&all, &[0.0, 1000.0, 1000.0], column), [17, 18, 19, 20].map(url));
         // And back up: those below aren't asked for.
-        assert_eq!(asked(&[], &[0.0, 2000.0, 1000.0, 1000.0], column), [9, 8, 7, 6, 5].map(url));
+        assert_eq!(asked(&all, &[0.0, 2000.0, 1000.0, 1000.0], column), [9, 8, 7, 6, 5].map(url));
     }
 
     #[test]
@@ -218,6 +222,16 @@ mod tests {
             }
         };
         assert_eq!(asked(&[], &[0.0], album), [3, 4].map(url));
+    }
+
+    /// Ones asked for before the page turned back keep downloading, so they keep their places.
+    #[test]
+    fn covers_still_loading_count_after_the_page_turns_back() {
+        let got = asked(&[], &[0.0, 2000.0, 1000.0, 1000.0], column);
+        assert_eq!(got, [7, 8, 9, 10, 27, 28].map(url));
+        // Had those loaded, the next ones the new way would be asked for.
+        let loaded = [7, 8, 9, 10, 17, 18, 19, 20, 27, 28, 29, 30];
+        assert_eq!(asked(&loaded, &[0.0, 2000.0, 1000.0, 1000.0], column), [9, 8, 7, 6, 5].map(url));
     }
 
     /// A playlist only builds about a row past the screen; its covers load a screenful ahead.

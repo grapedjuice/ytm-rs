@@ -46,6 +46,21 @@ thread_local! {
     static CONSTRAIN_IMP: Cell<Option<objc2::runtime::Imp>> = const { Cell::new(None) };
 }
 
+/// The screen's notch insets when running on macOS 12+; `None` on macOS 11, where
+/// these selectors do not exist.
+fn notch_insets(screen: &NSScreen) -> Option<(f32, objc2_foundation::NSRect, objc2_foundation::NSRect)> {
+    if !screen.respondsToSelector(sel!(safeAreaInsets))
+        || !screen.respondsToSelector(sel!(auxiliaryTopLeftArea))
+        || !screen.respondsToSelector(sel!(auxiliaryTopRightArea))
+    {
+        return None;
+    }
+    let safe = screen.safeAreaInsets().top as f32;
+    let left = screen.auxiliaryTopLeftArea();
+    let right = screen.auxiliaryTopRightArea();
+    Some((safe, left, right))
+}
+
 /// The screen with the notch (else the one holding the menu bar), as AppKit sees it.
 fn notch_screen(mtm: MainThreadMarker) -> Option<(Retained<NSScreen>, f32)> {
     let screens = NSScreen::screens(mtm);
@@ -57,7 +72,7 @@ fn notch_screen(mtm: MainThreadMarker) -> Option<(Retained<NSScreen>, f32)> {
         if first.is_none() {
             first = Some(screen.clone());
         }
-        if screen.safeAreaInsets().top > 0.0 {
+        if notch_insets(&screen).is_some_and(|(safe, _, _)| safe > 0.0) {
             return Some((screen, primary_h));
         }
     }
@@ -74,9 +89,7 @@ pub fn geometry(ppp: f32) -> Option<Geometry> {
     let frame = screen.frame();
     // AppKit counts up from the primary screen's bottom; winit counts down from its top.
     let top = primary_h - (frame.origin.y as f32 + frame.size.height as f32);
-    let safe = screen.safeAreaInsets().top as f32;
-    let left = screen.auxiliaryTopLeftArea();
-    let right = screen.auxiliaryTopRightArea();
+    let (safe, left, right) = notch_insets(&screen).unwrap_or((0.0, objc2_foundation::NSRect::ZERO, objc2_foundation::NSRect::ZERO));
     let has_notch = safe > 0.0 && left.size.width > 0.0 && right.size.width > 0.0;
     let points = |v: f32| v * scale / ppp;
 

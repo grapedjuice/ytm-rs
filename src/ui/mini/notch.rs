@@ -77,8 +77,12 @@ pub fn pointer_over(ctx: &egui::Context, g: &Geometry, h: f32) -> bool {
         return true;
     }
     let shape = lerp_rect(g.idle, card_rect(g, list_t(ctx), lyrics_t(ctx)), h);
+    let toast_rect = ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique("notch-toast-rect"))).unwrap_or(Rect::NOTHING);
     mouse(ctx.pixels_per_point()).is_some_and(|p| {
-        contains_shape(shape, radius(g, h), g.has_notch, p) || popup_over(ctx, p - g.screen.min.to_vec2())
+        let local = p - g.screen.min.to_vec2();
+        contains_shape(shape, radius(g, h), g.has_notch, p)
+            || toast_rect.contains(local)
+            || popup_over(ctx, local)
     })
 }
 
@@ -191,6 +195,7 @@ pub fn reset_hover(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.insert_temp(egui::Id::unique("notch-held"), false);
         d.insert_temp(egui::Id::unique("notch-menu-area"), Rect::NOTHING);
+        d.insert_temp(egui::Id::unique("notch-toast-rect"), Rect::NOTHING);
         d.insert_temp(egui::Id::unique("notch-volume-shown"), f64::NEG_INFINITY);
     });
     ctx.animate_bool_with_time(egui::Id::unique("notch-lyrics-t"), false, 0.0);
@@ -369,13 +374,9 @@ pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
         let white = Color32::WHITE.gamma_multiply(a);
         let grey = Color32::from_rgb(0xA0, 0xA0, 0xA0).gamma_multiply(a);
         let title_pos = pos2(text_x, ct + 2.0);
-        if !scrolling(ui, title_pos, &title, title_font.clone(), white, text_w, now) {
-            title_at(ui, title_pos, &title, explicit, title_font, white, text_w);
-        }
+        scrolling_line(ui, title_pos, &title, explicit, title_font, white, text_w);
         let artist_pos = pos2(text_x, ct + 25.0);
-        if !scrolling(ui, artist_pos, &artists, artist_font.clone(), grey, text_w, now) {
-            text_at(ui, artist_pos, &artists, artist_font, grey, text_w);
-        }
+        scrolling_line(ui, artist_pos, &artists, false, artist_font, grey, text_w);
 
         let am = a * (1.0 - l);
         if am > 0.01 {
@@ -494,7 +495,7 @@ pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
     ui.set_clip_rect(ctx.content_rect());
-    toast(app, ui, shape, now);
+    toast(app, ui, shape);
 
     focus_dialog(&ctx, matches!(app.dialog, Some(Dialog::PickPlaylist { .. } | Dialog::NewPlaylist { .. })));
     if app.dialog.is_some() {
@@ -654,71 +655,75 @@ fn paint_cd_overlay(ui: &Ui, center: Pos2, r: f32) {
     p.circle_stroke(center, r * 0.095, egui::Stroke::new(0.6, Color32::from_white_alpha(85)));
 }
 
-/// Text too long for `width`, scrolling continuously with faded edges.
-fn scrolling(ui: &Ui, pos: Pos2, text: &str, font: egui::FontId, color: Color32, width: f32, now: f64) -> bool {
-    if theme::anim_off() || width <= 0.0 {
-        return false;
-    }
-    let font_size = font.size.to_bits();
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    if galley.size().x <= width {
-        return false;
-    }
-    const GAP: f32 = 36.0;
-    const SPEED: f32 = 28.0;
-    const PAUSE: f64 = 1.4;
-    const FADE: f32 = 14.0;
-    let id = egui::Id::unique(("notch-marquee", text, font_size));
-    let elapsed = ui.ctx().data_mut(|data| {
-        let (mut start, last, old_width) = data.get_temp::<(f64, f64, f32)>(id).unwrap_or((now, now, width));
-        if now - last > 0.25 || (old_width - width).abs() > 0.5 {
-            start = now;
-        }
-        data.insert_temp(id, (start, now, width));
-        now - start
-    });
-    let travel = galley.size().x + GAP;
-    let cycle = f64::from(travel / SPEED) + PAUSE;
-    let t = elapsed % cycle;
-    let off = if t < PAUSE { 0.0 } else { (t - PAUSE) as f32 * SPEED };
-    let clip = Rect::from_min_size(pos, vec2(width, galley.size().y)).intersect(ui.clip_rect());
-    let left = (off / FADE).min((travel - off) / FADE).clamp(0.0, 1.0);
-    let painter = ui.painter().with_clip_rect(clip);
-    for at in [pos - vec2(off, 0.0), pos + vec2(travel - off, 0.0)] {
-        let mut faded = (*galley).clone();
-        for row in &mut faded.rows {
-            let origin = at.x + row.pos.x;
-            for vertex in &mut std::sync::Arc::make_mut(&mut row.row).visuals.mesh.vertices {
-                let x = origin + vertex.pos.x;
-                let start = ((x - pos.x) / FADE).clamp(0.0, 1.0);
-                let end = ((pos.x + width - x) / FADE).clamp(0.0, 1.0);
-                vertex.color = vertex.color.gamma_multiply((1.0 - left + left * start) * end);
+/// Text too long for `width`, scrolling continuously via the shared title marquee so
+/// explicit badges stay pinned and faded edges work over any backdrop.
+fn scrolling_line(ui: &Ui, pos: Pos2, text: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32) {
+    if !theme::anim_off() && width > 0.0 {
+        let now = ui.input(|i| i.time);
+        let id = egui::Id::unique(("notch-marquee", text, font.size.to_bits()));
+        let elapsed = ui.ctx().data_mut(|data| {
+            let (mut start, last, old_width) = data.get_temp::<(f64, f64, f32)>(id).unwrap_or((now, now, width));
+            if now - last > 0.25 || (old_width - width).abs() > 0.5 {
+                start = now;
             }
+            data.insert_temp(id, (start, now, width));
+            (now - start) as f32
+        });
+        if widgets::title_scrolled_at(ui, pos, text, explicit, font.clone(), color, width, elapsed, None).is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            return;
         }
-        painter.galley(at, std::sync::Arc::new(faded), color);
     }
-    ui.ctx().request_repaint_after(if t < PAUSE {
-        Duration::from_secs_f64(PAUSE - t)
-    } else {
-        Duration::from_millis(16)
-    });
-    true
+    title_at(ui, pos, text, explicit, font, color, width);
 }
 
-fn toast(app: &App, ui: &Ui, shape: Rect, now: f64) {
-    let Some((msg, shown)) = app.toast.as_ref() else { return };
-    if *shown < 0.0 {
+fn toast(app: &mut App, ui: &Ui, shape: Rect) {
+    let rect_id = egui::Id::unique("notch-toast-rect");
+    let Some((msg, shown)) = app.toast.as_ref().map(|(m, s)| (m.clone(), *s)) else {
+        ui.ctx().data_mut(|d| d.insert_temp(rect_id, Rect::NOTHING));
+        return;
+    };
+    if shown < 0.0 {
+        ui.ctx().data_mut(|d| d.insert_temp(rect_id, Rect::NOTHING));
         return;
     }
-    let age = (now - shown) as f32;
+    let age = (super::super::clock() - shown) as f32;
     let hold = app.toast_hold();
-    let t = theme::ease_out(age / theme::secs(0.25) as f32) * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
-    let galley = ui.painter().layout_no_wrap(msg.clone(), theme::regular(12.0), Color32::WHITE.gamma_multiply(t));
-    let size = galley.size() + vec2(28.0, 18.0);
+    let t = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) }
+        * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
+    if t <= 0.01 {
+        ui.ctx().data_mut(|d| d.insert_temp(rect_id, Rect::NOTHING));
+        return;
+    }
+    let ink = Color32::WHITE.gamma_multiply(t);
+    let galley = ui.painter().layout_no_wrap(msg, theme::regular(12.0), ink);
+    let undo = app.undo.as_ref().map(|u| u.button()).map(|(label, tip)| {
+        (ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(12.0), ink), label, tip)
+    });
+    let extra_w = undo.as_ref().map_or(0.0, |(g, ..)| 10.0 + g.size().x);
+    let size = vec2(galley.size().x + extra_w, galley.size().y) + vec2(28.0, 18.0);
     let top = shape.bottom() + 10.0 + 8.0 * (1.0 - t);
     let rect = Rect::from_center_size(pos2(shape.center().x, top + size.y / 2.0), size);
     ui.painter().rect_filled(rect, size.y / 2.0, Color32::BLACK.gamma_multiply(t));
-    ui.painter().galley(rect.min + vec2(14.0, 9.0), galley, Color32::WHITE);
+    let msg_pos = rect.min + vec2(14.0, 9.0);
+    let msg_end = msg_pos.x + galley.size().x;
+    ui.painter().galley(msg_pos, galley, Color32::WHITE);
+    if let Some((ug, label, tip)) = undo {
+        let ur = Rect::from_min_size(pos2(msg_end + 10.0, msg_pos.y), ug.size());
+        let mut resp = named(ui.interact(ur.expand(4.0), ui.scope_id().with("notch-toast-undo"), Sense::click()), label)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if let Some(tip) = tip {
+            resp = resp.on_hover_text(tip);
+        }
+        if resp.hovered() {
+            ui.painter().hline(ur.x_range(), ur.bottom(), egui::Stroke::new(1.0, ink));
+        }
+        ui.painter().galley(ur.min, ug, Color32::WHITE);
+        if resp.clicked() {
+            app.actions.push(Action::Undo);
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(rect_id, rect));
     ui.ctx().request_repaint();
 }
 

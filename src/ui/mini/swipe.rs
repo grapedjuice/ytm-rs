@@ -168,7 +168,7 @@ fn corner(area: Rect, outer: Rect, delta: Vec2, margin: f32) -> (Pos2, bool) {
 
 impl super::Mini {
     pub(in crate::ui) fn swipe_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if !self.showing() || raw.viewport().outer_rect.is_none() || held(ctx) {
+        if !self.showing() || self.notch_showing() || raw.viewport().outer_rect.is_none() || held(ctx) {
             self.swipe = Swipe::default();
             return;
         }
@@ -204,7 +204,7 @@ impl super::Mini {
             self.work_area = work_area(ctx, frame);
             self.work_area_ppp = ctx.pixels_per_point();
         }
-        if !self.showing() || super::moving() {
+        if !self.showing() || self.notch_showing() || super::moving() {
             self.swipe.slide = None;
             self.swipe.flick = None;
             self.snap.still = None;

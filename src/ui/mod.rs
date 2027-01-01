@@ -3390,6 +3390,8 @@ impl eframe::App for App {
         widgets::set_quick_add(&ctx, self.quick_add_target().map(|(_, title)| title));
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
+        // Song menus everywhere (the notch's Up next too) offer Hide or Unhide by it.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hiding)));
         let app_style = &look.app;
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
@@ -3450,8 +3452,6 @@ impl eframe::App for App {
         } else {
             shell::background(self, ui, screen, now);
         }
-        // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hiding)));
         // The snapshots are consumed by page widgets. Keep their allocations while the
         // page is covered, then publish the latest state as soon as it is drawn again.
         if !self.fullscreen && np < 1.0 {

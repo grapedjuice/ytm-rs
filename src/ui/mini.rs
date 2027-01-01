@@ -830,6 +830,9 @@ pub struct Mini {
     /// Hover state computed once per frame in `keep_notch` and reused by `notch::ui`.
     #[cfg(target_os = "macos")]
     notch_hover: Option<(u64, bool, f32)>,
+    /// Whether the window is hidden in the tray or minimized, so notch polling pauses.
+    #[cfg(target_os = "macos")]
+    notch_hidden: bool,
     /// Two-step hidden reveal state when entering or leaving the notch window.
     #[cfg(target_os = "macos")]
     notch_reveal: Option<NotchReveal>,
@@ -997,6 +1000,8 @@ impl Mini {
             notch_screen: None,
             #[cfg(target_os = "macos")]
             notch_hover: None,
+            #[cfg(target_os = "macos")]
+            notch_hidden: false,
             #[cfg(target_os = "macos")]
             notch_reveal: None,
             #[cfg(target_os = "macos")]
@@ -1723,6 +1728,7 @@ impl Mini {
     /// has been swapped to screen by `eframe`.
     #[cfg(target_os = "macos")]
     pub fn reveal_notch_if_ready(&mut self, now: f64, hidden: bool) {
+        self.notch_hidden = hidden;
         match self.notch_reveal {
             Some(NotchReveal::ReadyToShow) => {
                 self.faded = false;
@@ -1754,6 +1760,9 @@ impl Mini {
     /// while the pointer is on the painted shape.
     #[cfg(target_os = "macos")]
     fn keep_notch(&mut self, ctx: &egui::Context) {
+        if self.notch_hidden || ctx.input(|i| i.viewport().minimized == Some(true)) {
+            return;
+        }
         let Some(geometry) = notch::geometry(ctx.pixels_per_point()) else { return };
         let changed = self.notch_screen.is_none_or(|prev| {
             (prev.min - geometry.screen.min).length() > 0.5 || (prev.size() - geometry.screen.size()).length() > 0.5

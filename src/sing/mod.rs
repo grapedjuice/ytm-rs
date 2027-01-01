@@ -380,7 +380,12 @@ fn separate(rate: u32, l: &[f32], r: &[f32], wanted: &dyn Fn() -> bool) -> anyho
     e.job_model.store(model, Ordering::Relaxed);
     e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
     let t = Instant::now();
-    let res = c.separate(rate, l, r, wanted);
+    let mut res = c.separate(rate, l, r, wanted);
+    // `try_gpu_again` came while the CPU had this segment, and the CPU failed: the GPU's turn.
+    if res.is_err() && wanted() && !on_cpu_after_failure() && c.try_gpu() {
+        e.busy_since.store((e.start.elapsed().as_millis() as u64).max(1), Ordering::Relaxed);
+        res = c.separate(rate, l, r, wanted);
+    }
     log::debug!("sing: {:.1} s of song separated in {:.2} s", l.len() as f32 / rate as f32, t.elapsed().as_secs_f32());
     e.busy_since.store(0, Ordering::Relaxed);
     *e.last_used.lock().unwrap() = Instant::now();

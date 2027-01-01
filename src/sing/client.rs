@@ -80,12 +80,15 @@ impl Client {
         self.conn = None;
     }
 
-    /// Go back to the GPU after it failed: the next segment starts a worker there.
-    pub fn try_gpu(&mut self) {
-        if self.ep() != self.preferred {
+    /// Go back to the GPU after it failed: the next segment starts a worker there. `false`:
+    /// it wasn't off the GPU, or there's none to go back to.
+    pub fn try_gpu(&mut self) -> bool {
+        let off = self.ep() != self.preferred;
+        if off {
             self.cpu = false;
             self.conn = None;
         }
+        off
     }
 
     fn fall_back(&mut self, e: &anyhow::Error) {
@@ -379,11 +382,11 @@ mod tests {
             c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
         }
         assert_eq!(c.ep(), Ep::Cpu);
-        c.try_gpu();
+        assert!(c.try_gpu());
         c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
         assert_eq!(*spawned.lock().unwrap(), [Ep::DirectMl, Ep::Cpu, Ep::DirectMl]);
         // A working worker on the GPU is left alone, and another failure counts again.
-        c.try_gpu();
+        assert!(!c.try_gpu());
         assert!(c.running());
         c.separate(48_000, &[1.0], &[2.0], &|| true).unwrap();
         assert_eq!(c.ep(), Ep::Cpu);

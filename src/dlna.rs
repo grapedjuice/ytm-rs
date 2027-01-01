@@ -1210,14 +1210,17 @@ mod tests {
         }
     }
 
-    /// Sound that counts its frames, from 1: how loud one is says which it is.
+    /// Sound that counts its frames, from 1 to 30,000 over and over: how loud one is on the left
+    /// says which it is, and on the right, in steps of 100, how many times it has started over.
     struct Counting(u32);
 
     impl Iterator for Counting {
         type Item = f32;
         fn next(&mut self) -> Option<f32> {
             self.0 += 1;
-            Some(((self.0 - 1) / 2 % 30_000 + 1) as f32 / f32::from(i16::MAX))
+            let (frame, right) = ((self.0 - 1) / 2, self.0.is_multiple_of(2));
+            let level = if right { frame / 30_000 * 100 } else { frame % 30_000 + 1 };
+            Some(level as f32 / f32::from(i16::MAX))
         }
     }
 
@@ -1239,6 +1242,12 @@ mod tests {
     /// The frames of a stream, by their number (one out at most, for rounding).
     fn frames(heard: &[u8]) -> Vec<i32> {
         heard[44..].as_chunks::<4>().0.iter().map(|f| i32::from(i16::from_le_bytes([f[0], f[1]]))).collect()
+    }
+
+    /// How many frames of the sound came before a stream's first (one out at most, for rounding).
+    fn before(heard: &[u8]) -> i32 {
+        let level = |at: usize| i32::from(i16::from_le_bytes([heard[at], heard[at + 1]]));
+        (level(46) + 50) / 100 * 30_000 + level(44) - 1
     }
 
     /// The bytes of the header and of all that goes ahead at once.
@@ -1269,13 +1278,15 @@ mod tests {
         stream.set_volume(0.3);
         fake.expect(&["SetVolume 15"]);
 
-        // What it has is dropped for a new stream, which goes on from there.
+        // What it has is dropped for a new stream, which goes on from there. So is a chunk
+        // that was taken up and hadn't gone out yet.
         stream.flush();
         fake.expect(&["Set", "Play"]);
         let old = fake.hears(0, AHEAD).len();
         let new = fake.hears(1, 10_000);
         let sent = (old - 44) as i32 / 4;
-        assert!((frames(&new)[0] - (sent % 30_000 + 1)).abs() <= 1, "{} after {sent}", frames(&new)[0]);
+        let lost = before(&new) - sent;
+        assert!((-1..=CHUNK as i32 + 1).contains(&lost), "{lost} lost after {sent}");
 
         drop(stream);
         fake.expect(&["Stop"]);

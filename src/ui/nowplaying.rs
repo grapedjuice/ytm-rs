@@ -3650,7 +3650,14 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
                 ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
             });
         }
-        None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
+        None => {
+            let end = label_pos.x + label_g.size().x;
+            widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label);
+            // No icon of its own: only a theme's.
+            if label == crate::tr!("player-sleep-timer") {
+                super::vector::paint(ui, "timer", pos2(end + 16.0, row.center().y), 17.0, theme::text_dim());
+            }
+        }
     }
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);

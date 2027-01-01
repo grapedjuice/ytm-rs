@@ -298,6 +298,28 @@ pub fn paint(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32) -> bo
     true
 }
 
+/// [`paint`], with the icon's first shape filled in under its lines when `fill` is a color:
+/// a rating that's been given.
+pub fn paint_filled(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32, fill: Option<Color32>) -> bool {
+    let Some(icon) = crate::preset::active().app.icons.get(name) else { return false };
+    if let Some(fill) = fill {
+        // Kept: an icon's texture is found by where its path is in memory.
+        let key = egui::Id::unique(("vector-icon-inside", icon.d.as_ptr() as usize, icon.d.len()));
+        let inside = ui.ctx().data_mut(|d| {
+            let make = || std::sync::Arc::new(crate::preset::VectorIcon { d: first_shape(&icon.d).to_owned(), stroke: 0.0, ..icon.clone() });
+            d.get_temp_mut_or_insert_with(key, make).clone()
+        });
+        paint_icon(ui, &format!("{name}-fill"), &inside, center, size, fill);
+    }
+    paint_icon(ui, name, icon, center, size, color);
+    true
+}
+
+/// A path up to its second `M`.
+fn first_shape(d: &str) -> &str {
+    d.match_indices('M').nth(1).map_or(d, |(at, _)| &d[..at])
+}
+
 /// Lucide's thumbs-down (ISC, the licence of the icon font the app ships, whose glyph the
 /// song menu shows): the line across its cuff, and the hand.
 const DISLIKE_CUFF: &str = "M17 14V2";
@@ -306,6 +328,10 @@ const DISLIKE_HAND: &str = "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0
 /// The thumbs-down, `filled` once the song is disliked, as the heart fills once it's liked.
 pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
     use std::sync::OnceLock;
+
+    if paint_filled(ui, "dislike", center, size * 1.1, color, filled.then(|| color.gamma_multiply(0.45))) {
+        return;
+    }
 
     static OUTLINE: OnceLock<crate::preset::VectorIcon> = OnceLock::new();
     static FILL: OnceLock<crate::preset::VectorIcon> = OnceLock::new();
@@ -456,6 +482,27 @@ pub fn name_of(glyph: char) -> Option<&'static str> {
         icon::HOUSE => "home",
         icon::COMPASS => "explore",
         icon::LIBRARY => "library",
+        icon::USERS => "listen_together",
+        icon::CHART => "recap",
+        icon::SEARCH => "search",
+        icon::SETTINGS => "settings",
+        icon::PLAY => "play",
+        icon::PAUSE => "pause",
+        icon::SHUFFLE => "shuffle",
+        icon::REPEAT => "repeat",
+        icon::REPEAT_1 => "repeat_one",
+        icon::VOLUME_2 => "volume",
+        icon::VOLUME_1 => "volume_low",
+        icon::VOLUME_X => "mute",
+        icon::HEART => "like",
+        icon::THUMBS_DOWN => "dislike",
+        icon::MUSIC => "song",
+        icon::USER => "artist",
+        icon::DISC_3 => "album",
+        icon::RADIO => "mix",
+        icon::DOWNLOAD => "download",
+        icon::LIST_PLUS => "add",
+        icon::PLAYLIST => "playlist",
         icon::SKIP_BACK => "previous",
         icon::SKIP_FORWARD => "next",
         icon::LIST_MUSIC => "up_next",
@@ -467,6 +514,21 @@ pub fn name_of(glyph: char) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rating fills its icon's first shape, and not the lines drawn over it.
+    #[test]
+    fn a_rating_fills_the_first_shape() {
+        assert_eq!(first_shape("M2 2H8V8Z M4 4L6 6"), "M2 2H8V8Z ");
+        assert_eq!(first_shape("M2 2H8V8Z"), "M2 2H8V8Z");
+    }
+
+    /// Every page in the sidebar takes the theme's own icon.
+    #[test]
+    fn a_theme_names_each_sidebar_page() {
+        use crate::theme::icon;
+        let names = [icon::HOUSE, icon::COMPASS, icon::LIBRARY, icon::USERS, icon::CHART].map(name_of);
+        assert_eq!(names, ["home", "explore", "library", "listen_together", "recap"].map(Some));
+    }
 
     /// The pencil reads as its body and the line across it, all inside Lucide's 24×24.
     #[test]

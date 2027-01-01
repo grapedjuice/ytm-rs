@@ -673,6 +673,7 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
         return;
     }
+    let glyph = if glyph == theme::icon::PLAYLIST { theme::icon::LIST_MUSIC } else { glyph };
     if glyph == theme::icon::CHART {
         super::vector::lucide(ui, super::vector::CHART, center, size, color);
         return;
@@ -711,6 +712,10 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
 /// Heart drawn from its parametric curve: an outline, filled by `fill` (0..1). The
 /// icon font only has the outline, and a liked song needs to read at a glance.
 pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32) {
+    let inside = (fill > 0.0).then(|| fill_color.gamma_multiply(fill.min(1.0)));
+    if super::vector::paint_filled(ui, "like", center, size * 1.2, outline, inside) {
+        return;
+    }
     if fill > 0.0 {
         super::vector::heart(ui, center, size, true, theme::with_alpha(fill_color, fill * fill_color.a() as f32 / 255.0));
     }
@@ -822,6 +827,9 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
 
 /// A font icon turned about its middle.
 pub fn icon_turned(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32, degrees: f32) {
+    if super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
+        return;
+    }
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
     let ink = if g.mesh_bounds.is_positive() { g.mesh_bounds.center().to_vec2() } else { g.size() / 2.0 };
     let angle = degrees.to_radians();
@@ -2439,6 +2447,9 @@ pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
 
 /// Round button glyph: pause bars while `active` is playing, otherwise a play triangle.
 pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: bool) {
+    if playing && super::vector::paint(ui, "pause", center, r * 2.7, color) {
+        return;
+    }
     if playing {
         for dx in [-0.45, 0.45] {
             let bar = Rect::from_center_size(center + vec2(dx * r, 0.0), vec2(r * 0.42, r * 1.7));
@@ -2452,6 +2463,9 @@ pub fn play_pause_glyph(ui: &Ui, center: Pos2, r: f32, color: Color32, playing: 
 /// A play triangle `r` tall each way from `center`, with its centroid (not its box) there,
 /// so in a round button it looks centred rather than leaning left.
 pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
+    if super::vector::paint(ui, "play", center, r * 2.9, color) {
+        return;
+    }
     let pts = vec![
         center + vec2(-r * 0.6 + r / 15.0, -r),
         center + vec2(r + r / 15.0, 0.0),
@@ -2461,6 +2475,9 @@ pub fn play_triangle(ui: &Ui, center: Pos2, r: f32, color: Color32) {
 }
 
 pub fn pause_bars(ui: &Ui, center: Pos2, r: f32, color: Color32) {
+    if super::vector::paint(ui, "pause", center, r * 2.7, color) {
+        return;
+    }
     for dx in [-r * 0.45, r * 0.45] {
         let bar = Rect::from_center_size(center + vec2(dx, 0.0), vec2(r * 0.42, r * 1.7));
         ui.painter().rect_filled(bar, 1.5, color);

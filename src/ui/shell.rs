@@ -1835,7 +1835,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
             let (glyph, label) = match &link {
                 Link::Song { .. } | Link::Page(Target::Song(_)) => (icon::MUSIC, crate::tr!("link-play-song")),
                 Link::Page(Target::Album(_)) => (icon::DISC_3, crate::tr!("link-open-album")),
-                Link::Page(Target::Playlist(_)) => (icon::LIST_MUSIC, crate::tr!("link-open-playlist")),
+                Link::Page(Target::Playlist(_)) => (icon::PLAYLIST, crate::tr!("link-open-playlist")),
                 Link::Page(Target::Artist(_)) | Link::SongArtist { .. } => (icon::USER, crate::tr!("link-open-artist")),
                 Link::Resolve(_) => (icon::LINK, crate::tr!("link-open")),
                 Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together")),
@@ -3891,7 +3891,7 @@ fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
             if smart {
                 super::vector::lucide(ui, super::vector::SMART_SHUFFLE, icon_center, 15.0, app.accent_color());
             } else {
-                ui.painter().text(icon_center, Align2::CENTER_CENTER, icon::SHUFFLE.to_string(), theme::icon_font(15.0), app.accent_color());
+                icon_at(ui, icon_center, icon::SHUFFLE, 15.0, app.accent_color());
             }
             ui.painter().galley(pos2(rect.left() + pad_x + icon_w + gap, rect.center().y - galley.size().y / 2.0), galley, fg);
             if resp.clicked() {

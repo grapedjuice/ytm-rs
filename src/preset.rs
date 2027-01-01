@@ -1591,7 +1591,7 @@ pub struct AppStyle {
     pub queue_look: QueueLook,
     /// An artist's top songs in this many columns, on a wide page.
     pub top_songs_cols: u32,
-    /// The theme's own icons, by name: home, explore, library, previous, next, up_next, lyrics, song, video.
+    /// The theme's own icons, by name: home, explore, library, listen_together, recap, search, settings, previous, play, pause, next, shuffle, repeat, repeat_one, up_next, lyrics, song, video, volume, volume_low, mute, like, dislike, playlist, artist, album, mix, download, add, timer.
     pub icons: std::collections::HashMap<String, VectorIcon>,
 }
 

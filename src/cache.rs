@@ -29,7 +29,7 @@ const UPDATES: &str = "updates";
 /// Bytes the cache takes up, and how much of it is the songs kept on disk. Both are read
 /// from one snapshot of the folder setting, so they describe the same place. When the
 /// kept songs moved to another place, the ones left in the data folder's own
-/// `audio_cache` still take room, so they count too.
+/// `aeri_audio_cache` still take room, so they count too.
 fn measure(data_dir: &Path) -> std::io::Result<(u64, u64)> {
     let (active, old) = crate::audio_cache::folders(data_dir);
     let mut audio = crate::audio_cache::checked_size(&active)?;
@@ -41,7 +41,7 @@ fn measure(data_dir: &Path) -> std::io::Result<(u64, u64)> {
 }
 
 /// Bytes the cache takes up. When the kept songs moved to another place, the ones left in
-/// the data folder's own `audio_cache` still take room, so they count too.
+/// the data folder's own `aeri_audio_cache` still take room, so they count too.
 #[cfg(test)]
 pub fn size(data_dir: &Path) -> u64 {
     measure(data_dir).map_or(0, |(size, _)| size)
@@ -337,24 +337,33 @@ pub fn size_text(bytes: u64) -> String {
 mod tests {
     use super::*;
 
+    /// Bytes of a file that starts with the audio cache's tag, `len` bytes in all.
+    fn tagged_bytes(len: usize) -> Vec<u8> {
+        let mut bytes = vec![0u8; len];
+        bytes[..crate::audio_cache::TAG.len()].copy_from_slice(crate::audio_cache::TAG);
+        bytes
+    }
+
     #[test]
     fn clears_the_cache_and_keeps_the_rest() {
         let dir = std::env::temp_dir().join("ytm-rs-cache-test");
         let _ = std::fs::remove_dir_all(&dir);
         for (path, len) in [
-            ("thumbs/a", 100),
-            ("audio_cache/song.cache", 40),
-            ("webview-lyrics/EBWebView/Default/Cookies", 50),
-            ("updates/ytm-rs-setup.exe", 1000),
-            ("lyrics/song.lrc", 7),
-            ("webview/Cookies", 9),
-            ("app.ron", 3),
-            ("lyrics_jwt", 2),
+            ("thumbs/a".to_owned(), 100),
+            (format!("{}/song.cache", crate::audio_cache::DIR), 40),
+            ("webview-lyrics/EBWebView/Default/Cookies".to_owned(), 50),
+            ("updates/ytm-rs-setup.exe".to_owned(), 1000),
+            ("lyrics/song.lrc".to_owned(), 7),
+            ("webview/Cookies".to_owned(), 9),
+            ("app.ron".to_owned(), 3),
+            ("lyrics_jwt".to_owned(), 2),
         ] {
-            let p = dir.join(path);
+            let p = dir.join(&path);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, vec![0u8; len]).unwrap();
         }
+        // A kept song starts with the cache's tag.
+        std::fs::write(dir.join(crate::audio_cache::DIR).join("song.cache"), tagged_bytes(40)).unwrap();
         assert_eq!(size(&dir), 1190);
         assert_eq!(clear(&dir, true), 190);
         assert!(dir.join("updates/ytm-rs-setup.exe").exists());
@@ -407,11 +416,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
         std::fs::create_dir_all(data.join("thumbs")).unwrap();
         std::fs::write(data.join("thumbs/a"), vec![0u8; 100]).unwrap();
-        // A song kept while the data folder's own audio_cache was in use.
+        // A song kept while the data folder's own aeri_audio_cache was in use.
         std::fs::create_dir_all(data.join(crate::audio_cache::DIR)).unwrap();
-        std::fs::write(data.join(crate::audio_cache::DIR).join("old.cache"), vec![0u8; 30]).unwrap();
+        std::fs::write(data.join(crate::audio_cache::DIR).join("old.cache"), tagged_bytes(30)).unwrap();
         crate::audio_cache::set_dir(&data, Some(&place)).unwrap();
-        std::fs::write(chosen.join("song.cache"), vec![0u8; 40]).unwrap();
+        std::fs::write(chosen.join("song.cache"), tagged_bytes(40)).unwrap();
         std::fs::write(chosen.join("backup export.cache"), vec![0u8; 9]).unwrap();
         std::fs::write(place.join("keep.txt"), vec![0u8; 7]).unwrap();
         assert_eq!(measure(&data).unwrap(), (170, 70), "the old folder's cache still counts as songs");

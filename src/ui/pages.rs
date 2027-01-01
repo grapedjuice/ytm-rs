@@ -66,6 +66,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
+    let ahead = egui::Id::unique(("prefetch", &page, app.search_all_shown()));
+    super::prefetch::begin(ui.ctx(), ahead);
     let out = area.show(ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
         ui.add_space(18.0 * (1.0 - t) + insets[0]);
@@ -91,8 +93,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         }
         ui.add_space(40.0 + insets[1]);
     });
-    widgets::flush_preloads(ui.ctx());
     app.page_scrolled = out.state.clamped_offset().y;
+    super::prefetch::finish(ui.ctx(), ahead, app.page_scrolled);
     if app.scroll_to_song.is_some() && (widgets::scroll_to_song_consumed(ui.ctx()) || !page_still_loading(app)) {
         app.scroll_to_song = None;
     }
@@ -486,6 +488,10 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
             }
         });
     });
+    // An album's rows show numbers instead of covers.
+    if n > 0 && number(0, &tracks[0]).is_none() {
+        super::prefetch::rows(ui, top, n, |k| &tracks[shown.as_ref().map_or(k, |s| s[k])]);
+    }
     if !movable {
         row_drag::carry(ui, drag, drag_list);
     } else if let Some(d) = row_drag::feedback(ui, drag, drag_list, row_drag::Rows { top, first: 0, lowest: 0, end: n, accent: rows.accent, spaced: None }) {

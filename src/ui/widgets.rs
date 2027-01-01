@@ -1045,7 +1045,7 @@ pub fn default_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
 /// The size to fetch an image at for `px` pixels: rounded up to a few fixed steps, so
 /// resizing the window doesn't fetch a new size every frame and small covers (rows,
 /// sidebar, player bar) share one download.
-fn fetch_px(px: u32) -> u32 {
+pub(super) fn fetch_px(px: u32) -> u32 {
     const STEPS: [u32; 9] = [60, 120, 180, 240, 360, 544, 720, 960, 1200];
     STEPS.into_iter().find(|&s| s >= px).unwrap_or(1200)
 }
@@ -1178,49 +1178,6 @@ fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) ->
 /// blank until it arrives.
 pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
     cover_px_shown(ui, rect, thumbs, radius, zoom, px, false);
-}
-
-/// Lookahead margin around the viewport so covers begin loading just before scrolling in.
-const PREFETCH_MARGIN: Vec2 = vec2(260.0, 480.0);
-/// Cap speculative cover preloads per frame so visible tiles keep priority.
-const MAX_PRELOADS_PER_FRAME: usize = 12;
-
-#[derive(Clone, Default)]
-struct PendingPreloads {
-    seen: std::collections::HashSet<(String, u32)>,
-    items: Vec<(String, u32)>,
-}
-
-/// `wide` as the cover is drawn: a wide card's picture has a URL of its own.
-fn queue_preload(ctx: &egui::Context, thumbs: &[Thumb], px: u32, wide: bool) {
-    let px = fetch_px(px);
-    let Some(t) = pick_thumb(thumbs, px.min(544)) else { return };
-    let url = crate::model::sized_for(&t.url, px, wide);
-    ctx.data_mut(|d| {
-        let q = d.get_temp_mut_or_default::<PendingPreloads>(egui::Id::unique("pending-preloads"));
-        if q.items.len() < MAX_PRELOADS_PER_FRAME && q.seen.insert((url.clone(), px)) {
-            q.items.push((url, px));
-        }
-    });
-}
-
-/// Start loading nearby offscreen covers queued during this frame, after visible tiles
-/// have already had first claim on download and decode slots.
-pub(super) fn flush_preloads(ctx: &egui::Context) {
-    let items = ctx.data_mut(|d| {
-        let q = d.get_temp_mut_or_default::<PendingPreloads>(egui::Id::unique("pending-preloads"));
-        q.seen.clear();
-        std::mem::take(&mut q.items)
-    });
-    for (url, px) in items {
-        let _ = egui::Image::new(url).load_for_size(ctx, Vec2::splat(px as f32));
-    }
-}
-
-fn preload_near(ui: &Ui, rect: Rect, thumbs: &[Thumb], width: f32, wide: bool) {
-    if ui.clip_rect().expand2(PREFETCH_MARGIN).intersects(rect) {
-        queue_preload(ui.ctx(), thumbs, (width * ui.ctx().pixels_per_point()) as u32, wide);
-    }
 }
 
 /// [`paint_cover`] for a song: a downloaded one whose cover can't be fetched, as offline,
@@ -1413,9 +1370,7 @@ fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f3
 
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
-        if ui.clip_rect().expand2(PREFETCH_MARGIN).intersects(rect) {
-            queue_preload(ui.ctx(), thumbs, px, wide);
-        }
+        super::prefetch::cover(ui, rect, thumbs, px, wide);
         return true;
     }
     let px = fetch_px(px);
@@ -1605,7 +1560,9 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     let height = img_h + card_caption_height(ui);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
-        preload_near(ui, rect, &c.thumbs, width.max(img_h), wide);
+        // The size the picture is then drawn at, or it would be fetched twice.
+        let across = if wide { width.max(img_h) } else { width };
+        super::prefetch::cover(ui, rect, &c.thumbs, (across * ui.ctx().pixels_per_point()) as u32, wide);
         return;
     }
     let resp = named(resp, &card_name(c)).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2906,7 +2863,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     try_scroll_to_row(ui, &t.id, rect);
     if !ui.is_rect_visible(rect) {
         if o.number.is_none() {
-            preload_near(ui, rect, &t.thumbs, rl.thumb_px, false);
+            super::prefetch::cover(ui, rect, &t.thumbs, (rl.thumb_px * ui.ctx().pixels_per_point()) as u32, false);
         }
         return base;
     }
@@ -3746,7 +3703,7 @@ fn scroll_strip<R>(
         let fade = EdgeFade { axis: 0, range: [clip.left(), clip.right()], zones: layout.fade(clip.left() - start), band: 4.0 };
         let first = ui.painter().add(egui::Shape::Noop);
         ui.ctx().data_mut(|d| d.insert_temp(shelf_fade_id(), fade));
-        let inner = add(ui);
+        let inner = super::prefetch::shelf(&ui.ctx().clone(), sid.with("prefetch"), current, || add(ui));
         ui.ctx().data_mut(|d| d.remove::<EdgeFade>(shelf_fade_id()));
         fade.apply(ui.ctx(), ui.layer_id(), first);
         inner
@@ -3980,19 +3937,7 @@ mod artist_link_tests {
 
 #[cfg(test)]
 mod wide_cover_tests {
-    use super::{PendingPreloads, Thumb, fetch_px, queue_preload, wants_bigger};
-
-    /// A picture fetched ahead must be the one the card then draws, or it's fetched twice.
-    #[test]
-    fn a_cover_fetched_ahead_is_the_one_drawn() {
-        let ctx = egui::Context::default();
-        let t = Thumb { url: "https://lh3.googleusercontent.com/x=w400-h400-p-l90-rj".into(), width: 400, height: 400 };
-        queue_preload(&ctx, std::slice::from_ref(&t), 320, true);
-        queue_preload(&ctx, std::slice::from_ref(&t), 320, false);
-        let queued = ctx.data(|d| d.get_temp::<PendingPreloads>(egui::Id::unique("pending-preloads"))).unwrap_or_default().items;
-        assert_eq!(queued, [true, false].map(|wide| (crate::model::sized_for(&t.url, 360, wide), 360)));
-        assert_ne!(queued[0].0, queued[1].0);
-    }
+    use super::{Thumb, fetch_px, wants_bigger};
 
     /// A 320-wide card at 1x asks for 360 px: a 400×225 thumbnail covers that across, so
     /// it doesn't fetch `maxresdefault`. A square card of the same size does.
